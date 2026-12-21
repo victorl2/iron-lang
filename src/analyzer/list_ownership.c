@@ -153,6 +153,8 @@ const char *iron_nocopy_message(Iron_Arena *arena, const char *source, bool dire
                                 const Iron_Type *nocopy, const char *operation, const char *effect) {
     char msg[512];
     const Iron_ObjectDecl *impl = iron_type_iface_nocopy_impl(nocopy);
+    bool keeps = false;
+    if (!impl && (impl = iron_type_iface_keeping_impl(nocopy)) != NULL) keeps = true;
     if (impl) {
         /* An interface whose implementor is nocopy (#1341). */
         const char *iface = iron_type_to_string(nocopy, arena);
@@ -162,7 +164,8 @@ const char *iron_nocopy_message(Iron_Arena *arena, const char *source, bool dire
                  "'%s' %s a %s value, which cannot be copied: '%s' implements %s and %s "
                  "(declared at %s:%u); %s would %s it",
                  source, direct ? "is" : "holds", iface, impl->name, iface,
-                 impl->is_nocopy ? "is nocopy" : "holds a nocopy part",
+                 impl->is_nocopy ? "is nocopy"
+                 : keeps ? "keeps a nocopy part in a list, a map or a set" : "holds a nocopy part",
                  slash ? slash + 1 : file, (unsigned)impl->span.line, operation, effect);
         const char *pretty = iron_generics_prettify(msg, arena);
         return pretty ? pretty : iron_arena_strdup(arena, msg, strlen(msg));
@@ -472,6 +475,87 @@ static void check_return(ListOwnCtx *c, Iron_Node *value) {
     require_fresh(c, value, "return");
 }
 
+/* ── `return x` of a captured binding (#2592) ─────────────────────────────
+ *
+ * `return xs` moves a local out of the function that owns it. In the body
+ * of a lambda or a spawn a binding of the enclosing function is not such a
+ * local: the closure or the task reads it where it is (a list, a value
+ * with a nocopy part, which it borrows) and the binding keeps owning it.
+ * Returning it handed the binding's buffer or nocopy part to the caller,
+ * and both owners then freed it. A list is E0328 and a value that is,
+ * holds or keeps a nocopy part is E0286, as for a parameter. A captured
+ * value the env owns a copy of (an object owning a list of plain values, a
+ * map, an optional list, an interface value without a nocopy implementor)
+ * is copied out and stays accepted; a global is check_return's. */
+typedef struct {
+    ListOwnCtx *c;
+    const Iron_CaptureEntry *caps;
+    int count;
+    bool in_lambda;
+} CapturedReturnWalk;
+
+static const Iron_CaptureEntry *captured_entry(const CapturedReturnWalk *w, const Iron_Ident *id) {
+    for (int i = 0; i < w->count; i++) {
+        const Iron_CaptureEntry *e = &w->caps[i];
+        if (e->sym ? e->sym == id->resolved_sym
+                   : (e->name && id->name && strcmp(e->name, id->name) == 0))
+            return e;
+    }
+    return NULL;
+}
+
+static bool captured_return_visit(Iron_Visitor *v, Iron_Node *n) {
+    CapturedReturnWalk *w = (CapturedReturnWalk *)v->ctx;
+    /* (a nested lambda or spawn answers for its own returns) */
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) return false;
+    if (n->kind != IRON_NODE_RETURN) return true;
+    Iron_Node *value = ((Iron_ReturnStmt *)n)->value;
+    if (!value || value->kind != IRON_NODE_IDENT) return true;
+    const Iron_Ident *id = (const Iron_Ident *)value;
+    const Iron_CaptureEntry *e = id->resolved_sym ? captured_entry(w, id) : NULL;
+    if (!e) return true;
+    const Iron_Node *d = id->resolved_sym->decl_node;
+    /* (a parameter, a loop variable or a pattern binding of the enclosing
+     * function is not a local check_return lets move) */
+    if (!d || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL)) return true;
+    if (d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->is_global
+                                      : ((const Iron_VarDecl *)d)->is_global)
+        return true;   /* not in the env */
+    const Iron_Type *t = node_type(value);
+    if (!t) return true;
+    /* A lock or a channel counts like any other nocopy part: the env holds
+     * a reference of its own, and the result would be one more owner with
+     * no reference. So does the value behind a `heap` binding. */
+    const Iron_Type *nc = iron_type_nocopy_part(t);
+    if (!nc) nc = iron_type_kept_nocopy_part(t);
+    /* (an optional lock or channel is never destroyed, #1871, so nothing
+     * is freed twice: left as it is until that is settled) */
+    if (nc && t->kind == IRON_TYPE_NULLABLE && iron_type_is_shared_handle(strip_nullable(t)))
+        return true;
+    if (nc) {
+        /* (the type checker reports a nocopy object itself in a lambda) */
+        if (w->in_lambda && t == nc && nc->kind == IRON_TYPE_OBJECT) return true;
+        iron_report_nocopy(w->c->diags, w->c->arena, value, value->span, t == nc, nc, "return",
+                           "return a fresh value, or return a shared reference to share ownership");
+        return true;
+    }
+    /* (a `heap` list is read through its handle, as on the binding) */
+    if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->init &&
+        ((const Iron_ValDecl *)d)->init->kind == IRON_NODE_HEAP)
+        return true;
+    if (t->kind == IRON_TYPE_ARRAY && is_dynamic_list(t))
+        require_fresh_list_only(w->c, value);
+    return true;
+}
+
+static void check_captured_returns(ListOwnCtx *c, Iron_Node *body, const Iron_CaptureEntry *caps,
+                                   int count, bool in_lambda) {
+    if (!body || !caps || count <= 0) return;
+    CapturedReturnWalk w = { c, caps, count, in_lambda };
+    Iron_Visitor v = { &w, captured_return_visit, NULL };
+    iron_ast_walk(body, &v);
+}
+
 /* Does `type_name` have a user init? Its arguments are then ordinary
  * (borrowed) parameters; without one they become the fields directly. */
 static bool type_has_user_init(ListOwnCtx *c, const char *type_name) {
@@ -687,6 +771,16 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_RETURN:
             check_return(c, ((Iron_ReturnStmt *)n)->value);
             break;
+        case IRON_NODE_LAMBDA: {
+            Iron_LambdaExpr *le = (Iron_LambdaExpr *)n;
+            check_captured_returns(c, le->body, le->captures, le->capture_count, true);
+            break;
+        }
+        case IRON_NODE_SPAWN: {
+            Iron_SpawnStmt *ss = (Iron_SpawnStmt *)n;
+            check_captured_returns(c, ss->body, ss->captures, ss->capture_count, false);
+            break;
+        }
         /* `try r` takes the value or the error out of r: of a Result that
          * has an owner (a binding, a field, an element) it takes them out
          * of a copy, which is refused like any other implicit copy. */

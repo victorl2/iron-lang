@@ -1,0 +1,95 @@
+// A desk owns a list of accounts, each with its own lock. A task that is
+// awaited in the block that starts it reads the desk where it is: the
+// locks stay the desk's, and the desk frees them once (#2400).
+func label(i: Int) -> String { return "account number {i} of the trading desk" }
+
+object Account {
+    val balance: Mutex[Int]
+    val owner: String
+}
+
+object Desk {
+    val accounts: [Account]
+
+    readonly func total() -> Int {
+        val t = spawn("total") {
+            var sum = 0
+            for a in self.accounts { sum = sum + a.balance.lock().get() }
+            return sum
+        }
+        return await t
+    }
+}
+
+object Floor {
+    val desks: [[Account]; 2]
+}
+
+enum Seat {
+    Taken(Desk),
+    Free
+}
+
+func deposit(d: Desk, i: Int, amount: Int) -> Int {
+    val t = spawn("deposit") {
+        val g = d.accounts[i].balance.lock()
+        g.set(g.get() + amount)
+        return g.get()
+    }
+    return await t
+}
+
+func main() {
+    val d = Desk([Account(Mutex(100), label(1)), Account(Mutex(200), label(2))])
+    val first = spawn("first") { return d.accounts[0].balance.lock().get() }
+    val n = await first
+    println("{n} {d.accounts[0].owner.upper()} {d.accounts[0].balance.lock().get()}")
+
+    val a = spawn("a") {
+        val g = d.accounts[1].balance.lock()
+        g.set(g.get() + 1)
+        return 1
+    }
+    val b = spawn("b") {
+        val g = d.accounts[1].balance.lock()
+        g.set(g.get() + 1)
+        return 1
+    }
+    val done = await a + await b
+    println("{done} {d.accounts[1].balance.lock().get()}")
+
+    var seen = 0
+    for i in range(4) {
+        val t = spawn("round") { return d.accounts[i % 2].balance.lock().get() }
+        seen = seen + await t
+    }
+    println("{seen} {deposit(d, 0, 50)} {d.total()}")
+
+    val desks = [Desk([Account(Mutex(1), label(3))]), Desk([Account(Mutex(2), label(4))])]
+    var sum = 0
+    for each in desks {
+        val t = spawn("each") { return each.accounts[0].balance.lock().get() }
+        sum = sum + await t
+    }
+    println("{sum} {desks[1].accounts[0].owner}")
+
+    val seat = Seat.Taken(Desk([Account(Mutex(7), label(5))]))
+    match seat {
+        Seat.Taken(held) -> {
+            val t = spawn("seat") { return held.accounts[0].balance.lock().get() }
+            val got = await t
+            println("{got} {held.accounts[0].owner}")
+        }
+        Seat.Free -> { println("free") }
+    }
+
+    val floor = Floor([[Account(Mutex(11), label(6))], [Account(Mutex(12), label(7))]])
+    val t = spawn("floor") { return floor.desks[0][0].balance.lock().get() }
+    val low = await t
+    println("{low} {floor.desks[1][0].balance.lock().get()} {floor.desks[0][0].owner}")
+
+    // A `var` handle that is only awaited names the same task at the await.
+    var last = spawn("last") { return d.accounts[0].balance.lock().get() }
+    val end = await last
+    println("{end} {d.accounts[0].owner}")
+}

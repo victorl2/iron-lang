@@ -1,0 +1,19 @@
+// expect: E0286 every build
+// The desk owns accounts with locks. A closure that reads it borrows it,
+// and returning it would give the locks a second owner.
+object Account {
+    val balance: Mutex[Int]
+    val owner: String
+}
+
+object Desk {
+    val accounts: [Account]
+}
+
+func desk_of(f: func() -> Desk) -> Desk { return f() }
+
+func main() {
+    val d = Desk([Account(Mutex(100), "first owner of the desk, long enough")])
+    val e = desk_of(func() -> Desk { return d })
+    println("{e.accounts.len()} {d.accounts.len()}")
+}

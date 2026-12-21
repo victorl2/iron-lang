@@ -1,0 +1,25 @@
+// expect: E0286 every build
+// The seat is an enum whose payload is a list of accounts with locks. A
+// task that is not awaited cannot borrow it and cannot copy the locks.
+import time
+
+object Account {
+    val balance: Mutex[Int]
+    val owner: String
+}
+
+enum Seat {
+    Taken([Account]),
+    Free
+}
+
+func main() {
+    val seat = Seat.Taken([Account(Mutex(100), "first owner of the seat, long enough")])
+    spawn("report") {
+        match seat {
+            Seat.Taken(accounts) -> { println("{accounts.len()}") }
+            Seat.Free -> { println("free") }
+        }
+    }
+    Time.sleep(20)
+}

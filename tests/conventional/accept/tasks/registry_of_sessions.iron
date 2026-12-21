@@ -1,0 +1,53 @@
+// A registry keeps sessions in a map and in a list. A session closes when
+// its owner lets it go, and only then: a task or a closure that reads the
+// registry borrows it and closes nothing (#2400).
+func host(i: Int) -> String { return "session host number {i} in the registry" }
+
+nocopy object Session {
+    val id: Int
+    val peer: String
+    drop { println("closed {self.id}") }
+}
+
+object Feed {
+    val out: Channel[Int]
+    val name: String
+}
+
+object Registry {
+    val sessions: Map[Int, Session]
+    val recent: [Session]
+    val feeds: [Feed]
+}
+
+func count(f: func() -> Int) -> Int { return f() }
+
+func open(first: Int) -> Map[Int, Session] {
+    var m: Map[Int, Session] = Map()
+    m.put(first, Session(first, host(first)))
+    m.put(first + 1, Session(first + 1, host(first + 1)))
+    return m
+}
+
+func main() {
+    val r = Registry(open(1), [Session(10, host(10))], [Feed(Channel(4), "ticks")])
+    val t = spawn("count") { return r.sessions.len() + r.recent.len() }
+    val n = await t
+    println("{n} {r.recent[0].peer}")
+
+    val sent = spawn("send") {
+        r.feeds[0].out.send(42)
+        return 1
+    }
+    val ok = await sent
+    println("{ok} {r.feeds[0].name} {r.feeds[0].out.recv()}")
+
+    val by_closure = count(func() -> Int { return r.sessions.len() + r.recent[0].id })
+    println("{by_closure}")
+
+    val bare = open(20)
+    val u = spawn("bare") { return bare.len() }
+    val m = await u
+    println("{m} {count(func() -> Int { return bare.len() })}")
+    println("end of main")
+}

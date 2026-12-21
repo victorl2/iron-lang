@@ -1,0 +1,20 @@
+// expect: E0286 every build
+// A session has one owner. The task borrows it from the function that
+// started it and cannot hand it out as its result.
+nocopy object Session {
+    val id: Int
+    val peer: String
+    drop { println("closed {self.id}") }
+}
+
+object Link {
+    val session: Session
+    val name: String
+}
+
+func main() {
+    val link = Link(Session(1, "first peer, long enough for the heap"), "link")
+    val t = spawn("pick") { return link }
+    val other = await t
+    println("{other.name} {link.name}")
+}

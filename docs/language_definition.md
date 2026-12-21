@@ -702,7 +702,11 @@ A list has exactly one owner. Assigning a list binding to another binding,
 storing it in a field or another list, or returning a parameter list is an
 error (`E0328`): write `xs.copy()` for an independent copy or `xs.take()`
 to move the contents out and leave `xs` empty. A list or a `nocopy` value passed to a
-function is lent for the duration of the call (6.7). Growing or shrinking a
+function is lent for the duration of the call (6.7).<!-- unreleased --> A list that a lambda or
+a spawn reads from the enclosing function still belongs to that function:
+`return xs` inside the lambda or the spawn is `E0328` as well, and
+`return xs.copy()` returns a copy. A captured value that is, holds or keeps
+a `nocopy` part is `E0286` there (6.7).<!-- /unreleased --> Growing or shrinking a
 list and writing an element require a `var` binding (`E0235`).
 `shared [T]` is a shared list (section 6.3). The list methods are listed in
 section 9.3.
@@ -4313,7 +4317,14 @@ Any other capture, by a lambda bound to a `val` or `var`, returned, stored
 in a field, list or map, passed to a callee that keeps it, or by a spawn
 that is not surely awaited, is `E0286`. The rule covers a `val` binding or
 parameter whose type is a `nocopy` object or holds one by value (in a
-field, a fixed array, an optional, a tuple or an enum payload). It does not
+field, a fixed array, an optional, a tuple or an enum payload).<!-- unreleased --> A value that
+keeps a `nocopy` part in a list, a map or a set it owns (an object with a
+field `[Account]` whose accounts each hold a lock, a `Map[Int, Session]` of
+`nocopy` sessions, a map of interface values with an implementor that owns
+such a list) is captured the same way: the closure or the thread
+borrows it in those two places and never copies or drops what the list or
+the map holds; anywhere else the capture is `E0286`, or `E0328` when the
+value holds a list (6.8).<!-- /unreleased --> It does not
 cover a `var` binding, which a closure shares through its counted cell
 (3.7), a `heap` binding, `shared` values and pointers, or a binding that is
 itself a `Mutex`, a `Channel`, an `RWLock` or an `Arena` (or an optional of
@@ -8756,7 +8767,10 @@ value (or a value holding one), which the thread borrows from its binding
 without copying or dropping it (`E0286`, 6.7). For a `nocopy` value the
 await must be sure: a later statement of the same block that always runs,
 with no `return`, `break` or `continue` before it that could leave the
-block; to hand one to a thread that may outlive the block, make it `shared`
+block<!-- unreleased -->, and one that names the binding of the spawn (an `await` of another
+task bound to the same name in a nested block does not count, and a `var`
+handle counts only when the rest of the block does nothing with it but
+`await` it, since an assignment could give it another task)<!-- /unreleased -->; to hand one to a thread that may outlive the block, make it `shared`
 (and guard it with a `Mutex` when both threads use it). A thread that
 writes a captured `var`, or an object through a captured binding, races
 with the code that started it unless that code reads it only after the

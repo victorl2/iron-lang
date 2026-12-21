@@ -1,0 +1,15 @@
+// expect: E0286 every build
+// The pair holds a list of accounts with locks. A stored closure would
+// keep its own copy of the pair, and the locks have one owner.
+object Account {
+    val balance: Mutex[Int]
+    val owner: String
+}
+
+func size(book: (Int, [Account])) -> Int { return 1 }
+
+func main() {
+    val book = (1, [Account(Mutex(100), "first owner of the book, long enough")])
+    val count = func() -> Int { return size(book) }
+    println("{count()} {size(book)}")
+}

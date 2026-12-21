@@ -1,0 +1,20 @@
+// expect: E0286 every build
+// A closure bound to a name keeps what it captures. The map holds nocopy
+// sessions, so the closure cannot keep a copy of it.
+nocopy object Session {
+    val id: Int
+    val peer: String
+    drop { println("closed {self.id}") }
+}
+
+func open() -> Map[Int, Session] {
+    var m: Map[Int, Session] = Map()
+    m.put(1, Session(1, "first peer of the registry, long enough"))
+    return m
+}
+
+func main() {
+    val sessions = open()
+    val count = func() -> Int { return sessions.len() }
+    println("{count()} {sessions.len()}")
+}

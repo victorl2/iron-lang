@@ -193,6 +193,27 @@ static const struct Iron_Type *capture_nocopy_part(const Iron_CaptureEntry *c) {
     return iron_type_nocopy_part(c->type);
 }
 
+/* The nocopy part a captured value keeps in a list, a map or a set it owns
+ * (an object with a `[Locked]` field, a map of them, a list of lists, a
+ * map of interface values with an implementor that owns such a list), when
+ * it holds none by value (#2400). The env's copy of such a value copied
+ * the container element by element, and a nocopy element has no copy: the
+ * clone shared each lock, channel and nocopy object with the binding and
+ * the end of the closure or the task destroyed them under it. Such a
+ * capture is a borrow like one of the nocopy part itself. A global is not
+ * copied into an env: the body reads it where it is. */
+static const struct Iron_Type *capture_kept_nocopy_part(const Iron_CaptureEntry *c) {
+    if (!c || c->is_mutable || capture_nocopy_part(c)) return NULL;
+    if (c->sym && c->sym->decl_node && c->sym->decl_node->kind == IRON_NODE_VAL_DECL) {
+        Iron_ValDecl *vd = (Iron_ValDecl *)c->sym->decl_node;
+        if (vd->is_global || (vd->init && vd->init->kind == IRON_NODE_HEAP)) return NULL;
+    }
+    const struct Iron_Type *t = c->type;
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (iron_type_is_shared_handle(t)) return NULL;
+    return iron_type_kept_nocopy_part(c->type);
+}
+
 /* ── Does a callee keep a closure it is given? ───────────────────────────
  *
  * A function-typed parameter escapes when the body uses it other than by
@@ -445,6 +466,20 @@ static void compute_param_escapes(CaptureCtx *ctx) {
 
 /* ── Is a spawn surely awaited in its block? ─────────────────────────────── */
 
+/* The declaration (`val h = spawn ...`) whose await is being looked for.
+ * The walks below carry the handle's name; a later binding of the same
+ * name in a nested block is another task, and awaiting that one leaves the
+ * first running (#2593). */
+static _Thread_local const Iron_Node *t_awaited_decl;
+
+/* Is `handle` the name of the task being looked for? */
+static bool names_awaited_task(const Iron_Node *handle, const char *name) {
+    if (!handle || handle->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)handle;
+    if (!id->name || strcmp(id->name, name) != 0) return false;
+    return !t_awaited_decl || (id->resolved_sym && id->resolved_sym->decl_node == t_awaited_decl);
+}
+
 /* Does evaluating expression `n` always await `name`? (`a && await t`
  * may skip the await; closures and spawn bodies run elsewhere.) */
 static bool expr_surely_awaits(Iron_Node *n, const char *name) {
@@ -452,8 +487,7 @@ static bool expr_surely_awaits(Iron_Node *n, const char *name) {
     switch ((int)n->kind) {
         case IRON_NODE_AWAIT: {
             Iron_AwaitExpr *ae = (Iron_AwaitExpr *)n;
-            if (ae->handle && ae->handle->kind == IRON_NODE_IDENT &&
-                strcmp(((Iron_Ident *)ae->handle)->name, name) == 0)
+            if (names_awaited_task(ae->handle, name))
                 return true;
             return expr_surely_awaits(ae->handle, name);
         }
@@ -579,8 +613,7 @@ static void try_await_post(Iron_Visitor *v, Iron_Node *n) {
     TryAwaitWalk *w = (TryAwaitWalk *)v->ctx;
     if (n->kind == IRON_NODE_AWAIT) {
         Iron_AwaitExpr *ae = (Iron_AwaitExpr *)n;
-        if (ae->handle && ae->handle->kind == IRON_NODE_IDENT &&
-            strcmp(((Iron_Ident *)ae->handle)->name, w->name) == 0)
+        if (names_awaited_task(ae->handle, w->name))
             w->awaited = true;
     } else if (n->kind == IRON_NODE_UNARY && (int)((Iron_UnaryExpr *)n)->op == IRON_TOK_TRY) {
         if (!w->awaited) w->exits_first = true;
@@ -593,16 +626,52 @@ static bool try_exits_before_await(Iron_Node *st, const char *name) {
     return w.exits_first;
 }
 
+/* A `var` handle can be given another task before its await (`t = u.take()`,
+ * an assignment in a lambda, a `var` parameter of a callee), and the await
+ * then joins that one while the spawn keeps running. Such a handle counts
+ * only when the rest of the block does nothing with it but await it:
+ * every mention of the variable is the operand of an `await`. */
+typedef struct { const Iron_Node *decl; const char *name; int uses; int awaits; } HandleUseWalk;
+static bool handle_use_visit(Iron_Visitor *v, Iron_Node *n) {
+    HandleUseWalk *w = (HandleUseWalk *)v->ctx;
+    if (n->kind == IRON_NODE_AWAIT) {
+        const Iron_Node *h = ((Iron_AwaitExpr *)n)->handle;
+        if (h && h->kind == IRON_NODE_IDENT && ((const Iron_Ident *)h)->resolved_sym &&
+            ((const Iron_Ident *)h)->resolved_sym->decl_node == w->decl)
+            w->awaits++;
+    } else if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Ident *id = (const Iron_Ident *)n;
+        if (id->resolved_sym ? id->resolved_sym->decl_node == w->decl
+                             : (id->name && strcmp(id->name, w->name) == 0))
+            w->uses++;
+    }
+    return true;
+}
+static bool var_handle_only_awaited(Iron_Block *blk, int i, const char *name) {
+    HandleUseWalk w = { blk->stmts[i], name, 0, 0 };
+    Iron_Visitor v = { &w, handle_use_visit, NULL };
+    for (int j = i + 1; j < blk->stmt_count; j++) iron_ast_walk(blk->stmts[j], &v);
+    return w.uses == w.awaits;
+}
+
 /* The spawn bound by stmts[i] (`val h = spawn ...`) is awaited by a later
  * statement of the same block that always runs once the spawn has. */
 static bool spawn_surely_awaited(Iron_Block *blk, int i, const char *name) {
+    const Iron_Node *outer = t_awaited_decl;
+    bool sure = false;
+    if (blk->stmts[i]->kind == IRON_NODE_VAR_DECL && !var_handle_only_awaited(blk, i, name))
+        return false;
+    t_awaited_decl = blk->stmts[i];
     for (int j = i + 1; j < blk->stmt_count; j++) {
         if (stmt_surely_awaits(blk->stmts[j], name) &&
-            !try_exits_before_await(blk->stmts[j], name))
-            return true;
-        if (stmt_may_exit(blk->stmts[j], false)) return false;
+            !try_exits_before_await(blk->stmts[j], name)) {
+            sure = true;
+            break;
+        }
+        if (stmt_may_exit(blk->stmts[j], false)) break;
     }
-    return false;
+    t_awaited_decl = outer;
+    return sure;
 }
 
 /* ── The E0286 report ─────────────────────────────────────────────────────── */
@@ -694,6 +763,9 @@ static void report_nocopy_capture(CaptureCtx *ctx, const Iron_CaptureEntry *c,
     else if (direct)
         snprintf(rel, sizeof(rel), "`%s` is %s here; %s is nocopy, so it has a single owner",
                  name, is_param ? "a parameter" : "declared", tn);
+    else if (nc->kind == IRON_TYPE_INTERFACE)
+        snprintf(rel, sizeof(rel), "`%s` is %s here; it holds a %s value, which cannot be copied, so it has a single owner",
+                 name, is_param ? "a parameter" : "declared", iron_type_to_string(nc, ctx->arena));
     else
         snprintf(rel, sizeof(rel), "`%s` is %s here; it holds a %s, which is nocopy, so it has a single owner",
                  name, is_param ? "a parameter" : "declared", tn);
@@ -1226,8 +1298,13 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
         for (int ci = 0; ci < count; ci++) {
             const struct Iron_Type *nc = capture_nocopy_part(&arr[ci]);
             if (!nc) {
-                if (ctx->lambda_use == LUSE_ARG_BORROW && capture_borrows_interface(&arr[ci]))
+                const struct Iron_Type *kept = capture_kept_nocopy_part(&arr[ci]);
+                if (ctx->lambda_use == LUSE_ARG_BORROW &&
+                    (kept || capture_borrows_interface(&arr[ci])))
                     arr[ci].is_borrowed = true;
+                else if (kept && !capture_only_borrows(&arr[ci]))
+                    /* (one that holds a list is E0328, reported above) */
+                    report_nocopy_capture(ctx, &arr[ci], kept, NOCOPY_CAPTURE_CLOSURE, le->span);
                 continue;
             }
             if (ctx->lambda_use == LUSE_ARG_BORROW) arr[ci].is_borrowed = true;
@@ -1321,8 +1398,12 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
             const struct Iron_Type *nc = capture_nocopy_part(&arr[ci]);
             if (!nc) {
                 /* (an interface value is borrowed the same way, #1376) */
-                if (ctx->spawn_strict_await && capture_borrows_interface(&arr[ci]))
+                const struct Iron_Type *kept = capture_kept_nocopy_part(&arr[ci]);
+                if (ctx->spawn_strict_await && (kept || capture_borrows_interface(&arr[ci])))
                     arr[ci].is_borrowed = true;
+                else if (kept && !capture_only_borrows(&arr[ci]))
+                    /* (one that holds a list is E0328, reported above) */
+                    report_nocopy_capture(ctx, &arr[ci], kept, NOCOPY_CAPTURE_SPAWN, ss->span);
                 continue;
             }
             if (ctx->spawn_strict_await) arr[ci].is_borrowed = true;

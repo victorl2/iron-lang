@@ -8,6 +8,12 @@
 # enough" where the result changes when it was not.
 tests/ci/test_opt_parity_scheduling.py 5
 tests/compile_fail/borrow/match_view_task_reads.iron 1
+tests/conventional/reject/tasks/await_of_another_task_with_the_same_name.iron 2
+tests/conventional/reject/tasks/handle_given_another_task_before_the_await.iron 2
+tests/conventional/reject/tasks/lock_registry_in_detached_task.iron 1
+tests/conventional/reject/tasks/seat_of_locked_accounts_in_detached_task.iron 1
+tests/conventional/reject/tasks/session_handle_given_another_task_before_the_await.iron 2
+tests/conventional/reject/tasks/session_map_in_detached_task.iron 1
 tests/fuzz/lsp_fuzz.py 2
 tests/fuzz/pf_http.py 1
 tests/fuzz/pf_mathlib.py 2

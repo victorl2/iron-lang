@@ -1,0 +1,43 @@
+// expect: E0286 every build
+// The stores are interface values in a map, and one implementor keeps
+// nocopy sessions in a map of its own. A stored closure would hold a copy
+// of the stores, and with it a second owner of every session.
+nocopy object Session {
+    val id: Int
+    val peer: String
+    drop { println("closed {self.id}") }
+}
+
+interface Store {
+    readonly func size() -> Int
+}
+
+object MemStore impl Store {
+    val sessions: Map[Int, Session]
+    val n: Int
+    readonly func size() -> Int { return self.sessions.len() }
+}
+
+object NoStore impl Store {
+    val n: Int
+    readonly func size() -> Int { return self.n }
+}
+
+func open() -> Map[Int, Session] {
+    var sessions: Map[Int, Session] = Map()
+    sessions.put(1, Session(1, "first peer, long enough for the heap"))
+    return sessions
+}
+
+func stores() -> Map[Int, Store] {
+    var m: Map[Int, Store] = Map()
+    m.put(1, MemStore(open(), 1))
+    m.put(2, NoStore(4))
+    return m
+}
+
+func main() {
+    val all = stores()
+    val count = func() -> Int { return all.len() }
+    println("{count()} {all.len()}")
+}

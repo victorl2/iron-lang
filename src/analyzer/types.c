@@ -843,7 +843,7 @@ void iron_type_set_program(const void *program) {
 }
 
 static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, int depth,
-                                    bool include_handles, bool through_containers);
+                                    bool include_handles, int through_containers);
 
 static bool object_names_iface(const Iron_ObjectDecl *od, const char *iface) {
     for (int j = 0; j < od->implements_count; j++)
@@ -867,7 +867,7 @@ static const Iron_ObjectDecl *object_decl_named(const Iron_Program *p, int n, co
  * holds a nocopy part; NULL when none does. */
 static const Iron_ObjectDecl *iface_nocopy_impl(const Iron_InterfaceDecl *iface,
                                                 const Iron_Type **path, int depth,
-                                                const Iron_Type **part) {
+                                                const Iron_Type **part, int through_containers) {
     const Iron_Program *p = g_impl_program;
     if (!p || !iface || !iface->name) return NULL;
     int n = p->decl_count + p->prelude_decl_count;
@@ -883,7 +883,8 @@ static const Iron_ObjectDecl *iface_nocopy_impl(const Iron_InterfaceDecl *iface,
         memset(&probe, 0, sizeof(probe));
         probe.kind = IRON_TYPE_OBJECT;
         probe.object.decl = (Iron_ObjectDecl *)od;
-        const Iron_Type *r = od->is_nocopy ? NULL : nocopy_part(&probe, path, depth, false, false);
+        const Iron_Type *r = od->is_nocopy ? NULL
+                           : nocopy_part(&probe, path, depth, false, through_containers);
         if (od->is_nocopy || r) {
             if (part) *part = r;
             return od;
@@ -922,7 +923,7 @@ static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *ifac
     }
     for (size_t i = 0; i < g_iface_cache_n; i++)
         if (g_iface_cache[i].key == iface) return g_iface_cache[i].value;
-    const Iron_ObjectDecl *r = iface_nocopy_impl(iface, path, depth, NULL);
+    const Iron_ObjectDecl *r = iface_nocopy_impl(iface, path, depth, NULL, 0);
     if (g_iface_cache_n == g_iface_cache_cap) {
         size_t cap = g_iface_cache_cap ? g_iface_cache_cap * 2 : 16;
         IfaceNocopyEntry *grown = realloc(g_iface_cache, cap * sizeof(*grown));
@@ -943,6 +944,13 @@ const struct Iron_ObjectDecl *iron_type_iface_nocopy_impl(const Iron_Type *iface
     return iface_nocopy_cached(iface->interface.decl, path, 1);
 }
 
+const struct Iron_ObjectDecl *iron_type_iface_keeping_impl(const Iron_Type *iface) {
+    if (!iface || iface->kind != IRON_TYPE_INTERFACE) return NULL;
+    const Iron_Type *path[64];
+    path[0] = iface;
+    return iface_nocopy_impl(iface->interface.decl, path, 1, NULL, 2);
+}
+
 /* The nocopy object type `t` is or holds by value (through fields, fixed
  * arrays, optionals, tuples and enum payloads), or NULL. A dynamic list is
  * left to the list rule (E0328); rc, weak rc and pointers share. The
@@ -954,7 +962,7 @@ const struct Iron_ObjectDecl *iron_type_iface_nocopy_impl(const Iron_Type *iface
  * parameter ABI (include_handles, iron_type_lent_part) leaves interfaces
  * out: an interface parameter stays a value the callee does not drop. */
 static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, int depth,
-                                    bool include_handles, bool through_containers) {
+                                    bool include_handles, int through_containers) {
     if (!t || depth >= 64) return NULL;
     /* Recursive aggregate types are graphs, not trees.  The old depth limit
      * expanded every payload branch before reaching depth 16, making enums
@@ -1013,7 +1021,12 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, 
                     if (path[i]->interface.decl == t->interface.decl) return NULL;
                     nested = true;
                 }
-            if (nested) return iface_nocopy_impl(t->interface.decl, path, depth + 1, NULL) ? t : NULL;
+            /* (level 2: an implementor that keeps the part in a list, a
+             * map or a set counts as well, #2400; not cached, the cache
+             * answers for the part held by value) */
+            if (nested || through_containers == 2)
+                return iface_nocopy_impl(t->interface.decl, path, depth + 1, NULL,
+                                         through_containers == 2 ? 2 : 0) ? t : NULL;
             return iface_nocopy_cached(t->interface.decl, path, depth + 1) ? t : NULL;
         }
         default:
@@ -1289,19 +1302,24 @@ bool iron_type_map_value_lends(const Iron_Type *t) {
 
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t) {
     const Iron_Type *path[64];
-    return nocopy_part(t, path, 0, false, false);
+    return nocopy_part(t, path, 0, false, 0);
 }
 
 const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t) {
     const Iron_Type *path[64];
-    return nocopy_part(t, path, 0, false, true);
+    return nocopy_part(t, path, 0, false, 1);
+}
+
+const Iron_Type *iron_type_kept_nocopy_part(const Iron_Type *t) {
+    const Iron_Type *path[64];
+    return nocopy_part(t, path, 0, false, 2);
 }
 
 /* Reference-counted resource handles also lend at a parameter boundary.
  * Their separate closure-capture convention retains a handle instead. */
 const Iron_Type *iron_type_lent_part(const Iron_Type *t) {
     const Iron_Type *path[64];
-    return nocopy_part(t, path, 0, true, false);
+    return nocopy_part(t, path, 0, true, 0);
 }
 
 bool iron_type_is_void_pointer(const Iron_Type *t) {

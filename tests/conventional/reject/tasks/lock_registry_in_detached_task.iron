@@ -1,0 +1,27 @@
+// expect: E0286 every build
+// The registry keeps its accounts, each with a lock, in a map. A task that
+// is not awaited would need its own copy of the map, and a lock held in an
+// account has one owner.
+import time
+
+object Account {
+    val balance: Mutex[Int]
+    val owner: String
+}
+
+object Registry {
+    val accounts: Map[Int, Account]
+}
+
+func open() -> Map[Int, Account] {
+    var m: Map[Int, Account] = Map()
+    m.put(1, Account(Mutex(100), "first owner of the registry, long enough"))
+    return m
+}
+
+func main() {
+    val r = Registry(open())
+    spawn("report") { println("{r.accounts.len()} accounts") }
+    Time.sleep(20)
+    println("{r.accounts.len()}")
+}
