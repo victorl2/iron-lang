@@ -285,8 +285,10 @@ func redo_ladder() {
 }
 
 -- An element with a `drop` block and an enum whose payload is a String:
--- kept by what it owns, and the block runs once, when the element is
--- replaced.
+-- kept by what it owns. The element of another round is replaced: the
+-- block runs once, when it is replaced, and its round reads the new one.
+-- (Replacing the element of the round under way stops the program before
+-- the block runs, #2382: borrow_for_element_drops.)
 enum Kind { Plain, Named(String) }
 object Tagged {
     var label: String
@@ -299,14 +301,16 @@ object Tagged {
 }
 object Tags {
     var rows: [Tagged]
-    var hook: func() -> Void
+    var hook: func(Int) -> Void
     init() {
         self.rows = [Tagged(1), Tagged(2)]
-        self.hook = func() {}
+        self.hook = func(i: Int) {}
     }
     func show() {
+        var i = 0
         for r in self.rows {
-            self.hook()
+            self.hook(i)
+            i = i + 1
             println(r.label.upper())
             match r.kind {
                 Kind.Named(s) -> println(s.upper())
@@ -316,9 +320,8 @@ object Tags {
     }
 }
 var tags = Tags()
-func redo_tags() {
-    tags.rows[0] = Tagged(5)
-    tags.rows[1] = Tagged(6)
+func redo_tags(i: Int) {
+    tags.rows[(i + 1) % 2] = Tagged(i + 5)
 }
 
 -- A list that is a local of the function: nothing the round calls can

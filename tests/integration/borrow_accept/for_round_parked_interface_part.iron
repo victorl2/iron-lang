@@ -1,0 +1,59 @@
+-- #2382 with #2326: the element holds an interface value whose implementor
+-- holds an object with a `drop` block, and code the round runs gives the
+-- field another implementor. The round holds the place of the field: the
+-- value that is replaced is parked for the round and its `drop` block runs
+-- after the round's last read of the variable. The guard of the round lets
+-- it go.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Token {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+interface Shape {
+    readonly func tag() -> String
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func tag() -> String { return self.tok.label }
+}
+object Other impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func tag() -> String { return "other {self.n}" }
+}
+object Holder {
+    var sh: Shape
+    var n: Int
+    init(i: Int) {
+        self.sh = Small(i)
+        self.n = i
+    }
+}
+object Store {
+    var xs: [Holder]
+    var hook: func(Int) -> Void
+    init() {
+        self.xs = [Holder(0), Holder(1)]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("{x.sh.tag().upper()} {x.n}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change(i: Int) {
+    store.xs[i].sh = Other(i + 10)
+}
+func main() {
+    store.run()
+    println("before")
+    store.hook = change
+    store.run()
+}

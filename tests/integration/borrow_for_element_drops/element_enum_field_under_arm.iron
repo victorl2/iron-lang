@@ -1,0 +1,60 @@
+-- Default build only
+-- #2382: the element holds an enum whose payload has a `drop` block, and
+-- an arm of a match on that field runs code that gives the field another
+-- value. The loop is over a view of the list, so the round holds nothing
+-- (over the list itself it holds the place of the field, and the value
+-- waits for the round: borrow_accept/for_round_parked_under_arm.iron).
+-- The arm holds the field: the value that is replaced would be parked for
+-- the arm and its `drop` block would run when the arm ends, under the
+-- round, whose variable reads the payload afterwards. The guard of the
+-- round is asked before the value is parked.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+enum Pay { One(Res), None }
+object Holder {
+    var pay: Pay
+    var n: Int
+    init(i: Int) {
+        self.pay = Pay.One(Res(i))
+        self.n = i
+    }
+}
+object Store {
+    var rows: [Holder]
+    var hook: func(Int) -> Void
+    init() {
+        self.rows = [Holder(0), Holder(1)]
+        self.hook = func(i: Int) {}
+    }
+}
+var store = Store()
+func scan(v: View[Holder]) {
+    var i = 0
+    for x in v {
+        match x.pay {
+            Pay.One(r) -> {
+                store.hook(i)
+                println("in the arm {r.label.upper()}")
+            }
+            Pay.None -> { println("none") }
+        }
+        match x.pay {
+            Pay.One(r) -> { println("{r.label.upper()} {x.n}") }
+            Pay.None -> { println("none {x.n}") }
+        }
+        i = i + 1
+    }
+}
+func change(i: Int) {
+    store.rows[i].pay = Pay.None
+}
+func main() {
+    scan(store.rows.view())
+    println("before")
+    store.hook = change
+    scan(store.rows.view())
+}

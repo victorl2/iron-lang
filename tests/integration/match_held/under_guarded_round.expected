@@ -1,0 +1,36 @@
+in the arm NAME NUMBER 100 LONG ENOUGH FOR THE HEAP
+NAME NUMBER 0 LONG ENOUGH FOR THE HEAP 0
+in the arm NAME NUMBER 101 LONG ENOUGH FOR THE HEAP
+NAME NUMBER 1 LONG ENOUGH FOR THE HEAP 1
+-- apart
+in the arm NAME NUMBER 30 LONG ENOUGH FOR THE HEAP
+drop name number 30 long enough for the heap
+NAME NUMBER 20 LONG ENOUGH FOR THE HEAP 20
+in the arm NAME NUMBER 31 LONG ENOUGH FOR THE HEAP
+drop name number 31 long enough for the heap
+NAME NUMBER 21 LONG ENOUGH FOR THE HEAP 21
+-- other
+in the arm NAME NUMBER 41 LONG ENOUGH FOR THE HEAP
+drop name number 41 long enough for the heap
+NAME NUMBER 40 LONG ENOUGH FOR THE HEAP 40
+in the arm NAME NUMBER 40 LONG ENOUGH FOR THE HEAP
+drop name number 40 long enough for the heap
+none 41
+-- done
+NAME NUMBER 60 LONG ENOUGH FOR THE HEAP 60
+in the arm NAME NUMBER 60 LONG ENOUGH FOR THE HEAP
+drop name number 60 long enough for the heap
+NAME NUMBER 61 LONG ENOUGH FOR THE HEAP 61
+in the arm NAME NUMBER 61 LONG ENOUGH FOR THE HEAP
+drop name number 61 long enough for the heap
+-- end
+drop name number 70 long enough for the heap
+drop name number 71 long enough for the heap
+drop name number 50 long enough for the heap
+drop name number 51 long enough for the heap
+drop name number 20 long enough for the heap
+drop name number 21 long enough for the heap
+drop name number 10 long enough for the heap
+drop name number 11 long enough for the heap
+drop name number 0 long enough for the heap
+drop name number 1 long enough for the heap

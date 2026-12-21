@@ -1,0 +1,57 @@
+-- #2382 with #2326: the element holds an enum whose payload has a `drop`
+-- block, and an arm of a match on that field runs code that gives the field
+-- another value. The arm holds the field, and so does the round: the value
+-- that is replaced is parked for both, and its `drop` block runs when the
+-- round has read its variable for the last time, not when the arm ends.
+-- (Over a view the round holds nothing and the program stops:
+-- borrow_for_element_drops/element_enum_field_under_arm.iron.)
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+enum Pay { One(Res), None }
+object Holder {
+    var pay: Pay
+    var n: Int
+    init(i: Int) {
+        self.pay = Pay.One(Res(i))
+        self.n = i
+    }
+}
+object Store {
+    var rows: [Holder]
+    var hook: func(Int) -> Void
+    init() {
+        self.rows = [Holder(0), Holder(1)]
+        self.hook = func(i: Int) {}
+    }
+    func scan() {
+        var i = 0
+        for x in self.rows {
+            match x.pay {
+                Pay.One(r) -> {
+                    self.hook(i)
+                    println("in the arm {r.label.upper()}")
+                }
+                Pay.None -> { println("none") }
+            }
+            match x.pay {
+                Pay.One(r) -> { println("{r.label.upper()} {x.n}") }
+                Pay.None -> { println("none {x.n}") }
+            }
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change(i: Int) {
+    store.rows[i].pay = Pay.None
+}
+func main() {
+    store.scan()
+    println("before")
+    store.hook = change
+    store.scan()
+}

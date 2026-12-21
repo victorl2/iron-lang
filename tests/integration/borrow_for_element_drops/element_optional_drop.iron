@@ -1,0 +1,42 @@
+-- #2382: the object with a `drop` block is the value of an optional field of
+-- the element, which code the round runs sets to null.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Token {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Slot {
+    var tok: Token?
+    init(i: Int) { self.tok = Token(i) }
+}
+func label_of(t: Token?) -> String {
+    if t != null { return t.label }
+    return "none"
+}
+object Store {
+    var xs: [Slot]
+    var hook: func(Int) -> Void
+    init() {
+        self.xs = [Slot(0), Slot(1)]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println(label_of(x.tok))
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change(i: Int) {
+    store.xs[i].tok = null
+}
+func main() {
+    store.run()
+    println("before")
+    store.hook = change
+    store.run()
+}

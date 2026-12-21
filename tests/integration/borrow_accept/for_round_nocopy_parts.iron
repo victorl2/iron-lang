@@ -43,9 +43,10 @@ func spare_len(n: Named?) -> Int {
     return 0
 }
 
--- A `nocopy` object with a `drop` block: the block runs when the element
--- is replaced, and the variable goes on reading the bytes it has, whose
--- String the round retained (#2382 is about the block running then).
+-- A `nocopy` object with a `drop` block: the round guards the element it
+-- reads, and replacing that one stops the program before the block runs
+-- (#2382, borrow_for_element_drops/element_nocopy_drop.iron). Another
+-- element is replaced here: its block runs, and the round reads its own.
 nocopy object Res {
     var label: String
     init(i: Int) { self.label = name(i) }
@@ -235,7 +236,7 @@ func new_ticket(i: Int) { store.tickets[i] = Ticket(i + 100000) }
 func new_name(i: Int) { store.names[i] = Named(i + 100000) }
 func new_badge(i: Int) { store.badges[i] = Badge(i + 100000) }
 func no_spare(i: Int) { store.badges[i].spare = null }
-func new_res(i: Int) { store.res[i] = Res(i + 100000) }
+func new_res(i: Int) { store.res[1 - i] = Res(i + 100000) }
 func new_crate_note(i: Int) { store.crates[i].note = name(i + 100000) }
 func next_crate(i: Int) { store.crates[(i + 1) % 2] = Crate(i + 100000) }
 func new_shelf(i: Int) { store.shelves[i] = Shelf(i + 100000) }

@@ -1,0 +1,45 @@
+item NAME NUMBER 100 LONG ENOUGH FOR THE HEAP
+item again NAME NUMBER 100 LONG ENOUGH FOR THE HEAP
+drop name number 1 long enough for the heap
+item NAME NUMBER 101 LONG ENOUGH FOR THE HEAP
+item again NAME NUMBER 101 LONG ENOUGH FOR THE HEAP
+drop name number 2 long enough for the heap
+item empty
+item again empty
+drop name number 100 long enough for the heap
+item empty
+item again empty
+drop name number 101 long enough for the heap
+row NAME NUMBER 200 LONG ENOUGH FOR THE HEAP 3
+row again NAME NUMBER 200 LONG ENOUGH FOR THE HEAP
+drop name number 3 long enough for the heap
+row NAME NUMBER 201 LONG ENOUGH FOR THE HEAP 4
+row again NAME NUMBER 201 LONG ENOUGH FOR THE HEAP
+drop name number 4 long enough for the heap
+inner NAME NUMBER 200 LONG ENOUGH FOR THE HEAP
+inner done
+outer NAME NUMBER 200 LONG ENOUGH FOR THE HEAP 3
+drop name number 200 long enough for the heap
+inner NAME NUMBER 201 LONG ENOUGH FOR THE HEAP
+inner done
+outer NAME NUMBER 201 LONG ENOUGH FOR THE HEAP 4
+drop name number 201 long enough for the heap
+row empty 3
+row again empty
+drop name number 200 long enough for the heap
+row empty 4
+row again empty
+drop name number 201 long enough for the heap
+frame NAME NUMBER 5 LONG ENOUGH FOR THE HEAP 5
+frame again NAME NUMBER 5 LONG ENOUGH FOR THE HEAP
+drop name number 5 long enough for the heap
+frame NAME NUMBER 6 LONG ENOUGH FOR THE HEAP 6
+frame again NAME NUMBER 6 LONG ENOUGH FOR THE HEAP
+drop name number 6 long enough for the heap
+frame NAME NUMBER 300 LONG ENOUGH FOR THE HEAP 5
+frame again NAME NUMBER 300 LONG ENOUGH FOR THE HEAP
+drop name number 300 long enough for the heap
+frame NAME NUMBER 301 LONG ENOUGH FOR THE HEAP 6
+frame again NAME NUMBER 301 LONG ENOUGH FOR THE HEAP
+drop name number 301 long enough for the heap
+end

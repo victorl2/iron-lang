@@ -1,0 +1,64 @@
+-- Default build only: the checker follows the call that lends the field
+-- (E0377).
+-- #2382 with #2326: the element holds an interface value whose implementor
+-- holds an object with a `drop` block. Code the round runs lends the field
+-- to a function by value, and that function runs code that gives the field
+-- another implementor. The call holds the field, and so does the round:
+-- the value that is replaced is parked for both, and its `drop` block runs
+-- when the round has read its variable for the last time, not when the
+-- call ends.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+interface Shape {
+    readonly func tag() -> String
+}
+object Small impl Shape {
+    var res: Res
+    init(i: Int) { self.res = Res(i) }
+    readonly func tag() -> String { return self.res.label }
+}
+object Other impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func tag() -> String { return "other {self.n}" }
+}
+object Holder {
+    var sh: Shape
+    var n: Int
+    init(i: Int) {
+        self.sh = Small(i)
+        self.n = i
+    }
+}
+var rows: [Holder] = [Holder(0), Holder(1)]
+var hook: func(Int) -> Void = func(i: Int) {}
+var setter: func(Int) -> Void = func(i: Int) {}
+func replace(i: Int) {
+    rows[i].sh = Other(i + 10)
+}
+func consume(s: Shape, i: Int) {
+    setter(i)
+    println("in the call {s.tag().upper()}")
+}
+func lend(i: Int) {
+    consume(rows[i].sh, i)
+}
+func scan() {
+    var i = 0
+    for x in rows {
+        hook(i)
+        println("{x.sh.tag().upper()} {x.n}")
+        i = i + 1
+    }
+}
+func main() {
+    hook = lend
+    scan()
+    println("before")
+    setter = replace
+    scan()
+}

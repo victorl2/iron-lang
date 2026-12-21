@@ -1,0 +1,48 @@
+-- Panic: pop() of an element that is in use
+-- #2382: the objects with a `drop` block lie in a bounded vector the element
+-- holds, and code the round runs pops one: whoever takes it drops it, under
+-- the round. The program stops with the panic of pop(). A push adds one and
+-- releases nothing: the first call of the hook goes on.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Token {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Bag {
+    var toks: [Token; <= 4]
+    init(i: Int) { self.toks = [Token(i), Token(i + 100)] }
+}
+func discard(t: Token) {
+    println("popped")
+}
+object Store {
+    var xs: [Bag]
+    var hook: func(Int) -> Void
+    init() {
+        self.xs = [Bag(0), Bag(1)]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("{x.toks[0].label.upper()} {x.toks.len()}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func add(i: Int) {
+    store.xs[i].toks.push(Token(i + 200))
+}
+func change(i: Int) {
+    discard(store.xs[i].toks.pop())
+}
+func main() {
+    store.hook = add
+    store.run()
+    println("before")
+    store.hook = change
+    store.run()
+}

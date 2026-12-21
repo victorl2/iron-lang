@@ -610,6 +610,13 @@ static struct {
     /* The copy of the element a round of a `for` loop reads
      * (iron_round_hold, #2218) and its size, else NULL and 0. */
     void *rcopy; size_t rsize;
+    /* The hold of a round of a `for` loop on a part of its element
+     * (iron_match_hold_round, #2326): it lasts as long as the round.
+     * `home` is the place the hold was taken at, inside the list: `place`
+     * follows the value to the copy it is released from, and once the
+     * value is parked the hold is known by `home` alone. `psize` is the
+     * size of the value held there. */
+    bool round; const void *home; size_t psize;
 } *s_holds;
 static size_t s_nholds, s_holdcap;
 
@@ -622,11 +629,14 @@ static size_t s_nholds, s_holdcap;
  * with no order) counts until it is taken back. Under the pin lock. */
 _Atomic uint64_t iron_lent_guard_count;
 static struct {
-    const void *key; uintptr_t at; size_t size; bool whole;
+    const void *key; uintptr_t at; size_t size; bool whole; bool round;
     /* The bytes an operation reads a copy of, for a change made to them
      * where they are (iron_lent_copy_guard, #2391). Such an entry does
      * not answer for a release. */
     bool copy;
+    /* The slot of the round's keep, which the keys of the holds of that
+     * round lie in (iron_lent_guard_round_held), else 0 and 0. */
+    uintptr_t slot; size_t slot_size;
 } *s_guards;
 static size_t s_nguards, s_guardcap;
 
@@ -645,19 +655,91 @@ static bool guard_armed(size_t g) {
  * keeps (`whole`): they share a byte with them. The object can be all of
  * its only field, and nothing releases it as a whole while its hold is
  * armed (an assignment of the element parks it, the pin of the list stops
- * the rest). Called with the pin lock held. */
-static bool guards_hit(uintptr_t lo, size_t size) {
+ * the rest). The guard of a round (`round`, #2382) is on the element a
+ * `for` variable is the bytes of, and counts only for a release that runs
+ * a `drop` block (`drops`): the round keeps the locks and the objects
+ * without one in the element by what they own. Called with the pin lock
+ * held. */
+static _Thread_local bool s_guard_hit_round;
+
+/* Are the `size` bytes at `lo` no concern of the guard at `g`, because
+ * its own round holds them by their place? Its holds are those whose keys
+ * lie in the slot of its keep. Two cases. The round has parked the value
+ * of a place the bytes lie in: what is there now is another value, which
+ * the round did not read when it started. Or (`parks`) an enum or an
+ * interface value is released at the very place of a hold that has parked
+ * nothing yet: it is about to be parked for the round. Called with the pin
+ * lock held. */
+static bool guard_round_holds(size_t g, uintptr_t lo, size_t size, bool parks) {
+    if (!s_guards[g].slot_size) return false;
+    for (size_t i = 0; i < s_nholds; i++) {
+        if (!s_holds[i].round || (uintptr_t)s_holds[i].key - s_guards[g].slot >= s_guards[g].slot_size)
+            continue;
+        if (s_holds[i].parked) {
+            uintptr_t home = (uintptr_t)s_holds[i].home;
+            if (lo >= home && lo - home < s_holds[i].psize && size <= s_holds[i].psize - (lo - home))
+                return true;
+        } else if (parks && (uintptr_t)s_holds[i].place == lo) {
+            return true;
+        }
+    }
+    return false;
+}
+static bool guards_hit(uintptr_t lo, size_t size, bool drops, bool round_only, bool parks,
+                       bool held_parts) {
+    bool ends = false, hit = false;
     for (size_t g = 0; g < s_nguards; g++) {
         uintptr_t at = s_guards[g].at;
         if (s_guards[g].copy) continue;
+        if (s_guards[g].round ? !drops : round_only) continue;
+        /* What is released is an enum or an interface value, which is
+         * parked for every hold of its place (`parks`). Where the round of
+         * this guard holds the place, the value waits for the end of that
+         * round, or is no longer the one the round read (it was parked
+         * before, and the place has another value): no `drop` block of
+         * what the round reads runs under it, and its guard does not
+         * count. The hold of another round does not speak for this one:
+         * it may end first. */
+        if (s_guards[g].round && guard_round_holds(g, lo, size, parks)) continue;
+        /* What is released has its objects with a `drop` block only in
+         * enums and interface values (`held_parts`), and the round of
+         * this guard holds the places of all of those in its element
+         * (it was made with the slot of such a keep): each is parked for
+         * the round when its turn comes. A guard that lies in the bytes
+         * released has nothing left to guard, and would follow them to
+         * the copy they are released from: it ends here. */
+        if (held_parts && s_guards[g].round && s_guards[g].slot_size) {
+            if (at >= lo && at - lo < size && s_guards[g].size <= size - (at - lo)) ends = true;
+            continue;
+        }
         if (at - lo >= size && lo - at >= s_guards[g].size) continue;
         if (!s_guards[g].whole && at >= lo && s_guards[g].size <= size - (at - lo)) continue;
-        if (guard_armed(g)) return true;
+        if (guard_armed(g)) {
+            /* for the panic of the check that asked (this thread): where
+             * an operation that was lent the value and a round both guard
+             * the bytes, the operation, which is the one running, is named */
+            if (!s_guards[g].round) { s_guard_hit_round = false; return true; }
+            hit = true;
+        }
+    }
+    if (hit) { s_guard_hit_round = true; return true; }
+    /* Nothing stops the release: the guards that lie in it end. */
+    for (size_t g = s_nguards; ends && g-- > 0;) {
+        uintptr_t at = s_guards[g].at;
+        if (!s_guards[g].round || !s_guards[g].slot_size || at < lo || at - lo >= size ||
+            s_guards[g].size > size - (at - lo) || guard_round_holds(g, lo, size, parks))
+            continue;
+        s_guards[g] = s_guards[--s_nguards];
+        atomic_fetch_sub_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
+        atomic_fetch_sub_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
     }
     return false;
 }
 
-static void guard_add(const void *key, const void *addr, size_t size, bool whole, bool copy) {
+bool iron_lent_guard_hit_round(void) { return s_guard_hit_round; }
+
+static void guard_add(const void *key, const void *addr, size_t size, bool whole, bool copy,
+                      bool round, const void *slot, size_t slot_size) {
     if (!addr || size == 0) return;
     pin_lock();
     if (s_nguards == s_guardcap) {
@@ -672,6 +754,9 @@ static void guard_add(const void *key, const void *addr, size_t size, bool whole
     s_guards[s_nguards].size = size;
     s_guards[s_nguards].whole = whole;
     s_guards[s_nguards].copy = copy;
+    s_guards[s_nguards].round = round;
+    s_guards[s_nguards].slot = (uintptr_t)slot;
+    s_guards[s_nguards].slot_size = slot ? slot_size : 0;
     s_nguards++;
     atomic_fetch_add_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
     /* The moves the holds follow are followed by the guards as well. */
@@ -680,15 +765,15 @@ static void guard_add(const void *key, const void *addr, size_t size, bool whole
 }
 
 void iron_lent_guard(const void *key, const void *addr, size_t size) {
-    guard_add(key, addr, size, false, false);
+    guard_add(key, addr, size, false, false, false, NULL, 0);
 }
 
 void iron_lent_guard_object(const void *key, const void *addr, size_t size) {
-    guard_add(key, addr, size, true, false);
+    guard_add(key, addr, size, true, false, false, NULL, 0);
 }
 
 void iron_lent_copy_guard(const void *key, const void *addr, size_t size) {
-    guard_add(key, addr, size, false, true);
+    guard_add(key, addr, size, false, true, false, NULL, 0);
 }
 
 /* Do the `size` bytes at `place` lie inside bytes an operation reads a
@@ -710,6 +795,15 @@ bool iron_lent_copy_holds(const void *place, size_t size) {
     return hit;
 }
 
+void iron_lent_guard_round(const void *key, const void *addr, size_t size) {
+    guard_add(key, addr, size, true, false, true, NULL, 0);
+}
+
+void iron_lent_guard_round_held(const void *key, const void *addr, size_t size,
+                                const void *slot, size_t slot_size) {
+    guard_add(key, addr, size, true, false, true, slot, slot_size);
+}
+
 /* The guards of `key` end with its hold. Called with the pin lock held. */
 static void guards_end(const void *key) {
     for (size_t g = s_nguards; g-- > 0;) {
@@ -729,7 +823,39 @@ void iron_lent_unguard(const void *key) {
 bool iron_lent_guarded_in(const void *place, size_t size) {
     if (!place || size == 0) return false;
     pin_lock();
-    bool hit = guards_hit((uintptr_t)place, size);
+    bool hit = guards_hit((uintptr_t)place, size, true, false, false, false);
+    pin_unlock();
+    return hit;
+}
+
+bool iron_lent_guarded_part(const void *place, size_t size) {
+    if (!place || size == 0) return false;
+    pin_lock();
+    bool hit = guards_hit((uintptr_t)place, size, false, false, false, false);
+    pin_unlock();
+    return hit;
+}
+
+bool iron_lent_guarded_held(const void *place, size_t size) {
+    if (!place || size == 0) return false;
+    pin_lock();
+    bool hit = guards_hit((uintptr_t)place, size, true, false, true, false);
+    pin_unlock();
+    return hit;
+}
+
+bool iron_lent_guarded_held_parts(const void *place, size_t size) {
+    if (!place || size == 0) return false;
+    pin_lock();
+    bool hit = guards_hit((uintptr_t)place, size, true, false, false, true);
+    pin_unlock();
+    return hit;
+}
+
+bool iron_lent_guarded_round(const void *place, size_t size) {
+    if (!place || size == 0) return false;
+    pin_lock();
+    bool hit = guards_hit((uintptr_t)place, size, true, true, true, false);
     pin_unlock();
     return hit;
 }
@@ -746,7 +872,7 @@ void iron_lent_guard_moved_slow(const void *from, const void *to, size_t size) {
 
 static void match_hold_add(const void *place, const void *key, void **view,
                            const void *base, size_t size, uint64_t *gen,
-                           void *rcopy, size_t rsize) {
+                           void *rcopy, size_t rsize, bool round, size_t psize) {
     pin_lock();
     if (s_nholds == s_holdcap) {
         size_t cap = s_holdcap ? s_holdcap * 2 : 16;
@@ -764,17 +890,24 @@ static void match_hold_add(const void *place, const void *key, void **view,
     s_holds[s_nholds].gen = gen;
     s_holds[s_nholds].rcopy = rcopy;
     s_holds[s_nholds].rsize = rsize;
+    s_holds[s_nholds].round = round;
+    s_holds[s_nholds].home = place;
+    s_holds[s_nholds].psize = psize;
     s_nholds++;
     atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
     pin_unlock();
 }
 
 void iron_match_hold(const void *place, const void *key) {
-    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, false, 0);
+}
+
+void iron_match_hold_round(const void *place, const void *key, size_t size) {
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size);
 }
 
 void iron_round_hold(const void *place, const void *key, void *copy, size_t size) {
-    match_hold_add(place, key, NULL, NULL, 0, NULL, copy, copy ? size : 0);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, copy, copy ? size : 0, false, 0);
 }
 
 /* A method that changes its receiver has ended on the element whose entry
@@ -792,7 +925,7 @@ void iron_round_refresh_slow(const void *place, const void *element) {
 
 void iron_match_hold_view(const void *place, void **view, const void *base, size_t size,
                           uint64_t *gen) {
-    match_hold_add(place, view, view, base, size, gen, NULL, 0);
+    match_hold_add(place, view, view, base, size, gen, NULL, 0, false, 0);
 }
 
 /* The generation of the pointers made from a view while it is at its
@@ -892,6 +1025,7 @@ void iron_match_shifted_slow(const void *from, const void *to, size_t size) {
         /* A parked entry reads its own block and waits for no release. */
         if (s_holds[i].parked || at < lo || at - lo >= size) continue;
         s_holds[i].place = (const void *)(at + by);
+        s_holds[i].home = s_holds[i].place;
         if (!s_holds[i].view) continue;
         /* A view whose binding is the value that moved, or lies in it (a
          * `var` parameter given the element): the binding is at the new
@@ -950,6 +1084,7 @@ void iron_match_reversed_slow(const void *base, size_t count, size_t size) {
         ptrdiff_t by = ((ptrdiff_t)(count - 1 - from) - (ptrdiff_t)from) * (ptrdiff_t)size;
         if (by == 0) continue;
         s_holds[i].place = (const void *)(at + (uintptr_t)by);
+        s_holds[i].home = s_holds[i].place;
         if (!s_holds[i].view) continue;
         /* A view whose binding is the value that moves, or lies in it (a
          * `var` parameter given the element): the binding is at the new
@@ -1025,6 +1160,22 @@ static bool match_park(void *place, const void *value, size_t size, size_t align
         from = s_holds[i].base;
         size = s_holds[i].size;
         break;
+    }
+    /* The guard of a round that lies in the value parked here followed it
+     * from the element (iron_match_moved_slow), and the round holds the
+     * place (the check made before a value with a `drop` block is parked
+     * says so, IRON_LENT_ROUND_CHECK): what the round reads waits in the
+     * parked copy for the end of the round, where nothing else releases
+     * it, and the guard ends here. It would otherwise stay on bytes the
+     * value has left (#2382). */
+    for (size_t g = s_nguards; g-- > 0;) {
+        uintptr_t at = s_guards[g].at, lo = (uintptr_t)place;
+        if (!s_guards[g].round || at < lo || at - lo >= size || s_guards[g].size > size - (at - lo) ||
+            !guard_round_holds(g, lo, size, true))
+            continue;
+        s_guards[g] = s_guards[--s_nguards];
+        atomic_fetch_sub_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
+        atomic_fetch_sub_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
     }
     IronMatchParked *p = malloc(sizeof(IronMatchParked));
     void *bytes = align > 16 ? iron_mem_alloc_aligned(size, align) : malloc(size);

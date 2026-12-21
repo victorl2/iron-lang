@@ -5850,16 +5850,30 @@ compiled code", below):
   kept by what it owns: a `nocopy` object like any other object, part by
   part, and a `Box` like a list. The box is pinned for the round and read
   where it is, and replacing the element that holds it, or freeing the
-  box, stops the program with the same panic. The `drop` block of a
-  `nocopy` object in an element that the round replaces runs when it is
-  replaced, as it does outside a loop.
+  box, stops the program with the same panic.
+- An object with a `drop` block that is the element, or that the element
+  holds by value (in a field, in an optional, in an array of fixed size
+  or a bounded vector), has one owner, and its `drop` block does not run
+  under a round that reads it. Replacing or dropping such an object where
+  the element is (assigning the element or the field, setting the
+  optional to `null`) stops the program with
+  `an element that a for loop is reading was released`, before the `drop`
+  block runs; moving it out with `take()`, `pop()` or `remove()` stops
+  with the panic of that operation. This holds for a `nocopy` object and
+  for one that may be copied. Such an object in an interface value or in
+  the payload of an enum that the round holds where it is, as described
+  above, is released with that value when the round ends; where the
+  round does not hold the value, replacing it stops the program in the
+  same way. The element of another round may be replaced: its `drop`
+  block runs then, and its round reads the element the list has then. A
+  part of the element without a `drop` block may change under the round.
 <!-- /unreleased -->
 
 The element is kept while the round can still read it: until the loop
 variable, and a view of a list in it bound to a local, can no longer be
 read in the round. A round that reads the variable and then runs code
 that replaces the element, which the rule above accepts, is not stopped
-by a pin: nothing is kept any more when the replacement runs. A `String`,
+by a pin: nothing is kept any more when the replacement runs.<!-- unreleased --> A round that never reads its variable keeps nothing.<!-- /unreleased --> A `String`,
 a handle or another value bound to a local is a copy and keeps nothing.
 Where the read and the replacement are both inside a loop of the body,
 the element is kept to the end of the round.

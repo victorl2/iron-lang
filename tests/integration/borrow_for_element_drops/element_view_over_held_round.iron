@@ -1,0 +1,58 @@
+-- Default build only
+-- #2382: the element is an enum whose payload has a `drop` block. The outer
+-- loop is over a view of the list and holds nothing; the inner loop is over
+-- the list and holds the place of its element, so the value a function
+-- value replaces there is parked for the inner round. That round ends
+-- first: the `drop` block would run then, under the outer round, whose
+-- variable reads the payload afterwards (and whose String would be freed).
+-- The hold of the inner round does not speak for the outer one: the guard
+-- of the outer round stops the replacement.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Pin {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+enum Item { Empty, One(Pin) }
+object Store {
+    var xs: [Item]
+    var hook: func(Int) -> Void
+    init() {
+        self.xs = [Item.One(Pin(0)), Item.One(Pin(1))]
+        self.hook = func(i: Int) {}
+    }
+}
+var store = Store()
+func inner(want: Int) {
+    var j = 0
+    for y in store.xs {
+        if j == want {
+            store.hook(j)
+            match y {
+                Item.One(p) -> { println("inner {p.label.upper()}") }
+                Item.Empty -> { println("inner empty") }
+            }
+        }
+        j = j + 1
+    }
+}
+func walk(v: View[Item]) {
+    var i = 0
+    for x in v {
+        inner(i)
+        match x {
+            Item.One(p) -> { println("outer {p.label.upper()}") }
+            Item.Empty -> { println("outer empty") }
+        }
+        i = i + 1
+    }
+}
+func change(i: Int) {
+    store.xs[i] = Item.One(Pin(i + 10))
+}
+func main() {
+    walk(store.xs.view())
+    println("before")
+    store.hook = change
+    walk(store.xs.view())
+}

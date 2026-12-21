@@ -11,6 +11,12 @@
 #   correct-rejection      the program has the error the checker reports
 #   over-rejection         the program is correct: a precision gap in the checker
 #   needs-summaries        correct, and accepted once summaries cover the call
+tests/integration/borrow_for_element_drops/element_by_var_parameter.iron | E0377 | correct-rejection
+tests/integration/borrow_for_element_drops/element_enum_field_under_arm.iron | E0377 | correct-rejection
+tests/integration/borrow_for_element_drops/element_of_view.iron | E0377 | correct-rejection
+tests/integration/borrow_for_element_drops/element_view_over_held_round.iron | E0377 | correct-rejection
+tests/integration/borrow_for_element_drops/element_view_pop.iron | E0377 | correct-rejection
+tests/integration/borrow_for_element_drops/element_view_remove.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_stops/pointer_behind_handle.iron | E0378 | correct-rejection
 tests/integration/borrow_for_element_stops/view_kept_past_round.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_stops/view_read_after_change.iron | E0377 | correct-rejection
@@ -138,6 +144,7 @@ tests/integration/match_held/element_assigned.iron | E0377 | correct-rejection
 tests/integration/match_held/element_field.iron | E0377 | correct-rejection
 tests/integration/match_held/element_get.iron | E0377 | correct-rejection
 tests/integration/match_held/fixed_array_element.iron | E0377 | correct-rejection
+tests/integration/match_held/for_round_parked_under_call.iron | E0377 | correct-rejection
 tests/integration/match_held/for_variable.iron | E0377 | correct-rejection
 tests/integration/match_held/function_value.iron | E0377 | correct-rejection
 tests/integration/match_held/get_computed_index.iron | E0377 | correct-rejection
@@ -155,6 +162,7 @@ tests/integration/match_held/reverse_fixed_and_bounded.iron | E0377 | correct-re
 tests/integration/match_held/reverse_interface_values.iron | E0377 | correct-rejection
 tests/integration/match_held/same_handle.iron | E0377 | correct-rejection
 tests/integration/match_held/second_handle.iron | E0377 | correct-rejection
+tests/integration/match_held/under_guarded_round.iron | E0377 | correct-rejection
 tests/integration/match_held/var_parameter_twice.iron | E0377 | correct-rejection
 tests/integration/match_held_quiet.iron | E0377 | over-rejection
 tests/integration/operand_kept/changed_interface_nocopy_beside_array.iron | E0377 | correct-rejection
