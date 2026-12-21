@@ -1,0 +1,1 @@
+error[E0377]: cannot give `apply` to a method that runs it for the elements of a list of functions: it holds a view of `xs` while it runs a function it is given, and an element may be one that changes `xs`

@@ -1,0 +1,1 @@
+error[E0377]: cannot give this closure, which runs a function value, to a function value read out of storage: what it changes is not known, and the function behind the value may hold a view while it runs it

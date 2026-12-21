@@ -6297,6 +6297,48 @@ change. A loop over a view made in the loop header is the loop over the
 list (above) and follows the rule for loops: the list's run-time check
 stops it.
 
+A function may hold a view while it runs a function it is given, and a
+call through a function value does not say which function that is. When
+the function value is a parameter of the function that makes the call
+(`func each(run: func(func() -> Void) -> Void) { run(refresh) }`), the
+call that names a function for that parameter is read as if it called
+that function with what it is given: `each(show)` is `E0377` when `show`
+reads a view after it ran a function that changes what the view is of,
+as `show(refresh)` is. When it is a function value whose function the
+code cannot see (above), that function is taken to hold a view of
+whatever it can reach, and to give any function to what it is given. So
+giving such a value a function or a closure that changes a global,
+something behind a `shared` handle or a local that a closure captured is
+`E0377`, and so is giving it another such value, or a function that
+itself holds a view while it runs a function it is given or hands a
+function on to one. The same holds for a function that takes functions
+and is given to `forEach`, `map`, `filter` or `reduce` over a list of
+functions: it is run with functions the code does not show. A function or
+a closure that changes none of those places is accepted. The same call
+through an interface method is compared with the implementations of the
+method, and a function that is given what it changes as an argument
+changes no global.
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+var log: [String] = []
+
+func note() {
+    log.push("called")
+}
+
+func first(next: func() -> Void) {
+    next()
+}
+
+//iron:borrow
+func main() {
+    val chain: [func(func() -> Void) -> Void] = [first]
+    chain[0](note)
+    println("{log.len()}")
+}
+```
+
 <!-- doctest-expect-error: E0377 -->
 ```iron
 var quotes: [String] = ["bid 101.25 for 300 shares", "ask 101.50 for 200 shares"]
@@ -8693,10 +8735,10 @@ body. It is not a proof about the program, for these reasons:
     <!-- unreleased -->
     A view that is read after such a value ran is `E0377` when it is a
     view of a global, of something behind a `shared` handle or of a local
-    that a closure captured (6.9.7); not followed for a view: a `shared`
-    handle that a callee reads out of a field of what it was given, and a
-    function value whose function holds a view while it runs a function
-    it is given.
+    that a closure captured (6.9.7), and such a value that is given a
+    function is taken to hold a view of those while it runs it; not
+    followed for a view: a `shared` handle that a callee reads out of a
+    field of what it was given.
     <!-- /unreleased -->
     A task may call one only when its type
     is `threadsafe func`, which is checked where the value is made for

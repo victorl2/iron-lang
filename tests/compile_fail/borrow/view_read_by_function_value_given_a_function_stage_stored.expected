@@ -1,0 +1,1 @@
+error[E0377]: cannot give a function value to a method that runs it for the elements of a list of functions: neither is known here, and the one may hold a view of what the other changes

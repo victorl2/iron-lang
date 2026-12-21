@@ -1,25 +1,24 @@
--- B3 (#2376), not followed (#2570): no view is live at `k.h(grow)` and none
--- is given beside `grow`. The view is inside the function behind the
--- value, which holds it while it runs what it is given, and a call
--- through a function value names no function whose clashes could be
--- placed. Accepted, and the view is read in the buffer the list left.
+-- B3 (#2570): a function value whose function holds a view while it runs the
+-- function it is given: what is given is a lambda that hands a lambda
+-- bound to a `val` to a function that runs it.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var xs: [String] = [name(1), name(2)]
 func grow() {
     for i in range(100) { xs.push(name(i)) }
 }
+func nop() { }
 func apply(f: func() -> Void) {
     val v = xs.view()
     f()
     println(v[0].upper())
 }
 func hand(g: func() -> Void) { apply(g) }
+func plain(g: func() -> Void) { g() }
 object K {
     var h: func(func() -> Void) -> Void
     init(h: func(func() -> Void) -> Void) { self.h = h }
 }
+func go(r: func(func() -> Void) -> Void, f: func() -> Void) { val l = func() { f() }
+  r(func() { plain(l) }) }
 //iron:borrow
-func main() {
-    val k = K(hand)
-    k.h(grow)
-}
+func main() { go(apply, grow) }

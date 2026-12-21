@@ -1,0 +1,29 @@
+-- B3 (#2570): a function value whose function holds a view while it runs the
+-- function it is given: a view and a function are both handed on to a
+-- function value, and the caller gives a lambda that changes what the
+-- view is of.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func nop() { }
+func apply(f: func() -> Void) {
+    val v = xs.view()
+    f()
+    println(v[0].upper())
+}
+func hand(g: func() -> Void) { apply(g) }
+func plain(g: func() -> Void) { g() }
+object K {
+    var h: func(func() -> Void) -> Void
+    init(h: func(func() -> Void) -> Void) { self.h = h }
+}
+func holdv(v: View[String], f: func() -> Void) { f()
+  println(v[0].upper()) }
+object KV { var h: func(View[String], func() -> Void) -> Void
+  init(h: func(View[String], func() -> Void) -> Void) { self.h = h } }
+
+func go(r: func(View[String], func() -> Void) -> Void, v: View[String], f: func() -> Void) { r(v, f) }
+//iron:borrow
+func main() { go(holdv, xs.view(), func() { grow() }) }

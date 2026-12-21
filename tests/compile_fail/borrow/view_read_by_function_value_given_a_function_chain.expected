@@ -1,0 +1,1 @@
+error[E0377]: cannot give `hand` here: `top` gives it `grow`, which adds to or removes from `xs`, while `hand` holds a view of it

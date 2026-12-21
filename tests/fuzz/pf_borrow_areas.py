@@ -249,6 +249,9 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            after the list was changed behind a handle that has no name: one
            read out of a field, an element or the result of a call (#2646).
            See area_viewhandle.
+  viewgivenfn `viewread` with the view held by a function that runs a
+           function it is given, reached through a function value (#2570).
+           See area_viewgivenfn.
 
   elemunpinned a loop over an array of fixed size or a bounded vector
            (as a global, in a global object, in an element of a list) whose
@@ -3934,8 +3937,21 @@ def area_viewread(g, routes=False):
     vk = g.pick('val', 'val', 'var2', 'slice', 'param', 'loop')
     via = g.pick('callee', 'callee', 'callee2', 'method', 'closure', 'given', 'init', 'init_runs',
                  'stmt', 'beside')
-    route = None
-    if routes:
+    route = hr = gk = None
+    if routes == 'given':
+        # the area `viewgivenfn` (#2570): the reader is a function that is
+        # given a function, and is reached through a function value
+        route, via = 'given', 'callee'
+        hr = g.pick('param', 'param', 'chain', 'field', 'field', 'elem', 'var', 'result',
+                    'param_stored', 'giver_stored', 'stage', 'stage_holder')
+        gk = g.pick('named', 'named', 'lambda', 'param', 'stored')
+        near = g.pick(None, None, None, None, None, 'before', 'other', 'inplace', 'idle')
+        vk = g.pick('val', 'val', 'var2', 'slice')
+        if hr in ('param_stored', 'giver_stored', 'stage') and gk in ('param', 'stored'):
+            gk = 'named'
+        if hr == 'stage_holder':
+            gk = 'named'
+    elif routes:
         route = g.pick('iface', 'iface', 'iface_callee', 'iface_outer', 'fnfield', 'fnfield',
                        'fnelem', 'fnvar', 'fn_callee', 'fn_named', 'field_view', 'value_named',
                        'value_lambda', 'given_fn', 'bound')
@@ -4050,6 +4066,8 @@ def area_viewread(g, routes=False):
     twin = (of.replace('{R}', 'vrtwin') + ('.bytes()' if text else '.view()'))
     what = inplace if near == 'inplace' else changes[change]
     work = what.replace('{R}', 'vrtwin' if near == 'other' else 'vrsrc')
+    if near == 'idle':
+        work = 'println("idle")'
     top(g, 'func vrwork() {\n    ' + ind(work) + '\n}')
     setup = []
     hook = ('object VRHook {\n    var f: func() -> Void\n    init(f: func() -> Void) {\n'
@@ -4096,7 +4114,7 @@ def area_viewread(g, routes=False):
         call = 'run(vrwork)'
     elif route == 'value_lambda':
         call = 'run(func() {\n    vrwork()\n})'
-    elif route == 'bound':
+    elif route in ('bound', 'given'):
         call = 'f()'
     elif via == 'callee':
         call = 'vrwork()'
@@ -4144,7 +4162,9 @@ def area_viewread(g, routes=False):
             b.line(call)
             b.line(read(v))
 
-    if route:
+    if route == 'given':
+        g.tag('viewgivenfn', hr, gk, src, change, vk, near or 'breaks')
+    elif route:
         g.tag('viewroute', route, src, change, vk, near or 'breaks')
     else:
         g.tag('viewread', src, change, vk, via, near or 'breaks')
@@ -4204,15 +4224,90 @@ def area_viewread(g, routes=False):
                    + '\n}')
             b = Body()
             b.line('vrhost(vrrun)')
+    if route == 'given':
+        # the statements so far are those of the function that holds the
+        # view while it runs what it is given
+        ft = 'func() -> Void'
+        ht = f'func({ft}) -> Void'
+        top(g, f'func vrhold(f: {ft}) {{\n' + '\n'.join(b.lines) + '\n}')
+        given = {'named': 'vrwork', 'lambda': 'func() {\n    vrwork()\n}', 'param': 'f',
+                 'stored': 'vrh.f'}[gk]
+        pre = Body()
+        if gk == 'stored':
+            top(g, hook)
+            pre.line('val vrh = VRHook(vrwork)')
+        more = f', f: {ft}' if gk == 'param' else ''
+        arg = ', vrwork' if gk == 'param' else ''
+        b = Body()
+        if hr == 'stage_holder':
+            b.line(f'val vrgs: [{ft}] = [vrwork]')
+            b.line('vrgs.forEach(vrhold)')
+        elif hr in ('param', 'chain', 'param_stored', 'giver_stored', 'stage'):
+            pre.line(f'r({given})')
+            top(g, f'func vrgo(r: {ht}{more}) {{\n' + '\n'.join(pre.lines) + '\n}')
+            if hr == 'param':
+                b.line(f'vrgo(vrhold{arg})')
+            elif hr == 'chain':
+                top(g, f'func vrmid(q: {ht}{more}) {{\n    vrgo(q{", f" if more else ""})\n}}')
+                b.line(f'vrmid(vrhold{arg})')
+            elif hr == 'param_stored':
+                top(g, f'object VRKeep {{\n    var h: {ht}\n    init(h: {ht}) {{\n'
+                       '        self.h = h\n    }\n}')
+                b.line('val vrk = VRKeep(vrhold)')
+                b.line('vrgo(vrk.h)')
+            elif hr == 'stage':
+                b.line(f'val vrks: [{ht}] = [vrhold]')
+                b.line('vrks.forEach(vrgo)')
+            else:
+                top(g, f'object VRKeep2 {{\n    var h: func({ht}) -> Void\n'
+                       f'    init(h: func({ht}) -> Void) {{\n        self.h = h\n    }}\n}}')
+                b.line('val vrk2 = VRKeep2(vrgo)')
+                b.line('vrk2.h(vrhold)')
+        else:
+            if hr == 'field':
+                top(g, f'object VRKeep {{\n    var h: {ht}\n    init(h: {ht}) {{\n'
+                       '        self.h = h\n    }\n}')
+                pre.line('val vrk = VRKeep(vrhold)')
+                pre.line(f'vrk.h({given})')
+            elif hr == 'elem':
+                pre.line(f'val vrks: [{ht}] = [vrhold]')
+                pre.line(f'vrks[0]({given})')
+            elif hr == 'var':
+                pre.line(f'var vrkv: {ht} = vrhold')
+                pre.line(f'vrkv({given})')
+            else:
+                top(g, f'func vrpick() -> {ht} {{\n    return vrhold\n}}')
+                pre.line(f'vrpick()({given})')
+            if gk == 'param':
+                top(g, f'func vrouter(f: {ft}) {{\n' + '\n'.join(pre.lines) + '\n}')
+                b.line('vrouter(vrwork)')
+            else:
+                b.lines.extend(pre.lines)
     b.line('println("done")')
     g.safe = near is not None
+    if route == 'given':
+        # Exact where the function behind the value is named by a caller:
+        # every near miss is accepted. A function value read out of storage
+        # is taken to hold a view of what a function reaches by itself, and
+        # to give what it is given any function: rejected whenever what is
+        # given changes a global (the twin, a change in place), or is not
+        # known itself, or holds a view while it runs a function. Adding to
+        # a bounded vector in place is no change that ends a view.
+        if hr in ('param', 'chain'):
+            g.safe = near == 'before' if gk == 'stored' else near is not None
+        elif hr in ('giver_stored', 'stage_holder'):
+            g.safe = near == 'before'
+        else:
+            g.safe = gk != 'stored' and (near == 'idle' or
+                                         (near == 'inplace' and src == 'bounded'))
     # A function value read out of storage may change anything it can
     # reach: the twin and a change in place are rejected with it, and a
     # view that is given to one or beside a function is taken to be read
     # after the change. Those programs run clean.
     coarse = (route in ('fnfield', 'fnelem', 'fnvar', 'fn_callee', 'fn_named', 'field_view')
               and near in ('other', 'inplace')) or \
-             (route in ('given_fn', 'field_view') and near == 'before')
+             (route in ('given_fn', 'field_view') and near == 'before') or \
+             (route == 'given' and near is not None and not g.safe)
     if coarse:
         g.safe = False
     g.must = False
@@ -4651,7 +4746,10 @@ def area_viewgiven(g):
     Every break is accepted by a default build and reads the buffer the
     list left (PF_BORROW_MEMCHECK), and is E0377 with the checker, at the
     call that gives one object for both names. The near misses (`g.safe`)
-    are exact and accepted in every mode."""
+    are exact and accepted in every mode, except with `stored`: a closure
+    that changes a list behind a handle, given to a function value read out
+    of storage, is rejected by the rule of #2570 (the function behind the
+    value may hold a view of that list), and those programs run clean."""
     g.family = 'elemwrite'
     give = g.pick('bound', 'bound', 'at_call', 'at_call', 'twice', 'iface', 'stored', 'reentered')
     runner = g.pick('run', 'run', 'relay', 'lambda')
@@ -4754,11 +4852,14 @@ def area_viewgiven(g):
         b.line(f'vgmk({args})')
     b.line('println("{vggb.items.len()} {vggb.notes.len()} {vgb.items.len()} {vgb2.items.len()}")')
     g.safe = near is not None
+    coarse = give == 'stored' and near not in (None, 'reads')
+    if coarse:
+        g.safe = False
     g.must = False
     g.expect = 'safe' if g.safe else 'checker'
     g.view_loop = False
     g.loop_stops = False
-    g.stale_only = False
+    g.stale_only = coarse
     return b
 
 
@@ -5200,6 +5301,22 @@ def area_viewhandle(g):
     g.loop_stops = False
     g.stale_only = False
     return b
+def area_viewgivenfn(g):
+    """`viewread` with the view held by a function that runs a function it
+    is given, reached through a function value (#2570). `hr` is how: the
+    function value is a parameter of the function that makes the call
+    (`param`), of a function two calls up (`chain`), is read out of a field,
+    a list, a `var` or the result of a call (`field`, `elem`, `var`,
+    `result`), is a parameter that is given one read out of a field
+    (`param_stored`), or the function that makes the call is itself behind
+    a function value that is given the holder (`giver_stored`) or is run by
+    `forEach` over a list that holds the holder (`stage`), or the holder is
+    run by `forEach` over a list of functions (`stage_holder`). `gk` is
+    what is given: a function by name (`named`), a `lambda`, a function the
+    function around the call was given (`param`), one read out of a field
+    (`stored`). The near miss `idle` gives a function that changes nothing.
+    See area_viewread."""
+    return area_viewread(g, routes='given')
 
 
 def area_elemunpinned(g):
@@ -11039,6 +11156,7 @@ OWN['viewhandle'] = area_viewhandle
 OWN['viewlater'] = area_viewlater
 OWN['viewgiven'] = area_viewgiven
 OWN['viewfn'] = area_viewfn
+OWN['viewgivenfn'] = area_viewgivenfn
 OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum

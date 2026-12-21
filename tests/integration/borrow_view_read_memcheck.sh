@@ -42,6 +42,9 @@
 #       element reached through a view, kept after the call it was lent
 #       to (#2747): E0376 in the three modes, an invalid read without the
 #       hint.
+#   borrow_accept/view_given_near_misses.iron   the same for a function
+#       value that is given a function (#2570): the function behind it may
+#       hold a view while it runs what it is given.
 #   borrow_view_read_gaps/*.iron   what the rule does not follow: accepted
 #       with strict, and the program reads freed memory. When one comes to
 #       be rejected this fails: move the fixture to compile_fail/borrow.
@@ -89,7 +92,7 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     called=$((called + 1))
 done
 [ "${kept_round}" -eq 1 ] || fail "${kept_round} fixtures kept by the round of a loop over a view, expected 1"
-[ "${called}" -ge 193 ] || fail "only ${called} fixtures of a view read after a call"
+[ "${called}" -ge 240 ] || fail "only ${called} fixtures of a view read after a call"
 
 # A pointer to an element reached through a view that is kept after the
 # call it was lent to returned (#2747): E0376 in the three modes, as for
@@ -149,7 +152,8 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_var_element_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_later_closure_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_given_closure_near_misses.iron" \
-         "${TESTS}/integration/borrow_accept/view_call_element_near_misses.iron"; do
+         "${TESTS}/integration/borrow_accept/view_call_element_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_given_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }

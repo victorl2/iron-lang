@@ -1,0 +1,29 @@
+-- B3 (#2570): a closure that changes what is behind a handle is given to a
+-- function value read out of a global. The function behind the value may
+-- hold a view of that list while it runs the closure, so the call is
+-- rejected although here the two handles are two objects and the program
+-- runs clean: the "may" half of the rule (kept by the decision on #2648).
+-- The way out is the call by name (`run(...)`), or an interface.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+}
+func run(c: func() -> Void) { c() }
+val gq: func(func() -> Void) -> Void = run
+func hold_stored(x: shared Book, y: shared Book) {
+    val q = gq
+    q(func() { x.both(y) })
+}
+//iron:borrow
+func main() {
+    val a = shared Book()
+    val b = shared Book()
+    hold_stored(a, b)
+}

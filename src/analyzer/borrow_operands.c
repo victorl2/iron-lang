@@ -1556,6 +1556,31 @@ static bool may_run_argument(const Iron_Node *n) {
 }
 
 /* The changes one node makes: an assignment, a built-in method, a call. */
+/* Does a function of type `t` take a function? */
+static bool takes_function(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t || t->kind != IRON_TYPE_FUNC) return false;
+    for (int i = 0; i < t->func.param_count; i++) {
+        const Iron_Type *pt = t->func.param_types[i];
+        while (pt && pt->kind == IRON_TYPE_NULLABLE) pt = pt->nullable.inner;
+        if (pt && pt->kind == IRON_TYPE_FUNC) return true;
+    }
+    return false;
+}
+
+/* Does `fn` run a function it is given for one of its parameters, or hand
+ * it to something that may (its list says IRON_OPW_UNKNOWN for it)? */
+static bool runs_a_parameter(const Iron_Node *fn) {
+    const Iron_OperandWrite *ws = iron_borrow_structural_writes_of(fn);
+    Iron_Node **params;
+    int count, recv;
+    decl_params(fn, &params, &count, &recv);
+    for (int i = 0; i < (int)arrlen(ws); i++)
+        if (ws[i].kind == IRON_OPW_UNKNOWN && ws[i].index >= recv && ws[i].index < count)
+            return true;
+    return false;
+}
+
 static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, Iron_Node *n,
                          ChangeSink sink, void *ctx) {
     /* A value that is copied, replaced or dropped runs the `copy` and
@@ -1620,11 +1645,23 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
         const Iron_Node *a = args[i];
         if (!a) continue;
         const Iron_Node *fn = a->kind == IRON_NODE_LAMBDA ? NULL : function_named(a);
+        /* A method of the runtime (`forEach`, `map`) or a callee with no
+         * body runs what it is given with values no call names, the
+         * elements of a list. When those are functions, a function that is
+         * given runs function values of an origin the code does not show:
+         * `gs.forEach(plain)` runs every function in `gs` (#2570). (A
+         * lambda's body is read where it is written.) */
+        bool fills = a->kind != IRON_NODE_LAMBDA && takes_function(expr_type(a)) &&
+                     (!callee || (iron_borrow_decl_is_foreign(callee) &&
+                                  !iron_borrow_operand_is_signature(callee)));
         if (fn) {
             callee_changes(c, table, n, fn, true, sink, ctx);
+            if (fills && runs_a_parameter(fn))
+                emit_unknown(sink, ctx, n, callee, (Iron_Span){0}, NULL);
             continue;
         }
         if (a->kind != IRON_NODE_LAMBDA && !is_func_type(expr_type(a))) continue;
+        if (fills) emit_unknown(sink, ctx, n, callee, (Iron_Span){0}, NULL);
         bool calls = true;
         if (callee && count - recv == argc) {
             int slot = iron_borrow_summary_slot(s, callee, recv + i);
