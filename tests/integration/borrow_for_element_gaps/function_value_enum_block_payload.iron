@@ -1,8 +1,9 @@
 -- B3 (#1538), not followed: the element is replaced by a function value
--- read out of a field, which the rule cannot name (#1740), and the element
--- is an enum whose payload has a `drop` block: its copy would run code,
--- so the round does not copy it, and an enum whose copy is not a count is
--- not kept by what it owns either (#2326).
+-- read out of a field of `self` (#1740), in every mode, and the element is
+-- an enum whose payload has a `drop` block: it is not copied for the round
+-- (the copy and its drop would run that block). The round keeps what it
+-- owns and holds its place (#2326): the replaced value is released, and
+-- its `drop` block runs, when the round ends.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Pin {
     var label: String

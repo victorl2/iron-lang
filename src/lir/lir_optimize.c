@@ -8802,6 +8802,12 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                 for (int ii = 0; ii < blk->instr_count; ii++) {
                     IronLIR_Instr *in = blk->instrs[ii];
                     if (in->round_keep != 0 && hmgeti(dead, in->round_keep) >= 0) continue;
+                    /* A hold whose key takes the bytes of a variable this
+                     * keep kept (hir_to_lir.c, #2326) takes those of the
+                     * place again. */
+                    if (in->kind == IRON_LIR_CALL && in->call.hold_key_round > 0 &&
+                        hmgeti(dead, in->call.hold_key_round) >= 0)
+                        in->call.hold_key_round = 0;
                     blk->instrs[n++] = in;
                 }
                 if (n != blk->instr_count) {

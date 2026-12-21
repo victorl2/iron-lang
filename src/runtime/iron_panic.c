@@ -1271,9 +1271,10 @@ void iron_take_held_panic(void) {
         fputs("{\"panic\":\"take_in_use\"}\n", stderr);
     } else {
         fputs("iron: take() of a value that is in use\n", stderr);
-        fputs("  a call that was given the value, a method called on it or a match arm that\n"
-              "  reads it is still running; the value cannot move out of its place until\n"
-              "  it is done (assign the place instead, or take the value afterwards)\n", stderr);
+        fputs("  a call that was given the value, a method called on it, a match arm that\n"
+              "  reads it or the round of a `for` loop whose variable holds it is still\n"
+              "  running; the value cannot move out of its place until it is done (assign\n"
+              "  the place instead, or take the value afterwards)\n", stderr);
     }
     iron_borrow_audit_note(NULL, 0, "B3");
     fflush(stdout);
