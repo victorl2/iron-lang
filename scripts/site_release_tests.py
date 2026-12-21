@@ -17,6 +17,8 @@ from check_site_release import (at_tag, code_errors, highlighter_keywords, keywo
 from check_branding import EXAMPLES
 from check_site_release import example_errors, raylib_reference_errors, reachable_tag
 import released_docs
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "docs" / "site" / "scripts"))
+import hero_excerpts  # noqa: E402
 from released_docs import (REPO, at_release, lock_errors, lock_text, marked_passages, problems, released_sample,
                            released_view, site_sources)
 
@@ -297,6 +299,66 @@ class SiteReleaseTests(unittest.TestCase):
         reference = {f"site/content/raylib-reference/{path.name}"
                      for path in (REPO / "docs" / "site" / "content" / "raylib-reference").glob("*.md")}
         self.assertLessEqual(reference, checked)
+
+
+def objdump(lines: list[str]) -> str:
+    """An objdump -d listing of the given 'address:  instruction' lines."""
+    return "\n".join(["", "Disassembly of section .text:", ""] +
+                      ["    " + line.replace("  ", "\t", 1) for line in lines]) + "\n"
+
+
+HERO_KERNEL = objdump([
+    "4380:  push   rbp", "4384:  vmovd  xmm0,edi", "4388:  vpbroadcastb ymm0,xmm0", "43a5:  popcnt rax,rax",
+    "43aa:  ret"])
+HERO_LOOP = [
+    "3ff6:  xor    ebx,ebx",
+    "3ff8:  jmp    4009 <Iron_main+0xe9>",
+    "3ffa:  nop    WORD PTR [rax+rax*1+0x0]",
+    "4000:  inc    rbx",
+    "4003:  cmp    rbx,0x40",
+    "4007:  je     402d <Iron_main+0x10d>",
+    "4009:  movzx  ebp,BYTE PTR [rbx+r13*1]",
+    "4013:  call   QWORD PTR [rsp+0x38]",
+    "4019:  je     4000 <Iron_main+0xe0>",
+    "4024:  call   QWORD PTR [rsp+0x30]",
+    "402b:  jmp    4000 <Iron_main+0xe0>",
+]
+HERO_TABLE = "3fef:  lea    r13,[rip+0x303ea]        # 343e0 <Iron_g_SUMS__items>"
+HERO_AFTER = ["402d:  call   c380 <Iron_println>", "4032:  ret"]
+
+
+class HeroExcerptTests(unittest.TestCase):
+    """The assembly excerpt is the table load and the fused loop, wherever the table is loaded (#2678)."""
+
+    def test_table_loaded_just_before_the_loop(self):
+        # The shape of v8.0.0-alpha: the excerpt is every line from the load to the loop's jmp.
+        main = objdump(["3fe0:  push   r15", HERO_TABLE] + HERO_LOOP + HERO_AFTER)
+        out, marks = hero_excerpts.asm_excerpt(main, HERO_KERNEL)
+        self.assertEqual(out, ["iron__simd_Iron_count_exact_2:", "4384:  vmovd  xmm0,edi",
+                               "4388:  vpbroadcastb ymm0,xmm0", "43a5:  popcnt rax,rax", "", "Iron_main:",
+                               HERO_TABLE] + HERO_LOOP)
+        self.assertEqual(marks["simd"], [2, 3, 4])
+        self.assertEqual(marks["comptime"], [7, 12])
+        self.assertEqual(marks["fused"], list(range(11, 19)))
+
+    def test_table_loaded_long_before_the_loop(self):
+        # The shape of v9.0.0-alpha: the table is loaded, pinned and copied 40
+        # instructions before the loop; those lines are elided, not shown.
+        between = ["3ff0:  mov    rdi,r15", "3ff3:  call   1bf20 <iron_list_iter_pin>",
+                   "3ff8:  call   QWORD PTR [rax+0x8]", "3ffc:  call   15e90 <iron_mem_copy>",
+                   "4001:  call   QWORD PTR [rax+0x10]", "4005:  jmp    4010 <Iron_main+0x50>",
+                   "4010:  xor    r14d,r14d", "4013:  mov    r13,QWORD PTR [rsp+0x80]"]
+        main = objdump(["3fe0:  push   r15", HERO_TABLE] + between + HERO_LOOP + HERO_AFTER)
+        out, marks = hero_excerpts.asm_excerpt(main, HERO_KERNEL)
+        self.assertEqual(out[6:], [HERO_TABLE, hero_excerpts.ELIDED] + HERO_LOOP)
+        self.assertFalse([line for line in out if "iron_list_iter_pin" in line or "iron_mem_copy" in line])
+        self.assertEqual(marks["comptime"], [7, 13])
+        self.assertEqual(marks["fused"], list(range(12, 20)))
+        self.assertEqual(out[marks["fused"][0] - 1], "4000:  inc    rbx")
+
+    def test_the_committed_excerpt_is_short_enough_for_the_hero(self):
+        shown = (REPO / "docs" / "site" / "content" / "hero" / "subset_sum.asm.txt").read_text(encoding="utf-8")
+        self.assertLessEqual(len(shown.rstrip("\n").split("\n")), 34)
 
 
 @unittest.skipIf(reachable_tag() is None, "no release tag in this checkout")
