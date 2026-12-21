@@ -235,6 +235,12 @@ struct IronLIR_Instr {
      * without a round_keep: -1 when it is the value such a local was bound
      * to (round_mark_owned). Read by iron_lir_settle_round_ends only. */
     int                round_at;
+    /* On an instruction with a positive round_keep: it is no part of the
+     * start of the keep. It reads what the keep made (the element a round
+     * of a loop over an array reads out of the copy the loop owns,
+     * hir_to_lir.c, loop_copy_kind) and goes with the keep when
+     * iron_lir_prune_round_keeps takes the keep out. */
+    bool               round_aux;
 
     union {
         /* IRON_LIR_CONST_INT */

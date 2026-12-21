@@ -450,7 +450,9 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
              * an instruction of this function or of what it calls, and is
              * the change. The keep adds none. */
             if (strcmp(name, "$lent_pin") == 0 || strcmp(name, "$lent_unpin") == 0 ||
-                strcmp(name, "$lent_pin_round") == 0 || strcmp(name, "$lent_unpin_round") == 0)
+                strcmp(name, "$lent_pin_round") == 0 || strcmp(name, "$lent_unpin_round") == 0 ||
+                strcmp(name, "$loop_pin") == 0 || strcmp(name, "$loop_unpin_at") == 0 ||
+                strcmp(name, "$loop_unpin_rest") == 0)
                 return false;
             /* The guard on the bytes a lent value lies in, and its end
              * (#2390): nothing is taken, released or written. */

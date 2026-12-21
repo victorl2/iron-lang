@@ -1,0 +1,37 @@
+-- #2136: a loop over a bounded vector that is a part of the variable of an
+-- enclosing loop nothing keeps (an element of an array of fixed size that
+-- holds an interface value: the copy such a loop reads owns nothing yet).
+-- The variable of the outer loop may name what a round released, so the
+-- inner loop takes no copy that owns what those bytes name: counting them
+-- would release, when the inner loop is left, what is freed already.
+-- Rejected where the checker runs; a default build of the function
+-- without the hint reads freed memory and frees nothing twice.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func size() -> Int }
+object Dot impl Shape {
+    var tag: String
+    init(i: Int) { self.tag = name(i) }
+    readonly func size() -> Int { return self.tag.len() }
+}
+object Holder {
+    var shape: Shape
+    var xs: [String; <= 4]
+    init(i: Int) {
+        self.shape = Dot(i)
+        self.xs = [name(i + 1), name(i + 2)]
+    }
+}
+var a: [Holder; 2] = [Holder(1), Holder(10)]
+func chg() {
+    a[1].xs[0] = name(50)
+    a[1].xs[1] = name(51)
+}
+//iron:borrow
+func main() {
+    for h in a {
+        for s in h.xs {
+            chg()
+            println(s.upper())
+        }
+    }
+}

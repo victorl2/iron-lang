@@ -4518,14 +4518,140 @@ and whose element has such a part
 (`borrow_for_element_gaps/view_slice_holds_interface.iron`, #2357): such
 a view pins nothing and the list under it may move (#2204), so no address
 in it can be held. Also not kept: a loop over a
-temporary (the loop's own); a loop over an array
-of fixed size or a bounded vector, whose copy of the array owns nothing
-yet (#2136, second half: `for_element_bounded*`, `for_element_fixed_array*`,
-`for_element_by_bounded_callee`, `for_element_by_fixed_callee` still read
-freed memory). An
+temporary (the loop's own). A loop over an array of fixed size or a
+bounded vector has no keep for the round: the loop owns its copy of the
+array, next paragraph. An
 interface value out of a list of interface values is not kept here: the
 loop holds it by its entry in the order of the list (#2218,
 `$round_hold`; `for_element_iface`).
+
+**The copy a loop over an array owns (#2136, second half of decision
+A).** A loop over an array of fixed size or a bounded vector reads every
+element out of a copy of the array (`iterable_val` is a load of the whole
+`Iron_BVec_<T>_<N>`), taken with no count. A round that replaces an
+element where the array is kept leaves the copy naming what the element
+owned, for the variable of that round and of every later one. No keep of
+a round can reach that: a later round reads what an earlier one freed.
+
+So the copy owns what it copied (`loop_copy_kind` in `hir_to_lir.c`),
+from the pre-header to every way out of the loop:
+
+- `LOOP_COPY_VALUE`: the bytes are stored in a slot of the loop and
+  `$copy` makes them the copy a `val` binding would make (a count for a
+  String, a handle and a function value; cells of its own for a
+  recursive enum; a buffer of its own for the list in the payload of an
+  enum, which is what the keep of a round does for that element too),
+  ended by `$drop`. For the elements a round of a loop
+  over a list keeps by a copy (`HOLD_COPY` with no `copy` or `drop`
+  block), and for handles.
+- `LOOP_COPY_COUNTS`: the same slot, with every counted part retained by
+  `$lent_pin_round` and released by `$lent_unpin_round`. For an element
+  that is not copied only because its copy or its drop would run a block
+  of the program or release a handle, and that has nothing to pin and no
+  part held by its place. No block runs for the loop; the `drop` block
+  of an element a round replaces runs when it is replaced, as before
+  (what the variable may then read of it is #2382 and #2398).
+
+- `LOOP_COPY_PINS`: the same slot, with every counted part retained
+  and every buffer and cell pinned by `$loop_pin` (the walk of
+  `$lent_pin_round`, `emit_lent_value`, over the whole array). For an
+  element that is or owns a list, a map, a set or a `Box`, or holds a
+  part that is never copied (a `nocopy` object, a lock, a channel): what
+  a `val` binding would clone or may not copy. It is the keep the round
+  of a loop over a list has on its one element, taken for every element
+  the loop has still to read:
+  - the end of a round, on every way out of it (a `DROP_ENTRY_ROUND_END`
+    entry first on the round's scope), lets go what the element of that
+    round owns: `$loop_unpin_at(slot, index)`, then `__for_done = index
+    + 1`, a load, an add and a store in the code of the function;
+  - every way out of the loop lets go what the elements from
+    `__for_done` on own: `$loop_unpin_rest(slot, done)`. After the last
+    round that is nothing; after a `break` or a `return` it is what no
+    round was started for.
+  A change that only releases counted parts goes on and the variable
+  reads what the element had. A change that frees or moves a pinned
+  buffer or cell (the element of the round or a later one replaced, its
+  list grown past its capacity or cleared, the vector emptied, the whole
+  array replaced) stops the program with the pin's panic before anything
+  reads freed memory: the run-time end of what E0377 rejects where the
+  checker follows the change, and what a list stage over such an array
+  does (#2266). A change of an element the loop has finished with is not
+  stopped. The count is not written by the glue: a slot only glue writes
+  was narrowed to a byte by the value ranges of the emitter, since the
+  only store the function had in it was a zero.
+  The three glue names are known to `shared_change.c` and
+  `func_summary.c` as the names of `$lent_pin_round` are (they change
+  no place and free nothing that was not released elsewhere), and not
+  to `prune_iter_pins`, which pairs a pin with an unpin of the same
+  slot and would take the start out alone: the whole keep goes by its
+  number, in `iron_lir_prune_round_keeps`, or stays.
+
+Each round reads its element out of the slot (`_slot.data[i]`; the
+generated C copies no array per round). The variable is then a part of
+storage only the loop can name: `for_element_note` and
+`for_var_elements` are not told about it, so a call that is lent the
+variable and an arm that matches it take no hold on the element in the
+array.
+
+The copy is a keep in the sense of `iron_lir_prune_round_keeps`: its
+start (the store and the glue call, one run of the pre-header) carries
+the number of the keep, its ends are `DROP_ENTRY_ROUND_END` entries on a
+scope around the loop, and the read of each round carries the number
+with `IronLIR_Instr.round_aux`, which the pass does not take for a part
+of the start and removes with the keep. Where nothing between the
+pre-header and the ways out may change a place that is not a local of
+the function, all of it goes and the loop compiles to the C it compiled
+to before, value numbers aside (a loop with a `return` in it keeps an empty
+block and a label where the end of the copy was). A loop over a part of a `val` of the
+function, over a temporary, and the loop a list stage is lowered to
+(#2266) get no copy. Nor does a loop over a part of the variable of an
+enclosing loop that nothing keeps (`for_vars_unkept`: no keep of the
+round and no copy of its own, as for an outer element that holds an
+interface value in an array): those bytes may name what a round released, and a copy
+made of them would count what is freed and release it again when the
+inner loop is left, an invalid free where there was an invalid read
+(`for_element_by_array_in_unkept_variable`).
+
+Not covered, and still reading freed memory in a default build (the
+checker rejects each where it follows the change): an element that is or
+holds an interface value, and one that holds an enum whose copy is not a
+count beside a part that is not copied (`round_parts_held_by_place`). A
+call that is lent such a part of the variable and an arm that matches
+the variable hold the part by its place in the array (#2191, #2202):
+what is released there is parked and freed when the call or the arm
+ends. With the loop's pins on the cells and buffers of that value, the
+free at the end of the arm stops the program: 40 of 150 programs of the
+fuzz area `typefor` and 12 of 150 of `forkept` that run clean with main
+stopped when these elements were pinned like the others (measured on
+this branch before they were left out). The loop has to hold those
+places itself for as long as it runs, so that the parked value is
+released by the loop's hold, which ends last, as the round of a loop
+over a list does with `$parts_hold` (#2326). In a list that hold goes by
+the address of the element in a buffer the loop has pinned; an array may
+lie in an element of a list that grows, behind `self`, or behind a
+handle that is replaced, so the hold needs an address that stays good or
+moves with the array. That is the work left on #2136.
+A local array assigned by the body of its own loop, which is E0377 on
+every build and is built only by `--no-borrow-check`, keeps reading
+freed memory (`for_element_fixed_array_replaced`): the store of a local
+is no reason for a copy.
+
+Two programs that stopped now run, as #2274 said they would once the
+copy owned what it copied: an arm of a `match` on the variable holds
+nothing in the vector, so `remove`, `pop` and `clear()` of the element
+the arm reads hand out or release the vector's element and the arm goes
+on with the loop's. `operand_kept/handed_out_for_remove` is
+`kept_for_remove` with its output, and the `for` reader of
+`bounded_moved_sweep.py` expects no stop.
+
+Tests: `tests/integration/for_round/array_matrix.py`
+(`test_for_array_matrix` runs one program in fifteen),
+`tests/integration/for_round/array_pins_matrix.py` for the pinned kinds
+(`test_for_array_pins_matrix`, one program in eleven: the model says for
+each program whether it reads the copy or stops, and that a change of a
+finished element never stops), `borrow_accept/for_array_pins.iron`,
+`borrow_accept/for_array_copy.iron`, and the `for_element_*` fixtures
+over an array or a bounded vector in `borrow_for_element_memcheck.sh`.
 
 *Parts that are never copied (#2360).* An operand with a part that is
 never copied (`iron_type_nocopy_part`, `iron_type_lent_part`: a `Box`, a
@@ -7363,8 +7489,10 @@ invalid read):
   `for_element_by_match_callee`: the memory test runs both clean without
   the hint). A variable that is read again after the change read freed
   memory (12 other `for_element_by_*`) until the element was kept for
-  the round (#2287, "A `for` variable is kept for the round"); a loop
-  over an array of fixed size or a bounded vector still does (#2136).
+  the round (#2287, "A `for` variable is kept for the round"), and in a
+  loop over an array of fixed size or a bounded vector until the loop
+  owned its copy of the array (#2136, "The copy a loop over an array
+  owns").
   `for_element_by_type_match` runs clean since #2236;
 - a method called through an interface, a function value read out of
   storage, a `shared` list kept in a field, a callee without a body: the
@@ -7648,8 +7776,8 @@ checker; `borrow_for_element_memcheck.sh` builds each without the rule
 and runs it under valgrind (an invalid read in each but
 `for_element_by_function_value_lent` when the rule merged; since the
 round keeps the element, #2287, 13 of the 16 run clean, two stop at the
-pin and `for_element_by_interface_fixed`, a fixed array, still reads
-freed memory, #2136);
+pin and `for_element_by_interface_fixed`, a fixed array, read freed
+memory until the loop owned its copy of the array, #2136);
 `borrow_accept/for_route_near_misses.iron` and
 `for_route_callee_near_misses.iron`, accepted in the three modes
 and clean with leak checking; the area `elemroute` of the generated test

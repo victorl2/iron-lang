@@ -8714,7 +8714,7 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in = blk->instrs[ii];
-                if (in->round_keep <= 0 || in->kind == IRON_LIR_ALLOCA) continue;
+                if (in->round_keep <= 0 || in->kind == IRON_LIR_ALLOCA || in->round_aux) continue;
                 ptrdiff_t si = hmgeti(starts, in->round_keep);
                 /* The start is one run of one block. */
                 if (si >= 0 && (starts[si].value.blk != blk || starts[si].value.at != ii - 1)) {
@@ -8747,6 +8747,8 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                         ended = ended_once = true;
                         break;
                     }
+                    /* What reads the keep (round_aux) changes nothing. */
+                    if (in->round_keep == id && in->round_aux) continue;
                     if (in->round_keep == id ||
                         (!round_quiet_call(fn, in) &&
                          iron_lir_instr_changes_shared(module, fn, in, shared, true))) {

@@ -1,0 +1,35 @@
+-- #2045, #2136: `remove` takes an element out of a bounded vector while an
+-- arm of a match in a `for` loop over the vector is reading it. The loop
+-- reads a copy of the vector that owns what it copied (#2136), so the arm
+-- holds nothing in the vector: the element is removed, and the arm goes on
+-- reading the value the loop copied. (Before the copy owned anything the
+-- arm held the element in the vector and `remove` stopped the program.)
+-- A default build accepts this program; with the borrow checker the call
+-- that gives `change` to the function that loops over the vector is E0377
+-- (#2261).
+enum Bag {
+    Items([Int]),
+    None
+}
+var bv: [Bag; <=4] = []
+func change() {
+    println("before")
+    bv.remove(1)
+    println("after")
+}
+func each(f: func() -> Void) {
+    for b in bv {
+        match b {
+            Bag.Items(xs) -> {
+                if xs.len() == 3 { f() }
+                println("each {xs.sum()}")
+            }
+            Bag.None -> println("each none")
+        }
+    }
+}
+func main() {
+    bv.push(Bag.Items([9]))
+    bv.push(Bag.Items([1, 2, 3]))
+    each(change)
+}

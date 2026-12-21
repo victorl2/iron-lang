@@ -3305,9 +3305,10 @@ def area_elemwrite(g, view=False):
     the body calls, which a default build accepts and the checker rejects:
     when it is run the loop variable is kept for the round and the run is
     clean, or stops at the pin when the element owns a list whose buffer
-    the change frees or moves (`g.kept`, #2287), except over an array of
-    fixed size or a bounded vector, where it reads freed memory (seen
-    under valgrind:
+    the change frees or moves (`g.kept`, #2287). A loop over an array of
+    fixed size or a bounded vector reads a copy that owns what it copied
+    (#2136) and runs clean or stops at the pin in the same way (a break
+    that is not kept reads freed memory, seen under valgrind:
     PF_BORROW_MEMCHECK); `safe` for a near miss, which every mode accepts
     and which runs clean. Near misses, which are exact: `other` (the twin
     list), `after` (after the loop), `plain` (a number stored in the
@@ -3571,10 +3572,12 @@ def area_elemwrite(g, view=False):
     # can run code that reaches the list (#2136 decision A, #2287), so a
     # break made by something the body calls runs clean in a build without
     # the checker, or stops at the pin of a list the element owns (settle).
-    # An array of fixed size and a bounded vector are looped
-    # over as a copy that owns nothing: their variable is not kept yet,
-    # unless the loop is over a view of them, which reads the place.
-    g.kept = not inplace or (bool(vk) and vk != 'wmut')
+    # An array of fixed size and a bounded vector are looped over as a
+    # copy, and that copy owns what it copied (#2136): a count for a
+    # string, an optional one and an enum with a string payload, and for
+    # an object that owns a list (`obj`) the counts and a pin on each
+    # buffer, which stops a change that frees or moves one.
+    g.kept = True
     # A change that names the source of a live view is E0370 before it is E0377.
     g.view_loop = bool(vk) and vk != 'wmut'
     return b
@@ -4392,7 +4395,8 @@ def area_elemunpinned(g):
     """A loop over an array of fixed size or a bounded vector, whose
     elements a route the rule of #1538 does not read releases without
     naming one (#2288). Such a loop has no pin: the vector emptied, or a
-    place around it replaced, is read after it was freed.
+    place around it replaced, was read after it was freed until the copy
+    the loop reads owned what it copied (#2136, `g.kept`).
 
     `where` is what the loop is over: `bv` (a global bounded vector), `gbv`
     and `garr` (a bounded vector, an array of fixed size, in a global
@@ -4508,6 +4512,9 @@ def area_elemunpinned(g):
     g.must = False
     g.expect = 'safe' if g.safe else 'checker'
     g.view_loop = False
+    # The copy the loop reads owns the strings it copied (#2136): a break
+    # the checker rejects runs clean in a build without it.
+    g.kept = True
     return b
 
 

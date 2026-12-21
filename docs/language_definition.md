@@ -5869,11 +5869,42 @@ function value, a method through an interface, a function of a library
 or a foreign function, a function that itself assigns a global, a field
 or an element of something it did not create, or that makes such an
 assignment itself. Every other loop compiles to the code it compiled to
-before. Not kept yet: the variable of a loop over an array of fixed size
 <!-- unreleased -->
-or a bounded vector.
+before.
+
+A loop over an array of fixed size or a bounded vector reads every
+element out of a copy of the array it took when it started: what a round
+does to the array is not seen by the loop, which goes on over the
+elements the array had. Where the loop can run code of the kind above,
+that copy owns what it copied until the loop is left: a `String`, a
+handle, a function value, and an object, tuple, optional or enum made of
+these and of plain values are held as a `val` binding of the array would
+hold them, so the variable of every round reads the value its element
+had when the loop started, also after the element, the whole array or a
+later element was replaced, and after a bounded vector lost elements.
+No `copy` or `drop` block runs for the loop.
+
+An element that is or owns a list, a map, a set or a `Box`, or that
+holds a `nocopy` object, a lock or a channel, is not copied: the loop
+keeps what every element owns, as a round of a loop over a list keeps
+its one element. Its strings, handles, locks and channels are held by a
+count, and its lists, tables and boxes are pinned and read where they
+are. A change that replaces a `String` in an element goes on, and the
+variable reads the one the element had. A change that frees or moves a
+list, a table or a box of the element a round is reading, or of an
+element the loop has still to read, stops the program with the panic of
+a list changed under a loop; where borrow checking is on it is `E0377`.
+What an element owns is let go when its round ends, so a change of an
+element the loop has finished with is not stopped.
+
+Not kept yet in a loop over an array or a bounded vector: an element
+that is or holds an interface value, and one where an enum whose
+payloads are not all held by a count (a recursive enum, a payload with a
+list or a lock) comes with a part that is not copied (that lock, a list,
+a `Box`).
 <!-- /unreleased -->
 <!-- released:
+before. Not kept yet: the variable of a loop over an array of fixed size
 or a bounded vector, and an element that holds an interface value or is
 an enum whose payload has a `drop` or `copy` block.
 -->

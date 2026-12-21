@@ -1,0 +1,146 @@
+-- #2136: a loop over an array of fixed size or a bounded vector reads every
+-- element out of a copy of the array it took when it started. A function
+-- value read out of a field, which the checker does not follow (#1740),
+-- replaces elements where the array is kept: the copy owns what it copied,
+-- so every round reads the value its element had when the loop started.
+-- Accepted in the three modes; clean under valgrind.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Tree { Leaf(String), Fork(Tree, Tree) }
+func tl(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(s) -> { return s.upper().len() }
+        Tree.Fork(l, r) -> { return tl(l) + tl(r) }
+    }
+}
+func pair(i: Int) -> Tree { return Tree.Fork(Tree.Leaf(name(i)), Tree.Leaf(name(i + 1))) }
+object Row {
+    var label: String
+    var note: String?
+    init(i: Int) {
+        self.label = name(i)
+        self.note = name(i + 1)
+    }
+}
+object Bx {
+    var s: String
+    init(i: Int) { self.s = name(i) }
+}
+var drops: Int = 0
+object Closing {
+    var label: String
+    var b: shared Bx
+    init(i: Int) {
+        self.label = name(i)
+        self.b = shared Bx(i + 1)
+    }
+    drop { drops = drops + 1 }
+}
+object Holder {
+    var names: [String; <= 4]
+    init() { self.names = [name(41), name(42), name(43)] }
+}
+object Store {
+    var names: [String; 3]
+    var trees: [Tree; 2]
+    var rows: [Row; <= 4]
+    var closing: [Closing; 2]
+    var holders: [Holder]
+    var hook: func(Int) -> Void
+    init() {
+        self.names = [name(1), name(2), name(3)]
+        self.trees = [pair(11), pair(13)]
+        self.rows = [Row(21), Row(22), Row(23)]
+        self.closing = [Closing(31), Closing(32)]
+        self.holders = [Holder()]
+        self.hook = func(i: Int) {}
+    }
+    -- The element of the round, and then the element of a later round.
+    func run_names() {
+        var i = 0
+        for s in self.names {
+            self.hook(i)
+            println("name {s.upper().len()}")
+            i = i + 1
+        }
+    }
+    -- A recursive enum, lent to a function and matched after the change.
+    func run_trees() {
+        var i = 0
+        for t in self.trees {
+            self.hook(i)
+            match t {
+                Tree.Fork(l, r) -> {
+                    self.hook(1 - i)
+                    println("tree {tl(l) + tl(r)} {tl(t)}")
+                }
+                Tree.Leaf(s) -> { println("leaf {s.upper().len()}") }
+            }
+            i = i + 1
+        }
+    }
+    -- A bounded vector that is emptied in the first round; break and return.
+    func run_rows(stop: Int) -> Int {
+        var i = 0
+        for r in self.rows {
+            self.hook(i)
+            i = i + 1
+            if i == stop { return 0 }
+            if i == 3 { break }
+            println("row {r.label.upper().len()} {r.note != null}")
+        }
+        return i
+    }
+    -- An element with a `drop` block and a handle: its counted parts are kept.
+    func run_closing() {
+        var i = 0
+        for c in self.closing {
+            self.hook(i)
+            println("closing {c.label.upper().len()} {c.b.s.upper().len()} drops {drops}")
+            i = i + 1
+        }
+    }
+    -- The array lies in an element of a list that grows; a loop inside the loop.
+    func run_holders() {
+        var i = 0
+        for s in self.holders[0].names {
+            self.hook(i)
+            for u in self.holders[0].names {
+                println("inner {u.upper().len()}")
+            }
+            println("holder {s.upper().len()}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change_names(i: Int) {
+    store.names[i] = name(100 + i)
+    store.names[(i + 1) % 3] = name(200 + i)
+}
+func change_trees(i: Int) { store.trees[i] = Tree.Leaf(name(300 + i)) }
+func change_rows(i: Int) {
+    if i == 0 { store.rows.clear() }
+    if store.rows.len() < 4 { store.rows.push(Row(400 + i)) }
+}
+func change_closing(i: Int) {
+    store.closing[i] = Closing(500 + i)
+    store.closing[1 - i].label = name(600 + i)
+}
+func change_holders(i: Int) {
+    for k in range(40) { store.holders.push(Holder()) }
+    store.holders[0].names = [name(700 + i)]
+}
+func main() {
+    store.hook = change_names
+    store.run_names()
+    store.hook = change_trees
+    store.run_trees()
+    store.hook = change_rows
+    println("rows {store.run_rows(0)}")
+    println("rows {store.run_rows(2)}")
+    store.hook = change_closing
+    store.run_closing()
+    store.hook = change_holders
+    store.run_holders()
+    println("now {store.names[0]} {store.rows.len()} {store.holders.len()} drops {drops}")
+}
