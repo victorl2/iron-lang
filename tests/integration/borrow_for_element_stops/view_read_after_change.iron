@@ -1,7 +1,10 @@
+-- Default build only: with the checker this is E0377 (#2376: a function
+-- value read out of a field may change what a view that is read after it
+-- ran reads).
 -- #2287: a view of a list the element owns is bound in the round, a
--- function value replaces the element, and the view is read after it. The
--- checker does not follow the function value, so the program is accepted
--- in every mode. The keep of the round lasts until the view can no longer
+-- function value replaces the element, and the view is read after it. No
+-- function is marked, so the default build accepts the program. The keep
+-- of the round lasts until the view can no longer
 -- be read (a local that got a value read from the loop variable reads the
 -- element as the round found it), so the replacement stops at the pin
 -- instead of leaving the view naming a freed buffer.

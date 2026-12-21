@@ -1,7 +1,6 @@
--- B3 (#2228), not followed: the list is added to by a method called through
--- an interface (the row of B3 in "Not followed": a call through an interface
--- has no one body to read). Accepted, and the view is read in the buffer
--- the list left.
+-- B3 (#2376): a view read after a change the rule of #2228 did not follow:
+-- the list is added to by a method called through an interface. What each
+-- method that implements the signature changes is compared with the view.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var xs: [String] = [name(1), name(2)]
 func grow() {
@@ -18,12 +17,12 @@ object Grower impl Step {
         grow()
     }
 }
+//iron:borrow
 func go(var s: Step) {
     val v = xs.view()
     s.run()
     println(v[0].upper())
 }
-//iron:borrow
 func main() {
     var g = Grower(0)
     go(g)

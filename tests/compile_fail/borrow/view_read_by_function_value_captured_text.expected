@@ -1,0 +1,1 @@
+error[E0377]: cannot call `go` here: it runs a function value, which may change `s`, while a view of `s` that it holds is in use

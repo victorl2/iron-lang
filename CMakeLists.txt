@@ -4093,6 +4093,25 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=builder;PF_BORROW_MEMCHECK=1")
     endif()
+
+    # The same by the routes that have no one body to read where the call
+    # is written (#2376): a method called through an interface (where the
+    # view is held, in a callee, in an implementation of a second
+    # interface), a function value read out of a field, a list or a `var`
+    # (run where the view is held, by a callee, by a function given by
+    # name, or given the view), and a function given beside the view to a
+    # function the reader was given. With a function value read out of
+    # storage the twin and a change in place are rejected too and run
+    # clean. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewroute
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewroute 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewroute_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewroute PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewroute;PF_BORROW_MEMCHECK=1")
+    endif()
     # A write through a view (#2403, #2404, #2405): a view of a part of an
     # element read after the part or the element was assigned through a
     # writable view of the list is E0370 on every build, a write through a
