@@ -6447,6 +6447,7 @@ keeps an operand that is in use by value, in every mode:
   the variable is a copy of the element. A large value that is lent where
   the variable keeps it (below) is read there, and replacing a part of it
   is not stopped.
+<!-- unreleased -->
 - A value of any other type that is lent by value and holds such a part
   in its own bytes (an object, a tuple, an optional, an enum or an array
   of fixed size that holds an object with a `drop` block, a `nocopy`
@@ -6480,6 +6481,7 @@ keeps an operand that is in use by value, in every mode:
   itself (a field of it is guarded), an element read through a view, and
   an element of a list of the function's own that a view of the list
   changes.
+<!-- /unreleased -->
 - The operation reads the lent interface value as it was when the operand
   was evaluated, whatever type the value holds and however large that type
   is: with `func read(a: Shape, f: func() -> Void) -> Int` that calls `f`
