@@ -31,7 +31,7 @@ func item(v: Json, index: Int) -> Json {
 }
 
 func member(v: Json, key: String) -> Json {
-    val child = v.get(key)
+    val child = v.find(key)
     if child != null { return child }
     assert(false, "no member {key}")
     return Json.null()

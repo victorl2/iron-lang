@@ -180,8 +180,10 @@ class JStr:
 
 
 def fmt_float(v):
-    if v != v or v in (float('inf'), float('-inf')):
-        return 'null'
+    # Json.float and the writer stop the program for a NaN or an infinity
+    # (#1884), and the parser refuses a number out of range, so the model
+    # never holds one.
+    assert v == v and v not in (float('inf'), float('-inf')), v
     if v == 0.0:
         return '-0.0' if str(v).startswith('-') else '0.0'
     r = repr(abs(v))
@@ -707,7 +709,7 @@ class JsonGen(SegProgram):
                 gi = v if (isinstance(v, int) and not isinstance(v, bool)) else None
                 gs = v.b.decode('utf-8', 'replace') if isinstance(v, JStr) else None
                 lines.append(f'println("get {{{rn}.has({kl})}} {{show({rn}.find({kl}))}} '
-                             f'{{opt_int({rn}.get_int({kl}))}} {{type_of({rn}.get({kl}))}}")')
+                             f'{{opt_int({rn}.get_int({kl}))}} {{type_of({rn}.find({kl}))}}")')
                 out.append(f'get {"true" if i >= 0 else "false"} {self.show(v) if i >= 0 else "none"} '
                            f'{gi if gi is not None else "none"} {self.type_name(v) if i >= 0 else "none"}')
                 if gs is not None and not any(c in gs for c in '\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029'):

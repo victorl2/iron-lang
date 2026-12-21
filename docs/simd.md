@@ -253,7 +253,7 @@ func main() {
 ```
 
 Import `json` and call `JsonDoc.vector(text)` to use the vector parser. It
-returns a `Result[JsonDoc, JsonError]`. Use `doc.get(key)` or
+returns a `Result[JsonDoc, JsonError]`. Use <!-- unreleased -->`doc.find(key)`<!-- /unreleased --><!-- released: `doc.get(key)` --> or
 `doc.at(index)` to read a field from the tape. Call `doc.value()` when you
 need a mutable tree. The JSON guide includes a complete lookup example.
 [JSON validation and tape-backed access](json.md#validation-and-tape-backed-access)

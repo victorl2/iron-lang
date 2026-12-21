@@ -9,7 +9,7 @@ func parsed(text: String) -> Json {
 }
 
 func member(v: Json, key: String) -> Json {
-    val found = v.get(key)
+    val found = v.find(key)
     if found != null { return found }
     assert(false, "no member {key}")
     return Json.null()
@@ -31,8 +31,8 @@ func main() {
     -- typed access
     val user = member(doc, "user")
     println("{user.get_int("id")} {user.get_string("name")} {user.get_bool("admin")} {user.get_float("score")}")
-    println("{member(user, "id").as_float()} {member(user, "score").as_int()} {user.get("missing") == null} {user.has("name")} {user.has("nope")}")
-    println("{member(doc, "big").as_int()} {member(doc, "huge").kind() == JsonKind.Float} {doc.get("neg")}")
+    println("{member(user, "id").as_float()} {member(user, "score").as_int()} {user.find("missing") == null} {user.has("name")} {user.has("nope")}")
+    println("{member(doc, "big").as_int()} {member(doc, "huge").kind() == JsonKind.Float} {doc.find("neg")}")
     val tags = member(doc, "tags")
     println("{tags.at(0)} {tags.at(-1)} {tags.at(9) == null} {member(doc, "nothing").is_null()}")
     println("{member(member(doc, "user"), "name").string_or("?")} {tags.int_or(-1)} {member(member(doc, "user"), "id").int_or(0)}")
@@ -86,7 +86,7 @@ func main() {
 
     -- duplicate keys: the last one wins for lookups
     val dup = parsed("\{\"k\": 1, \"k\": 2}")
-    println("dup {dup.get("k")} {dup.distinct_keys()} {dup.len()}")
+    println("dup {dup.find("k")} {dup.distinct_keys()} {dup.len()}")
 
     -- serialization
     println(member(doc, "user").pretty())

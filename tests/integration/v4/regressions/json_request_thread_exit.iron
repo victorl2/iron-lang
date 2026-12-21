@@ -15,7 +15,7 @@ func short_request_children() -> Json {
 }
 
 func member(v: Json, key: String) -> Json {
-    val found = v.get(key)
+    val found = v.find(key)
     if found != null { return found }
     assert(false, "the request has no member {key}")
     return Json.null()

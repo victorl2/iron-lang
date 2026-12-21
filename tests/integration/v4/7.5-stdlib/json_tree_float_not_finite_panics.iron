@@ -1,0 +1,14 @@
+-- @expect-panic: Json: a Float that is not finite (NaN or an infinity) cannot be written as JSON
+-- Json.float refuses a NaN, so a tree holds one only when it was built
+-- from JsonNode.Float directly. Writing such a tree stops the program too:
+-- no path of the serialiser writes null for a number (#1884).
+import json
+
+func main() {
+    val zero = 0.0
+    val a = Json.array()
+    a.push(Json.int(1))
+    a.push(Json(JsonNode.Float(zero / zero)))
+    println("built {a.len()}")
+    println("not reached {a.to_string()}")
+}

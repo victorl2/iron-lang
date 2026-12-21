@@ -681,7 +681,7 @@ func main() {
 ```
 
 JSON: `Json.parse(text)` returns a `Result[Json, JsonError]`
-(`Json.describe(e)` is the error as text); read with `get`, `at`,
+(`Json.describe(e)` is the error as text); read with `find`, `at`,
 `get_int(key)` and the `as_int()` style getters (which all return `T?`:
 `null` where nothing is there), build with `Json.obj()`, `set`, `push`, and write a
 response without a tree with `JsonWriter`. Arrays and objects are shared
@@ -694,7 +694,7 @@ import json
 func main() {
     match Json.parse("\{\"id\": 7, \"tags\": [\"a\"]}") {
         Result.Ok(doc) -> {
-            val tags = doc.get("tags")
+            val tags = doc.find("tags")
             if tags != null {
                 tags.push(Json.str("b"))
             }

@@ -1,5 +1,5 @@
-176 bytes
-{"name":"line\nbreak \"quoted\"","min":-9223372036854775808,"pi":3.141592653589793,"ok":true,"none":null,"list":[1,0.5,"x",{"pre":[1]},[7,8],[]],"nan":null,"tree":{"k":[true]}}
+165 bytes
+{"name":"line\nbreak \"quoted\"","min":-9223372036854775808,"pi":3.141592653589793,"ok":true,"none":null,"list":[1,0.5,"x",{"pre":[1]},[7,8],[]],"tree":{"k":[true]}}
 5
 [
     {

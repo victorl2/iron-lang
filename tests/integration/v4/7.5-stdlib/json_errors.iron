@@ -135,7 +135,7 @@ func opt_index(i: Int?) -> String {
 }
 
 func member(v: Json, key: String) -> Json {
-    val found = v.get(key)
+    val found = v.find(key)
     if found != null {
         return found
     }
@@ -198,7 +198,7 @@ func main() {
     -- null is a value.
     val doc = Json.parse("\{\"a\": 1, \"none\": null, \"list\": [10, 20, 30]}").expect("a constant document")
     val list = member(doc, "list")
-    println("get: {opt(doc.get("a"))} {opt(doc.get("none"))} {opt(doc.get("missing"))} {opt(list.get("a"))} {opt(Json.int(1).get("a"))}")
+    println("find: {opt(doc.find("a"))} {opt(doc.find("none"))} {opt(doc.find("missing"))} {opt(list.find("a"))} {opt(Json.int(1).find("a"))}")
     println("at: {opt(list.at(0))} {opt(list.at(2))} {opt(list.at(3))} {opt(list.at(-1))} {opt(list.at(-3))} {opt(list.at(-4))} {opt(doc.at(0))} {opt(Json.str("s").at(0))}")
     println("key_at: {opt_key(doc.key_at(0))} {opt_key(doc.key_at(2))} {opt_key(doc.key_at(3))} {opt_key(doc.key_at(-1))} {opt_key(list.key_at(0))} {opt_key(Json.null().key_at(0))}")
     println("value_at: {opt(doc.value_at(1))} {opt(doc.value_at(3))} {opt(doc.value_at(-1))} {opt(list.value_at(1))} {opt(list.value_at(3))} {opt(list.value_at(-1))} {opt(Json.bool(true).value_at(0))}")

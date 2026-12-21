@@ -2,7 +2,7 @@ import json
 
 func select() -> JsonDoc? {
     val doc = JsonDoc.parse("""\{"k": [1.5, "ignored"], "k": [null, \{"long-name": "a long string shared by a surviving child"}, 3.25, true]}""").expect("a constant document")
-    return doc.get("k")
+    return doc.find("k")
 }
 
 func main() {
@@ -13,7 +13,7 @@ func main() {
         if zero != null { println("{zero.kind() == JsonKind.Null}") }
         val obj = array.at(1)
         if obj != null {
-            val s = obj.get("long-name")
+            val s = obj.find("long-name")
             if s != null { println("{s.string()} {s.int() == null}") }
         }
         val f = array.at(2)

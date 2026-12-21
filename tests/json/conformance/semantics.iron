@@ -34,7 +34,7 @@ func must(v: Json?) -> Json {
 -- or an element that is missing ends the run.
 patch object Json {
     readonly func member(key: String) -> Json {
-        val v = self.get(key)
+        val v = self.find(key)
         if v != null {
             return v
         }
@@ -213,7 +213,7 @@ func tape_diagnostics(t: Tally) {
 
 func duplicate_keys(t: Tally) {
     val v = parsed("\{\"a\":1,\"b\":2,\"a\":3}")
-    ok(t, "dup get", is_int(v.get_int("a"), 3), "get returns the last member, got {v.get("a")}")
+    ok(t, "dup get", is_int(v.get_int("a"), 3), "get returns the last member, got {v.find("a")}")
     ok(t, "dup len", v.len() == 3, "len counts every member, got {v.len()}")
     ok(t, "dup distinct", v.distinct_keys() == 2, "distinct_keys {v.distinct_keys()}")
     ok(t, "dup keys", v.keys().len() == 3, "keys() lists every member")
@@ -325,10 +325,6 @@ func numbers(t: Tally) {
        "INT64_MIN equals -2^63 as a Float")
     ok(t, "big int float", parsed("12345678901234567890").to_string() == "12345678901234567000.0",
        "a 20 digit integer is the nearest Float: {parsed("12345678901234567890")}")
-    val nan = Json.float(0.0 / 0.0)
-    ok(t, "nan writes null", nan.to_string() == "null", "non-finite floats are written as null: {nan}")
-    val inf = Json.float(1.0 / 0.0)
-    ok(t, "inf writes null", inf.to_string() == "null", "got {inf}")
     ok(t, "as_float of int", parsed("3").as_float() != null, "as_float converts an Int")
     ok(t, "as_int of float", parsed("3.0").as_int() == null, "as_int does not convert a Float")
 }
@@ -376,10 +372,13 @@ func writer_boundaries(t: Tally) {
     val whole = "[-1.0,1.5,10.0,9007199254740991.0,9007199254740992.0,9007199254740994.0]"
     ok(t, "float whole number cutoff", parsed(whole).to_string() == whole, whole)
     val mixed = Json.array()
-    val boundary_values = [-0.0, 0.0, 1.0 / 0.0, 0.0 / 0.0, Float.from_bits(UInt64(1)), -1000000000000000000000.0]
+    -- The largest finite value and the smallest normal one stand where an
+    -- infinity and a NaN were written as null: Json.float refuses those
+    -- (#1884; json_float_not_finite_panics and its neighbours).
+    val boundary_values = [-0.0, 0.0, Float.from_bits(UInt64(0x7fefffffffffffff)), Float.from_bits(UInt64(0x0010000000000000)), Float.from_bits(UInt64(1)), -1000000000000000000000.0]
     for f in boundary_values { mixed.push(Json.float(f)) }
     mixed.push(Json.int(7))
-    ok(t, "paired and grouped float emission", mixed.to_string() == "[-0.0,0.0,null,null,5e-324,-1e+21,7]", mixed.to_string())
+    ok(t, "paired and grouped float emission", mixed.to_string() == "[-0.0,0.0,1.7976931348623157e+308,2.2250738585072014e-308,5e-324,-1e+21,7]", mixed.to_string())
     val ints = "[0,-9,10,99,-100,9999,10000,100000001,-9223372036854775808,9223372036854775807]"
     ok(t, "integer digit groups", parsed(ints).to_string() == ints, ints)
 
@@ -387,11 +386,11 @@ func writer_boundaries(t: Tally) {
     val pairs = parsed(pairs_text)
     ok(t, "mixed numeric pairs", pairs.to_string() == pairs_text, "both number orders, signs and digit boundaries")
     val held = pairs.item(2)
-    held.set_at(0, Json.float(1.0 / 0.0))
+    held.set_at(0, Json.float(Float.from_bits(UInt64(0x7fefffffffffffff))))
     pairs.item(3).set_at(1, Json.str("changed"))
     ok(t, "mixed numeric pair fallback", pairs.to_string() ==
-       "[[0,-0.0],[99999999.0,-9223372036854775808],[null,4294967295],[-9,\"changed\"],[5e-324,0],[999,1000],[9999,10000]]",
-       "live mutation, nonfinite values and the first nonnumeric sibling")
+       "[[0,-0.0],[99999999.0,-9223372036854775808],[1.7976931348623157e+308,4294967295],[-9,\"changed\"],[5e-324,0],[999,1000],[9999,10000]]",
+       "live mutation, the largest finite value and the first nonnumeric sibling")
 
     -- Escapes expand the writer beyond its initial reservation. Invalid
     -- bytes each become U+FFFD, including the final truncated UTF-8 lead.
@@ -894,7 +893,7 @@ func compiled_records(t: Tally) {
     left.set("y", Json.int(47))
     right.set("marker", Json.bool(true))
     ok(t, "children from different record rows retain their own storage", left.member("y").int_or(0) == 47 and
-       left.get("marker") == null and right.member("y").int_or(0) == 21 and right.member("marker").bool_or(false),
+       left.find("marker") == null and right.member("y").int_or(0) == 21 and right.member("marker").bool_or(false),
        "two nested cells stay independently mutable after the outer document is released")
     val invalid = records + start + "\"tail\",\"xy\":\{\"x\":8,\"y\":[1,]}}}]}"
     ok(t, "partially built nested records preserve error location", same_rejection(invalid),
@@ -1175,7 +1174,7 @@ func repeated_flat_records(t: Tally) {
         a.set(name, Json.str("changed"))
         b.set("extra", Json.bool(true))
         ok(t, "flat record copies have independently mutable key and value lists", a.member("tail").int_or(0) == 7 and
-           kept.member("tail").float_or(1.0).to_bits() == 0x8000000000000000 and kept.get("extra") == null and
+           kept.member("tail").float_or(1.0).to_bits() == 0x8000000000000000 and kept.find("extra") == null and
            b.member(name).string_or("") == shared_, "changing one occurrence preserves its siblings")
     }
     ok(t, "flat record outlives its source and sibling records", kept.member(name).string_or("") == shared_ and kept.len() == 2,
