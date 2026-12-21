@@ -532,6 +532,9 @@ typedef struct {
      * operation (the round of a `for` loop, the subject of a match): no
      * guard is taken there (note_lent_guard, #2390). */
     bool no_lent_guard;
+    /* note_operand is taking the hold of the subject of a type match
+     * (lower_lent_subject): the hold is marked call.subject_hold. */
+    bool hold_for_subject;
     /* The element operand of the call a list stage is lowered to
      * (lower_list_stage_loop): kept without running a block of the program. */
     const IronHIR_Expr *stage_operand;
@@ -2456,7 +2459,9 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
             (operand_split_element(ae) || value_reads_split_element(ctx, place))) {
             iron_lir_store(ctx->current_func, ctx->current_block, key, av, span);
             IronLIR_ValueId eargs[3] = { place, key, av };
-            iron_lir_call(ctx->current_func, ctx->current_block, NULL, href->id, eargs, 3, NULL, span);
+            IronLIR_Instr *eheld = iron_lir_call(ctx->current_func, ctx->current_block, NULL,
+                                                 href->id, eargs, 3, NULL, span);
+            if (eheld) eheld->call.subject_hold = ctx->hold_for_subject;
             TempOwned to = { key, at, false, false, false, true, NULL, false, false, false };
             arrput(*temps, to);
             IronLIR_Instr *lent = iron_lir_load(ctx->current_func, ctx->current_block, key, at, span);
@@ -2485,6 +2490,7 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
          * holds by now (#2326). The round keeps that value alive. */
         if (yields && held && of_element)
             held->call.hold_key_round = for_variable_kept(ctx, given);
+        if (held) held->call.subject_hold = ctx->hold_for_subject;
         TempOwned to = { key, at, false, false, false, true, NULL, false, false, false };
         arrput(*temps, to);
         return yields && held ? held->id : av;
@@ -9033,9 +9039,12 @@ static bool lower_lent_subject(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     TempOwned *temps = NULL;
     IronLIR_ValueId lent = value;
     if (!map_lent) {
+        bool saved_for_subject = ctx->hold_for_subject;
+        ctx->hold_for_subject = true;
         ctx->no_lent_guard = true;      /* the arms are no operation (#2390) */
         lent = note_operand(ctx, &temps, subject, value, HOLD_YES, NULL, span);
         ctx->no_lent_guard = false;
+        ctx->hold_for_subject = saved_for_subject;
     } else {
         /* Lent without a hold of its own: the value is kept where it lies
          * by something else. What it owns is kept from its bytes for the

@@ -621,7 +621,13 @@ static size_t s_nholds, s_holdcap;
  * of another value. An entry whose key has no hold (the element of a list
  * with no order) counts until it is taken back. Under the pin lock. */
 _Atomic uint64_t iron_lent_guard_count;
-static struct { const void *key; uintptr_t at; size_t size; bool whole; } *s_guards;
+static struct {
+    const void *key; uintptr_t at; size_t size; bool whole;
+    /* The bytes an operation reads a copy of, for a change made to them
+     * where they are (iron_lent_copy_guard, #2391). Such an entry does
+     * not answer for a release. */
+    bool copy;
+} *s_guards;
 static size_t s_nguards, s_guardcap;
 
 /* Is the guard at `g` in force? Called with the pin lock held. */
@@ -643,6 +649,7 @@ static bool guard_armed(size_t g) {
 static bool guards_hit(uintptr_t lo, size_t size) {
     for (size_t g = 0; g < s_nguards; g++) {
         uintptr_t at = s_guards[g].at;
+        if (s_guards[g].copy) continue;
         if (at - lo >= size && lo - at >= s_guards[g].size) continue;
         if (!s_guards[g].whole && at >= lo && s_guards[g].size <= size - (at - lo)) continue;
         if (guard_armed(g)) return true;
@@ -650,7 +657,7 @@ static bool guards_hit(uintptr_t lo, size_t size) {
     return false;
 }
 
-static void guard_add(const void *key, const void *addr, size_t size, bool whole) {
+static void guard_add(const void *key, const void *addr, size_t size, bool whole, bool copy) {
     if (!addr || size == 0) return;
     pin_lock();
     if (s_nguards == s_guardcap) {
@@ -664,6 +671,7 @@ static void guard_add(const void *key, const void *addr, size_t size, bool whole
     s_guards[s_nguards].at = (uintptr_t)addr;
     s_guards[s_nguards].size = size;
     s_guards[s_nguards].whole = whole;
+    s_guards[s_nguards].copy = copy;
     s_nguards++;
     atomic_fetch_add_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
     /* The moves the holds follow are followed by the guards as well. */
@@ -672,11 +680,34 @@ static void guard_add(const void *key, const void *addr, size_t size, bool whole
 }
 
 void iron_lent_guard(const void *key, const void *addr, size_t size) {
-    guard_add(key, addr, size, false);
+    guard_add(key, addr, size, false, false);
 }
 
 void iron_lent_guard_object(const void *key, const void *addr, size_t size) {
-    guard_add(key, addr, size, true);
+    guard_add(key, addr, size, true, false);
+}
+
+void iron_lent_copy_guard(const void *key, const void *addr, size_t size) {
+    guard_add(key, addr, size, false, true);
+}
+
+/* Do the `size` bytes at `place` lie inside bytes an operation reads a
+ * copy of (a copy guard in force)? Bytes that only hold such a value, with
+ * more around it, do not: an object the value is a field of is changed
+ * without the value being changed. */
+bool iron_lent_copy_holds(const void *place, size_t size) {
+    if (!place || size == 0) return false;
+    uintptr_t lo = (uintptr_t)place;
+    bool hit = false;
+    pin_lock();
+    for (size_t g = 0; g < s_nguards && !hit; g++) {
+        if (!s_guards[g].copy) continue;
+        uintptr_t at = s_guards[g].at;
+        if (lo < at || lo - at >= s_guards[g].size || size > s_guards[g].size - (lo - at)) continue;
+        hit = guard_armed(g);
+    }
+    pin_unlock();
+    return hit;
 }
 
 /* The guards of `key` end with its hold. Called with the pin lock held. */

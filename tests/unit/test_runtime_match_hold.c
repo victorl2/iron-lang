@@ -452,6 +452,55 @@ void test_round_whose_element_was_replaced_keeps_its_copy(void) {
     iron_match_parked_free(p, _Alignof(Val));
 }
 
+/* The bytes an operation reads a copy of (#2391): a receiver that lies
+ * inside them is in use, bytes that only hold them are not, and the entry
+ * counts while the hold of its key is armed. */
+void test_copy_guard_answers_for_what_lies_inside(void) {
+    struct { int64_t tag; struct { int64_t a; int64_t b; } data; } place = { 1, { 2, 3 } };
+    int key = 0;
+    iron_match_hold(&place, &key);
+    iron_lent_copy_guard(&key, &place.data, sizeof(place.data));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&place.data, sizeof(place.data)));    /* the implementor */
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&place.data.b, sizeof(place.data.b))); /* a part of it */
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&place, sizeof(place)));             /* what holds the value */
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&place.tag, sizeof(place.tag)));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&key, sizeof(key)));
+    /* It does not answer for a release. */
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&place.data.b, sizeof(place.data.b)));
+    TEST_ASSERT_NULL(iron_match_unhold(&key));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&place.data, sizeof(place.data)));
+}
+
+void test_copy_guard_of_a_parked_value_is_not_in_force(void) {
+    struct { int64_t tag; struct { int64_t a; } data; } place = { 1, { 2 } };
+    int key = 0;
+    iron_match_hold(&place, &key);
+    iron_lent_copy_guard(&key, &place.data, sizeof(place.data));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&place.data, sizeof(place.data)));
+    /* The whole value is assigned: the operation reads the parked one, and
+     * the value that took its place may be changed. */
+    TEST_ASSERT_TRUE(iron_match_park(&place, sizeof(place), _Alignof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&place.data, sizeof(place.data)));
+    void *p = iron_match_unhold(&key);
+    TEST_ASSERT_NOT_NULL(p);
+    iron_match_parked_free(p, _Alignof(int64_t));
+}
+
+void test_copy_guard_without_a_hold_ends_when_it_is_taken_back(void) {
+    Val column[2] = { { 7, 10 }, { 7, 20 } };
+    int key = 0;
+    iron_lent_copy_guard(&key, &column[1], sizeof(column[1]));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&column[1], sizeof(column[1])));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&column[0], sizeof(column[0])));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&column[0], sizeof(column)));        /* the whole column */
+    /* The element moves inside its list: the entry follows. */
+    IRON_LENT_GUARD_MOVED(&column[1], &column[0], sizeof(column[1]));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&column[0], sizeof(column[0])));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&column[1], sizeof(column[1])));
+    iron_lent_unguard(&key);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&column[0], sizeof(column[0])));
+}
+
 void test_many_holds(void) {
     enum { N = 200 };
     static Val places[N], copies[N];
@@ -744,6 +793,9 @@ int main(void) {
     RUN_TEST(test_guard_without_a_hold_ends_when_it_is_taken_back);
     RUN_TEST(test_guard_follows_shift_reverse_and_move);
     RUN_TEST(test_guards_of_two_keys_end_separately);
+    RUN_TEST(test_copy_guard_answers_for_what_lies_inside);
+    RUN_TEST(test_copy_guard_of_a_parked_value_is_not_in_force);
+    RUN_TEST(test_copy_guard_without_a_hold_ends_when_it_is_taken_back);
     RUN_TEST(test_many_holds);
     return UNITY_END();
 }

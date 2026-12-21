@@ -446,6 +446,13 @@ bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it);
  * emit_impl_lent_unkept: the same for one implementor of an interface. */
 bool emit_type_lent_unkept(EmitCtx *ctx, const Iron_Type *t);
 bool emit_impl_lent_unkept(EmitCtx *ctx, const Iron_IfaceImpl *im);
+/* Whether a value of the type is, or holds by value, an object declared
+ * `nocopy` (a `Box` aside), which there is one of: a copy of its bytes
+ * that an operation reads goes stale when a method changes the object
+ * where it is kept (#2391). emit_impl_lent_single: the same for one
+ * implementor of an interface. */
+bool emit_type_lent_single(EmitCtx *ctx, const Iron_Type *t);
+bool emit_impl_lent_single(EmitCtx *ctx, const Iron_IfaceImpl *im);
 /* The same walk for a value of any type lent to an operation (#2027):
  * appends to `sb` the statements that retain and pin (`pin`), or let go,
  * every part the value at the C lvalue `lv` owns. Nothing is appended for

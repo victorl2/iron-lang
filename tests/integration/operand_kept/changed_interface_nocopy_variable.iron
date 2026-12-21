@@ -1,0 +1,34 @@
+-- #2391: the program of the issue. An interface value that holds a
+-- `nocopy` object is lent to a by-value parameter, which reads a copy of
+-- its bytes, and a function value the callee runs closes the connection
+-- where the caller keeps it. No `drop` block runs. The callee would be
+-- told the connection is usable after `close()` ran (it was, before): the
+-- program stops when the method that changes the object is called. The
+-- interface releases nothing, so nothing but this is recorded for the call.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+func use(l: Link, f: func() -> Void) -> Bool {
+    f()
+    return l.usable()
+}
+func main() {
+    var l: Link = Tcp()
+    println("{use(l, func() { })} {l.usable()}")
+    println("before")
+    println("callee sees usable: {use(l, func() { l.close() })}")
+    println("not reached")
+}

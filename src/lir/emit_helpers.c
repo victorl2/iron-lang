@@ -2970,6 +2970,101 @@ static bool lent_fields_unkept(EmitCtx *ctx, struct Iron_ObjectDecl *od, const c
     return false;
 }
 
+/* Whether a value of type `t` is, or holds by value, an object declared
+ * `nocopy` (a `Box` aside): an object there is one of, of which the bytes
+ * an operation was given a copy of are a second set (#2391). The walk is
+ * that of lent_type_unkept; a lock, a channel, a file and an object with a
+ * `drop` block that may be copied are not asked for here. */
+static bool lent_fields_single(EmitCtx *ctx, struct Iron_ObjectDecl *od, const char ***seen,
+                               int depth);
+
+static bool lent_type_single(EmitCtx *ctx, const Iron_Type *t, const char ***seen, int depth) {
+    if (!t || depth > 24) return false;
+    if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || emit_type_is_rc_like(t) ||
+        t->kind == IRON_TYPE_STRING || emit_type_is_string_like(t) || t->kind == IRON_TYPE_FUNC ||
+        emit_field_is_owned_list(t))
+        return false;
+    if (emit_type_is_bvec(t)) return lent_type_single(ctx, t->array.elem, seen, depth + 1);
+    if (t->kind == IRON_TYPE_ARRAY) return lent_type_single(ctx, t->array.elem, seen, depth + 1);
+    if (t->kind == IRON_TYPE_NULLABLE) return lent_type_single(ctx, t->nullable.inner, seen, depth + 1);
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (lent_type_single(ctx, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, seen,
+                                 depth + 1))
+                return true;
+        return false;
+    }
+    if (t->kind == IRON_TYPE_ENUM) {
+        Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed || !ed->has_payloads) return false;
+        for (int j = 0; j < ed->variant_count; j++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+            for (int k = 0; k < ev->payload_count; k++) {
+                if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] &&
+                    t->enu.payload_is_boxed[j][k])
+                    continue;
+                Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
+                                ? t->enu.variant_payload_types[j][k] : NULL;
+                if (pt && pt->kind != IRON_TYPE_VOID && lent_type_single(ctx, pt, seen, depth + 1))
+                    return true;
+            }
+        }
+        return false;
+    }
+    if (t->kind == IRON_TYPE_INTERFACE) {
+        Iron_IfaceEntry *e = iface_entry_of(ctx, t);
+        if (!e) return false;
+        for (int i = 0; i < (int)arrlen(*seen); i++)
+            if (strcmp((*seen)[i], e->iface_name) == 0) return false;
+        arrput(*seen, e->iface_name);
+        for (int j = 0; j < e->impl_count; j++) {
+            Iron_IfaceImpl *im = &e->impls[j];
+            if (!im->is_alive || !im->decl) continue;
+            if (im->decl->is_nocopy || lent_fields_single(ctx, im->decl, seen, depth + 1))
+                return true;
+        }
+        return false;
+    }
+    if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
+        struct Iron_ObjectDecl *od = t->object.decl;
+        if (od->name && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0)) return false;
+        if (emit_field_is_box(t)) return false;
+        if (emit_resource_field_kind(t) || (od->name && strcmp(od->name, "FileHandle") == 0))
+            return false;
+        if (od->is_nocopy) return true;
+        return lent_fields_single(ctx, od, seen, depth + 1);
+    }
+    return false;
+}
+
+static bool lent_fields_single(EmitCtx *ctx, struct Iron_ObjectDecl *od, const char ***seen,
+                               int depth) {
+    if (!od || depth > 24) return false;
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        Iron_Type *ft = emit_field_type(f);
+        if (!ft || !f->name) continue;
+        if (lent_type_single(ctx, ft, seen, depth)) return true;
+    }
+    return false;
+}
+
+bool emit_type_lent_single(EmitCtx *ctx, const Iron_Type *t) {
+    const char **seen = NULL;
+    bool single = lent_type_single(ctx, t, &seen, 0);
+    arrfree(seen);
+    return single;
+}
+
+bool emit_impl_lent_single(EmitCtx *ctx, const Iron_IfaceImpl *im) {
+    if (!im || !im->is_alive || !im->decl) return false;
+    if (im->decl->is_nocopy) return true;
+    const char **seen = NULL;
+    bool single = lent_fields_single(ctx, im->decl, &seen, 0);
+    arrfree(seen);
+    return single;
+}
+
 bool emit_type_lent_unkept(EmitCtx *ctx, const Iron_Type *t) {
     const char **seen = NULL;
     bool unkept = lent_type_unkept(ctx, t, &seen, 0);

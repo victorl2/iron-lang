@@ -1,7 +1,7 @@
--- #2320: the `nocopy` object is the last element of a bounded vector the
+-- #2320: the object with a `drop` block is the last element of a bounded vector the
 -- implementor holds, and pop() hands it to a new owner, which drops it
 -- while the callee reads its bytes.
-nocopy object Token {
+object Token {
     var n: Int
     init(n: Int) { self.n = n }
     readonly func read() -> Int { return self.n }

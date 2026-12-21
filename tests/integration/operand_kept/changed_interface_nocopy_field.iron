@@ -1,0 +1,69 @@
+-- #2391: the interface value is a field of an object, and another
+-- implementor of the interface is large. A method of the object that
+-- leaves the value alone goes on running.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+object Big impl Link {
+    var c: Conn
+    val p1: Int
+    val p2: Int
+    val p3: Int
+    val p4: Int
+    val p5: Int
+    val p6: Int
+    val p7: Int
+    val p8: Int
+    val p9: Int
+    val p10: Int
+    val p11: Int
+    init() {
+        self.c = Conn()
+        self.p1 = 0
+        self.p2 = 0
+        self.p3 = 0
+        self.p4 = 0
+        self.p5 = 0
+        self.p6 = 0
+        self.p7 = 0
+        self.p8 = 0
+        self.p9 = 0
+        self.p10 = 0
+        self.p11 = 0
+    }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+func use(l: Link, f: func() -> Void) -> Bool {
+    f()
+    return l.usable()
+}
+object Holder {
+    var l: Link
+    var n: Int
+    init() {
+        self.l = Tcp()
+        self.n = 0
+    }
+    func count() { self.n += 1 }
+}
+func main() {
+    var h = Holder()
+    println("{use(h.l, func() { h.count() })} {h.n}")
+    println("before")
+    println("{use(h.l, func() { h.l.close() })}")
+    println("not reached")
+}

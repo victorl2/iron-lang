@@ -1,0 +1,28 @@
+-- #2391: the value is an element of an array of fixed size.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+func use(l: Link, f: func() -> Void) -> Bool {
+    f()
+    return l.usable()
+}
+var arr: [Link; 2] = [Tcp(), Tcp()]
+func main() {
+    println("{use(arr[0], func() { arr[1].close() })} {arr[1].usable()}")
+    println("before")
+    println("{use(arr[0], func() { arr[0].close() })}")
+    println("not reached")
+}
