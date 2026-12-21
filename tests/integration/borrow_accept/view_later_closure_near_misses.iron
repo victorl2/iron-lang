@@ -1,0 +1,86 @@
+-- Near misses of "a clash of a closure that runs later" (#2667): each closure
+-- outlives the function that wrote it and holds a view behind a handle it
+-- captured, and no call gives one object for the two names. Accepted in the
+-- three modes and clean under valgrind (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var notes: [String]
+    init() {
+        self.items = [name(30), name(31)]
+        self.notes = []
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func note() { for i in range(100) { self.notes.push(name(i)) } }
+    func count() -> Int { return self.items.len() }
+}
+object Counter {
+    var n: Int
+    init() { self.n = 0 }
+    func bump() { self.n += 1 }
+}
+func holdh(b: shared Book, f: func() -> Void) { b.flush(f) }
+val gb: shared Book = shared Book()
+val gc: shared Counter = shared Counter()
+func chg() { gb.more() }
+func chg_notes() { gb.note() }
+func bump() { gc.bump() }
+
+-- The holder is given another object than the global that changes.
+func mk(x: shared Book) -> func() -> Void {
+    return func() { holdh(x, chg) }
+}
+-- Two handle parameters, two objects.
+func mk2(x: shared Book, y: shared Book) -> func() -> Void {
+    return func() { holdh(x, func() { y.more() }) }
+}
+-- Another list of the same object changes.
+func mk_notes(x: shared Book) -> func() -> Void {
+    return func() { holdh(x, chg_notes) }
+}
+-- The closure the holder runs only reads.
+func mk_reads(x: shared Book) -> func() -> Void {
+    return func() { holdh(x, func() { println("{gb.count()}") }) }
+}
+-- The change comes after the holder has read its view.
+func mk_after(x: shared Book) -> func() -> Void {
+    return func() {
+        holdh(x, bump)
+        chg()
+    }
+}
+-- A handle of another type.
+func mk_other(k: shared Counter, x: shared Book) -> func() -> Void {
+    return func() { holdh(x, func() { k.bump() }) }
+}
+-- Kept in a field.
+object Keeper {
+    var f: func() -> Void
+    init(x: shared Book) { self.f = func() { holdh(x, chg) } }
+}
+
+//iron:borrow
+func main() {
+    val a = shared Book()
+    val b = shared Book()
+    val c1 = mk(a)
+    c1()
+    val c2 = mk2(a, b)
+    c2()
+    val c3 = mk_notes(gb)
+    c3()
+    val c4 = mk_reads(gb)
+    c4()
+    val c5 = mk_after(gb)
+    c5()
+    val c6 = mk_other(gc, gb)
+    c6()
+    val k = Keeper(b)
+    k.f()
+    println("{gb.count()} {a.count()} {b.count()} {gc.n}")
+}

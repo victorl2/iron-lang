@@ -1,0 +1,26 @@
+-- B3 (#2667): a view held by a closure that runs after the function that
+-- wrote it returned, behind a handle parameter the closure captured:
+-- the closure is kept in a field by an `init`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+}
+func holdh(b: shared Book, f: func() -> Void) { b.flush(f) }
+val gb: shared Book = shared Book()
+func chg() { gb.more() }
+object Keeper {
+    var f: func() -> Void
+    init(x: shared Book) { self.f = func() { holdh(x, chg) } }
+}
+//iron:borrow
+func main() {
+    val k = Keeper(gb)
+    k.f()
+}

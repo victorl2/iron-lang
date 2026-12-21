@@ -6188,7 +6188,12 @@ method says which it is run on, so it is the call that is reported: one
 that gives the function a single place under both names. The names are the
 receiver, a `var` or pointer parameter, a `shared` handle the function is
 given, and a global; the call is reported whether it reaches the function
-directly or through functions that hand the place on.
+directly or through functions that hand the place on.<!-- unreleased --> A closure
+that the function returns or keeps is part of it for this rule: when the
+closure holds a list behind a `shared` handle parameter it captured and
+changes a list of a global or behind another such parameter, the call of
+the function that gives one object for both is reported, since no later
+call of the closure says which objects it was made with.<!-- /unreleased -->
 
 <!-- doctest-expect-error: E0377 -->
 ```iron

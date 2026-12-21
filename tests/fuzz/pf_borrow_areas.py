@@ -207,6 +207,11 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            size or a bounded vector under the loop that reads the element,
            or under a view of its bytes or of its spare room. See
            area_builder.
+  viewlater a view held behind a `shared` handle by a closure that outlives
+           the function that wrote it and captured the handle as a
+           parameter, read after a change behind a global or a second
+           parameter that the caller makes the same object (#2667). See
+           area_viewlater.
   viewroute `viewread` by the routes the rule of #2228 did not follow
            (#2376): the change is made by a method called through an
            interface, by a function value read out of storage, or by a
@@ -4395,6 +4400,125 @@ def area_builder(g):
     # the guard sees.
     g.guard_stops = (shape == 'loop' and place in ('list', 'nested', 'builders') and
                      change in ('assign', 'elem') and via != 'stmt' and not g.safe)
+    return b
+
+
+def area_viewlater(g):
+    """A view of a list in an object behind a `shared` handle, held by a
+    closure that outlives the function that wrote it, and read after the
+    list was changed under another name that the caller of that function
+    makes the same object (#2667).
+
+    The closure captures a handle parameter of the function that writes
+    it. `keep` is how it outlives the call: it is `returned`, kept in a
+    `field` by an `init`, added to a global `list`, written in a closure
+    that is returned in turn (`nested`), or returned by a function whose
+    caller hands its own parameter on (`handed`). `roles` says under which
+    names the view is held and the change made: the parameter and a global
+    (`param_global`), the global and the parameter (`global_param`), or two
+    parameters (`two_params`). `holder` is what holds the view while the
+    change runs: a function that is given the handle (`func`), one that
+    hands it on (`deep`), or the method itself (`method`). `by` is who
+    makes the change: a closure written at the call (`lambda`) or, for a
+    change behind the global, a function given by name (`named`). `what`
+    is the change: the list is added to (`push`) or replaced (`assign`).
+
+    Every break is accepted by a default build and reads the buffer the
+    list left (the test runs under valgrind, PF_BORROW_MEMCHECK), and is
+    E0377 with the checker, at the call that gives one object for both
+    names. Near misses (`g.safe`), which are exact and accepted in every
+    mode: the caller gives another object (`other_object`), the change is
+    of another list of the object (`other_field`), an element is given
+    another value where it sits (`in_place`), or nothing is changed
+    (`reads`)."""
+    g.family = 'elemwrite'
+    keep = g.pick('returned', 'returned', 'field', 'list', 'nested', 'handed')
+    roles = g.pick('param_global', 'param_global', 'global_param', 'two_params')
+    holder = g.pick('func', 'func', 'deep', 'method')
+    by = g.pick('lambda', 'named') if roles == 'param_global' else 'lambda'
+    what = g.pick('push', 'push', 'assign')
+    near = g.pick(None, None, None, None, None, 'other_object', 'other_field', 'in_place', 'reads')
+    g.tag('viewlater', keep, roles, holder, by, what, near or 'breaks')
+
+    g.tops.append('func vlname(i: Int) -> String {\n'
+                  '    return "name number {i} long enough for the heap"\n}')
+    grow = {'push': 'for k in range(64) {\n            self.items.push(vlname(k))\n        }',
+            'assign': 'self.items = [vlname(7)]'}[what]
+    g.tops.append(
+        'object VLBook {\n    var items: [String]\n    var notes: [String]\n'
+        '    init() {\n        self.items = [vlname(30), vlname(31)]\n'
+        '        self.notes = [vlname(40)]\n    }\n'
+        '    func flush(f: func() -> Void) {\n        val v = self.items.view()\n        f()\n'
+        '        println(v[0].upper())\n    }\n'
+        f'    func more() {{\n        {grow}\n    }}\n'
+        '    func note() {\n        for k in range(64) {\n            self.notes.push(vlname(k))\n'
+        '        }\n    }\n'
+        '    func set_first() {\n        self.items[0] = vlname(9)\n    }\n}')
+    g.tops.append('func vlhold(b: shared VLBook, f: func() -> Void) {\n    b.flush(f)\n}')
+    g.tops.append('func vldeep(b: shared VLBook, f: func() -> Void) {\n    vlhold(b, f)\n}')
+    g.tops.append('val vlgb: shared VLBook = shared VLBook()')
+
+    method = {'other_field': 'note', 'in_place': 'set_first'}.get(near, 'more')
+    recv, target = {'param_global': ('x', 'vlgb'), 'global_param': ('vlgb', 'x'),
+                    'two_params': ('x', 'y')}[roles]
+    change = 'println("nothing")' if near == 'reads' else f'{target}.{method}()'
+    if by == 'named':
+        g.tops.append(f'func vlchg() {{\n    {change}\n}}')
+        given = 'vlchg'
+    else:
+        given = f'func() {{\n    {change}\n}}'
+    call = {'func': f'vlhold({recv}, {given})', 'deep': f'vldeep({recv}, {given})',
+            'method': f'{recv}.flush({given})'}[holder]
+
+    def inside(text, depth):
+        return '\n'.join('    ' * depth + x for x in text.split('\n'))
+
+    params = 'x: shared VLBook, y: shared VLBook' if roles == 'two_params' else 'x: shared VLBook'
+    names = 'x, y' if roles == 'two_params' else 'x'
+    b = Body()
+    b.line('val vlb = shared VLBook()')
+    b.line('val vlb2 = shared VLBook()')
+    if roles == 'two_params':
+        args = 'vlb, vlb2' if near == 'other_object' else g.pick('vlb, vlb', 'vlgb, vlgb')
+    else:
+        args = 'vlb' if near == 'other_object' else 'vlgb'
+    if keep in ('returned', 'handed'):
+        g.tops.append(f'func vlmk({params}) -> func() -> Void {{\n    return func() {{\n'
+                      f'{inside(call, 2)}\n    }}\n}}')
+        maker = 'vlmk'
+        if keep == 'handed':
+            g.tops.append(f'func vlmid({params}) -> func() -> Void {{\n'
+                          f'    return vlmk({names})\n}}')
+            maker = 'vlmid'
+        b.line(f'val vlc = {maker}({args})')
+        b.line('vlc()')
+    elif keep == 'nested':
+        g.tops.append(f'func vlmk({params}) -> func() -> func() -> Void {{\n'
+                      '    return func() -> func() -> Void {\n        return func() {\n'
+                      f'{inside(call, 3)}\n        }}\n    }}\n}}')
+        b.line(f'val vlo = vlmk({args})')
+        b.line('val vlc = vlo()')
+        b.line('vlc()')
+    elif keep == 'field':
+        g.tops.append('object VLKeeper {\n    var f: func() -> Void\n'
+                      f'    init({params}) {{\n        self.f = func() {{\n'
+                      f'{inside(call, 3)}\n        }}\n    }}\n}}')
+        b.line(f'val vlk = VLKeeper({args})')
+        b.line('vlk.f()')
+    else:
+        g.tops.append('var vljobs: [func() -> Void] = []')
+        g.tops.append(f'func vladd({params}) {{\n    vljobs.push(func() {{\n'
+                      f'{inside(call, 2)}\n    }})\n}}')
+        b.line(f'vladd({args})')
+        b.line('val vlj = vljobs[0]')
+        b.line('vlj()')
+    b.line('println("{vlgb.items.len()} {vlgb.notes.len()} {vlb.items.len()} {vlb2.items.len()}")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    g.loop_stops = False
+    g.stale_only = False
     return b
 
 
@@ -8965,6 +9089,7 @@ OWN['viewread'] = area_viewread
 OWN['builder'] = area_builder
 OWN['viewroute'] = area_viewroute
 OWN['viewhandle'] = area_viewhandle
+OWN['viewlater'] = area_viewlater
 OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum
