@@ -176,21 +176,30 @@ python3 scripts/check_site_release.py --live          # the deployed site shows 
 
 ## When a release is cut
 
-After the release is published (the tag is pushed and `release.yml` has
-uploaded the archives), in one pull request:
+Open this pull request at once after the tag is pushed: until it merges,
+`site_release_static` and `site_release_tests` fail on main and in every
+quick check (#2630), and the Release run leaves them out for the same reason
+(#2632; [release runbook](release-runbook.md), steps 6 and 10). In one pull
+request:
 
 ```sh
 python3 scripts/released_docs.py release             # everything marked is now released
 python3 scripts/check_raylib_reference.py --fix-links  # the reference links the binding at the new tag
 python3 scripts/released_docs.py lock --update       # record the text published from now on
+python3 scripts/check_site_release.py --static   # needs no archive
 python3 scripts/check_site_release.py --no-markers   # downloads the new release and checks the site's sources with it
 ```
+
+The last command needs the release's archive (or `--compiler` with a build
+of the tagged commit), so it runs once `release.yml` has uploaded it.
+`--no-markers` passes only while main has no unreleased passage.
 
 (`release` records the lock as well; `--fix-links` changes the reference
 pages, so the lock is recorded again after it.)
 
-Regenerate the hero excerpts if the check says they changed
-(`docs/site/content/hero/README.md`). Merging that pull request deploys the
+Regenerate the hero excerpts with the released compiler if the check says
+they changed (`docs/site/content/hero/README.md`) and commit them in the same
+pull request. Merging that pull request deploys the
 site; when nothing was marked and there is nothing to merge, deploy it by
 hand (`gh workflow run pages.yml --ref main`), since a tag push alone does
 not. Then:

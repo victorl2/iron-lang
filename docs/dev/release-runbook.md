@@ -89,11 +89,14 @@ Checklist; each line is a step below.
 
 - [ ] the local checks pass (1)
 - [ ] `VERSION`, the CMake version, `CHANGELOG.md` and the release notes are merged (2 to 4)
-- [ ] Full CI is green on the commit to release, its tag is pushed and the release is published (5 to 6)
-- [ ] `release.yml` has published every asset (6 to 8)
+- [ ] Full CI is green on the commit to release, its tag is pushed and the release is published, not yet latest (5 to 6)
+- [ ] the site flip pull request is opened at once after the tag is pushed (10)
+- [ ] `release.yml` has published every asset, every checksum matches, the install test passes,
+      and the release is made latest (6 to 8)
 - [ ] the extensions are published (9)
 - [ ] the site describes this release: `python3 scripts/check_site_release.py --no-markers`
-      passes and `python3 scripts/check_site_release.py --live` shows the new version (10)
+      passes, the hero excerpts are the release's, and `python3 scripts/check_site_release.py --live`
+      shows the new version (10)
 - [ ] announced (11)
 
 ### 1. Run the local checks
@@ -179,9 +182,19 @@ see rollback section.
 Only when Full CI is green, publish the release of the tag:
 
 ```
-gh release create v1.2.0-alpha.7 --verify-tag --title "<title>" \
+gh release create v1.2.0-alpha.7 --verify-tag --latest=false --title "<title>" \
   --notes-file docs/release/v1.2.0-alpha.7.md
 ```
+
+`--latest=false` keeps the previous release as latest until step 7 has
+checked the assets. `install.sh` and `install.ps1` without a version, and the
+Zed extension, take the release GitHub marks latest; a release made latest
+before its archives are uploaded makes every such install fail with a 404.
+v9.0.0-alpha was created latest at 06:36 UTC and its archives were uploaded
+at 11:28, after the packaging run had failed and was run again; latest had to
+be put back to v8.0.0-alpha by hand meanwhile (#2632). Nothing in `release.yml`
+or `publish-extension.yml` reads the latest flag: both start from the
+`release: published` event and name the tag.
 
 Publishing it triggers `.github/workflows/release.yml`, which runs its own
 `test` job and the package checks before it uploads anything. Expected
@@ -189,27 +202,82 @@ duration is ~30-45 minutes end-to-end, dominated by:
 
 - macOS notarization wait: 5-20 minutes per `ironls` tarball while
   Apple's staple step polls the notarization service.
-- Cross-compile matrix: Linux x86_64, Linux aarch64, macOS x86_64,
-  macOS arm64.
+- The build matrix: Linux x86_64, macOS arm64 and x86_64, Windows x86_64,
+  the runtime archives (Linux arm64 too) and the ml bridges.
 
 Watch the run under **Actions → release** for the v1.2.0-alpha.7 tag.
 
-### 7. Verify published assets
+The `test` job of this run leaves out `site_release_static` and
+`site_release_tests` (the `-E` of its step "Run unit tests"). At a freshly
+pushed tag both compare the site's sources with the tag being released, and
+the site describes the previous release until step 10 has merged, so no
+commit can pass them both before and after its tag (#2632). They run in Full
+CI before the tag (step 5) and in every quick check. Do not put them back in
+this job, and do not move the site flip before the tag to make them pass.
 
-On the [GitHub Releases page](https://github.com/iron-lang/iron-lang/releases)
-for `v1.2.0-alpha.7`, the following assets must be present:
+If a job of the run fails or is cancelled, fix the cause on `main` and build
+the missing assets again with
+`gh workflow run release.yml --ref main -f tag=<tag>` (#2642). A cancelled
+job that ran no step uploaded and replaced nothing: confirm it in step 7 by
+the checksum of each of its assets, which must equal its `.sha256` and the
+`sha256` line in the log of the job that uploaded it
+(`gh api repos/victorl2/iron-lang/actions/jobs/<id>/logs`). For v9.0.0-alpha
+the macOS arm64 ml bridge was cancelled in the second run; the asset is the
+first run's, `198252c5...` in all three places (#2678).
 
-- 6 Linux tarballs:
-  `iron-v1.2.0-alpha.7-linux-x86_64.tar.gz` + `.sha256`
-  `iron-v1.2.0-alpha.7-linux-aarch64.tar.gz` + `.sha256`
-  `ironc-v1.2.0-alpha.7-linux-x86_64.tar.gz` + `.sha256`
-  `ironc-v1.2.0-alpha.7-linux-aarch64.tar.gz` + `.sha256`
-  `ironls-v1.2.0-alpha.7-linux-x86_64.tar.gz` + `.sha256`
-  `ironls-v1.2.0-alpha.7-linux-aarch64.tar.gz` + `.sha256`
-- 6 macOS tarballs (same shape, `macos` in name). The two `ironls`
-  macOS tarballs must be signed + notarized + stapled.
-- 1 tree-sitter grammar: `iron.wasm`.
-- Each `.tar.gz` has a sibling `.sha256` sidecar.
+### 7. Verify published assets, test the install, make the release latest
+
+`gh release view <tag> --json assets -q '.assets[].name'` lists the assets.
+v9.0.0-alpha has 43, and a release has the same shape (`<ver>` is the tag
+without its `v`, `X.Y.Z` its numbers):
+
+- the installers and the grammar: `install.sh`, `install.ps1`, `iron.wasm`;
+- the compiler: `iron-<ver>-{linux-x86_64,macos-arm64,macos-x86_64}.tar.gz`
+  and `iron-<ver>-windows-x86_64.zip`;
+- the runtime for cross builds:
+  `iron-rt-<ver>-{linux-arm64,linux-x86_64,macos-arm64,macos-x86_64,windows-x86_64}.tar.gz`;
+- the language server: `ironls-v<ver>-{linux-x86_64,macos-aarch64,macos-x86_64}.tar.gz`
+  and `ironls-v<ver>-windows-x86_64.zip`; the two macOS ones must be signed,
+  notarized and stapled (step 8);
+- the ml bridges: `iron-ml-bridge-<ver>-{linux-x86_64-cpu,linux-x86_64-cu132,macos-arm64-cpu}-abi<N>.tar.gz`;
+- the VS Code packages: `iron-lsp-{linux-x64,darwin-arm64,darwin-x64,win32-x64}-X.Y.Z.vsix`;
+- beside each of the 20 archives and packages a `.sha256`.
+
+Check every archive against its sidecar (some sidecars hold only the digest,
+some the digest and the name, the two of the Windows zips end in CRLF):
+
+```sh
+mkdir /tmp/assets && cd /tmp/assets && gh release download <tag> -R victorl2/iron-lang
+for s in *.sha256; do f=${s%.sha256}
+  [ "$(tr -d '\r' < "$s" | awk '{print $1}')" = "$(sha256sum "$f" | awk '{print $1}')" ] || echo "BAD $f"
+done                                  # prints nothing
+```
+
+Then test the install as a user gets it, each time with an empty `HOME`
+(the installer writes `$HOME/.iron`), on Linux:
+
+```sh
+HOME=/tmp/h1 sh install.sh --version <tag>        # the downloaded asset; "Checksum verified."
+curl -fsSL https://ironlang.dev/install.sh -o site-install.sh && cmp site-install.sh install.sh
+HOME=/tmp/h2 sh site-install.sh --version <tag>
+HOME=/tmp/h1 /tmp/h1/.iron/bin/iron --version --json   # the version and the commit of the tag
+```
+
+Build and run a program with each (`docs/examples/native_failure.iron` uses
+`try` and a `match` that gives a value; `iron run` and `ironc build`, which
+downloads the toolchain into the empty home), and run
+`MD_FILE=docs/handling-failure.md HOME=/tmp/h1 scripts/test_doc_examples.sh /tmp/h1/.iron/bin/iron`.
+On Windows the same with `install.ps1 -Version <tag>`, with `USERPROFILE`
+pointing at an empty directory.
+
+When the assets and the install test pass, make the release latest, then
+run the installer once more without a version (it must install the new
+release):
+
+```sh
+gh release edit <tag> --latest
+HOME=/tmp/h3 sh install.sh && HOME=/tmp/h3 /tmp/h3/.iron/bin/iron --version
+```
 
 ### 8. Verify notarization on a macOS machine
 
@@ -234,7 +302,11 @@ Release run has finished, check:
    `.sha256` each (job `vscode-packages`), where `X.Y.Z` is the numbers of
    the tag ([Versioning](../versioning.md#the-vs-code-marketplace-version)).
 2. A **Publish extension** run started by itself when the Release run ended,
-   and its summary lists four `Uploaded` lines.
+   and its summary lists four `Uploaded` lines. It starts by itself only for
+   a Release run of event `release` that succeeded as a whole (the `if:` of
+   its job `plan`): after a failed or cancelled job, or when the assets were
+   built by `gh workflow run release.yml --ref main -f tag=<tag>`, it is
+   `skipped` and must be started by hand.
 3. Some minutes later the listing has X.Y.Z for the four targets. Without
    any credential:
 
@@ -248,9 +320,10 @@ If 1 is missing, build the packages from the release's own assets with
 `gh release upload <tag> dist/vscode/*` (never `--clobber`), then start
 **Publish extension** by hand with the tag. If 2 did not start or failed,
 start it by hand with the tag, first with `dry_run` on (read the plan), then
-off. The release after `v8.0.0-alpha` is the first that is published this
-way: the `workflow_run` start and the `vscode-packages` job have not run
-before it. To change only the extension of a release that is already
+off. v9.0.0-alpha was the first release with the `vscode-packages` job: its
+four packages were built and attached by the second Release run, but that
+run was a dispatch with one cancelled job, so Publish extension did not
+start by itself and the Marketplace stayed at 8.0.1 (#2678). To change only the extension of a release that is already
 uploaded, repackage it under the next patch number
 ([Repackage a release](vscode-marketplace.md#repackage-a-release)). A version
 number cannot be uploaded twice and a removed extension name is reserved for
@@ -264,14 +337,34 @@ source.
 ### 10. The site describes this release
 
 ironlang.dev describes the latest release, and a tag push does not deploy
-it (`docs/dev/site-and-releases.md`). Once the release is published:
+it (`docs/dev/site-and-releases.md`). The flip comes after the tag and never
+before it, but at once: from the push of the tag until this step's pull
+request merges, `site_release_static` and `site_release_tests` fail on
+`main` and in the quick check of every pull request (#2630), since main then
+descends from a tag the site does not describe yet. Open the pull request as
+soon as the tag is pushed, without waiting for the assets:
 
 ```
 python3 scripts/released_docs.py release             # what was marked unreleased is released now
 python3 scripts/check_raylib_reference.py --fix-links  # the raylib reference links the binding at the new tag
 python3 scripts/released_docs.py lock --update       # docs/site/released-text.lock: the text published from now on
+python3 scripts/check_site_release.py --static   # needs no archive
 python3 scripts/check_site_release.py --no-markers   # the site's sources, checked with the new release
 ```
+
+The first three commands and the static check need no archive. The last
+downloads the release's archive for the machine (Linux or macOS), so it runs once `release.yml` has
+uploaded it, or earlier with `--compiler <iron built from the tagged
+commit>`; if the assets are late, merge what the static check passes and
+run the full check in a second pull request. `--no-markers` holds only while
+main has no unreleased passage; after the next one is marked, run the check
+without it.
+
+The full check also compares the hero excerpts of the landing page
+(`docs/site/content/hero/`) with what the release produces: regenerate them
+with the released compiler as `docs/site/content/hero/README.md` says and
+commit them in the same pull request (for v9.0.0-alpha this was missed and
+done later, #2678).
 
 The [Handling failure](../handling-failure.md) guide must match the
 release: after the commands above its page shows every section (`try`,
