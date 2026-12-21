@@ -14,6 +14,7 @@ func work() -> Int {
     val s = Session(7, "session host number seven, long enough")
     var t = spawn("slow") {
         Time.sleep(20)
+        println("session {s.id} of {s.peer}")
         return s.id
     }
     val u = spawn("fast") { return 1 }
