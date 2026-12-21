@@ -1622,6 +1622,12 @@ static void decl_params(const Iron_Node *decl, Iron_Node ***params, int *count, 
         *params = fd->params;
         *count = fd->param_count;
         *body = fd->body;
+    } else if (decl->kind != IRON_NODE_METHOD_DECL) {
+        /* The initializer of a global (#2639): no parameter, and the
+         * declaration is its own body. */
+        *params = NULL;
+        *count = 0;
+        *body = (Iron_Node *)decl;
     } else {
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)decl;
         *params = md->params;
@@ -3163,10 +3169,9 @@ static bool is_own_self(const Iron_Node *decl, const Iron_Node *e) {
 /* The index in the declaration's params[] (the receiver counted) of the
  * parameter declared by `node`, or -1. */
 static int param_slot(const Iron_Node *decl, const Iron_Node *node) {
-    Iron_Node **params = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->params
-                                                           : ((const Iron_MethodDecl *)decl)->params;
-    int count = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->param_count
-                                                  : ((const Iron_MethodDecl *)decl)->param_count;
+    Iron_Node **params, *body;
+    int count, recv;
+    decl_params(decl, &params, &count, &recv, &body);
     for (int i = 0; node && i < count; i++)
         if (params[i] == node) return i;
     return -1;
@@ -7569,7 +7574,8 @@ void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program,
                                  Iron_DiagList *diags) {
     if (!fn || !fn->decl || fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
     Iron_Node *root = (Iron_Node *)fn->decl;
-    if (root->kind != IRON_NODE_FUNC_DECL && root->kind != IRON_NODE_METHOD_DECL) return;
+    if (root->kind != IRON_NODE_FUNC_DECL && root->kind != IRON_NODE_METHOD_DECL &&
+        root->kind != IRON_NODE_VAL_DECL && root->kind != IRON_NODE_VAR_DECL) return;
 
     Structural c;
     memset(&c, 0, sizeof(c));

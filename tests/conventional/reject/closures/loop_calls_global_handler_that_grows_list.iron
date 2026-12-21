@@ -1,0 +1,23 @@
+// expect: E0377
+// The loop over the orders calls a handler kept in a global `val`. The
+// handler is a lambda that adds an order: the loop cannot see what a
+// function value read from a global changes, and this one grows the list
+// the loop reads (#2639).
+func order(i: Int) -> String {
+    return "order number {i} with enough text to live on the heap"
+}
+
+var orders: [String] = [order(1), order(2)]
+
+val on_order: func() -> Void = func() {
+    orders.push(order(orders.len()))
+}
+
+func main() {
+    var n = 0
+    for o in orders {
+        on_order()
+        n += o.upper().len()
+    }
+    println("{n}")
+}

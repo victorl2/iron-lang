@@ -1,0 +1,138 @@
+// The initializer of a global is a unit the borrow rules read under
+// --borrow-check=on and strict (#2639, #2608): a view that is read after
+// a call that changes its list, and a loop under which a call changes the
+// list, in a lambda written in the initializer and in a call written in
+// it. A function that holds a view or loops while it calls a global `val`
+// bound to a lambda runs a function value read out of storage, as it does
+// through a global bound to a named function. Every marked line is E0377
+// with the checker on and strict; the file is accepted with the checker
+// off, where only functions marked `//iron:borrow` are read.
+func name(i: Int) -> String {
+    return "name number {i} long enough for the heap"
+}
+
+var xs: [String] = [name(1), name(2)]
+
+func grow() {
+    for i in range(100) {
+        xs.push(name(i))
+    }
+}
+
+// A lambda bound to a global `val`, a global `var`, an element of a
+// global list, a field of a global object, a lambda in a lambda.
+val held: func() -> String = func() -> String {
+    val v = xs.view()
+    grow() // E0377
+    return v[0].upper()
+}
+
+var rebound: func() -> String = func() -> String {
+    val v = xs.view()
+    grow() // E0377
+    return v[0].upper()
+}
+
+val table: [func() -> String] = [
+    func() -> String {
+        val v = xs.view()
+        grow() // E0377
+        return v[0].upper()
+    },
+]
+
+object Keeper {
+    val h: func() -> String
+}
+
+val keeper: Keeper = Keeper(func() -> String {
+    val v = xs.view()
+    grow() // E0377
+    return v[0].upper()
+})
+
+val maker: func() -> func() -> String = func() -> func() -> String {
+    return func() -> String {
+        val v = xs.view()
+        grow() // E0377
+        return v[0].upper()
+    }
+}
+
+val looped: func() -> Int = func() -> Int {
+    var n = 0
+    for s in xs {
+        grow() // E0377
+        n += s.upper().len()
+    }
+    return n
+}
+
+// A call written in the initializer: the callee reads the view it is
+// given after it changed the list, the index is a call that changes it,
+// and the callee loops over the view while it runs the function it is
+// given (#2608).
+func peek(v: View[String]) -> Int {
+    grow()
+    return v[0].len()
+}
+
+func first() -> Int {
+    grow()
+    return 0
+}
+
+func drop_last() {
+    xs.pop()
+}
+
+func total(v: View[String], f: func() -> Void) -> Int {
+    var n = 0
+    for s in v {
+        f()
+        n += s.upper().len()
+    }
+    return n
+}
+
+var peeked: Int = peek(xs.view()) // E0377
+var indexed: Int = xs.view()[first()].len() // E0377
+val totalled: Int = total(xs.view(), drop_last) // E0377
+
+// A function that calls a global `val` bound to a lambda.
+val grower: func() -> Void = func() {
+    grow()
+}
+
+val reader: func(View[String]) -> String = func(v: View[String]) -> String {
+    grow()
+    return v[0].upper()
+}
+
+func under_view() -> String {
+    val v = xs.view()
+    grower() // E0377
+    return v[0].upper()
+}
+
+func under_loop() -> Int {
+    var n = 0
+    for s in xs {
+        grower() // E0377
+        n += s.upper().len()
+    }
+    return n
+}
+
+func given_view() -> String {
+    return reader(xs.view()) // E0377
+}
+
+func main() {
+    println(held())
+    println(table[0]())
+    println(keeper.h())
+    println(maker()())
+    println("{looped()} {peeked} {indexed} {totalled}")
+    println("{under_view()} {under_loop()} {given_view()}")
+}

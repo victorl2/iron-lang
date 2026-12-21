@@ -1,0 +1,27 @@
+// expect: E0377
+// A feed keeps its formatter in a global: a lambda that takes a window
+// over the quotes, asks the feed for more, and then reads the window. The
+// refill grows the list, so the window is over the storage the list left
+// (#2639): the lambda is written in the initializer of a global, which is
+// read as a function body is.
+func quote(i: Int) -> String {
+    return "quote number {i} with enough text to live on the heap"
+}
+
+var quotes: [String] = [quote(1), quote(2)]
+
+func refill() {
+    for i in range(100) {
+        quotes.push(quote(i))
+    }
+}
+
+val describe: func() -> String = func() -> String {
+    val window = quotes.view()
+    refill()
+    return window[0].upper()
+}
+
+func main() {
+    println(describe())
+}

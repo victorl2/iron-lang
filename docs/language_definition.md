@@ -930,7 +930,10 @@ before the next read. A copy of the old view still borrows its source if
 it is used later. A later use can occur on the next loop iteration or in
 a deferred statement when its block exits.
 A temporary and a list or String reached through a heap, shared or pointer
-handle cannot be borrowed.
+handle cannot be borrowed.<!-- unreleased --> The initializer of a global is held to these
+rules as a function body is: a lambda written in it, wherever the
+initializer keeps it, and what the initializer itself calls and
+reads.<!-- /unreleased -->
 
 A write through a `ViewMut` (`m[i] = v`, `m[i].name = s`) replaces a value
 where it sits. The view it goes through, a slice of it and any other view
@@ -5982,7 +5985,10 @@ parameter while it runs one is accepted by itself, and the call that
 gives it one of those places is `E0377`. A view of a local that nothing
 else refers to is not affected, and neither is a function that is named
 where it is given or a lambda written there: those are read for what they
-change. A loop over a view made in the loop header is the loop over the
+change. A global `val` bound to a lambda is a function value read from a
+global, as one bound to a named function is: the lambda is written in no
+function, and a function that calls it does not show what it
+changes. A loop over a view made in the loop header is the loop over the
 list (above) and follows the rule for loops: the list's run-time check
 stops it.
 

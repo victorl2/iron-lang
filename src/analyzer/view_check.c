@@ -1049,6 +1049,12 @@ static bool global_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
     return false;
 }
 
+/* The type positions of a global's initializer outside its lambdas. */
+static bool global_outside_visit(Iron_Visitor *v, Iron_Node *n) {
+    if (n->kind == IRON_NODE_LAMBDA) return false;
+    return typepos_visit(v, n);
+}
+
 /* Does the annotation of an enum payload write a view type, at the top or
  * inside it (`View[T]`, `[Bytes]`, `(Int, ViewMut[T])`, `Opt[View[T]]`)?
  * Read from the annotation, so that the declaration of a generic enum is
@@ -1177,12 +1183,25 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
                 TypePosCtx tp = { &ctx };
                 Iron_Visitor lv = { .ctx = &lambda, .visit_node = has_lambda_visit, .post_visit = NULL };
                 if (init) iron_ast_walk(init, &lv);
+                if (init && !lambda) {
+                    /* An initializer without a lambda is code no function
+                     * holds either: its flow and its values are checked as
+                     * a statement of a function is (#2639). */
+                    FnCtx plain = { 0 };
+                    plain.ctx = &ctx;
+                    check_flow(&plain, d);
+                    Iron_Visitor pv = { .ctx = &tp, .visit_node = typepos_visit, .post_visit = NULL };
+                    iron_ast_walk(init, &pv);
+                }
                 if (!lambda) break;
                 FnCtx f = { 0 };
                 f.ctx = &ctx;
                 check_flow(&f, d);
                 Iron_Visitor gv = { .ctx = &tp, .visit_node = global_lambda_visit, .post_visit = NULL };
                 iron_ast_walk(init, &gv);
+                /* And the values written around the lambdas (#2639). */
+                Iron_Visitor ov = { .ctx = &tp, .visit_node = global_outside_visit, .post_visit = NULL };
+                iron_ast_walk(init, &ov);
                 break;
             }
             case IRON_NODE_FUNC_DECL: {

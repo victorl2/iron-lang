@@ -1,0 +1,22 @@
+// A global bound to a lambda that calls itself and reads a view. The
+// program is E0345 (a global read while it is initialized); the view check
+// walks the initializer (#2639) and must not follow the call of the global
+// back into the lambda it is checking, which never came to an end.
+func name(i: Int) -> String {
+    return "name number {i} long enough for the heap"
+}
+
+var xs: [String] = [name(1), name(2)]
+
+val walk: func(Int) -> Void = func(n: Int) {
+    if n > 0 {
+        walk(n - 1)
+        return
+    }
+    val v = xs.view()
+    println(v[0].upper())
+}
+
+func main() {
+    walk(1)
+}

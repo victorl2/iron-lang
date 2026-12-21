@@ -1440,6 +1440,10 @@ static const Iron_Node *held_lambda(const Iron_Node *x) {
     const Iron_Node *d = sym ? sym->decl_node : NULL;
     if (!d || d->kind != IRON_NODE_VAL_DECL) return NULL;
     const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+    /* Not a global: its lambda is written in no function, so no function
+     * lists what it changes, and a call of it is a function value read out
+     * of storage as a call of a global bound to a named function is. */
+    if (vd->is_global) return NULL;
     return vd->binding_count == 0 && vd->init && vd->init->kind == IRON_NODE_LAMBDA ? vd->init : NULL;
 }
 

@@ -8643,7 +8643,8 @@ Found by the probes of this change and not pinned by a fixture, each
 accepted before it too: an assignment to an interface, enum or optional
 place whose `drop` block changes the list (#2614); a view kept as the
 payload of an enum (#2615, which has the options); a call in the
-initializer of a global, which no rule of B3 walks (#2608).
+initializer of a global, which no rule of B3 walked (#2608; walked since
+#2639, below).
 
 Rejected though it runs clean, beyond the "may" facts above: a lambda
 bound to a `val` that runs its own function parameter while it holds a
@@ -8890,6 +8891,106 @@ a closure or a named function that makes the change, two changes, four
 near misses. With main's compiler 170 of the 300 programs are accepted
 and read freed memory; with the rule the 170 are E0377 and the 130 near
 misses are accepted and run clean.
+
+### The initializer of a global is read by the view rules (#2639)
+
+A global with an initializer is a unit of the checker (`decl_is_unit` in
+`borrow.c`, the stamp `global <name>`), and the operand rule and the
+thread rule read it. The view check (`iron_view_check`) and the
+structural rule (`iron_borrow_rule_structural`) started from function and
+method declarations only, so code written in an initializer was held to
+none of the view rules: `val f: func() -> String = func() -> String { val
+v = xs.view(); grow(); return v[0].upper() }` was accepted in every mode
+and read the buffer the list had left, and so were a view kept in a
+tuple, a list, an optional or the payload of a generic enum by such a
+lambda, and a list literal of views in the initializer itself (its C did
+not compile). #2608 is the same absence for a call written in the
+initializer. #2640 made a global whose initializer holds a lambda a root
+of the view check (E0369 and E0370 in the lambda); what follows is the
+rest.
+
+**The view check** reads an initializer without a lambda too, and the
+values written around the lambdas of one that has some (`check_flow` with
+the declaration as the root, `typepos_visit` over the initializer outside
+its lambdas): `val n: Int = use([xs.view()].len())` is E0369. E0369 and
+E0370 are errors of every build there as in a function.
+
+**The structural rule** takes the declaration of a global as a root. It
+has no parameter and no receiver (`decl_params`), so no place in it is
+one a caller names: every hold is compared where it is, and nothing is
+handed on as a clash. The view round (`view_round`) reads the same flow.
+A lambda in the initializer is walked where it is written, with the
+holds it makes itself, as a lambda that is kept is in a function. Like
+every borrow rule it reports where the checker is on: an initializer
+carries no marker, so E0377 in it is an error under `--borrow-check=on`,
+`strict` and the package setting, and a stamp `unverified` otherwise.
+An initializer is analyzed on every run (the result cache keeps
+functions), so nothing about the cache changes.
+
+**A call of a global `val` bound to a lambda.** `held_lambda` in
+`borrow_operands.c` answers "the lambda a `val` was declared with" for
+the operand rule, which reads the body of such a lambda where it is
+called and leaves it out of the function's own list of changes, because
+"its body is read where it is written when the function's own changes
+are listed". That holds for a local `val`. A global's lambda is written
+in no function, so its changes were in no list: the write table, and
+`iron_borrow_operand_runs_unknown` with it, said that `f()` changes
+nothing, and a view or a loop held across the call was accepted
+(`val v = xs.view(); f(); v[0]` with `val f = func() { grow() }` at the
+top level read freed memory). `held_lambda` now answers NULL for a
+global: the call is a function value read out of storage, as a call of
+a global `val` bound to a named function and of a global `var` already
+was, and as `iron_borrow_function_value` and manual 6.9.7 say of a
+global. What such a value may change is every place but a local nothing
+else refers to ("A view against an interface, a stored function value
+and a function given beside it").
+
+The view check's own reading of a lambda where it is called
+(`known_lambda` in `view_check.c`) is unchanged: it reads the body of a
+global's lambda at the call for E0370, which compares names.
+`compile_fail/global_lambda_calls_itself_under_view` keeps the call of a
+global inside its own lambda (a program that is E0345) from sending that
+flow back into the lambda it is running.
+
+**What it rejects that is correct.** A function that holds a view of a
+global list, or loops over one, while it calls a global `val` bound to a
+lambda that does not change that list: the "may" fact of every function
+value read out of storage, and what main already answered when the
+global is bound to a named function. Name the function (`func`), or read
+what is needed from the view before the call. No program of the
+repository changed its verdict (below); reading the lambda of a global
+`val` where it is called, as a named function is read, would accept
+these and needs the lambda in the effect tables and in the cache key of
+its callers (#2692).
+
+**What it accepts that was rejected.** The operand rule read the body of
+a global's lambda as the body of the `val` that holds it, and reported a
+change made in the lambda as a change of the `val` that is lent to a
+call: `val reset: func() -> Void = func() { h.list = [] }` with `h` a
+global `shared` handle was E0377 by itself, a correct program
+(`accept/closures/global_handler_table`). Twelve fixtures of
+`compile_fail/borrow` rewritten with their helper as such a lambda were
+rejected for that reason and no other; they are now where the same
+program with the global bound to a named function was on main: a loop
+over a list behind a handle against a function value read out of
+storage is not followed (6.9.12), and the run stops at the pin of the
+loop.
+
+**Not done here.** The pointer rules (B1, B2: `borrow_loans.c`,
+`borrow_consume.c`) still return for an initializer (#2340, item 3).
+
+**Tests.** `tests/integration/view_global/shapes.iron` (E0369 and E0370
+on each marked line, in the three modes) and `held.iron` (E0377 on each
+marked line with the checker on and strict, accepted with it off), by
+`test_view_global_positions`; `conventional/reject/closures/global_handler_*`
+and `loop_calls_global_handler_that_grows_list`, and the correct
+`accept/closures/global_handler_table`. The generator area `viewglobal`
+(`prog_fuzz_borrow_viewglobal`, seeds 1-300 under valgrind) draws where
+the code is (a lambda bound to a `val` or a `var`, in a list, a field,
+the result of a lambda, an argument of a call; the initializer itself; a
+function that calls a global lambda; a lambda that returns a view), the mistake (a callee grows the
+list, a change by name, a view kept in a container, a loop) and the near
+misses, which are exact.
 
 ### A pointer into the value of an interface place (#2124)
 

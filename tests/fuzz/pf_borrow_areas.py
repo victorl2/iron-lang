@@ -253,6 +253,17 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            the parameter) are E0369 on every build, wherever the lambda is
            written, and the near misses are exact. See area_viewlambda.
 
+  viewglobal the initializer of a global is held to the view rules as a
+           function body is (#2639): a lambda written in it (bound to a
+           `val` or a `var`, an element of a list, a field, the result of
+           a lambda, an argument of a call) and a call written in it, and
+           a function that holds a view or loops while it calls a global
+           `val` bound to a lambda. A view kept in a container (E0369) and
+           a view read after a change by name (E0370) are errors of every
+           build; a change made by a callee is E0377 with the checker, and
+           the run reads freed memory or stops; the near misses are exact.
+           See area_viewglobal.
+
   elemwrite an element changed under the `for` loop that reads it (#1538).
            The loop variable is the element as it sits in the list, so the
            string, the list or the handle in it is the one the list owns.
@@ -9213,6 +9224,228 @@ def area_viewlambda(g):
     return b
 
 
+def area_viewglobal(g):
+    """The initializer of a global is held to the view rules (#2639).
+
+    The view check and the structural rule walked function and method
+    declarations only, so a lambda written in the initializer of a global,
+    and a call written there, were checked by none of the view rules; and
+    a call of a global `val` bound to a lambda was taken to change nothing
+    (the lambda is written in no function, so no function listed what it
+    changes).
+
+    `where` is where the code is: a lambda bound to a global `val` or
+    `var`, an element of a global `list` of functions, a `field` of a
+    global object, the result of a global lambda (`nested`), an argument
+    of a call in the initializer (`arg`), the initializer itself
+    (`direct`), or a function that calls a global `val` bound to a lambda
+    (`caller`); `returns` is a lambda that returns a view, in a global
+    or in the function, which is held to the rule of a function that
+    returns one (E0369 on every build: it takes no list, another list
+    than the one it returns a view of, or two). `what` is the mistake: a view read after a callee grew
+    the list (`hold`, E0377 with the checker), after a change by name
+    (`named`, E0370 on every build), a view kept in a tuple, a list or an
+    optional (`type`, E0369 on every build), a loop over the list under
+    which a callee grows it (`loop`, E0377 with the checker; the run
+    stops at the pin of the loop).
+
+    Near misses, accepted in every mode and clean under valgrind: the
+    view is read `before` the change, the element is a `copy`, the view
+    is taken `after` the change, the lambda only `reads`; and for
+    `caller`, the function holds a view of a `local` list nothing else
+    refers to while the global lambda grows the global one."""
+    g.family = 'viewglobal'
+    top(g, 'func vgname(i: Int) -> String {\n    return "name number {i} long enough for the heap"\n}')
+    top(g, 'var vgxs: [String] = [vgname(1), vgname(2)]')
+    top(g, 'func vggrow() {\n    for i in range(100) {\n        vgxs.push(vgname(i))\n    }\n}')
+    where = g.pick('val', 'val', 'var', 'list', 'field', 'nested', 'arg', 'direct', 'caller', 'caller',
+                   'returns')
+    near = g.pick(None, None, None, 'before', 'copy', 'after', 'reads')
+    b = Body()
+    if where == 'caller':
+        what = g.pick('hold', 'loop', 'given')
+        top(g, 'val vgchange: func() -> Void = func() {\n    vggrow()\n}')
+        top(g, 'val vgread: func(View[String]) -> String = func(v: View[String]) -> String {\n'
+               '    vggrow()\n    return v[0].upper()\n}')
+        if near:
+            near = 'local'
+            g.tag('viewglobal', where, what, near)
+            b.line('val own: [String] = [vgname(5), vgname(6)]')
+            if what == 'loop':
+                b.line('var n = 0')
+                b.line('for s in own {\n    vgchange()\n    n += s.upper().len()\n}')
+                b.line('println("{n}")')
+            else:
+                b.line('val v = own.view()')
+                b.line('vgchange()')
+                b.line('println(v[0].upper())')
+            b.line('println("{vgxs.len()}")')
+            g.safe = True
+            g.must = False
+            g.expect = 'safe'
+            g.code = 'E0377'
+            return b
+        g.tag('viewglobal', where, what, 'breaks')
+        if what == 'hold':
+            b.line('val v = vgxs.view()')
+            b.line('vgchange()')
+            b.line('println(v[0].upper())')
+        elif what == 'loop':
+            b.line('var n = 0')
+            b.line('for s in vgxs {\n    vgchange()\n    n += s.upper().len()\n}')
+            b.line('println("{n}")')
+        else:
+            b.line('println(vgread(vgxs.view()))')
+        g.safe = False
+        g.must = False
+        g.expect = 'checker'
+        g.code = 'E0377'
+        return b
+
+    if where == 'returns':
+        # a lambda that returns a view: held to the rule of a function
+        # that does (one view, String or list parameter, and the result
+        # comes from it)
+        if near:
+            near = 'slice'
+            g.tag('viewglobal', where, near)
+            top(g, 'val vghead: func(View[String]) -> View[String] = func(v: View[String]) -> View[String] {\n'
+                   '    return v.slice(0, 1)\n}')
+            b.line('val own: [String] = [vgname(5), vgname(6)]')
+            b.line('val h = vghead(own.view())')
+            b.line('vggrow()')
+            b.line('println("{h[0].upper()} {vgxs.len()}")')
+            g.safe = True
+            g.must = False
+            g.expect = 'safe'
+            g.code = 'E0369'
+            return b
+        what = g.pick('none', 'none', 'other', 'two', 'local')
+        g.tag('viewglobal', where, what, 'breaks')
+        if what == 'none':
+            top(g, 'val vgwin: func() -> View[String] = func() -> View[String] {\n    return vgxs.view()\n}')
+            b.line('val v = vgwin()')
+        elif what == 'other':
+            top(g, 'val vgwin: func(View[String]) -> View[String] = func(v: View[String]) -> View[String] {\n'
+                   '    return vgxs.view()\n}')
+            b.line('val own: [String] = [vgname(5)]')
+            b.line('val v = vgwin(own.view())')
+        elif what == 'two':
+            top(g, 'val vgwin: func([String], [String]) -> View[String] = '
+                   'func(a: [String], c: [String]) -> View[String] {\n    return vgxs.view()\n}')
+            b.line('val own: [String] = [vgname(5)]')
+            b.line('val v = vgwin(own, own)')
+        else:
+            # written in the function: the lambda returns a view of a
+            # list of its own, which ends with the call
+            b.line('val win = func() -> View[String] {\n    val mine: [String] = [vgname(8), vgname(9)]\n'
+                   '    return mine.view()\n}')
+            b.line('val v = win()')
+        b.line('vggrow()')
+        b.line('println("{v[0].upper()} {vgxs.len()}")')
+        g.safe = False
+        g.must = False
+        g.expect = 'always'
+        g.code = 'E0369'
+        return b
+
+    if where == 'direct':
+        # no lambda: the call is the initializer
+        what = g.pick('hold', 'index', 'loop', 'type', 'named')
+        top(g, 'func vguse(n: Int) -> Int {\n    return n\n}')
+        top(g, 'func vgtotal(v: View[String], f: func() -> Void) -> Int {\n    var n = 0\n'
+               '    for s in v {\n        f()\n        n += s.upper().len()\n    }\n    return n\n}')
+        top(g, 'func vgpop() {\n    vgxs.pop()\n}')
+        top(g, 'func vgnothing() {\n}')
+        if near:
+            near = 'reads'
+            g.tag('viewglobal', where, what, near)
+            top(g, 'func vglen(v: View[String]) -> Int {\n    var n = 0\n'
+                   '    for i in range(v.len()) {\n        n += v[i].len()\n    }\n    return n\n}')
+            init = {'hold': 'vglen(vgxs.view())', 'index': 'vgxs.view()[vguse(0)].len()',
+                    'loop': 'vgtotal(vgxs.view(), vgnothing)', 'type': 'vguse(vgxs.view().len())',
+                    'named': 'vgtotal(vgxs.view(), func() {\n    println("round")\n})'}[what]
+            top(g, f'val vgz: Int = {init}')
+            b.line('println("{vgz} {vgxs.len()}")')
+            g.safe = True
+            g.must = False
+            g.expect = 'safe'
+            g.code = 'E0377'
+            return b
+        g.tag('viewglobal', where, what, 'breaks')
+        top(g, 'func vgpeek(v: View[String]) -> Int {\n    vggrow()\n    return v[0].len()\n}')
+        top(g, 'func vgfirst() -> Int {\n    vggrow()\n    return 0\n}')
+        init = {'hold': 'vgpeek(vgxs.view())', 'index': 'vgxs.view()[vgfirst()].len()',
+                'loop': 'vgtotal(vgxs.view(), vgpop)', 'type': 'vguse([vgxs.view()].len())',
+                'named': 'vgtotal(vgxs.view(), func() {\n    vgxs.pop()\n})'}[what]
+        top(g, f'{g.pick("val", "var")} vgz: Int = {init}')
+        b.line('println("{vgz} {vgxs.len()}")')
+        g.safe = False
+        g.must = False
+        g.expect = 'always' if what in ('type', 'named') else 'checker'
+        g.code = {'type': 'E0369', 'named': 'E0370'}.get(what, 'E0377')
+        return b
+
+    what = g.pick('hold', 'hold', 'named', 'type', 'loop')
+    if near:
+        if where == 'var':
+            where = 'val'      # a call of a global `var` is a function value that may be replaced
+        g.tag('viewglobal', where, near)
+        body = {'before': 'val v = vgxs.view()\nval s = v[0].upper()\nvggrow()\nreturn s',
+                'copy': 'val s = vgxs[0]\nvggrow()\nreturn s.upper()',
+                'after': 'vggrow()\nval v = vgxs.view()\nreturn v[0].upper()',
+                'reads': 'val v = vgxs.view()\nreturn "{v.len()} {v[0].upper()}"'}[near]
+    else:
+        g.tag('viewglobal', where, what, 'breaks')
+        kept = g.pick('tuple', 'list', 'optional')
+        body = {'hold': 'val v = vgxs.view()\nvggrow()\nreturn v[0].upper()',
+                'named': 'val v = vgxs.view()\nvgxs.push(vgname(7))\n'
+                         'for i in range(100) {\n    vgxs.push(vgname(i))\n}\nreturn v[0].upper()',
+                'type': {'tuple': 'val t = (vgxs.view(), 1)\nvggrow()\nreturn "{vgxs.len()}"',
+                         'list': 'val t = [vgxs.view()]\nvggrow()\nreturn t[0][0].upper()',
+                         'optional': 'val t: View[String]? = vgxs.view()\nvggrow()\nreturn "{vgxs.len()}"'}[kept],
+                'loop': 'var n = 0\nfor s in vgxs {\n    vggrow()\n    n += s.upper().len()\n}\nreturn "{n}"'}[what]
+        if what == 'type':
+            g.tag(kept)
+    lam = 'func() -> String {\n    ' + ind(body) + '\n}'
+    if where in ('val', 'var'):
+        top(g, f'{where} vgf: func() -> String = {lam}')
+        if where == 'var':
+            # (a call of a global `var` in an argument is the operand rule's)
+            b.line('val f = vgf')
+            b.line('println(f())')
+        else:
+            b.line('println(vgf())')
+    elif where == 'list':
+        top(g, 'val vgfs: [func() -> String] = [\n    func() -> String {\n        return "first"\n    },\n    '
+               + ind(lam) + ',\n]')
+        b.line('println(vgfs[1]())')
+    elif where == 'field':
+        top(g, 'object VGKeep {\n    val h: func() -> String\n}')
+        top(g, f'val vgkeep: VGKeep = VGKeep({lam})')
+        b.line('println(vgkeep.h())')
+    elif where == 'nested':
+        top(g, 'val vgmake: func() -> func() -> String = func() -> func() -> String {\n    return '
+               + ind(lam) + '\n}')
+        b.line('val f = vgmake()')
+        b.line('println(f())')
+    else:
+        top(g, 'func vgrun(f: func() -> String) -> String {\n    return f()\n}')
+        top(g, f'val vgran: String = vgrun({lam})')
+        b.line('println(vgran)')
+    b.line('println("{vgxs.len()}")')
+    g.must = False
+    if near:
+        g.safe = True
+        g.expect = 'safe'
+        g.code = 'E0377'
+    else:
+        g.safe = False
+        g.expect = 'always' if what in ('named', 'type') else 'checker'
+        g.code = {'named': 'E0370', 'type': 'E0369'}.get(what, 'E0377')
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -9243,6 +9476,7 @@ OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum
 OWN['viewlambda'] = area_viewlambda
+OWN['viewglobal'] = area_viewglobal
 
 
 def choose(g):
@@ -9382,6 +9616,35 @@ def settle(g, res):
                         g.family, 'a write through a view')
             res['detail'] = f'{what} that is not {g.code} without a flag ({",".join(g.tags)}): {st} {res.get("code")} {str(res.get("detail", ""))[:80]}'
             st = res['status'] = 'missed'
+    if g.family == 'viewglobal':
+        # the breaks and the near misses are exact (area_viewglobal): an
+        # error of every build, or E0377 with the checker and a run that
+        # reads freed memory or stops; a near miss is accepted in every
+        # mode and runs clean
+        saw = st == 'missed' and str(res.get('detail', '')).startswith('valgrind')
+        if g.expect == 'safe':
+            if st in ('rejected', 'false_reject', 'reject_ran'):
+                res['detail'] = f'a near miss that is rejected ({",".join(g.tags)}): {res.get("detail", "")}'
+                st = res['status'] = 'over_reject'
+            elif st != 'clean':
+                res['detail'] = f'a near miss that does not run clean ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+                st = res['status'] = 'missed'
+        elif g.expect == 'always':
+            if st != 'rejected' or res.get('code') != g.code:
+                res['detail'] = f'a view rule of every build in a global initializer that is not {g.code} without a flag ({",".join(g.tags)}): {st} {res.get("code")} {str(res.get("detail", ""))[:80]}'
+                st = res['status'] = 'missed'
+        elif st == 'rejected':
+            res['detail'] = f'a change made by a callee is rejected without a flag ({",".join(g.tags)}): {res.get("detail", "")}'
+            st = res['status'] = 'over_reject'
+        elif res.get('all_verified', True) or 'B3' not in (res.get('rules') or []):
+            if not saw:
+                res['detail'] = f'a view or a loop of a global initializer and no E0377 with the checker ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+            st = res['status'] = 'missed'
+        elif saw or st in ('agree', 'site_verified'):
+            st = res['status'] = 'agree'
+        else:
+            res['detail'] = f'built to read freed memory or to stop, and the run did neither ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+            st = res['status'] = 'over_reject'
     if g.family == 'matchview':
         # the breaks and the near misses are exact (area_matchview)
         want = getattr(g, 'expect', None)
