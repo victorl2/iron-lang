@@ -779,6 +779,75 @@ OBJECT_FORMS = {
 VAR_DECLS = ('var', 'vobj', 'viface')
 
 
+# `--lent` (#2410): a `var` that holds an object holds a list or a map of
+# one entry instead, and the object is reached as what `get` lends of it:
+# `name.get(0)` of a map or a list, `name.get_unchecked(0)` of a list. The
+# object has a part that is never copied, so the collection lends it where
+# it is kept, and a method that changes it changes the collection: each
+# access is the access of the `var` it was. A write that has no form on a
+# lent value (a field assignment is E0389, a `var` argument needs a place,
+# a method of a part that shares nothing is E0235) is the method call.
+LENT_FORMS = {
+    'vo:method': ('{x}.bump()', 'eat({x}.peek())'),
+    'vo:field': ('{x}.bump()', 'eat({x}.n)'),
+    'vo:static': ('Tally.bump({x})', 'eat(Tally.peek({x}))'),
+    'vo:part': ('{x}.tick()', 'eat({x}.part.peek())'),
+    'vo:arg': ('{x}.bump()', 'eat(tally_look({x}))'),
+    'vo:iface': ('{x}.tick()', 'eat({x}.level())'),
+}
+LENT_KINDS = ('map', 'list', 'unchecked')
+
+
+def lent():
+    return os.environ.get('THREAD_FUZZ_LENT') == '1'
+
+
+# Set by render(): the program starts a task that the block which starts
+# it does not await. A list such a task captures is E0328 whatever the
+# task does with it, so every `var` of the program is a map.
+_LENT_MAPS_ONLY = [False]
+
+
+def _awaited_where_started(stmts):
+    for i, s in enumerate(stmts):
+        if s[0] in ('spawn', 'spawnr'):
+            at = next((k for k in range(i + 1, len(stmts))
+                       if stmts[k][0] == 'await' and stmts[k][1] == s[1]), None)
+            # a `continue` on the way leaves the turn before the await
+            if at is None or any(t[0] == 'continue' for t in _walk(stmts[i + 1:at])):
+                return False
+            if not _awaited_where_started(s[2]):
+                return False
+        elif s[0] in ('loop', 'if0', 'pfor') and not _awaited_where_started(s[1]):
+            return False
+    return True
+
+
+def lent_kind(name):
+    """How the `var` `name` holds its object in the `--lent` writing: by its
+    name, so that the declaration and every access agree and nothing is
+    drawn."""
+    if _LENT_MAPS_ONLY[0]:
+        return 'map'
+    return LENT_KINDS[sum(ord(ch) for ch in name) % len(LENT_KINDS)]
+
+
+def lent_value(name):
+    return f'{name}.get_unchecked(0)' if lent_kind(name) == 'unchecked' else f'{name}.get(0)'
+
+
+def lent_global(name):
+    """What `get` lends of the `tvar` global `name` in the `--lent` writing:
+    the global holds a list of one object."""
+    return f'{name}.get(0)' if sum(ord(ch) for ch in name) % 2 else f'{name}.get_unchecked(0)'
+
+
+def _lent_decl(name, ty):
+    if lent_kind(name) == 'map':
+        return f'var {name} = {ty.lower()}_map()'
+    return f'var {name}: [{ty}] = [Tally()]'
+
+
 def is_var_form(form):
     return form in ('var', 'vlam') or form in OBJECT_FORMS
 
@@ -818,6 +887,9 @@ def _acc_lines(form, name, rw, uid, deep=False, takes=False, place=None):
     if place and not takes:
         write, read = PLACES[place]
         return [(write if w else read).format(x=PLACE_HANDLES[form].format(n=name))]
+    if form in OBJECT_FORMS and lent():
+        write, read = LENT_FORMS[form]
+        return [(write if w else read).format(x=lent_value(name))]
     if form in OBJECT_FORMS:
         write, read = OBJECT_FORMS[form]
         return [(write if w else read).format(n=name)]
@@ -1081,6 +1153,67 @@ def started_view(prog, lines):
     return prog.like(go(prog.body)), out_lines
 
 
+# The `tally` helpers of the `--lent` writing: a `Tally` holds a part that
+# is never copied, so a list or a map of them lends its entries, and two
+# functions make the one-entry map.
+LENT_TALLY = HELPERS['tally'].replace('''interface Meter {''', '''nocopy object Seal {
+    var k: Int
+    init() {
+        self.k = 0
+    }
+}
+
+interface Meter {''').replace('''    var part: Part
+    init() {
+        self.n = 0
+''', '''    var part: Part
+    var seal: Seal
+    init() {
+        self.n = 0
+        self.seal = Seal()
+''') + '''
+func tally_map() -> Map[Int, Tally] {
+    var m: Map[Int, Tally] = Map()
+    m.put(0, Tally())
+    return m
+}
+
+func meter_map() -> Map[Int, Meter] {
+    var m: Map[Int, Meter] = Map()
+    m.put(0, Tally())
+    return m
+}
+'''
+assert LENT_TALLY.count('Seal') == 3
+
+
+def lent_elements():
+    """`--lent` with `--elements` (#2410): the lists whose elements the
+    turns of a parallel `for` use hold objects that the list lends (a
+    `Tally` with a part that is never copied), and each element is reached
+    as `xs.get(k)` or `xs.get_unchecked(k)` where the other writings say
+    `xs[k]`: the turn's own element is `xs.get(q)`. The same trees and the
+    same documented verdict as `--elements`. Not with `--views`, `--twins`
+    or `--pointers`."""
+    return lent() and os.environ.get('THREAD_FUZZ_ELEMENTS') == '1' and \
+        os.environ.get('THREAD_FUZZ_VIEWS') != '1' and not twins() and \
+        os.environ.get('THREAD_FUZZ_POINTERS') != '1'
+
+
+def _lent_element_helper(text):
+    out = text.replace('[Int]', '[Tally]').replace('[0, 0]', '[Tally(), Tally()]')
+    assert out != text
+    return out
+
+
+LENT_ELEMENT_HELPERS = {
+    'board': _lent_element_helper(HELPERS['board']),
+    'slots': _lent_element_helper(HELPERS['slots']),
+    'sum_ints': _lent_element_helper(HELPERS['sum_ints']).replace('total += x\n', 'total += x.peek()\n'),
+}
+assert 'x.peek()' in LENT_ELEMENT_HELPERS['sum_ints']
+
+
 def twins():
     return os.environ.get('THREAD_FUZZ_TWINS') == '1'
 
@@ -1119,6 +1252,8 @@ def _decl_line(how, name, of, handles=False):
         if kind == 'cvault':
             return f'val {name} = shared Vault[{ty}](Mutex[{ty}]({make.format(c=of)}))'
         return f'val {name} = {h}Channel[{ty}](8)'
+    if how in ('vobj', 'viface') and lent():
+        return _lent_decl(name, 'Tally' if how == 'vobj' else 'Meter')
     return {
         'new': f'val {name} = shared Cell(0)',
         'alias': f'val {name} = {of}',
@@ -1463,7 +1598,19 @@ def _turn_lines(prog):
     init = {'tvar': 'var {n} = 0', 'tcell': 'val {n} = shared Cell(0)',
             'tlist': 'var {n}: [Int] = [0, 0]', 'tlock': 'val {n} = Mutex(0)',
             'tbook': 'var {n} = TBook()'}
-    if any(kind == 'tbook' for _, kind in prog.turn_globals):
+    # `--lent` (#2410): a `tvar` holds a list of one object and a book a
+    # map of one, and what was a write of the global is a method that
+    # changes the object, called on what `get` lends of it.
+    lent_vars = {n for n, kind in prog.turn_globals if kind == 'tvar'} if lent() else set()
+    if lent():
+        init['tvar'] = 'var {n}: [Tally] = [Tally()]'
+    if any(kind == 'tbook' for _, kind in prog.turn_globals) and lent():
+        out += ['object TBook {', '    var m: Map[Int, Tally]', '    init() {',
+                '        self.m = Map()', '        self.m.put(0, Tally())', '    }',
+                '    func putm(x: Int) {', '        self.m.get(0).bump()', '    }',
+                '    readonly func size() -> Int {', '        return self.m.get(0).peek()',
+                '    }', '}']
+    elif any(kind == 'tbook' for _, kind in prog.turn_globals):
         out += ['object TBook {', '    var m: Map[Int, Int]', '    init() {',
                 '        self.m = Map()', '    }', '    func putm(x: Int) {',
                 '        self.m.put(x, x)', '    }', '    readonly func size() -> Int {',
@@ -1477,17 +1624,20 @@ def _turn_lines(prog):
     used |= {('fn', n, rw) for how, n, rw in used if how in ('val', 'arg') and rw == 'w'}
     for how, n, rw in sorted(used):
         w = rw == 'w'
+        bump, value = f'{n} = {n} + 1', n
+        if n in lent_vars:
+            bump, value = f'{lent_global(n)}.bump()', f'{lent_global(n)}.peek()'
         if how == 'fn':
-            out += ([f'func {n}_bump() {{', f'    {n} = {n} + 1', '}'] if w else
-                    [f'func {n}_read() -> Int {{', f'    return {n}', '}'])
+            out += ([f'func {n}_bump() {{', f'    {bump}', '}'] if w else
+                    [f'func {n}_read() -> Int {{', f'    return {value}', '}'])
         elif how == 'look':
-            out += [f'func {n}_look() {{', f'    eat({n})', '}']
+            out += [f'func {n}_look() {{', f'    eat({value})', '}']
         elif how == 'drop':
             out += [f'object TDrop{rw.upper()}{n} {{', '    val k: Int', '    drop {',
-                    f'        {n} = {n} + 1' if w else f'        eat({n})', '    }', '}']
+                    f'        {bump}' if w else f'        eat({value})', '    }', '}']
         elif how == 'locked':
             out += [f'func {n}_locked() {{', f'    val guard = {lock_of[n]}.lock()',
-                    f'    {n} = {n} + 1', '}']
+                    f'    {bump}', '}']
         elif how == 'cfn':
             out += ([f'func {n}_set() {{', f'    {n}.v = {n}.v + 1', '}'] if w else
                     [f'func {n}_get() -> Int {{', f'    return {n}.v', '}'])
@@ -1518,6 +1668,8 @@ def _turn_acc_lines(prog, how, n, rw, uid):
     if how in ('fn', 'fn2'):
         tail = '2' if how == 'fn2' else ''
         return [f'{n}_bump{tail}()'] if w else [f'eat({n}_read{tail}())']
+    if how == 'name' and lent() and dict(prog.turn_globals).get(n) == 'tvar':
+        return [f'{lent_global(n)}.bump()'] if w else [f'eat({lent_global(n)}.peek())']
     if how == 'name':
         return [f'{n} = {n} + 1'] if w else [f'eat({n})']
     fn = f'{n}_bump' if w else f'{n}_look'
@@ -1589,6 +1741,7 @@ def render(prog):
     """The program as Iron source, and the line of every statement (by
     identity of its tuple)."""
     takes = getattr(prog, 'takes', False)
+    _LENT_MAPS_ONLY[0] = lent() and not _awaited_where_started(prog.body)
     out = (TAKES_PRELUDE if takes else PRELUDE).split('\n')
     # (the `takes` writing has its own `Cell`, and no place of #2168)
     if not takes and any(s[0] == 'acc' and place_of(s) for s in _walk(prog.body)):
@@ -1641,8 +1794,15 @@ def render(prog):
                 yield from helpers(s[2])
             elif s[0] in ('loop', 'if0', 'pfor', 'each'):
                 yield from helpers(s[1])
-    for h in sorted(set(helpers(prog.body))):
-        text = HELPERS[h]
+    wanted = set(helpers(prog.body))
+    if lent() and any(kind in ('tvar', 'tbook') for _, kind in prog.turn_globals):
+        wanted.add('tally')
+    if lent_elements() and any(x[0] == 'slots' for x in _walk(prog.body)):
+        wanted.add('tally')
+    for h in sorted(wanted):
+        text = LENT_TALLY if h == 'tally' and lent() else HELPERS[h]
+        if lent_elements() and h in LENT_ELEMENT_HELPERS:
+            text = LENT_ELEMENT_HELPERS[h]
         if prog.handles:
             # the parameter is the handle
             text = text.replace('(m: Mutex[', '(m: shared Mutex[').replace('(ch: Channel[',
@@ -1689,6 +1849,19 @@ def render(prog):
 
     def elem_lines(xs, form):
         uid[0] += 1
+        if lent_elements():
+            # `--lent` with `--elements`: the elements are objects the
+            # list lends, and each is reached through `get`.
+            get = 'get' if sum(ord(ch) for ch in xs) % 2 else 'get_unchecked'
+            return {
+                'own': [f'{xs}.{get}(q).bump()'],
+                'ownr': [f'eat({xs}.{get}(q).peek())'],
+                'len': [f'eat({xs}.len())'],
+                'const': [f'eat({xs}.{get}(0).peek())'],
+                'calc': [f'eat({xs}.{get}(1 - q).peek())'],
+                'call': [f'eat(sum_ints({xs}))'],
+                'iter': [f'for x{uid[0]} in {xs} {{', f'    eat(x{uid[0]}.peek())', '}'],
+            }[form]
         return {
             'own': [f'{xs}[q] = {xs}[q] + 1'],
             'ownr': [f'eat({xs}[q])'],
@@ -1871,13 +2044,15 @@ def render(prog):
                 out.append(pad + f'val {s[2]} = {s[1]}.lock()')
             elif k == 'slots':
                 out.append(pad + {'list': f'var {s[1]} = Slots()' if twins()
+                                  else f'var {s[1]}: [Tally] = [Tally(), Tally()]' if lent_elements()
                                   else f'var {s[1]}: [Int] = [0, 0]',
                                   'board': f'val {s[1]} = shared Board()',
                                   'again': f'val {s[1]} = {s[-1]}',
                                   'shelf': f'var {s[1]} = Slots()',
                                   'ptr': f'val {s[1]}: *Slots = {s[-1]}',
                                   'hold': f'val {s[1]} = Peek({s[-1]})',
-                                  'grid': f'var {s[1]}: [[Int]] = [[0, 0], [0, 0]]'}[s[2]])
+                                  'grid': f'var {s[1]}: [[Tally]] = [[Tally(), Tally()], [Tally(), Tally()]]'
+                                  if lent_elements() else f'var {s[1]}: [[Int]] = [[0, 0], [0, 0]]'}[s[2]])
             elif k == 'each':
                 out.append(pad + f'for {s[3]} in {s[2]} {{')
                 block(s[1], ind + 1, depth, task)

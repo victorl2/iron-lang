@@ -1,0 +1,46 @@
+// expect: E0208 every build
+// Every turn of a parallel loop feeds its own strategy through get() and
+// then reads the signal of the strategy before it, which another turn is
+// feeding at the same time.
+interface Strategy {
+    func on_bar(close: Int)
+    readonly func signal() -> Int
+}
+
+object Momentum impl Strategy {
+    var last: Int
+    var score: Int
+
+    init() {
+        self.last = 0
+        self.score = 0
+    }
+
+    func on_bar(close: Int) {
+        if close > self.last {
+            self.score += 1
+        }
+        self.last = close
+    }
+
+    readonly func signal() -> Int {
+        return self.score
+    }
+}
+
+func main() {
+    var strategies: [Strategy] = []
+    for i in range(6) {
+        strategies.push(Momentum())
+    }
+    var ahead: [Int] = [0, 0, 0, 0, 0, 0]
+    for i in range(6) parallel {
+        for bar in range(4000) {
+            strategies.get(i).on_bar((bar * (i + 3)) % 17)
+        }
+        if i > 0 {
+            ahead[i] = strategies.get(i).signal() - strategies.get(i - 1).signal()
+        }
+    }
+    println("{ahead[1]}")
+}

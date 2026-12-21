@@ -123,6 +123,11 @@ static Iron_Ident *expr_root_ident(Iron_Node *node) {
             return expr_root_ident(((Iron_FieldAccess *)node)->object);
         case IRON_NODE_INDEX:
             return expr_root_ident(((Iron_IndexExpr *)node)->object);
+        /* What a `get` lends is in its collection: a method that changes
+         * it changes the collection (#1832). */
+        case IRON_NODE_METHOD_CALL:
+            return iron_ast_get_lends(node)
+                       ? expr_root_ident(((Iron_MethodCallExpr *)node)->object) : NULL;
         /* -Wswitch-enum opt-out: identifier-root extractor only handles the
          * three kinds that can be aliased storage locations. */
         default:
@@ -357,7 +362,32 @@ static void collect_spawn_refs(ConcurrencyCtx *ctx, Iron_Node *node) {
 
 /* ── Check assignments inside a parallel-for body ─────────────────────────── */
 
-/* Forward declaration */
+/* An element of a list in place: `xs[k]`, and `xs.get(k)` or
+ * `xs.get_unchecked(k)` where the list lends the element (a value with an
+ * interface value or a `nocopy` part in it, iron_ast_get_lends). What a
+ * map lends is no such step: no rule here tells two keys apart. */
+static bool is_lent_item(const Iron_Node *n) { return iron_ast_lent_item_index(n) != NULL; }
+
+static bool is_item(const Iron_Node *n) {
+    return n && (n->kind == IRON_NODE_INDEX || is_lent_item(n));
+}
+
+static Iron_Node *item_index(const Iron_Node *n) {
+    return n->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)n)->index
+                                      : ((const Iron_MethodCallExpr *)n)->args[0];
+}
+
+/* A step of a place: a field or an element in place. */
+static bool is_place_step(const Iron_Node *n) {
+    return n && (n->kind == IRON_NODE_FIELD_ACCESS || is_item(n));
+}
+
+static Iron_Node *place_step_object(const Iron_Node *n) {
+    return n->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)n)->object
+           : n->kind == IRON_NODE_INDEX      ? ((const Iron_IndexExpr *)n)->object
+                                             : ((const Iron_MethodCallExpr *)n)->object;
+}
+
 /* True when `n` is exactly the current parallel loop variable. */
 static bool is_par_loop_var(ConcurrencyCtx *ctx, Iron_Node *n) {
     if (!ctx->par_loop_var || !n || n->kind != IRON_NODE_IDENT || !((Iron_Ident *)n)->name ||
@@ -371,10 +401,10 @@ static bool is_par_loop_var(ConcurrencyCtx *ctx, Iron_Node *n) {
 
 /* `outer[i]` where i is the parallel loop variable: each iteration owns a
  * distinct element, so writing it (or calling a mutating method on it) is
- * not a race. */
+ * not a race. `outer.get(i)` of a list that lends its elements is the
+ * same element (#2410). */
 static bool is_own_element(ConcurrencyCtx *ctx, Iron_Node *n) {
-    return n && n->kind == IRON_NODE_INDEX &&
-           is_par_loop_var(ctx, ((Iron_IndexExpr *)n)->index);
+    return is_item(n) && is_par_loop_var(ctx, item_index(n));
 }
 
 /* is_own_element for a place the body writes whose root is an outer
@@ -781,10 +811,9 @@ typedef struct {
 /* The root of a place, and the number of steps to it. */
 static Iron_Node *turn_place_root(Iron_Node *n, int *steps) {
     int k = 0;
-    while (n && (n->kind == IRON_NODE_FIELD_ACCESS || n->kind == IRON_NODE_INDEX)) {
+    while (is_place_step(n)) {
         k++;
-        n = n->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)n)->object
-                                              : ((Iron_IndexExpr *)n)->object;
+        n = place_step_object(n);
     }
     if (steps) *steps = k;
     return n && n->kind == IRON_NODE_IDENT ? n : NULL;
@@ -805,8 +834,7 @@ static TurnPlace turn_place_of(Iron_Arena *arena, Iron_Node *n) {
         if (!p.step) return p;
         for (int i = k - 1; i >= 0; i--) {
             p.step[i] = n;
-            n = n->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)n)->object
-                                                  : ((Iron_IndexExpr *)n)->object;
+            n = place_step_object(n);
         }
     }
     p.root = root;
@@ -834,17 +862,19 @@ static bool is_var_of_loop(const Iron_Node *n, const Iron_ForStmt *loop) {
 }
 
 static bool step_is_turn(const Iron_Node *step, const Iron_ForStmt *loop) {
-    return step->kind == IRON_NODE_INDEX && is_var_of_loop(((const Iron_IndexExpr *)step)->index, loop);
+    return is_item(step) && is_var_of_loop(item_index(step), loop);
 }
 
 /* Two steps that name two parts of one value. */
 static bool steps_apart(const Iron_Node *a, const Iron_Node *b) {
-    if (a->kind != b->kind) return false;
-    if (a->kind == IRON_NODE_FIELD_ACCESS) {
+    if (a->kind == IRON_NODE_FIELD_ACCESS || b->kind == IRON_NODE_FIELD_ACCESS) {
+        if (a->kind != b->kind) return false;
         const char *x = ((const Iron_FieldAccess *)a)->field, *y = ((const Iron_FieldAccess *)b)->field;
         return x && y && strcmp(x, y) != 0;
     }
-    const Iron_Node *i = ((const Iron_IndexExpr *)a)->index, *j = ((const Iron_IndexExpr *)b)->index;
+    /* (the element of a loop is apart from nothing) */
+    if (!is_item(a) || !is_item(b)) return false;
+    const Iron_Node *i = item_index(a), *j = item_index(b);
     if (!i || !j || i->kind != IRON_NODE_INT_LIT || j->kind != IRON_NODE_INT_LIT) return false;
     const char *x = ((const Iron_IntLit *)i)->value, *y = ((const Iron_IntLit *)j)->value;
     if (!x || !y || !*x || !*y) return false;
@@ -946,8 +976,7 @@ static bool turn_place_expand(TurnElements *t, Iron_Node *use, Iron_Node ***step
     arrsetlen(*steps, at + k);
     for (int i = k - 1; i >= 0; i--) {
         (*steps)[at + i] = use;
-        use = use->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)use)->object
-                                                  : ((Iron_IndexExpr *)use)->object;
+        use = place_step_object(use);
     }
     return true;
 }
@@ -1054,16 +1083,16 @@ static bool turn_elements_visit(Iron_Visitor *v, Iron_Node *n);
 
 /* The index expressions of a place are code of their own. */
 static void turn_walk_indexes(Iron_Visitor *v, Iron_Node *n) {
-    while (n && (n->kind == IRON_NODE_FIELD_ACCESS || n->kind == IRON_NODE_INDEX)) {
+    while (is_place_step(n)) {
         if (n->kind == IRON_NODE_INDEX) {
             Iron_IndexExpr *ix = (Iron_IndexExpr *)n;
             if (ix->index) iron_ast_walk(ix->index, v);
             for (int i = 1; i < ix->type_arg_count; i++)
                 if (ix->type_args[i]) iron_ast_walk(ix->type_args[i], v);
-            n = ix->object;
-        } else {
-            n = ((Iron_FieldAccess *)n)->object;
+        } else if (n->kind == IRON_NODE_METHOD_CALL) {
+            iron_ast_walk(item_index(n), v);
         }
+        n = place_step_object(n);
     }
 }
 
@@ -1072,6 +1101,13 @@ static bool turn_elements_visit(Iron_Visitor *v, Iron_Node *n) {
     switch ((int)n->kind) {
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+            /* An element the list lends, as the subscript below. */
+            if (is_lent_item(n)) {
+                if (!is_turn_place(n)) return true;
+                turn_use(t, n, false);
+                turn_walk_indexes(v, n);
+                return false;
+            }
             const Iron_Type *rt = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
             if (!mc->method || strcmp(mc->method, "len") != 0 || mc->arg_count != 0 || !rt ||
                 (rt->kind != IRON_TYPE_ARRAY && rt->kind != IRON_TYPE_VIEW) || !is_turn_place(mc->object))
@@ -1378,7 +1414,8 @@ static void turn_step_push(TurnStep **out, const Iron_Node *step, const Iron_For
         st.heap = !turn_elements_inline(ot);
         st.view = ot && ot->kind == IRON_TYPE_VIEW;
     } else {
-        /* `xs.get(k)`: an element, which one is not known. */
+        /* `xs.get(k)`: an element; the turn's own when the list lends it
+         * and `k` is the loop variable. */
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)step;
         const Iron_Type *ot = turn_expr_type(mc->object);
         turn_step_deref(out, ot);
@@ -1386,6 +1423,7 @@ static void turn_step_push(TurnStep **out, const Iron_Node *step, const Iron_For
         st.kind = TF_INDEX;
         st.heap = !turn_elements_inline(ot);
         st.view = ot && ot->kind == IRON_TYPE_VIEW;
+        st.turn = loop && step_is_turn(step, loop);
         if (mc->arg_count == 1 && mc->args[0] && mc->args[0]->kind == IRON_NODE_INT_LIT && ot &&
             ot->kind == IRON_TYPE_ARRAY)
             turn_step_literal(&st, mc->args[0]);

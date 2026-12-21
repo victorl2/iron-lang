@@ -1,0 +1,82 @@
+// Every turn of a parallel loop feeds one strategy of a list, its own,
+// reached through get(), and reads back the signal of that same strategy.
+// No turn touches the strategy of another turn.
+interface Strategy {
+    func on_bar(close: Int)
+    readonly func signal() -> Int
+}
+
+object Momentum impl Strategy {
+    var last: Int
+    var score: Int
+
+    init() {
+        self.last = 0
+        self.score = 0
+    }
+
+    func on_bar(close: Int) {
+        if close > self.last {
+            self.score += 1
+        }
+        self.last = close
+    }
+
+    readonly func signal() -> Int {
+        return self.score
+    }
+}
+
+object Reversal impl Strategy {
+    var high: Int
+    var low: Int
+    var turns: Int
+    var falling: Bool
+
+    init() {
+        self.high = 0
+        self.low = 0
+        self.turns = 0
+        self.falling = false
+    }
+
+    func on_bar(close: Int) {
+        if close < self.high and not self.falling {
+            self.turns += 1
+            self.falling = true
+        }
+        if close > self.high {
+            self.high = close
+            self.falling = false
+        }
+        self.low = close
+    }
+
+    readonly func signal() -> Int {
+        return self.turns
+    }
+}
+
+func main() {
+    var strategies: [Strategy] = []
+    for i in range(6) {
+        if i % 2 == 0 {
+            strategies.push(Momentum())
+        } else {
+            strategies.push(Reversal())
+        }
+    }
+    var signals: [Int] = [0, 0, 0, 0, 0, 0]
+    for i in range(6) parallel {
+        for bar in range(40) {
+            strategies.get(i).on_bar((bar * (i + 3)) % 17)
+        }
+        signals[i] = strategies.get(i).signal()
+    }
+    var total = 0
+    for i in range(6) {
+        println("strategy {i}: {signals[i]} {strategies.get_unchecked(i).signal()}")
+        total += signals[i]
+    }
+    println("total {total}")
+}

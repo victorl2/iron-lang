@@ -2461,6 +2461,84 @@ or channel signal made the model drop the signal, and the model let a
 signal end the task's use of a `var`. Item 7 above now says what the
 checker does and the manual says: only an `await` ends it.
 
+
+### What `get` lends is a part of its collection (#2410)
+
+`xs.get(i)`, `xs.get_unchecked(i)` and `m.get(k)` lend the value where the
+collection keeps it when the value holds an interface value or a part
+that is never copied (manual 6.8, 9.10; `iron_ast_get_lends`,
+list_ownership.c). A method that changes its receiver, called on what is
+lent, changes the collection. The thread rule and the rule for the turns
+of a parallel `for` walked a place through fields and subscripts only, so
+the call was no write of anything:
+
+| Shape (all accepted before, in every mode) | Example |
+|---|---|
+| a task and its starter | `spawn { m.get(k).hit() }` beside `m.get(k).hit()`, `m.get(k).count()`, `m.len()` |
+| the starter writes, the task reads | `spawn { xs.get(0).count() }` beside `xs.get(0).hit()` |
+| two tasks | `spawn { m.get(k).hit() }` twice |
+| a field that holds the collection, `self` in a method, a `var` parameter | `spawn { self.book.get(k).hit() }` beside `self.book.get(k).hit()` |
+| a second binding of a handle | `val d = c`, `spawn { c.get(0).count() }` beside `d.get(0).hit()` |
+| the turns of a parallel `for` (`E0208`, every build) | `for i in range(n) parallel { m.get(k).hit() }` |
+
+The same programs written `xs[0].hit()` or `m.put(k, v)` were `E0379` and
+`E0208`. `place_root`, `mutated_receiver` and `written_handle`
+(borrow_threads.c) and `expr_root_ident` (concurrency.c) now step from
+such a call to its collection, as they step from a subscript to its
+list. A `get` that hands out a copy is a call like any other, and a
+`readonly` or `pure` method on what is lent is a read, as before.
+
+The same write made by a callee was not in its summary: a method whose
+body calls `self.c.get(0).hit()` did not write `self`, and a function
+that calls `g.get(0).hit()` did not write the global `g`, so a task that
+called either on a global, and the turns of a parallel `for` in every
+build, went unseen (`g.bump()` in a task beside `g.bump()`; `for i in
+range(8) parallel { bump() }`). `scan_call` (borrow_loans.c) asks
+`lent_root_slot` and `lent_root_of` for the two facts the thread rule
+reads of a summary, `writes` and `changes`, and for the globals written;
+the facts about pointers (`restructures`, `stale`, the loans) keep
+`root_slot` and `root_of`, which stop at a call.
+
+A turn of a parallel `for` that changes its own element through `get`
+(`xs.get(i).hit()` on a list of interface values, where the call has
+always run on the element in place) has no race and stays accepted: the
+rule for a turn's own element (check_turn_elements, concurrency.c) reads
+`xs.get(k)` and `xs.get_unchecked(k)` of a list that lends its elements as
+the subscript `xs[k]`, for the write and for every other use of the list
+in the body (`is_item`, `is_place_step`). So `xs.get(i).hit()` beside
+`xs.get(i - 1).count()`, `xs.get(0).count()` or a loop over `xs` is
+`E0208`, as it is written with subscripts; before, the `get` forms were
+accepted and raced. What a map lends is never a turn's own: no rule
+tells two keys apart, and a lookup in a table that another turn changes
+is not a read of one value. A part of the own element written through a
+second step (`xs[i].inner.get(0).hit()`) is `E0208` like
+`xs[i].inner[0].hit()` (#2441). The thread rule's test for the own
+element of a list in a `shared` object or a global (`turn_own_element`,
+borrow_threads.c) reads the same two calls as the subscript, through
+`iron_ast_lent_item_index` (list_ownership.c), which both files use.
+
+Not changed: a method that is not `readonly`, called on what a `val`
+collection or a parameter that is not `var` lends, is the receiver
+question of #1832.
+
+The model's generator had no such access. `thread_fuzz.py --lent` (with
+`--objects`; a setting of the whole run that draws nothing) keeps the
+object of every `var` in a list or a map of one entry and writes each
+access through `get` or `get_unchecked`; the object holds a `nocopy`
+part, so it is lent. The trees, the races and the documented verdict are
+those of `--objects`. A program that starts a task its block does not
+await uses maps only: a list such a task captures is `E0328` whatever the
+task does. With `--turns` the `var` globals the turns use through
+functions hold a list of one such object and the book global a map of
+one. `suite` runs it plain, with `--closures`, with `--parallel`, with
+`--turns` and in a default build, and `scripts/thread_calibration.py` has
+eight writings of it. With `--elements` as well (`lent_elements`), the
+lists whose elements the turns use hold such objects and every element
+is reached through `get`: the turn's own is `xs.get(q)`, another turn's
+`xs.get(0)`, `xs.get(1 - q)`, a loop over the list or the list given to
+a function. Four more writings of the calibration and two groups of the
+suite.
+
 ### A place in an object is written wherever it is (#2168)
 
 Four places in `borrow_threads.c` decided, each in its own way, whether a

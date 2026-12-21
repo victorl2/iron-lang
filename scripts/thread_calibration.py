@@ -81,6 +81,16 @@ WRITINGS = [
     ['--started'], ['--started', '--handles'], ['--started', '--closures'],
     ['--started', '--objects'], ['--started', '--globals'], ['--started', '--parallel'],
     ['--started', '--wrapped', '--parallel'],
+    # #2410: a `var` object reached as what `get` lends of a list or a map.
+    ['--lent', '--objects'], ['--lent', '--handles', '--objects'],
+    ['--lent', '--closures', '--objects'], ['--lent', '--objects', '--parallel'],
+    ['--default', '--lent', '--objects', '--parallel'],
+    ['--lent', '--turns', '--parallel'], ['--default', '--lent', '--turns', '--parallel'],
+    ['--default', '--lent', '--turns', '--wrapped', '--parallel'],
+    # and the elements of a list the turns use, each reached through `get`.
+    ['--lent', '--elements'], ['--lent', '--parallel', '--elements'],
+    ['--lent', '--handles', '--parallel', '--elements'],
+    ['--default', '--lent', '--parallel', '--elements'],
 ]
 TAKES = [[], ['--closures'], ['--objects'], ['--globals', '--blocks']]
 
