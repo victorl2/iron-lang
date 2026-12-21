@@ -24,9 +24,13 @@
 #               that frees or moves it stops the program with the pin's
 #               panic (or with an index out of bounds), before anything
 #               reads freed memory.
-#       fails   not kept, and valgrind reports an invalid read: a loop over
-#               an array of fixed size or a bounded vector, which reads out
-#               of a copy of its own that owns nothing (#2136).
+#       fails   not kept, and valgrind reports an invalid read.
+#     A loop over an array of fixed size or a bounded vector reads out of
+#     a copy of the array, and that copy owns what it copied wherever the
+#     loop may run code that replaces an element (#2136): those fixtures
+#     run clean, and one stops where its second round pops from the vector
+#     its first round emptied. One still fails: a local array assigned by
+#     the body of its own loop, which only --no-borrow-check builds.
 #     The checker rejects every one of them all the same: the rule does not
 #     wait for the variable to be read again, and a keep costs a count or
 #     a pin in every round.
@@ -114,6 +118,16 @@
 #       one with a `drop` block, a box beside the part that is replaced,
 #       an interface value one of whose implementors holds a box, an enum
 #       with a `nocopy` payload.
+#   borrow_accept/for_array_copy.iron   the same for a loop over an array
+#       of fixed size or a bounded vector (#2136): Strings, a recursive
+#       enum, objects, an object with a `drop` block and a handle; the
+#       element of the round and of a later round replaced, the vector
+#       emptied, the array inside an element of a list that grows.
+#   borrow_accept/for_array_pins.iron   the same where the elements own a
+#       list, a map or a box or hold a `nocopy` object or a lock (#2136):
+#       the loop keeps what every element owns, a string replaced is read
+#       as it was, what is behind a list, a table or a lock as it is now,
+#       and an element the loop has finished with is replaced whole.
 #   borrow_for_element_stops/*.iron   the same where the element is or owns a
 #       list and the variable, a view bound from it or a pointer into it
 #       is read after the change, or the element is or owns a box
@@ -173,20 +187,26 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
             always=$((always + 1)) ;;
     esac
     case "${name}" in
-        for_element_bounded|for_element_bounded_clear|for_element_by_bounded_callee|\
-        for_element_by_fixed_callee|for_element_fixed_array|for_element_fixed_array_replaced|\
-        for_element_by_interface_fixed|for_element_by_bounded_global_loop|\
-        for_element_by_bounded_method_loop_lambda|for_element_by_fixed_global_loop|\
-        for_element_by_fixed_global_loop_relay|for_element_by_fixed_method_loop|\
-        for_element_by_interface_bounded_*|for_element_by_interface_array_*|\
-        for_element_by_interface_fixed_next_round|for_element_by_function_value_bounded_drained|\
+        # A local array assigned by the body of its own loop: an error of
+        # every build, built here with --no-borrow-check, and the store of
+        # a local is no reason for the loop to own its copy (#2136). A
+        # loop over a part of the variable of a loop nothing keeps (an
+        # array whose elements hold an interface value) takes no copy
+        # either: it reads freed memory and frees nothing twice. (Where
+        # the outer elements own a list the outer copy keeps them, and
+        # for_element_by_array_in_pinned_variable runs clean.)
+        for_element_fixed_array_replaced|\
+        for_element_by_array_in_unkept_variable|\
         for_element_builder*|for_element_by_builder_*|\
         for_element_by_interface_view_param_loop_pop)
             expect=fails ;;
+        # (for_element_by_bounded_callee: the loop reads the copy it owns,
+        # and the second round pops from the vector the first one emptied.)
         for_element_by_method_grows|for_element_by_view_inner_list|for_element_field|\
         for_element_inner_clear|for_element_inner_map|for_element_inner_push|for_element_object|\
         for_element_by_interface_inner_list|for_element_shared_field_inner_list|\
-        for_element_by_view_grows|for_element_by_method_relay_receiver_pop)
+        for_element_by_view_grows|for_element_by_method_relay_receiver_pop|\
+        for_element_by_bounded_callee)
             expect=stops ;;
         *)
             expect=clean ;;
@@ -203,27 +223,32 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
             kept=$((kept + 1)) ;;
         stops)
             [ "${invalid}" -eq 0 ] && [ "${rc}" -eq 134 ] &&
-                grep -qE 'list changed while a pointer to one of its elements is in use|index out of bounds' "${work}/${name}.vg" ||
+                grep -qE 'list changed while a pointer to one of its elements is in use|index out of bounds|bounded vector access out of bounds' "${work}/${name}.vg" ||
                 { cat "${work}/${name}.vg"; fail "expected to stop at the pin with no invalid read (exit ${rc}): ${f}"; }
             stopped=$((stopped + 1)) ;;
         fails)
             [ "${invalid}" -eq 1 ] ||
                 { cat "${work}/${name}.vg"; fail "listed as not kept, and no invalid read (exit ${rc}): take it off the list: ${f}"; }
+            # (The loop over a view of #2372 retains the String the pop
+            # released and releases it again: so it does without #2136.)
+            [ "${name}" = for_element_by_interface_view_param_loop_pop ] ||
+                ! grep -qE 'Invalid free|Mismatched free' "${work}/${name}.vg" ||
+                { cat "${work}/${name}.vg"; fail "not kept, and what was freed is freed again: ${f}"; }
             unkept=$((unkept + 1)) ;;
     esac
 done
 [ "${always}" -ge 33 ] || fail "only ${always} fixtures that are errors on every build"
 [ "${called}" -ge 97 ] || fail "only ${called} fixtures of a change made by a callee"
-[ "${kept}" -ge 77 ] || fail "only ${kept} fixtures whose element the round keeps"
-[ "${stopped}" -eq 11 ] || fail "${stopped} fixtures stopped at the pin, expected 11"
-[ "${unkept}" -eq 43 ] || fail "${unkept} fixtures not kept, expected 43"
+[ "${kept}" -ge 78 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
+[ "${stopped}" -eq 12 ] || fail "${stopped} fixtures stopped at the pin, expected 12"
+[ "${unkept}" -eq 24 ] || fail "${unkept} fixtures not kept, expected 24"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_fixed_callee_loop_near_misses \
             for_unpinned_near_misses for_round_keep function_value_field_list \
             for_round_ends_early builder_near_misses builder_lent_near_misses \
             for_round_held_parts for_round_nocopy_parts for_round_locks \
-            for_callee_chain_near_misses; do
+            for_callee_chain_near_misses for_array_copy for_array_pins; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -266,7 +291,7 @@ done
 [ "${stops}" -ge 1 ] || fail "no fixture in borrow_for_element_stops"
 
 # The gaps of the checker whose program the round's keep makes run clean.
-kept_gaps=" function_value_enum_block_payload function_value_holds_interface function_value_holds_lock view_holds_interface view_var "
+kept_gaps=" callee_loop_under_view_element function_value_enum_block_payload function_value_holds_interface function_value_holds_lock view_holds_interface view_var "
 gaps=0
 gaps_kept=0
 for f in "${TESTS}"/integration/borrow_for_element_gaps/*.iron; do

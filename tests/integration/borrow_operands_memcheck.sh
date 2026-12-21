@@ -56,6 +56,8 @@
 #       stops after printing "before", without a memory error. The
 #       elements that only shift keep their holds and the program runs
 #       (kept_interface_bounded_moved, match_held/bounded_vector_moved).
+#       An arm on the variable of a `for` loop over the vector reads the
+#       copy the loop owns (#2136) and runs on (kept_for_remove).
 #   operand_kept/released_*.iron        a part of an interface value lent
 #       by value that the keep does not keep (#2320: a `nocopy` object or
 #       an object with a `drop` block, held by value, in a field, in an

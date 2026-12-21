@@ -1,0 +1,31 @@
+-- #2136: a loop over a bounded vector that is a part of the variable of an
+-- enclosing loop over an array of fixed size whose elements own a list.
+-- The copy the outer loop reads keeps what every element owns (the strings
+-- of the vectors by a count, the lists by a pin), so the inner loop takes
+-- a copy of its own of the vector in the outer variable, and both read
+-- what the array held when the outer loop started. Rejected where the
+-- checker runs; a default build of the function without the hint runs
+-- clean.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var ids: [Int]
+    var xs: [String; <= 4]
+    init(i: Int) {
+        self.ids = [i]
+        self.xs = [name(i + 1), name(i + 2)]
+    }
+}
+var a: [Holder; 2] = [Holder(1), Holder(10)]
+func chg() {
+    a[1].xs[0] = name(50)
+    a[1].xs[1] = name(51)
+}
+//iron:borrow
+func main() {
+    for h in a {
+        for s in h.xs {
+            chg()
+            println(s.upper())
+        }
+    }
+}

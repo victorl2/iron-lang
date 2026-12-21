@@ -1,0 +1,178 @@
+-- #2136: a loop over an array of fixed size or a bounded vector whose
+-- elements own a list, a map or a box, or hold a `nocopy` object or a
+-- lock. The loop reads a copy of the array and keeps what every element
+-- in it owns: the strings and the locks by a count, the lists, the table
+-- and the boxes by a pin. A function value read out of a field, which the
+-- checker does not follow (#1740), changes the array while the loop runs:
+-- a string of the element of the round or of a later one is replaced (the
+-- variable reads the one the element had), something behind a list, a
+-- table or a lock is changed where it is (the variable reads what is
+-- there now), and an element the loop has finished with is replaced whole
+-- (its round let go what it owned, so nothing stops).
+-- Accepted in the three modes; clean under valgrind.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Order {
+    var sym: String
+    var fills: [Int]
+    init(i: Int) {
+        self.sym = name(i)
+        self.fills = [i, i + 1]
+    }
+}
+object Book {
+    var sym: String
+    var levels: Map[Int, Int]
+    init(i: Int) {
+        self.sym = name(i)
+        self.levels = Map[Int, Int]()
+        self.levels.put(1, i)
+    }
+}
+object Sample { val a: Int }
+//iron:noborrow
+func peek(b: Box[Sample]) -> Int { return b.unwrap().a }
+object Boxed {
+    var b: Box[Sample]
+    var note: String
+    init(i: Int) {
+        self.b = Box(Sample(i))
+        self.note = name(i)
+    }
+}
+nocopy object Named {
+    var label: String
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.n = i
+    }
+}
+object Locked {
+    var m: Mutex[Int]
+    var note: String
+    init(i: Int) {
+        self.m = Mutex(i)
+        self.note = name(i)
+    }
+}
+func mset(m: Mutex[Int], v: Int) {
+    val g = m.lock()
+    g.set(v)
+}
+object Store {
+    var orders: [Order; 3]
+    var books: [Book; <= 4]
+    var boxed: [Boxed; 3]
+    var named: [Named; <= 4]
+    var locked: [Locked; 3]
+    var lists: [[String]; 3]
+    var hook: func(Int) -> Void
+    init() {
+        self.orders = [Order(1), Order(2), Order(3)]
+        self.books = [Book(11), Book(12), Book(13)]
+        self.boxed = [Boxed(21), Boxed(22), Boxed(23)]
+        self.named = [Named(31), Named(32), Named(33)]
+        self.locked = [Locked(41), Locked(42), Locked(43)]
+        self.lists = [[name(51)], [name(52)], [name(53)]]
+        self.hook = func(i: Int) {}
+    }
+    func run_orders() {
+        var i = 0
+        for o in self.orders {
+            self.hook(i)
+            println("{o.sym.upper().len()} {o.fills[0]} {o.fills.len()}")
+            i = i + 1
+        }
+    }
+    -- Left early: what the rounds that never ran own is let go as well.
+    func run_books() -> Int {
+        var i = 10
+        for b in self.books {
+            self.hook(i)
+            println("{b.sym.upper().len()} {b.levels.get(1)}")
+            if i == 11 { return i }
+            i = i + 1
+        }
+        return 0
+    }
+    func run_boxed() {
+        var i = 20
+        for b in self.boxed {
+            self.hook(i)
+            i = i + 1
+            if i == 22 { continue }
+            println("{b.note.upper().len()} {peek(b.b)}")
+        }
+    }
+    func run_named() {
+        var i = 30
+        for n in self.named {
+            self.hook(i)
+            println("{n.label.upper().len()} {n.n}")
+            if i == 31 { break }
+            i = i + 1
+        }
+    }
+    func run_locked() {
+        var i = 40
+        for l in self.locked {
+            self.hook(i)
+            println("{l.note.upper().len()} {l.m.lock().get()}")
+            i = i + 1
+        }
+    }
+    func run_lists() {
+        var i = 50
+        for xs in self.lists {
+            self.hook(i)
+            println("{xs[0].upper().len()} {xs.len()}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change(i: Int) {
+    if i < 10 {
+        -- a string of this element and of the next, a cell behind the list
+        -- of the next, and the element the loop has finished with
+        store.orders[i].sym = name(100 + i)
+        if i < 2 {
+            store.orders[i + 1].sym = name(200 + i)
+            store.orders[i + 1].fills[0] = 70 + i
+        }
+        if i > 0 { store.orders[i - 1] = Order(300 + i) }
+    } elif i < 20 {
+        store.books[i - 10].sym = name(100 + i)
+        store.books[i - 10].levels.put(1, 80 + i)
+        if i > 10 { store.books[i - 11] = Book(300 + i) }
+    } elif i < 30 {
+        store.boxed[i - 20].note = name(100 + i)
+        if i > 20 { store.boxed[i - 21] = Boxed(300 + i) }
+    } elif i < 40 {
+        store.named[i - 30].label = name(100 + i)
+        if i > 30 { store.named[i - 31] = Named(300 + i) }
+        if store.named.len() < 4 { store.named.push(Named(400 + i)) }
+    } elif i < 50 {
+        store.locked[i - 40] = Locked(100 + i)
+        if i < 42 { mset(store.locked[i - 39].m, 90 + i) }
+    } else {
+        store.lists[i - 50][0] = name(100 + i)
+        if i > 50 { store.lists[i - 51] = [name(300 + i), name(301 + i)] }
+    }
+}
+func main() {
+    store.hook = change
+    store.run_orders()
+    println("{store.run_books()}")
+    store.run_boxed()
+    store.run_named()
+    store.run_locked()
+    store.run_lists()
+    -- nothing is pinned any more: every element can be replaced
+    store.orders = [Order(5), Order(6), Order(7)]
+    store.books.clear()
+    store.boxed[2] = Boxed(8)
+    store.named.clear()
+    store.lists[2] = [name(9)]
+    println("{store.orders[0].fills[0]} {store.books.len()} {peek(store.boxed[2].b)} {store.named.len()} {store.lists[2].len()}")
+}

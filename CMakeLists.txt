@@ -4340,6 +4340,34 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_matrix (OK|SKIPPED)")
     endif()
+    # The copy a loop over an array of fixed size or a bounded vector reads
+    # owns what it copied (#2136): every kind of element such a copy is
+    # made for, by container, where the array is, the route of the change,
+    # the change and the way out of the round, against what the loop
+    # copied when it started. One program in fifteen here; the whole
+    # matrix (array_matrix.py without --stride) when the copy changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_for_array_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/array_matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_array_matrix -j 4 --stride 15)
+        set_tests_properties(test_for_array_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_array_matrix (OK|SKIPPED)")
+    endif()
+    # The same loops over elements the copy cannot own a copy of (a list,
+    # a map, a set, a `Box`, a `nocopy` object, a lock, a channel): the
+    # loop keeps what every element owns and lets it go round by round
+    # (#2136). The model says which programs read the copy and which are
+    # stopped by a pin, and that a change of an element the loop has
+    # finished with never stops. One program in eleven here.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_for_array_pins_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/array_pins_matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_array_pins_matrix -j 4 --stride 11)
+        set_tests_properties(test_for_array_pins_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_array_pins_matrix (OK|SKIPPED)")
+    endif()
     # The variable of a `for` loop, or a part of it, lent by value or
     # matched while the element it copied is replaced (#2136): the keep of
     # the operand and the hold of the subject are taken on the element. A

@@ -8,7 +8,11 @@ The readers are the ones generated code holds by the address of the element:
 
   lent   an interface value given by value to a function that runs the change
   match  the subject of a match on an enum, read in the arm
-  for    the element a `for` loop over the vector is reading in an arm
+  for    the element a `for` loop over the vector is reading in an arm,
+         for a list of interface values (`for_iface`); the loop over a
+         vector of enums reads a copy of the vector that owns what it
+         copied (#2136), so its arm holds nothing in the vector and no
+         operation stops it (`for`)
   view   an arm of a type match on a `var` parameter given the element
 
 A model follows where the element goes. `remove` and `insert` shift it, and
@@ -187,7 +191,12 @@ def op_text(kind, op, fresh):
     return f'bv[{op[1]}] = {plain}'
 
 
-def scenarios():
+# The readers that read a copy of their own: nothing they hold is in the
+# vector, and no operation on it stops them.
+OWNED = ('for',)
+
+
+def scenarios(owned=False):
     """(r, ops, final vector or None when the sequence stops, stopping op index)."""
     out = []
     for n in (1, 2):
@@ -200,7 +209,7 @@ def scenarios():
                         ok = False
                         break
                     vec, held, stops = res
-                    if stops:
+                    if stops and not owned:
                         stop = i
                         break
                 if ok:
@@ -259,12 +268,12 @@ def main():
         print('bounded_moved_sweep SKIPPED (no valgrind)')
         return 0
     os.makedirs(work, exist_ok=True)
-    cases = scenarios()
-    runs = [c for c in cases if c[3] is None]
-    stops = [c for c in cases if c[3] is not None]
     failed = 0
     ran = stopped = 0
     for reader in READERS:
+        cases = scenarios(reader in OWNED)
+        runs = [c for c in cases if c[3] is None]
+        stops = [c for c in cases if c[3] is not None]
         src, expected = program(reader, runs)
         v, err = run(ironc, work, f'runs_{reader}', src)
         if err or v.returncode != 0 or v.stderr.strip() or v.stdout != expected:
@@ -281,7 +290,7 @@ def main():
             ran += len(runs)
         # A sample of the sequences that stop, spread over the list.
         step = max(1, len(stops) // stops_wanted)
-        for n, case in enumerate(stops[::step][:stops_wanted]):
+        for n, case in enumerate(stops[::step][:stops_wanted] if stops else []):
             src, _ = program(reader, [case])
             v, err = run(ironc, work, f'stops_{reader}_{n}', src, leaks=False)
             op = case[1][case[3]][0]
@@ -298,7 +307,8 @@ def main():
         print(f'bounded_moved_sweep: {failed} failure(s)')
         return 1
     print(f'bounded_moved_sweep OK ({ran} scenarios ran as the model predicts over {len(READERS)} readers, '
-          f'{len(stops)} sequences stop and {stopped} of them were run)')
+          f'{len(scenarios()) - len([c for c in scenarios() if c[3] is None])} sequences stop for '
+          f'a reader that holds its element in the vector and {stopped} runs of them were made)')
     return 0
 
 

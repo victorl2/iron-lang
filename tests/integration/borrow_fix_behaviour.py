@@ -41,8 +41,6 @@ RUN_SECONDS = 300
 # Traps whose program reads freed memory in a default build before the fix,
 # with the issue that holds the hole. Take a trap out when its issue closes.
 FREED_READ = {
-    # a String of a bounded vector emptied under the loop that reads it
-    "for_element_by_bounded_callee.iron": "#2136",
 }
 VALGRIND = shutil.which("valgrind")
 

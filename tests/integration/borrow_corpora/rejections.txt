@@ -167,7 +167,6 @@ tests/integration/operand_kept/changed_interface_nocopy_list_element_large.iron 
 tests/integration/operand_kept/changed_interface_nocopy_own_argument.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_nocopy_var_parameter.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_nocopy_variable.iron | E0377 | correct-rejection
-tests/integration/operand_kept/handed_out_for_remove.iron | E0377 | correct-rejection
 tests/integration/operand_kept/handed_out_lent_pop_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/handed_out_lent_remove_kept.iron | E0377 | correct-rejection
 tests/integration/operand_kept/handed_out_match_pop.iron | E0377 | correct-rejection
@@ -178,6 +177,7 @@ tests/integration/operand_kept/kept_callee_strings.iron | E0377 | correct-reject
 tests/integration/operand_kept/kept_callee_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_carried_for_variable.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_carried_values.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_for_remove.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_function_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_handles_and_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_bounded_moved.iron | E0377 | correct-rejection

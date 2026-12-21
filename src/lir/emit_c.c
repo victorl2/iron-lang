@@ -7565,6 +7565,67 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 break;
             }
+            if (gname && ((strcmp(gname, "$loop_pin") == 0 && instr->call.arg_count == 1) ||
+                          ((strcmp(gname, "$loop_unpin_at") == 0 ||
+                            strcmp(gname, "$loop_unpin_rest") == 0) && instr->call.arg_count == 2))) {
+                /* The pins of the copy a loop over an array of fixed size
+                 * or a bounded vector owns (#2136, hir_to_lir.c,
+                 * loop_copy_kind): what every element in the slot owns is
+                 * retained or pinned when the loop starts, as the keep of a
+                 * round does for one element (emit_lent_value). The end of
+                 * a round lets go what the element at its index owns, and
+                 * every way out of the loop what the elements from the
+                 * given count on own. */
+                bool start = gname[6] == 'p';
+                bool rest = !start && gname[12] == 'r';
+                IronLIR_ValueId ka = instr->call.args[0];
+                IronLIR_Instr *kin = (ka != IRON_LIR_VALUE_INVALID &&
+                                      ka < (IronLIR_ValueId)arrlen(fn->value_table))
+                                     ? fn->value_table[ka] : NULL;
+                Iron_Type *kt = (kin && kin->kind == IRON_LIR_ALLOCA) ? kin->alloca.alloc_type : NULL;
+                if (!kt || kt->kind != IRON_TYPE_ARRAY || !kt->array.elem ||
+                    (kt->array.size < 0 && !kt->array.is_bounded)) {
+                    /* A keep that silently does nothing is a read of
+                     * freed memory: the build fails here. */
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "#error \"pins of a loop without the slot of its array\"\n");
+                    break;
+                }
+                const char *ktc = emit_type_to_c(kt, ctx);
+                Iron_StrBuf walk = iron_strbuf_create(256);
+                /* A map or a set is pinned by its storage alone, as for the
+                 * round of a loop over a list. */
+                ctx->lent_storage = true;
+                if (start)
+                    emit_lent_value(ctx, &walk, kt, "(*_lent)", true, false);
+                else
+                    emit_lent_value(ctx, &walk, kt->array.elem, "(*_lent).data[_at]", false, false);
+                ctx->lent_storage = false;
+                if (walk.len > 0) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "{ %s *_lent = (%s *)", ktc, ktc);
+                    emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ";\n");
+                    if (start) {
+                        iron_strbuf_appendf(sb, "%s", iron_strbuf_get(&walk));
+                    } else {
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "  int64_t _at = (int64_t)(");
+                        emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, ");\n");
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, rest ? "  for (; _at >= 0 && _at < (int64_t)(*_lent).len; _at++) {\n%s"
+                                                     : "  if (_at >= 0 && _at < (int64_t)(*_lent).len) {\n%s",
+                                            iron_strbuf_get(&walk));
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "  }\n");
+                    }
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "}\n");
+                }
+                iron_strbuf_free(&walk);
+                break;
+            }
             if (gname && ((strcmp(gname, "$parts_hold") == 0 && instr->call.arg_count == 3) ||
                           (strcmp(gname, "$parts_unhold") == 0 && instr->call.arg_count == 1))) {
                 /* The places a round of a `for` loop holds (#2326,
