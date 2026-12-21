@@ -123,7 +123,11 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0
           IRON_TEST_NO_RESULT_CACHE: "1"
-        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark"
+        # The two site tests compare the website's sources with the newest tag. At a
+        # fresh tag that is the tag being released, and the sources name it only
+        # after publication, so no commit can pass them here (#2632). Full CI runs
+        # them on the commit before it is tagged.
+        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark|^site_release_(static|tests)$"
 
       - name: Run integration tests
         env:
