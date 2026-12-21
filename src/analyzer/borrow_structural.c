@@ -187,6 +187,7 @@ typedef struct {
     const Iron_Node *decl;          /* the function walked */
     struct ClashSet *collect;       /* set: nothing is reported, the clashes of `decl` are listed */
     int              later;         /* lambdas and tasks entered that run at another time */
+    bool             clash_later;   /* clash_add: the callee's clash placed here has Clash.later */
     int              asked_later;   /* of those: lambdas only called by name, while every
                                      * one entered is (lambda_called_only): the calls
                                      * read the body, where the callers are asked */
@@ -3780,6 +3781,9 @@ typedef struct {
      * that function, it gives it the view, as argument `gives - 1`. What
      * happens to it there the clashes of that function say. */
     int              gives;
+    /* The hold and the change are of a closure the function returns or
+     * keeps, or of one a callee handed on (#2667): the report says so. */
+    bool             later;
 } Clash;
 
 #define RUNS_UNKNOWN 0x7fff   /* past every parameter: `runs - 1` names none */
@@ -4167,10 +4171,33 @@ static bool hold_effect(const Place *place, const Iron_Node *decl, Effect *e) {
     return true;
 }
 
+/* Code that runs at a time the walk does not follow (a lambda that is
+ * returned or kept, a task) has what the function had when it was written:
+ * a `val` is captured by value, so a handle parameter is the caller's
+ * object there too, and a global is the global. A hold and a change of
+ * such code under two of those are a clash of the function that wrote it,
+ * as they would be in its own body: the call that gives one object for
+ * both is the only place where the two names are known to be one (#2667).
+ * Not `self` and not a `var` parameter: the first is a copy in the closure
+ * (one that owns a list is not captured, E0328), the second is not
+ * captured by code that outlives the call (E0271). */
+static bool later_root(const Structural *c, const Effect *e) {
+    if (e->root == ROOT_GLOBAL) return true;
+    if (e->root < 0) return false;
+    Iron_Node **params, *body;
+    int count, recv;
+    decl_params(c->decl, &params, &count, &recv, &body);
+    if (e->root >= count || !params[e->root] || params[e->root]->kind != IRON_NODE_PARAM)
+        return false;
+    const Iron_Param *p = (const Iron_Param *)params[e->root];
+    return !p->is_var && is_handle(p->resolved_type);
+}
+
 /* `hold` and `change` have different roots here: a clash of the function
  * when its callers can name both, and may give it one place for the two. */
 static void clash_add(Structural *c, const Effect *hold, const Hold *held, Iron_Span span,
                       const Iron_Node *holder, const Effect *change) {
+    if (c->later > 0 && !(later_root(c, hold) && later_root(c, change))) return;
     if (hold->root == ROOT_SHARED || change->root == ROOT_SHARED || change->handle) return;
     /* Behind a handle that has no name: a view alone is held to it. */
     if ((hold->root == ROOT_BEHIND || change->root == ROOT_BEHIND) && held->kind != HOLD_VIEW)
@@ -4195,6 +4222,7 @@ static void clash_add(Structural *c, const Effect *hold, const Hold *held, Iron_
     k.fixed = held->fixed;
     k.view_of = held->view_of;
     k.owns = held->owns;
+    k.later = c->later > 0 || c->clash_later;
     clash_put(c->collect, &k);
 }
 
@@ -4202,7 +4230,7 @@ static void clash_add(Structural *c, const Effect *hold, const Hold *held, Iron_
  * with every hold in force that has another root. */
 static void note_clashes(Structural *c, const Place *place, const Effect *how, bool table,
                          Iron_Span cause, const Hold *own, int own_count) {
-    if (!c->collect || c->later > 0) return;
+    if (!c->collect) return;
     Effect change;
     if (!place_effect(place, c->decl, &change)) return;
     change.replaced = how->replaced;
@@ -4545,7 +4573,7 @@ static const Iron_Node *clash_root_argument(const Clash *k, const Iron_Node *cal
  * was made. */
 static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *fn,
                         const Clash *k, const Hold *h) {
-    bool handed = c->collect && c->later == 0;
+    bool handed = c->collect;
     const Clash *theirs = clashes_of(fn);
     for (int i = 0; i < (int)arrlen(theirs); i++) {
         const Clash *kf = &theirs[i];
@@ -4585,7 +4613,9 @@ static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *f
         change.builder = kf->change.builder;
         change.is_table = table;
         change.cause = kf->change.cause;
+        c->clash_later = kf->later;
         clash_add(c, &hold, &held, kf->span, kf->holder, &change);
+        c->clash_later = false;
     }
     return false;
 }
@@ -4601,7 +4631,7 @@ static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *f
 static bool function_changes_held(Structural *c, const Iron_Node *call, const Iron_Node *fn,
                                   const Iron_Node *runner, const Hold *h, Iron_Span span,
                                   const Iron_Node *holder) {
-    bool handed = c->collect && c->later == 0;
+    bool handed = c->collect;
     if (iron_borrow_operand_function_runs_unknown(c->summaries, fn) &&
         unknown_held(c, call, runner ? runner : fn, h, span, holder, runner != NULL))
         return true;
@@ -4819,7 +4849,7 @@ static bool clash_placed(Structural *c, const Iron_Node *call, const Iron_Node *
         report_clash(c, call, callee, k, h);
         return true;
     }
-    if (!c->collect || c->later > 0) return false;
+    if (!c->collect) return false;
     Effect hold, change;
     if (!place_effect(&h->place, c->decl, &hold) ||
         !place_effect(&changed_place, c->decl, &change))
@@ -4834,7 +4864,9 @@ static bool clash_placed(Structural *c, const Iron_Node *call, const Iron_Node *
     change.is_table = table;
     change.cause = k->change.cause;
     hold.elem = k->hold.elem;
+    c->clash_later = k->later;
     clash_add(c, &hold, h, k->span, k->holder, &change);
+    c->clash_later = false;
     return false;
 }
 
@@ -4843,7 +4875,7 @@ static bool clash_placed(Structural *c, const Iron_Node *call, const Iron_Node *
  * first could not: a view parameter of the callee whose argument has no
  * one name, for each view the flow says it may be. */
 static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *callee) {
-    bool handed = c->collect && c->later == 0;
+    bool handed = c->collect;
     if (c->view_pass) {
         Iron_Node **args;
         int arg_count;
@@ -5512,7 +5544,7 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, cons
             const Hold *h = &c->holds[i];
             Effect a, b;
             c->probe_hit = view_hit(how, place, table, h) ||
-                           (c->collect && c->later == 0 && !same_root(place, &h->place) &&
+                           (c->collect && !same_root(place, &h->place) &&
                             place_effect(&h->place, c->decl, &a) &&
                             place_effect(place, c->decl, &b));
         }
@@ -5918,6 +5950,15 @@ static bool already_given_twice(const Structural *c, const Iron_Node *call) {
 
 /* The callee of `call` holds a list and changes it under another name,
  * and this call gives it one place for both (#1765). */
+/* The clash is of a closure the callee returns or keeps (Clash.later): the
+ * callee does neither thing while the call runs, and the report says where
+ * to look. */
+static void clash_later_text(const Clash *k, char *msg, size_t size) {
+    size_t used = strlen(msg);
+    if (k->later && used < size)
+        snprintf(msg + used, size - used, ", in a closure that it returns or keeps");
+}
+
 static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *callee,
                          const Clash *k, const Hold *hold) {
     if (c->collect || hmgeti(c->reported, call) >= 0) return;
@@ -5944,6 +5985,7 @@ static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *
         snprintf(msg, sizeof(msg),
                  "cannot call `%s` here: it %s while a view of %s that it holds is in use", who,
                  does, of);
+        clash_later_text(k, msg, sizeof(msg));
         snprintf(label, sizeof(label), "`%s` does that under another name%s", who, where);
         iron_borrow_violation_labeled(
             c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span, msg, label,
@@ -5962,6 +6004,7 @@ static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *
         snprintf(msg, sizeof(msg),
                  "cannot call `%s` here: it %s %s `%s` while its own `for` loop over it is running",
                  who, does, thing, name);
+        clash_later_text(k, msg, sizeof(msg));
         iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
                                       call->span, msg, label, hold->span, ELEMENT_LABEL,
                                       ELEMENT_HINT);
@@ -5976,6 +6019,7 @@ static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *
                  "cannot call `%s` here: it changes %s `%s` while its own `for` loop over it is"
                  " running",
                  who, thing, name);
+        clash_later_text(k, msg, sizeof(msg));
         iron_borrow_violation_labeled(
             c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span, msg, label,
             hold->span, "iterated here",
@@ -5986,6 +6030,7 @@ static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *
                  "cannot call `%s` here: it changes list `%s` while it has a pointer to one of"
                  " its elements in use",
                  who, name);
+        clash_later_text(k, msg, sizeof(msg));
         iron_borrow_violation_labeled(
             c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span, msg, label,
             hold->span, "this element is borrowed until the call it is given to returns",
@@ -7298,8 +7343,8 @@ static uint64_t clashes_hash(const Iron_Node *decl) {
     for (int i = 0; i < (int)arrlen(clashes); i++) {
         const Clash *k = &clashes[i];
         h = (h ^ 0x636c6173u ^ (uint64_t)k->kind ^ ((uint64_t)k->view_of << 8) ^
-             (k->owns ? 1ull << 16 : 0) ^ ((uint64_t)k->runs << 20) ^
-             ((uint64_t)k->gives << 28)) * 0x100000001b3ull;
+             (k->owns ? 1ull << 16 : 0) ^ (k->later ? 1ull << 17 : 0) ^
+             ((uint64_t)k->runs << 20) ^ ((uint64_t)k->gives << 28)) * 0x100000001b3ull;
         h = effect_hash(h, &k->hold);
         h = effect_hash(h, &k->change);
         const Iron_Span *spans[2] = { &k->span, &k->change.cause };

@@ -4113,6 +4113,21 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewread;PF_BORROW_MEMCHECK=1")
     endif()
+    # A view held behind a handle by a closure that outlives the function
+    # that wrote it and captured the handle as a parameter, read after a
+    # change under a global or a second parameter that the caller makes the
+    # same object (#2667): the closure is returned, kept in a field, added
+    # to a list, nested, or its maker's caller hands the handle on. Seeds
+    # of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewlater
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewlater 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewlater_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewlater PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewlater;PF_BORROW_MEMCHECK=1")
+    endif()
     # A StringBuilder changed under a copy of its bytes or a view of its
     # buffer (#2344): in an element of a list, an array of fixed size or a
     # bounded vector under the loop that reads the element (added to,

@@ -1,0 +1,1 @@
+error[E0377]: cannot call `mk` here: it changes list `glog.lines` while its own `for` loop over it is running, in a closure that it returns or keeps

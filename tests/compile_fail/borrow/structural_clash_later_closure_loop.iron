@@ -1,0 +1,22 @@
+-- B3 (#2667): a closure that is returned loops over a list behind a handle
+-- parameter it captured and adds to the list behind a global. The function
+-- that wrote it is called with the global: one list under both names, as
+-- for the same loop written in the function itself (structural_clash_handle_param_global).
+object Log {
+    var lines: [Int]
+    init() { self.lines = [1, 2, 3] }
+}
+val glog: shared Log = shared Log()
+func mk(x: shared Log) -> func() -> Void {
+    return func() {
+        for e in x.lines {
+            glog.lines.push(e)
+            if glog.lines.len() > 50 { return }
+        }
+    }
+}
+//iron:borrow
+func main() {
+    val c = mk(glog)
+    c()
+}

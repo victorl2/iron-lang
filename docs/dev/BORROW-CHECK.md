@@ -8801,6 +8801,95 @@ handle on either side, eight routes for the change, three ways a function
 that changes by name reaches the object, two changes and six near misses,
 each program built and run under valgrind.
 
+### A clash of a closure that runs later (#2667)
+
+A clash of a function is noted where its walk compares a change with the
+holds in force and the two have different roots the callers can name.
+Code in a lambda that runs at a time the walk does not follow (one that is
+returned, kept in a field, a list or a global, or given to a function that
+keeps it; `Structural.later`) noted none: "no caller is asked". But such a
+closure captured what the function had, and a `val` is captured by value,
+so a `shared` handle parameter is the caller's object inside the closure
+too. `mk(gb)` with
+
+```
+func mk(x: shared Book) -> func() -> Void {
+    return func() { holdh(x, chg) }     -- holdh holds a view of x.items, chg adds to gb.items
+}
+```
+
+was accepted in every mode, and the closure read the buffer the list had
+left; `holdh(gb, chg)` in a function body is E0377. The clash of the
+closure is found inside `mk`, where `x` and `gb` are two names, and the
+call of the closure names neither.
+
+**The rule.** A hold and a change of code that runs later, under two roots
+that are each a global or a `shared` handle parameter of the function
+that is no `var` (`later_root`, asked in `clash_add`), are a clash of the
+function that wrote the code, as they would be in its own body
+(`note_clashes`, `clash_placed`, `function_changes_held`, `clash_given`
+and the probe of `changed` no longer stop at `later > 0`). It is placed at
+each call of the function like any other clash, and handed on by a caller
+that gives its own parameter: the call that gives one object for both
+names is E0377, whether or not the closure is ever run. The holds of the
+function around the closure are out of sight in it as before (the
+barrier), so only what the closure itself holds while it itself changes
+counts.
+
+Not `self` and not a `var` parameter: a closure that outlives the call
+has a copy of `self` (and may not capture one that owns a list, E0328)
+and may not capture a `var` parameter (E0271). A clash that waits for a
+function the function was given (`Clash.runs`) is still answered in the
+closure as a function value of an origin the code does not show
+(`later_runs_given`, #2376). A parameter of the lambda itself is no root
+of the function; the rule for a handle of unknown origin answers for it
+(#2646, #2665).
+
+The rule is the one the manual states for a function body (6.9.7, "under
+one name ... under another"); a loop in such a closure over a list behind
+the parameter that changes the list behind the global is reported at the
+same call (`structural_clash_later_closure_loop`), as the loop written in
+the function is.
+
+**Rejected though it runs clean.** A call that gives one object for both
+names when the closure is never run, or is run only after a global `var`
+handle was pointed at another object. The way out is the one of every
+clash: give the closure what it needs by value, or make the change
+before the view is taken or after it was read.
+
+**Left to the rule for a handle of unknown origin (#2646).** A handle
+the caller gives that becomes the global's object only after the closure
+was made (a global `var` assigned between `mk(b)` and the call of the
+closure): the two names are not one at the call, and a `var` handle is
+compared in the closure with every handle of its type. The same for a
+closure written in a lambda whose parameter it captures, and for a change
+behind a handle read out of a field (`view_read_by_later_closure_*` do
+not hold these; the area `viewhandle` holds the rule).
+
+**Not closed here.** The function that writes the closure called through
+a function value (`fs[0](gb)`), as the same function without a closure
+(#2645).
+
+**In the repository.** Over the `.iron` files of `tests/` and
+`examples/` no verdict differs from main's but for the new fixtures.
+
+**Tests.** `tests/compile_fail/borrow/view_read_by_later_closure_*.iron`
+(9: returned, two parameters, kept in a field, the method called on the
+parameter, handed on by a second function, the view behind the global,
+kept in a global list, a closure in a closure, a `val` copy of the
+parameter; `borrow_view_read_memcheck.sh` checks each is E0377 in the
+three modes and reads freed memory when built without the rule),
+`structural_clash_later_closure_loop`,
+`borrow_accept/view_later_closure_near_misses.iron` (another object, two
+objects for two parameters, another list, a closure that reads, a change
+after the read, a handle of another type, a closure kept in a field), and
+the generated area `viewlater` (`prog_fuzz_borrow_viewlater`, seeds 1 to
+300): five ways to keep the closure, three pairs of names, three holders,
+a closure or a named function that makes the change, two changes, four
+near misses. With main's compiler 170 of the 300 programs are accepted
+and read freed memory; with the rule the 170 are E0377 and the 130 near
+misses are accepted and run clean.
+
 ### A pointer into the value of an interface place (#2124)
 
 A method called on a place of interface type runs on the value the place
