@@ -1,0 +1,33 @@
+-- #2391: the value is lent to a by-value parameter and a later argument of
+-- the same call is computed by a method that changes the value:
+-- `show(l, l.step())`. The operands are evaluated in order, so the callee
+-- is given the bytes as they were before `step()` ran and would read a
+-- `nocopy` object as it was. The program stops when `step()` is called;
+-- `val n = l.step()` before the call is the way to write it.
+nocopy object Conn {
+    var n: Int
+    init() { self.n = 0 }
+    func step() -> Int { self.n = self.n + 1  return self.n }
+    readonly func count() -> Int { return self.n }
+}
+interface Link {
+    readonly func count() -> Int
+    func step() -> Int
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func count() -> Int { return self.c.count() }
+    func step() -> Int { return self.c.step() }
+}
+func show(l: Link, n: Int) -> Int {
+    return l.count() * 100 + n
+}
+func main() {
+    var l: Link = Tcp()
+    val n = l.step()
+    println("{show(l, n)}")
+    println("before")
+    println("callee sees the count: {show(l, l.step())}")
+    println("not reached")
+}

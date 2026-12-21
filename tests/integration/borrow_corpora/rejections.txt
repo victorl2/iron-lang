@@ -47,8 +47,6 @@ tests/integration/for_round_iface_handed/reads_drop_by_value_string.iron | E0377
 tests/integration/for_round_iface_handed/reads_drop_receiver_string.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_handed/reads_lock_by_value_string.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_handed/reads_nested_loop_string.iron | E0377 | correct-rejection
-tests/integration/for_round_iface_handed/reads_nocopy_by_value_string.iron | E0377 | correct-rejection
-tests/integration/for_round_iface_handed/reads_nocopy_receiver_string.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_handed/reads_passed_on_string.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_handed/reads_receiver_string.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_handed/reads_two_levels_string.iron | E0377 | correct-rejection
@@ -68,7 +66,9 @@ tests/integration/for_round_iface_handed/stops_lock_by_value_list.iron | E0377 |
 tests/integration/for_round_iface_handed/stops_match_binding_list.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_handed/stops_nested_loop_list.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_handed/stops_nocopy_by_value_list.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_handed/stops_nocopy_by_value_string.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_handed/stops_nocopy_receiver_list.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_handed/stops_nocopy_receiver_string.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_handed/stops_passed_on_list.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_handed/stops_receiver_list.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_handed/stops_receiver_map.iron | E0377 | correct-rejection
@@ -157,6 +157,16 @@ tests/integration/match_held/same_handle.iron | E0377 | correct-rejection
 tests/integration/match_held/second_handle.iron | E0377 | correct-rejection
 tests/integration/match_held/var_parameter_twice.iron | E0377 | correct-rejection
 tests/integration/match_held_quiet.iron | E0377 | over-rejection
+tests/integration/operand_kept/changed_interface_nocopy_beside_array.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_interface_nocopy_beside_vector.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_interface_nocopy_field.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_interface_nocopy_fixed_array.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_interface_nocopy_later_argument.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_interface_nocopy_list_element.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_interface_nocopy_list_element_large.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_interface_nocopy_own_argument.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_interface_nocopy_var_parameter.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_interface_nocopy_variable.iron | E0377 | correct-rejection
 tests/integration/operand_kept/handed_out_for_remove.iron | E0377 | correct-rejection
 tests/integration/operand_kept/handed_out_lent_pop_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/handed_out_lent_remove_kept.iron | E0377 | correct-rejection
@@ -186,6 +196,7 @@ tests/integration/operand_kept/kept_interface_list_element_method.iron | E0377 |
 tests/integration/operand_kept/kept_interface_list_element_nested.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_list_element_queue.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nested.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_nocopy_changed_elsewhere.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nocopy_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_nocopy_part_others.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_optional_field.iron | E0377 | correct-rejection

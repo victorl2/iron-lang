@@ -1,0 +1,5 @@
+for variable as the subject: runs
+local variable as the subject: runs
+list element as the subject, changed by a method: false
+list element as the subject: false
+end
