@@ -1,0 +1,23 @@
+-- B3 (#2646): a view of a list behind a `shared` handle that has no name.
+-- The same with a handle the holder made itself: it gives the handle to the
+-- function it was given, which no caller can name.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+}
+func chgb(b: shared Book) { b.more() }
+func hold(f: func(shared Book) -> Void) {
+    val x: shared Book = shared Book()
+    x.flush(func() { f(x) })
+}
+//iron:borrow
+func main() {
+    hold(chgb)
+}

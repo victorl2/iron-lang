@@ -1,0 +1,37 @@
+-- B3 (#2646): a view of a list behind a `shared` handle that has no name.
+-- The `drop` block of a value that is replaced in the lambda the holder
+-- runs adds to the list under the name of a global handle.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[1].upper())
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+}
+object Lib {
+    var b: shared Book
+    init(b: shared Book) { self.b = b }
+}
+func show(v: View[String], f: func() -> Void) {
+    f()
+    println(v[1].upper())
+}
+val gb: shared Book = shared Book()
+object Guard {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { gb.more() }
+}
+//iron:borrow
+func main() {
+    val l = Lib(gb)
+    l.b.flush(func() {
+        var g = Guard(1)
+        g = Guard(2)
+        println("{g.n}")
+    })
+}

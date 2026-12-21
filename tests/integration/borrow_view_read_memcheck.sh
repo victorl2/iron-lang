@@ -11,12 +11,16 @@
 #       #2344). The rejection stands for a real failure. A view pins
 #       nothing and retains nothing, so if code generation comes to keep
 #       the source of a view this fails and the rule can be relaxed.
-#   borrow_accept/view_read_near_misses.iron, view_route_near_misses.iron
+#   borrow_accept/view_read_near_misses.iron, view_route_near_misses.iron,
+#   view_handle_near_misses.iron, view_handle_other_places.iron
 #       accepted in the three modes; each prints its expected output and
 #       runs without a memory error or a leak, in a debug and in a release
 #       build. The second holds the near misses of the routes of #2376: a
 #       method called through an interface, a function value read out of
-#       storage, a function given beside the view.
+#       storage, a function given beside the view. The third those of a
+#       view behind a `shared` handle that has no name (#2646): a handle
+#       that was never given away, an object that is not `shared`, another
+#       list, another type, two handles bound to two objects.
 #   borrow_view_read_gaps/*.iron   what the rule does not follow: accepted
 #       with strict, and the program reads freed memory. When one comes to
 #       be rejected this fails: move the fixture to compile_fail/borrow.
@@ -50,10 +54,12 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
     called=$((called + 1))
 done
-[ "${called}" -ge 103 ] || fail "only ${called} fixtures of a view read after a call"
+[ "${called}" -ge 134 ] || fail "only ${called} fixtures of a view read after a call"
 
 for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
-         "${TESTS}/integration/borrow_accept/view_route_near_misses.iron"; do
+         "${TESTS}/integration/borrow_accept/view_route_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_handle_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_handle_other_places.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }

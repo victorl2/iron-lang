@@ -1,0 +1,24 @@
+-- B3 (#2646): a view of a list behind a `shared` handle that has no name.
+-- No function value at all: the method holds the view and calls, by name, a
+-- function that changes the list through the handle in the global.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func flush() {
+        val v = self.items.view()
+        chg()
+        println(v[0].upper())
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+}
+object Lib {
+    var b: shared Book
+    init(b: shared Book) { self.b = b }
+}
+var glib: Lib = Lib(shared Book())
+func chg() { glib.b.more() }
+//iron:borrow
+func main() {
+    glib.b.flush()
+}

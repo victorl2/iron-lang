@@ -1,0 +1,74 @@
+-- B3 (#2646): near misses of a view behind a `shared` handle that has no
+-- name. What is changed while the view is in use is another field of the
+-- object, a list of the same element type behind a handle to another type,
+-- and a `shared` list another object owns: none of them is the list the
+-- view reads, and the element type alone decides nothing here.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var notes: [String]
+    init() {
+        self.items = [name(30), name(31)]
+        self.notes = [name(40)]
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[1].upper())
+    }
+    func note() { for i in range(100) { self.notes.push(name(i)) } }
+}
+object Shelf {
+    var items: [String]
+    var n: Int
+    init() {
+        self.items = [name(50)]
+        self.n = 0
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+}
+object Lib {
+    var b: shared Book
+    var s: shared Shelf
+    init(b: shared Book) {
+        self.b = b
+        self.s = shared Shelf()
+    }
+}
+var glib: Lib = Lib(shared Book())
+interface Step { func run() }
+object Noter impl Step {
+    var b: shared Book
+    init(b: shared Book) { self.b = b }
+    func run() { for i in range(100) { self.b.notes.push(name(i)) } }
+}
+object Pusher impl Step {
+    var s: shared Shelf
+    init(s: shared Shelf) { self.s = s }
+    func run() { for i in range(100) { self.s.items.push(name(i)) } }
+}
+object Closer {
+    var s: shared Shelf
+    var n: Int
+    init(s: shared Shelf) {
+        self.s = s
+        self.n = 1
+    }
+    drop { self.s.items.push(name(7)) }
+}
+func scoped() {
+    val c = Closer(glib.s)
+    println("{c.n}")
+}
+func step(var s: Step) { s.run() }
+//iron:borrow
+func main() {
+    var nt = Noter(glib.b)
+    var pu = Pusher(glib.s)
+    glib.b.flush(func() { nt.run() })
+    glib.b.flush(func() { pu.run() })
+    glib.b.flush(func() { step(pu) })
+    glib.b.flush(func() { glib.b.note() })
+    glib.b.flush(scoped)
+    println("{glib.b.notes.len()} {glib.s.items.len()}")
+}

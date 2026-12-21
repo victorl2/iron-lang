@@ -1,0 +1,19 @@
+-- B3 (#2646): a view of a list behind a `shared` handle that has no name.
+-- The same list, changed by a lambda that the callee runs before it reads
+-- the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Pusher {
+    var b: shared [String]
+    init(b: shared [String]) { self.b = b }
+    func run() { for i in range(100) { self.b.push(name(i)) } }
+}
+func show(v: View[String], f: func() -> Void) {
+    f()
+    println(v[0].upper())
+}
+//iron:borrow
+func main() {
+    val b: shared [String] = shared [name(1), name(2)]
+    var p = Pusher(b)
+    show(b.view(), func() { p.run() })
+}

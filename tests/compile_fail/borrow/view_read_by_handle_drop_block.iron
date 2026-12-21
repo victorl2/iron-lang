@@ -1,0 +1,30 @@
+-- B3 (#2646): a view of a list behind a `shared` handle that has no name.
+-- The list is added to by the `drop` block of a value that is replaced in
+-- the method that holds the view: the block reaches the list through a
+-- field of a global, the method through its receiver.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func flush() {
+        val v = self.items.view()
+        var g = Guard(1)
+        g = Guard(2)
+        println(v[0].upper())
+    }
+}
+object Lib {
+    var b: shared Book
+    init(b: shared Book) { self.b = b }
+}
+var glib: Lib = Lib(shared Book())
+object Guard {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { glib.b.more() }
+}
+//iron:borrow
+func main() {
+    glib.b.flush()
+}

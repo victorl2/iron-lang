@@ -1,0 +1,29 @@
+-- B3 (#2646): a view of a list behind a `shared` handle that has no name.
+-- The function that is given reaches the object through the binding of a
+-- pattern: a handle read out of an enum value.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[1].upper())
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+}
+object Lib {
+    var b: shared Book
+    init(b: shared Book) { self.b = b }
+}
+enum Slot { Empty, Full(shared Book) }
+var glib: Lib = Lib(shared Book())
+var gslot: Slot = Slot.Full(glib.b)
+func chg() {
+    match gslot {
+        Slot.Full(e) -> { e.more() }
+        Slot.Empty -> {}
+    }
+}
+//iron:borrow
+func main() { glib.b.flush(chg) }

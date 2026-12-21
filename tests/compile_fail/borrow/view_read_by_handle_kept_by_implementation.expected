@@ -1,0 +1,1 @@
+error[E0377]: cannot call `go` here: it may add to or remove from `b` through another `shared` handle while a view of it that it holds is in use

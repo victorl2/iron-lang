@@ -1,0 +1,1 @@
+error[E0377]: this value may be copied, replaced or ended here, which runs the `drop` block of `Guard`: it may add to or remove from `l.b.items` through `gb`, while a view of it is in use
