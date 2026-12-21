@@ -4442,9 +4442,7 @@ temporary (the loop's own); a loop over an array
 of fixed size or a bounded vector, whose copy of the array owns nothing
 yet (#2136, second half: `for_element_bounded*`, `for_element_fixed_array*`,
 `for_element_by_bounded_callee`, `for_element_by_fixed_callee` still read
-freed memory); a value that holds a lock, a channel or a file in its
-own bytes, which still reads freed memory
-(`borrow_for_element_gaps/function_value_holds_lock.iron`, #2381). An
+freed memory). An
 interface value out of a list of interface values is not kept here: the
 loop holds it by its entry in the order of the list (#2218,
 `$round_hold`; `for_element_iface`).
@@ -4472,16 +4470,33 @@ reading what the element had (`borrow_accept/for_round_nocopy_parts.iron`).
 What lies behind the cell of a box is not walked: it is read through the
 cell, where it is.
 
-The one kind the walk neither retains nor pins is a lock, a channel or a
-file (`emit_lent_stmt` leaves out `Mutex`, `RWLock`, `Channel` and
-`FileHandle`). `iron_type_resource_part` (`types.c`) says whether a value
-holds one in its own bytes: through fields, tuples, optionals, vectors
-and enum payloads and through every declared implementor of an interface
-value, a guard of a lock included, and not behind a list, a map, a set,
-a box or a handle, where the element is read through a buffer, a cell or
-a count the round has. An element for which it answers stays unkept
-(#2381); an interface whose implementors cannot be listed is taken to
-hold one.
+*A lock, a channel or a file in the element (#2381).* The operand keep
+gives a value that holds one no keep (`hold_kind`: it is lent where it
+lies), and until #2381 the round gave it none either, so one such part
+took the keep of every other part away. The walk that keeps a value by
+what it owns (`emit_lent_stmt`) now takes a count of a `Mutex`, an
+`RWLock` and a `Channel` (`Iron_mutex_retain`, `Iron_channel_retain`,
+`Iron_RWLock_<T>_retain`, the counts a guard and a spawned task take)
+and gives it back from the same bytes when the keep ends
+(`Iron_<Kind>_<T>_destroy` on a copy of the pointer: the bytes may be
+those of a place and are not cleared). The last count frees the lock and
+drops what it guards, as the drop of its owner would have: for a lock
+whose element the round replaced that is the end of the round, so a
+`drop` block of the guarded value runs there and no longer at the
+replacement (the same as for the object behind a `shared` handle). A
+`FileHandle` is a descriptor and a stamp and owns no memory: it is
+passed over, and the variable's bytes of a file that was closed by
+replacing its element name a closed file (`iron_filehandle_close` and
+every operation go by the stamp). `round_keeps_nocopy` no longer asks
+whether the element holds one. A guard cannot be in an element (E0386).
+The same walk is the keep of an interface value held by its place, so
+an implementor that holds a lock has it counted for that hold too.
+`tests/integration/for_round/matrix.py` has the kinds `locked`,
+`rwlocked`, `chan`, `optlock`, `lockslot`, `vault`, `gated` and `filed`
+for it: 1728 programs over the six places of the list, all of which read
+what the model says; with the compiler from before the change 604 of
+them made a memory error or read another value.
+`borrow_accept/for_round_locks.iron` has the programs of the issue.
 
 A value with such a part given to a function is lent where the element
 lies, as before (`operand_keep_place`): `f(x.slot)` reads the element as
