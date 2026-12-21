@@ -1,0 +1,54 @@
+-- A view is not kept as the payload of an enum (#2615): the declaration is
+-- E0369, as a field of that type is, with the checker off, on and strict.
+-- The hold of a view ends where the view is wrapped, so the enum carried
+-- it past a change of its source and the arm that took it out read freed
+-- memory. Each marked line gives exactly the marked error and no other.
+enum Kept {
+    Has(View[String]), // E0369
+    None,
+}
+
+enum Raw {
+    Text(Bytes), // E0369
+    Empty,
+}
+
+enum Writer {
+    Into(ViewMut[Int]), // E0369
+    Nowhere,
+}
+
+-- The view is inside the payload: an element, a part of a tuple, an
+-- optional, and the second payload of a variant.
+enum Inside {
+    Each([View[Int]]), // E0369
+    Pair((Int, Bytes)), // E0369
+    Maybe(View[Int]?), // E0369
+    Second(Int, View[Int]), // E0369
+    Plain(Int, String),
+}
+
+-- A generic enum is judged where it is declared, with no instance made.
+enum Window[T] {
+    Over(View[T]), // E0369
+    Off,
+}
+
+enum Many[T] {
+    Rows([Bytes]), // E0369
+    Both(Int, (T, ViewMut[T])), // E0369
+    One(T),
+}
+
+enum Opt[T] {
+    Some(T),
+    Nothing,
+}
+
+-- A view as the type argument of an enum that is itself a payload.
+enum Outer {
+    Wraps(Opt[View[String]]), // E0369
+    Bare,
+}
+
+func main() {}

@@ -2,6 +2,7 @@
 #define IRON_VIEW_CHECK_H
 
 #include "parser/ast.h"
+#include "analyzer/scope.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
 
@@ -11,9 +12,10 @@
 /* The borrow rules of views (manual 2.15): a view never escapes its block
  * (E0369) and its source is not resized, reassigned or taken while the
  * view is in use (E0370). Runs after type checking and capture analysis;
- * reads resolved types only. */
-void iron_view_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags,
-                     const _Atomic bool *cancel_flag);
+ * reads resolved types, and the annotations of the payloads of a generic
+ * enum, whose names `global_scope` (may be NULL) settles. */
+void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena *arena,
+                     Iron_DiagList *diags, const _Atomic bool *cancel_flag);
 
 /* The same flow for another reader (borrow_structural.c, #2228): which views
  * are read after which events. `may_change` is asked, at each expression and

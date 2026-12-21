@@ -4167,6 +4167,22 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewwrite;PF_BORROW_MEMCHECK=1")
     endif()
+    # A view kept as the payload of an enum (#2615): the declaration of an
+    # enum with a view payload and a value of a generic enum whose type
+    # argument is a view are E0369 on every build, whatever holds the
+    # value and whatever changes the list, and the near misses (the enum
+    # holds positions, a copy, a function that takes a view, a list of
+    # its own) are accepted in every mode and run clean under valgrind.
+    # Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewenum
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewenum 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewenum_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewenum PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewenum;PF_BORROW_MEMCHECK=1")
+    endif()
     # An interface value lent by value to an operation that runs code which
     # replaces the place it was read from (#2023): an argument, a receiver,
     # an optional, from a local a closure shares, a global, a field behind

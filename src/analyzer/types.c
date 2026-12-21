@@ -1240,7 +1240,8 @@ bool iron_type_held_interface(const Iron_Type *t) {
  * holds: a binding and an assignment copy (a count for a String, a
  * handle or a function value; a list is never duplicated implicitly,
  * E0328), and a view is
- * stored in no field, tuple, optional, list or closure (E0369). What is
+ * stored in no field, tuple, optional, list, enum payload or closure
+ * (E0369). What is
  * left is a view and a pointer, and a type that is not looked into counts
  * as one that can (iron_lir_settle_round_ends). */
 static bool may_borrow_in(const Iron_Type *t, const Iron_Type **path, int depth) {

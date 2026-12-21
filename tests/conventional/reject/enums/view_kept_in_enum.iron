@@ -1,0 +1,32 @@
+// expect: E0369 every build
+// A parser keeps the current window over its lines as the payload of an
+// enum value and then reads more lines into the list. The window is a
+// view: the enum carried it past the growth of the list and the arm that
+// took it out read the old storage (#2615). The declaration is the error.
+func line(i: Int) -> String {
+    return "line number {i} of the input, long enough for the heap"
+}
+
+var lines: [String] = [line(1), line(2)]
+
+func read_more() {
+    for i in range(100) {
+        lines.push(line(i))
+    }
+}
+
+enum Window {
+    Over(View[String]),
+    Closed,
+}
+
+func main() {
+    val w = Window.Over(lines.view())
+    read_more()
+    match w {
+        Window.Over(v) -> {
+            println(v[0].upper())
+        }
+        Window.Closed -> {}
+    }
+}

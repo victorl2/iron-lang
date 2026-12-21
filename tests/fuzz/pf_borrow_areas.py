@@ -231,6 +231,12 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            write through a read-only view (E0235 on every build), and the
            near misses, which are exact. See area_viewwrite.
 
+  viewenum a view kept as the payload of an enum (#2615): the declaration
+           of an enum with a view payload, and a value of a generic enum
+           whose type argument is a view, are E0369 on every build, and
+           the near misses (positions, a copy, a function that takes a
+           view, a list of the enum's own) are exact. See area_viewenum.
+
   elemwrite an element changed under the `for` loop that reads it (#1538).
            The loop variable is the element as it sits in the list, so the
            string, the list or the handle in it is the one the list owns.
@@ -8563,6 +8569,153 @@ func ysetg(n: Int) { yg = ymk(n) }""")
     return b
 
 
+def area_viewenum(g):
+    """A view kept as the payload of an enum (#2615).
+
+    The hold of a view ends where the view is wrapped, so an enum value
+    carried it past a change of its source and the arm that took it out
+    read freed memory. The declaration of an enum with a view payload, and
+    a value of a generic enum whose type argument is a view, are E0369 on
+    every build (`g.expect == 'always'`).
+
+    `decl` is how the enum comes to hold a view: `plain` (the payload type
+    is written), `generic` (a generic enum whose payload type writes a
+    view of its parameter), `param` (the payload is the type parameter and
+    the value is made with a view). `payload` is the view: a `view` of the
+    list, a writable one (`mut`), the `bytes` of a string, or a view
+    `inside` the payload (a list of views, a tuple, an optional). `holder`
+    is where the value goes: a `val`, the subject of the `match` itself
+    (`temp`), a callee (`callee`), the result of a function (`made`), a
+    list of enums (`list`), a global (`global`). `change` is what frees
+    the storage: the function named (`call`), a function value (`value`),
+    a method through an interface (`iface`).
+
+    Near misses, accepted in every mode and clean under valgrind: the enum
+    holds `positions` and the view is taken in the arm, after the change;
+    the payload is a `copy` of the element; the payload is a function that
+    takes a view (`func`), run on a list of the arm's own; a generic enum
+    holds a `list` of its own."""
+    g.family = 'viewenum'
+    top(g, 'func vename(i: Int) -> String {\n    return "name number {i} long enough for the heap"\n}')
+    top(g, 'var vexs: [String] = [vename(1), vename(2)]')
+    top(g, 'var vetext: String = vename(3)')
+    top(g, 'func vegrow() {\n    for i in range(100) {\n        vexs.push(vename(i))\n    }\n'
+           '    vetext = vename(4)\n}')
+    change = g.pick('call', 'call', 'value', 'iface')
+    b = Body()
+    if change == 'value':
+        b.line('val vechange = vegrow')
+        CH = 'vechange()'
+    elif change == 'iface':
+        top(g, 'interface VEChanger {\n    func run()\n}')
+        top(g, 'object VEGrower impl VEChanger {\n    val n: Int\n    func run() {\n        vegrow()\n    }\n}')
+        b.line('var vechange: VEChanger = VEGrower(1)')
+        CH = 'vechange.run()'
+    else:
+        CH = 'vegrow()'
+    near = g.pick(None, None, None, 'positions', 'copy', 'func', 'list')
+    if near:
+        g.tag('viewenum', near, change)
+        if near == 'positions':
+            top(g, 'enum VEWin {\n    Over(Int, Int),\n    Closed,\n}')
+            b.line('val w = VEWin.Over(0, 2)')
+            b.line(CH)
+            b.line('match w {\n    VEWin.Over(first, end) -> {\n        val v = vexs.view()\n'
+                   '        println("{v[first].upper()} {end - first} {v.len()}")\n    }\n'
+                   '    VEWin.Closed -> {}\n}')
+        elif near == 'copy':
+            top(g, 'enum VEOpt[T] {\n    Some(T),\n    Nothing,\n}')
+            b.line('val w = VEOpt.Some(vexs[0])')
+            b.line(CH)
+            b.line('match w {\n    VEOpt.Some(s) -> {\n        println(s.upper())\n    }\n'
+                   '    VEOpt.Nothing -> {}\n}')
+        elif near == 'func':
+            top(g, 'enum VERead {\n    With(func(View[String]) -> Int),\n    Without,\n}')
+            top(g, 'func vetotal(v: View[String]) -> Int {\n    var n = 0\n'
+                   '    for i in range(v.len()) {\n        n += v[i].len()\n    }\n    return n\n}')
+            b.line('val w = VERead.With(vetotal)')
+            b.line(CH)
+            b.line('match w {\n    VERead.With(f) -> {\n        val own: [String] = [vename(5), vename(6)]\n'
+                   '        println("{f(own.view())}")\n    }\n    VERead.Without -> {}\n}')
+        else:
+            top(g, 'enum VEOpt[T] {\n    Some(T),\n    Nothing,\n}')
+            b.line('val w: VEOpt[[String]] = VEOpt.Some([vename(5)])')
+            b.line(CH)
+            b.line('match w {\n    VEOpt.Some(l) -> {\n        println(l[0].upper())\n    }\n'
+                   '    VEOpt.Nothing -> {}\n}')
+        b.line('println("{vexs.len()} {vetext.len()}")')
+        g.safe = True
+        g.must = False
+        g.expect = 'safe'
+        g.code = 'E0369'
+        return b
+
+    decl = g.pick('plain', 'plain', 'generic', 'param')
+    payload = g.pick('view', 'view', 'mut', 'bytes', 'inside')
+    holder = g.pick('val', 'val', 'temp', 'callee', 'made', 'list', 'global')
+    if decl == 'generic' and holder == 'temp':
+        holder = 'val'     # nothing gives the subject its type argument
+    g.tag('viewenum', decl, payload, holder, change, 'breaks')
+    inside = g.pick('list', 'tuple', 'optional') if payload == 'inside' else None
+    elem = 'UInt8' if payload == 'bytes' else 'String'
+    vt = {'view': 'View[String]', 'mut': 'ViewMut[String]', 'bytes': 'Bytes',
+          'inside': {'list': '[View[String]]', 'tuple': '(Int, View[String])',
+                     'optional': 'View[String]?', None: ''}[inside]}[payload]
+    gt = {'view': 'View[T]', 'mut': 'ViewMut[T]', 'bytes': 'Bytes',
+          'inside': {'list': '[View[T]]', 'tuple': '(Int, View[T])',
+                     'optional': 'View[T]?', None: ''}[inside]}[payload]
+    make = {'view': 'vexs.view()', 'mut': 'vexs.view_mut()', 'bytes': 'vetext.bytes()',
+            'inside': {'list': '[vexs.view()]', 'tuple': '(1, vexs.view())',
+                       'optional': 'vexs.view()', None: ''}[inside]}[payload]
+    read = {'view': 'println(v[0].upper())', 'mut': 'println(v[0].upper())',
+            'bytes': 'println("{v[0]}")',
+            'inside': {'list': 'println(v[0][0].upper())', 'tuple': 'val (n, t) = v\nprintln("{n} {t[0].upper()}")',
+                       'optional': 'if v != null {\n    println(v[0].upper())\n}',
+                       None: ''}[inside]}[payload]
+    if decl == 'plain':
+        top(g, f'enum VEKept {{\n    Has({vt}),\n    Nothing,\n}}')
+        ET = 'VEKept'
+    elif decl == 'generic':
+        top(g, f'enum VEKept[T] {{\n    Has({gt}),\n    Nothing,\n}}')
+        ET = f'VEKept[{elem}]'
+    else:
+        top(g, 'enum VEKept[T] {\n    Has(T),\n    Nothing,\n}')
+        ET = f'VEKept[{vt}]'
+    value = f'VEKept.Has({make})'
+    arm = 'VEKept.Has(v) -> {\n        ' + ind(read, 2) + '\n    }\n    VEKept.Nothing -> {}\n}'
+    if holder == 'val':
+        b.line(f'val w: {ET} = {value}' if decl == 'generic' else f'val w = {value}')
+        b.line(CH)
+        b.line('match w {\n    ' + arm)
+    elif holder == 'temp':
+        b.line(f'match {value} {{\n    VEKept.Has(v) -> {{\n        {CH}\n        ' + ind(read, 2) +
+               '\n    }\n    VEKept.Nothing -> {}\n}')
+    elif holder == 'callee':
+        top(g, f'func veshow(w: {ET}) {{\n    vegrow()\n    match w {{\n        ' + ind(arm) + '\n}')
+        b.line(f'veshow({value})')
+    elif holder == 'made':
+        top(g, f'func vemake() -> {ET} {{\n    return {value}\n}}')
+        b.line('val w = vemake()')
+        b.line(CH)
+        b.line('match w {\n    ' + arm)
+    elif holder == 'list':
+        b.line(f'var ws: [{ET}] = []')
+        b.line(f'ws.push({value})')
+        b.line(CH)
+        b.line('match ws[0] {\n    ' + arm)
+    else:
+        top(g, f'var vekept: {ET} = VEKept.Nothing')
+        b.line(f'vekept = {value}')
+        b.line(CH)
+        b.line('match vekept {\n    ' + arm)
+    b.line('println("{vexs.len()} {vetext.len()}")')
+    g.safe = False
+    g.must = False
+    g.expect = 'always'
+    g.code = 'E0369'
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -8589,6 +8742,7 @@ OWN['builder'] = area_builder
 OWN['viewroute'] = area_viewroute
 OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
+OWN['viewenum'] = area_viewenum
 
 
 def choose(g):
@@ -8702,8 +8856,8 @@ def settle(g, res):
             st = res['status'] = 'over_reject'
         else:
             st = res['status'] = 'agree'
-    if g.family == 'viewwrite':
-        # the breaks and the near misses are exact (area_viewwrite): a break
+    if g.family in ('viewwrite', 'viewenum'):
+        # the breaks and the near misses are exact (area_viewwrite, area_viewenum): a break
         # is an error of every build, a near miss is accepted in every mode
         # and runs clean
         if g.expect == 'safe':
@@ -8714,7 +8868,7 @@ def settle(g, res):
                 res['detail'] = f'a near miss that does not run clean ({",".join(g.tags)}): {st} {res.get("detail", "")}'
                 st = res['status'] = 'missed'
         elif st != 'rejected' or res.get('code') != g.code:
-            res['detail'] = f'a write through a view that is not {g.code} without a flag ({",".join(g.tags)}): {st} {res.get("code")}'
+            res['detail'] = f'{"a view kept in an enum" if g.family == "viewenum" else "a write through a view"} that is not {g.code} without a flag ({",".join(g.tags)}): {st} {res.get("code")} {str(res.get("detail", ""))[:80]}'
             st = res['status'] = 'missed'
     if g.family == 'matchview':
         # the breaks and the near misses are exact (area_matchview)

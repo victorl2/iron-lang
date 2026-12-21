@@ -3,8 +3,9 @@
  *
  * E0369, a view escapes:
  *   - a view type inside another type (a field, a global, a list or Map
- *     element, a nullable, a tuple, an rc or pointer target), wherever it
- *     is written: declarations, parameters, results, literals;
+ *     element, a nullable, a tuple, an rc or pointer target, the payload
+ *     of an enum), wherever it is written: declarations, parameters,
+ *     results, literals;
  *   - a function returning a view without exactly one view, String or list
  *     parameter, or returning a view not derived from that parameter.
  *   (Closures and spawns capturing a view are reported by capture.c.)
@@ -58,7 +59,7 @@ static Iron_Type *expr_type(Iron_Node *n) {
         case IRON_NODE_INDEX: case IRON_NODE_SLICE: case IRON_NODE_LAMBDA:
         case IRON_NODE_HEAP: case IRON_NODE_RC: case IRON_NODE_COMPTIME:
         case IRON_NODE_IS: case IRON_NODE_CONSTRUCT: case IRON_NODE_ARRAY_LIT:
-        case IRON_NODE_AWAIT:
+        case IRON_NODE_AWAIT: case IRON_NODE_ENUM_CONSTRUCT:
             return ((Iron_ExprNode *)n)->resolved_type;
         default:
             return NULL;
@@ -899,10 +900,90 @@ static bool typepos_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_CONSTRUCT:
             check_type_pos(ctx, expr_type(n), n->span, "this value");
             break;
+        /* A value of a generic enum made where no declared type names it
+         * (`match Opt.Some(xs.view()) { ... }`, #2615). A variant without
+         * a payload wraps nothing: the type it is given to is the error. */
+        case IRON_NODE_ENUM_CONSTRUCT:
+            if (((Iron_EnumConstruct *)n)->arg_count > 0)
+                check_type_pos(ctx, expr_type(n), n->span, "this value");
+            break;
         default:
             break;
     }
     return true;
+}
+
+/* Does the annotation of an enum payload write a view type, at the top or
+ * inside it (`View[T]`, `[Bytes]`, `(Int, ViewMut[T])`, `Opt[View[T]]`)?
+ * Read from the annotation, so that the declaration of a generic enum is
+ * judged once, before any instance exists. The names are the built-in
+ * ones unless the program declares a type, an enum or an interface of
+ * that name, or the enum has a type parameter of that name, as
+ * resolve_type_annotation decides. A
+ * function type stores no view: its parameter and result are not walked. */
+static bool ann_writes_view(const Iron_Node *n, const Iron_EnumDecl *ed, Iron_Scope *globals,
+                            int depth) {
+    if (!n || n->kind != IRON_NODE_TYPE_ANNOTATION || depth > 24) return false;
+    const Iron_TypeAnnotation *a = (const Iron_TypeAnnotation *)n;
+    if (a->is_func) return false;
+    if (a->is_tuple) {
+        for (int i = 0; i < a->tuple_elem_count; i++)
+            if (ann_writes_view(a->tuple_elems[i], ed, globals, depth + 1)) return true;
+        return false;
+    }
+    if (a->is_pointer) return ann_writes_view(a->pointer_pointee, ed, globals, depth + 1);
+    if (a->is_weak_rc) return ann_writes_view(a->weak_rc_inner, ed, globals, depth + 1);
+    if (a->is_rc)      return ann_writes_view(a->rc_inner, ed, globals, depth + 1);
+    if (a->array_elem_ann && ann_writes_view(a->array_elem_ann, ed, globals, depth + 1)) return true;
+    for (int i = 0; i < a->generic_arg_count; i++)
+        if (ann_writes_view(a->generic_args[i], ed, globals, depth + 1)) return true;
+    if (!a->name) return false;
+    if (strcmp(a->name, "View") != 0 && strcmp(a->name, "ViewMut") != 0 &&
+        strcmp(a->name, "Bytes") != 0)
+        return false;
+    for (int i = 0; i < ed->generic_param_count; i++) {
+        const Iron_Ident *gp = (const Iron_Ident *)ed->generic_params[i];
+        if (gp && gp->name && strcmp(gp->name, a->name) == 0) return false;
+    }
+    /* Only a declared type shadows the built-in name: a function, a
+     * global or an enum variant of that spelling (MysqlValue.Bytes) does
+     * not, exactly as in resolve_type_annotation. */
+    Iron_Symbol *sym = globals ? iron_scope_lookup(globals, a->name) : NULL;
+    return !(sym && (sym->sym_kind == IRON_SYM_TYPE || sym->sym_kind == IRON_SYM_ENUM ||
+                     sym->sym_kind == IRON_SYM_INTERFACE));
+}
+
+/* A view kept as the payload of an enum value (#2615). The hold of a view
+ * ends where the view is wrapped, so the enum would carry it past a change
+ * of its source: the declaration is the error, as a field of that type is. */
+static void check_enum_payloads(ViewCtx *ctx, Iron_EnumDecl *ed, Iron_Scope *globals) {
+    Iron_Type *et = NULL;
+    if (globals && ed->name && ed->generic_param_count == 0) {
+        Iron_Symbol *sym = iron_scope_lookup(globals, ed->name);
+        if (sym && sym->type && sym->type->kind == IRON_TYPE_ENUM && sym->type->enu.decl == ed)
+            et = sym->type;
+    }
+    for (int j = 0; j < ed->variant_count; j++) {
+        Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+        if (!ev) continue;
+        for (int k = 0; k < ev->payload_count; k++) {
+            Iron_Node *ann = ev->payload_type_anns ? ev->payload_type_anns[k] : NULL;
+            /* The resolved type where there is one (a plain enum), the
+             * annotation as written otherwise (a generic one). */
+            const Iron_Type *pt = (et && et->enu.variant_payload_types &&
+                                   et->enu.variant_payload_types[j])
+                                      ? et->enu.variant_payload_types[j][k] : NULL;
+            bool view = pt ? (is_view(pt) || nested_view(pt, 0))
+                           : ann_writes_view(ann, ed, globals, 0);
+            if (!view) continue;
+            char msg[320];
+            snprintf(msg, sizeof(msg), "a payload of '%s.%s' cannot hold a view",
+                     ed->name ? ed->name : "?", ev->name ? ev->name : "?");
+            report(ctx, IRON_ERR_VIEW_ESCAPE, ann ? ann->span : ev->span, msg,
+                   "a view only borrows its source for the block it lives in: "
+                   "keep the source (a list or String) and positions instead");
+        }
+    }
 }
 
 void iron_view_live(Iron_Program *program, Iron_Node *root, Iron_Arena *arena,
@@ -915,8 +996,8 @@ void iron_view_live(Iron_Program *program, Iron_Node *root, Iron_Arena *arena,
     iron_method_index_free(ctx.methods);
 }
 
-void iron_view_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags,
-                     const _Atomic bool *cancel_flag) {
+void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena *arena,
+                     Iron_DiagList *diags, const _Atomic bool *cancel_flag) {
     if (!program) return;
     ViewCtx ctx = { program, arena, diags, cancel_flag, NULL, NULL };
     for (int i = 0; i < program->decl_count; i++) {
@@ -941,6 +1022,9 @@ void iron_view_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *di
                 }
                 break;
             }
+            case IRON_NODE_ENUM_DECL:
+                check_enum_payloads(&ctx, (Iron_EnumDecl *)d, global_scope);
+                break;
             case IRON_NODE_VAL_DECL:
             case IRON_NODE_VAR_DECL: {
                 Iron_Type *t = expr_type(d);

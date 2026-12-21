@@ -1,0 +1,27 @@
+// A program may declare its own type named View; it is then no view of a
+// list, and an enum may hold it (#2615 rejects only the built-in views
+// as payloads).
+object View {
+    val first: Int
+    val count: Int
+}
+
+enum Shown {
+    Part(View),
+    Nothing,
+}
+
+func describe(s: Shown) -> String {
+    match s {
+        Shown.Part(p) -> { return "part {p.first} {p.count}" }
+        Shown.Nothing -> { return "nothing" }
+    }
+}
+
+func main() {
+    var all: [Shown] = [Shown.Part(View(1, 3)), Shown.Nothing]
+    all.push(Shown.Part(View(4, 2)))
+    for s in all {
+        println(describe(s))
+    }
+}
