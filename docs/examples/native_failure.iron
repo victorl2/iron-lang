@@ -4,27 +4,30 @@ enum OrderError {
 }
 
 func quantity(text: String) -> Result[Int, OrderError] {
-    match text.to_int() {
-        Result.Ok(n) -> {
-            if n > 1000 {
-                return Result.Err(OrderError.TooLarge(n))
-            }
-            return Result.Ok(n)
-        }
+    val n = match text.to_int() {
+        Result.Ok(n) -> n
         Result.Err(why) -> return Result.Err(OrderError.BadQuantity(text, why))
     }
+    if n > 1000 {
+        return Result.Err(OrderError.TooLarge(n))
+    }
+    return Result.Ok(n)
+}
+
+func order(text: String) -> Result[String, OrderError] {
+    val n = try quantity(text)
+    return Result.Ok("{n} lots")
 }
 
 func main() {
     for text in ["250", "2500", "25o"] {
-        match quantity(text) {
-            Result.Ok(n) -> println("{n} lots")
-            Result.Err(e) -> {
-                match e {
-                    OrderError.TooLarge(n) -> println("{n} is over the limit")
-                    OrderError.BadQuantity(what, _) -> println("{what} is not a number")
-                }
+        val line = match order(text) {
+            Result.Ok(lots) -> lots
+            Result.Err(e) -> match e {
+                OrderError.TooLarge(n) -> "{n} is over the limit"
+                OrderError.BadQuantity(what, _) -> "{what} is not a number"
             }
         }
+        println(line)
     }
 }

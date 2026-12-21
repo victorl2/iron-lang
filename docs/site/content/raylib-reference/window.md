@@ -16,7 +16,7 @@ Opens the window, creates the GL context. Must be called once at program start.
 Window.init(800, 600, "Iron Pong")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1918) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1928) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `Window.close()` {#window-close}
 
@@ -28,7 +28,7 @@ Releases the GL context, audio device, window handle.
 Window.close()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1920) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1930) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `Window.should_close() -> Bool` {#window-should-close}
 
@@ -42,7 +42,7 @@ while not Window.should_close() {
 }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1922) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/rotating_cube/rotating_cube.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1932) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/rotating_cube/rotating_cube.iron)
 
 ### `Window.is_ready() -> Bool` {#window-is-ready}
 
@@ -56,7 +56,7 @@ if Window.is_ready() {
 }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1923) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1933) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ## State queries {#state}
 
@@ -70,7 +70,7 @@ True if window is currently fullscreen.
 if not Window.is_fullscreen() { Window.toggle_fullscreen() }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1925) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1935) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.is_hidden / is_minimized / is_maximized / is_focused / is_resized() -> Bool` {#window-state-queries}
 
@@ -84,7 +84,7 @@ if Window.is_resized() {
 }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1927) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1937) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ## State toggles {#state-toggles}
 
@@ -98,7 +98,7 @@ Flip fullscreen state on current monitor.
 if Keyboard.is_pressed(KeyboardKey.F11) { Window.toggle_fullscreen() }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1937) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1947) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.toggle_borderless_windowed / maximize / minimize / restore()` {#window-state-toggles}
 
@@ -110,7 +110,7 @@ Imperative transitions between window states. `Window.set_focused()` gives the w
 Window.maximize()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1939) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1949) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.set_state(flags) / clear_state(flags) / is_state(flag)` {#window-state-flags}
 
@@ -122,7 +122,7 @@ Set or clear one or more `ConfigFlags` bits at runtime.
 Window.set_state(ConfigFlags.WINDOW_RESIZABLE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1947) · [ConfigFlags reference](/raylib/reference/enums.html#configflags)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1957) · [ConfigFlags reference](/raylib/reference/enums.html#configflags)
 
 ## Properties {#properties}
 
@@ -137,7 +137,7 @@ val icon = Image.load("icon.png")
 Window.set_icon(icon)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1953) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1963) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.set_title(title: String)` {#window-set-title}
 
@@ -149,7 +149,7 @@ Change window title at runtime (e.g. display FPS or score).
 Window.set_title("Score: 100")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1955) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1965) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.set_position(x: Int32, y: Int32)` {#window-set-position}
 
@@ -161,7 +161,7 @@ Set window position in screen pixels.
 Window.set_position(Int32(100), Int32(100))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1957) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1967) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.set_size / set_min_size / set_max_size(w: Int32, h: Int32)` {#window-set-size}
 
@@ -174,7 +174,7 @@ Window.set_min_size(Int32(400), Int32(300))
 Window.set_size(Int32(1280), Int32(720))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1965) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1975) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.set_opacity(opacity: Float32)` {#window-set-opacity}
 
@@ -186,7 +186,7 @@ Alpha from 0.0 (transparent) to 1.0 (opaque). Requires `WINDOW_TRANSPARENT` conf
 Window.set_opacity(Float32(0.9))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1967) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1977) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.set_monitor(monitor: Int32)` {#window-set-monitor}
 
@@ -198,7 +198,7 @@ Move window to monitor index (0-based).
 Window.set_monitor(Int32(1))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1959) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1969) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ## Screen geometry {#geometry}
 
@@ -213,7 +213,7 @@ val w = Window.get_screen_width()
 val h = Window.get_screen_height()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1971) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1981) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.get_render_width / get_render_height() -> Int32` {#window-get-render}
 
@@ -225,7 +225,7 @@ Framebuffer size (may differ from screen size on HiDPI).
 val fbw = Window.get_render_width()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1975) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1985) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.get_window_position / get_window_scale_dpi() -> Vector2` {#window-get-position}
 
@@ -238,7 +238,7 @@ val p = Window.get_window_position()
 val dpi = Window.get_window_scale_dpi()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1979) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1989) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ## Monitor enumeration {#monitors}
 
@@ -252,7 +252,7 @@ Number of attached monitors. `Window.get_current_monitor()` is the number of the
 val n = Window.get_monitor_count()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1983) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1993) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.get_monitor_* (position / width / height / physical_* / refresh_rate / name)` {#window-get-monitor-info}
 
@@ -265,7 +265,7 @@ val pos = Window.get_monitor_position(Int32(0))
 val name = Window.get_monitor_name(Int32(0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1987) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1997) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ## Clipboard {#clipboard}
 
@@ -280,7 +280,7 @@ Window.set_clipboard_text("copied!")
 val current = Window.get_clipboard_text()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2001) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2011) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ## Events + cursor {#events}
 
@@ -294,7 +294,7 @@ When enabled, main loop blocks on events instead of polling — low-power mode f
 Window.enable_event_waiting()  -- wait for input
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2014) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2024) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.show_cursor / hide_cursor / is_cursor_hidden / enable_cursor / disable_cursor / is_cursor_on_screen / set_mouse_cursor` {#window-cursor}
 
@@ -307,7 +307,7 @@ Window.set_mouse_cursor(MouseCursor.CROSSHAIR)
 Window.hide_cursor()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2018) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2028) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.set_config_flags(flags: ConfigFlags) / set_trace_log_level(level: TraceLogLevel)` {#window-config-flags}
 
@@ -320,7 +320,7 @@ Window.set_config_flags(ConfigFlags.MSAA_4X_HINT)
 Window.set_trace_log_level(TraceLogLevel.WARNING)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2011) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2021) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ## Frame loop {#frame-loop}
 
@@ -334,7 +334,7 @@ Cap main-loop rate. 0 = uncapped. Delta-time still correct via `get_frame_time()
 Window.set_target_fps(60)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2032) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2042) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `Window.get_fps() -> Int32` {#window-get-fps}
 
@@ -346,7 +346,7 @@ Measured frames per second (averaged).
 Draw.fps(Int32(10), Int32(10))  -- shortcut for Draw.text(get_fps())
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2034) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2044) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.get_frame_time() -> Float32` {#window-get-frame-time}
 
@@ -361,7 +361,7 @@ val dt = Window.get_frame_time()
 pos = Vector2(pos.x + velocity.x * dt, pos.y)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2037) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2047) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `Window.get_time() -> Float` {#window-get-time}
 
@@ -373,7 +373,7 @@ Seconds since `Window.init()`. Double-precision; usable for animation phase.
 val t = Window.get_time()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2039) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2049) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.wait_time(seconds: Float)` {#window-wait-time}
 
@@ -385,7 +385,7 @@ High-precision sleep. Used by raylib internally for the FPS cap; exposed for man
 Window.wait_time(0.016)  -- 16 ms (~60 FPS)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2042) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2052) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ## Misc {#misc}
 
@@ -401,7 +401,7 @@ if Keyboard.is_pressed(KeyboardKey.F12) {
 }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2007) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2017) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.load_image_from_screen() -> Image` {#window-load-image-from-screen}
 
@@ -414,7 +414,7 @@ val shot = Window.load_image_from_screen()
 Image.unload(shot)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2009) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2019) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.open_url(url: String)` {#window-open-url}
 
@@ -426,7 +426,7 @@ Open URL in the system default browser.
 Window.open_url("https://ironlang.dev/raylib/")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2040) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2050) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ## See also {#see-also}
 

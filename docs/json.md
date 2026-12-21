@@ -20,7 +20,6 @@ batches. Every example below is compiled and run by `scripts/test_doc_examples.s
 
 <!-- doctest-imports: json -->
 
-<!-- unreleased -->
 ```iron
 import json
 
@@ -47,7 +46,6 @@ func main() {
 Ann 42
 {"user":{"id":42,"name":"Ann"},"tags":["a","b","c"],"ok":true}
 ```
-<!-- /unreleased -->
 
 A `{` in an Iron string starts an interpolation, so JSON written as an Iron
 literal escapes its opening braces: `"\{\"a\": 1}"`. Text read from a file
@@ -55,34 +53,17 @@ or an HTTP body needs nothing.
 
 ## Parsing
 
-<!-- unreleased -->
 The module reports failure the way the rest of the standard library does
 ([the failure convention](failure-convention.md)): parsing returns a
 `Result` whose error says why the text is not JSON, a lookup that finds
 nothing returns `null`, and misuse of a value or a writer panics.
-<!-- /unreleased -->
-<!-- released:
-`Json.parse(text)` returns a `JsonResult`:
--->
 
-<!-- unreleased -->
 `Json.parse(text)` returns a `Result[Json, JsonError]`: `Result.Ok(value)`
 with the document, or `Result.Err(error)`. There is no document to read
 when parsing failed. `match` takes it apart; `r.is_ok()`, `r.is_err()`,
 `r.value_or(default)` and `r.expect(message)` (which stops the program on
 an error, for a text the program wrote itself) cover the short cases.
-<!-- /unreleased -->
-<!-- released:
-| Field | Meaning |
-|---|---|
-| `value: Json` | the document (a JSON null when parsing failed) |
-| `error: Int` | 0 on success, otherwise one of the codes below |
-| `error_message: String` | what is wrong and where: `trailing comma before closing bracket at line 1, column 6` |
-| `line`, `column: Int` | 1-based position of the problem (the column counts characters) |
-| `offset: Int` | 0-based byte offset of the problem |
--->
 
-<!-- unreleased -->
 The parser implements RFC 8259 strictly: it
 rejects trailing commas, leading zeros, comments, single quotes, `NaN` and
 `Infinity`, unescaped control characters, invalid escapes, `\u` escapes
@@ -90,16 +71,6 @@ that do not pair surrogates, ill-formed UTF-8 (overlong forms, encoded
 surrogates, code points above U+10FFFF), a byte order mark, numbers too
 large for a 64-bit float (`1e400`) and anything after the top-level value.
 Any value may be the top-level value.
-<!-- /unreleased -->
-<!-- released:
-`r.ok()` is `r.error == 0`. The parser implements RFC 8259 strictly: it
-rejects trailing commas, leading zeros, comments, single quotes, `NaN` and
-`Infinity`, unescaped control characters, invalid escapes, `\u` escapes
-that do not pair surrogates, ill-formed UTF-8 (overlong forms, encoded
-surrogates, code points above U+10FFFF), a byte order mark, numbers too
-large for a 64-bit float (`1e400`) and anything after the top-level value.
-Any value may be the top-level value.
--->
 
 `Json.parse_with(text, JsonLimits(max_depth, max_bytes))` bounds untrusted
 input: nesting deeper than `max_depth` arrays and objects and input longer
@@ -108,13 +79,10 @@ than `max_bytes` (`-1` for no limit) are errors. `Json.parse` uses
 capped at 4096. Serialization, `equals` and `clone` use iterative walks
 that also handle deeper trees built in code.
 
-<!-- unreleased -->
 A `JsonError` says which failure it was and keeps what the parser knew.
 A `JsonPosition` has the 0-based byte `offset` and the 1-based `line` and
 `column` (the column counts characters, not bytes).
-<!-- /unreleased -->
 
-<!-- unreleased -->
 | Variant | Cause | What it keeps |
 |---|---|---|
 | `Expected(String, Int?, JsonPosition)` | a token other than the one the grammar needs | what was expected (`a value`, `a string key`, `':' after object key`, `',' or '}'`, `',' or ']'`, `end of input after the top-level value`), the byte found (`null` at the end of the input), where |
@@ -164,17 +132,6 @@ Expected 1:6 expected ',' or ']', found end of input at line 1, column 6
 TooDeep 3 nesting is deeper than the depth limit of 3 at line 1, column 4
 input of 9 bytes is larger than the size limit of 4 bytes
 ```
-<!-- /unreleased -->
-<!-- released:
-| Code | Name (`iron_errors.h`) | Cause |
-|---|---|---|
-| 4000 | `IRON_ERR_JSON_SYNTAX` | malformed JSON |
-| 4001 | `IRON_ERR_JSON_DEPTH` | nesting deeper than the limit |
-| 4002 | `IRON_ERR_JSON_TOO_LARGE` | input larger than the limit |
-| 4003 | `IRON_ERR_JSON_BAD_UTF8` | ill-formed UTF-8 |
-| 4004 | `IRON_ERR_JSON_BAD_STRING` | bad escape, control character, lone surrogate |
-| 4005 | `IRON_ERR_JSON_BAD_NUMBER` | malformed or out-of-range number |
--->
 
 ## Validation and tape-backed access
 
@@ -194,18 +151,12 @@ Large documents made up of nested objects and string values can track nesting
 with a depth counter. If the scanner encounters another value type, it checks
 the document with the full grammar.
 
-<!-- unreleased -->
 Use `Json.parse` or `JsonDoc.parse` when you also need to know why.
-<!-- /unreleased -->
-<!-- released:
-Use `Json.parse` or `JsonDoc` when you also need a diagnostic.
--->
 
 Both validation calls select the SIMD scanner automatically on x86 with
 SSE2, Arm with NEON and WebAssembly with SIMD128 for inputs of at least
 64 bytes. Shorter documents and `--simd=off` builds use the scalar scanner.
 
-<!-- unreleased -->
 `JsonDoc.parse(text)` returns a `Result[JsonDoc, JsonError]`; a `JsonDoc`
 keeps the scanner's tape. Its `get(key)` and `at(index)`
 methods scan the current container and return an optional child that shares
@@ -226,44 +177,14 @@ decimal significands. The tree and streaming writers share the bundled Iron floa
 selects the shortest decimal in the binary64 rounding interval and uses Ryu
 for ambiguous boundaries. The formatter writes long significands in groups
 of four digits using a shared 40,000-byte read-only table.
-<!-- /unreleased -->
-<!-- released:
-`JsonDoc(text)` keeps the scanner's tape. Its `get(key)` and `at(index)`
-methods scan the current container and return an optional child that shares
-ownership of the tape. An object lookup returns the last matching member.
-Use `kind()`, `int()`, `float()`, `bool()` and `string()` to read the
-selected value, or `value()` to build an independent `Json` subtree.
-A present JSON null has kind `JsonKind.Null`. An absent member returns null.
-`JsonDoc.vector(text)` and `JsonDoc.vector_with_limits(text, limits)` use
-the Iron SIMD structural scanner and tape builder. They expose the same
-navigation and diagnostics as `JsonDoc(text)`. Their relative speed varies
-with the document's mix of strings, numbers and punctuation. Stage one is
-compiled into the runtime bundle from `src/stdlib/kernels/json.iron` and
-dispatches to x86-64-v2, x86-64-v3 or arm64+aes when available. Stage
-two runs in `src/stdlib/json.iron`. Malformed documents use the native
-diagnostic path so offsets, messages and error precedence match the default.
-Both scanners use the bundled Iron Eisel-Lemire conversion for wider
-decimal significands. The tree and streaming writers share the bundled Iron float formatter. It
-selects the shortest decimal in the binary64 rounding interval and uses Ryu
-for ambiguous boundaries. The formatter writes long significands in groups
-of four digits using a shared 40,000-byte read-only table.
--->
 
 On the web target the default build uses WebAssembly SIMD128. Compile
 with `--target=web --simd=off` to use scalar operations with the same API.
 
-<!-- unreleased -->
 `JsonDoc.with_limits(text, limits)` accepts custom limits. All four
 constructors return the `JsonError` that `Json.parse_with` returns for the
 same text: a `JsonDoc` that exists is a parsed document.
-<!-- /unreleased -->
-<!-- released:
-`JsonDoc.with_limits(text, limits)` accepts custom limits. Check `error()`
-before reading. On failure, `error_message()`, `line()`, `column()` and
-`offset()` provide the same details as `Json.parse_with`.
--->
 
-<!-- unreleased -->
 ```iron
 import json
 
@@ -281,13 +202,11 @@ func main() {
 ```output
 Ada
 ```
-<!-- /unreleased -->
 
 ## Values
 
 A `Json` holds one `JsonNode`:
 
-<!-- unreleased -->
 ```iron
 -- (declared in json.iron)
 -- enum JsonNode {
@@ -313,7 +232,6 @@ float 2.5
 string three
 null
 ```
-<!-- /unreleased -->
 
 - A number without a fraction or exponent that fits in 64 bits is an `Int`
   and keeps its exact value (`9223372036854775807` survives a round trip;
@@ -337,7 +255,6 @@ null
 
 ## Reading values
 
-<!-- unreleased -->
 | Method | Result |
 |---|---|
 | `as_bool()`, `as_int()`, `as_string()` | the value, or `null` when it has another type |
@@ -353,27 +270,7 @@ null
 | `pointer(p)` | RFC 6901 JSON Pointer (`"/users/0/name"`, `~1` for `/`, `~0` for `~`), or `null` |
 | `path(p)` | dotted path (`"users.0.name"`), or `null` |
 | `equals(other)` | deep equality; members in any order (the last of duplicate keys counts), an Int equals a Float of exactly the same value |
-<!-- /unreleased -->
-<!-- released:
-| Method | Result |
-|---|---|
-| `as_bool()`, `as_int()`, `as_string()` | the value, or `null` when it has another type |
-| `as_float()` | a Float, or an Int converted to Float, or `null` |
-| `bool_or(d)`, `int_or(d)`, `float_or(d)`, `string_or(d)` | the value, or `d` |
-| `get(key)` | member `key` of an object, or a JSON null (so lookups chain) |
-| `find(key)` | member `key`, or `null` (`Json?`) |
-| `has(key)` | whether this is an object with member `key` |
-| `at(i)` | element `i` of an array (negative counts from the end), or a JSON null |
-| `get_string(k)`, `get_int(k)`, `get_float(k)`, `get_bool(k)` | `get(k)` then `as_...()` |
-| `len()` | elements of an array, members of an object, 0 otherwise |
-| `keys()`, `items()` | the keys of an object; the elements of an array or the values of an object |
-| `key_at(i)`, `value_at(i)` | member `i` of an object by position |
-| `pointer(p)` | RFC 6901 JSON Pointer (`"/users/0/name"`, `~1` for `/`, `~0` for `~`), or `null` |
-| `path(p)` | dotted path (`"users.0.name"`), or `null` |
-| `equals(other)` | deep equality; members in any order (the last of duplicate keys counts), an Int equals a Float of exactly the same value |
--->
 
-<!-- unreleased -->
 ```iron
 func main() {
     val doc = Json.parse("""\{"users": [\{"name": "Ann", "age": 31}, \{"name": "Bo", "age": null}], "a/b": 1}""").expect("a constant document")
@@ -404,7 +301,6 @@ A lookup returns `null` when nothing is there, and a `Json` that
 `is_null()` when the document holds a JSON `null` at that place: the two
 are different answers. A lookup through several levels is one call to
 `path` or `pointer`, or one narrowing per level.
-<!-- /unreleased -->
 
 ## Building and changing values
 
@@ -418,7 +314,6 @@ mutators work on a `val` because they change the shared container, not the
 `Json` value; calling one on the wrong kind (`push` on an object) is a
 programming error and panics.
 
-<!-- unreleased -->
 ```iron
 func main() {
     val order = Json.obj()
@@ -439,7 +334,6 @@ func main() {
 {"id":8,"items":["tea","jam","bread"]}
 {"id":7,"items":["tea","jam","bread"]}
 ```
-<!-- /unreleased -->
 
 ## Serializing
 
@@ -456,7 +350,6 @@ escaped as JSON requires (`"`, `\`, control characters); bytes that are not
 well-formed UTF-8 (an Iron string can hold any bytes) become U+FFFD so the
 output is always valid JSON.
 
-<!-- unreleased -->
 ```iron
 func main() {
     val v = Json.parse("""\{"b": [1.0, 0.1, 1e21, 2.5e-8], "a": "tab\\there"}""").expect("a constant document")
@@ -479,7 +372,6 @@ func main() {
   "a": "tab\there"
 }
 ```
-<!-- /unreleased -->
 
 ## Streaming output: JsonWriter
 
@@ -544,7 +436,6 @@ With the `http` module, `Http.json_response(200, w.finish())` sends it.
 
 ## Streaming input: JsonReader
 
-<!-- unreleased -->
 `JsonReader.parse(text)` (or `JsonReader.with_limits(text, limits)`) parses
 the text and returns a `Result[JsonReader, JsonError]`, with the same
 error as `Json.parse` for the same text. A reader lets you walk the
@@ -552,16 +443,7 @@ document value by value, copying what you need into your own objects
 without building a tree. Reading moves the reader, so it is a `var`; a
 copy of a reader reads the same document from where the original stood,
 with a position of its own.
-<!-- /unreleased -->
-<!-- released:
-`JsonReader(text)` (or `JsonReader.with_limits(text, limits)`) parses the
-text and lets you walk it value by value, copying what you need into your
-own objects without building a tree. It has the same `error`,
-`error_message`, `line` and `column` fields as a parse result. Reading
-moves the reader, so it is a `var`.
--->
 
-<!-- unreleased -->
 | Method | Effect |
 |---|---|
 | `peek()` | the `JsonKind` of the next value |
@@ -572,21 +454,7 @@ moves the reader, so it is a `var`.
 | `null()` | consume a null; false (consuming nothing) otherwise |
 | `skip()` | skip the next value with everything inside it |
 | `value()` | the next value as a `Json` tree, or `null` at the end of an array, of an object or of the document |
-<!-- /unreleased -->
-<!-- released:
-| Method | Effect |
-|---|---|
-| `peek()` | the `JsonKind` of the next value |
-| `begin_object()` / `next_key()` | enter an object; the next key, or `null` at its end (which leaves it) |
-| `begin_array()` / `next_item()` | enter an array; whether another element follows (false at its end, which leaves it) |
-| `int()`, `float()`, `string()`, `bool()` | the next value, or `null` (and the value is skipped) when it has another type |
-| `int_or(d)`, `float_or(d)`, `string_or(d)`, `bool_or(d)` | the same with a fallback |
-| `null()` | consume a null; false (consuming nothing) otherwise |
-| `skip()` | skip the next value with everything inside it |
-| `value()` | the next value as a `Json` tree |
--->
 
-<!-- unreleased -->
 ```iron
 object Line {
     val sku: String
@@ -640,7 +508,6 @@ func main() {
 A x2
 B x5
 ```
-<!-- /unreleased -->
 
 ## Your own types
 
@@ -649,7 +516,6 @@ automatic mapping between JSON and objects
 ([#455](https://github.com/victorl2/iron-lang/issues/455)). What the module
 offers instead:
 
-<!-- unreleased -->
 - `interface JsonEncodable { readonly func write_json(w: JsonWriter) }`.
   Implement it once; `Json.encode(v)` and `Json.encode_list(xs)` (generic
   over `[T: JsonEncodable]`) produce text, and one type's `write_json` can
@@ -659,21 +525,7 @@ offers instead:
 - The earlier form `json_encode_list(xs)` remains.
 - For speed, decode with `JsonReader` as above and encode with
   `JsonWriter`: neither builds a tree.
-<!-- /unreleased -->
-<!-- released:
-- `interface JsonEncodable { readonly func write_json(w: JsonWriter) }`.
-  Implement it once; `Json.encode(v)` and `Json.encode_list(xs)` (generic
-  over `[T: JsonEncodable]`) produce text, and one type's `write_json` can
-  call another's.
-- `Json.decode_list(v, f) -> [T]?` decodes every element of an array with a
-  function `func(Json) -> T` (null when `v` is not an array).
-- The earlier forms `json_encode_list(xs)` and `json_decode_list(v, f, out)
-  -> Bool` (appending to `out`) remain.
-- For speed, decode with `JsonReader` as above and encode with
-  `JsonWriter`: neither builds a tree.
--->
 
-<!-- unreleased -->
 ```iron
 object Point impl JsonEncodable {
     val x: Int
@@ -710,7 +562,6 @@ func main() {
 [{"x":1,"y":2},{"x":3,"y":4}]
 2 3 {"x":1,"y":2}
 ```
-<!-- /unreleased -->
 
 ## Conformance
 
@@ -723,7 +574,6 @@ here. `tests/json/fuzz` compares it with Python's `json` and yyjson (and
 simdjson when available) on random and mutated documents. Where the RFC
 leaves a choice (JSONTestSuite's `i_` cases), the module:
 
-<!-- unreleased -->
 | Input | Result |
 |---|---|
 | integer beyond 64 bits (`-123123123123123123123123123123`) | accepted as the nearest Float |
@@ -736,21 +586,6 @@ leaves a choice (JSONTestSuite's `i_` cases), the module:
 | 500 nested arrays | accepted (default depth limit 512) |
 | noncharacters (U+FFFF, U+FDD0, U+10FFFE), raw or escaped | accepted |
 | duplicate keys | accepted, kept in order; lookups use the last |
-<!-- /unreleased -->
-<!-- released:
-| Input | Result |
-|---|---|
-| integer beyond 64 bits (`-123123123123123123123123123123`) | accepted as the nearest Float |
-| number that rounds to infinity (`1e400`, `-1e9999`) | rejected (4005) |
-| number that underflows (`123e-10000000`) | accepted as `0.0` (sign kept) |
-| ill-formed UTF-8, overlong forms, encoded surrogates, above U+10FFFF | rejected (4003) |
-| `\u` escape with an unpaired surrogate (`"\uD800"`, `"\uDC00\uD800"`) | rejected (4004) |
-| UTF-8 byte order mark before the value | rejected (4000) |
-| UTF-16 or UTF-32 text | rejected |
-| 500 nested arrays | accepted (default depth limit 512) |
-| noncharacters (U+FFFF, U+FDD0, U+10FFFE), raw or escaped | accepted |
-| duplicate keys | accepted, kept in order; lookups use the last |
--->
 
 ## Performance
 

@@ -119,7 +119,6 @@ func main() {
 5
 ```
 
-<!-- unreleased -->
 **A pointer into the value of an interface variable (`E0376`).** A method
 called on a variable of interface type runs on the value the variable
 holds, and a pointer it returns from `self` points into that value. The
@@ -187,7 +186,6 @@ func main() {
 ```output
 4 7
 ```
-<!-- /unreleased -->
 
 **A list changed while it is iterated (`E0377`).** Iterate a copy, or use
 an index loop:
@@ -226,7 +224,6 @@ func main() {
 9
 ```
 
-<!-- unreleased -->
 **An element replaced in the loop that reads it (`E0377`).** The variable
 of a `for` loop is the element as it sits in the list, so the loop does not
 replace an element that owns memory (a string, a list, an object that
@@ -260,7 +257,6 @@ func main() {
 filled 0
 filled 1
 ```
-<!-- /unreleased -->
 
 **An argument changed by a later argument of the same call (`E0377`).** An
 argument that names a variable, a field or an element is read where it is,
@@ -295,7 +291,6 @@ func main() {
 parts of a string interpolation and a receiver against its arguments
 (manual section 6.9.7).
 
-<!-- unreleased -->
 **A match arm that replaces its subject (`E0377`).** An arm that binds a
 payload holding a list, an interface value or a `nocopy` object reads it
 inside the subject, without a copy. Replace the subject after the last use
@@ -345,7 +340,6 @@ it is an element of a list (`match jobs[i]`), the list cannot lose
 elements, be replaced or grow past its capacity while such an arm runs:
 with the checker that is `E0377`, without it the program stops with a
 panic (manual section 6.9.7).
-<!-- /unreleased -->
 
 ## Vouch for a function that needs raw memory
 

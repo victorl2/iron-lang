@@ -69,13 +69,13 @@ ESC or when the window is closed. Every raylib program has this shape:
   the other raylib color constants come with the binding.
 - `Draw.text(text, x, y, size, color)` draws with the default font. raylib's
   C ABI takes `int`, so arguments that are not literals are written as
-  `Int32(...)`; integer literals narrow on their own.<!-- unreleased --> The conversion warns
+  `Int32(...)`; integer literals narrow on their own. The conversion warns
   (`W0601`) only when the compiler does not know that the value fits: a
   constant (`val W = 800`, `Int32(W / 2)`), a loop counter or a value
   compared with its bounds converts without a warning, and a position
   that changes every frame goes through one function that checks the
   range, like `i32` in `examples/pong` and `examples/trading_ui` (manual
-  section 2.9).<!-- /unreleased -->
+  section 2.9).
 - `Window.close()` releases the GL context and the window.
 
 ## Pong, a complete 2D game
@@ -360,7 +360,6 @@ Window.close()
 Matrix uniforms, texture samplers and the full `ShaderUniformDataType`
 enum are in the [Shader reference](https://ironlang.dev/raylib/reference/shader.html).
 
-<!-- unreleased -->
 ## Without a window
 
 raylib keeps its OpenGL state, its window handle and its built-in font only
@@ -486,26 +485,13 @@ window, keyboard, mouse and text input (with real X events), drawing,
 fonts, textures, shaders, timing and resource lifetimes. The first frame
 is the one compared because raylib's frame time is zero on it, so nothing
 that moves with time has moved yet.
-<!-- /unreleased -->
-<!-- released:
-## Numbers outside a range
-
-In v8.0.0-alpha the binding hands most numbers to raylib as they are, and
-raylib checks few of them. A negative gamepad or touch point index, a byte offset outside a text given to `Text.codepoint_at`,
-`codepoint_next` or `codepoint_previous`, and a count larger than the list
-it comes with (the `Draw` strips, fans and splines, `Mesh.draw_instanced`,
-`Shader.set_value_v`, `Sound.update`, `AudioStream.update`, the
-`data_size` of the `load_from_memory` functions) make raylib read or write
-outside the table, the list or the text: undefined behaviour. Pass only
-numbers inside the range.
--->
 
 ## Examples
 
-<!-- unreleased -->Six<!-- /unreleased --><!-- released: Five --> programs under [examples/](../examples/) exercise every category of
+Six programs under [examples/](../examples/) exercise every category of
 the binding. Each builds with `iron build examples/<name>/<name>.iron` and
-runs natively and on the web target.<!-- unreleased --> The pictures are the first frame of
-each, taken by the test suite under software OpenGL.<!-- /unreleased -->
+runs natively and on the web target. The pictures are the first frame of
+each, taken by the test suite under software OpenGL.
 
 ![pong](https://ironlang.dev/raylib/examples/screenshots/pong.png)
 
@@ -537,9 +523,7 @@ Shaders, textures.
 [raylib_showcase](../examples/raylib_showcase/raylib_showcase.iron): a
 single file touching the whole binding, useful as a lookup of real call
 sites.
-<!-- released: In v8.0.0-alpha its `Color.rgb`, `Vector2.of` and `Vector3.of` calls return wrong values (see [Constructor sugar](https://ironlang.dev/raylib/reference/types.html#constructors)), so it does not draw what the picture shows. -->
 
-<!-- unreleased -->
 ![trading_ui](https://ironlang.dev/raylib/examples/screenshots/trading_ui_candles.png)
 
 [trading_ui](../examples/trading_ui/trading_ui.iron): the screen of a
@@ -553,17 +537,14 @@ is a ring, so the newest point replaces the oldest and memory stays flat.
 There is no widget library in the binding (raygui is not bound): a button
 here is fifteen lines of `Draw` and `Mouse`. Window, input, 2D drawing,
 text.
-<!-- /unreleased -->
 
 ```sh
 iron build examples/pong/pong.iron && ./pong
 iron build --target=web examples/pong/pong.iron    # dist/web/index.html
 ```
 
-<!-- unreleased -->
 What of raylib's API is bound and what is not is listed in
 [docs/dev/raylib-coverage.md](dev/raylib-coverage.md).
-<!-- /unreleased -->
 
 ## Contributing to the binding
 

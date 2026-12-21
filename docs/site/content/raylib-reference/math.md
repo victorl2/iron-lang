@@ -19,7 +19,7 @@ val x = Float32(1.5)
 val c = RMath.clamp(x, Float32(0.0), Float32(1.0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1062) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1062) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `RMath.lerp(start, end, amount: Float32) -> Float32` {#rmath-lerp}
 
@@ -31,7 +31,7 @@ Linear interpolation: `start + (end - start) * amount`.
 val mid = RMath.lerp(Float32(0.0), Float32(10.0), Float32(0.5))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1063) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1063) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `RMath.normalize(value, start, end: Float32) -> Float32` {#rmath-normalize}
 
@@ -44,7 +44,7 @@ val x = Float32(1.5)
 val t = RMath.normalize(x, Float32(0.0), Float32(10.0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1064) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1064) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `RMath.wrap(value, min, max: Float32) -> Float32 / remap(value, in_start, in_end, out_start, out_end) / float_equals(x, y)` {#rmath-wrap}
 
@@ -57,7 +57,7 @@ val angle = Float32(90.0)
 val w = RMath.wrap(angle, Float32(-3.14159), Float32(3.14159))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1065) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1065) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ## Vector2 {#vector2}
 
@@ -71,7 +71,7 @@ Origin / ones vectors.
 val o = Vector2.zero()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1076) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1076) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector2.add / subtract / multiply / divide(v, other) -> Vector2` {#vector2-add}
 
@@ -85,7 +85,7 @@ val b = Vector2(Float32(200.0), Float32(300.0))
 val sum = Vector2.add(a, b)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1078) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1078) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector2.add_value / subtract_value(v, scalar: Float32) -> Vector2` {#vector2-add-value}
 
@@ -98,7 +98,7 @@ val v = Vector2(Float32(3.0), Float32(4.0))
 val shifted = Vector2.add_value(v, Float32(1.0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1079) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1079) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector2.scale(v, scale: Float32) / negate(v) / invert(v) -> Vector2` {#vector2-scale}
 
@@ -111,7 +111,7 @@ val v = Vector2(Float32(3.0), Float32(4.0))
 val s = Vector2.scale(v, Float32(2.0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1089) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1089) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector2.length(v) / length_sqr(v) -> Float32` {#vector2-length}
 
@@ -124,7 +124,7 @@ val v = Vector2(Float32(3.0), Float32(4.0))
 val len = Vector2.length(v)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1082) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1082) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector2.dot_product(v, other) / distance(v, other) / distance_sqr(v, other) -> Float32` {#vector2-dot}
 
@@ -138,7 +138,7 @@ val b = Vector2(Float32(200.0), Float32(300.0))
 val d = Vector2.dot_product(a, b)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1084) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1084) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector2.angle(v, other) / line_angle(start, end) -> Float32` {#vector2-angle}
 
@@ -152,7 +152,7 @@ val v2 = Vector2(Float32(0.0), Float32(1.0))
 val a = Vector2.angle(v1, v2)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1087) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1087) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector2.normalize(v) / transform(v, mat: Matrix) -> Vector2` {#vector2-normalize}
 
@@ -165,7 +165,7 @@ val direction = Vector2(Float32(3.0), Float32(4.0))
 val unit = Vector2.normalize(direction)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1093) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1093) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector2.lerp(v, other, amount) / move_towards(v, target, max_distance) / reflect(v, normal)` {#vector2-lerp}
 
@@ -179,7 +179,7 @@ val b = Vector2(Float32(200.0), Float32(300.0))
 val mid = Vector2.lerp(a, b, Float32(0.5))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1095) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1095) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector2.min / max / clamp(v, min, max: Vector2) / clamp_value(v, min, max: Float32) / equals(v, other) / refract(v, n, r)` {#vector2-min-max}
 
@@ -192,7 +192,7 @@ val v = Vector2(Float32(3.0), Float32(4.0))
 val clamped = Vector2.clamp(v, Vector2.zero(), Vector2.one())
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1097) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1097) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector2.rotate(v, angle: Float32) -> Vector2` {#vector2-rotate}
 
@@ -205,7 +205,7 @@ val v = Vector2(Float32(3.0), Float32(4.0))
 val r = Vector2.rotate(v, Float32(0.5))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1099) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1099) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ## Vector3 {#vector3}
 
@@ -219,7 +219,7 @@ Origin / ones vectors.
 val o = Vector3.zero()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1121) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1121) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector3.add / subtract / multiply / divide(v, other) -> Vector3` {#vector3-add}
 
@@ -233,7 +233,7 @@ val b = Vector3(Float32(1.0), Float32(0.0), Float32(0.0))
 val sum = Vector3.add(a, b)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1123) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1123) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector3.add_value / subtract_value(v, scalar) / scale(v, scalar) / negate / invert` {#vector3-scalar-ops}
 
@@ -246,7 +246,7 @@ val v = Vector3(Float32(1.0), Float32(2.0), Float32(3.0))
 val s = Vector3.scale(v, Float32(2.0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1124) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1124) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector3.cross_product(v, other) / perpendicular(v) -> Vector3` {#vector3-cross}
 
@@ -260,7 +260,7 @@ val v = Vector3(Float32(1.0), Float32(2.0), Float32(3.0))
 val n = Vector3.cross_product(u, v)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1129) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1129) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector3.length(v) / length_sqr(v) / distance(v, other) / distance_sqr(v, other) / dot_product(v, other) -> Float32` {#vector3-length}
 
@@ -274,7 +274,7 @@ val enemy = Vector3(Float32(5.0), Float32(0.0), Float32(5.0))
 val d = Vector3.distance(player, enemy)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1131) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1131) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector3.angle(v, other) -> Float32` {#vector3-angle}
 
@@ -288,7 +288,7 @@ val target_dir = Vector3(Float32(1.0), Float32(0.0), Float32(0.0))
 val a = Vector3.angle(forward, target_dir)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1136) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1136) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector3.normalize(v) / project(v, other) / reject(v, other) -> Vector3` {#vector3-normalize}
 
@@ -301,7 +301,7 @@ val dir = Vector3(Float32(3.0), Float32(0.0), Float32(4.0))
 val unit = Vector3.normalize(dir)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1139) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1139) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector3.ortho_normalize(v, other) -> (Vector3, Vector3)` {#vector3-ortho-normalize}
 
@@ -315,7 +315,7 @@ val b = Vector3(Float32(1.0), Float32(0.0), Float32(0.0))
 val (u, v) = Vector3.ortho_normalize(a, b)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1161) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1161) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector3.transform(v, mat: Matrix) / rotate_by_quaternion(v, q: Quaternion) / rotate_by_axis_angle(v, axis, angle)` {#vector3-transform}
 
@@ -329,7 +329,7 @@ val up = Vector3(Float32(0.0), Float32(1.0), Float32(0.0))
 val r = Vector3.rotate_by_axis_angle(forward, up, Float32(0.1))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1142) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1142) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector3.lerp(v, other, amount) / move_towards(v, target, max_distance) / cubic_hermite(v1, tangent1, v2, tangent2, t) / reflect(v, normal) / refract(v, n, r)` {#vector3-lerp}
 
@@ -343,7 +343,7 @@ val b = Vector3(Float32(1.0), Float32(0.0), Float32(0.0))
 val mid = Vector3.lerp(a, b, Float32(0.5))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1146) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1146) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector3.min / max / clamp / clamp_value / equals / barycenter / unproject` {#vector3-min-max}
 
@@ -359,7 +359,7 @@ val c = Vector3(Float32(0.0), Float32(1.0), Float32(0.0))
 val bary = Vector3.barycenter(p, a, b, c)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1149) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1149) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector3.to_float_v(v: Vector3) -> Float3` {#vector3-to-float-v}
 
@@ -372,7 +372,7 @@ val v = Vector3(Float32(1.0), Float32(2.0), Float32(3.0))
 val packed = Vector3.to_float_v(v)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1160) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1160) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ## Vector4 {#vector4}
 
@@ -386,7 +386,7 @@ Constant constructors.
 val o = Vector4.zero()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1172) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1172) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector4.add / subtract / multiply / divide / scale / negate / add_value / subtract_value` {#vector4-add}
 
@@ -399,7 +399,7 @@ val v = Vector4(Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0))
 val s = Vector4.scale(v, Float32(0.5))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1174) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1174) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector4.length / length_sqr / dot_product / distance / distance_sqr` {#vector4-length}
 
@@ -412,7 +412,7 @@ val v = Vector4(Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0))
 val len = Vector4.length(v)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1178) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1178) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Vector4.normalize / min / max / lerp / move_towards / invert / equals` {#vector4-normalize}
 
@@ -425,7 +425,7 @@ val v = Vector4(Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0))
 val unit = Vector4.normalize(v)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1187) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1187) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ## Matrix {#matrix}
 
@@ -439,7 +439,7 @@ Category: [Matrix](#matrix) · raylib: `MatrixIdentity`
 val I = Matrix.identity()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1218) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1218) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Matrix.determinant(m) / trace(m) -> Float32` {#matrix-determinant}
 
@@ -452,7 +452,7 @@ val m = Matrix.identity()
 val d = Matrix.determinant(m)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1204) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1204) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Matrix.transpose(m) / invert(m) -> Matrix` {#matrix-transpose}
 
@@ -465,7 +465,7 @@ val view = Matrix.look_at(Vector3(Float32(0.0), Float32(5.0), Float32(10.0)), Ve
 val inv = Matrix.invert(view)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1206) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1206) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Matrix.add / subtract / multiply(m, other) -> Matrix` {#matrix-add}
 
@@ -479,7 +479,7 @@ val proj = Matrix.perspective(Float32(0.785), Float32(1.333), Float32(0.1), Floa
 val mvp = Matrix.multiply(view, proj)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1208) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1208) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Matrix.translate(x, y, z: Float32) / scale(x, y, z) -> Matrix` {#matrix-translate}
 
@@ -491,7 +491,7 @@ Build translation / scale matrices.
 val t = Matrix.translate(Float32(1.0), Float32(0.0), Float32(0.0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1219) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1219) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Matrix.rotate(axis: Vector3, angle: Float32) / rotate_x / rotate_y / rotate_z(angle) / rotate_xyz(angle: Vector3) / rotate_zyx(angle)` {#matrix-rotate}
 
@@ -503,7 +503,7 @@ Rotation matrices.
 val r = Matrix.rotate_y(Float32(0.5))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1220) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1220) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Matrix.frustum(left, right, bottom, top, near, far) / perspective(fovy, aspect, near, far) / ortho(left, right, bottom, top, near, far)` {#matrix-frustum}
 
@@ -515,7 +515,7 @@ Projection matrices — frustum, perspective, orthographic.
 val proj = Matrix.perspective(Float32(45.0), Float32(1.333), Float32(0.1), Float32(1000.0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1227) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1227) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Matrix.look_at(eye, target, up: Vector3) -> Matrix` {#matrix-look-at}
 
@@ -528,7 +528,7 @@ val eye = Vector3(Float32(0.0), Float32(5.0), Float32(10.0))
 val view = Matrix.look_at(eye, Vector3.zero(), Vector3(Float32(0.0), Float32(1.0), Float32(0.0)))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1230) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1230) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Matrix.to_float_v(m: Matrix) -> Float16 / Matrix.decompose(m) -> (Vector3, Quaternion, Vector3)` {#matrix-to-float-v}
 
@@ -541,7 +541,7 @@ val world = Matrix.translate(Float32(1.0), Float32(2.0), Float32(3.0))
 val (t, r, s) = Matrix.decompose(world)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1211) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1211) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ## Quaternion {#quaternion}
 
@@ -555,7 +555,7 @@ Identity quaternion (no rotation).
 val q = Quaternion.identity()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1276) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1276) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Quaternion.add / subtract / multiply / divide / scale / add_value / subtract_value` {#quaternion-add}
 
@@ -569,7 +569,7 @@ val q2 = Quaternion(Float32(0.0), Float32(0.7071068), Float32(0.0), Float32(0.70
 val combined = Quaternion.multiply(q1, q2)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1257) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1257) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Quaternion.length(q) -> Float32 / normalize(q) / invert(q) -> Quaternion` {#quaternion-length}
 
@@ -582,7 +582,7 @@ val q = Quaternion(Float32(0.0), Float32(0.0), Float32(0.0), Float32(1.0))
 val unit = Quaternion.normalize(q)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1261) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1261) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Quaternion.lerp(q, other, amount) / nlerp(q, other, amount) / slerp(q, other, amount) / cubic_hermite_spline(q1, out_tangent1, q2, in_tangent2, t)` {#quaternion-lerp}
 
@@ -596,11 +596,10 @@ val q2 = Quaternion(Float32(0.0), Float32(0.7071068), Float32(0.0), Float32(0.70
 val mid = Quaternion.slerp(q1, q2, Float32(0.5))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1267) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1267) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Quaternion.from_axis_angle(axis: Vector3, angle: Float32) -> Quaternion` {#quaternion-from-axis-angle}
 
-<!-- released: `Quaternion.from_axis_angle` compiles but returns a wrong value in v8.0.0-alpha: its arguments arrive one place late (a quarter turn about Z comes back as the identity). -->
 
 Category: [Quaternion](#quaternion) · raylib: `QuaternionFromAxisAngle`
 
@@ -610,7 +609,7 @@ Build quaternion from axis-angle.
 val q = Quaternion.from_axis_angle(Vector3(Float32(0.0), Float32(1.0), Float32(0.0)), Float32(1.57))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1279) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1279) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Quaternion.to_axis_angle(q) -> (Vector3, Float32)` {#quaternion-to-axis-angle}
 
@@ -623,11 +622,10 @@ val q = Quaternion(Float32(0.0), Float32(0.0), Float32(0.0), Float32(1.0))
 val (axis, angle) = Quaternion.to_axis_angle(q)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1272) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1272) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Quaternion.from_euler(pitch, yaw, roll: Float32) -> Quaternion / to_euler(q) -> Vector3` {#quaternion-from-euler}
 
-<!-- released: `Quaternion.from_euler` compiles but returns a wrong value in v8.0.0-alpha: its arguments arrive one place late (a roll of a quarter turn comes back as the identity). `to_euler` is not affected. -->
 
 Category: [Quaternion](#quaternion) · raylib: `QuaternionFromEuler / ToEuler`
 
@@ -637,7 +635,7 @@ Euler angle ↔ quaternion conversion.
 val q = Quaternion.from_euler(Float32(0.1), Float32(0.2), Float32(0.3))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1280) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1280) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Quaternion.to_matrix(q) -> Matrix / from_matrix(mat: Matrix) -> Quaternion` {#quaternion-to-matrix}
 
@@ -650,11 +648,10 @@ val q = Quaternion(Float32(0.0), Float32(0.0), Float32(0.0), Float32(1.0))
 val m = Quaternion.to_matrix(q)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1271) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1271) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Quaternion.from_vector3_to_vector3(from, to: Vector3) -> Quaternion` {#quaternion-from-vector3}
 
-<!-- released: `Quaternion.from_vector3_to_vector3` compiles but returns a wrong value in v8.0.0-alpha: its arguments arrive one place late (the result is all zeros). -->
 
 Category: [Quaternion](#quaternion) · raylib: `QuaternionFromVector3ToVector3`
 
@@ -666,7 +663,7 @@ val target = Vector3(Float32(1.0), Float32(0.0), Float32(0.0))
 val q = Quaternion.from_vector3_to_vector3(forward, target)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1277) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1277) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Quaternion.transform(q, mat: Matrix) / equals(q, other) -> Bool` {#quaternion-transform}
 
@@ -680,7 +677,7 @@ val q2 = Quaternion(Float32(0.0), Float32(0.7071068), Float32(0.0), Float32(0.70
 if Quaternion.equals(q1, q2) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1274) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1274) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ## Notes {#notes}
 

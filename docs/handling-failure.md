@@ -2,21 +2,17 @@
 
 Iron has no exceptions. An operation that can fail returns a value that
 says so, and the caller cannot read the result without having looked at
-whether there is one. <!-- unreleased -->Three<!-- /unreleased --><!-- released: Two --> pieces of the language work together for
-this: the type `Result[T, E]`, which a function returns<!-- unreleased -->; `try`, which
-passes a failure up to the caller in one word<!-- /unreleased -->; and `match`, which takes
+whether there is one. Three pieces of the language work together for
+this: the type `Result[T, E]`, which a function returns; `try`, which
+passes a failure up to the caller in one word; and `match`, which takes
 a `Result` apart where the program decides what to do about the failure.
 
 This guide teaches them as one design, in the order a program needs them.
 The reference is the manual: [section 9.1.1](language_definition.md#911-result-and-how-the-library-reports-failure)
-for `Result` and its methods, <!-- unreleased -->[section 9.1.2](language_definition.md#912-try)
-for every rule of `try`, <!-- /unreleased -->and [section 4.7](language_definition.md#47-match)
+for `Result` and its methods, [section 9.1.2](language_definition.md#912-try)
+for every rule of `try`, and [section 4.7](language_definition.md#47-match)
 for `match`.
 
-<!-- released: `try`, which passes a failure to the caller in one word, and a `match`
-that gives a value arrive with the next release. Until then a failure is
-passed up by returning it from the `Err` arm of a `match`, as the examples
-below do. -->
 
 ## Absent, failed or broken: which one a function reports
 
@@ -27,8 +23,8 @@ happened.
 | What happened | The function returns | The caller |
 |---|---|---|
 | Nothing is there, and that is an ordinary outcome: the end of the input, a variable that is not set, a key that is not in the table | `T?`: the value or `null` | tests it: `if line != null { ... }` |
-| The operation failed, for a reason the caller may need: a file that cannot be read, a text that is not a number | `Result[T, E]`: `Ok(value)` or `Err(error)` | <!-- unreleased -->passes the error up with `try`, or <!-- /unreleased -->handles it with `match` |
-| The program broke one of its own rules: an index out of range, `pop()` on an empty list, <!-- unreleased -->an integer division by zero<!-- /unreleased --><!-- released: a division by zero --> | nothing: it panics, and the program stops with the source line | fixes the program |
+| The operation failed, for a reason the caller may need: a file that cannot be read, a text that is not a number | `Result[T, E]`: `Ok(value)` or `Err(error)` | passes the error up with `try`, or handles it with `match` |
+| The program broke one of its own rules: an index out of range, `pop()` on an empty list, an integer division by zero | nothing: it panics, and the program stops with the source line | fixes the program |
 
 Two things follow. No function reports failure as a value that is also a
 valid success: a text that is not a number does not parse as `0`, and a
@@ -125,14 +121,11 @@ error[E0202]: type mismatch: expected 'Int', got 'Result[Int, ParseError]'
   = help: a Result is the value or an error: `match` on it, or use value_or(default) or expect(message)
 ```
 
-<!-- unreleased -->
 Nor is a `Result` dropped unnoticed. A call that returns one, written as
 a statement of its own, warns (`W0620`), because its `Err` would vanish
 there. Handle it, or say that it is ignored on purpose:
 `val _ = IO.delete_file(path)`.
-<!-- /unreleased -->
 
-<!-- unreleased -->
 ## `try`: passing a failure to the caller
 
 Most functions that call something fallible cannot do anything about the
@@ -200,7 +193,6 @@ for a list, a map or any other value that is never copied implicitly.
 The rules for every position, and the few positions that are not
 available yet, are in [section 9.1.2](language_definition.md#912-try)
 of the manual.
-<!-- /unreleased -->
 
 ## `match`: handling a failure
 
@@ -236,7 +228,6 @@ func main() {
 no quantity
 ```
 
-<!-- unreleased -->
 A `match` that starts a statement, as above, is a statement. A `match`
 written where a value is expected gives the value of the arm that runs
 ([section 4.7.1](language_definition.md#471-a-match-that-gives-a-value)):
@@ -281,9 +272,7 @@ number is copied; a list, a map or an interface value is never copied
 implicitly, so an arm that gives one writes `.copy()`. When the copy is
 not wanted, keep the statement form and use the value inside the `Ok`
 arm, which lends it, or use `try`, which moves it.
-<!-- /unreleased -->
 
-<!-- unreleased -->
 ## Handling some errors and passing the rest
 
 Often a function can deal with one failure and not with the others. The
@@ -326,7 +315,6 @@ The same shape passes an error up *changed*: the `Err` arm returns the
 caller's error, built from the one received. This is what to write where
 `try` does not apply because the two error types differ (the section on a
 module's own error enum shows it).
-<!-- /unreleased -->
 
 ## A fallback
 
@@ -338,7 +326,7 @@ else.
 |---|---|
 | `r.value_or(default)` | the value of the `Ok`, or `default` |
 | `text.to_int_or(0)`, `text.to_float_or(0.0)` | the number, or the fallback when the text is not one |
-| <!-- unreleased -->`n.to_int32_or(0)`, `n.to_uint8_or(255)` | the integer in the narrower type, or the fallback when it does not fit<!-- /unreleased --> |
+| `n.to_int32_or(0)`, `n.to_uint8_or(255)` | the integer in the narrower type, or the fallback when it does not fit |
 | `r.expect("message")` | the value; on an `Err` the program stops with the message |
 | `r.is_ok()`, `r.is_err()` | which of the two it is, for a condition |
 
@@ -357,11 +345,10 @@ func main() {
 
 `expect` is for a failure that would mean the program itself is wrong: a
 constant that must parse, a file the program wrote a line earlier. For
-anything that comes from outside the program, decide with `match`<!-- unreleased --> or
-pass it up with `try`<!-- /unreleased -->. `value_or` and `expect` give a copy of the value, so
+anything that comes from outside the program, decide with `match` or
+pass it up with `try`. `value_or` and `expect` give a copy of the value, so
 they are not available for a list, a map or another value that is never
-copied implicitly: use `match`<!-- unreleased --> or `try`<!-- /unreleased --> there.
-<!-- unreleased -->
+copied implicitly: use `match` or `try` there.
 
 That limit is for a `Result` kept in a binding, which goes on owning its
 value. On the call itself nothing is copied: the value moves out of the
@@ -397,9 +384,7 @@ func main() {
 ```output
 true
 ```
-<!-- /unreleased -->
 
-<!-- unreleased -->
 ## A number that may not fit
 
 `Int32(x)` converts an `Int` the program knows to fit; for a value that
@@ -475,7 +460,6 @@ Use `expect` only where a value that does not fit would be a bug in the
 program (a coordinate the layout computed), and `to_..._or` only where the
 fallback is a correct answer (a colour that saturates). For a quantity or
 a price, return the error.
-<!-- /unreleased -->
 
 ## A module's own error enum
 
@@ -527,12 +511,11 @@ port must be between 1 and 65535
 ```
 
 The library's own errors are such enums: `ParseError` for a number,
-`IOError` for a file<!-- unreleased -->, `NetError` for a socket<!-- /unreleased -->. A module that calls the
+`IOError` for a file, `NetError` for a socket. A module that calls the
 library keeps the library's error inside its own, as `BadNumber` keeps the
 `ParseError`, so that nothing known about the failure is lost on the way
 up.
 
-<!-- unreleased -->
 `port` receives a `ParseError` and returns a `SettingError`. That is a
 conversion, and a conversion is always written out, in the `Err` arm of a
 `match`. With a `match` that gives a value the rest of the function stays
@@ -586,9 +569,7 @@ func main() {
 error[E0343]: 'try' on a 'Result[Int, ParseError]' in 'port', which returns 'Result[Int, SettingError]': the error types 'ParseError' and 'SettingError' differ
   = help: 'try' returns the Err as it is; `match` on the Result and return `Result.Err(...)` with a 'SettingError' built from the 'ParseError'
 ```
-<!-- /unreleased -->
 
-<!-- unreleased -->
 ## What does not exist, and what to write instead
 
 | Not in Iron | Write |
@@ -638,9 +619,7 @@ func main() {
 error[E0342]: 'try' in main: main has no caller to return the error to
   = help: handle the failure here with `match`, or stop the program with `.expect("message")`
 ```
-<!-- /unreleased -->
 
-<!-- unreleased -->
 ## Where to handle errors: at the edge
 
 A program reads best when its inner functions only report, and one place
@@ -796,4 +775,3 @@ are on operations whose failure would mean the example itself is broken.
 
 `examples/config_loader` and `examples/backtester` in the repository are
 longer programs written the same way.
-<!-- /unreleased -->

@@ -69,14 +69,10 @@ A `val` cannot be reassigned, have its fields written, or call a mutating
 method. Use `var` for any of those. The same holds for lists: `push`, `pop`,
 `insert`, `remove`, `clear`, `sort`, `reverse` and index writes need a `var`
 list, and a function that changes a list it is given takes `var xs: [T]`.
-<!-- unreleased -->A function with a `var` parameter is called by name only: it cannot be
+A function with a `var` parameter is called by name only: it cannot be
 stored or passed as a function value, and a lambda cannot declare a `var`
 parameter (`E0395`); a lambda changes a `var` of the enclosing function by
 capturing it.
-<!-- /unreleased --><!-- released: Call a function with a `var` parameter by name only: stored or passed as
-a function value it does not change the caller's binding, and may free a
-list the caller still uses. A lambda cannot change a parameter of its own;
-it changes a `var` of the enclosing function by capturing it. -->
 An empty list literal needs a type annotation.
 
 A list has one owner and is never copied implicitly. `val b = a`, storing
@@ -161,8 +157,8 @@ func main() {
 
 `if` / `elif` / `else`, `while`, and `for x in iterable` (lists and
 `range(n)`). `match` arms use `->`; an arm is an expression or a braced block.
-<!-- unreleased -->A `match` written where a value goes (an initializer, an argument, an operand, after
-`return`) gives the value its arm ends in: `val fee = match side { Side.Buy -> 1 Side.Sell -> 2 }`.<!-- /unreleased -->
+A `match` written where a value goes (an initializer, an argument, an operand, after
+`return`) gives the value its arm ends in: `val fee = match side { Side.Buy -> 1 Side.Sell -> 2 }`.
 
 ```iron
 enum Shape {
@@ -430,7 +426,7 @@ The standard library's errors are enums too. `text.to_int()` and
 `enum ParseError { Empty, Invalid(Int), OutOfRange }`: `Invalid` carries the
 position of the character that cannot be part of the number. Text that is
 not a number is never 0: write `text.to_int_or(0)` or
-`text.to_float_or(0.0)` when a fallback is what the program means. <!-- unreleased -->An
+`text.to_float_or(0.0)` when a fallback is what the program means. An
 integer converts to a narrower integer type with `n.to_int32()` (and
 `to_int8`, `to_uint8`, ... for every integer type), a
 `Result[Int32, RangeError]` with `enum RangeError { TooSmall, TooLarge }`,
@@ -440,7 +436,7 @@ prints as the shortest decimal that reads back (`100`, `0.1`, `-0`, `inf`,
 `-inf`, `NaN`) and `to_float()` reads every one of those back, so test
 `x.is_finite()` (or `x.is_nan()`) on a number read from text before a range
 check. `x.to_fixed(2)` gives a fixed number of decimals (`"2.50"`),
-correctly rounded. <!-- /unreleased -->The file
+correctly rounded. The file
 functions of `io` return a `Result` whose error is an `IOError`
 (`NotFound`, `PermissionDenied`, `IsDirectory`, `NotDirectory`,
 `AlreadyExists`, `InvalidPath`, `TooLarge`, `DiskFull`, `Other`); every
@@ -496,14 +492,12 @@ error: 70000 is not a port
 no such file: /nonexistent/iron_llms.txt
 ```
 
-<!-- unreleased -->`net` and `http` return a `Result` as well, with the error enums `NetError`
+`net` and `http` return a `Result` as well, with the error enums `NetError`
 and `HttpError` (`match Http.get(url, 5000) { Result.Ok(response) -> ...
 Result.Err(e) -> ... }`; a status outside 2xx is `Ok`), and
 `Http.header(headers, name)` returns `String?`. `websocket`, `json`,
 `crypto` and `mysql` return a `Result` too, with `WebSocketError`, `JsonError`,
-`CryptoError` and `MysqlError`.<!-- /unreleased --><!-- released: The network, crypto, JSON and MySQL modules return result objects with
-`error` (0 on success) and `error_message` fields, or a tuple whose last
-element is the error; in `mysql` the `error` field is a `MysqlError`. -->
+`CryptoError` and `MysqlError`.
 
 ## Memory
 
@@ -544,11 +538,11 @@ pointers short-lived: pass them down to calls, or store a value or an
 of declaration, so a `drop` block may read a pointer to a local declared
 before its value, not after. A list or `Map` cannot be used through a
 pointer to it (E0220): go through a field (`p.items.len()`). A `for`
-loop body must not add to or remove from the list it iterates (E0346)<!-- unreleased -->, nor
+loop body must not add to or remove from the list it iterates (E0346), nor
 replace one of its elements when the element owns memory (a string, a
 list, an object that holds one; E0377): the loop variable is the element
 in place. To edit elements, loop over indices:
-`for i in range(xs.len()) { xs[i] = f(xs[i]) }`<!-- /unreleased -->.
+`for i in range(xs.len()) { xs[i] = f(xs[i]) }`.
 
 ```iron
 object Player {
@@ -605,17 +599,17 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 
 | Import | Object | Contents |
 |---|---|---|
-| `io` | `IO` | files and directories (`read_file`, `read_file_max`, <!-- unreleased -->`read_range(path, offset, max_bytes)` for one piece of a file of any size, <!-- /unreleased -->`read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, `file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
+| `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, `file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
 | `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ... |
 | `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, timers |
 | `atomic` | `AtomicInt`, `AtomicBool` | lock-free counters and flags shared by tasks (`add`, `get`, `set`, `swap`, `compare_and_set`) |
-| `os` | `OS` | environment (`env`, `env_or`), `trap_shutdown_signals` / `shutdown_signal`<!-- unreleased --> (an `Int?`: `null` until a signal arrives)<!-- /unreleased -->, `exit`<!-- unreleased --> (a status of 0 to 255, anything else panics)<!-- /unreleased -->, `pid`, `cpu_count` |
+| `os` | `OS` | environment (`env`, `env_or`), `trap_shutdown_signals` / `shutdown_signal` (an `Int?`: `null` until a signal arrives), `exit` (a status of 0 to 255, anything else panics), `pid`, `cpu_count` |
 | `log` | `Log` | `info`, `warn`, `error`, `debug`, `set_level` |
 | `net` | | TCP, UDP, DNS |
 | `http` | | HTTP/HTTPS clients and servers; `Http.poller` for keep-alive servers |
 | `websocket` | | WS/WSS clients and server upgrades |
 | `url` | | URL parsing and encoding |
-| <!-- unreleased -->`decimal` | `Decimal` | exact decimal numbers for money: `Decimal.parse(text)` (a `Result` with a `ParseError`), `from_int`, `from_scaled(units, scale)`; `add`, `sub`, `mul` exact, `mul_to(b, scale, mode)`, `div(b, scale, mode)`, `round`, `rescale` with a `RoundingMode` (`HalfEven`, `HalfUp`, `TowardZero`, `Floor`, `Ceiling`); a result that does not fit is `Err(DecimalError.Overflow)`; a zero divisor is `Err(DecimalError.DivisionByZero)`, never a panic; `compare`, `equals` (`1.0` equals `1.00`), usable as a `Map` key; no operators: `a.add(b)`<!-- /unreleased --> |
+| `decimal` | `Decimal` | exact decimal numbers for money: `Decimal.parse(text)` (a `Result` with a `ParseError`), `from_int`, `from_scaled(units, scale)`; `add`, `sub`, `mul` exact, `mul_to(b, scale, mode)`, `div(b, scale, mode)`, `round`, `rescale` with a `RoundingMode` (`HalfEven`, `HalfUp`, `TowardZero`, `Floor`, `Ceiling`); a result that does not fit is `Err(DecimalError.Overflow)`; a zero divisor is `Err(DecimalError.DivisionByZero)`, never a panic; `compare`, `equals` (`1.0` equals `1.00`), usable as a `Map` key; no operators: `a.add(b)` |
 | `json` | `Json` | JSON values, `parse`, `to_string`, `JsonWriter`, `JsonReader` |
 | `crypto` | `Crypto`, `Hasher` | SHA-1/2/3, MD5, HMAC, HKDF, PBKDF2, scrypt, `hash_password` / `verify_password`, `random_bytes`, `random_token`, AES-256-GCM and ChaCha20-Poly1305 (`encrypt` / `decrypt`), RSA-OAEP |
 | `encoding` | `Hex`, `Base64` | hex and base64 (standard and URL-safe) |
@@ -627,7 +621,7 @@ Strings have methods such as `upper`, `lower`, `trim`, `split`, `contains`,
 `replace`, `starts_with`, `to_int` (a `Result`, see Errors). Strings also
 carry binary data (file bytes, socket payloads, digests, ciphertexts): use
 `byte_len()` and `byte_slice(start, end)` on them, not `len()` and
-`substring()`, which count characters. <!-- unreleased -->In `crypto`, an operation that
+`substring()`, which count characters. In `crypto`, an operation that
 can fail returns `Result[String, CryptoError]` (`verify_password` a
 `Result[Bool, CryptoError]`); a forged message is
 `Err(CryptoError.AuthenticationFailed)`:
@@ -654,10 +648,6 @@ func main() {
 true false
 AuthenticationFailed qZk+
 ```
-<!-- /unreleased --><!-- released: In `crypto`, results
-that can fail are objects with `data`, `error` (0 on success) and
-`error_message`: `Crypto.encrypt(AeadAlgorithm.Aes256Gcm, key, "secret", "").data`
-is the message, and decrypting it with other associated data has `error` 9004. -->
  Lists have `push`, `map`, `filter`,
 `reduce`, `sum`.
 
@@ -665,9 +655,9 @@ is the message, and decrypting it with other associated data has `error` 9004. -
 type arguments written out, or taken from the expected type
 (`var counts: Map[String, Int] = Map()`). Keys must be `Int`, `Bool`, `String` or an
 object that implements `Hashable` (`hash()` and `equals()`). `get` panics
-on a missing key, so use `has` or `get_or`<!-- unreleased -->, or `find(k)`, which returns a
+on a missing key, so use `has` or `get_or`, or `find(k)`, which returns a
 `V?` (`null` when the key is absent; not available when the value is an
-interface value, holds a `Box`, or is already optional)<!-- /unreleased -->; `put`, `remove`, `clear` and
+interface value, holds a `Box`, or is already optional); `put`, `remove`, `clear` and
 `add` need a `var` binding; a map is never duplicated implicitly (`copy()`
 or `take()` it); iterate with `for (k, v) in m` or `for x in s`.
 
@@ -690,7 +680,6 @@ func main() {
 2 2 false 3 true false
 ```
 
-<!-- unreleased -->
 JSON: `Json.parse(text)` returns a `Result[Json, JsonError]`
 (`Json.describe(e)` is the error as text); read with `get`, `at`,
 `get_int(key)` and the `as_int()` style getters (which all return `T?`:
@@ -698,17 +687,7 @@ JSON: `Json.parse(text)` returns a `Result[Json, JsonError]`
 response without a tree with `JsonWriter`. Arrays and objects are shared
 between copies of a `Json`. A literal `{` in an Iron string starts an
 interpolation, so JSON written in Iron source escapes it as `\{`.
-<!-- /unreleased -->
-<!-- released:
-JSON: `Json.parse(text)` returns a result with `value`, `error` and
-`error_message`; read with `get`, `at` and the `as_int()` style getters
-(which return `T?`), build with `Json.obj()`, `set`, `push`, and write a
-response without a tree with `JsonWriter`. Arrays and objects are shared
-between copies of a `Json`. A literal `{` in an Iron string starts an
-interpolation, so JSON written in Iron source escapes it as `\{`.
--->
 
-<!-- unreleased -->
 ```iron
 import json
 
@@ -732,7 +711,6 @@ func main() {
 ```output
 8 {"id":7,"tags":["a","b"]}
 ```
-<!-- /unreleased -->
 
 ```iron
 import io
@@ -751,7 +729,6 @@ func main() {
 
 ### Databases
 
-<!-- unreleased -->
 `import mysql` talks to MySQL and MariaDB. Connections, statements and
 results are `nocopy` and released when their binding ends; bind them with
 `var` to call the methods that talk to the server, and pass a connection to
@@ -806,42 +783,6 @@ connect failed: 1001 true
 Share a pool, not a connection, between tasks: `val db = try
 Mysql.open_pool(cfg, MysqlPoolOptions(2, 16))` gives a `shared MysqlPool`
 that spawned tasks capture and call `db.exec(...)` on.
-<!-- /unreleased -->
-<!-- released:
-`import mysql` talks to MySQL and MariaDB. Connections, statements and
-results are `nocopy` and released when their binding ends; bind them with
-`var` to call the methods that talk to the server, and pass a connection to
-a function as `*MysqlConn`. Use `exec` with `?` placeholders and
-`MysqlValue` parameters for anything from outside the program. Every
-operation returns a `MysqlError` (in the `error` field of a connection or
-result), so a failure is a value to check:
-
-```text
-import mysql
-
-func main() {
-    var cfg = MysqlConfig("127.0.0.1", 1, "app", "secret", "shop")
-    cfg.connect_timeout = 2000
-    var conn = Mysql.connect(cfg)
-    if conn.error.failed() {
-        println("connect failed: {conn.error.code} {conn.error.is_connection_error()}")
-        return
-    }
-    val res = conn.exec("SELECT name FROM users WHERE id = ?", [MysqlValue.Int(7)])
-    if res.ok() and res.row_count() == 1 {
-        println("name: {res.text(0, 0)}")
-    }
-}
-```
-
-```text
-connect failed: 1001 true
-```
-
-Share a pool, not a connection, between tasks: `val db =
-Mysql.open_pool(cfg, MysqlPoolOptions(2, 16))` returns a `shared MysqlPool`
-that spawned tasks capture and call `db.exec(...)` on.
--->
 
 ## Tests
 

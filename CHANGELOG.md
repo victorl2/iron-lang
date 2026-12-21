@@ -3,7 +3,7 @@
 All notable changes to Iron are published as [GitHub releases](https://github.com/victorl2/iron-lang/releases).
 This file is generated from those release notes automatically on each publish.
 
-## v9.0.0-alpha: `Result` Across Networking and JSON, `try`, and a `match` That Gives a Value (2026-12-19)
+## v9.0.0-alpha: `Result` Across Networking and JSON, `try`, and a `match` That Gives a Value (2026-12-21)
 
 The full notes, with every breaking change, its diagnostic and what to
 write instead, are in [docs/release/v9.0.0-alpha.md](docs/release/v9.0.0-alpha.md).
@@ -39,6 +39,14 @@ write instead, are in [docs/release/v9.0.0-alpha.md](docs/release/v9.0.0-alpha.m
   `os` report failure with `Result`, `T?` or a panic; a `Duration` holds
   nanoseconds (`ms` is gone, `to_ms()`), and `import time` declares
   `Date`, `TimeOfDay`, `DateTime`, `Instant`, `Zone` and `TimeError`.
+- **Breaking, merged 2026-12-19 to 2026-12-21:** an init is not called
+  on a value that exists (E0303); in a parallel `for`, `view_mut`, `spare`,
+  `commit`, `free`, a builder operation or `take()` on an outer value is
+  E0208, and a turn that calls a function writing a global without a lock
+  is E0380, on every build; `xs.get(i).m()` with a changing method needs
+  a collection that can be changed (E0235); a `StringBuilder` changed in
+  the loop over it is E0377; a `String` with a zero byte stops the program
+  when it is passed to an `extern func`; the ml bridge is ABI 11.
 - **Breaking, merged on the last day:** the turns of a parallel `for`
   are compared in every build, so a turn that writes a `shared` object
   through a function, a second binding or a field is E0379 without the

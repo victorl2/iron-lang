@@ -18,7 +18,7 @@ if Keyboard.is_pressed(KeyboardKey.SPACE) {
 }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L259) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L259) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `enum MouseButton` {#mousebutton}
 
@@ -32,7 +32,7 @@ if Mouse.is_button_pressed(MouseButton.LEFT) {
 }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L377) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L377) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `enum MouseCursor` {#mousecursor}
 
@@ -44,7 +44,7 @@ Category: [Input](#input-enums) · raylib: `enum MouseCursor`
 Mouse.set_cursor(MouseCursor.POINTING_HAND)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L388) · [Input reference](/raylib/reference/input.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L388) · [Input reference](/raylib/reference/input.html)
 
 ### `enum GamepadButton` {#gamepadbutton}
 
@@ -56,7 +56,7 @@ Category: [Input](#input-enums) · raylib: `enum GamepadButton`
 if Gamepad.is_button_pressed(Int32(0), GamepadButton.RIGHT_FACE_DOWN) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L403) · [Input reference](/raylib/reference/input.html#gamepad)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L403) · [Input reference](/raylib/reference/input.html#gamepad)
 
 ### `enum GamepadAxis` {#gamepadaxis}
 
@@ -68,7 +68,7 @@ Category: [Input](#input-enums) · raylib: `enum GamepadAxis`
 val lx = Gamepad.get_axis_movement(Int32(0), GamepadAxis.LEFT_X)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L425) · [Input reference](/raylib/reference/input.html#gamepad)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L425) · [Input reference](/raylib/reference/input.html#gamepad)
 
 ### `enum Gesture` {#gesture}
 
@@ -81,7 +81,7 @@ Gestures.set_enabled(Gesture.TAP)
 if Gestures.is_detected(Gesture.TAP) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L585) · [Input reference](/raylib/reference/input.html#gestures)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L585) · [Input reference](/raylib/reference/input.html#gestures)
 
 ## System enums {#system-enums}
 
@@ -96,7 +96,7 @@ Window.set_config_flags(ConfigFlags.VSYNC_HINT)
 Window.init(800, 600, "vsynced")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L224) · [Window reference](/raylib/reference/window.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L224) · [Window reference](/raylib/reference/window.html)
 
 ### `enum TraceLogLevel` {#tracelog-level}
 
@@ -108,7 +108,7 @@ Category: [System](#system-enums) · raylib: `enum TraceLogLevel`
 Window.set_trace_log_level(TraceLogLevel.WARNING)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L244) · [Window reference](/raylib/reference/window.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L244) · [Window reference](/raylib/reference/window.html)
 
 ## Rendering enums {#render-enums}
 
@@ -124,7 +124,7 @@ Draw.begin_blend_mode(BlendMode.ADDITIVE)
 Draw.end_blend_mode()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L572) · [2D modes](/raylib/reference/draw2d.html#modes)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L572) · [2D modes](/raylib/reference/draw2d.html#modes)
 
 ### `enum PixelFormat` {#pixelformat}
 
@@ -137,7 +137,7 @@ val img = Image.load("assets/player.png")
 val rgba = Image.format(img, PixelFormat.UNCOMPRESSED_R8G8B8A8)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L510) · [Textures reference](/raylib/reference/tex.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L510) · [Textures reference](/raylib/reference/tex.html)
 
 ### `enum TextureFilter` {#texturefilter}
 
@@ -150,7 +150,7 @@ val tex = Texture.load("assets/player.png")
 Texture.set_filter(tex, TextureFilter.POINT)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L538) · [Textures reference](/raylib/reference/tex.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L538) · [Textures reference](/raylib/reference/tex.html)
 
 ### `enum TextureWrap` {#texturewrap}
 
@@ -163,7 +163,7 @@ val tex = Texture.load("assets/player.png")
 Texture.set_wrap(tex, TextureWrap.CLAMP)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L548) · [Textures reference](/raylib/reference/tex.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L548) · [Textures reference](/raylib/reference/tex.html)
 
 ### `enum CubemapLayout` {#cubemaplayout}
 
@@ -176,7 +176,7 @@ val img = Image.load("assets/player.png")
 val cube = Texture.load_cubemap(img, CubemapLayout.CROSS_FOUR_BY_THREE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L556) · [Textures reference](/raylib/reference/tex.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L556) · [Textures reference](/raylib/reference/tex.html)
 
 ### `enum FontType` {#fonttype}
 
@@ -188,7 +188,7 @@ Category: [Rendering](#render-enums) · raylib: `enum FontType`
 -- Passed to Font.load_data as `type` param
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L565) · [Text reference](/raylib/reference/text.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L565) · [Text reference](/raylib/reference/text.html)
 
 ### `enum NPatchLayout` {#npatchlayout}
 
@@ -201,7 +201,7 @@ val src = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64.0))
 val np = NPatchInfo(src, 8, 8, 8, 8, Int32(0))  -- NINE_PATCH
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L615) · [Textures reference](/raylib/reference/tex.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L615) · [Textures reference](/raylib/reference/tex.html)
 
 ## Material & shader enums {#material-enums}
 
@@ -217,7 +217,7 @@ val tex = Texture.load("assets/player.png")
 Material.set_texture(mat, MaterialMapIndex.ALBEDO, tex)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L435) · [Model reference](/raylib/reference/model.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L435) · [Model reference](/raylib/reference/model.html)
 
 ### `enum ShaderLocationIndex` {#shaderlocationindex}
 
@@ -231,7 +231,7 @@ val loc = Shader.get_location(shader, "u_value")
 Shader.set_location(shader, ShaderLocationIndex.MATRIX_MODEL, loc)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L450) · [Shader reference](/raylib/reference/shader.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L450) · [Shader reference](/raylib/reference/shader.html)
 
 ### `enum ShaderUniformDataType` {#shaderuniformdatatype}
 
@@ -247,7 +247,7 @@ val intensity_bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(128), UInt8(63)]
 Shader.set_value(fx, loc, intensity_bytes, ShaderUniformDataType.FLOAT)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L484) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L484) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
 ### `enum ShaderAttributeDataType` {#shaderattributedatatype}
 
@@ -259,7 +259,7 @@ Category: [Material](#material-enums) · raylib: `enum ShaderAttributeDataType`
 -- Attribute layout for custom mesh uploads
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L501) · [Shader reference](/raylib/reference/shader.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L501) · [Shader reference](/raylib/reference/shader.html)
 
 ## Camera enums {#camera-enums}
 
@@ -280,7 +280,7 @@ var cam = Camera3D(
 cam = Camera3D.update(cam, CameraMode.ORBITAL)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L600) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/rotating_cube/rotating_cube.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L600) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/rotating_cube/rotating_cube.iron)
 
 ### `enum CameraProjection` {#cameraprojection}
 
@@ -299,7 +299,7 @@ val up = Vector3(Float32(0.0), Float32(1.0), Float32(0.0))
 var cam = Camera3D(pos, tgt, up, Float32(45.0), CameraProjection.PERSPECTIVE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L609) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/rotating_cube/rotating_cube.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L609) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/rotating_cube/rotating_cube.iron)
 
 ## See also {#see-also}
 
