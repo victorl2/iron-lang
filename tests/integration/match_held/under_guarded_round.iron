@@ -1,0 +1,124 @@
+-- #2382: what goes on being parked under a round that guards its element.
+-- An enum or an interface value that is replaced while a match arm or a
+-- call holds its place is parked for the arm or the call. Inside the element a round of a `for` loop guards, a
+-- value with a `drop` block in it is not parked: the program stops
+-- (borrow_for_element_drops/element_enum_field_under_arm.iron). These
+-- rounds run as they did:
+--   quiet    a field without a `drop` block is replaced under an arm, in
+--            an element that is guarded for another field;
+--   apart    the arm is on an element of another list;
+--   other    the arm is on the element of another round;
+--   done     the arm replaces the field of the round's own element after
+--            the last read of the variable.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+enum Pay { One(Res), None }
+enum Note { Text(String), Blank }
+object Holder {
+    var pay: Pay
+    var note: Note
+    var n: Int
+    init(i: Int) {
+        self.pay = Pay.One(Res(i))
+        self.note = Note.Text(name(i + 100))
+        self.n = i
+    }
+}
+func show(p: Pay) -> String {
+    match p {
+        Pay.One(r) -> { return r.label.upper() }
+        Pay.None -> { return "none" }
+    }
+}
+object Store {
+    var rows: [Holder]
+    var side: [Holder]
+    var hook: func(Int) -> Void
+    init(base: Int) {
+        self.rows = [Holder(base), Holder(base + 1)]
+        self.side = [Holder(base + 10), Holder(base + 11)]
+        self.hook = func(i: Int) {}
+    }
+    func quiet() {
+        var i = 0
+        for x in self.rows {
+            match self.rows[i].note {
+                Note.Text(s) -> {
+                    self.hook(i)
+                    println("in the arm {s.upper()}")
+                }
+                Note.Blank -> { println("blank") }
+            }
+            println("{show(x.pay)} {x.n}")
+            i = i + 1
+        }
+    }
+    func apart() {
+        var i = 0
+        for x in self.rows {
+            match self.side[i].pay {
+                Pay.One(r) -> {
+                    self.hook(i)
+                    println("in the arm {r.label.upper()}")
+                }
+                Pay.None -> { println("none") }
+            }
+            println("{show(x.pay)} {x.n}")
+            i = i + 1
+        }
+    }
+    func other() {
+        var i = 0
+        for x in self.rows {
+            match self.rows[1 - i].pay {
+                Pay.One(r) -> {
+                    self.hook(i)
+                    println("in the arm {r.label.upper()}")
+                }
+                Pay.None -> { println("none") }
+            }
+            println("{show(x.pay)} {x.n}")
+            i = i + 1
+        }
+    }
+    func done() {
+        var i = 0
+        for x in self.rows {
+            println("{show(x.pay)} {x.n}")
+            match self.rows[i].pay {
+                Pay.One(r) -> {
+                    self.hook(i)
+                    println("in the arm {r.label.upper()}")
+                }
+                Pay.None -> { println("none") }
+            }
+            i = i + 1
+        }
+    }
+}
+var a = Store(0)
+var b = Store(20)
+var c = Store(40)
+var d = Store(60)
+func blank(i: Int) { a.rows[i].note = Note.Blank }
+func aside(i: Int) { b.side[i].pay = Pay.None }
+func across(i: Int) { c.rows[1 - i].pay = Pay.None }
+func own(i: Int) { d.rows[i].pay = Pay.None }
+func main() {
+    a.hook = blank
+    a.quiet()
+    println("-- apart")
+    b.hook = aside
+    b.apart()
+    println("-- other")
+    c.hook = across
+    c.other()
+    println("-- done")
+    d.hook = own
+    d.done()
+    println("-- end")
+}

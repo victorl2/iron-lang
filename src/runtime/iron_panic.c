@@ -1286,15 +1286,30 @@ void iron_take_held_panic(void) {
  * `drop` block, a lock or a channel inside the value, replaced or dropped
  * by something the operation ran. The operation would go on reading the
  * bytes of a part whose `drop` block has run. A list or a `Box` in such a
- * value stops the program in the same way when it would be freed. */
+ * value stops the program in the same way when it would be freed.
+ *
+ * The same for the element the variable of a `for` loop is the bytes of
+ * (#2382): an object with a `drop` block that is the element, or lies in
+ * it, was about to be released by something the round ran, and the round
+ * would go on reading it. */
 void iron_lent_guarded_panic(void) {
+    bool round = iron_lent_guard_hit_round();
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     if (iron_in_destructor) {
-        iron_destructor_panic_rule("a part of a value that is in use was released", NULL, 0, "B3");
+        iron_destructor_panic_rule(round ? "an element that a for loop is reading was released"
+                                         : "a part of a value that is in use was released",
+                                   NULL, 0, "B3");
     }
     if (s_iron_panic_format == 1) {
-        fputs("{\"panic\":\"part_in_use\"}\n", stderr);
+        fputs(round ? "{\"panic\":\"element_in_use\"}\n" : "{\"panic\":\"part_in_use\"}\n", stderr);
+    } else if (round) {
+        fputs("iron: an element that a for loop is reading was released\n", stderr);
+        fputs("  the loop variable is the element as it sits in the list, and the round\n"
+              "  that reads it is still running; the element, or a part of it, has a drop\n"
+              "  block and cannot be replaced, dropped or moved out until the round is\n"
+              "  done (change it after the loop, or loop over indices and read the\n"
+              "  element where it is)\n", stderr);
     } else {
         fputs("iron: a part of a value that is in use was released\n", stderr);
         fputs("  a call that was given the value, or a for loop that reads it, is still\n"

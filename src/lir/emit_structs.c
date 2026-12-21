@@ -748,6 +748,18 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         m, ms[f].name, ms[f].name, ms[f].name);
     SOA("}\n");
 
+    /* The element at index i is read by the variable of a `for` loop and
+     * is guarded for the round (iron_lent_guard_round, #2382): member by
+     * member in a list kept in columns, where the guards follow the
+     * members to the copy an assignment releases the element from
+     * (@_moved). */
+    SOA("static inline void @_guard(@ self, int64_t i, const void *key) {\n"
+        "  if (!self.soa) { iron_lent_guard_round(key, &self.items[i], sizeof($)); return; }\n");
+    EACH iron_strbuf_appendf(sb,
+        "  iron_lent_guard_round(key, Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s));\n",
+        m, ms[f].name, m, ms[f].name);
+    SOA("}\n");
+
     /* Project a place lent as a whole row back into the physical columns. */
     SOA("static inline $ @_read_ref($ *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
@@ -2057,10 +2069,17 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                 iron_strbuf_appendf(&ctx->struct_bodies,
                     "static void %s_free(%s *v) {\n"
                     "    if (!v) return;\n"
+                    /* With an object that has a `drop` block in it, inside
+                     * the element a round of a `for` loop guards: not
+                     * parked for an arm or an operation, whose end would
+                     * run the block under the round (#2382). */
+                    "%s"
                     "    if (iron_match_park(v, sizeof(*v), _Alignof(__typeof__(*v)))) return;\n"
                     "    switch (v->tag) {\n%s    default: break;\n    }\n}\n"
                     "static void %s_drop(%s *v) { %s_free(v); }\n\n",
-                    mangled, mangled, iron_strbuf_get(&body), mangled, mangled, mangled);
+                    mangled, mangled,
+                    emit_type_drop_part(ctx, td->type) ? "    IRON_LENT_ROUND_CHECK(v, sizeof(*v));\n" : "",
+                    iron_strbuf_get(&body), mangled, mangled, mangled);
             } else {
                 iron_strbuf_appendf(&ctx->struct_bodies,
                     "static void %s_copied(%s *v) {\n"

@@ -423,8 +423,29 @@ void   iron_lent_guard(const void *key, const void *addr, size_t size);
  * its implementor, which an operation or a round of a `for` loop reads a
  * copy of: any byte of it counts, also when the part is all of it. */
 void   iron_lent_guard_object(const void *key, const void *addr, size_t size);
+/* The same for the element the variable of a `for` loop is the bytes of,
+ * while the round keeps it (#2382): an object with a `drop` block that
+ * lies in the element is not released there under the round, which would
+ * go on reading it after its `drop` block has run. The guard counts only
+ * where a `drop` block would run (iron_lent_guarded_in). A lock, a channel
+ * and a `nocopy` object without a `drop` block in the element are kept by
+ * the round by what they own, and their release goes on: the checks made
+ * where one of those is released ask iron_lent_guarded_part, which leaves
+ * the guards of rounds out. `key` is a slot of the round; the guard ends
+ * with IRON_LENT_UNGUARD. */
+void   iron_lent_guard_round(const void *key, const void *addr, size_t size);
 void   iron_lent_unguard(const void *key);
 bool   iron_lent_guarded_in(const void *place, size_t size);
+bool   iron_lent_guarded_part(const void *place, size_t size);
+/* Do the `size` bytes at `place` share a byte with the element a round of
+ * a `for` loop guards (iron_lent_guard_round)? The guards of rounds alone:
+ * asked where an enum or an interface value with a `drop` block in it is
+ * released, before the value is parked for a match arm or an operation
+ * that holds its place (IRON_LENT_ROUND_CHECK). */
+bool   iron_lent_guarded_round(const void *place, size_t size);
+/* Whether the guard the last check of this thread found was that of a
+ * round (for the text of the panic). */
+bool   iron_lent_guard_hit_round(void);
 void   iron_lent_guarded_panic(void);
 void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size);
 #define IRON_LENT_GUARD_CHECK(place, size)                                          \
@@ -444,6 +465,42 @@ void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size)
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
             iron_lent_guarded_in((const void *)(place), (size)))                    \
             iron_element_held_panic(op);                                            \
+    } while (0)
+/* An enum or an interface value that holds an object with a `drop` block
+ * is released at `place`. A match arm or an operation that holds the place
+ * would park the value and run the block when it ends; inside the element
+ * a round of a `for` loop guards, that is under the round, whose variable
+ * goes on reading the object (#2382): the program stops here, before the
+ * value is parked. Only the guards of rounds are asked: what a value lent
+ * to an operation is parked for is as it was (#2023, #2320). */
+#define IRON_LENT_ROUND_CHECK(place, size)                                          \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+            iron_lent_guarded_round((const void *)(place), (size)))                 \
+            iron_lent_guarded_panic();                                              \
+    } while (0)
+#define IRON_LENT_PART_CHECK(place, size)                                           \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+            iron_lent_guarded_part((const void *)(place), (size)))                  \
+            iron_lent_guarded_panic();                                              \
+    } while (0)
+#define IRON_LENT_PART_TAKE_CHECK(place, size)                                      \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+            iron_lent_guarded_part((const void *)(place), (size)))                  \
+            iron_take_held_panic();                                                 \
+    } while (0)
+#define IRON_LENT_PART_HANDOUT_CHECK(place, size, op)                               \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+            iron_lent_guarded_part((const void *)(place), (size)))                  \
+            iron_element_held_panic(op);                                            \
+    } while (0)
+#define IRON_LENT_UNGUARD(key)                                                      \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_unguard((const void *)(key));                                 \
     } while (0)
 #define IRON_LENT_GUARD_MOVED(from, to, size)                                       \
     do {                                                                            \

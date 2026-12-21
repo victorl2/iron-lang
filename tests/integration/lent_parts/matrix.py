@@ -28,6 +28,10 @@ builds each in the default mode and runs it under valgrind. A program
   - never makes a memory error;
   - ends normally, or is stopped by the pin of a list ("list changed
     while a pointer to one of its elements is in use");
+  - is stopped by the guard of the round ("an element that a for loop is
+    reading was released", #2382), before a `drop` block runs, where the
+    value is the variable of a `for` loop, has a `drop` block and its
+    element or the list is replaced: these programs and no other;
   - when it ends normally after a replacement, printed what the callee
     read from the value it was lent, which is what the place held then;
   - runs no `copy` block because of what the callee does, and no `drop`
@@ -51,6 +55,14 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 PIN = 'list changed while a pointer to one of its elements is in use'
+GUARD = 'an element that a for loop is reading was released'
+
+
+def guarded(name):
+    """Whether the guard of the round stops this program (#2382)."""
+    kind, place, _, change = name.split('-')
+    return (kind in ('object_drop_block', 'object_drop_block_list') and place == 'for'
+            and change in ('replace', 'list_replace'))
 
 PRELUDE = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape {
@@ -368,6 +380,10 @@ def run_one(ironc, work, name, text, valgrind):
     memory = any(line.startswith('==') for line in r.stderr.splitlines())
     if memory:
         return name, 'memory', r.stderr[-3000:]
+    if r.returncode in (134, -6) and GUARD in r.stderr:
+        return name, 'guarded' if guarded(name) else 'failed', r.stderr[-500:]
+    if guarded(name):
+        return name, 'unguarded', f'exit {r.returncode}\n{r.stdout[-500:]}{r.stderr[-1500:]}'
     if r.returncode in (134, -6) and PIN in r.stderr:
         return name, 'near-miss-stopped' if near else 'stopped', r.stderr[-500:]
     if r.returncode != 0:
@@ -418,7 +434,8 @@ def main():
     bad = 0
     for name, verdict, detail in results:
         counts[verdict] = counts.get(verdict, 0) + 1
-        ok = verdict in ('clean', 'stopped') or (expect_unkept and verdict == 'memory')
+        ok = (verdict in ('clean', 'stopped', 'guarded') or
+              (expect_unkept and verdict in ('memory', 'unguarded')))
         if not ok:
             bad += 1
             print(f'FAIL {name}: {verdict}\n{detail}')

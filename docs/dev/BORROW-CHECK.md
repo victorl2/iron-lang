@@ -6853,6 +6853,58 @@ it is and lies outside the guarded bytes. Not covered: a value kept with
 which has no place operand. Fixtures:
 `tests/integration/operand_kept/released_*.iron`.
 
+**The element of a round (#2382).** The variable of a `for` loop is the
+bytes of the element, and the keep of the round (`keep_for_round`)
+retains and pins what the element owns. An object with a `drop` block
+that is the element, or lies in its bytes, has one owner: replaced by
+code the round runs, its block ran under the round (and a `nocopy`
+element, which has no keep, was read after it was freed). So the keep
+has a guard as well: `$round_guard(element, slot)`, written as
+`iron_lent_guard_round(key, addr, size)` on the element where the list or
+the view keeps it (`Iron_List_<T>_guard` for a list that may be kept in
+columns: member by member, and `_moved` takes the guards to the copy an
+assignment releases the element from), ended by `$round_unguard`
+(`IRON_LENT_UNGUARD`). Both carry the number of the keep, so the guard
+is taken out with it (`iron_lir_prune_round_keeps`) and ends where it
+ends (`iron_lir_settle_round_ends`); an element with such a part and no
+other keep has a keep of the guard alone. Which elements: those with an
+object that has a `drop` block in their own bytes (`round_drop_part`
+where the loop is lowered, which counts every interface value;
+`emit_type_drop_part` where the code is written, which knows the
+implementors and writes nothing when none has one). Not an element that
+is held by its place: what is released there is parked for the round.
+A guard of a round counts only where a `drop` block would run: the
+checks at the drop glue of an object with a `drop` block, and at an
+assigned element, `take()`, `pop()` and `remove()` of a type with such
+an object in it, ask `iron_lent_guarded_in`; the checks at the destroy
+of a lock or a channel, and at those sites for a type without such an
+object, ask `iron_lent_guarded_part`, which leaves the guards of rounds
+out (the round keeps a lock by a count once #2381 is closed, and an
+object without a `drop` block by what it owns). The panic is
+`iron_lent_guarded_panic` with its own text (`element_in_use`).
+An enum or an interface value in the element that is replaced while a
+match arm or an operation holds its place would be parked for that hold
+(`iron_match_park`, in its release glue) and its `drop` block would run
+when the hold ends, under the round and past every check above. The
+release glue of an enum or an interface with such an object in it asks
+the guards of rounds first (`IRON_LENT_ROUND_CHECK`,
+`iron_lent_guarded_round`: those alone, so what is parked for an
+operation outside a guarded element is as it was). This stops a round
+whose guard is still there when the value is replaced, also when the
+hold would have ended after the guard: a round whose last read of the
+variable is the match or the call itself (#2626). The guard that follows
+the parked value (#2398) is the exact form.
+Fixtures: `tests/integration/borrow_for_element_drops/*.iron`,
+`borrow_accept/for_round_drop_parts.iron`, the kinds `tagged`, `res`,
+`holds` and `optres` of `tests/integration/for_round/matrix.py`. Not
+covered: a loop over an array of fixed size or a bounded vector, which
+has no keep (#2136, #2398); an object with a `drop` block and no field,
+which has no bytes to guard (#2629).
+An end of the keep is offered before the first statement of the round
+as well (it was offered only after one): a round that never reads its
+variable would otherwise be stopped by the guard, as one whose element
+owns a list was by the pin, for a variable nothing reads.
+
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and
 `wipe(P)` for a `func wipe(var p: T?)` the program declares. The three

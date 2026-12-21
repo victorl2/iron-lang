@@ -1308,14 +1308,14 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
             "%s"
             "}\n"
             "static void Iron_Mutex_%s_destroy(Iron_Mutex **m) {\n"
-            "    if (m && *m) IRON_LENT_GUARD_CHECK(m, sizeof(*m));\n"
+            "    if (m && *m) IRON_LENT_PART_CHECK(m, sizeof(*m));\n"
             "    if (m && *m) { Iron_mutex_destroy_with(*m, Iron_Mutex_%s_elem_drop); *m = NULL; }\n"
             "}\n",
             esc, elem_c, elem_c, drop_v, esc, esc);
     } else {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Mutex_%s_destroy(Iron_Mutex **m) {\n"
-            "    if (m && *m) IRON_LENT_GUARD_CHECK(m, sizeof(*m));\n"
+            "    if (m && *m) IRON_LENT_PART_CHECK(m, sizeof(*m));\n"
             "    if (m && *m) { Iron_mutex_destroy(*m); *m = NULL; }\n"
             "}\n",
             esc);
@@ -1394,14 +1394,14 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
     if (*drop_v) {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Channel_%s_destroy(Iron_Channel **ch) {\n"
-            "    if (ch && *ch) IRON_LENT_GUARD_CHECK(ch, sizeof(*ch));\n"
+            "    if (ch && *ch) IRON_LENT_PART_CHECK(ch, sizeof(*ch));\n"
             "    if (ch && *ch) { Iron_channel_destroy_with(*ch, Iron_Channel_%s_elem_drop); *ch = NULL; }\n"
             "}\n\n",
             esc, esc);
     } else {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Channel_%s_destroy(Iron_Channel **ch) {\n"
-            "    if (ch && *ch) IRON_LENT_GUARD_CHECK(ch, sizeof(*ch));\n"
+            "    if (ch && *ch) IRON_LENT_PART_CHECK(ch, sizeof(*ch));\n"
             "    if (ch && *ch) { Iron_channel_destroy(*ch); *ch = NULL; }\n"
             "}\n\n",
             /* _destroy */ esc);
@@ -1457,7 +1457,7 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
         "    if (l) (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(l->refs, 1);\n"
         "}\n"
         "static void Iron_RWLock_%s_destroy(%s **l) {\n"
-        "    if (l && *l) IRON_LENT_GUARD_CHECK(l, sizeof(*l));\n"
+        "    if (l && *l) IRON_LENT_PART_CHECK(l, sizeof(*l));\n"
         "    if (l && *l && !iron_shared_release(&(*l)->refs)) { *l = NULL; return; }\n"
         "    if (l && *l) {\n"
         "%s"
@@ -2019,6 +2019,12 @@ void emit_ensure_iface_glue(EmitCtx *ctx, const Iron_Type *it, bool drop) {
     }
     Iron_StrBuf *sb = &ctx->lifted_funcs;
     iron_strbuf_appendf(sb, "static void %s_%s(%s *self) {\n", ic, drop ? "drop" : "copied", ic);
+    /* With an object that has a `drop` block in an implementor, inside the
+     * element a round of a `for` loop guards: not parked below, for the
+     * end of the arm or the operation would run the block under the round
+     * (#2382). */
+    if (drop && emit_type_drop_part(ctx, it))
+        iron_strbuf_appendf(sb, "    IRON_LENT_ROUND_CHECK(self, sizeof(*self));\n");
     if (drop) iron_strbuf_appendf(sb, "    IRON_RECV_PIN_CHECK(self);\n"
         /* An arm of a type match that views the value at this address
          * goes on reading it: it is parked for the arm (#2019). So does an
@@ -2762,22 +2768,25 @@ static bool lent_fields_take(EmitCtx *ctx, struct Iron_ObjectDecl *od, int depth
  * bytes of that part, read by the callee after the `drop` of the caller's
  * has run when the caller's variable is changed where it is (#2320).
  * `seen`: the interfaces on the way (stb_ds), which are not walked again. */
+/* With `drops`, only a part whose release runs a `drop` block of the
+ * program (emit_type_drop_part). */
 static bool lent_fields_unkept(EmitCtx *ctx, struct Iron_ObjectDecl *od, const char ***seen,
-                               int depth);
+                               int depth, bool drops);
 
-static bool lent_type_unkept(EmitCtx *ctx, const Iron_Type *t, const char ***seen, int depth) {
+static bool lent_type_unkept(EmitCtx *ctx, const Iron_Type *t, const char ***seen, int depth,
+                             bool drops) {
     if (!t || depth > 24) return false;
     if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || emit_type_is_rc_like(t) ||
         t->kind == IRON_TYPE_STRING || emit_type_is_string_like(t) || t->kind == IRON_TYPE_FUNC ||
         emit_field_is_owned_list(t))
         return false;
-    if (emit_type_is_bvec(t)) return lent_type_unkept(ctx, t->array.elem, seen, depth + 1);
-    if (t->kind == IRON_TYPE_ARRAY) return lent_type_unkept(ctx, t->array.elem, seen, depth + 1);
-    if (t->kind == IRON_TYPE_NULLABLE) return lent_type_unkept(ctx, t->nullable.inner, seen, depth + 1);
+    if (emit_type_is_bvec(t)) return lent_type_unkept(ctx, t->array.elem, seen, depth + 1, drops);
+    if (t->kind == IRON_TYPE_ARRAY) return lent_type_unkept(ctx, t->array.elem, seen, depth + 1, drops);
+    if (t->kind == IRON_TYPE_NULLABLE) return lent_type_unkept(ctx, t->nullable.inner, seen, depth + 1, drops);
     if (t->kind == IRON_TYPE_TUPLE) {
         for (int i = 0; i < t->tuple.elem_count; i++)
             if (lent_type_unkept(ctx, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, seen,
-                                 depth + 1))
+                                 depth + 1, drops))
                 return true;
         return false;
     }
@@ -2792,7 +2801,7 @@ static bool lent_type_unkept(EmitCtx *ctx, const Iron_Type *t, const char ***see
                     continue;
                 Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
                                 ? t->enu.variant_payload_types[j][k] : NULL;
-                if (pt && pt->kind != IRON_TYPE_VOID && lent_type_unkept(ctx, pt, seen, depth + 1))
+                if (pt && pt->kind != IRON_TYPE_VOID && lent_type_unkept(ctx, pt, seen, depth + 1, drops))
                     return true;
             }
         }
@@ -2807,8 +2816,8 @@ static bool lent_type_unkept(EmitCtx *ctx, const Iron_Type *t, const char ***see
         for (int j = 0; j < e->impl_count; j++) {
             Iron_IfaceImpl *im = &e->impls[j];
             if (!im->is_alive || !im->decl) continue;
-            if (im->decl->is_nocopy || od_has_lir_method(ctx, im->decl, "drop", NULL, 0) ||
-                lent_fields_unkept(ctx, im->decl, seen, depth + 1))
+            if ((!drops && im->decl->is_nocopy) || od_has_lir_method(ctx, im->decl, "drop", NULL, 0) ||
+                lent_fields_unkept(ctx, im->decl, seen, depth + 1, drops))
                 return true;
         }
         return false;
@@ -2818,37 +2827,44 @@ static bool lent_type_unkept(EmitCtx *ctx, const Iron_Type *t, const char ***see
         if (od->name && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0)) return false;
         if (emit_field_is_box(t)) return false;
         if (emit_resource_field_kind(t) || (od->name && strcmp(od->name, "FileHandle") == 0))
-            return true;
-        if (od->is_nocopy || od_has_lir_method(ctx, od, "drop", NULL, 0)) return true;
-        return lent_fields_unkept(ctx, od, seen, depth + 1);
+            return !drops;
+        if ((!drops && od->is_nocopy) || od_has_lir_method(ctx, od, "drop", NULL, 0)) return true;
+        return lent_fields_unkept(ctx, od, seen, depth + 1, drops);
     }
     return false;
 }
 
 static bool lent_fields_unkept(EmitCtx *ctx, struct Iron_ObjectDecl *od, const char ***seen,
-                               int depth) {
+                               int depth, bool drops) {
     if (!od || depth > 24) return false;
     for (int i = 0; i < od->field_count; i++) {
         Iron_Field *f = (Iron_Field *)od->fields[i];
         Iron_Type *ft = emit_field_type(f);
         if (!ft || !f->name) continue;
-        if (lent_type_unkept(ctx, ft, seen, depth)) return true;
+        if (lent_type_unkept(ctx, ft, seen, depth, drops)) return true;
     }
     return false;
 }
 
 bool emit_type_lent_unkept(EmitCtx *ctx, const Iron_Type *t) {
     const char **seen = NULL;
-    bool unkept = lent_type_unkept(ctx, t, &seen, 0);
+    bool unkept = lent_type_unkept(ctx, t, &seen, 0, false);
     arrfree(seen);
     return unkept;
+}
+
+bool emit_type_drop_part(EmitCtx *ctx, const Iron_Type *t) {
+    const char **seen = NULL;
+    bool part = lent_type_unkept(ctx, t, &seen, 0, true);
+    arrfree(seen);
+    return part;
 }
 
 bool emit_impl_lent_unkept(EmitCtx *ctx, const Iron_IfaceImpl *im) {
     if (!im || !im->is_alive || !im->decl) return false;
     if (im->decl->is_nocopy || od_has_lir_method(ctx, im->decl, "drop", NULL, 0)) return true;
     const char **seen = NULL;
-    bool unkept = lent_fields_unkept(ctx, im->decl, &seen, 0);
+    bool unkept = lent_fields_unkept(ctx, im->decl, &seen, 0, false);
     arrfree(seen);
     return unkept;
 }
@@ -2864,7 +2880,7 @@ bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it) {
     /* A value with a part the keep does not keep is lent where the caller
      * keeps it, as before (lent_type_unkept). */
     const char **seen = NULL;
-    bool unkept = lent_type_unkept(ctx, it, &seen, 0);
+    bool unkept = lent_type_unkept(ctx, it, &seen, 0, false);
     arrfree(seen);
     if (unkept) {
         shput(ctx->lent_takes, ic, 0);

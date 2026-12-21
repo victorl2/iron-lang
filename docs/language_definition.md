@@ -5810,12 +5810,27 @@ compiled code", below):
   capacity, removing from it, clearing it), or that replaces, frees or
   grows the table of the map or the set, stops the program with a panic.
   What else the element owns is kept by a count.
+<!-- unreleased -->
+- An object with a `drop` block that is the element, or that the element
+  holds by value (in a field, in an optional, in an array of fixed size
+  or a bounded vector, as the payload of an enum), has one owner, and its
+  `drop` block does not run under a round that reads it. Replacing or
+  dropping such an object where the element is (assigning the element or
+  the field, setting the optional to `null`) stops the program with
+  `an element that a for loop is reading was released`, before the `drop`
+  block runs; moving it out with `take()`, `pop()` or `remove()` stops
+  with the panic of that operation. This holds for a `nocopy` object and
+  for one that may be copied. The element of another round may be
+  replaced: its `drop` block runs then, and its round reads the element
+  the list has then. A part of the element without a `drop` block may
+  change under the round.
+<!-- /unreleased -->
 
 The element is kept while the round can still read it: until the loop
 variable, and a view of a list in it bound to a local, can no longer be
 read in the round. A round that reads the variable and then runs code
 that replaces the element, which the rule above accepts, is not stopped
-by a pin: nothing is kept any more when the replacement runs. A `String`,
+by a pin: nothing is kept any more when the replacement runs.<!-- unreleased --> A round that never reads its variable keeps nothing.<!-- /unreleased --> A `String`,
 a handle or another value bound to a local is a copy and keeps nothing.
 Where the read and the replacement are both inside a loop of the body,
 the element is kept to the end of the round.
@@ -5827,7 +5842,7 @@ or an element of something it did not create, or that makes such an
 assignment itself. Every other loop compiles to the code it compiled to
 before. Not kept yet: the variable of a loop over an array of fixed size
 or a bounded vector, and an element that holds an interface value or is
-an enum whose payload has a `drop` or `copy` block.
+an enum whose payload has a `drop` or `copy` block<!-- unreleased --> (an object with a `drop` block in such an element is not released under its round all the same: the program stops as described above)<!-- /unreleased -->.
 
 A view is held by itself as well, whether or not a loop is over it: from
 where it is taken to where it is last read, in the order of section 2.3.1.
