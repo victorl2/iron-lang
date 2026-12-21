@@ -124,7 +124,10 @@ PANICS = ('dangling stack pointer to frame', 'stale pointer dereference',
           # program reads a key it did not put)
           'key not found in map',
           # the element lent by value, handed to a new owner (#2310)
-          'of an element that is in use')
+          'of an element that is in use',
+          # an object with a `drop` block in the element a round of a `for`
+          # loop reads, released under the round (#2382)
+          'an element that a for loop is reading was released')
 
 
 class Body:
