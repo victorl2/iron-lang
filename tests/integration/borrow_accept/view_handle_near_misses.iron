@@ -1,0 +1,88 @@
+-- B3 (#2646), near misses of a view of a list behind a `shared` handle that
+-- is read after a change made behind a handle that has no name: accepted in
+-- the default mode, with --borrow-check=on and with strict, and each runs
+-- clean under valgrind (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var notes: [String]
+    init() {
+        self.items = [name(30), name(31)]
+        self.notes = [name(40)]
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func flush_with(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[1].upper())
+    }
+    func outer() { self.flush(chg) }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func note() { for i in range(100) { self.notes.push(name(i)) } }
+    func set_first() { self.items[0] = name(9) }
+}
+object Shelf {
+    var items: [String]
+    init() { self.items = [name(50)] }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+}
+object Lib {
+    var b: shared Book
+    var s: shared Shelf
+    init(b: shared Book) {
+        self.b = b
+        self.s = shared Shelf()
+    }
+}
+var glib: Lib = Lib(shared Book())
+func chg() { glib.b.more() }
+func chg_notes() { glib.b.note() }
+func chg_shelf() { glib.s.more() }
+func chg_first() { glib.b.set_first() }
+func two(a: shared Book, b: shared Book) { a.flush(func() { b.more() }) }
+object Pusher {
+    var b: shared [String]
+    init(b: shared [String]) { self.b = b }
+    func run() { for i in range(100) { self.b.push(name(i)) } }
+}
+func go(v: View[String], var s: Pusher) {
+    s.run()
+    println(v[0].upper())
+}
+
+//iron:borrow
+func main() {
+    -- A handle the function made and never gave away: no other handle is
+    -- to its object, so what `chg` changes is another `Book`.
+    val own: shared Book = shared Book()
+    own.flush(chg)
+    own.outer()
+    -- A `Book` that is no `shared` object at all.
+    var plain = Book()
+    plain.flush(chg)
+    plain.outer()
+    -- Another list of the same object, and a list of an object of another
+    -- type.
+    glib.b.flush(chg_notes)
+    glib.b.flush(chg_shelf)
+    -- An element that is given another value where it sits.
+    glib.b.flush(chg_first)
+    -- Two handles that were each bound to an object made for them.
+    val x: shared Book = shared Book()
+    val y: shared Book = shared Book()
+    two(x, y)
+    x.flush_with(y)
+    x.flush(func() { y.more() })
+    -- A view of a list that is behind no handle, beside an object that
+    -- changes a `shared` list.
+    val xs = [name(1), name(2)]
+    val b: shared [String] = shared [name(3), name(4)]
+    var p = Pusher(b)
+    go(xs.view(), p)
+    val total = glib.b.items.len() + glib.b.notes.len() + glib.s.items.len() + x.items.len() + y.items.len() + b.len()
+    println("{total}")
+}

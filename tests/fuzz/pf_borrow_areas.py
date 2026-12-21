@@ -212,6 +212,10 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            interface, by a function value read out of storage, or by a
            function given beside the view to a function the reader was
            given. See area_viewread.
+  viewhandle a view of a list in an object behind a `shared` handle, read
+           after the list was changed behind a handle that has no name: one
+           read out of a field, an element or the result of a call (#2646).
+           See area_viewhandle.
 
   elemunpinned a loop over an array of fixed size or a bounded vector
            (as a global, in a global object, in an element of a list) whose
@@ -4389,6 +4393,210 @@ def area_viewroute(g):
     """`viewread` by the routes the rule of #2228 did not follow (#2376):
     see area_viewread."""
     return area_viewread(g, routes=True)
+
+
+def area_viewhandle(g):
+    """A view of a list in an object behind a `shared` handle, read after
+    the list was changed behind a handle that has no name (#2646).
+
+    One `VHBook` is behind the global `vhb`, in the field `vhlib.b`, in the
+    element `vhs[0]` and is what `vhpick()` returns. `view` is the handle
+    the view is held behind and `chg` the one the change is made through:
+    the name (`name`), the field of the global (`gfield`), the element
+    (`gelem`), the result of the call (`result`), and in `main` the field
+    of a local (`lfield`), a `val` bound to the field (`bound`) and a `var`
+    that was given it (`varh`). `route` is how the change comes to run
+    while a method of the book holds a view of its `items`: a lambda written
+    at the call that calls a method (`lambda`) or changes the list itself
+    (`direct`), a function given by name (`named`), the same handed on by a
+    function that was given it (`hand`), a function the method calls by
+    name, with no function value at all (`byname`), a function that takes
+    the handle and is given it by the holder (`takes`), the method's own
+    handle parameter (`param`), and a function that is given the view as an
+    argument beside a lambda (`viewarg`). `far_form` is how a function that
+    changes by name reaches the book: a handle it writes (`plain`), the
+    variable of a loop over the list of handles (`loopvar`), the binding of
+    a pattern of an enum value (`arm`). `what` is the change: the list is added
+    to (`push`) or replaced (`assign`).
+
+    Every break is accepted by a default build and reads the buffer the
+    list left (the test runs under valgrind, PF_BORROW_MEMCHECK), and is
+    E0377 with the checker. Near misses (`g.safe`), which are exact and are
+    accepted in every mode: the change is of another list of the object
+    (`other_field`), of an object of another type (`other_type`), an
+    element given another value where it sits (`in_place`); the receiver is
+    no `shared` object (`inline`), a handle `main` made and never gave away
+    (`private`), or one of two handles each bound to an object made for it
+    (`two_fresh`)."""
+    g.family = 'elemwrite'
+    route = g.pick('lambda', 'lambda', 'direct', 'named', 'named', 'hand', 'byname', 'takes',
+                   'param', 'viewarg')
+    what = g.pick('push', 'push', 'assign')
+    far_form = g.pick('plain', 'plain', 'loopvar', 'arm')
+    near = g.pick(None, None, None, None, 'other_field', 'other_type', 'in_place', 'inline',
+                  'private', 'two_fresh')
+    everywhere = ('name', 'gfield', 'gelem', 'result')
+    in_main = everywhere + ('lfield', 'bound', 'varh')
+    # where each side is written: in `main`, or in a function of its own
+    view_in_main = route not in ('hand', 'takes')
+    chg_in_main = route in ('lambda', 'direct', 'param', 'viewarg')
+    view = g.pick(*(in_main if view_in_main else everywhere))
+    chg = g.pick(*(in_main if chg_in_main else everywhere))
+    if view == 'name' and chg == 'name':
+        chg = 'gfield'
+    if near in ('inline', 'private') and route in ('hand', 'takes', 'param'):
+        route = 'lambda'
+        chg = g.pick(*in_main)
+    if near == 'two_fresh' and route not in ('lambda', 'direct', 'param', 'viewarg'):
+        route = 'lambda'
+    if (near == 'in_place' and route in ('direct', 'takes')) or \
+            (near == 'other_field' and route == 'takes'):
+        # (a handle read out of a field and given to a function value that
+        # changes behind it is the operand rule's, whatever is changed)
+        route = 'lambda'
+    if route == 'direct' and chg == 'varh' and what == 'assign':
+        # a field assigned through a captured `var` handle does not build
+        # (#2589)
+        what = 'push'
+    if route not in ('named', 'hand', 'byname') or near == 'other_type':
+        far_form = 'plain'
+    g.tag('viewhandle', route, what, view, chg, far_form, near or 'breaks')
+
+    g.tops.append('func vhname(i: Int) -> String {\n'
+                  '    return "name number {i} long enough for the heap"\n}')
+    grow = {'push': 'for k in range(64) {\n            self.items.push(vhname(k))\n        }',
+            'assign': 'self.items = [vhname(7)]'}[what]
+    g.tops.append(
+        'object VHBook {\n    var items: [String]\n    var notes: [String]\n'
+        '    init() {\n        self.items = [vhname(30), vhname(31)]\n'
+        '        self.notes = [vhname(40)]\n    }\n'
+        '    func flush(f: func() -> Void) {\n        val v = self.items.view()\n        f()\n'
+        '        println(v[0].upper())\n    }\n'
+        '    func flushn() {\n        val v = self.items.view()\n        vhchg()\n'
+        '        println(v[0].upper())\n    }\n'
+        '    func flushb(o: shared VHBook) {\n        val v = self.items.view()\n'
+        '        o.more()\n        println(v[0].upper())\n    }\n'
+        f'    func more() {{\n        {grow}\n    }}\n'
+        '    func note() {\n        for k in range(64) {\n            self.notes.push(vhname(k))\n'
+        '        }\n    }\n'
+        '    func set_first() {\n        self.items[0] = vhname(9)\n    }\n}')
+    g.tops.append('object VHShelf {\n    var items: [String]\n'
+                  '    init() {\n        self.items = [vhname(50)]\n    }\n'
+                  '    func more() {\n        for k in range(64) {\n'
+                  '            self.items.push(vhname(k))\n        }\n    }\n}')
+    g.tops.append('object VHLib {\n    var b: shared VHBook\n    var s: shared VHShelf\n'
+                  '    init(b: shared VHBook) {\n        self.b = b\n'
+                  '        self.s = shared VHShelf()\n    }\n}')
+    g.tops.append('val vhb: shared VHBook = shared VHBook()')
+    g.tops.append('var vhlib: VHLib = VHLib(vhb)')
+    g.tops.append('var vhs: [shared VHBook] = [vhb]')
+    g.tops.append('func vhpick() -> shared VHBook {\n    return vhb\n}')
+
+    b = Body()
+    made = set()
+
+    def handle(reach, tag):
+        """The expression for a handle to the book, and what `main` declares for it."""
+        if reach == 'name':
+            return 'vhb'
+        if reach == 'gfield':
+            return 'vhlib.b'
+        if reach == 'gelem':
+            return 'vhs[0]'
+        if reach == 'result':
+            return 'vhpick()'
+        if reach == 'lfield':
+            if 'l' not in made:
+                made.add('l')
+                b.line('val vhl = VHLib(vhb)')
+            return 'vhl.b'
+        if reach == 'bound':
+            b.line(f'val vh{tag} = vhlib.b')
+            return f'vh{tag}'
+        b.line(f'var vh{tag}: shared VHBook = shared VHBook()')
+        b.line(f'vh{tag} = vhlib.b')
+        return f'vh{tag}'
+
+    recv = handle(view, 'r') if view_in_main else handle(view, 'r0')
+    if near == 'inline':
+        b.line('var vhplain = VHBook()')
+        recv = 'vhplain'
+    elif near == 'private':
+        b.line('val vhown: shared VHBook = shared VHBook()')
+        recv = 'vhown'
+    elif near == 'two_fresh':
+        b.line('val vhx: shared VHBook = shared VHBook()')
+        recv = 'vhx'
+    if near == 'two_fresh':
+        b.line('val vhy: shared VHBook = shared VHBook()')
+        target = 'vhy'
+    elif near == 'other_type':
+        target = 'vhlib.s'
+    else:
+        target = handle(chg, 'c') if chg_in_main else handle(chg if chg in everywhere else 'gfield', 'c0')
+    method = {'other_field': 'note', 'in_place': 'set_first'}.get(near, 'more')
+
+    def direct(t):
+        if near == 'other_field':
+            return f'for k in range(64) {{\n    {t}.notes.push(vhname(k))\n}}'
+        if what == 'assign':
+            return f'{t}.items = [vhname(7)]'
+        return f'for k in range(64) {{\n    {t}.items.push(vhname(k))\n}}'
+
+    # the function that changes, by name: written with a handle every
+    # function can reach
+    far = target if (target.startswith(('vhb', 'vhlib', 'vhs', 'vhpick'))) else 'vhlib.b'
+    if far_form == 'loopvar':
+        g.tops.append(f'func vhchg() {{\n    for h in vhs {{\n        h.{method}()\n    }}\n}}')
+    elif far_form == 'arm':
+        g.tops.append('enum VHSlot { Empty, Full(shared VHBook) }')
+        g.tops.append('var vhslot: VHSlot = VHSlot.Full(vhb)')
+        g.tops.append('func vhchg() {\n    match vhslot {\n'
+                      f'        VHSlot.Full(e) -> {{ e.{method}() }}\n'
+                      '        VHSlot.Empty -> {}\n    }\n}')
+    else:
+        g.tops.append(f'func vhchg() {{\n    {far}.{method}()\n}}')
+    if route == 'viewarg':
+        g.tops.append('func vhshow(v: View[String], f: func() -> Void) {\n    f()\n'
+                      '    println(v[0].upper())\n}')
+        b.line(f'vhshow({recv}.items.view(), func() {{\n    {target}.{method}()\n}})')
+    elif route == 'lambda':
+        b.line(f'{recv}.flush(func() {{\n    {target}.{method}()\n}})')
+    elif route == 'direct':
+        body = '\n'.join('    ' + x for x in direct(target).split('\n'))
+        b.line(f'{recv}.flush(func() {{\n{body}\n}})')
+    elif route == 'named':
+        b.line(f'{recv}.flush(vhchg)')
+    elif route == 'byname':
+        b.line(f'{recv}.flushn()')
+    elif route == 'hand':
+        g.tops.append(f'func vhhold(f: func() -> Void) {{\n    {recv}.flush(f)\n}}')
+        b.line('vhhold(vhchg)')
+    elif route == 'takes':
+        g.tops.append(f'func vhchgb(o: shared VHBook) {{\n    o.{method}()\n}}')
+        given = far if near != 'other_type' else 'vhlib.b'
+        g.tops.append('func vhholdt(f: func(shared VHBook) -> Void) {\n'
+                      f'    {recv}.flush(func() {{\n        f({given})\n    }})\n}}')
+        b.line('vhholdt(vhchgb)')
+        if near == 'other_type':
+            # the function that is given changes a book all the same
+            near = None
+            g.tags[-1] = 'breaks'
+    else:
+        if near in ('other_field', 'other_type', 'in_place'):
+            # `flushb` adds to the list of the handle it is given
+            near = None
+            g.tags[-1] = 'breaks'
+            target = handle(chg, 'c2') if target == 'vhlib.s' else target
+        b.line(f'{recv}.flushb({target})')
+    b.line('println("{vhb.items.len()} {vhb.notes.len()} {vhlib.s.items.len()}")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    g.loop_stops = False
+    g.stale_only = False
+    return b
 
 
 def area_elemunpinned(g):
@@ -8747,6 +8955,7 @@ OWN['ifacepay'] = area_ifacepay
 OWN['viewread'] = area_viewread
 OWN['builder'] = area_builder
 OWN['viewroute'] = area_viewroute
+OWN['viewhandle'] = area_viewhandle
 OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum

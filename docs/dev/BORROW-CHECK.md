@@ -8418,8 +8418,8 @@ Not closed (each accepted with an invalid read before this change too):
   has the options);
 - a `shared` handle that a callee reads out of a field of what it was
   given (an implementation that keeps a handle to the list the view is
-  of): the clash is on a place the caller cannot name
-  (`borrow_view_read_gaps/handle_kept_by_implementation`, #2565);
+  of): the clash is on a place the caller cannot name (#2565; closed by
+  the rule for a handle that has no name, below);
 - a `drop` block that holds a view of its receiver while it calls
   something that changes the global that is being replaced
   (`borrow_view_read_gaps/drop_block_holds_view`, #2566).
@@ -8435,6 +8435,157 @@ bound to a `val` that runs its own function parameter while it holds a
 view (`val show = func(v: View[String], h: func() -> Void) { h() ... }`,
 `show(xs.view(), nop)`): a parameter of a lambda is a function value of
 an origin the code does not show (#2567).
+
+### A view behind a `shared` handle that has no name (#2646)
+
+A place is a binding and a path, and every comparison of the rule is
+between places with one root. A `shared` handle that is no binding (read
+out of a field `lib.b`, an element `books[0]`, the result of a call
+`pick()`) gave no place: `place_of` refuses a path that crosses one, and
+`effect_place` refuses a receiver or an argument that is one. So
+
+- what a function changes behind such a handle was no Effect
+  (`func chg() { lib.b.more() }` changed nothing, and neither did
+  `lib.b.items = []` or `lib.b.items.push(x)` but for the `ROOT_SHARED`
+  fact of a `shared [T]`);
+- a view a method holds of a list of its receiver was placed nowhere when
+  the receiver was such a handle (`clash_hold` failed), whatever the
+  method ran meanwhile.
+
+A loop over such a list is guarded by its pin at run time, which is why
+the rule for loops leaves these names alone (manual 6.9.12). A view pins
+nothing. With calls by name alone
+(`view_read_by_handle_method_calls_by_name`) the view was read in the
+buffer the list had left.
+
+**The place.** For a view, and for nothing else, such a place is named by
+the type of the object behind the handle nearest to it and the path from
+there (`Place.behind`, `behind_of`): `lib.b.items` is `items` of some
+`Book`, `reg.o.inner.items` is `inner.items` of some `Outer`, and
+`l.lines` with `lines` a `shared [T]` is `items` of that list object. An
+Effect has the root `ROOT_BEHIND` and the type (`Effect.behind`), a clash
+may hold or change such a place, and both are placed without arguments
+(`effect_lands`). `effect_behind` makes one of an Effect under the
+receiver or a parameter when the call gives a handle without a name for
+it.
+
+**One object.** Two places with two roots are compared as one when both
+roots are `shared` handles to one type and they may be to one object
+(`one_object`, `place_onto`, read in `view_hit` and where a clash is
+placed, `one_root`):
+
+| handle (`handle_known`) | may be the object of |
+|---|---|
+| no name (`Place.behind`) | every handle of the type but a private one |
+| a `var`, a `val` bound to a field, an element, the result of a call or a handle that is not followed, the parameter of a lambda, the variable of a loop, the binding of a pattern | the same |
+| a parameter of the function that is no `var` | a handle without a name or of the kind above; another parameter and a global are a clash for the callers, as before |
+| a `var` parameter of the function, where two places are compared (`handle_now`) | as a handle without a name: it is the caller's variable, and the function, a callee it gives it to or one that writes the variable by name may point it at any object (`view_read_by_handle_var_parameter_*`) |
+| a `val` bound to a `shared T(...)` written there (fresh) | a handle without a name or of the second kind; not a parameter and not another such `val` |
+| such a `val` of the function that is only ever the object of a field or of a method call that returns no handle (private, `binding_escapes`; `b.copy()` and `b.weak()` give a second handle and are a use that gives it away) | nothing: no other handle to the object exists |
+
+The receiver of a method and a `var` parameter are the object itself:
+whether it is behind a handle the call knows, so a view of `self.items`
+against a change behind a handle without a name is a clash of the method
+(`note_clashes`, `clash_add`), placed at each call. A receiver that is no
+`shared` object (`var k = Book()`, `k.flush(chg)`) is placed under the
+local and is compared with nothing behind a handle.
+
+**Where the Effects are kept.** In the routed list (`EffectSlot.routed`),
+which only a held view reads (#2376): no loop and no element hold sees
+them, and a `ROOT_BEHIND` side of a clash is kept for `HOLD_VIEW` alone
+(`clash_add`, `clash_hold`). The corpus comparison shows no verdict but
+those of the new fixtures changed.
+
+**A view written as an argument.** `show(l.b.items.view(), f)` is no
+E0370 (the view is not bound to a name), and the callee reads it after it
+ran `f`: the hold of such an argument is the place behind the handle
+(`view_argument_hold`, in `clash_hold` and `view_hold`), so it is held as
+a view of `x.items` is. The older fact of a `shared` list, "some shared
+list of this element type" (`ROOT_SHARED`), is not read for a hold behind
+a handle without a name (`shared_held`): the Effect behind the handle
+says which object type and which field, and the element type alone would
+reject a change of another field or of another type.
+
+**`drop` and `copy` blocks.** What a block changes behind a handle
+without a name is compared with the views in force where the value ends,
+is replaced or is copied (`block_changes`), and is a clash of the function
+when the view is of what it was given (a method that holds a view of
+`self.items` while a value whose `drop` block reaches the list through a
+field of a global ends: `view_read_by_handle_drop_block`). A block that
+changes under the name of a global handle is compared the same way: the
+place it changes carries the type of the object the global is to
+(`global_object`, `view_read_by_handle_drop_block_named_global`).
+
+**A function that is run with arguments nobody sees** (given by name to a
+callee or to a function value): what it changes behind a `shared` handle
+parameter is some object of that type (`value_effect`, in
+`named_function_effects`, `value_call_effects`, `listed_run_effects`,
+`function_changes_held` and `function_value_restructures`).
+`hold(chgb)` with `func chgb(b: shared Book) { b.more() }` and a holder
+that runs `f(gb)` under a view of `gb.items` is E0377 at `hold(chgb)`.
+
+**A handle the function made and gave away.** A view held behind a fresh
+`val` while a function the function was given runs is a clash whose hold
+is some object of the type (`hold_effect`): the callers cannot name the
+local, and the function they give may have been given the handle
+(`x.flush(func() { f(x) })`) or reach a place the handle was stored in.
+
+**Messages.** The change is written as a place under the root of the view
+and says `may`: "cannot call `Book.more`, which may add to or remove from
+`x.items` through `l.b`, while a view of it is in use", "... through
+another `shared` handle" when the other handle is known by its type
+alone, and "`items` of a `shared Book`" for a place that has no
+expression here (an Effect of a callee).
+
+**Rejected though it runs clean** (the "may" of this rule): two handles
+of one type of which one has no name and which hold two objects
+(`glib.b.flush(func() { other.b.more() })`), and a fresh `val` that was
+given away beside a change behind a handle without a name. Ways out: read
+what is needed before the call, give the callee a view of a `copy()`, or
+keep the object where it is used as a `val` that is not given away.
+
+**Rejected by an older rule that now sees more.** A lambda that hands on
+a function value it captured may run every `drop` and `copy` block of the
+program (`iron_borrow_blocks_at`); a block that changes a list behind a
+handle now changes "some object of the type", so
+`show(l.b.items.view(), func() { runf(fh) })` is E0377 in a program with
+a `drop` block that calls `self.b.more()`, as the same program with a
+named global handle is on main.
+
+**Not closed.** The handle itself pointed elsewhere, or removed from the
+list that keeps it, by a callee while a view given as an argument is of a
+list behind it (`show(reg.b.items.view(), func() { reg.reset() })`,
+`show(gx.items.view(), chg)` with `chg` assigning the global `gx`): the
+object ends under the view. It is accepted on main for a named global
+handle too, has nothing to do with the name of the handle, and is its own
+issue. A function value read out of storage that is given the
+handle beside a function (#2645) and a function value given a function
+(#2570) are the rule for function values, which inherits this one where
+it compares by name. So is a function given by name that holds the view
+behind its own handle parameter and is run as a value with the handles
+(`apply2(two, x, l.b)` with `func two(a: shared Book, b: shared Book)
+{ a.flush(func() { b.more() }) }`, `books.forEach(hold)`): the clash of
+`two` is placed where `two` is called by name, and a call of a function
+value has no callee to place it for (#2645). The object itself ending because its last handle is
+pointed elsewhere while a view of it is held is the loan rule's
+(`iron_borrow_call_releases`): an assignment of a handle behind a handle
+without a name is no Effect here. A pointer (`*T`) read out of storage is
+not a `shared` handle and is not followed.
+
+**Tests.** `tests/compile_fail/borrow/view_read_by_handle_*.iron` (31
+programs; `borrow_view_read_memcheck.sh` checks each is E0377 in the three
+modes and reads freed memory when built without the rule; one was the gap
+`handle_kept_by_implementation` of #2565),
+`borrow_accept/view_handle_near_misses.iron` (a handle never given away,
+an object that is not `shared`, another list, another type, an element
+written in place, two fresh handles, a view of a list behind no handle),
+`borrow_accept/view_handle_other_places.iron` (another field, a list of
+the same element type behind a handle to another type, through an
+interface and in a `drop` block), and the generated area `viewhandle`
+(`prog_fuzz_borrow_viewhandle`, seeds 1 to 300): seven ways to reach the
+handle on either side, eight routes for the change, three ways a function
+that changes by name reaches the object, two changes and six near misses,
+each program built and run under valgrind.
 
 ### A pointer into the value of an interface place (#2124)
 

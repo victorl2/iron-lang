@@ -1,0 +1,1 @@
+error[E0377]: cannot add to or remove from `p.b` through `b` while a view of it is in use

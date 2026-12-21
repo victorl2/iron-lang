@@ -1,9 +1,7 @@
--- B3 (#2376), not followed (#2565): the view is of a `shared` list, and the
--- callee changes that list through another handle, which it reads out of
--- a field of its second argument. The clash of `go` is between its view
--- parameter and `s.b`; at the call the roots are two locals, and nothing
--- says that the handle in `p.b` is `b`. Accepted, and the view is read in
--- the buffer the list left.
+-- B3 (#2646): a view of a list behind a `shared` handle that has no name.
+-- The view is of a `shared` list, and the callee changes that list through
+-- another handle, which it reads out of a field of its second argument
+-- (#2565).
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Pusher {
     var b: shared [String]

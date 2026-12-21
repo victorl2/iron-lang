@@ -1255,6 +1255,98 @@ void test_view_read_after_a_callee_changed_its_list(void) {
                           "    vgrow()\n    return v[0]\n}\n");
 }
 
+/* ── A view behind a `shared` handle that has no name (#2646) ────────────── */
+
+#define BEHIND \
+    "object VBook {\n    var items: [Int]\n    var notes: [Int]\n" \
+    "    init() {\n        self.items = [1, 2]\n        self.notes = [3]\n    }\n" \
+    "    func hold(f: func() -> Void) -> Int {\n        val v = self.items.view()\n" \
+    "        f()\n        return v[0]\n    }\n" \
+    "    func more() {\n        self.items.push(3)\n    }\n" \
+    "    func note() {\n        self.notes.push(4)\n    }\n}\n" \
+    "object VLib {\n    var b: shared VBook\n" \
+    "    init(b: shared VBook) {\n        self.b = b\n    }\n}\n" \
+    "val vgb: shared VBook = shared VBook()\n" \
+    "var vlib: VLib = VLib(vgb)\n" \
+    "func vchg() {\n    vlib.b.more()\n}\n" \
+    "func vnote() {\n    vlib.b.note()\n}\n" \
+    "func vchg_named() {\n    vgb.more()\n}\n" \
+    "func vtakes(b: shared VBook) {\n    b.more()\n}\n"
+
+void test_view_behind_a_handle_read_out_of_a_field(void) {
+    /* Both behind the handle in the field: one object of the type. */
+    expect_b3(BEHIND "func f() -> Int {\n    return vlib.b.hold(vchg)\n}\n",
+              "cannot call `vchg`, which may add to or remove from `vlib.b.items`, while a view "
+              "of it is in use");
+    /* The view behind the name, the change behind the field, and the
+     * other way round. */
+    expect_b3(BEHIND "func f() -> Int {\n    return vgb.hold(vchg)\n}\n",
+              "cannot call `vchg`, which may add to or remove from `vgb.items` through another "
+              "`shared` handle, while a view of it is in use");
+    expect_b3(BEHIND "func f() -> Int {\n    return vlib.b.hold(vchg_named)\n}\n",
+              "cannot call `vchg_named`, which may add to or remove from `vlib.b.items` through "
+              "`vgb`, while a view of it is in use");
+    /* A lambda that changes the list through a local that was bound to
+     * the field. */
+    expect_b3(BEHIND "func f() -> Int {\n    val h = vlib.b\n"
+                     "    return vgb.hold(func() {\n        h.more()\n    })\n}\n",
+              "cannot call `VBook.more`, which may add to or remove from `vgb.items` through "
+              "`h`, while a view of it is in use");
+}
+
+void test_function_given_by_name_changes_behind_its_handle_parameter(void) {
+    expect_b3(BEHIND "func vhold(g: func(shared VBook) -> Void) -> Int {\n"
+                     "    return vgb.hold(func() {\n        g(vgb)\n    })\n}\n"
+                     "func f() -> Int {\n    return vhold(vtakes)\n}\n",
+              "cannot call `vtakes`, which may add to or remove from `vgb.items` through another "
+              "`shared` handle, while a view of it is in use");
+}
+
+void test_view_behind_a_handle_near_misses(void) {
+    /* A handle the function made and never gave away; an object that is
+     * not `shared`; another list of the object; two handles each bound to
+     * an object made for it. */
+    expect_verified(BEHIND "func f() -> Int {\n    val own: shared VBook = shared VBook()\n"
+                           "    return own.hold(vchg)\n}\n");
+    expect_verified(BEHIND "func f() -> Int {\n    var k = VBook()\n"
+                           "    return k.hold(vchg)\n}\n");
+    expect_verified(BEHIND "func f() -> Int {\n    return vlib.b.hold(vnote)\n}\n");
+    expect_verified(BEHIND "func f() -> Int {\n    val x: shared VBook = shared VBook()\n"
+                           "    val y: shared VBook = shared VBook()\n"
+                           "    return x.hold(func() {\n        y.more()\n    })\n}\n");
+}
+
+void test_view_behind_a_handle_reached_by_a_loop_a_pattern_or_an_argument(void) {
+    /* The function that changes reaches the object through the variable of
+     * a loop over handles, and through the binding of a pattern. */
+    expect_b3(BEHIND "val vbs: [shared VBook] = [vgb]\n"
+                     "func vloop() {\n    for b in vbs {\n        b.more()\n    }\n}\n"
+                     "func f() -> Int {\n    return vlib.b.hold(vloop)\n}\n",
+              "cannot call `vloop`, which may add to or remove from `vlib.b.items`, while a view of it is in use");
+    expect_b3(BEHIND "enum VSlot { Empty, Full(shared VBook) }\n"
+                     "var vslot: VSlot = VSlot.Full(vgb)\n"
+                     "func varm() {\n    match vslot {\n        VSlot.Full(e) -> { e.more() }\n"
+                     "        VSlot.Empty -> {}\n    }\n}\n"
+                     "func f() -> Int {\n    return vlib.b.hold(varm)\n}\n",
+              "cannot call `varm`, which may add to or remove from `vlib.b.items`, while a view of it is in use");
+    /* The view is written as an argument, of a list behind a handle read
+     * out of a field. */
+    expect_b3(BEHIND "func vshow(v: View[Int], g: func() -> Void) -> Int {\n    g()\n"
+                     "    return v[0]\n}\n"
+                     "func f() -> Int {\n    val x: shared VBook = shared VBook()\n"
+                     "    val l = VLib(x)\n"
+                     "    return vshow(l.b.items.view(), func() {\n        x.more()\n    })\n}\n",
+              "cannot call `VBook.more`, which may add to or remove from `l.b.items` through `x`, "
+              "while a view of it is in use");
+    /* Another list of the object, changed by a method of another object
+     * that keeps the handle: the element type alone decides nothing. */
+    expect_verified(BEHIND "object VNoter {\n    var b: shared VBook\n"
+                           "    init(b: shared VBook) {\n        self.b = b\n    }\n"
+                           "    func run() {\n        self.b.notes.push(5)\n    }\n}\n"
+                           "func f() -> Int {\n    var n = VNoter(vlib.b)\n"
+                           "    return vlib.b.hold(func() {\n        n.run()\n    })\n}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_callback_the_callee_calls_and_keeps);
@@ -1309,5 +1401,9 @@ int main(void) {
     RUN_TEST(test_callee_loops_over_the_view_it_is_given);
     RUN_TEST(test_view_near_misses);
     RUN_TEST(test_view_read_after_a_callee_changed_its_list);
+    RUN_TEST(test_view_behind_a_handle_read_out_of_a_field);
+    RUN_TEST(test_function_given_by_name_changes_behind_its_handle_parameter);
+    RUN_TEST(test_view_behind_a_handle_near_misses);
+    RUN_TEST(test_view_behind_a_handle_reached_by_a_loop_a_pattern_or_an_argument);
     return UNITY_END();
 }

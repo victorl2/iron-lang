@@ -1,0 +1,28 @@
+-- B3 (#2646): a view of a list behind a `shared` handle that has no name.
+-- The view is written as an argument, of a list behind a handle read out of
+-- a field, and the lambda beside it changes the list under a name.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[1].upper())
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+}
+object Lib {
+    var b: shared Book
+    init(b: shared Book) { self.b = b }
+}
+func show(v: View[String], f: func() -> Void) {
+    f()
+    println(v[1].upper())
+}
+//iron:borrow
+func main() {
+    val x: shared Book = shared Book()
+    val l = Lib(x)
+    show(l.b.items.view(), func() { x.more() })
+}

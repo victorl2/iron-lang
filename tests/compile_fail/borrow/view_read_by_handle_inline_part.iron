@@ -1,0 +1,27 @@
+-- B3 (#2646): a view of a list behind a `shared` handle that has no name.
+-- The receiver is a part of the object behind the handle.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+}
+object Outer {
+    var inner: Book
+    init() { self.inner = Book() }
+}
+object Reg {
+    var o: shared Outer
+    init() { self.o = shared Outer() }
+}
+var reg: Reg = Reg()
+func chg() { reg.o.inner.more() }
+//iron:borrow
+func main() {
+    reg.o.inner.flush(chg)
+}

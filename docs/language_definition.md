@@ -5989,6 +5989,61 @@ func main() {
     println(seen[0])
 }
 ```
+
+A `shared` handle that is read out of a field, a list element or the
+result of a call is a handle to an object nobody can name, and so are a
+`var` handle, a `val` bound to one of those, the variable of a loop over
+handles, the binding of a pattern, and the handle parameter of a lambda
+or of a function that is given as a value. A view of a list in an
+object behind a `shared` handle (the view a method takes of a list of its
+receiver, a view of a `shared` list) is held against a change made behind
+such a handle to an object of the same type, and a view that is held
+behind such a handle against a change made behind any handle of the type:
+the two may be one object, the read after the change is `E0377`, and the
+message says `may`. Two handles are known to be to two objects when each
+is a parameter that is no `var` (the call that gives one handle for both
+is `E0377`) or a `val` bound to a `shared T(...)` written there. A `val`
+bound so that is only ever used as the object of a field or of a method
+call (`x.items`, `x.add(line)`; not `x.copy()` or `x.weak()`, which give
+a second handle) is the only handle to its object: nothing that is done
+behind another handle changes it. An object that is not `shared`, another
+list of the same object and an object of another type are not affected.
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+object Book {
+    var lines: [String]
+    init() {
+        self.lines = ["bid 101.25 for 300 shares"]
+    }
+    func each(f: func() -> Void) {
+        val seen = self.lines.view()
+        f()
+        println(seen[0])
+    }
+    func add(line: String) {
+        self.lines.push(line)
+    }
+}
+
+object Desk {
+    var book: shared Book
+    init() {
+        self.book = shared Book()
+    }
+}
+
+var desk: Desk = Desk()
+
+func note() {
+    desk.book.add("ask 101.50 for 200 shares")
+}
+
+//iron:borrow
+func main() {
+    desk.book.each(note)
+}
+```
 <!-- /unreleased -->
 
 <!-- doctest-expect-error: E0377 -->

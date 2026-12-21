@@ -1,0 +1,1 @@
+error[E0377]: cannot call `chgb`, which may add to or remove from `gb.items` through another `shared` handle, while a view of it is in use
