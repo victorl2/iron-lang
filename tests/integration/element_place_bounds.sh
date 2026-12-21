@@ -29,11 +29,13 @@ for src in "$SRC"/*.iron; do
     line="$(grep -n 'println("not reached")' "$src" | cut -d: -f1)"
     line=$((line - 1))
     for mode in default release no-optimize; do
-        flags=()
-        [ "$mode" = default ] || flags=("--$mode")
+        # (no empty array: bash 3.2 on macOS calls "${flags[@]}" of one
+        # unbound under set -u, #2500)
+        flag=""
+        [ "$mode" = default ] || flag="--$mode"
         exe="$OUT/$name.$mode.bin"
         rm -f "$exe"
-        if ! (cd "$OUT" && "$IRONC" build "${flags[@]}" "$src" -o "$exe") > "$OUT/$name.$mode.build" 2>&1; then
+        if ! (cd "$OUT" && "$IRONC" build ${flag:+"$flag"} "$src" -o "$exe") > "$OUT/$name.$mode.build" 2>&1; then
             echo "FAIL $name ($mode): build failed"; cat "$OUT/$name.$mode.build"; fail=1; continue
         fi
         # (in a subshell: the shell's own report of the abort is not output)

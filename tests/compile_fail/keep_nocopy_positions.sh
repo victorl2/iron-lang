@@ -18,7 +18,8 @@ for f in keep_nocopy_shapes*.iron; do
     # Nothing compared is no comparison (#2243).
     [ -n "$want" ] || { echo "FAIL $f: no marked line was read"; fail=1; }
     for mode in "" --borrow-check=on --borrow-check=strict; do
-        out=$(timeout 60 "$IRONC" check $mode "$f" 2>&1)
+        # (no `timeout`: macOS has none, and ctest holds the time limit, #2500)
+        out=$("$IRONC" check $mode "$f" 2>&1)
         rc=$?
         [ "$rc" -eq 1 ] || { echo "FAIL $f ${mode:-default}: exit $rc, want 1"; fail=1; }
         got=$(printf '%s\n' "$out" | grep -A1 '^error' \
