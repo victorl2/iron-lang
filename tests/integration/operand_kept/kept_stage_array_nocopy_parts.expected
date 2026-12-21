@@ -1,0 +1,7 @@
+rack 38001
+rack 38002
+rack now 5
+shelf 38001 38002 now 5
+locked 76003 now 12
+quiet 38005
+quiet 38006

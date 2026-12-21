@@ -6694,7 +6694,25 @@ keeps an operand that is in use by value, in every mode:
   any of them stops the program when that would free a list, a map or a
   set the element owns. A stage over a temporary list, or
   over a local list that no closure shares, keeps nothing: no function
-  can name its elements.
+  can name its elements.<!-- unreleased --> An element that holds an interface value one of
+  whose implementors holds a `Box`, a lock, a channel or a `nocopy`
+  object is kept for its turn by what it owns, as the variable of a `for`
+  loop over the list is: the function reads the element it was handed
+  when a function value it runs replaces the element, or the interface
+  value in it, where it is. A fixed array or a bounded vector is in use
+  element by element here too, whether its elements hold a `Box`, a
+  lock, a channel or a `nocopy` object in a field of their own, hold
+  such an interface value or are one: the stage reads the elements it
+  was given, also when the object that holds the array is replaced, and
+  replacing an element while the stage runs stops the program when that
+  would free a `Box` the element or an implementor holds, as it does for
+  a list, a map or a set. In both, a part whose release runs code (a
+  lock, a channel, a `nocopy` object, an object with a `drop` block) is
+  guarded while the element is lent, as for any value lent by value:
+  replacing it stops the program. The value a `reduce` is started with is
+  the accumulator's own: a `shared` handle read from a variable is
+  another reference to what the variable names, and the variable keeps
+  its own.<!-- /unreleased -->
 - The function that `forEach`, `map`, `filter` or `reduce` is given is
   read once, before the first element, and kept for the whole stage, as
   the function value of an ordinary call is kept for the call. With

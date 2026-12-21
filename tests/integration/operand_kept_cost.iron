@@ -575,6 +575,87 @@ func kept_stage_bound_lambda(k: shared Stock) -> Int {
     k.bins.forEach(f)
     return stage_sum
 }
+-- #2623: an element that holds an interface value one of whose declared
+-- implementors holds a `Box` has no keep as an operand: the stage is the
+-- loop whose round keeps the element by what it owns, and that keep is
+-- taken out again for a lambda written at the stage and a function given
+-- by name that change no place that is not their own.
+interface Latch { readonly func width() -> Int }
+object Hasp impl Latch {
+    var tag: String
+    init(s: String) { self.tag = s }
+    readonly func width() -> Int { return self.tag.len() }
+}
+object Bolt impl Latch {
+    var tag: String
+    var b: Box[Int]
+    init(s: String) {
+        self.tag = s
+        self.b = Box(7)
+    }
+    readonly func width() -> Int { return self.tag.len() }
+}
+object Door {
+    var latch: Latch
+    var n: Int
+    init(i: Int) {
+        self.latch = Bolt(name(i))
+        self.n = i
+    }
+}
+object Hall {
+    var doors: [Door]
+    init() { self.doors = [Door(30), Door(31)] }
+}
+func door_size(d: Door) -> Int { return d.n }
+func door_size_then_rename(d: Door) -> Int {
+    g = name(32)
+    return d.n
+}
+-- #2623: a fixed array whose elements hold a lock is its elements: the
+-- stage keeps the bytes it read by what they own for as long as it runs,
+-- and that keep is taken out again where the function changes no place
+-- that is not its own.
+object Gatepost {
+    var tag: String
+    var n: Int
+    var m: Mutex[Int]
+    init(i: Int) {
+        self.tag = name(i)
+        self.n = i
+        self.m = Mutex(i)
+    }
+}
+var gateposts: [Gatepost; 2] = [Gatepost(33), Gatepost(34)]
+func post_size(p: Gatepost) -> Int { return p.n }
+func post_size_then_rename(p: Gatepost) -> Int {
+    g = name(35)
+    return p.n
+}
+func quiet_stage_array_lock_reader() -> Int {
+    gateposts.forEach(func(p: Gatepost) { stage_sum += post_size(p) })
+    return stage_sum
+}
+func kept_stage_array_lock_writer() -> Int {
+    gateposts.forEach(func(p: Gatepost) { stage_sum += post_size_then_rename(p) })
+    return stage_sum
+}
+func quiet_stage_latch_each_reader(k: shared Hall) -> Int {
+    k.doors.forEach(func(d: Door) { stage_sum += door_size(d) })
+    return stage_sum
+}
+func kept_stage_latch_each_writer(k: shared Hall) -> Int {
+    k.doors.forEach(func(d: Door) { stage_sum += door_size_then_rename(d) })
+    return stage_sum
+}
+func quiet_stage_latch_named_reader(k: shared Hall) -> Int { return k.doors.map(door_size).len() }
+func kept_stage_latch_named_writer(k: shared Hall) -> Int { return k.doors.map(door_size_then_rename).len() }
+func quiet_stage_latch_reduce_reader(k: shared Hall) -> Int {
+    return k.doors.reduce(0, func(a: Int, d: Door) -> Int { return a + door_size(d) })
+}
+func kept_stage_latch_reduce_writer(k: shared Hall) -> Int {
+    return k.doors.reduce(0, func(a: Int, d: Door) -> Int { return a + door_size_then_rename(d) })
+}
 -- The function a stage runs (#2377) is kept where another name can reach
 -- the place it is read from; a local only this function reaches, a lambda
 -- and a function of the program need nothing.
@@ -695,6 +776,12 @@ func main() {
             kept_stage_named_writer(sk) + quiet_stage_reduce_reader(sk) + kept_stage_reduce_writer(sk) +
             quiet_stage_enum_reader(sk) + kept_stage_enum_writer(sk) + kept_stage_bound_lambda(sk)
     println("{st}")
+    println("{quiet_stage_array_lock_reader() + kept_stage_array_lock_writer()}")
+    val hl = shared Hall()
+    val sl = quiet_stage_latch_each_reader(hl) + kept_stage_latch_each_writer(hl) +
+             quiet_stage_latch_named_reader(hl) + kept_stage_latch_named_writer(hl) +
+             quiet_stage_latch_reduce_reader(hl) + kept_stage_latch_reduce_writer(hl)
+    println("{sl}")
     val sx = [1, 2, 3]
     val sf = kept_stage_function_parameter(sx, stage_fn) + quiet_stage_function_lambda(sx) +
              quiet_stage_function_named(sx) + kept_stage_function_global(sx) + quiet_stage_function_local(sx) +

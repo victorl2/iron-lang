@@ -1,0 +1,45 @@
+-- #2623: a stage over a bounded vector whose elements hold a `Box` of
+-- their own beside an interface value with an implementor that holds
+-- one. The function is lent such an element by its address, and for an
+-- array that was the address of a copy of the bytes that nothing kept: a
+-- function that replaced the element read a freed string. The stage now
+-- keeps everything the bytes it read own for as long as it runs: the
+-- cells of the boxes are pinned, and freeing one stops the program.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Gate { readonly func size() -> Int }
+object Open impl Gate {
+    var t: String
+    init(s: String) { self.t = s }
+    readonly func size() -> Int { return self.t.upper().len() }
+}
+object Sealed impl Gate {
+    var t: String
+    var b: Box[Int]
+    init(s: String) {
+        self.t = s
+        self.b = Box(7)
+    }
+    readonly func size() -> Int { return self.t.upper().len() }
+}
+object Keeper {
+    var gate: Gate
+    var n: Int
+    var bx: Box[Int]
+    init(i: Int) {
+        self.gate = Sealed(name(i))
+        self.n = i
+        self.bx = Box(3)
+    }
+}
+var bv: [Keeper; <=4] = []
+func chg() { bv[0] = Keeper(5) }
+func main() {
+    bv.push(Keeper(1))
+    bv.push(Keeper(2))
+    println("before")
+    val r = bv.map(func(p: Keeper) -> Int {
+        chg()
+        return p.gate.size() * 1000 + p.n
+    })
+    println("not reached {r[0]}")
+}

@@ -5258,6 +5258,130 @@ verdict of `ironc check` changes: the checker already rejects these
 programs where it is on (E0377, "the function called is held to the
 same rule").
 
+**An element with an interface value that has a nocopy implementor
+(#2623).** `stage_element_is_kept_by_caller` asked `hold_kind`, which
+gives no keep to a value with a part that is never copied: such an
+operand is lent where it lies. That is true of a `Box`, a lock, a
+channel, a file or a `nocopy` object in the element's own bytes: the
+parameter of the function is then a pointer (`iron_type_lent_part`) and
+the function is handed the address of the element in the list (kept by
+what it owns when all it has of the kind is a `Box`, #2319; guarded for
+the call when the part is one whose release runs code, #2390). It is
+not true of an element
+whose only such part is an interface value one of whose declared
+implementors is or holds one (`iron_type_nocopy_part` counts the
+interface, `iron_type_lent_part` leaves interfaces out: an interface
+parameter stays a value): the function is handed the bytes, nothing
+kept them, and a function value the function ran that replaced the
+element, or the interface value in it, left the parameter naming freed
+memory, in a program every mode accepts (the checker does not follow a
+function value read out of a field, #1740). Whether the implementor is
+ever constructed makes no difference: the declaration decides the type.
+
+Such a stage is now lowered as its loop as well
+(`stage_element_kept_for_round`: `hold_kind` gives no keep, the element
+is not lent by address, and `round_keeps_nocopy` says the round keeps
+it). The call of the function in that loop has no operand keep to take,
+so the loop is not exempted from the keep of its round, as the loop of
+every other stage is (`stage_loop` in the lowering of `for`): the
+variable is kept by `keep_for_round` exactly as the variable of
+`for x in xs` is since #2360 and #2381, by what the element owns, with
+the places of its interface values held for the round (#2326). Where
+that keep has none to give (a part the walk of the round does not
+reach, `ROUND_PARTS_UNREACHED`), the stage has none either, as the
+`for` loop has none.
+
+- A fixed array or a bounded vector (`stage_array_kept_whole`): an
+  array is its elements, so nothing in it is lent where it lies. Both
+  loops read a copy of the bytes: the emitter's loop lent a function the
+  address of an element in that copy, and the loop of the stage read its
+  variable out of it. `hold_kind` of the array gives no keep when any
+  part of an element is never copied, so `HOLD_PARTS` did nothing and
+  nothing kept what the copy named. That is every array whose elements
+  hold such an interface value, are one (each round held the place of
+  its own element only, so replacing a later element left its round a
+  freed value), hold one beside a `Box` of their own, or hold a lock, a
+  channel or a `nocopy` object without any interface value: all of them
+  read freed memory when a function replaced an element. The stage is
+  now lowered as its loop for every such array and takes the keep
+  itself: `$lent_pin` on the bytes it read (the walk of
+  `emit_lent_stmt`, which reaches every part since #2360 and #2381), in
+  a slot that the loop then goes over as a local of the stage. The loop
+  reads the slot and not the value that was stored in it, because the
+  emitter renders a read of an element of a loaded array as a read of
+  the place when the element is lent by its address, and the place may
+  have been written, or freed with the object behind a `shared` handle
+  that holds the array. Where an interface value in the bytes can lie
+  behind a pointer the keep is the one that copies that cell for the
+  slot (#2088).
+  The keep lasts for the stage, not for a round, so a function that
+  replaces an element after it has read its parameter for the last time
+  stops at the pin when the element or an implementor in it holds a
+  `Box` (the cell is pinned), where a list goes on: that is what an
+  array of elements that own a list has done since #2266. Before, such
+  a program ran when the replacement came after the last read and read
+  freed memory when it came before
+  (`stopped_stage_array_of_interface.iron`,
+  `stopped_stage_array_interface_beside_box.iron`).
+  The guard of #2390 is taken beside the keep, as before: the operand
+  of such an array has one where a part of an element is released by
+  code (a lock, a channel, a `nocopy` object, an object with a `drop`
+  block, an implementor that is or holds one), and replacing that part
+  in the place stops the program ("a part of a value that is in use was
+  released"). The guard alone left what it does not watch: a `String`
+  beside the lock, the object that holds the array replaced behind a
+  `shared` handle (the function read the freed object), and every part
+  of an element whose implementors release nothing by code, which has
+  no guard at all (`kept_stage_array_nocopy_parts.iron`). A `for` loop
+  over such an array is not changed here: its variable still reads the
+  copy that nothing keeps (#2136, #2398).
+  One kind of program that ran before is stopped now: over an array of
+  interface values, or of elements that hold one beside a lock, each
+  round held the place of the interface value it was handed, so a
+  function that replaced it went on (and one that replaced a later
+  element read freed memory); with an implementor that holds a `Box`
+  the cell is now pinned for the stage. 15 of the 4,563 programs of the
+  new matrix kinds are of this kind (#2670). Keeping the place of every
+  element for the stage, or reading each element where it lies as a
+  list does, would let them run; both need the loop over an array to
+  read its elements in place, which is the open question of #2136.
+- The start value of a `reduce` (the same loop, #2266): a handle read
+  from a binding was stored in the accumulator without a count, the
+  first round released it when the result replaced it, and the binding
+  released it again. It takes a count as a `var` does
+  (`rc_expr_transfers_ownership`). This was reachable on main for every
+  stage that was the loop already (a list of objects that hold an
+  interface value) and became reachable for the kinds above
+  (`kept_stage_reduce_handle.iron`).
+- `filter` over such a list is rejected (E0286: the element cannot be
+  copied), as before.
+- Taken out again: `iron_lir_prune_round_keeps` asked
+  `iron_lir_instr_changes_shared` about every instruction of the round,
+  for which a call of a function value is always a change, so the keep
+  of the round of a stage would never have been removed. It now takes
+  the call of a function value made right there (a `MAKE_CLOSURE` of
+  this function: the lambda written at the stage, the thunk of a
+  function given by name) to change what the body of that lambda
+  changes, by its entry in the table
+  (`round_made_function_changes_nothing`), which is what
+  `iter_instr_may_change_list` does for the other keeps. The same holds
+  for `f(x)` in the round of any `for` loop of a function that made `f`
+  itself. A function that calls a method through an interface is taken
+  to change a place, as everywhere (`quiet_stage_latch_*` and
+  `kept_stage_latch_*` in `operand_kept_cost.iron`).
+
+What a program sees: the function reads the element it was handed; what
+was replaced is released when the round is over. An element that also
+owns a list, a map or a set, and an array whose elements own the cell
+of a `Box`, stop at the pin when the replacement would free the buffer
+or the cell (`stopped_stage_nocopy_implementor_array.iron`). Of the
+4,563 programs the twenty `gate_*` and `part_*` kinds add to
+`tests/integration/stage_keep/matrix.py`, 813 read freed memory before
+(2,472 ran to the end, 876 were stopped by a pin and 402 by the guard
+of #2390); now 3,057 run to the end, 1,056 are stopped by a pin and 450
+by the guard, and 15 that ran to the end before are stopped by a pin
+(above). No verdict of `ironc check` changes.
+
 **The function a stage runs (#2377).** The loop above retains the
 function value for as long as it runs. The emitter's loop, which every
 other stage still is (an element the function holds itself or that owns

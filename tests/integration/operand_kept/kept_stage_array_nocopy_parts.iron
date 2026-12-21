@@ -1,0 +1,78 @@
+-- #2623: a stage over a fixed array or a bounded vector whose elements
+-- hold, in their own bytes, a part that is never copied: a `nocopy`
+-- object, a lock. No operand keep answers for such an array, and an array
+-- is its elements: nothing in it is lent where it lies. The stage keeps
+-- the bytes it read by what they own for as long as it runs and loops
+-- over them, so its function reads the elements the stage was given:
+--   - the object the array is a field of, behind a `shared` handle, is
+--     replaced in the first round (the function read the freed object);
+--   - the same with the object in a global (the later rounds read the
+--     elements of the new object);
+--   - a String beside a lock in the element is replaced where it is.
+-- (Replacing the element itself, or its lock, while it is lent stops the
+-- program: #2390, the `part_*` kinds of stage_keep/matrix.py.)
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Single {
+    var t: String
+    var n: Int
+    init(i: Int) {
+        self.t = name(i)
+        self.n = i
+    }
+}
+object Locked {
+    var t: String
+    var n: Int
+    var m: Mutex[Int]
+    init(i: Int) {
+        self.t = name(i)
+        self.n = i
+        self.m = Mutex(3)
+    }
+}
+object Rack {
+    var v: [Single; 2]
+    init(i: Int) { self.v = [Single(i), Single(i + 1)] }
+}
+object Shelf {
+    var v: [Single; <=4]
+    init(i: Int) {
+        self.v = []
+        self.v.push(Single(i))
+        self.v.push(Single(i + 1))
+    }
+}
+var round = 0
+var rack = shared Rack(1)
+var shelf = Shelf(1)
+var locked: [Locked; 2] = [Locked(1), Locked(2)]
+func change_rack() { rack = shared Rack(5) }
+func change_shelf() { shelf = Shelf(5) }
+func change_tag() {
+    locked[0].t = "another name"
+    locked[1].t = "yet another name"
+}
+func main() {
+    rack.v.forEach(func(p: Single) {
+        if round == 0 { change_rack() }
+        round += 1
+        println("rack {p.t.upper().len() * 1000 + p.n}")
+    })
+    println("rack now {rack.v[0].n}")
+    round = 0
+    val lens = shelf.v.map(func(p: Single) -> Int {
+        if round == 0 { change_shelf() }
+        round += 1
+        return p.t.upper().len() * 1000 + p.n
+    })
+    println("shelf {lens[0]} {lens[1]} now {shelf.v[0].n}")
+    round = 0
+    val sum = locked.reduce(0, func(a: Int, p: Locked) -> Int {
+        if round == 0 { change_tag() }
+        round += 1
+        return a + p.t.upper().len() * 1000 + p.n
+    })
+    println("locked {sum} now {locked[0].t.len()}")
+    -- A function that changes nothing reads the same.
+    rack.v.forEach(func(p: Single) { println("quiet {p.t.upper().len() * 1000 + p.n}") })
+}
