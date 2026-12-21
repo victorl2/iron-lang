@@ -895,6 +895,7 @@ more specific one does, and the other stays silent:
 | Store | Reported as | Not as | Pinned by |
 |---|---|---|---|
 | a view kept in a field, a global or a `shared` object | `E0369`, on every build | `E0378` (`report_long` returns for a view and for an object with a view field) | `longlived_stored_view`, and every `E0369` fixture in `borrow_corpus.sh` |
+| a view kept as the payload of an enum (#2615): the declaration of the enum, and a value of a generic enum whose type argument is a view | `E0369`, on every build (`check_enum_payloads` and `typepos_visit` in `view_check.c`) | `E0377` at the change of the list: the hold of a view (#2228) ends where the view is wrapped, so no rule followed it through the enum | `view_enum_shapes*` (`test_view_enum_positions`), `conventional/reject/enums/view_kept_in_enum` |
 | a pointer to a local sent on a channel, also when the channel is a global or outlives the local | `E0379` (B7) | `E0378`, `E0376` | `longlived_channel_send`, `thread_send_pointer`, `longlived_global_channel_send`, `longlived_channel_outlives_local` |
 | a pointer to a local captured by a task that is not awaited | `E0379` (B7) | `E0378` | `longlived_unawaited_task`, `thread_capture_pointer` |
 | a list given a second owner, a `nocopy` value captured or copied into a `shared` allocation | `E0328`, `E0286`, on every build | `E0378` | `borrow_corpus.sh`, `rc_nocopy_binding.iron`, `rc_nocopy_get.iron` |
@@ -4580,7 +4581,8 @@ marked where it is declared (`round_mark_owned`: its slot, or the value
 it was bound to when that value was made by the declaration). A binding
 and an assignment copy (a count for a `String`, a handle or a function
 value; a list is never duplicated implicitly, E0328), and a view is
-stored in no field, tuple, optional, list or closure (E0369), so a view
+stored in no field, tuple, optional, list, enum payload or closure
+(E0369; the enum payload since #2615), so a view
 or a pointer in a local is the one way a local can still name memory of
 the element. A view bound in the round keeps it while the view can be
 read (`borrow_for_element_stops/view_read_after_change.iron` stops at

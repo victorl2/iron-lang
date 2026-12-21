@@ -1,0 +1,33 @@
+-- Only a declared type takes the name of a view type (#2615). A global, a
+-- function or an enum variant spelled Bytes, View or ViewMut (as the
+-- variant MysqlValue.Bytes of the standard library is) leaves the payload
+-- of a generic enum a view, and the declaration is E0369 all the same.
+val Bytes: Int = 3
+
+func View() -> Int {
+    return 1
+}
+
+enum Kind {
+    ViewMut,
+    Other,
+}
+
+enum Packet[T] {
+    Data(Bytes, T), // E0369
+    End,
+}
+
+enum Window[T] {
+    Over(View[T]), // E0369
+    Off,
+}
+
+enum Writer[T] {
+    Into(ViewMut[T]), // E0369
+    Nowhere,
+}
+
+func main() {
+    println("{Bytes} {View()}")
+}

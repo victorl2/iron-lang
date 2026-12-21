@@ -1,0 +1,33 @@
+-- A generic enum whose payload is its type parameter holds a view when the
+-- parameter is one (#2615). E0369 on every build wherever the type is
+-- written, and where the value is made with no type written at all: the
+-- subject of a `match`, an argument.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+
+enum Opt[T] {
+    Some(T),
+    Nothing,
+}
+
+func make() -> Opt[View[String]] { // E0369
+    return Opt.Nothing
+}
+
+func show(o: Opt[View[String]]) { // E0369
+    println("shown")
+}
+
+//iron:borrow
+func main() {
+    match Opt.Some(xs.view()) { // E0369
+        Opt.Some(v) -> {
+            grow()
+            println(v[0].upper())
+        }
+        Opt.Nothing -> {}
+    }
+    val kept: Opt[Bytes] = Opt.Nothing // E0369
+    println("done")
+}

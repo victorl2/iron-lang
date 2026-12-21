@@ -914,7 +914,10 @@ ell 104
 ```
 
 A view cannot be stored in a field, global, list, map, nullable, tuple,
-closure or detached task (`E0369`). A function may return a view only when
+closure or detached task (`E0369`).<!-- unreleased --> Nor is a view the payload of an enum:
+the declaration of an enum with such a payload is the error, as a field
+of that type is, and so is a value of a generic enum whose type argument
+is a view.<!-- /unreleased --> A function may return a view only when
 it has exactly one view, String or list parameter, and the result comes from
 that parameter. While a view is live, its source cannot be reassigned,
 resized, taken, passed to a `var` parameter or mutated directly (`E0370`);

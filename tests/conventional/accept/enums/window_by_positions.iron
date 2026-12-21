@@ -1,0 +1,67 @@
+// What a program writes instead of a view kept in an enum (#2615): the
+// enum holds the positions and the list stays where it is, so the window
+// survives the growth of the list. Beside it, payloads that only look
+// like views and are accepted: a type parameter named Bytes, and a
+// function that takes a view.
+func line(i: Int) -> String {
+    return "line number {i} of the input, long enough for the heap"
+}
+
+var lines: [String] = [line(1), line(2)]
+
+func read_more() {
+    for i in range(100) {
+        lines.push(line(i))
+    }
+}
+
+enum Window {
+    Over(Int, Int),
+    Closed,
+}
+
+enum Packet[Bytes] {
+    Data(Bytes),
+    End,
+}
+
+enum Reader {
+    With(func(View[String]) -> Int),
+    Without,
+}
+
+func total(v: View[String]) -> Int {
+    var n = 0
+    for i in range(v.len()) {
+        n += v[i].len()
+    }
+    return n
+}
+
+func main() {
+    val w = Window.Over(0, 2)
+    read_more()
+    match w {
+        Window.Over(first, end) -> {
+            val v = lines.view()
+            println(v[first].upper())
+            println("{end - first} of {v.len()}")
+        }
+        Window.Closed -> {}
+    }
+
+    val p: Packet[String] = Packet.Data("payload")
+    match p {
+        Packet.Data(d) -> { println(d) }
+        Packet.End -> {}
+    }
+
+    val r = Reader.With(total)
+    match r {
+        Reader.With(f) -> {
+            val own: [String] = [line(3), line(4)]
+            println("{f(own.view())}")
+        }
+        Reader.Without -> {}
+    }
+}
