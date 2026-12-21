@@ -1,0 +1,149 @@
+-- #2398: a value that is replaced while a match or an operation holds it
+-- is parked and released when the hold ends. The guard of the round that
+-- reads it ends with the last read of the loop variable, which can be
+-- before the hold ends: the value is then released without a stop, over
+-- an array of fixed size and over a list alike. The element itself, a
+-- field of it, and an interface value given to a callee.
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+enum Slot { Empty, Full(Res) }
+object Holder {
+    var slot: Slot
+    var n: Int
+    init(i: Int) {
+        self.slot = Slot.Full(Res(i))
+        self.n = i
+    }
+}
+interface Shape { readonly func label() -> String }
+object Small impl Shape {
+    var r: Res
+    init(i: Int) { self.r = Res(i) }
+    readonly func label() -> String { return "{self.r.label}!" }
+}
+object Big impl Shape {
+    var a: Res
+    var b: Res
+    var n: Int
+    init(i: Int) {
+        self.a = Res(i)
+        self.b = Res(i + 1)
+        self.n = i
+    }
+    readonly func label() -> String { return "{self.b.label}?" }
+}
+object Bench {
+    var fa: [Slot; 2]
+    var xs: [Slot]
+    var hf: [Holder; 2]
+    var hx: [Holder]
+    var sf: [Shape; 2]
+    var sx: [Shape]
+    var hook: func(Int) -> Void
+    init() {
+        self.fa = [Slot.Full(Res(1)), Slot.Full(Res(2))]
+        self.xs = [Slot.Full(Res(11)), Slot.Full(Res(12))]
+        self.hf = [Holder(21), Holder(22)]
+        self.hx = [Holder(31), Holder(32)]
+        self.sf = [Small(41), Big(42)]
+        self.sx = [Small(51), Big(52)]
+        self.hook = func(i: Int) {}
+    }
+    func show(s: Shape, i: Int) -> Int {
+        self.hook(i)
+        println("shape {s.label()}")
+        return i
+    }
+    func fixed() {
+        var i = 0
+        for s in self.fa {
+            match s {
+                Slot.Full(r) -> {
+                    self.hook(i)
+                    println("fixed {r.label}")
+                }
+                Slot.Empty -> { println("fixed empty") }
+            }
+            i = i + 1
+        }
+    }
+    func list() {
+        var i = 0
+        for s in self.xs {
+            match s {
+                Slot.Full(r) -> {
+                    self.hook(i)
+                    println("list {r.label}")
+                }
+                Slot.Empty -> { println("list empty") }
+            }
+            i = i + 1
+        }
+    }
+    func fixed_field() {
+        var i = 0
+        for h in self.hf {
+            match h.slot {
+                Slot.Full(r) -> {
+                    self.hook(i)
+                    println("fixed field {r.label}")
+                }
+                Slot.Empty -> { println("fixed field empty") }
+            }
+            i = i + 1
+        }
+    }
+    func list_field() {
+        var i = 0
+        for h in self.hx {
+            match h.slot {
+                Slot.Full(r) -> {
+                    self.hook(i)
+                    println("list field {r.label}")
+                }
+                Slot.Empty -> { println("list field empty") }
+            }
+            i = i + 1
+        }
+    }
+    func fixed_shape() {
+        var i = 0
+        for s in self.sf {
+            val k = self.show(s, i)
+            i = i + 1
+        }
+    }
+    func list_shape() {
+        var i = 0
+        for s in self.sx {
+            val k = self.show(s, i)
+            i = i + 1
+        }
+    }
+}
+var bench = Bench()
+func empty_fixed(i: Int) { bench.fa[i] = Slot.Empty }
+func empty_list(i: Int) { bench.xs[i] = Slot.Empty }
+func empty_fixed_field(i: Int) { bench.hf[i].slot = Slot.Empty }
+func empty_list_field(i: Int) { bench.hx[i].slot = Slot.Empty }
+func swap_fixed_shape(i: Int) { bench.sf[i] = Small(i + 60) }
+func swap_list_shape(i: Int) { bench.sx[i] = Small(i + 70) }
+func main() {
+    bench.hook = empty_fixed
+    bench.fixed()
+    bench.hook = empty_list
+    bench.list()
+    bench.hook = empty_fixed_field
+    bench.fixed_field()
+    bench.hook = empty_list_field
+    bench.list_field()
+    bench.hook = swap_fixed_shape
+    bench.fixed_shape()
+    bench.hook = swap_list_shape
+    bench.list_shape()
+    println("end")
+}

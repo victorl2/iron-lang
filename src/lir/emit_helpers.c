@@ -2019,12 +2019,6 @@ void emit_ensure_iface_glue(EmitCtx *ctx, const Iron_Type *it, bool drop) {
     }
     Iron_StrBuf *sb = &ctx->lifted_funcs;
     iron_strbuf_appendf(sb, "static void %s_%s(%s *self) {\n", ic, drop ? "drop" : "copied", ic);
-    /* With an object that has a `drop` block in an implementor, inside the
-     * element a round of a `for` loop guards: not parked below, for the
-     * end of the arm or the operation would run the block under the round
-     * (#2382). */
-    if (drop && emit_type_drop_part(ctx, it))
-        iron_strbuf_appendf(sb, "    IRON_LENT_ROUND_CHECK(self, sizeof(*self));\n");
     if (drop) iron_strbuf_appendf(sb, "    IRON_RECV_PIN_CHECK(self);\n"
         /* An arm of a type match that views the value at this address
          * goes on reading it: it is parked for the arm (#2019). So does an

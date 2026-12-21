@@ -5824,6 +5824,32 @@ compiled code", below):
   replaced: its `drop` block runs then, and its round reads the element
   the list has then. A part of the element without a `drop` block may
   change under the round.
+- A loop over an array of fixed size or a bounded vector reads every
+  element out of the copy of the array it took when it started, so the
+  same holds there for every element the loop has not finished reading:
+  the element of the round under way and those of the rounds to come. An
+  object with a `drop` block that is such an element, or that it holds by
+  value, is not replaced, dropped or moved out where the array lies; the
+  program stops as above. An element whose round is over may be replaced,
+  and so may the element of the round under way once its variable is no
+  longer read. A bounded vector may gain elements, at its end or in
+  between. A list the array is an element of may grow, and may gain and
+  lose other elements, under the loop; clearing or sorting it, or
+  removing the element the array is in, stops the program, and a list
+  kept in columns (`layout: soa`) may not change at all. Assigning an
+  element that holds no such object at the moment (an optional that is
+  null) is not stopped. `forEach`, `map`, `filter` and `reduce` over such
+  an array are that loop: the function they are given may replace the
+  elements it has been handed already, and not the one it is reading.
+- A value that is replaced while a `match` or an operation holds it
+  (the subject of the `match`, an operand lent by value, a receiver) is
+  released when the `match` or the operation is over. The same holds
+  then: when a round that has not finished reading the value is still
+  running, of a loop over a list, an array of fixed size or a bounded
+  vector, an object with a `drop` block in the value is not released and
+  the program stops as above. A round that is done with its variable,
+  because the `match` or the operation was the last to read it, stops
+  nothing.
 <!-- /unreleased -->
 
 The element is kept while the round can still read it: until the loop
@@ -5842,7 +5868,7 @@ or an element of something it did not create, or that makes such an
 assignment itself. Every other loop compiles to the code it compiled to
 before. Not kept yet: the variable of a loop over an array of fixed size
 or a bounded vector, and an element that holds an interface value or is
-an enum whose payload has a `drop` or `copy` block<!-- unreleased --> (an object with a `drop` block in such an element is not released under its round all the same: the program stops as described above)<!-- /unreleased -->.
+an enum whose payload has a `drop` or `copy` block<!-- unreleased --> (an object with a `drop` block in such an element, or in an element of such an array, is not released under the loop all the same: the program stops as described above)<!-- /unreleased -->.
 
 A view is held by itself as well, whether or not a loop is over it: from
 where it is taken to where it is last read, in the order of section 2.3.1.

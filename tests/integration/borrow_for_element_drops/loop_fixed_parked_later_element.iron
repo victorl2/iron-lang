@@ -1,0 +1,54 @@
+-- #2398: the first round gives the element of the second round to a
+-- function by value, and the function replaces that element. The value
+-- is parked for the call and released when the call ends, before the
+-- round that reads it out of the loop's copy has run. The guard of the
+-- loop goes to the parked value with it and stops the release.
+-- Default build only: the checker rejects the change under the loop (E0377).
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+interface Shape { readonly func label() -> String }
+object Small impl Shape {
+    var r: Res
+    init(i: Int) { self.r = Res(i) }
+    readonly func label() -> String { return "{self.r.label}!" }
+}
+object Big impl Shape {
+    var a: Res
+    var b: Res
+    var n: Int
+    init(i: Int) {
+        self.a = Res(i)
+        self.b = Res(i + 1)
+        self.n = i
+    }
+    readonly func label() -> String { return "{self.b.label}?" }
+}
+var fa: [Shape; 2] = [Small(1), Big(10)]
+var armed = false
+func change(i: Int) {
+    if armed { fa[i] = Small(60) }
+}
+func use(s: Shape, i: Int) -> Int {
+    change(i)
+    return i
+}
+func walk() {
+    var i = 0
+    for s in fa {
+        if i == 0 {
+            val k = use(fa[1], 1)
+        }
+        println("read {s.label()}")
+        i = i + 1
+    }
+}
+func main() {
+    walk()
+    println("before")
+    armed = true
+    walk()
+}

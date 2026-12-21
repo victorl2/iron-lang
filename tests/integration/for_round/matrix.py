@@ -49,6 +49,17 @@ builds each in the default mode and runs it under valgrind. A program
     block, and it or that part is replaced. No `drop` block has run when
     the program stops.
 
+For the kinds that are, or hold in their own bytes, an object with a
+`drop` block, the same programs are written over an array of fixed size
+and over a bounded vector as well (#2398; `fixed` and `bounded` at the end
+of the name). Such a loop reads every element out of a copy of the array
+it took when it started and guards the elements it has not finished
+reading, so the element of a later round counts like that of the round
+under way: both targets are stopped by the guard, before a `drop` block
+runs. A third target, `done`, replaces the element of the round before,
+which no round reads again: the program runs to its end and prints what
+the elements were when the loop started.
+
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
             [--expect-unkept]
 
@@ -242,9 +253,17 @@ EXITS = ('end', 'continue', 'break', 'return')
 N = 3
 
 
-def program(kind, place, route, change, target, exit_):
+# The containers of #2398, their places and their third target.
+CONTAINERS = ('fixed', 'bounded')
+ARRAY_PLACES = ('self', 'handle', 'param', 'local')
+
+
+def program(kind, place, route, change, target, exit_, container='list'):
     decls, ty, mk, read, _, changes = KINDS[kind]
     stmt, _ = changes[change]
+    if target == 'done':
+        stmt = 'if t >= 0 {{ ' + stmt + ' }}'
+    arr = {'list': f'[{ty}]', 'fixed': f'[{ty}; {N}]', 'bounded': f'[{ty}; <= {N + 1}]'}[container]
     lst = {'self': 'store.xs', 'handle': 'store.inner.xs', 'param': 'given', 'byvalue': 'given', 'local': 'xs', 'localview': 'm'}[place]
     at = f'{lst}[t]'
     out = ['func name(i: Int) -> String { return "name number {i} long enough for the heap" }',
@@ -266,11 +285,11 @@ object Changer impl Agent {{
     }}
 }}
 object Inner {{
-    var xs: [{ty}]
+    var xs: {arr}
     init() {{ self.xs = [{", ".join(mk.format(i=i + 1) for i in range(N))}] }}
 }}
 object Store {{
-    var xs: [{ty}]
+    var xs: {arr}
     var inner: shared Inner
     var hook: func(Int) -> Void
     var agent: Agent
@@ -285,10 +304,10 @@ object Store {{
     local = ''
     if place in ('local', 'localview'):
         call = 'change_in(mine, i)' if place == 'local' else 'change_in(m, i)'
-        local = f'        var mine: [{ty}] = [{", ".join(mk.format(i=i + 1) for i in range(N))}]\n'
+        local = f'        var mine: {arr} = [{", ".join(mk.format(i=i + 1) for i in range(N))}]\n'
         if place == 'localview':
             local += '        val m = mine.view_mut()\n'
-    params = {'param': 'var xs: [' + ty + ']', 'byvalue': 'xs: [' + ty + ']'}.get(place, '')
+    params = {'param': 'var xs: ' + arr, 'byvalue': 'xs: ' + arr}.get(place, '')
     tail = {'end': '',
             'continue': '            if i == 1 { continue }\n',
             'break': '            if i == 2 { break }\n',
@@ -304,10 +323,10 @@ object Store {{
     }}
 }}
 var store = Store()
-var given: [{ty}] = [{", ".join(mk.format(i=i + 1) for i in range(N))}]
+var given: {arr} = [{", ".join(mk.format(i=i + 1) for i in range(N))}]
 {'func change(i: Int) {}' if place in ('local', 'localview') else ''}
-func {'change_in(var xs: [' + ty + '], i: Int)' if place == 'local' else 'change_in(m: ViewMut[' + ty + '], i: Int)' if place == 'localview' else 'change(i: Int)'} {{
-    val t = {'i' if target == 'own' else f'(i + 1) % {N}'}
+func {'change_in(var xs: ' + arr + ', i: Int)' if place == 'local' else 'change_in(m: ViewMut[' + ty + '], i: Int)' if place == 'localview' else 'change(i: Int)'} {{
+    val t = {'i' if target == 'own' else 'i - 1' if target == 'done' else f'(i + 1) % {N}'}
     {stmt.format(at=at, v='(10 + i)')}
 }}
 func main() {{
@@ -318,14 +337,17 @@ func main() {{
     return '\n'.join(x for x in out if x) + '\n'
 
 
-def expected(kind, change, target, exit_, place='self'):
+def expected(kind, change, target, exit_, place='self', container='list'):
     """The lines the program prints, None when the pin stops it, GUARD
     when the guard of the round does."""
     _, _, _, _, model, changes = KINDS[kind]
     _, effect = changes[change]
     if effect in ('guard', 'tok'):
-        # the guard is on what the variable of the round under way reads
-        if target == 'own':
+        # the guard is on what the variable of the round under way reads,
+        # and, for a loop over an array of fixed size or a bounded vector,
+        # on what the rounds to come will read (the first round replaces
+        # the element of the second)
+        if target == 'own' or (target == 'next' and container != 'list'):
             return GUARD
         effect = 'new' if effect == 'guard' else 'tok'
     if effect == 'stop':
@@ -359,11 +381,13 @@ def expected(kind, change, target, exit_, place='self'):
     done = None
     for r in range(N):
         at_start = state[r]
-        t = r if target == 'own' else (r + 1) % N
+        t = r if target == 'own' else r - 1 if target == 'done' else (r + 1) % N
         v = 10 + r
         old = state[t]
         base = old[0] if old[1] in ('whole', 'leaf', 'null') else old[0][1] if old[1] == 'tok' else old[0][0]
-        if effect in ('new', 'leaf', 'null'):
+        if t < 0:
+            pass    # `done` in the first round: no round is over yet
+        elif effect in ('new', 'leaf', 'null'):
             state[t] = (v, {'new': 'whole'}.get(effect, effect))
             drops += 1
         elif effect == 'sym':
@@ -410,10 +434,23 @@ def cases():
                     for target in TARGETS:
                         for exit_ in EXITS:
                             yield kind, place, route, change, target, exit_
+    # #2398, after the others so that the programs --stride picked before
+    # are the same.
+    for container in CONTAINERS:
+        for kind in COUNTED:
+            for change in KINDS[kind][5]:
+                for place in ARRAY_PLACES:
+                    for route in ROUTES:
+                        if place == 'local' and route != 'callee':
+                            continue
+                        for target in TARGETS + ('done',):
+                            for exit_ in EXITS:
+                                yield kind, place, route, change, target, exit_, container
 
 
 def run_one(ironc, work, case, expect_unkept):
-    kind, place, route, change, target, exit_ = case
+    kind, place, route, change, target, exit_ = case[:6]
+    container = case[6] if len(case) > 6 else 'list'
     tag = '_'.join(case)
     src = os.path.join(work, tag + '.iron')
     with open(src, 'w') as f:
@@ -434,7 +471,7 @@ def run_one(ironc, work, case, expect_unkept):
                         '--errors-for-leak-kinds=definite,indirect', exe],
                        capture_output=True, text=True, timeout=600)
     os.remove(exe)
-    want = expected(kind, change, target, exit_, place)
+    want = expected(kind, change, target, exit_, place, container)
     bad = None
     if 'Invalid ' in p.stderr or 'definitely lost' in p.stderr or p.returncode == 77:
         bad = 'memory error:\n' + p.stderr[:900]

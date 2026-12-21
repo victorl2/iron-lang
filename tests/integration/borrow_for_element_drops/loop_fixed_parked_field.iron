@@ -1,0 +1,46 @@
+-- #2398: a field of the element of an array of fixed size is matched where
+-- it lies, and the arm replaces it. The old value of the field is parked
+-- and released when the arm ends; the round reads the field out of its
+-- variable again after that. The guard of the element stands on the
+-- parked value as well and stops the release.
+-- Default build only: the checker rejects the change under the loop (E0377).
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+enum Slot { Empty, Full(Res) }
+object Holder {
+    var slot: Slot
+    var n: Int
+    init(i: Int) {
+        self.slot = Slot.Full(Res(i))
+        self.n = i
+    }
+}
+var fa: [Holder; 2] = [Holder(1), Holder(2)]
+var armed = false
+func change(i: Int) {
+    if armed { fa[i].slot = Slot.Empty }
+}
+func walk() {
+    var i = 0
+    for h in fa {
+        match h.slot {
+            Slot.Full(r) -> { change(i) }
+            Slot.Empty -> { println("empty") }
+        }
+        match h.slot {
+            Slot.Full(r) -> { println("read {r.label}") }
+            Slot.Empty -> { println("empty") }
+        }
+        i = i + 1
+    }
+}
+func main() {
+    walk()
+    println("before")
+    armed = true
+    walk()
+}

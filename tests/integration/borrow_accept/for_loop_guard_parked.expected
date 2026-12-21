@@ -1,0 +1,31 @@
+fixed tok 1 long enough for the heap
+drop tok 1 long enough for the heap
+fixed tok 2 long enough for the heap
+drop tok 2 long enough for the heap
+list tok 11 long enough for the heap
+drop tok 11 long enough for the heap
+list tok 12 long enough for the heap
+drop tok 12 long enough for the heap
+fixed field tok 21 long enough for the heap
+drop tok 21 long enough for the heap
+fixed field tok 22 long enough for the heap
+drop tok 22 long enough for the heap
+list field tok 31 long enough for the heap
+drop tok 31 long enough for the heap
+list field tok 32 long enough for the heap
+drop tok 32 long enough for the heap
+shape tok 41 long enough for the heap!
+drop tok 41 long enough for the heap
+shape tok 43 long enough for the heap?
+drop tok 43 long enough for the heap
+drop tok 42 long enough for the heap
+shape tok 51 long enough for the heap!
+drop tok 51 long enough for the heap
+shape tok 53 long enough for the heap?
+drop tok 53 long enough for the heap
+drop tok 52 long enough for the heap
+end
+drop tok 70 long enough for the heap
+drop tok 71 long enough for the heap
+drop tok 60 long enough for the heap
+drop tok 61 long enough for the heap

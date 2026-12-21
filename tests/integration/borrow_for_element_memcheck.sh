@@ -103,6 +103,25 @@
 #       panic the fixture names in a `-- Panic:` line (take(), pop()),
 #       with no invalid read and before any `drop` block runs: the program
 #       prints `before` and no line of a `drop` block after it.
+#       The fixtures named loop_* are loops over an array of fixed size
+#       or a bounded vector (#2398), which read a copy of the array and
+#       guard every element they have not finished reading: a later
+#       round's element counts as well.
+#   borrow_accept/for_loop_guard_near_misses.iron   what such a loop goes
+#       on doing: an element whose round is over replaced, the list the
+#       array lies in grown, a bounded vector that gains elements.
+#   borrow_accept/for_loop_guard_exact.iron   the guard stops what releases
+#       an object with a `drop` block and nothing else: a null slot filled,
+#       a list stage whose function replaces what it was handed already.
+#   borrow_accept/for_loop_guard_parked.iron   a value replaced under a
+#       match or an operation that holds it is released when the hold
+#       ends, once the round is done with its variable: no stop, over an
+#       array of fixed size and over a list.
+#   borrow_accept/for_loop_guard_value_parameter.iron   a loop over an
+#       array in the bytes of a parameter taken by value (the array, a
+#       field, a receiver, the parameter of a function value) takes no
+#       guard and builds; an array in a list given by value is guarded
+#       in the caller's buffer.
 #   borrow_accept/for_round_drop_parts.iron   what such a round goes on
 #       doing: another element replaced, the element replaced after the
 #       last read of the variable, a part without a `drop` block changed,
@@ -219,7 +238,9 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_fixed_callee_loop_near_misses \
             for_unpinned_near_misses for_round_keep function_value_field_list \
             for_round_ends_early builder_near_misses builder_lent_near_misses \
-            for_round_drop_parts; do
+            for_round_drop_parts for_loop_guard_near_misses \
+            for_loop_guard_exact for_loop_guard_parked \
+            for_loop_guard_value_parameter; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -287,7 +308,7 @@ for f in "${TESTS}"/integration/borrow_for_element_drops/*.iron; do
     done
     drops=$((drops + 1))
 done
-[ "${drops}" -ge 13 ] || fail "only ${drops} fixtures in borrow_for_element_drops"
+[ "${drops}" -ge 30 ] || fail "only ${drops} fixtures in borrow_for_element_drops"
 
 # The gaps of the checker whose program the round's keep makes run clean.
 kept_gaps=" view_var "

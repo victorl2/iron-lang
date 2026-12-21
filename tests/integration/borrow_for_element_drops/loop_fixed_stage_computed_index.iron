@@ -1,0 +1,38 @@
+-- #2398: forEach over an array of fixed size that lies in an element of a
+-- list, reached by an index that is computed. The index is evaluated
+-- once, the stage guards the elements where the list keeps them, and the
+-- function it is given replaces the element of a later round.
+-- Default build only: the checker rejects the change under the loop (E0377).
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Arr {
+    var rs: [Res; 2]
+    init(i: Int) { self.rs = [Res(i), Res(i + 100)] }
+}
+var xs: [Arr] = [Arr(0), Arr(1)]
+var picks = 0
+var armed = false
+func pick() -> Int {
+    picks = picks + 1
+    return 0
+}
+func change() {
+    if armed { xs[0].rs[1] = Res(9) }
+}
+func walk() {
+    xs[pick()].rs.forEach(func(r: Res) {
+        change()
+        println("read {r.label}")
+    })
+}
+func main() {
+    walk()
+    println("picked {picks}")
+    println("before")
+    armed = true
+    walk()
+}

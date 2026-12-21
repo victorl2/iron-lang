@@ -1,0 +1,84 @@
+-- #2398: the guard of a loop over an array of fixed size stops what
+-- releases an object with a `drop` block and nothing else. An element
+-- that holds none (a null slot) is filled or set to null again before its
+-- round; a stage's function replaces the elements the stage has handed
+-- out already; a bounded vector gains an element under a stage; the array
+-- of a parameter given by value is read by a loop that changes nothing.
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Holder {
+    var rs: [Res; 2]
+    init(i: Int) { self.rs = [Res(i), Res(i + 1)] }
+}
+object Bench {
+    var slots: [Res?; 3]
+    var fa: [Res; 3]
+    var bv: [Res; <= 4]
+    var hook: func(Int) -> Void
+    init() {
+        self.slots = [Res(1), null, null]
+        self.fa = [Res(11), Res(12), Res(13)]
+        self.bv = [Res(21), Res(22)]
+        self.hook = func(i: Int) {}
+    }
+    func optional() {
+        var i = 0
+        for r in self.slots {
+            self.hook(i)
+            if r != null { println("slot {r.label}") }
+            i = i + 1
+        }
+    }
+    func each() {
+        var k = 0
+        self.fa.forEach(func(r: Res) {
+            println("each {r.label}")
+            self.hook(k)
+            k = k + 1
+        })
+    }
+    func mapped() -> Int {
+        val seen = self.bv.map(func(r: Res) -> Int {
+            self.hook(0)
+            return 1
+        })
+        return seen.len()
+    }
+    func walk(h: Holder) {
+        for r in h.rs {
+            println("param {r.label}")
+        }
+    }
+}
+var bench = Bench()
+var one = Holder(31)
+var two = Holder(41)
+func fill_slots(i: Int) {
+    if i == 0 {
+        bench.slots[1] = Res(5)
+        bench.slots[2] = null
+    }
+}
+func behind(i: Int) {
+    if i > 0 { bench.fa[i - 1] = Res(i + 50) }
+}
+func gain(i: Int) {
+    if bench.bv.len() < 4 { bench.bv.push(Res(60 + bench.bv.len())) }
+}
+func other(i: Int) { two.rs[1] = Res(49) }
+func main() {
+    bench.hook = fill_slots
+    bench.optional()
+    bench.hook = behind
+    bench.each()
+    bench.hook = gain
+    println("mapped {bench.mapped()} of {bench.bv.len()}")
+    other(0)
+    bench.walk(one)
+    bench.walk(two)
+    println("end")
+}

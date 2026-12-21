@@ -299,7 +299,8 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                                    strcmp(callee, "$match_view") == 0 ||
                                    strcmp(callee, "$match_alias") == 0 ||
                                    strcmp(callee, "$match_unalias") == 0 ||
-                                   strcmp(callee, "$match_moved") == 0))
+                                   strcmp(callee, "$match_moved") == 0 ||
+                                   strcmp(callee, "$match_released") == 0))
                         continue;
                     /* The hold of a round of a `for` loop and its end
                      * (#2218). The end releases a value only when it was
@@ -315,6 +316,11 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                      * is released by either. */
                     if (callee && (strcmp(callee, "$round_guard") == 0 ||
                                    strcmp(callee, "$round_unguard") == 0))
+                        continue;
+                    /* The same for the guard of a loop over an array of
+                     * fixed size or a bounded vector (#2398). */
+                    if (callee && (strncmp(callee, "$loop_guard", 11) == 0 ||
+                                   strcmp(callee, "$loop_unguard") == 0))
                         continue;
                     if (!callee) {
                         /* extern / indirect-unresolved → fully pessimistic. */

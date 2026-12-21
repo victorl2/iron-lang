@@ -1,9 +1,13 @@
 -- #2382: what goes on being parked under a round that guards its element.
 -- An enum or an interface value that is replaced while a match arm or a
 -- call holds its place is parked for the arm or the call. Inside the element a round of a `for` loop guards, a
--- value with a `drop` block in it is not parked: the program stops
--- (borrow_for_element_drops/element_enum_field_under_arm.iron). These
--- rounds run as they did:
+-- value with a `drop` block in it is parked with the guard of the round
+-- on it: the program stops where its block would run while the round
+-- still reads the variable
+-- (borrow_for_element_drops/element_enum_field_under_arm.iron), and a
+-- round that is done with its variable by then runs
+-- (borrow_accept/for_loop_guard_parked.iron, #2626). These rounds run
+-- as they did:
 --   quiet    a field without a `drop` block is replaced under an arm, in
 --            an element that is guarded for another field;
 --   apart    the arm is on an element of another list;

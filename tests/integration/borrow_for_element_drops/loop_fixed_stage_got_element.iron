@@ -1,0 +1,31 @@
+-- #2398: forEach over an array of fixed size in the element that get()
+-- hands out of a list. The stage reads the array where the list keeps it
+-- and guards its elements there, as the `for` loop over it does.
+-- Default build only: the checker rejects the change under the loop (E0377).
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Arr {
+    var rs: [Res; 2]
+    init(i: Int) { self.rs = [Res(i), Res(i + 100)] }
+}
+var xs: [Arr] = [Arr(0), Arr(1)]
+var armed = false
+func change() {
+    if armed { xs[0].rs[1] = Res(9) }
+}
+func walk() {
+    xs.get(0).rs.forEach(func(r: Res) {
+        change()
+        println("read {r.label}")
+    })
+}
+func main() {
+    walk()
+    println("before")
+    armed = true
+    walk()
+}

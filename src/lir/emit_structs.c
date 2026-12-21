@@ -2069,17 +2069,10 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                 iron_strbuf_appendf(&ctx->struct_bodies,
                     "static void %s_free(%s *v) {\n"
                     "    if (!v) return;\n"
-                    /* With an object that has a `drop` block in it, inside
-                     * the element a round of a `for` loop guards: not
-                     * parked for an arm or an operation, whose end would
-                     * run the block under the round (#2382). */
-                    "%s"
                     "    if (iron_match_park(v, sizeof(*v), _Alignof(__typeof__(*v)))) return;\n"
                     "    switch (v->tag) {\n%s    default: break;\n    }\n}\n"
                     "static void %s_drop(%s *v) { %s_free(v); }\n\n",
-                    mangled, mangled,
-                    emit_type_drop_part(ctx, td->type) ? "    IRON_LENT_ROUND_CHECK(v, sizeof(*v));\n" : "",
-                    iron_strbuf_get(&body), mangled, mangled, mangled);
+                    mangled, mangled, iron_strbuf_get(&body), mangled, mangled, mangled);
             } else {
                 iron_strbuf_appendf(&ctx->struct_bodies,
                     "static void %s_copied(%s *v) {\n"

@@ -7872,6 +7872,11 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
         if (cname && !in->call.func_decl &&
             (strcmp(cname, "$round_guard") == 0 || strcmp(cname, "$round_unguard") == 0))
             return false;
+        /* The same for the guard of a loop over an array of fixed size or
+         * a bounded vector and of its rounds (#2398). */
+        if (cname && !in->call.func_decl && strncmp(cname, "$loop_guard", 11) == 0) return false;
+        if (cname && !in->call.func_decl && strcmp(cname, "$loop_unguard") == 0) return false;
+        if (cname && !in->call.func_decl && strcmp(cname, "$match_released") == 0) return false;
         IronLIR_Func *cf = gencheck_find_func(module, cname);
         if (!cf || cf->is_extern || cf->block_count == 0) {
             /* Printing changes no list; every other runtime function, glue
@@ -8328,6 +8333,14 @@ static bool round_instr_reads(IronLIR_Func *fn, const IronLIR_Instr *in, const b
     return false;
 }
 
+/* The end of a hold (`$match_unhold(key)`) or of the view of a type match
+ * arm (`$match_unview(view)`). */
+static bool round_hold_end(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 1) return false;
+    const char *n = call_callee_name(fn, in);
+    return n && (strcmp(n, "$match_unhold") == 0 || strcmp(n, "$match_unview") == 0);
+}
+
 static void round_successors(const IronLIR_Instr *in, IronLIR_BlockId **succ) {
     arrsetlen(*succ, 0);
     if (in->kind == IRON_LIR_JUMP) {
@@ -8345,7 +8358,7 @@ static void round_successors(const IronLIR_Instr *in, IronLIR_BlockId **succ) {
  * of the keep `id` is over, an instruction that reads the element as it
  * was is reached (`target` NULL), or the instruction `target` is. */
 static bool round_reached(IronLIR_Func *fn, int id, IronLIR_Block *blk, int at, const bool *reads,
-                          const IronLIR_Instr *target) {
+                          const IronLIR_Instr *target, bool guards) {
     bool reached = false;
     struct { IronLIR_BlockId key; bool value; } *seen = NULL;
     struct { IronLIR_Block *blk; int from; } *work = NULL, item = { blk, at + 1 };
@@ -8364,7 +8377,16 @@ static bool round_reached(IronLIR_Func *fn, int id, IronLIR_Block *blk, int at, 
                 break;                          /* a way out of the round */
             }
             if (in->round_keep == id && in->kind != IRON_LIR_ALLOCA) break; /* the next round */
-            if (!target && round_instr_reads(fn, in, reads)) {
+            /* The end of a hold names the slot of its key, which can be a
+             * copy of the variable (the end of the view of a type match
+             * arm names the view), and reads nothing of it: it releases
+             * the value the hold parked, which the hold owns. So the keep
+             * may end before the hold does, and a value that was replaced
+             * under the hold is released when the hold ends without the
+             * guard of a round that is done with its variable stopping
+             * it (#2398). Only for a keep that has such a guard (`guards`):
+             * any other may stand in for the hold and lasts as before. */
+            if (!target && round_instr_reads(fn, in, reads) && !(guards && round_hold_end(fn, in))) {
                 reached = true;
                 break;
             }
@@ -8542,6 +8564,7 @@ void iron_lir_settle_round_ends(IronLIR_Module *module) {
             IronLIR_Block *start = NULL;
             int start_at = -1;
             bool one_run = true;
+            bool guards = false;
             RoundOffer *offers = NULL;
             RoundGroupEntry *by_group = NULL;
             for (int bi = 0; bi < fn->block_count; bi++)
@@ -8569,6 +8592,14 @@ void iron_lir_settle_round_ends(IronLIR_Module *module) {
                         continue;
                     }
                     if (in->round_keep != id) continue;
+                    /* The keep guards an object with a `drop` block: in
+                     * the element of a round over a list (#2382), or in an
+                     * element of an array of fixed size or a bounded
+                     * vector (#2398). */
+                    if (in->kind == IRON_LIR_CALL && !in->call.func_decl && call_callee_name(fn, in) &&
+                        (strcmp(call_callee_name(fn, in), "$round_guard") == 0 ||
+                         strcmp(call_callee_name(fn, in), "$loop_guard_take") == 0))
+                        guards = true;
                     if (start && (start != fn->blocks[bi] || start_at != ii - 1)) one_run = false;
                     start = fn->blocks[bi];
                     start_at = ii;
@@ -8631,7 +8662,7 @@ void iron_lir_settle_round_ends(IronLIR_Module *module) {
                 if (d && d->kind == IRON_LIR_ALLOCA && reads[v] && d->round_keep != id) settle = false;
             }
             for (ptrdiff_t oi = 0; settle && oi < arrlen(offers); oi++)
-                offers[oi].good = !round_reached(fn, id, offers[oi].blk, offers[oi].at, reads, NULL);
+                offers[oi].good = !round_reached(fn, id, offers[oi].blk, offers[oi].at, reads, NULL, guards);
             RoundExitEntry *exits = NULL;
             while (settle) {
                 const IronLIR_Instr *clash = round_walk(fn, id, start, start_at, offers, by_group, &exits);
@@ -8641,7 +8672,7 @@ void iron_lir_settle_round_ends(IronLIR_Module *module) {
                 for (ptrdiff_t oi = 0; oi < arrlen(offers); oi++) {
                     if (!offers[oi].good || !(offers[oi].state & ROUND_KEPT)) continue;
                     if (offers[oi].blk->instrs[offers[oi].at] == clash ||
-                        !round_reached(fn, id, offers[oi].blk, offers[oi].at, reads, clash))
+                        !round_reached(fn, id, offers[oi].blk, offers[oi].at, reads, clash, guards))
                         continue;
                     offers[oi].good = false;
                     dropped = true;
@@ -8686,6 +8717,16 @@ void iron_lir_settle_round_ends(IronLIR_Module *module) {
         free(named);
         free(stamp);
     }
+}
+
+/* `$loop_guard_skip(span, index[, key])`, which a round of a loop over an
+ * array of fixed size or a bounded vector starts with (hir_to_lir.c,
+ * loop_guard_round, #2398). It names the slot of the guard of the loop
+ * and that of the guard of the round without being a part of either. */
+static bool loop_guard_skip(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2) return false;
+    const char *n = call_callee_name(fn, in);
+    return n && strcmp(n, "$loop_guard_skip") == 0;
 }
 
 void iron_lir_prune_round_keeps(IronLIR_Module *module) {
@@ -8788,6 +8829,8 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                 for (int ii = 0; ii < fn->blocks[bi]->instr_count && !may; ii++) {
                     IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
                     if (in->round_keep == id || in->round_keep == -id) continue;
+                    /* (it goes, or loses its key, with the keep: below) */
+                    if (loop_guard_skip(fn, in)) continue;
                     IronLIR_Operands operands = iron_lir_operands(in);
                     IronLIR_ValueId op;
                     while (iron_lir_next_operand(&operands, &op))
@@ -8801,12 +8844,32 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
         }
         hmfree(starts);
         if (hmlen(dead) > 0) {
+            /* What the keeps that go made: the slot of a guard of a loop
+             * over an array of fixed size or a bounded vector, or of the
+             * guard of one of its rounds (#2398). */
+            struct { IronLIR_ValueId key; bool value; } *unmade = NULL;
+            for (int bi = 0; bi < fn->block_count; bi++)
+                for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                    IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                    if (in->round_keep != 0 && hmgeti(dead, in->round_keep) >= 0 &&
+                        in->id != IRON_LIR_VALUE_INVALID)
+                        hmput(unmade, in->id, true);
+                }
             for (int bi = 0; bi < fn->block_count; bi++) {
                 IronLIR_Block *blk = fn->blocks[bi];
                 int n = 0;
                 for (int ii = 0; ii < blk->instr_count; ii++) {
                     IronLIR_Instr *in = blk->instrs[ii];
                     if (in->round_keep != 0 && hmgeti(dead, in->round_keep) >= 0) continue;
+                    if (loop_guard_skip(fn, in)) {
+                        /* `$loop_guard_skip(span, index[, key])`: without
+                         * the guard of the loop there is nothing to take
+                         * an element out of; without the guard of the
+                         * round the element is guarded no longer. */
+                        if (hmgeti(unmade, in->call.args[0]) >= 0) continue;
+                        if (in->call.arg_count == 3 && hmgeti(unmade, in->call.args[2]) >= 0)
+                            in->call.arg_count = 2;
+                    }
                     blk->instrs[n++] = in;
                 }
                 if (n != blk->instr_count) {
@@ -8814,6 +8877,7 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                     blk->instr_count = n;
                 }
             }
+            hmfree(unmade);
             round_drop_empty_edges(fn);
         }
         hmfree(dead);
