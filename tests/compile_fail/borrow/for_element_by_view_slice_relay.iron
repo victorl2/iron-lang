@@ -1,0 +1,19 @@
+-- B3 (#2372): a function hands a slice of the view it is given, and the
+-- function it is given, to a function that loops over the slice and calls
+-- the function. The function replaces a part of an element of the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+var g: [P] = [P(1), P(2)]
+func change() { g[1].name = name(8) }
+func walk(v: View[P], f: func() -> Void) {
+    for s in v {
+        f()
+        println(s.name.upper())
+    }
+}
+func over(v: View[P], f: func() -> Void) { walk(v.slice(0, 2), f) }
+//iron:borrow
+func main() { over(g.view(), change) }

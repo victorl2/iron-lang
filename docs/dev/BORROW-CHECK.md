@@ -1036,7 +1036,7 @@ the summary and the list of changes its library's build wrote
 its public declarations name them (#1430): an object among them has its
 block stamps above it, since a consumer can hold a value of it. B3 is the exception to "summary only", and both of its readings of a
 callee's body are part of the cache key: which lists the callee iterates
-while it calls a function parameter (`iron_borrow_param_iterated_during`),
+while it calls a function parameter (`iron_borrow_param_loops_hash`),
 and which lists the callee changes, as paths from its parameters, receiver
 and globals (`borrow_structural.c`). Whether the callee calls a function
 parameter at all is not read from the body: it is the `calls` of its
@@ -2344,9 +2344,10 @@ it, is now an edge.
 
 **The cache.** The key of a function mixes the summary of every block its
 expressions may run (`key_visit`) and, for each function-typed parameter
-of a callee, the global loops that callee runs it in
-(`iron_borrow_param_global_loops_hash`), so a change of a block or of a
-callee's loop invalidates the callers.
+of a callee, the loops that callee runs it in
+(`iron_borrow_param_loops_hash`, since #2372 one hash of its loops over
+its parameters, under its receiver and over globals), so a change of a
+block or of a callee's loop invalidates the callers.
 
 **Models.** `thread_fuzz.py --blocks` (a stream of its own, seed-stable for
 the other writings) rewrites accesses of globals as the `drop`, `copy` or
@@ -7109,7 +7110,7 @@ or copy per iteration. The rule, in `borrow_structural.c`:
   function that runs a function it is given inside its loop over such an
   array (a global, a field of its receiver, a view it is given, a view of
   a global) gives its caller the same hold as for a list, with `fixed`
-  set (`iter_during_visit`, `self_loop_fixed`, `global_loop_of`,
+  set (`loop_site`, `self_loop_fixed`, `global_loop_of`,
   `view_arg_hold`; #2261, `for_element_by_*_global_loop*`,
   `for_element_by_*_method_loop*`, `for_element_by_view_fixed_*`, near
   misses in `borrow_accept/for_fixed_callee_loop_near_misses.iron`).
@@ -7193,6 +7194,129 @@ element as it was when the loop started, and no run-time check stood
 between the two. The generator knows the errors by the label of the loop
 (`ELEMENT_LABEL`); `test_borrow_fix_behaviour` runs every fix it labels
 `keeps-behaviour` before and after and failed on 55 of them until then.
+
+### A function value followed to the loop that runs it (#2372)
+
+A function that runs a `for` loop and calls a function it is given in the
+loop gives its caller a hold on what it loops over (6.9.7). Which loops
+those are was read by three walks of the callee's body, written one issue
+at a time: the parameters it iterates (`iter_during_visit`, a bit for each
+of the first 64), the lists under its receiver (`self_iterated_during`, the
+method's own loops only) and the globals (`global_loops_during`). Each
+followed a function value that is handed on through some of the calls that
+hand it on, and no two through the same ones. Accepted in strict mode, on
+main, with the function given replacing a part of an element of the list
+(the round keeps the element since #2287, so most of them ran clean; with
+`pop()` the loop over a view reads freed memory and the loop over the list
+stops at its pin):
+
+| the route | what was missing |
+|---|---|
+| a method loops over a list of its receiver and hands the value to a method (`rn.run(f)`) or to an `init` (`K(f)`) | the walk for the receiver read calls of functions only; and `calls` was not relayed through an `init` at all (`borrow_callorder.c`), so a function that hands its parameter to an `init` that calls it did not call it |
+| a method hands the value to another method of its receiver, or of a field of its receiver, which loops (`self.walk(f)`, `self.inner.walk(f)`) | the loops under a receiver were those of the method called, never of what it calls |
+| a method hands the value and a view of a list of its receiver to a function that loops over the view | the same |
+| a method (not static), an interface method or an `init` loops over a view it is given | the bit of a parameter counted the receiver and was read as the index of an argument; for an interface method and an `init` the parameters were not read at all |
+| a function hands a slice of its view, or a static method hands its view, to the one that loops | an argument was followed when it was the parameter's name, and a callee when the call was a call of a function |
+| a function gives the one that loops a lambda that calls the value (`each(func() { f() })`, or `val k = func() { f() }` and `each(k)`) | the lambda was read for the loops around the call that is given it, not for the loops of the callee that runs it |
+| the loop is over a list of a `var` parameter (`for s in o.xs`, `o.walk(f)`) | only a parameter that is itself the list was a loop over a parameter; a parameter that is not `var` is lent for the call, which reports the change already |
+| the list is a parameter after the 64th | the bits |
+
+**One fact.** `loops_during(table, decl, fparam)` (`borrow_structural.c`)
+is what all three were for: the loops `decl` is running while it calls the
+function it is given for `fparam`, as `decl` names them (`Loops`). A loop
+is over
+
+- a parameter, or a list, a map or a set reached from the receiver or
+  from a `var` parameter by a path of fields and elements (`UnderLoop`:
+  the root and the path; no path for a parameter that is itself the
+  collection, whose kind the caller's argument says);
+- a global (`GlobalLoop`, as before; a global `shared` list is named with
+  its `items` step, as a call that is given one names it).
+
+One walk of the body (`loop_walk_visit`) finds the loops around each call
+of the value and around each call that hands it to a callee whose summary
+says it calls it: a function, a method, every implementation of an
+interface method, an `init` (`target_of`, `bodies_of`). Such a call is a
+relay (`LoopRelay`): the loops of that callee are loops of `decl` where
+`decl` can name them (`loop_relay`). A parameter the callee iterates is
+the argument `decl` gave for it, read as the iterable of a loop of `decl`
+would be (`loop_site`: its own parameter, a view or a slice of one, a
+place under its receiver or under a `var` parameter, a global). A place
+under the callee's receiver or `var` parameter is that path under what
+`decl` gave (`under_place`), which is again a place under `decl`'s
+receiver or `var` parameter, or a global. A global is itself. Anything
+else is a local of `decl`, which the function its caller gives cannot
+reach by a name. A lambda the callee runs (`lambdas_run_by`, or bound to a
+`val` and given by name) that calls the value is inside the callee's loops
+as well: the walk keeps the calls it is inside such lambdas of
+(`LoopFrame`), and a call of the value there is a relay through each.
+
+The relays are applied until nothing is new, so a chain of any length is
+followed and one that comes back to a function ends: the places are paths
+of at most `PLACE_MAX` names of the program. Every function a value
+reaches is walked once for a program (`g_loops`, by the parameter node).
+
+A method that hands the value on to itself down each of k list fields of
+its own type runs its loop under k + k*k + k*k*k paths from the receiver.
+Each is a loop the caller holds, and each is looked up by a hash of the
+path (`Loops.seen`): looking for it among all those found made the check
+of 32 such fields take 20 s (0.6 s now, 0.4 s on main, which follows
+none of them). `test_borrow_loop_paths_scaling` holds the ratio of the
+instructions for 16 fields against 8 under 9 (5.3; 29.2 without the hash).
+
+**Read by** `callee_loop_holds`, for a function given by name
+(`function_value_restructures`) and for a lambda (`start_call`) alike: the
+holds are made from the caller's arguments and receiver as they were
+before (`arg_loop_hold`, `view_arg_hold`, `under_place`), in the order
+arguments, receiver, globals, so the reports of the programs that were
+rejected before are the ones they were. The callee is the declaration the
+call runs, or the signature of an interface method and so each of its
+implementations, or an `init`.
+
+**`calls` through an `init`.** `runner_of` in `borrow_callorder.c` is the
+callee whose summary says what it does with a function it is given, for
+the four places that asked (`relay`, `lambdas_run_at`, `bound_lambdas_at`,
+`lambda_calls_visit`): the `init` of a type that is constructed, by a call
+or by `T(...)`, is one. Without it `over(f)` that does `val k = K(f)` did
+not call `f`, whatever `K` does with it.
+
+**The cache.** `iron_borrow_param_loops_hash` is the hash of the fact, for
+each function parameter of a callee: it replaces the mask, the flag for the
+receiver and the hash of the global loops. The rules version is raised.
+
+**Not followed**, as before, each accepted in strict mode: a receiver or an
+argument that is a handle (`h.walk(f)` with `h` a `shared H`: the handle
+may be pointed elsewhere under the call, #1731), a `shared` list kept in a
+field, a path of more than `PLACE_MAX` names (the hold is not made), a
+value that reaches the callee through a `var`, a field, a list or the
+result of a call (#1522), and a callee whose target the call does not show
+(a function value that is called with the value: `k(f)`). The routes of
+the function value itself (a lambda bound to a `var` or called where it is
+written, a function value called with it, the result of a call, a field, a
+global `val`) are #2582. Over a view parameter all of them but the lambda
+called where it is written are rejected since #2551, which holds a view
+against a function value it cannot name; that one is pinned in
+`tests/integration/borrow_for_element_gaps/callee_loop_immediate_lambda.iron`
+(reads freed memory under valgrind). Over a global list they are accepted
+and stop at the pin of the loop at run time. A loop under an element of a view
+parameter (`for s in v[0].arr`) is not a loop under a parameter, since
+only the receiver and a `var` parameter root a path (#2607, pinned in
+`callee_loop_under_view_element.iron`); a call in the initializer of a
+global is not checked by B3 at all (#2608); a list behind a field of
+interface type that an `is` test narrowed gives no place (#2609).
+
+**Tests.** `tests/compile_fail/borrow/for_element_by_method_loop_handed_*`,
+`_method_relay_*`, `_method_view_param_loop`, `_function_relay_method_view`,
+`_static_method_relay_view`, `_interface_view_param_loop*`,
+`_view_slice_relay`, `_init_*loop`, `_wrapped_lambda_*`, `_var_param_*`,
+`_shared_list_relay`, `_view_param_past_64` (21, rejected in the three
+modes; 18 were accepted by main, `_init_loop`, `_shared_list_relay` and
+`_interface_view_param_loop_pop` were rejected and are kept as guards); near misses in
+`borrow_accept/for_callee_chain_near_misses.iron`, which runs clean under
+valgrind in both builds; `prog_fuzz_borrow_values` draws who loops and who
+calls (`route`) for a callee that loops: handed to a method or an `init`,
+the loop in an `init`, a static method, the receiver, a field of the
+receiver, a lambda, a `var` parameter.
 
 ### The variable of a `for` loop views its element (#2135)
 

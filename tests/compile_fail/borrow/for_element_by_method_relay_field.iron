@@ -1,0 +1,27 @@
+-- B3 (#2372): a method hands the function it is given to a method of a
+-- field of its receiver, which loops over a list of its own receiver and
+-- calls it. The function replaces a part of an element of that list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+object H {
+    var xs: [P]
+    init() { self.xs = [P(1), P(2)] }
+    func walk(f: func() -> Void) {
+        for s in self.xs {
+            f()
+            println(s.name.upper())
+        }
+    }
+}
+object W {
+    var inner: H
+    init() { self.inner = H() }
+    func over(f: func() -> Void) { self.inner.walk(f) }
+}
+var w = W()
+func change() { w.inner.xs[1].name = name(8) }
+//iron:borrow
+func main() { w.over(change) }
