@@ -1,0 +1,39 @@
+-- Panic: remove() of an element that is in use
+-- Default build only
+-- #2382: the loop is over a view of the list, which pins nothing, and a
+-- function value the round runs takes the element the round reads out of
+-- the list with `remove()`. The new owner drops it at once: its `drop` block
+-- would run under the round, which goes on to read it. The pin of a loop
+-- over the list itself stops this; here the guard of the round does.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Token {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Store {
+    var xs: [Token]
+    var hook: func(Int) -> Void
+    init() {
+        self.xs = [Token(0), Token(1)]
+        self.hook = func(i: Int) {}
+    }
+}
+var store = Store()
+func walk(v: View[Token]) {
+    var i = 0
+    for x in v {
+        store.hook(i)
+        println("{x.label.upper()}")
+        i = i + 1
+    }
+}
+func change(i: Int) {
+    if i == 0 { store.xs.remove(i) }
+}
+func main() {
+    walk(store.xs.view())
+    println("before")
+    store.hook = change
+    walk(store.xs.view())
+}

@@ -1,0 +1,90 @@
+-- #2382 with #2326: what a round that holds the places of the enums in its
+-- element lets go besides the enum itself.
+--   twice      the enum field is given a second value in one round: the
+--              first is parked for the round, the second is not the
+--              round's and is released at once.
+--   whole      the whole element is replaced, and its only object with a
+--              `drop` block is in the enum: it is parked for the round.
+--   optional   the element is an optional enum, replaced by a value and
+--              by null.
+-- Each `drop` of a value the round read comes after the round's last read.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+enum Pay { One(Res), None }
+func text(p: Pay) -> String {
+    match p {
+        Pay.One(r) -> { return r.label.upper() }
+        Pay.None -> { return "none" }
+    }
+}
+func opt_text(p: Pay?) -> String {
+    if p != null { return text(p) }
+    return "null"
+}
+object Holder {
+    var pay: Pay
+    var n: Int
+    init(i: Int) {
+        self.pay = Pay.One(Res(i))
+        self.n = i
+    }
+}
+object Store {
+    var rows: [Holder]
+    var slots: [Pay?]
+    var hook: func(Int) -> Void
+    init() {
+        self.rows = [Holder(0), Holder(1)]
+        self.slots = [Pay.One(Res(20)), Pay.One(Res(21))]
+        self.hook = func(i: Int) {}
+    }
+    func scan() {
+        var i = 0
+        for x in self.rows {
+            self.hook(i)
+            self.hook(i)
+            println("row {x.n} {text(x.pay)}")
+            i = i + 1
+        }
+    }
+    func scan_slots() {
+        var i = 0
+        for x in self.slots {
+            self.hook(i)
+            println("slot {opt_text(x)}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+var k = 100
+func twice(i: Int) {
+    k = k + 1
+    store.rows[i].pay = Pay.One(Res(k))
+}
+func whole(i: Int) {
+    k = k + 1
+    store.rows[i] = Holder(k)
+}
+func slot_value(i: Int) {
+    k = k + 1
+    store.slots[i] = Pay.One(Res(k))
+}
+func slot_null(i: Int) { store.slots[i] = null }
+func main() {
+    store.hook = twice
+    store.scan()
+    println("whole")
+    store.hook = whole
+    store.scan()
+    println("optional")
+    store.hook = slot_value
+    store.scan_slots()
+    store.hook = slot_null
+    store.scan_slots()
+    println("end")
+}

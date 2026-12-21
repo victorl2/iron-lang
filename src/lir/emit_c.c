@@ -3207,6 +3207,11 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
      * keep, in a vector inside a value an operation was given a copy of:
      * handing it out is the same move (#2320). */
     bool lent_part = emit_type_lent_unkept(ctx, bt->array.elem);
+    /* With an object that has a `drop` block in it, also in the element a
+     * round of a `for` loop keeps (#2382): what is handed out is dropped
+     * by whoever takes it, under the round. */
+    const char *lent_check = emit_type_drop_part(ctx, bt->array.elem) ? "IRON_LENT_HANDOUT_CHECK"
+                                                                       : "IRON_LENT_PART_HANDOUT_CHECK";
     if (strcmp(m, "pop") == 0) {
         iron_strbuf_appendf(sb,
             "if (_bv->len <= 0) iron_panic_bvec_oob(IRON_SITE, -1, _bv->len);\n");
@@ -3217,8 +3222,8 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_indent(sb, ind + 1);
         }
         if (lent_part) {
-            iron_strbuf_appendf(sb, "IRON_LENT_HANDOUT_CHECK(&_bv->data[_bv->len - 1], sizeof(%s), "
-                                    "\"pop\");\n", elem_c);
+            iron_strbuf_appendf(sb, "%s(&_bv->data[_bv->len - 1], sizeof(%s), "
+                                    "\"pop\");\n", lent_check, elem_c);
             emit_indent(sb, ind + 1);
         }
         if (ends_payloads) {
@@ -3266,8 +3271,8 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         }
         if (lent_part) {
             emit_indent(sb, ind + 1);
-            iron_strbuf_appendf(sb, "IRON_LENT_HANDOUT_CHECK(&_bv->data[_bi], sizeof(%s), "
-                                    "\"remove\");\n", elem_c);
+            iron_strbuf_appendf(sb, "%s(&_bv->data[_bi], sizeof(%s), "
+                                    "\"remove\");\n", lent_check, elem_c);
         }
         emit_indent(sb, ind + 1);
         emit_val(sb, instr->id);
@@ -7757,7 +7762,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * operation was given a copy of (#2320). */
                 if (emit_type_lent_unkept(ctx, tt)) {
                     emit_indent(sb, ind);
-                    iron_strbuf_appendf(sb, "IRON_LENT_TAKE_CHECK(");
+                    /* (and, with an object that has a `drop` block in
+                     * it, of the element a round of a `for` loop keeps,
+                     * #2382) */
+                    iron_strbuf_appendf(sb, "%s(", emit_type_drop_part(ctx, tt)
+                                                   ? "IRON_LENT_TAKE_CHECK" : "IRON_LENT_PART_TAKE_CHECK");
                     emit_receiver_addr(sb, fn, ctx, tv, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(tt, ctx));
                 }
@@ -7798,7 +7807,19 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * before anything of it is (#2320). */
                 if (emit_type_lent_unkept(ctx, mt)) {
                     emit_indent(sb, ind);
-                    iron_strbuf_appendf(sb, "IRON_LENT_GUARD_CHECK(");
+                    /* The same for an element with a `drop` block in it
+                     * that a round of a `for` loop keeps, or that lies in
+                     * the element it keeps (#2382). */
+                    /* An enum or an interface value is parked where a
+                     * round holds its place (#2326). */
+                    /* A value whose objects with a `drop` block all lie
+                     * in such parts is released part by part, and each
+                     * is parked for a round that holds its place. */
+                    iron_strbuf_appendf(sb, "%s(", !emit_type_drop_part(ctx, mt) ? "IRON_LENT_PART_CHECK"
+                                                   : emit_type_round_held(ctx, mt) ? "IRON_LENT_HELD_CHECK"
+                                                   : !emit_type_drop_part_unheld(ctx, mt)
+                                                     ? "IRON_LENT_HELD_PARTS_CHECK"
+                                                   : "IRON_LENT_GUARD_CHECK");
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                     iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
                 }
@@ -7808,6 +7829,118 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, ", ");
                 emit_receiver_addr(sb, fn, ctx, ma, ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
+                break;
+            }
+            if (gname && strcmp(gname, "$round_guard") == 0 &&
+                (instr->call.arg_count == 2 || instr->call.arg_count == 3)) {
+                /* The element the variable of a `for` loop is the bytes
+                 * of, guarded for the round (keep_for_round, #2382): an
+                 * object with a `drop` block that lies in it is not
+                 * released there while the round reads the variable; the
+                 * program stops before the block runs
+                 * (iron_lent_guard_round). The second operand is a slot
+                 * of the round, whose address names the guard. The third,
+                 * where there is one, is the slot of the keep of a round
+                 * that holds the places of the enums and interface values
+                 * in the element (`$parts_hold`): the keys of those holds
+                 * lie in it. Nothing is written for an element without
+                 * such a part. */
+                IronLIR_Instr *sin = instr->call.arg_count == 3
+                                     ? emit_def_instr(fn, instr->call.args[2]) : NULL;
+                Iron_Type *st = sin && sin->kind == IRON_LIR_ALLOCA ? sin->alloca.alloc_type : NULL;
+                /* Only where the holds of that keep are written in this
+                 * function: a guard that named a slot without them would
+                 * let go what nothing parks. */
+                bool holds = false;
+                for (int hb = 0; st && hb < fn->block_count && !holds; hb++) {
+                    IronLIR_Block *hblk = fn->blocks[hb];
+                    for (int hi = 0; hi < hblk->instr_count && !holds; hi++) {
+                        IronLIR_Instr *h = hblk->instrs[hi];
+                        if (h->kind != IRON_LIR_CALL || h->call.func_decl || h->call.arg_count != 3 ||
+                            h->call.args[0] != instr->call.args[2])
+                            continue;
+                        IronLIR_Instr *href = emit_def_instr(fn, h->call.func_ptr);
+                        holds = href && href->kind == IRON_LIR_FUNC_REF && href->func_ref.func_name &&
+                                strcmp(href->func_ref.func_name, "$parts_hold") == 0;
+                    }
+                }
+                if (!holds) st = NULL;
+                IronLIR_Instr *el = emit_def_instr(fn, instr->call.args[0]);
+                IronLIR_Instr *kin = emit_def_instr(fn, instr->call.args[1]);
+                Iron_Type *lt = el && el->kind == IRON_LIR_GET_INDEX
+                                ? emit_get_value_type(fn, el->index.array) : NULL;
+                if (!el || el->kind != IRON_LIR_GET_INDEX || !el->type || !lt ||
+                    !kin || kin->kind != IRON_LIR_ALLOCA ||
+                    (instr->call.arg_count == 3 && (!sin || sin->kind != IRON_LIR_ALLOCA)) ||
+                    (ctx->split_collection_ids &&
+                     hmgeti(ctx->split_collection_ids, el->index.array) >= 0)) {
+                    /* A guard that silently does nothing is a `drop` block
+                     * run under the round: the build fails here. */
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "#error \"round guard without its element or its slot\"\n");
+                    break;
+                }
+                if (!emit_type_drop_part(ctx, el->type)) break;
+                emit_indent(sb, ind);
+                if (emit_list_has_columns(ctx, lt) &&
+                    get_stack_array_origin(ctx, el->index.array) == IRON_LIR_VALUE_INVALID) {
+                    /* An element of a list that may be kept in columns
+                     * has no one address: member by member
+                     * (`Iron_List_<T>_guard`, emit_structs.c). */
+                    iron_strbuf_appendf(sb, "%s_guard(", emit_type_to_c(lt, ctx));
+                    emit_expr_to_buf(sb, el->index.array, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ", ");
+                    emit_column_index(sb, fn, ctx, el, ctx->current_block_id, NULL);
+                    iron_strbuf_appendf(sb, ", (const void *)");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                    if (st) {
+                        iron_strbuf_appendf(sb, ", (const void *)");
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(st, ctx));
+                    } else {
+                        iron_strbuf_appendf(sb, ", NULL, 0);\n");
+                    }
+                    break;
+                }
+                iron_strbuf_appendf(sb, "%s((const void *)",
+                                    st ? "iron_lent_guard_round_held" : "iron_lent_guard_round");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", (const void *)");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", sizeof(%s)", emit_type_to_c(el->type, ctx));
+                if (st) {
+                    iron_strbuf_appendf(sb, ", (const void *)");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s)", emit_type_to_c(st, ctx));
+                }
+                iron_strbuf_appendf(sb, ");\n");
+                break;
+            }
+            if (gname && strcmp(gname, "$round_unguard") == 0 && instr->call.arg_count == 1) {
+                /* Nothing where the guard of this slot wrote nothing (an
+                 * element without such a part). */
+                Iron_Type *gt = NULL;
+                for (int gb = 0; gb < fn->block_count && !gt; gb++) {
+                    IronLIR_Block *gblk = fn->blocks[gb];
+                    for (int gi = 0; gi < gblk->instr_count && !gt; gi++) {
+                        IronLIR_Instr *g = gblk->instrs[gi];
+                        if (g->kind != IRON_LIR_CALL || g->call.func_decl ||
+                            (g->call.arg_count != 2 && g->call.arg_count != 3) ||
+                            g->call.args[1] != instr->call.args[0])
+                            continue;
+                        IronLIR_Instr *gref = emit_def_instr(fn, g->call.func_ptr);
+                        if (!gref || gref->kind != IRON_LIR_FUNC_REF || !gref->func_ref.func_name ||
+                            strcmp(gref->func_ref.func_name, "$round_guard") != 0)
+                            continue;
+                        IronLIR_Instr *gel = emit_def_instr(fn, g->call.args[0]);
+                        gt = gel ? gel->type : NULL;
+                    }
+                }
+                if (!gt || !emit_type_drop_part(ctx, gt)) break;
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "IRON_LENT_UNGUARD(");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ");\n");
                 break;
             }
             if (gname && (strcmp(gname, "$round_hold") == 0 || strcmp(gname, "$round_unhold") == 0)) {

@@ -316,6 +316,12 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                     if (callee && (strcmp(callee, "$round_hold") == 0 ||
                                    strcmp(callee, "$round_unhold") == 0))
                         continue;
+                    /* The guard a round has on its element, and its end
+                     * (#2382): a note of an address, taken back. Nothing
+                     * is released by either. */
+                    if (callee && (strcmp(callee, "$round_guard") == 0 ||
+                                   strcmp(callee, "$round_unguard") == 0))
+                        continue;
                     if (!callee) {
                         /* extern / indirect-unresolved → fully pessimistic. */
                         summary_or_into(&cur, iron_lir_func_summary_pessimistic());

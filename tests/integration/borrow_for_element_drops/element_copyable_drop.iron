@@ -1,0 +1,35 @@
+-- #2382: the same for an object that may be copied and has a `drop` block
+-- (kept by what it owns since #2287: the block ran when the element was
+-- replaced, and the variable went on reading the object).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Token {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Store {
+    var xs: [Token]
+    var hook: func(Int) -> Void
+    init() {
+        self.xs = [Token(0), Token(1)]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("{x.label.upper()}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change(i: Int) {
+    store.xs[i] = Token(i + 10)
+}
+func main() {
+    store.run()
+    println("before")
+    store.hook = change
+    store.run()
+}

@@ -1,0 +1,36 @@
+-- Default build only
+-- #2382: the loop is over a view of the list, and the element is replaced in
+-- the list by a function value the round runs (the checker rejects the
+-- call that is given the view with E0377; the default mode builds it).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Token {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Store {
+    var xs: [Token]
+    var hook: func(Int) -> Void
+    init() {
+        self.xs = [Token(0), Token(1)]
+        self.hook = func(i: Int) {}
+    }
+}
+var store = Store()
+func walk(v: View[Token]) {
+    var i = 0
+    for x in v {
+        store.hook(i)
+        println("{x.label.upper()}")
+        i = i + 1
+    }
+}
+func change(i: Int) {
+    store.xs[i] = Token(i + 10)
+}
+func main() {
+    walk(store.xs.view())
+    println("before")
+    store.hook = change
+    walk(store.xs.view())
+}

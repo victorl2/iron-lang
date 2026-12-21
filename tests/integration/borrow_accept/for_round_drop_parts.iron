@@ -1,0 +1,162 @@
+-- #2382: a round of a `for` loop guards an object with a `drop` block that
+-- is its element or lies in it: releasing it under the round stops the
+-- program (borrow_for_element_drops). What such a round goes on doing, as
+-- it did before: another element is replaced; the element is replaced
+-- after the last read of the variable; a part of it without a `drop` block
+-- changes (a number, a `nocopy` object without one); something
+-- behind a list the element owns is replaced; a bounded vector in it gains
+-- an element; the list is reversed and the slot the element left is
+-- assigned; the round is left early and the element replaced afterwards;
+-- a function value starts the same loop again. And a round that never
+-- reads its variable keeps nothing: its element may be replaced, also one
+-- that owns a list (which the pin of the keep stopped before).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Token {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+nocopy object Plain {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+object Holder {
+    var tok: Token
+    var n: Int
+    var pl: Plain
+    var more: [Token]
+    var few: [Token; <= 4]
+    init(i: Int) {
+        self.tok = Token(i)
+        self.n = i
+        self.pl = Plain(i)
+        self.more = [Token(i + 100)]
+        self.few = [Token(i + 200)]
+    }
+}
+object Row {
+    var label: String
+    var cells: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.cells = [name(i + 300)]
+    }
+}
+object Store {
+    var xs: [Token]
+    var hs: [Holder]
+    var rows: [Row]
+    var hook: func(Int) -> Void
+    var depth: Int
+    init() {
+        self.xs = [Token(0), Token(1), Token(2)]
+        self.hs = [Holder(0), Holder(1)]
+        self.rows = [Row(0), Row(1)]
+        self.hook = func(i: Int) {}
+        self.depth = 0
+    }
+    -- the variable is read after the function value ran
+    func read_after() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("  {x.label.upper()}")
+            i = i + 1
+        }
+    }
+    -- the variable is read, then the function value runs
+    func read_before() {
+        var i = 0
+        for x in self.xs {
+            println("  {x.label.upper()}")
+            self.hook(i)
+            i = i + 1
+        }
+    }
+    -- the round is left after the function value ran
+    func left_early() {
+        var i = 0
+        for x in self.xs {
+            self.hook(-1)
+            if i == 1 { break }
+            println("  {x.label.upper()}")
+            i = i + 1
+        }
+    }
+    -- the variable is never read
+    func counted() -> Int {
+        var n = 0
+        for x in self.xs {
+            self.hook(n)
+            n = n + 1
+        }
+        for r in self.rows {
+            self.hook(n + 100)
+            n = n + 1
+        }
+        return n
+    }
+    func holders() {
+        var i = 0
+        for h in self.hs {
+            self.hook(i)
+            println("  {h.tok.label.upper()} {h.more[0].label.upper()} {h.few.len()}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func next_element(i: Int) {
+    store.xs[(i + 1) % 3] = Token(i + 10)
+}
+func this_element(i: Int) {
+    if i >= 100 { store.rows[i - 103] = Row(i) }
+    if i >= 0 and i < 100 { store.xs[i] = Token(i + 20) }
+}
+func reversed(i: Int) {
+    if i == 0 {
+        store.xs.reverse()
+        -- the element of the round is now the last one: the first slot
+        -- holds another
+        store.xs[0] = Token(30)
+    }
+}
+func again(i: Int) {
+    if store.depth == 0 {
+        store.depth = 1
+        store.read_after()
+        store.depth = 0
+    }
+}
+func other_parts(i: Int) {
+    store.hs[i].n = store.hs[i].n + 50
+    store.hs[i].pl = Plain(i + 60)
+    store.hs[i].more[0] = Token(i + 80)
+    store.hs[i].few.push(Token(i + 90))
+}
+func main() {
+    println("next element")
+    store.hook = next_element
+    store.read_after()
+    println("after the last read")
+    store.hook = this_element
+    store.read_before()
+    println("left early")
+    store.left_early()
+    this_element(0)
+    this_element(1)
+    println("reversed")
+    store.hook = reversed
+    store.read_after()
+    println("again")
+    store.hook = again
+    store.read_after()
+    this_element(2)
+    println("never read")
+    store.hook = this_element
+    println("  {store.counted()} rounds, {store.rows[1].cells[0]}")
+    println("other parts")
+    store.hook = other_parts
+    store.holders()
+    println("end")
+}

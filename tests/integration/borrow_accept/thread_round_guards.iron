@@ -1,0 +1,60 @@
+-- The guard a round of a `for` loop has on an element with a `drop` block
+-- (#2382) is kept in a table of the runtime that every thread adds to,
+-- asks and takes back from. Two threads run such rounds at once, each over
+-- a list of its own, and each round replaces the element of another round:
+-- the guards of one thread stop nothing in the other, and the sanitizer
+-- sees no race in the table.
+object Tok {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    drop {
+        self.n = 0
+    }
+}
+
+func idle(rack: shared Rack, i: Int) {}
+func renew(rack: shared Rack, i: Int) {
+    rack.toks[(i + 1) % 4] = Tok(i + 1)
+}
+
+object Rack {
+    var toks: [Tok]
+    var hook: threadsafe func(shared Rack, Int) -> Void
+    var sum: Int
+    init() {
+        self.toks = [Tok(1), Tok(2), Tok(3), Tok(4)]
+        self.hook = idle
+        self.sum = 0
+    }
+}
+
+func scan(turns: Int) -> Int {
+    val rack = shared Rack()
+    rack.hook = renew
+    var t = 0
+    while t < turns {
+        var i = 0
+        for x in rack.toks {
+            rack.hook(rack, i)
+            rack.sum = rack.sum + x.n
+            i = i + 1
+        }
+        t += 1
+    }
+    return rack.sum
+}
+
+//iron:borrow
+func main() {
+    val one = spawn("one") {
+        return scan(3000)
+    }
+    val two = spawn("two") {
+        return scan(3000)
+    }
+    val a = await one
+    val b = await two
+    println("{a} {b}")
+}

@@ -1,0 +1,137 @@
+-- #2382 with #2326: an enum or an interface value in the element of a `for`
+-- loop is held by its place for the round, so the value a function value
+-- replaces there is parked until the round has read its variable for the
+-- last time, and its `drop` block runs then. The guard of the round lets
+-- such a value go: nothing is dropped under the round that reads it. Each
+-- line `drop` below comes after the last read of the round it belongs to.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+
+-- The element is the enum.
+enum Item { Empty, One(Res) }
+func item_text(it: Item) -> String {
+    match it {
+        Item.One(r) -> { return r.label.upper() }
+        Item.Empty -> { return "empty" }
+    }
+}
+
+-- The enum is a field of the element.
+object Holder {
+    var pay: Item
+    var n: Int
+    init(i: Int) {
+        self.pay = Item.One(Res(i))
+        self.n = i
+    }
+}
+
+-- An interface value whose implementor has the `drop` block.
+interface Shape { readonly func text() -> String }
+object Circle impl Shape {
+    var r: Res
+    init(i: Int) { self.r = Res(i) }
+    readonly func text() -> String { return self.r.label.upper() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func text() -> String { return "dot {self.n}" }
+}
+object Frame {
+    var shape: Shape
+    var n: Int
+    init(i: Int) {
+        self.shape = Circle(i)
+        self.n = i
+    }
+}
+
+object Store {
+    var items: [Item]
+    var rows: [Holder]
+    var frames: [Frame]
+    var hook: func(Int) -> Void
+    init() {
+        self.items = [Item.One(Res(1)), Item.One(Res(2))]
+        self.rows = [Holder(3), Holder(4)]
+        self.frames = [Frame(5), Frame(6)]
+        self.hook = func(i: Int) {}
+    }
+    func run_items() {
+        var i = 0
+        for x in self.items {
+            self.hook(i)
+            println("item {item_text(x)}")
+            println("item again {item_text(x)}")
+            i = i + 1
+        }
+    }
+    func run_rows() {
+        var i = 0
+        for x in self.rows {
+            self.hook(i)
+            println("row {item_text(x.pay)} {x.n}")
+            println("row again {item_text(x.pay)}")
+            i = i + 1
+        }
+    }
+    func run_frames() {
+        var i = 0
+        for x in self.frames {
+            self.hook(i)
+            println("frame {x.shape.text()} {x.n}")
+            println("frame again {x.shape.text()}")
+            i = i + 1
+        }
+    }
+    -- Two rounds read the same element: the value waits for both.
+    func inner(want: Int) {
+        var j = 0
+        for y in self.rows {
+            if j == want {
+                self.hook(j)
+                println("inner {item_text(y.pay)}")
+            }
+            j = j + 1
+        }
+        println("inner done")
+    }
+    func run_nested() {
+        var i = 0
+        for x in self.rows {
+            self.inner(i)
+            println("outer {item_text(x.pay)} {x.n}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func new_item(i: Int) { store.items[i] = Item.One(Res(i + 100)) }
+func no_item(i: Int) { store.items[i] = Item.Empty }
+func new_pay(i: Int) { store.rows[i].pay = Item.One(Res(i + 200)) }
+func no_pay(i: Int) { store.rows[i].pay = Item.Empty }
+func new_shape(i: Int) { store.frames[i].shape = Circle(i + 300) }
+func dot_shape(i: Int) { store.frames[i].shape = Dot(i) }
+
+func main() {
+    store.hook = new_item
+    store.run_items()
+    store.hook = no_item
+    store.run_items()
+    store.hook = new_pay
+    store.run_rows()
+    store.hook = new_pay
+    store.run_nested()
+    store.hook = no_pay
+    store.run_rows()
+    store.hook = new_shape
+    store.run_frames()
+    store.hook = dot_shape
+    store.run_frames()
+    println("end")
+}

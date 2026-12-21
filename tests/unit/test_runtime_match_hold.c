@@ -761,6 +761,174 @@ void test_guards_of_two_keys_end_separately(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
 }
 
+/* The guard a round of a `for` loop has on its element (#2382): it counts
+ * where a `drop` block would run (iron_lent_guarded_in), for the element
+ * as a whole and for any part of it, and not for the release of a lock or
+ * of an object without one (iron_lent_guarded_part). */
+void test_round_guard_counts_only_where_a_drop_block_runs(void) {
+    Val buf[3] = { { 1, 1 }, { 2, 2 }, { 3, 3 } };
+    int key = 0;
+    iron_lent_guard_round(&key, &buf[1], sizeof(Val));
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+    /* the element itself, a part of it, and bytes that hold all of it */
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guard_hit_round());
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(buf, sizeof(buf)));
+    /* its neighbours are not guarded */
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    /* a release that runs no `drop` block goes on */
+    TEST_ASSERT_FALSE(iron_lent_guarded_part(&buf[1], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_part(&buf[1].payload, sizeof(int64_t)));
+    /* the guard of a lent value counts for both, and says so */
+    int other = 0;
+    iron_lent_guard_object(&other, &buf[0], sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_part(&buf[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guard_hit_round());
+    iron_lent_unguard(&other);
+    IRON_LENT_UNGUARD(&key);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
+/* An enum or an interface value with a `drop` block in it asks the guards
+ * of rounds alone before it is parked (iron_lent_guarded_round, #2382):
+ * a part of the element a round guards is one, bytes beside it are not,
+ * and the guard of a value lent to an operation is not asked, so what was
+ * parked for an operation still is. */
+void test_round_guard_is_asked_before_a_value_is_parked(void) {
+    Val buf[3] = { { 1, 1 }, { 2, 2 }, { 3, 3 } };
+    int round = 0, lent = 0;
+    TEST_ASSERT_FALSE(iron_lent_guarded_round(&buf[1].payload, sizeof(int64_t)));
+    iron_lent_guard_round(&round, &buf[1], sizeof(Val));
+    iron_lent_guard_object(&lent, &buf[0], sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_round(&buf[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guard_hit_round());
+    TEST_ASSERT_TRUE(iron_lent_guarded_round(&buf[1], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_round(&buf[2], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_round(&buf[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_round(NULL, sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_round(&buf[1], 0));
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_FALSE(iron_lent_guarded_round(&buf[1].payload, sizeof(int64_t)));
+    iron_lent_unguard(&lent);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
+/* The guard of a round follows its element: reversed where it is, and to
+ * the copy an assignment releases it from, where the `drop` block would
+ * run. Two rounds on one element end one by one. */
+void test_round_guard_follows_its_element(void) {
+    Val buf[3] = { { 1, 1 }, { 2, 2 }, { 3, 3 } };
+    int outer = 0, inner = 0;
+    iron_lent_guard_round(&outer, &buf[0], sizeof(Val));
+    iron_lent_guard_round(&inner, &buf[0], sizeof(Val));
+    IRON_MATCH_REVERSED(buf, 3, sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    IRON_LENT_UNGUARD(&inner);
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    Val out = buf[2];
+    IRON_MATCH_MOVED(&buf[2], &out, sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[2], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&out, sizeof(Val)));
+    IRON_LENT_UNGUARD(&outer);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&out, sizeof(Val)));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* A round that holds the place of an enum or an interface value in its
+ * element (iron_match_hold_round) lets the value released there go: it is
+ * parked for the round. The hold of another round says nothing for a
+ * round that holds nothing, and the guard of a value that is parked ends
+ * with the park instead of staying on the copy it was released from
+ * (#2382 with #2326). */
+void test_round_guard_lets_go_what_its_own_round_parks(void) {
+    Val buf[2] = { { 1, 1 }, { 2, 2 } };
+    Val slot_a = buf[0], slot_b = buf[0];
+    int ga = 0, gb = 0, gc = 0;
+    /* round A holds the place and guards it; round C guards and holds nothing */
+    iron_match_hold_round(&buf[0], &slot_a, sizeof(Val));
+    iron_lent_guard_round_held(&ga, &buf[0], sizeof(Val), &slot_a, sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[0], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_round(&buf[0], sizeof(Val)));
+    iron_lent_guard_round(&gc, &buf[0], sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_held(&buf[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_round(&buf[0], sizeof(Val)));
+    IRON_LENT_UNGUARD(&gc);
+    /* round B holds and guards too: both let the value go */
+    iron_match_hold_round(&buf[0], &slot_b, sizeof(Val));
+    iron_lent_guard_round_held(&gb, &buf[0], sizeof(Val), &slot_b, sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[0], sizeof(Val)));
+    /* a guard whose slot holds another place counts */
+    TEST_ASSERT_FALSE(iron_lent_guarded_held(&buf[1], sizeof(Val)));
+    iron_lent_guard_round_held(&gc, &buf[1], sizeof(Val), &slot_a, sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_held(&buf[1], sizeof(Val)));
+    IRON_LENT_UNGUARD(&gc);
+    /* the assignment: moved to a copy, parked from there */
+    Val out = buf[0];
+    IRON_MATCH_MOVED(&buf[0], &out, sizeof(Val));
+    TEST_ASSERT_FALSE(iron_lent_guarded_round(&out, sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_match_park(&out, sizeof(Val), _Alignof(Val)));
+    /* nothing guards the copy any more, nor the place, which has another value */
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&out, sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    IRON_LENT_UNGUARD(&gb);
+    void *pb = iron_match_unhold(&slot_b);
+    TEST_ASSERT_NULL(pb);                       /* round A still waits */
+    IRON_LENT_UNGUARD(&ga);
+    void *pa = iron_match_unhold(&slot_a);
+    TEST_ASSERT_NOT_NULL(pa);
+    TEST_ASSERT_EQUAL_INT64(1, ((Val *)pa)->payload);
+    iron_match_parked_free(pa, _Alignof(Val));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
+/* What a round that holds the places of its enums lets go besides them:
+ * a second value at a place it has parked, and a value whose objects with
+ * a `drop` block all lie in such parts (the guard inside it ends). A round
+ * that holds nothing stops both, and `pop()` of what it guards (#2382). */
+void test_round_guard_and_the_places_its_round_holds(void) {
+    Val buf[2] = { { 1, 1 }, { 2, 2 } };
+    Val slot = buf[0];
+    int g = 0, view = 0;
+    iron_match_hold_round(&buf[0].payload, &slot.payload, sizeof(int64_t));
+    iron_lent_guard_round_held(&g, &buf[0], sizeof(Val), &slot, sizeof(Val));
+    /* the whole element counts, the held part does not when it would be parked */
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_round(&buf[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[1], sizeof(Val)));
+    /* parked: what is at the place now is another value */
+    TEST_ASSERT_TRUE(iron_match_park(&buf[0].payload, sizeof(int64_t), _Alignof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_round(&buf[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0].tag, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    /* a round that holds nothing guards the same element */
+    iron_lent_guard_round(&view, &buf[0], sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_guarded_held_parts(&buf[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0].payload, sizeof(int64_t)));
+    IRON_LENT_UNGUARD(&view);
+    /* the whole value, with its objects in held parts alone: let go, and the guard ends */
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_FALSE(iron_lent_guarded_held_parts(&buf[0], sizeof(Val)));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0], sizeof(Val)));
+    IRON_LENT_UNGUARD(&g);
+    void *p = iron_match_unhold(&slot.payload);
+    TEST_ASSERT_NOT_NULL(p);
+    iron_match_parked_free(p, _Alignof(int64_t));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unheld_place_is_released_at_once);
@@ -796,6 +964,11 @@ int main(void) {
     RUN_TEST(test_copy_guard_answers_for_what_lies_inside);
     RUN_TEST(test_copy_guard_of_a_parked_value_is_not_in_force);
     RUN_TEST(test_copy_guard_without_a_hold_ends_when_it_is_taken_back);
+    RUN_TEST(test_round_guard_counts_only_where_a_drop_block_runs);
+    RUN_TEST(test_round_guard_follows_its_element);
+    RUN_TEST(test_round_guard_is_asked_before_a_value_is_parked);
+    RUN_TEST(test_round_guard_lets_go_what_its_own_round_parks);
+    RUN_TEST(test_round_guard_and_the_places_its_round_holds);
     RUN_TEST(test_many_holds);
     return UNITY_END();
 }

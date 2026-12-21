@@ -1,0 +1,7 @@
+NAME NUMBER 0 LONG ENOUGH FOR THE HEAP 0
+NAME NUMBER 1 LONG ENOUGH FOR THE HEAP 1
+before
+NAME NUMBER 0 LONG ENOUGH FOR THE HEAP 0
+drop name number 0 long enough for the heap
+NAME NUMBER 1 LONG ENOUGH FOR THE HEAP 1
+drop name number 1 long enough for the heap

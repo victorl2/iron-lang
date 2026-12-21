@@ -4386,6 +4386,15 @@ def area_builder(g):
     g.loop_stops = False
     # `clear()` keeps the buffer: what is read is stale, and not freed
     g.stale_only = change == 'clear' and not g.safe
+    # A builder has a `drop` block. Under the round of a loop over a list
+    # the element is guarded (#2382): a builder in it that is given another
+    # value, and an element that is replaced, stop the program before the
+    # buffer is given back. The break is rejected with the checker all the
+    # same. An array of fixed size and a bounded vector have no such guard
+    # (#2398), and a builder that is added to or finished releases nothing
+    # the guard sees.
+    g.guard_stops = (shape == 'loop' and place in ('list', 'nested', 'builders') and
+                     change in ('assign', 'elem') and via != 'stmt' and not g.safe)
     return b
 
 
@@ -9058,6 +9067,14 @@ def settle(g, res):
             # without the stop, is a miss
             if saw or 'list changed while' not in str(res.get('panic') or ''):
                 res['detail'] = f'the loop over a view of a list did not stop before a read of freed memory ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+                st = res['status'] = 'missed'
+            else:
+                st = res['status'] = 'agree'
+        elif getattr(g, 'guard_stops', False):
+            # the round guards the element (area_builder): a run that reads
+            # freed memory, or that ends without the stop, is a miss
+            if saw or 'an element that a for loop is reading' not in str(res.get('panic') or ''):
+                res['detail'] = f'the guard of the round did not stop the program before a read of freed memory ({",".join(g.tags)}): {st} {res.get("detail", "")}'
                 st = res['status'] = 'missed'
             else:
                 st = res['status'] = 'agree'
