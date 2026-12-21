@@ -59,6 +59,7 @@ tests/mysql/manual/restart.iron 2
 tests/mysql/manual/restart_check.sh 1
 tests/mysql/pool.iron 3
 tests/mysql/recovery.iron 2
+tests/perf/sleep_precision.iron 3
 tests/raylib/xinject.c 1
 tests/unit/lsp/obs/test_parent_watch_prctl.c 3
 tests/unit/test_cancel_latency.c 1

@@ -10721,6 +10721,15 @@ to its end, so a task that must notice a shutdown quickly sleeps in short
 steps.
 `Time.sleep` does not say that it was cut short; a program that needs the
 whole time measures it with `Time.now_ms()` and sleeps again.
+<!-- unreleased -->
+
+A sleep that is not cut short lasts at least its time. How much longer
+depends on the system and on its load: on an idle machine `Time.sleep(1)`
+takes between one and two milliseconds on Linux and on Windows 10 (version
+1803) and later. On an older Windows a sleep ends on a tick of the system
+timer, up to 15.6 ms after its time.
+
+<!-- /unreleased -->
 `Duration` is a length of time in nanoseconds, negative for a step toward
 the past: one `Int`, the field `ns`, which holds a little more than 292
 years either way. It is built with `Duration.nanos(n)`,

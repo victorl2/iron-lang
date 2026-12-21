@@ -1,0 +1,26 @@
+-- Time.sleep(1) takes about a millisecond, not a tick of the system timer.
+-- On Windows a sleep that counts in those ticks takes 16 ms on average
+-- (#2618). A performance check, run by hand (scripts/perf_manual.sh): on
+-- a machine busy with other work a sleep is late and this fails.
+import time
+
+func main() {
+    val rounds = 200
+    var quick = 0
+    var least = 1000000000000
+    var most = 0
+    var i = 0
+    while i < rounds {
+        val began = Time.now_ns()
+        Time.sleep(1)
+        val took = Time.now_ns() - began
+        assert(took >= 1000000, "a sleep of 1 ms returned after {took} ns")
+        if took < 5000000 { quick += 1 }
+        if took < least { least = took }
+        if took > most { most = took }
+        i += 1
+    }
+    println("sleep(1): {quick} of {rounds} under 5 ms, least {least / 1000} us, most {most / 1000} us")
+    assert(quick * 4 >= rounds * 3, "fewer than three in four sleeps of 1 ms took under 5 ms")
+    println("sleep precision ok")
+}

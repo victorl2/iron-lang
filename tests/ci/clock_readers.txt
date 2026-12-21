@@ -61,6 +61,7 @@ tests/mysql/run.sh 2
 tests/oracles/elide_parity.sh 1
 tests/oracles/opt_parity.sh 1
 tests/perf/http_keep_alive_latency.iron 2
+tests/perf/sleep_precision.iron 2
 tests/support/result_cache.sh 1
 tests/unit/lsp/obs/test_parent_watch_prctl.c 2
 tests/unit/lsp/obs/test_rss_current_bytes.c 1

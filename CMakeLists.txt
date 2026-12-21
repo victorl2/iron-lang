@@ -3089,6 +3089,14 @@ if(Python3_FOUND AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
         set_tests_properties(perf_windows_broker_rate PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 endif()
+# Time.sleep(1) takes about a millisecond on every system (#2618): a check
+# of a time, by hand.
+if(Python3_FOUND)
+    iron_perf_manual_test(perf_sleep_precision
+        PASS "sleep precision ok"
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/perf/run_program.py $<TARGET_FILE:ironc>
+                ${CMAKE_SOURCE_DIR}/tests/perf/sleep_precision.iron)
+endif()
 # Console control events end the sleep of the main thread, and a program
 # drains when its console closes (#2224). A real Windows console (a
 # pseudoconsole) is needed: Windows only.

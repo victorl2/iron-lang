@@ -1979,9 +1979,35 @@ static BOOL WINAPI os_console_handler(DWORD kind) {
 /* Time.sleep on Windows, ms > 0. A sleep of the main thread ends when the
  * console handler records a signal during it; every other sleep is whole.
  * As on POSIX, a signal that was recorded while the main thread was awake
- * cuts no later sleep: the event is cleared when the sleep begins. Sleep
- * and the wait take an unsigned 32-bit count whose last value means "for
- * ever", so a long sleep goes in steps. */
+ * cuts no later sleep: the event is cleared when the sleep begins.
+ *
+ * The sleep waits on a high-resolution timer (Windows 10 1803 and later).
+ * Sleep and a wait with a limit count in ticks of the system timer, 15.6 ms
+ * unless some program asked for less, so Time.sleep(1) took 16 ms on
+ * average where it takes 1.1 ms on Linux and under Wine (#2618). Where
+ * the system has no such timer the sleep is Sleep or the wait on the
+ * event, as before, whose unsigned 32-bit count ends in a value that
+ * means "for ever", so a long sleep goes in steps.
+ *
+ * Under Wine the sleep stays Sleep: Wine's Sleep is exact to the
+ * millisecond and needs nothing but the program's own thread, while a
+ * timer is served by Wine's server process, and a sleep of 50 ms came back
+ * 10 ms late on average while that server was starting its services. */
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+/* 1 on Windows itself, 2 under Wine, whose ntdll alone exports
+ * wine_get_version; 0 until the first sleep asks. */
+static volatile LONG os_sleep_route;
+static bool os_sleep_by_timer(void) {
+    LONG route = os_sleep_route;
+    if (route == 0) {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        route = ntdll && GetProcAddress(ntdll, "wine_get_version") ? 2 : 1;
+        os_sleep_route = route;
+    }
+    return route == 1;
+}
 void iron_os_sleep_ms(int64_t ms) {
     HANDLE ev = (HANDLE)InterlockedCompareExchangePointer(&os_wake_event, NULL, NULL);
     if (ev && (LONG)GetCurrentThreadId() != os_main_thread_id) ev = NULL;
@@ -1990,10 +2016,19 @@ void iron_os_sleep_ms(int64_t ms) {
         ResetEvent(ev);
         ReleaseSRWLockExclusive(&os_wake_lock);
     }
-    /* A wait with a limit may come back up to one tick of the system
-     * timer (15.6 ms) before the limit, and a sleep is never shorter than
-     * its time: the monotonic clock of Time.now_ms decides when it is
-     * over. */
+    /* A timer of this sleep alone: nothing is kept for the thread, so a
+     * thread the program did not start leaves nothing behind. */
+    HANDLE timer = os_sleep_by_timer()
+        ? CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)
+        : NULL;
+    /* A wait may come back before its time (a wait with a limit up to one
+     * tick of the system timer), and a sleep is never shorter than its
+     * time: the monotonic clock of Time.now_ms decides when it is over.
+     * Times are in units of 100 ns, the unit of the timer; the longest
+     * step is the 0x7fffffff ms of the wait with a limit. */
+    const uint64_t unit = 10000u;                      /* 100 ns in a ms */
+    const uint64_t longest = (uint64_t)0x7fffffffu * unit;
+    uint64_t whole = (uint64_t)ms > UINT64_MAX / unit ? UINT64_MAX : (uint64_t)ms * unit;
     LARGE_INTEGER freq, start, now;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&start);
@@ -2001,19 +2036,35 @@ void iron_os_sleep_ms(int64_t ms) {
         QueryPerformanceCounter(&now);
         uint64_t ticks = (uint64_t)(now.QuadPart - start.QuadPart);
         uint64_t f = (uint64_t)freq.QuadPart;
-        uint64_t elapsed = ticks / f * 1000u + ticks % f * 1000u / f;
-        if (elapsed >= (uint64_t)ms) return;
-        uint64_t left = (uint64_t)ms - elapsed;
-        DWORD step = left > 0x7fffffffu ? (DWORD)0x7fffffffu : (DWORD)left;
+        uint64_t elapsed = ticks / f * (1000u * unit) + ticks % f * (1000u * unit) / f;
+        if (elapsed >= whole) break;
+        uint64_t left = whole - elapsed;
+        if (left > longest) left = longest;
+        if (timer) {
+            LARGE_INTEGER due;
+            due.QuadPart = -(LONGLONG)left;            /* negative: from now */
+            HANDLE both[2] = { timer, ev };
+            if (SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) {
+                DWORD woke = WaitForMultipleObjects(ev ? 2 : 1, both, FALSE, INFINITE);
+                if (woke == WAIT_OBJECT_0) continue;       /* the timer */
+                if (woke == WAIT_OBJECT_0 + 1) break;      /* a signal */
+            }
+            /* The timer cannot be set or waited on: sleep the old way. */
+            CloseHandle(timer);
+            timer = NULL;
+            continue;
+        }
+        DWORD step = (DWORD)((left + unit - 1) / unit);
         if (!ev) {
             Sleep(step);
         } else if (WaitForSingleObject(ev, step) != WAIT_TIMEOUT) {
             /* WAIT_OBJECT_0: a signal. WAIT_FAILED cannot happen with a
              * handle that is never closed; it must not become a loop that
              * does not sleep, so it ends the sleep too. */
-            return;
+            break;
         }
     }
+    if (timer) CloseHandle(timer);
 }
 
 void Iron_os_trap_shutdown_signals(void) {
