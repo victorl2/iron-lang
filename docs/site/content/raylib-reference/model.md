@@ -16,7 +16,7 @@ Load .obj / .gltf / .glb / .iqm / .vox / .m3d. Check with `Model.is_valid`; pair
 val model = Model.load("tests/assets/models/cube.obj")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3313) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3343) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 
 ### `Model.from_mesh(mesh: Mesh) -> Model` {#model-from-mesh}
 
@@ -28,7 +28,7 @@ Wrap a procedurally generated `Mesh` in a `Model`. Useful as a fallback when `Mo
 val fallback = Model.from_mesh(Mesh.cube(Float32(2.0), Float32(2.0), Float32(2.0)))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3315) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3345) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 
 ### `Model.is_valid(model) -> Bool / Model.unload(model)` {#model-is-valid}
 
@@ -41,7 +41,7 @@ val model = Model.load("assets/ship.obj")
 if Model.is_valid(model) { Model.unload(model) }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3316) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3346) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ## Model query {#model-query}
 
@@ -57,7 +57,7 @@ val bbox = Model.bounding_box(model)
 Draw.bounding_box(bbox, GREEN)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3322) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3352) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 
 ## Model draw {#model-draw}
 
@@ -73,7 +73,7 @@ val origin = Vector3(Float32(0.0), Float32(0.0), Float32(0.0))
 Model.draw(model, origin, Float32(1.0), WHITE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3326) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3356) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 
 ### `Model.draw_wires / draw_wires_ex` {#model-draw-wires}
 
@@ -87,7 +87,7 @@ val origin = Vector3(Float32(0.0), Float32(0.0), Float32(0.0))
 Model.draw_wires(model, origin, Float32(1.0), BLACK)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3328) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3358) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 
 ## Mesh operations {#mesh-ops}
 
@@ -102,7 +102,7 @@ val mesh = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
 var m = Mesh.upload(mesh, false)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3354) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3384) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ### `Mesh.unload(mesh) / export(mesh, file_name) -> Bool / export_as_code(mesh, file_name) -> Bool` {#mesh-unload}
 
@@ -115,7 +115,7 @@ val cube = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
 Mesh.export(cube, "cube.obj")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3356) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3386) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ### `Mesh.bounding_box(mesh) -> BoundingBox / gen_tangents(mesh) -> Mesh` {#mesh-bounding-box}
 
@@ -128,7 +128,7 @@ val mesh = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
 var m = Mesh.gen_tangents(mesh)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3359) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3389) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ## Mesh draw {#mesh-draw}
 
@@ -144,7 +144,7 @@ val mat = Material.default()
 Mesh.draw(cube_mesh, mat, Matrix.identity())
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3369) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3399) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ### `Mesh.draw_instanced(mesh, material, transforms: [Matrix], instances: Int32)` {#mesh-draw-instanced}
 
@@ -162,7 +162,7 @@ val transforms: [Matrix] = [
 Mesh.draw_instanced(mesh, mat, transforms, Int32(transforms.len()))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3373) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3403) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ## Mesh generation {#mesh-gen}
 
@@ -176,7 +176,7 @@ Procedural box mesh.
 val cube = Mesh.cube(Float32(2.0), Float32(2.0), Float32(2.0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3375) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3405) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 
 ### `Mesh.poly(sides: Int32, radius: Float32) / plane(width, length, res_x, res_z) / sphere(radius, rings, slices) / hemi_sphere(...)` {#mesh-poly}
 
@@ -188,7 +188,7 @@ Flat polygons, planes, full + half spheres.
 val sphere = Mesh.sphere(Float32(1.0), Int32(16), Int32(32))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3377) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3407) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ### `Mesh.cylinder(radius, height, slices) / cone(...) / torus(radius, size, rad_seg, sides) / knot(...)` {#mesh-cylinder}
 
@@ -200,7 +200,7 @@ Tube, conic, torus, trefoil knot generators.
 val torus = Mesh.torus(Float32(1.0), Float32(0.3), Int32(16), Int32(32))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3385) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3415) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ### `Mesh.heightmap(heightmap: Image, size: Vector3) / cubicmap(cubicmap: Image, cube_size: Vector3)` {#mesh-heightmap}
 
@@ -213,7 +213,7 @@ val heightmap_img = Image.load("assets/heightmap.png")
 val terrain = Mesh.heightmap(heightmap_img, Vector3(Float32(16.0), Float32(4.0), Float32(16.0)))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3393) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3423) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ## Material {#material}
 
@@ -227,7 +227,7 @@ Load materials from .mtl. Returns a list (.obj can reference multiple).
 val mats = Material.load("scene.mtl")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3421) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3451) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ### `Material.default() -> Material / is_valid(material) / unload(material)` {#material-default}
 
@@ -239,7 +239,7 @@ Default passthrough material + validity + release.
 val mat = Material.default()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3422) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3452) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ### `Material.set_texture(material, map_type: MaterialMapIndex, texture: Texture) -> Material` {#material-set-texture}
 
@@ -253,7 +253,7 @@ val mat = Material.default()
 var textured = Material.set_texture(mat, MaterialMapIndex.ALBEDO, tex)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3427) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3457) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ### `Model.set_mesh_material(model, mesh_id, material_id: Int32) -> Model` {#model-set-mesh-material}
 
@@ -266,7 +266,7 @@ val model = Model.load("assets/ship.obj")
 var m = Model.set_mesh_material(model, Int32(0), Int32(0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3330) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3360) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ## Animation {#animation}
 
@@ -280,7 +280,7 @@ Load skeletal animation clips from .iqm / .gltf / .m3d.
 val anims = ModelAnimation.load("character.iqm")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3443) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3473) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ### `Model.animation_valid(model, anim) -> Bool` {#model-animation-valid}
 
@@ -294,7 +294,7 @@ val anims = ModelAnimation.load("assets/robot.glb")
 if Model.animation_valid(model, anims[0]) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3331) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3361) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ### `Model.update_animation(model, anim, frame: Float32) / update_animation_ex(model, anim_a, frame_a, anim_b, frame_b, blend)` {#model-update-animation}
 
@@ -309,7 +309,7 @@ val frame = 0
 Model.update_animation(model, anims[0], Float32(frame))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3333) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3363) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ### `ModelAnimation.unload(anim) / unload_all(anims: [ModelAnimation])` {#modelanimation-unload}
 
@@ -322,7 +322,7 @@ val anims = ModelAnimation.load("assets/robot.glb")
 ModelAnimation.unload_all(anims)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3445) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3475) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ## Billboards {#billboard}
 
@@ -345,7 +345,7 @@ val pos = Vector3(Float32(0.0), Float32(1.0), Float32(0.0))
 Draw.billboard(cam, tex, pos, Float32(2.0), WHITE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2619) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2635) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ### `Draw.billboard_rec(camera, texture, source: Rectangle, position, size, tint) / billboard_pro(...)` {#draw-billboard-rec}
 
@@ -368,7 +368,7 @@ val size = Vector2(Float32(2.0), Float32(2.0))
 Draw.billboard_rec(cam, tex, src, pos, size, WHITE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2621) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2637) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ## Bounding box draw {#bbox}
 
@@ -383,7 +383,7 @@ val model = Model.load("assets/ship.obj")
 Draw.bounding_box(Model.bounding_box(model), GREEN)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2625) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2641) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 
 ## See also {#see-also}
 

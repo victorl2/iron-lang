@@ -1,18 +1,13 @@
 import http
 
 func handle(connection: HttpConnection) -> Result[Void, HttpError] {
+    defer HttpConnection.close(connection)
+    val request = try HttpConnection.read_request(connection, 65536, 1048576, 5000)
     var reply = Http.json_response(404, "\{\"error\":\"not found\"\}")
-    match HttpConnection.read_request(connection, 65536, 1048576, 5000) {
-        Result.Ok(request) -> {
-            if request.path == "/health" {
-                reply = Http.json_response(200, "\{\"status\":\"ok\"\}")
-            }
-        }
-        Result.Err(_) -> {}
+    if request.path == "/health" {
+        reply = Http.json_response(200, "\{\"status\":\"ok\"\}")
     }
-    val sent = HttpConnection.send_response(connection, reply, 5000)
-    HttpConnection.close(connection)
-    return sent
+    return HttpConnection.send_response(connection, reply, 5000)
 }
 
 func serve(server: HttpServer) {

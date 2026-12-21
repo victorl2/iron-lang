@@ -41,8 +41,8 @@ A binding has three parts, and each has one job.
 Iron cannot do the adapter's work itself today: it cannot call a function
 pointer it got from `GetProcAddress`, an Iron function value is not a C
 function pointer, and it has no declaration for a packed record or a
-UTF-16 string.<!-- unreleased --> For the adapter, the runtime header converts
-UTF-16 text (rule 5 below).<!-- /unreleased -->
+UTF-16 string. For the adapter, the runtime header converts
+UTF-16 text (rule 5 below).
 
 ## The adapter
 
@@ -52,7 +52,6 @@ Win32 functions it calls itself, so it compiles without any system header.
 
 ### Loading the library
 
-<!-- unreleased -->
 The runtime header has a helper for this (`iron_library_open`): give it
 the path and a table of the exports, each with the variable that receives
 it, and it loads the DLL and binds the whole table in one call.
@@ -83,20 +82,6 @@ test's program prints the reason and exits with status 3.
 The helper loads with `LoadLibraryW`, so the search order below is
 Windows'. It exists only for Windows; on other targets
 `iron_library_open` answers `IRON_LIBRARY_UNSUPPORTED`.
-<!-- /unreleased -->
-<!-- released:
-```c
-g_module = LoadLibraryW(wide_path);
-if (!g_module) { /* report GetLastError(): 126 is "module not found" */ }
-initialize = (SbInitializeFn)GetProcAddress(g_module, "SbInitialize");
-if (!initialize) { /* report the name: 127 is "procedure not found" */ }
-```
-
-Look up every export before calling any of them, and report the first one
-that is missing by name. Return a code to Iron and let the Iron program
-decide what to do; the test's program prints the reason and exits with
-status 3.
--->
 
 ### The handler
 
@@ -116,7 +101,6 @@ convention (section 5.8, "Function values given to C"):
 Keep a handler to these: for any other type the convention is not
 specified. Pass `env` also when it is null.
 
-<!-- unreleased -->
 ```c
 /* threadsafe func(Int, Int, Float, String) -> Void */
 typedef void (*Handler)(void *env, int64_t kind, int64_t sequence, double price, Iron_String text);
@@ -127,23 +111,10 @@ if (!iron_string_from_utf16(&s, text, units)) g_convert_failed++;
 ((Handler)(void *)g_handler.fn)(g_handler.env, kind, sequence, price, s);
 iron_string_release(&s);
 ```
-<!-- /unreleased -->
-<!-- released:
-```c
-/* threadsafe func(Int, Int, Float, String) -> Void */
-typedef void (*Handler)(void *env, int64_t kind, int64_t sequence, double price, Iron_String text);
 
-Iron_String s = iron_string_from_cstr(utf8, byte_count);   /* copies */
-((Handler)(void *)g_handler.fn)(g_handler.env, kind, sequence, price, s);
-iron_string_release(&s);
-```
--->
-
-<!-- unreleased -->You do not have to write that typedef: the header of the binding
+You do not have to write that typedef: the header of the binding
 ([below](#the-header-of-the-binding)) spells it from the Iron declaration,
 as `IronExtern_sbOpen_handler` for the parameter `handler` of `sbOpen`.
-<!-- /unreleased --><!-- released: Nothing checks the C typedef against the Iron declaration: write the Iron
-type next to the typedef, as above. -->
 
 ### Rules for the adapter
 
@@ -168,10 +139,10 @@ corrupt memory silently.
    `_Static_assert` on `sizeof` and on each `offsetof` you rely on. A
    naturally aligned record can be mirrored by an Iron `object` with the
    same fields in the same order, passed by value or read through
-   `*unchecked T`<!-- unreleased -->, and the header of the binding
+   `*unchecked T`, and the header of the binding
    ([below](#the-header-of-the-binding)) makes the C compiler verify the
-   match.<!-- /unreleased --><!-- released: , but nothing verifies the match. -->
-5. <!-- unreleased -->**Convert text at the boundary with the runtime's functions.** Iron
+   match.
+5. **Convert text at the boundary with the runtime's functions.** Iron
    strings are UTF-8. `runtime/iron_runtime.h` has one function for each
    direction. Both treat text that is not valid as an error and never
    replace anything with U+FFFD.
@@ -201,16 +172,7 @@ corrupt memory silently.
    there, so passing one stops the program at the call (`iron: a String
    that holds a zero byte was passed to an extern func`, with the line,
    the position of the zero byte and the length). Text that may hold one
-   is checked in Iron before the call, with `contains("\0")`.<!-- /unreleased --><!-- released: **Convert text at the boundary.** Iron strings are UTF-8. Use
-   `WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, ...)` on the way in
-   and `MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, ...)` on the way
-   out, and decide what a failed conversion does. Pass the unit count for
-   a counted buffer and `-1` for a NUL-terminated one. For a buffer the
-   library fills, ask for the size, then pass exactly that size, and use
-   the result only if the library filled that many units.
-   A `String` passed to an `extern func` arrives as a NUL-terminated
-   `const char *`, so a string with a zero byte in it is cut short there. -->
-<!-- unreleased -->
+   is checked in Iron before the call, with `contains("\0")`.
 6. **Guard every call into the library.** A callback may call back into
    the library before your open function has returned, and another Iron
    thread may call into it while, or after, you close it. Bracket every
@@ -244,19 +206,6 @@ corrupt memory silently.
    time under a lock of your own, which callbacks never take: the
    handler and the library's initialise and finalise calls belong
    together.
-<!-- /unreleased -->
-<!-- released:
-6. **Open the door before the library starts and close it before the DLL
-   is unloaded.** A callback may call back into the library before your
-   open function has returned. Another Iron thread may call into the
-   library while, or after, you close it. Guard every call with a
-   reader lock and a flag: set the flag before the initialise call, clear
-   it under the writer lock after the finalise call, and only then call
-   `FreeLibrary`. A call that finds the flag clear returns an error instead
-   of jumping into unmapped code.
-7. **Do not hold that lock across the finalise call.** The library waits
-   there for callbacks that may be inside a call you guard.
--->
 
 ### What is legal inside a callback
 
@@ -286,7 +235,6 @@ pub object Broker {
 }
 ```
 
-<!-- unreleased -->
 The handler parameter of an `extern func` must be `threadsafe func`; a
 plain `func` there is an error (`E0841`), because the library may call the
 handler from any thread. The compiler then rejects a handler that captures
@@ -295,16 +243,7 @@ a `var` or another value that is not safe to use from several threads
 captures nobody checked. Declare the binding's own parameter `threadsafe`
 too, as above, so the check happens in the application, where the handler
 is written.
-<!-- /unreleased -->
-<!-- released:
-Declare the handler parameter as `threadsafe func`. The compiler then
-rejects a handler that captures a `var` or another value that is not safe
-to use from several threads (`E0840`). With a plain `func` parameter it
-accepts such a handler, and the program has a data race the moment the
-library calls it from a second thread.
--->
 
-<!-- unreleased -->
 The same holds for a library that takes a record of callbacks. A function
 in a field of an object passed to an `extern func`, by value or behind a
 pointer, or in the payload of an enum, must be `threadsafe func` as well;
@@ -319,12 +258,10 @@ it is declared, and one with a plain `func` field is rejected (`E0840`).
 A field can make the promise instead, `val listener: threadsafe Listener`,
 and each value stored in it is checked. To hand the library a value it
 only gives back unchanged, pass a `*unchecked Void`.
-<!-- /unreleased -->
 
 The comment after `//iron:noborrow:` is your statement of why the raw
 calls are sound. The borrow checker takes your word for it.
 
-<!-- unreleased -->
 ## The header of the binding
 
 The adapter defines in C what the binding module declares in Iron, and
@@ -447,7 +384,6 @@ the file untouched when its text would not change, so a build that
 depends on it is not rerun. Write the header before compiling the
 adapter, as the first step of the build. It writes over a file only if
 `check --extern-header` wrote that file.
-<!-- /unreleased -->
 
 ## The application
 
@@ -506,7 +442,6 @@ handler ends the process, on a library thread as on the main thread.
 The adapter, with the pinned clang and no system headers. `<iron>` is the
 directory that holds `bin/ironc`; in a source checkout use `-I src`.
 
-<!-- unreleased -->
 ```sh
 (cd client && iron check --extern-header=../build/broker_extern.h)
 TC="$(ironc toolchain path)/bin"
@@ -515,16 +450,6 @@ TC="$(ironc toolchain path)/bin"
     -I build -c adapter.c -o adapter.obj
 "$TC/llvm-ar" rcs adapter.lib adapter.obj
 ```
-<!-- /unreleased -->
-<!-- released:
-```sh
-TC="$(ironc toolchain path)/bin"
-"$TC/clang" --target=x86_64-pc-windows-msvc -std=gnu17 -O2 -nostdinc \
-    -isystem "$("$TC/clang" -print-resource-dir)/include" -I <iron>/lib \
-    -c adapter.c -o adapter.obj
-"$TC/llvm-ar" rcs adapter.lib adapter.obj
-```
--->
 
 The Windows runtime's `kernel32` import library carries the functions an
 adapter needs to load a library at run time, whether or not the runtime
@@ -534,8 +459,8 @@ itself calls them: `LoadLibraryW`, `LoadLibraryExW`, `GetProcAddress`,
 `AcquireSRWLockExclusive`, `AcquireSRWLockShared`, `ReleaseSRWLockExclusive`,
 `ReleaseSRWLockShared`, `TryAcquireSRWLockExclusive`, `TryAcquireSRWLockShared`,
 `GetCurrentProcess`, `GetCurrentProcessId`, `GetProcessHandleCount`,
-`K32GetProcessMemoryInfo` and `Sleep`. Declare them and nothing more is needed.<!-- unreleased -->
-The UTF-16 conversions of rule 5 are part of the runtime and need no import.<!-- /unreleased -->
+`K32GetProcessMemoryInfo` and `Sleep`. Declare them and nothing more is needed.
+The UTF-16 conversions of rule 5 are part of the runtime and need no import.
 
 Any other Win32 function needs an import library of its own: list it in a
 `.def` file and make the library with `llvm-dlltool`. The stand-in's adapter
@@ -591,13 +516,13 @@ wine broker.exe
 
 | | Checked by the compiler | On you |
 |---|---|---|
-| A handler's captures are safe on several threads | <!-- unreleased -->yes: a function type in a parameter of an `extern func`, and in a field or an enum payload of an object or enum the parameter hands over, must be `threadsafe` (`E0841`), and the handler is checked where it is made (`E0840`) | nothing<!-- /unreleased --><!-- released: yes, when the parameter is `threadsafe func` | declaring it `threadsafe` --> |
-| <!-- unreleased -->A function inside an interface value passed to C is safe on several threads | yes: an interface type the parameter hands over must be a `threadsafe interface`, or the type of a field written `threadsafe` (`E0841`), and the object behind the value is checked where it is declared or stored (`E0840`) | nothing<!-- /unreleased --> |
-| <!-- unreleased -->A function stored through a raw pointer is safe on several threads | no | passing the function as a parameter or in a `threadsafe` field<!-- /unreleased --><!-- released: A function hidden from the declaration (a field of an object passed to C, a function stored through a raw pointer) is safe on several threads | no | declaring the field `threadsafe`, or passing the function as a parameter --> |
+| A handler's captures are safe on several threads | yes: a function type in a parameter of an `extern func`, and in a field or an enum payload of an object or enum the parameter hands over, must be `threadsafe` (`E0841`), and the handler is checked where it is made (`E0840`) | nothing |
+| A function inside an interface value passed to C is safe on several threads | yes: an interface type the parameter hands over must be a `threadsafe interface`, or the type of a field written `threadsafe` (`E0841`), and the object behind the value is checked where it is declared or stored (`E0840`) | nothing |
+| A function stored through a raw pointer is safe on several threads | no | passing the function as a parameter or in a `threadsafe` field |
 | The handler outlives the registration | no | retain and release in the adapter |
-| The C signature of the handler matches the Iron one | <!-- unreleased -->the header of `check --extern-header` spells the C type | calling the handler through that type<!-- /unreleased --><!-- released: no | the typedef in the adapter --> |
-| An `extern func` declaration matches the C function | <!-- unreleased -->by the C compiler, against the prototypes of `check --extern-header` | including that header in the file that defines the functions, and writing it before each build<!-- /unreleased --><!-- released: no | the declaration --> |
-| A mirrored record has the C layout | <!-- unreleased -->by the C compiler, against the assertions of `check --extern-header`: size, alignment, and each field's offset, size and kind | including that header after the library's; reading packed records in C<!-- /unreleased --><!-- released: no | `_Static_assert` in C; read packed records in C --> |
-| Text is valid and complete | no | <!-- unreleased -->testing the result of each conversion function<!-- /unreleased --><!-- released: the conversion flags in the adapter --> |
-| No call reaches the DLL after it is unloaded | no | <!-- unreleased -->bracketing every call with `iron_library_enter` and `iron_library_leave`<!-- /unreleased --><!-- released: the lock in the adapter --> |
+| The C signature of the handler matches the Iron one | the header of `check --extern-header` spells the C type | calling the handler through that type |
+| An `extern func` declaration matches the C function | by the C compiler, against the prototypes of `check --extern-header` | including that header in the file that defines the functions, and writing it before each build |
+| A mirrored record has the C layout | by the C compiler, against the assertions of `check --extern-header`: size, alignment, and each field's offset, size and kind | including that header after the library's; reading packed records in C |
+| Text is valid and complete | no | testing the result of each conversion function |
+| No call reaches the DLL after it is unloaded | no | bracketing every call with `iron_library_enter` and `iron_library_leave` |
 | The library's rules about callbacks | no | where you make each call |

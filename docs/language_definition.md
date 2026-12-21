@@ -166,7 +166,6 @@ distinguishes it from a method call or field access (section 3.6).
 
 The following words are keywords and cannot be used as identifiers:
 
-<!-- unreleased -->
 ```text
 and       await     break     comptime  continue  copy      defer     drop
 elif      else      enum      extends   extern    false     for       free
@@ -176,18 +175,6 @@ or        parallel  patch     pool      private   pub       pure
 readonly  return    self      shared    spawn     static    super     threadsafe
 true      try       unchecked val       var       weak      while
 ```
-<!-- /unreleased -->
-<!-- released:
-```text
-and       await     break     comptime  continue  copy      defer     drop
-elif      else      enum      extends   extern    false     for       free
-func      heap      if        impl      import    in        init      interface
-is        leak      match     mut       nocopy    not       null      object
-or        parallel  patch     pool      private   pub       pure
-readonly  return    self      shared    spawn     static    super     threadsafe
-true      unchecked val       var       weak      while
-```
--->
 
 `extends`, `super`, `mut`, `private` and `pool` are reserved but have no
 valid use: the compiler rejects them with an explanation (`extends` and
@@ -209,7 +196,7 @@ after `@` in the transitional `@fusible` (section 1.2).
 number is an error. An integer literal has type `Int` (64-bit signed) unless
 it initializes a binding or field of another integer type, or is an operand
 whose partner has another integer type (`x + 1` with `x: Int8` is `Int8`
-arithmetic)<!-- unreleased -->, or is an arm of a `match` on an integer of another type<!-- /unreleased -->, in which case it takes that type. A constant expression
+arithmetic), or is an arm of a `match` on an integer of another type, in which case it takes that type. A constant expression
 (literals combined with `-`, `~` and the arithmetic, bitwise and shift
 operators) behaves like the literal it folds to: `x + (2 + 3)` is
 `x + 5`. A literal or constant expression whose value does not fit the type
@@ -390,12 +377,10 @@ Iterating a string with `for` yields one-character strings.
 written in three places only:
 
 - **As a result type**: of a function, a method, a lambda, an interface
-  method and a function type (`func() -> Void`, section 2.5)<!-- unreleased -->, and of a
+  method and a function type (`func() -> Void`, section 2.5), and of a
   task: `Task[Void]` is the handle of a `spawn` whose body returns nothing
   (section 7.1). The result is `Void` itself: `-> Void?`, `-> [Void]`,
-  `-> (Void, Int)` and `Task[Void?]` are not results of type `Void`.<!-- /unreleased --><!-- released: . The result is
-  `Void` itself: `-> Void?`, `-> [Void]` and `-> (Void, Int)` are not
-  results of type `Void`. -->
+  `-> (Void, Int)` and `Task[Void?]` are not results of type `Void`.
 - **As the pointee of an opaque unchecked pointer**: `*unchecked Void`,
   its nullable form `?*unchecked Void`, and `Ptr.cast[Void](p)`
   (section 6.5).
@@ -416,22 +401,22 @@ where the code is written:
   field, an enum payload, a tuple element, `Void?`, a list or fixed array
   of `Void`, a checked pointer `*Void`, `shared Void` and `weak Void`, and
   a type argument of anything that is not an enum (`Map[String, Void]`,
-  `Set[Void]`, `Channel[Void]`, `Box[Void]`, `Mutex[Void]`,<!-- released:  `Task[Void]`, -->
+  `Set[Void]`, `Channel[Void]`, `Box[Void]`, `Mutex[Void]`,
   `View[Void]`, `Simd[Void, 4]`, a generic object `Cell[Void]`, a generic
   function `f[Void](...)`);
-- a call that returns nothing<!-- unreleased -->, or the `await` of a task that returns
-  nothing<!-- /unreleased -->, used as a value: the initializer of a binding (`val x = f()`<!-- unreleased -->,
-  `val x = await h`<!-- /unreleased -->), an argument, an operand (`f() == f()`), an
+- a call that returns nothing, or the `await` of a task that returns
+  nothing, used as a value: the initializer of a binding (`val x = f()`,
+  `val x = await h`), an argument, an operand (`f() == f()`), an
   element of a list or tuple, the right side of an assignment, a
   condition, the operand of `heap` or `shared`, a part of an interpolated
-  string<!-- unreleased -->, the value of a `return` in a `spawn` body<!-- /unreleased -->. Such a call<!-- unreleased --> or
-  `await`<!-- /unreleased --> is a statement of its own;
+  string, the value of a `return` in a `spawn` body. Such a call or
+  `await` is a statement of its own;
 - a type parameter of a generic function, method or object that inference
   would make `Void`: `apply(f)` for `func apply[U](g: func() -> U) -> U`
   and an `f` that returns nothing, `count(r)` for
   `func count[T](r: Result[T, Int])` and a `Result[Void, Int]`, and
-  `xs.map(log)` for a `log` that returns nothing (a list of `Void`)<!-- unreleased -->, and
-  `finish(h)` for `func finish[T](h: Task[T]) -> T` and a `Task[Void]`<!-- /unreleased -->.
+  `xs.map(log)` for a `log` that returns nothing (a list of `Void`), and
+  `finish(h)` for `func finish[T](h: Task[T]) -> T` and a `Task[Void]`.
 
 The lowercase word `void` is not a type: it is an ordinary identifier.
 
@@ -467,7 +452,7 @@ Comparing a `T?` that was not checked with a value (`x == 3`, `s < "a"`)
 is an error (`E0204`; `E0202` for `<`, `>`, `<=` and `>=`): check it first, as in `x != null and x == 3`. A
 binding assigned inside a loop or a closure is not
 narrowed there by an outer check, since the assignment may already have
-run. <!-- unreleased -->The condition of a `while` loop is part of the loop: it runs
+run. The condition of a `while` loop is part of the loop: it runs
 again after the body, so it does not read as checked a binding that the
 body assigns (`while n < x.count { x = null }` is an error at `x.count`;
 write `while x != null and n < x.count`). A global `var` is not narrowed by a check, in any of
@@ -554,7 +539,7 @@ is null), the program stops with
 call would go on with no value. A place that is given another value does
 not stop, and the call sees the new value, as it does for a place that is
 not optional. A `readonly` method and a parameter that is not `var` are
-given the value the check found, which is kept for the call (6.8).<!-- /unreleased --> Comparing a value whose type is not nullable with `null` warns
+given the value the check found, which is kept for the call (6.8). Comparing a value whose type is not nullable with `null` warns
 (`W0616`): the answer is known before the program runs.
 
 ```iron
@@ -636,8 +621,8 @@ element read out of the collection is a `T?` that is checked with
 `!= null` before use like any other, and `xs.contains(null)` finds a
 null element. A map key mapped to `null` is present: `m.has(k)` is
 `true` and `m.get(k)` returns `null`, while `get` on an absent key still
-panics<!-- unreleased --> (such a map has no `find`, section 9.10: `null` would answer for
-both)<!-- /unreleased -->. Map keys and set items must be `Hashable`, which a nullable type
+panics (such a map has no `find`, section 9.10: `null` would answer for
+both). Map keys and set items must be `Hashable`, which a nullable type
 is not (`E0206`). In expression position the type argument is written
 the same way: `Map[String, Int?]()`, `Map[String, [Int?]]()`.
 
@@ -703,16 +688,15 @@ is checked against the expected element type, so plain values fill a list
 of an optional type (`[1, 2]` where an `[Int?]` is expected, `[t]` for a
 `[Tensor?]` parameter), a nested literal takes the inner element type
 (`[[1], []]` as an `[[Int?]]`), and `[]` is an empty list of the expected
-type.<!-- unreleased --> Where a fixed array `[T; N]` with `N` above 0 is
-expected, `[]` is an error (`E0282`): the literal has exactly `N` elements.<!-- /unreleased --> Without an expected type a literal has the type of its elements,
+type. Where a fixed array `[T; N]` with `N` above 0 is
+expected, `[]` is an error (`E0282`): the literal has exactly `N` elements. Without an expected type a literal has the type of its elements,
 and an empty literal `[]` needs a type annotation on the binding (`E0229`).
 In a literal without an expected type, an element without a type of its
 own (`null`, `[]`, `weak null`, a variant without payload) takes the type
 of the other elements: `[Maybe.Nothing, Maybe.Just(1)]` is a
 `[Maybe[Int]]`, `[1, null]` an `[Int?]`.
-`fill(n, v)` builds a list of `n` copies of `v`<!-- released: . --><!-- unreleased -->; a negative `n` panics
+`fill(n, v)` builds a list of `n` copies of `v`; a negative `n` panics
 ("fill with a negative count").
-<!-- /unreleased -->
 
 A list has exactly one owner. Assigning a list binding to another binding,
 storing it in a field or another list, or returning a parameter list is an
@@ -727,9 +711,8 @@ A fixed array and a bounded vector are values, like objects: their
 elements live inline, and assigning one, passing it, returning it or
 storing it in a field or a list copies the elements, so a write through
 one binding is never seen through another. `filter` on either returns a
-list `[T]`; <!-- unreleased -->`fixed.copy()` gives the same copy as naming the array (6.7)
-and `take()` exists only on lists.<!-- /unreleased --><!-- released: `copy()` and `take()` exist only on lists. -->
-<!-- unreleased -->
+list `[T]`; `fixed.copy()` gives the same copy as naming the array (6.7)
+and `take()` exists only on lists.
 One kind is not copied by naming it: a fixed array or a bounded vector
 whose elements are or hold an interface value (`[Shape; 2]`,
 `[Shape; <=3]`, an array of objects or enums that hold one). An interface
@@ -738,7 +721,6 @@ moves when it is a fresh value, is lent to a parameter, a method call, a
 subscript and a `for` loop, and has a second owner only through
 `a.copy()`, which copies each element, or `a.take()`, which moves a local
 binding (6.8.1). Anything else is `E0328`.
-<!-- /unreleased -->
 
 ```iron
 func main() {
@@ -891,7 +873,7 @@ Views have these methods:
 | Method | Description |
 |---|---|
 | `len() -> Int`, `slice(a, b) -> Self` | length and checked subview |
-| <!-- unreleased -->`index_of(x) -> Int?`<!-- /unreleased --><!-- released: `index_of(x) -> Int` --> | first index, or <!-- unreleased -->`null` when no element equals `x`<!-- /unreleased --><!-- released: `-1` --> |
+| `index_of(x) -> Int?` | first index, or `null` when no element equals `x` |
 | `starts_with(v)`, `ends_with(v)`, `equals(v)` | comparison with a read-only view |
 | `to_list() -> [T]` | copy the elements |
 | `fill(x)`, `copy_from(v)` | write a `ViewMut`; the source must fit |
@@ -937,7 +919,6 @@ a deferred statement when its block exits.
 A temporary and a list or String reached through a heap, shared or pointer
 handle cannot be borrowed.
 
-<!-- unreleased -->
 A write through a `ViewMut` (`m[i] = v`, `m[i].name = s`) replaces a value
 where it sits. The view it goes through, a slice of it and any other view
 of the same list stay good. A view of the value that is replaced, or of a
@@ -946,7 +927,6 @@ source that changed, and reading it afterwards is `E0370`, as when the same
 write names the list. Nothing is written through a read-only `View`: not an
 element (`v[i] = x`), nor a field of one, a list inside one or a method
 that changes one (`E0235`), whatever binding holds the view.
-<!-- /unreleased -->
 
 ### 2.4 Tuples
 
@@ -1005,9 +985,9 @@ function type can be a type argument (`Channel[func(Int) -> Int](4)`,
 name of a top-level function is a function value too (`val f = twice`,
 `apply(twice, 4)`, `xs.map(twice)`). A function type has no `var`
 parameters: a call through a function value passes every argument by
-value<!-- released: . --><!-- unreleased -->, so a function that declares a `var` parameter (section 5.2) has no
+value, so a function that declares a `var` parameter (section 5.2) has no
 function value and can only be called by name, and a lambda cannot
-declare one (`E0395`).<!-- /unreleased -->
+declare one (`E0395`).
 
 ### 2.6 Objects, enums and interfaces
 
@@ -1271,7 +1251,7 @@ a numeric type or `Bool` (`E0310`; `Bool` itself is not a conversion
 target); float to integer truncates toward zero, and `Int(true)` is 1. A
 float outside the target's range converts to the type's largest or
 smallest value and NaN converts to 0 (`Int8(x)` with `x = 300.5` is 127).
-<!-- unreleased -->A constant that does not fit the target type, integer or float, literal
+A constant that does not fit the target type, integer or float, literal
 or constant expression, is an error (`E0311`). A conversion to a narrower
 integer type warns (`W0601`) unless the compiler knows that the value
 fits:
@@ -1337,8 +1317,7 @@ func main() {
 120 255 400 -6
 ```
 
-<!-- /unreleased --><!-- released: A conversion to a narrower integer type warns (`W0601`) and a constant that
-does not fit, integer or float, is an error (`E0311`). --> Numbers are converted to strings with
+ Numbers are converted to strings with
 `n.to_string()` or by interpolation; strings are parsed with `s.to_int()`
 and `s.to_float()`, which return a `Result` because a text may not be a
 number (section 9.2). There is no `String(x)`.
@@ -1362,7 +1341,6 @@ func main() {
 true 0
 ```
 
-<!-- unreleased -->
 A value that may not fit the narrower type is converted with a checked
 conversion. Every integer type has, for every integer type, a method
 `to_<type>()` that returns a `Result` (section 9.1.1) and a method
@@ -1417,7 +1395,6 @@ func main() {
 the quantity is above what the field holds
 true 200
 ```
-<!-- /unreleased -->
 
 ---
 
@@ -1457,7 +1434,7 @@ Binary operators are left associative. From lowest to highest precedence:
 | 9 | `<<` `>>` |
 | 10 | `+` `-` |
 | 11 | `*` `/` `%` |
-| 12 | unary `-` `not` `~` `heap` `shared` `weak` `comptime` `await`<!-- unreleased --> `try`<!-- /unreleased --> |
+| 12 | unary `-` `not` `~` `heap` `shared` `weak` `comptime` `await` `try` |
 | 13 | postfix `.name` `[i]` `[a..b]` `(args)` |
 
 `is` binds loosest of all: `not s is Circle` parses as `(not s) is Circle`
@@ -1507,9 +1484,9 @@ a value), and the results of calls and field accesses. Interpolating a
 value with no text form, such as an object without `to_string()`, is an
 error (`E0334`). Floats print the shortest
 decimal that reads back to the same value, without a trailing `.0`
-(`3.0` prints as `3`)<!-- unreleased -->; negative zero prints as `-0`, NaN as `NaN` and the
+(`3.0` prints as `3`); negative zero prints as `-0`, NaN as `NaN` and the
 infinities as `inf` and `-inf`, and `to_float()` reads each of them back
-(section 9.2). `x.to_fixed(2)` gives a fixed number of decimals<!-- /unreleased -->. Two strings are joined with `+`, and `s += t`
+(section 9.2). `x.to_fixed(2)` gives a fixed number of decimals. Two strings are joined with `+`, and `s += t`
 appends to a `var` string.
 
 ```iron
@@ -1538,8 +1515,8 @@ from left to right, after the receiver of a method call (section 7.5.1).
 array or string (a string index yields a one-character string), and
 `xs[a..b]` takes the characters `a` (inclusive) to `b` (exclusive) of a
 string; `xs[a..]` runs to the end. On a list, `xs[a..b]` and `xs[a..]`
-return a new list of those elements.<!-- unreleased --> An index or a range outside the
-string or the list is a panic (sections 9.2 and 9.3).<!-- /unreleased -->
+return a new list of those elements. An index or a range outside the
+string or the list is a panic (sections 9.2 and 9.3).
 
 A pointer, `shared` handle, `heap` value or `Box` cell is accessed with the
 same `.` syntax as the value it refers to (auto-dereference); there is no
@@ -1573,8 +1550,8 @@ a type parameter of a generic callee, the other arguments decide it
 `func apply[T](f: func(T) -> T, x: T)`); a type only the lambda could
 decide, such as the result type of `map[U]`, is taken from what the lambda writes
 (`xs.map(func(x) -> Int { return x * 2 })`; `E0324` when it is left
-out). <!-- unreleased -->A lambda's parameters cannot be `var` (`E0395`, section 2.5): to
-change a binding of the enclosing function, the lambda captures it. <!-- /unreleased -->A lambda
+out). A lambda's parameters cannot be `var` (`E0395`, section 2.5): to
+change a binding of the enclosing function, the lambda captures it. A lambda
 may refer to bindings of the enclosing function. A
 `val` binding is captured by value. A `var` binding that a lambda
 captures moves into a reference counted cell shared by the enclosing
@@ -1657,13 +1634,12 @@ collection allocation; `heap` of a number or `Bool` is a type mismatch
 of type `T`. Inside the `if` block guarded by `x is T` (and after an early
 return in the other branch), `x` is narrowed and the fields and methods of
 `T` are available. The operand must be an interface or object value
-(`E0322`).<!-- unreleased --> A test on a path of fields (`if self.shape is Circle`) narrows
+(`E0322`). A test on a path of fields (`if self.shape is Circle`) narrows
 the path, and that narrowing ends as the narrowing of a null check on a
 path does (section 2.2): at the next call, among others. To work on an
 interface value held in a field across calls, use `match`: an arm keeps
-the value it matched.<!-- /unreleased -->
+the value it matched.
 
-<!-- unreleased -->
 The test narrows a binding only while nothing the block cannot see can
 replace it with a value of another type. These are tested as any other
 binding, and the test is `true` or `false` as usual, but they stay of
@@ -1721,7 +1697,6 @@ func main() {
 ```output
 was a circle of radius 2, is now of area 25
 ```
-<!-- /unreleased -->
 
 ```iron
 interface Shape {
@@ -1796,9 +1771,9 @@ assigned it is an error (`E0314`).
 A `val` cannot be reassigned (`E0203`), have a field written (`E0234`) or
 have a mutating method called on it (`E0235`); lists follow the same rule
 for their mutating methods and index writes. `_` as a binding name
-evaluates the initializer and discards it<!-- unreleased -->: it names nothing, so a scope
+evaluates the initializer and discards it: it names nothing, so a scope
 may hold any number of `val _ = ...` declarations, and the value is dropped
-when its scope ends (a global's when the program ends)<!-- /unreleased -->.
+when its scope ends (a global's when the program ends).
 
 `val (a, b) = expr` destructures a tuple; each position is a name or `_`,
 at least two positions are required, an initializer is mandatory and a type
@@ -1818,14 +1793,14 @@ of a `var` parameter, an element `xs[i]` of a `var` list, or a field
 reached through a pointer, `shared` handle or `heap` binding. Any other
 target (a tuple of names, a call result, a literal, a slice or another
 expression) is an error (`E0389`), with a plain `=` and with a compound
-operator alike. <!-- unreleased -->A field or an element is a place only when the path to
+operator alike. A field or an element is a place only when the path to
 it starts at a binding or passes a pointer, a `shared` or `weak` handle or
 a view. A field of a value that a call, a construction or an operator
 produced is not one (`make().qty = 9`, `m.get(k).qty += 50` on a
 `Map[K, V]` of objects: `E0389`): the store would go to a temporary that
 nothing reads again. With a `Map[K, shared V]` the same statement writes
 the shared object and is accepted. An element of a temporary list is
-`E0235`. <!-- /unreleased -->There is no assignment to several places at once: bind
+`E0235`. There is no assignment to several places at once: bind
 with `val (x, y) = expr` (section 4.2), then assign each place. The compound
 forms `+= -= *= /= &= |= ^= <<= >>=` compute `target op expr` and store
 it; they are statements, not expressions, and are only defined for numeric
@@ -1894,9 +1869,8 @@ in 10` is an error: write `for i in range(10)`), nor over any other value
 iterations on several threads (section 7.4).
 
 A loop over a growable list reads the elements in place, so the list must
-keep them where they are until the loop is done. <!-- released: The body may assign to
-elements (`xs[i] = v`) and change other lists, but adding --><!-- unreleased -->The body may change
-other lists, but adding<!-- /unreleased --> to the iterated
+keep them where they are until the loop is done. The body may change
+other lists, but adding to the iterated
 list, removing from it or replacing it in the body is an error (`E0346`):
 collect the changes and apply them after the loop, loop over `xs.copy()`,
 or use a `while` loop over indices. Where the compiler cannot see the
@@ -1906,7 +1880,6 @@ it past its capacity, removing, inserting, popping or clearing elements,
 or freeing it aborts with `list changed while a pointer to one of its
 elements is in use`. The pin ends on every way out of the loop.
 
-<!-- unreleased -->
 A list of interface values keeps the elements of each implementor
 together, so an element that is given a value of another implementor
 (`xs[i] = v`) is added to the storage of that implementor. While the list
@@ -1956,7 +1929,6 @@ func main() {
 A change of an element that the body does not make itself, made by a
 function or a closure it calls, is not seen without the borrow checker and
 is `E0377` with it (section 6.9.7).
-<!-- /unreleased -->
 
 ```iron
 func main() {
@@ -2007,9 +1979,9 @@ match subject {
 The subject must be an enum value, an integer, or an interface value
 (`E0323`; `String`, `Bool` and `Float` subjects are rejected). Each arm is
 a pattern, `->`, and either a single statement or a block. The optional
-`else` arm must come last. <!-- unreleased -->A `match` that starts a statement is a statement, and its arms
+`else` arm must come last. A `match` that starts a statement is a statement, and its arms
 usually `return` or print; a `match` written where a value is expected
-gives a value (section 4.7.1).<!-- /unreleased --><!-- released: `match` is a statement; arms usually `return` or print. -->
+gives a value (section 4.7.1).
 
 Patterns:
 
@@ -2022,7 +1994,7 @@ Patterns:
   `Void` (`Ok` of a `Result[Void, E]`) is skipped with `_`; binding it to a
   name is `E0388`.
 - An integer literal (or constant expression) matches that value of an
-  integer subject; an `else` arm is then required (`E0224`).<!-- unreleased -->
+  integer subject; an `else` arm is then required (`E0224`).
   The arm takes the subject's type, and a value outside it is an error
   (`E0292`): `300 ->` on a `UInt8` subject, `-1 ->` on a `UInt64`. On a
   `UInt64` or `UInt` subject an arm may be above the largest `Int`
@@ -2030,22 +2002,22 @@ Patterns:
   Any other expression of an integer type (a binding, a top level `val`, a
   call, `n + 1`) is not a constant and is not an arm (`E0349`), nor is a
   constant expression without a value (`1 / 0`): compare such a value with
-  `if`.<!-- /unreleased -->
+  `if`.
 - For an interface subject, `Type(name)` matches when the value holds a
   `Type` and binds it as `name`, giving access to the object's fields. The
   arm takes a single name; a nested pattern in its place is an error (`E0202`).
 
-A binding of an arm is immutable. <!-- unreleased -->Whether it is a copy of the payload or a
+A binding of an arm is immutable. Whether it is a copy of the payload or a
 view of it inside the subject depends on the payload's type, and an arm
 that views its subject may not replace it while it reads the binding
-(`E0377`, section 6.9.7, "A match arm and its subject").<!-- /unreleased -->
+(`E0377`, section 6.9.7, "A match arm and its subject").
 
 An arm must be a pattern of the subject's kind: a variant pattern on an
 integer subject, or an arm of any other type that is not an integer
 (`String`, `Float`, `Bool`, `null`, another enum) on an integer or enum
 subject, is a type error (`E0202`). On an enum subject a pattern written
-without its qualifier must name one of the subject's variants (`E0228`).<!-- unreleased -->
-An integer arm on an enum subject is a type error as well (`E0202`).<!-- /unreleased -->
+without its qualifier must name one of the subject's variants (`E0228`).
+An integer arm on an enum subject is a type error as well (`E0202`).
 
 A match on an enum or interface must cover every variant or implementor,
 or have an `else` arm (`E0224`); an arm that can never match is an error
@@ -2155,7 +2127,6 @@ func main() {
 error: not positive
 ```
 
-<!-- unreleased -->
 #### 4.7.1 A match that gives a value
 
 A `match` written where a value is expected gives the value of the arm
@@ -2318,7 +2289,6 @@ func main() {
 ```output
 short 13 up
 ```
-<!-- /unreleased -->
 
 ### 4.8 `return`
 
@@ -2387,7 +2357,6 @@ intentionally never freed; both are described in section 6.2.
 A call, method call or `spawn` expression may stand as a statement. Any
 other expression on its own is accepted by the parser but has no effect.
 
-<!-- unreleased -->
 A statement whose value is a `Result` warns (`W0620`): the `Err` it may
 carry would be dropped without a trace. This holds for a call, a method
 call, a binding or field named on a line of its own, and `try e` when the
@@ -2413,7 +2382,6 @@ A warning does not stop a build unless the build is told so
 (`--warnings-as-errors`, or `warnings_as_errors = "on"` in `iron.toml`,
 sections 10.2 and 10.4). No syntax in a source file turns one warning off
 or into an error.
-<!-- /unreleased -->
 
 ---
 
@@ -2461,11 +2429,11 @@ Parameters are `val` by default: a parameter cannot be reassigned or
 mutated (`E0266`; `E0235` for a mutating method called on it). A function, method or initializer that declares
 `var p: T` receives the caller's place by reference. Every write through
 `p` is immediately visible through other references to that place. A closure
-or task that outlives the call cannot capture the parameter.<!-- unreleased --> A function
+or task that outlives the call cannot capture the parameter. A function
 with a `var` parameter is called by name only: its name anywhere but as
 the function of a call is `E0395`, since a function type does not carry
 `var` and a call through a function value would hand the body a copy
-of the argument to change (section 2.5).<!-- /unreleased -->
+of the argument to change (section 2.5).
 The argument must be a local, captured or module-level `var` binding,
 or a mutable field or element of one (E0267). Its storage stays alive
 for the call. The compiler pins an enclosing list or allocation, so
@@ -2540,8 +2508,8 @@ func main() {
 A top-level function name is a function value: `val f = twice`,
 `apply(twice, 4)` and `[twice]` work like the equivalent lambdas. The
 name of an `extern func` (section 5.8) is a function value in the same
-way. <!-- unreleased -->A function with a `var` parameter, generic or `extern` included, is
-not (`E0395`). <!-- /unreleased -->Compiler built-ins such as `print`, `println`, `len`, `range` and `fill`
+way. A function with a `var` parameter, generic or `extern` included, is
+not (`E0395`). Compiler built-ins such as `print`, `println`, `len`, `range` and `fill`
 are calls, not values: naming one without calling it is `E0202`.
 
 Compiler hints on the line directly above a function are
@@ -2597,14 +2565,14 @@ may not read a field before assigning it (`E0246`), call a method on the
 partially built `self` (`E0249`), return early (`E0250`), delegate to
 another `init` (`E0251`) or return a value (`E0252`). An object has at
 most one anonymous `init` (`E0201`). `Name.init(args)` is an explicit
-spelling of `Name(args)`.<!-- unreleased --> An `init` makes a new object and is called
+spelling of `Name(args)`. An `init` makes a new object and is called
 only through the name of its type: on a value that exists (`x.init(args)`,
 `x.name(args)`, `self.init(args)` in a method, `Name.init(x, args)`) it is
 `E0303`. A value is replaced by assignment, `x = Name(args)`, which
 releases what the old value held; a method, which cannot assign `self`,
 assigns the fields. An `init` is not a method of an interface the object
 implements: a named `init` with the name of an interface's method is
-`E0205`.<!-- /unreleased -->
+`E0205`.
 
 `//iron:align=N` directly above an object, field, local `val` or local
 `var` raises its alignment to a power of two from 1 through 4096.
@@ -2639,7 +2607,7 @@ implicit receiver `self` of the object type, and are called as
 `readonly` and `pure` methods may be called on `val` bindings; a mutating
 method needs a `var` binding (`E0235`). A `pure` method may also not write
 its parameters (`E0243`) or read a global `var` (`E0241`).
-<!-- unreleased -->A mutating method is not called on the copy that `get` or `get_or` of a
+A mutating method is not called on the copy that `get` or `get_or` of a
 list or a map, or `get` of a lock guard, returns (`E0235`, also for a
 field of the copy and for the form `T.m(xs.get(i))`): the collection
 would keep the old value. Change a list element in place
@@ -2657,8 +2625,8 @@ it, 6.8 and 9.10) is still in its collection, so a mutating method called
 on it, or on a part of it, needs a collection that can be changed, as
 `xs[i].run()` does: on a `val` list or map, on a parameter that is not
 `var` and on a field of `self` in a `readonly` method,
-`handlers.get(i).run()` is `E0235`.<!-- /unreleased -->
-<!-- unreleased -->A write of a
+`handlers.get(i).run()` is `E0235`.
+A write of a
 `var` parameter is an assignment to it, to a field of it or to an element
 of it, a call on it or on a part of it that may change it (a method of a
 list, a map, a set or a `StringBuilder` that changes it, `take()`,
@@ -2668,7 +2636,7 @@ whatever the callee does with it. An object reached through a `shared` or
 `weak` handle, a pointer or a writable view held in the parameter is not
 part of the parameter. A function writes a global, so that a `pure` method
 may not call it (`E0242`), when it or a function it calls does one of
-these to a global `var`.<!-- /unreleased --><!-- released: In this release only an assignment to the parameter itself is a write of it: a `pure` method that assigns a field of a `var` parameter, changes it with a method or gives it to another `var` parameter is accepted. A function that changes a global `var`, or calls one that does, may not be called from a `pure` method (`E0242`). -->
+these to a global `var`.
 The modifiers are only valid inside object, patch
 and interface bodies (`E0245`), and `init` takes none.
 
@@ -2790,17 +2758,17 @@ shared under a lock (6.9.8). A
 captures are all thread-safe and immutable, wherever one is stored,
 passed or returned (`func make() -> threadsafe func(Int) -> Int` may
 `return` a lambda or a local that holds one). The parameter and result types
-describe calls to the function. They are independent of its captures.<!-- unreleased --> The promise also covers what the function does: where the borrow checker is on, a named function or a lambda made a `threadsafe func` is held to what a task that calls it is held to (`E0380`, 6.9.8).<!-- /unreleased -->
+describe calls to the function. They are independent of its captures. The promise also covers what the function does: where the borrow checker is on, a named function or a lambda made a `threadsafe func` is held to what a task that calls it is held to (`E0380`, 6.9.8).
 
 A field can carry a promise, for example `var job: threadsafe func() -> Int`.
 Every initialization and subsequent store must meet it. A type parameter
 constrained by the built-in `[T: ThreadSafe]` requires a thread-safe
 concrete type at each call or construction. These promises are part of a
-library's public signatures. A failed promise is `E0840`.<!-- unreleased --> A function
+library's public signatures. A failed promise is `E0840`. A function
 type in a parameter of an `extern func`, or in a field or an enum payload
 of what the parameter hands over, must carry the promise, and an
 interface type there must be a `threadsafe interface` or the type of a
-field that carries it (`E0841`, section 5.8).<!-- /unreleased -->
+field that carries it (`E0841`, section 5.8).
 
 ```iron
 threadsafe interface Job { func run() -> Int }
@@ -3051,7 +3019,7 @@ are constructed with `Name.Variant(args)`. Enum values are compared with
 converted to integers; put behavior in functions that take the enum (the
 one enum with methods is the standard library's `Result`, section 9.1.1).
 A program cannot declare an enum with the name of one the standard library
-declares in every program, `Result`, `ParseError`<!-- unreleased -->, `RangeError`<!-- /unreleased --> or `IOError` (`E0201`).
+declares in every program, `Result`, `ParseError`, `RangeError` or `IOError` (`E0201`).
 Enums
 may be generic, and a payload may be the enum type itself (recursive
 enums): such a payload is kept in a heap cell. A payload that holds the
@@ -3197,11 +3165,11 @@ The declaration must use the type whose width the C function has: a C
 `int` parameter or result is `Int32`, `unsigned int` is `UInt32`, and
 `Int` is only right for `long long`, `int64_t` and types of the same
 width. The compiler does not check the declaration against the C one, and
-a wrong width passes or reads the wrong number of bits<!-- unreleased --> unless the C
-side includes the header of `check --extern-header` (below)<!-- /unreleased -->: declaring
+a wrong width passes or reads the wrong number of bits unless the C
+side includes the header of `check --extern-header` (below): declaring
 `strcmp` with a result of `Int` reads a negative result as a large
 positive number. Arguments follow the usual rules for a parameter type, so
-an `Int` value is passed to an `Int32` parameter as `Int32(x)`. <!-- unreleased -->A `String` argument that holds a zero byte stops the program at the call, with a panic that gives the line, the position of the zero byte and the length of the string: the C function would read the text only up to that byte. <!-- /unreleased -->On return, Iron copies the bytes before the first zero
+an `Int` value is passed to an `Int32` parameter as `Int32(x)`. A `String` argument that holds a zero byte stops the program at the call, with a panic that gives the line, the position of the zero byte and the length of the string: the C function would read the text only up to that byte. On return, Iron copies the bytes before the first zero
 terminator into an owned string. The copy leaves ownership of the original buffer with its C owner. A null pointer yields an empty `String` or a null
 `String?`. Use a raw pointer result when the caller must free the C buffer.
 
@@ -3222,7 +3190,6 @@ func main() {
 5000000000 true true
 ```
 
-<!-- unreleased -->
 `ironc check --extern-header=FILE main.iron` (`iron check
 --extern-header=FILE` in a package) writes a C header for the program's
 own `extern func` declarations: the prototype of each, with the C types
@@ -3241,7 +3208,6 @@ list, an interface value, an object holding one, a fixed-size array) is
 written as a comment that says why, and gets no prototype or assertion.
 The header is written only for a program without errors.
 [The guide](foreign-libraries.md#the-header-of-the-binding) shows its use.
-<!-- /unreleased -->
 
 In a borrow-checked function a direct call to an `extern func` is an error
 (`E0374`): the call goes in a function marked `//iron:noborrow` (section
@@ -3251,7 +3217,6 @@ declare a summary for an `extern func` (section 6.9.9).
 
 #### Function values given to C
 
-<!-- unreleased -->
 Foreign code may call a function it is given from any thread, and may go
 on calling it until it lets go of it; nothing in the program shows when.
 So every function type in a parameter of an `extern func` must be
@@ -3283,16 +3248,6 @@ the interface and the field or the variant. Every object that implements
 a `threadsafe interface`, and every value stored in such a field, is then
 checked (`E0840`, section 5.3.1): one with a plain `func` field is
 rejected.
-<!-- /unreleased -->
-<!-- released:
-Foreign code may call a function it is given from any thread, and may go
-on calling it until it lets go of it; nothing in the program shows when.
-Declare every function type in a parameter of an `extern func`
-`threadsafe` (section 5.3.1): the value passed is then checked where it is
-made, and a closure that captures a `var`, a list or a pointer is rejected
-(`E0840`). The compiler accepts a plain `func` there and then checks
-nothing.
--->
 
 <!-- doctest-skip: Declares functions a C adapter defines. tests/integration/foreign_callbacks.sh builds and runs such a program. -->
 ```iron
@@ -3300,7 +3255,6 @@ extern func feedOpen(handler: threadsafe func(Int, Float, String) -> Void) -> Bo
 extern func feedOpenAll(handlers: [threadsafe func(Int) -> Void]) -> Bool
 ```
 
-<!-- unreleased -->
 <!-- doctest-skip: Declares a function a C adapter defines, to show the error. -->
 ```iron
 extern func feedOpenPlain(handler: func(Int) -> Void) -> Bool   -- E0841
@@ -3320,7 +3274,6 @@ extern func feedAttach(listener: Listener) -> Bool       -- E0841: `Listener`
 extern func feedAttachSafe(listener: SafeListener) -> Bool
 extern func feedAttachAll(r: Registration) -> Bool
 ```
-<!-- /unreleased -->
 
 A function value arrives in C as an `Iron_Closure`, by value
 (`runtime/iron_runtime.h`): two words, the environment and a code pointer.
@@ -3375,22 +3328,19 @@ Iron. If the OS cannot register cleanup, return a failure to the library
 or stop the process. After successful adoption, invoke the typed code
 pointer with the environment as its first argument. Release the closure
 after the DLL has joined every producer, then unload the DLL.
-<!-- unreleased -->
 The runtime header's `iron_library_open`, `iron_library_enter`,
 `iron_library_leave` and `iron_library_close` do the loading part: they
 bind a table of exports in one call, naming every missing export, guard
 each call into the DLL, and unload it only once no call is in flight
 ([the guide](foreign-libraries.md#loading-the-library)).
-<!-- /unreleased -->
 
 The adapter reads packed or unaligned fields according to the vendor's
 C declaration and copies borrowed text before returning. For Windows
 wide strings, count UTF-16 code units, including the terminator when
-the API requires it. <!-- unreleased -->Convert with `iron_string_from_utf16` on reception
+the API requires it. Convert with `iron_string_from_utf16` on reception
 and `iron_utf16_from_utf8` on transmission, both declared in
 `runtime/iron_runtime.h`; each reports invalid text as an error result
-instead of replacing it.<!-- /unreleased --><!-- released: Convert with `WideCharToMultiByte` on reception
-and `MultiByteToWideChar` on transmission. --> An Iron callback can send the
+instead of replacing it. An Iron callback can send the
 owned values to a `shared Channel` captured by the handler. Keep its
 consumer running through finalization. A bounded channel can block a
 producer when full. A synchronous call back into the DLL can re-enter
@@ -3413,8 +3363,8 @@ The Windows example's `client/src/native.iron` implements the binding.
 Its annotation covers the raw extern operations. Application code in
 `client/src/main.iron` needs no borrow annotation.
 
-The handler parameter of the registration function is `threadsafe`<!-- unreleased -->
-(`E0841` otherwise)<!-- /unreleased -->, so the captures are checked at registration. B7
+The handler parameter of the registration function is `threadsafe`
+(`E0841` otherwise), so the captures are checked at registration. B7
 (6.9.8) sees Iron task creation and joins, and knows nothing of the
 library's threads. The adapter answers for when native code
 invokes or releases a callback, for its argument lifetimes, and for
@@ -3439,11 +3389,11 @@ declarations are used by their own names.
 
 The modules that require an import are `math`, `io`, `time`, `log`,
 `hint`, `os`, `atomic`, `net`, `http`, `websocket`, `url`, `json`, `crypto`,
-`encoding`, `mysql`, `ml`<!-- unreleased -->, `raylib` and `decimal`<!-- /unreleased --><!-- released:  and `raylib` -->; their functions are
+`encoding`, `mysql`, `ml`, `raylib` and `decimal`; their functions are
 called on the capitalized module object (`import math`, then
 `Math.sqrt(x)`).
 Everything else in section 9 (strings, lists, `Result`, `ParseError`,
-<!-- unreleased -->`RangeError`, <!-- /unreleased -->`IOError`, `Box`,
+`RangeError`, `IOError`, `Box`,
 `Arena`, `Channel`, `Mutex`, `RWLock`, `FileHandle`, `Hashable`, `Ptr`)
 and the vector types of section 2.10 are available without an import.
 `import simd` is still accepted and makes nothing available.
@@ -3453,11 +3403,11 @@ by one file of a package is usable in every file of it, and the other
 files need not repeat the import.
 
 An import gives the declarations of the module it names and of no other.
-A module may depend on another one (`websocket` on `http`<!-- unreleased --> and on `net`<!-- /unreleased -->); that stays
+A module may depend on another one (`websocket` on `http` and on `net`); that stays
 the library's own: a program that names
 `HttpConnection` or `HttpRequest` writes `import http`, also when it
-already imports `websocket`<!-- unreleased -->, and one that names a variant of the `NetError`
-inside a `WebSocketError.Connect` writes `import net`<!-- /unreleased -->.
+already imports `websocket`, and one that names a variant of the `NetError`
+inside a `WebSocketError.Connect` writes `import net`.
 
 ### 5.10 Visibility
 
@@ -3483,13 +3433,13 @@ program):
   pointer, a handle of the runtime, a placeholder for the runtime's own
   representation, or a `shared` reference to an object made only of
   these (`handle` of `Pool`, `inner` of `Arena`, `owner` of `Tensor`).
-  Reading and writing such a field are both uses<!-- unreleased -->;
+  Reading and writing such a field are both uses;
 - the three fields of a `Decimal` (section 9.14), which hold its
   invariants: a program makes one with `Decimal.parse`, `from_int`,
   `from_scaled` or `from_float`;
 - `stamp` of `HttpServer` and `HttpConnection`, which says which socket
   the value owns: a program gets one from `Http.listen`,
-  `HttpServer.accept` or `HttpPoller.next`<!-- /unreleased -->.
+  `HttpServer.accept` or `HttpPoller.next`.
 
 An object with such a field has no field-wise constructor in a program:
 `JsonBuffer(4096)` is `E0320`. Values of these types come from the
@@ -3712,10 +3662,8 @@ func main() {
 -1
 ```
 
-<!-- unreleased -->
 Since `one` is not used again, `shared one.take()` moves the value into
 the allocation instead of copying it (6.8.1).
-<!-- /unreleased -->
 
 ```iron
 object Res {
@@ -3822,8 +3770,8 @@ are not nullable (`?shared T` is rejected, `E0297`) and cannot be `leak`ed
 A `shared` allocation copies an object read from an existing binding, field
 or list element; a list or an interface value read from one is copied
 explicitly first (`shared xs.copy()`, `shared s.copy()`, section 6.8).
-<!-- unreleased -->A local binding that is not used again can be moved instead
-(`shared xs.take()`, `shared s.take()`, 6.8.1).<!-- /unreleased -->
+A local binding that is not used again can be moved instead
+(`shared xs.take()`, `shared s.take()`, 6.8.1).
 To share a `nocopy` object, construct it directly in the
 allocation with `shared T(args)`. Copying an existing one is `E0286`.
 
@@ -3948,7 +3896,7 @@ kind of storage:
 | an arena value or a field of one | the arena was not reset, restored to a save point taken before the value, or destroyed (section 6.6) | `stale pointer dereference (arena)` |
 | a field of a `shared` object | some strong handle to the object exists | `stale pointer dereference` |
 | a field of `self` in a method | the receiver is valid (the rules above, for the value the method was called on) | as for the receiver |
-| <!-- unreleased -->a field of `self` in a method called on a variable, a field or an element of an interface type | the place is live and still holds the value the method was called on: it has not been assigned (below) | `stale pointer dereference`<!-- /unreleased --> |
+| a field of `self` in a method called on a variable, a field or an element of an interface type | the place is live and still holds the value the method was called on: it has not been assigned (below) | `stale pointer dereference` |
 | a list element (only as a call argument, below) | the call has not returned | `stale pointer dereference` |
 | through another pointer (`p.field`) | `p`'s storage is valid | as for `p` |
 
@@ -3981,7 +3929,6 @@ argument (`E0270` otherwise), the pointer lives for that call, and so does
 a pointer a method called on the narrowed `var` takes from `self`. A `var`
 that is never assigned again and a narrowed `val` have no such limit.
 
-<!-- unreleased -->
 A variable, a field or an element of a fixed array or a bounded vector
 whose type is an interface holds a value of one of its implementors, and a
 method called on it runs on that value. A pointer the method takes from
@@ -3994,7 +3941,6 @@ ends with the storage of the place. A pointer made by a later call refers
 to the new value. A variable of an object type has no such limit: a
 pointer to one of its fields reads the field of whatever value the
 variable holds.
-<!-- /unreleased -->
 
 Inside a lambda, a captured `val` is the closure's own copy: a pointer to
 it taken in the lambda ends when the lambda returns. A captured `var` is
@@ -4269,7 +4215,7 @@ list cleared), with `self` bound to the dying value. It may contain a
 cloning its list fields; on an interface value it is the same copy of the
 object the value holds, and has the interface type; on a tuple it copies
 each part; on an optional object, tuple or interface value it gives `null`
-or a copy, with no `null` check). <!-- unreleased -->`copy()` exists on every type: on a value
+or a copy, with no `null` check). `copy()` exists on every type: on a value
 that is copied implicitly (a number, a `Bool`, a string, an enum, a fixed
 array or bounded vector, a function value, a `shared` or weak handle, an
 optional of one of these) it gives the value, as naming it does, so a
@@ -4280,7 +4226,7 @@ keep a `copy` of their own: an object that declares a method named `copy`
 (also through a `shared` handle to it), and a `shared [T]`, `shared Map` or
 `shared Set`, whose `copy()` copies the collection. An enum, a fixed
 array or a bounded vector that holds an interface value is not copied by
-naming it (6.8): its `copy()` copies each part, as an object's does. <!-- /unreleased -->An object declared `nocopy object` (`pub nocopy
+naming it (6.8): its `copy()` copies each part, as an object's does. An object declared `nocopy object` (`pub nocopy
 object` when it is public, in that order) cannot be
 copied. Giving a second owner an existing value by assignment, return or
 storage is an error (`E0286`), which is how `Box`, `Channel`, `Mutex`,
@@ -4322,9 +4268,8 @@ A map or set lookup borrows its key in the same way (9.10): with a
 `nocopy` key type, `m.has(t)`, `m.get(t)`, `m.get_or(t, d)` and
 `m.remove(t)` read `t` and leave it with its owner, whose `drop` runs once,
 where the owner ends. `m.put(t, v)` and `s.add(t)` of a binding are `E0286`:
-insertion takes ownership, so insert a fresh value.<!-- unreleased --> A value that is borrowed only because it owns a `Box` is read by the callee as it was when the call was made, like a value that is copied (section 6.9, "Operands kept in compiled code").<!-- /unreleased -->
+insertion takes ownership, so insert a fresh value. A value that is borrowed only because it owns a `Box` is read by the callee as it was when the call was made, like a value that is copied (section 6.9, "Operands kept in compiled code").
 
-<!-- unreleased -->
 So a function or an `init` cannot keep a `nocopy` argument: `self.j = j`,
 `xs.push(j)` and `return j` are `E0286`, and `j.take()` of a parameter is
 `E0338`, because the caller still owns the value. A value to be kept by what
@@ -4359,7 +4304,6 @@ func main() {
     println("{a.j.name} {b.j.name}")
 }
 ```
-<!-- /unreleased -->
 
 A closure or a thread can only borrow a `nocopy` value, as it borrows a
 list (6.8): a lambda passed directly as an argument to a callee that only
@@ -4497,13 +4441,13 @@ The rules, all enforced at compile time with `E0328`:
   another list, and returning a list parameter are rejected; write
   `a.copy()` or `a.take()`.
 - The same holds for an interface value, whatever object it holds, and
-  for <!-- unreleased -->a value that holds one by value, in an object field, a tuple, an optional, an enum payload, or an element of a fixed array or a bounded vector, nested in any way (`[Shape; 2]`, an `enum E { A(Shape) }`, a `Result[Shape, String]`, an object with a field of one of these):<!-- /unreleased --><!-- released: an object, tuple or optional holding one: --> binding or assigning it
+  for a value that holds one by value, in an object field, a tuple, an optional, an enum payload, or an element of a fixed array or a bounded vector, nested in any way (`[Shape; 2]`, an `enum E { A(Shape) }`, a `Result[Shape, String]`, an object with a field of one of these): binding or assigning it
   from a binding, parameter, field or element, storing one of those in a
   field, list, map, set, tuple, optional or enum payload, returning a
   parameter, a field or an element, sending it on a channel, `shared x`
   of one, and destructuring a tuple binding that holds one are rejected.
-  Write `x.copy()`<!-- released: ; there is no `take()` -->.
-  <!-- unreleased -->`x.take()` moves the value out of a local binding (6.8.1).<!-- /unreleased -->
+  Write `x.copy()`.
+  `x.take()` moves the value out of a local binding (6.8.1).
   A fresh value moves: a
   construction (`val s: Shape = Circle(2)`), a call's result, a local
   that is returned. A `for` loop over a list of interface values lends
@@ -4523,7 +4467,7 @@ The rules, all enforced at compile time with `E0328`:
   cannot change meanwhile: a `put`, `remove` or `clear` of it in the
   body is a panic. The key of a map or set lookup
   is lent for the call, whatever its type: `m.get(k)`, `m.get_or(k, d)`,
-  <!-- unreleased -->`m.find(k)`, <!-- /unreleased -->`m.has(k)`, `m.remove(k)`, `s.has(x)` and `s.remove(x)` read a key that
+  `m.find(k)`, `m.has(k)`, `m.remove(k)`, `s.has(x)` and `s.remove(x)` read a key that
   is a binding, a parameter, a field or an element where it is and never
   copy it, and a key that is a fresh value is dropped when the call
   returns. Insertion takes ownership: the key and the value of `put`, the
@@ -4547,7 +4491,7 @@ The rules, all enforced at compile time with `E0328`:
   block that started it, by a later statement that always runs (no
   `return`, `break` or `continue` before it). `nocopy` values follow the
   same rules (6.7), and so does an interface value in a `val` binding or a
-  parameter, or <!-- unreleased -->a value<!-- /unreleased --><!-- released: an object --> holding one, which any other capture would
+  parameter, or a value holding one, which any other capture would
   copy: the closure or the task borrows it, and no copy is made. A
   captured `var` is shared with the closure and is not copied.
 - To share a list, use `shared [T]`; to share an interface value,
@@ -4611,7 +4555,6 @@ func main() {
 }
 ```
 
-<!-- unreleased -->
 An enum, a fixed array and a bounded vector keep what they hold by value,
 so one that holds an interface value follows the same rule. `val d2 = d`
 and `val p2 = pair` below would be `E0328`:
@@ -4710,7 +4653,6 @@ It is a matter of cost only: a program is never wrong for writing the
 copy, and `IRON_KEEP_MOVE_REPORT=2 ironc build` says for each copy of a
 parameter whether it is made and why.
 
-<!-- /unreleased -->
 ---
 
 With the borrow checker on, a list changed while a call holds one of its
@@ -4719,7 +4661,6 @@ checker can see the change (`E0377`, section 6.9.7).
 An operand that names a place is read where it is, and the same section
 rejects a later operand of the same operation that changes the place.
 
-<!-- unreleased -->
 #### 6.8.1 Moving a value: `take()`
 
 `x.take()` moves the value out of `x` and gives it to whatever receives
@@ -4914,7 +4855,6 @@ A `take()` that cannot be written is `E0338`:
 While a view of a list inside the binding is in use the move is `E0370`,
 and in a `match` arm that reads the payload of a part of the binding it is
 `E0377`, as an assignment of the binding would be.
-<!-- /unreleased -->
 
 ### 6.9 Borrow checking
 
@@ -5659,10 +5599,10 @@ elements are borrowed (`E0377`): while a `for` loop over it runs (section
 an element passed to a `*T` or `var` parameter, a method called on an
 element; section 6.8). `push`, `pop`, `insert`, `remove`, `clear` and
 `take` change a list in this sense, and so does assigning to it or to the
-object that owns it. <!-- released: Writing an element (`xs[i] = v`) does not. --><!-- unreleased -->Writing an element (`xs[i] = v`) does not change the
+object that owns it. Writing an element (`xs[i] = v`) does not change the
 list, and a call that holds a pointer to an element sees the new value.
 The variable of a `for` loop does not: see "An element is not replaced
-under the loop that reads it" below.<!-- /unreleased -->
+under the loop that reads it" below.
 
 A view of a list also borrows its source until its last use in execution
 order. This is checked on every build (`E0370`, section 2.3.1).
@@ -5704,7 +5644,6 @@ global (itself, through a function it calls or a function value it runs),
 none of them awaits a task, and no lambda, task or `defer` mentions the
 copy. Otherwise the copy is a name of its own (6.9.12).
 
-<!-- unreleased -->
 **An element is not replaced under the loop that reads it.** The variable
 of a `for` loop is the element as it sits in the list (section 4.6), so
 while the loop runs nothing gives back memory the element holds where it
@@ -5950,7 +5889,6 @@ func main() {
 
 Read what is needed from the view before the call, or take the view again
 after it.
-<!-- /unreleased -->
 
 A list inside an element of another list or of an array (`rows[i]`,
 `groups[i].items`, `rows.get(i)`, or a list of the variable of a loop over
@@ -6163,10 +6101,9 @@ place (a variable, a field, an element, the value behind a handle) is read
 where it is: no copy is made and no handle is retained. Such an operand is
 in use from its evaluation until the operation has used it, and a later
 operand of the same operation may not change the place it was read from
-(`E0377`).<!-- unreleased --> Where the checker does not run, the program is not rejected
+(`E0377`). Where the checker does not run, the program is not rejected
 and the compiled code keeps the operand for the operation instead (see
-"Operands kept in compiled code" below):<!-- /unreleased --><!-- released: Without this rule the operation would read memory the later
-operand freed: -->
+"Operands kept in compiled code" below):
 
 <!-- doctest-expect-error: E0377 -->
 ```iron
@@ -6211,7 +6148,7 @@ The rule in full:
   held by a `val` of the same function counts as what its body does; a
   call of any other function value counts as changing every place that is
   not a local of the function free of captures and pointers, and every
-  place it is given as an argument<!-- released: : the type of a function value does not say which of its parameters are `var` --><!-- unreleased --> (no function value has a `var` parameter, section 2.5, which the checker does not use yet)<!-- /unreleased -->. A value whose type is an
+  place it is given as an argument (no function value has a `var` parameter, section 2.5, which the checker does not use yet). A value whose type is an
   interface, a function or a type parameter may run any `drop` or `copy`
   block of the program. A built-in that ends, replaces or copies the
   values in its receiver (`clear`, `remove`, `pop`, `put`, `set`, `free`,
@@ -6252,7 +6189,6 @@ The rule in full:
   held to it for a receiver that is an element or lies behind a handle,
   whose address the change ends. An object behind a `shared` handle is
   exempt as a receiver: the method keeps it alive while it runs.
-<!-- unreleased -->
 - A function that is given a function is held to what it lends while
   that function may run. When it hands the function on (its parameter, a
   `val` the parameter was put in, or a lambda that calls it) to a call of
@@ -6272,11 +6208,9 @@ The rule in full:
   a field, an element or a `var`, the result of a call) counts there as
   changing every global and every local that a closure or a pointer
   shares, and nothing else.
-<!-- /unreleased -->
 - A call through an interface does what the methods that implement it in
   the program do.
 
-<!-- unreleased -->
 A function that lends a place of its receiver while it runs the function
 it is given:
 
@@ -6309,9 +6243,7 @@ func main() {
 
 `run` lends `s.items` to `after`, which runs the closure and then reads the
 list the closure replaced.
-<!-- /unreleased -->
 
-<!-- unreleased -->
 *Operands kept in compiled code.* The rule above is the checker's, and
 the checker runs only where it is asked to (section 6.9). A program it
 does not check must not read freed memory either, so the compiled code
@@ -6560,7 +6492,6 @@ it), an interface value that is an element of a list,
 and a collection changed by the `drop` or `copy` block of its own elements
 while a built-in works on it. The checker rejects each of these where it
 runs.
-<!-- /unreleased -->
 
 Write the later operand first to fix such a call (`val n = drain(xs)`,
 then `width(xs[0], n)`), or pass a copy (`xs[0].copy()`).
@@ -6569,7 +6500,6 @@ This rule is checked where borrow checking is on (section 6.9.1). A
 program built without it is not checked and can read freed memory in these
 calls.
 
-<!-- unreleased -->
 **A match arm and its subject.** An arm of a `match` that binds a payload
 does not always copy it. A payload that owns a list, a map or a set, that
 is or holds an interface value or a `nocopy` part, or that is a value of a
@@ -6737,7 +6667,6 @@ enum that the function was given by value and a part of a parameter of a
 function value are still read into a copy of the bytes that is dropped
 when the match ends: a `nocopy` object in such a value is dropped a second
 time.
-<!-- /unreleased -->
 
 #### 6.9.8 A task shares only what is safe to share
 
@@ -6776,7 +6705,7 @@ the program has ("Values that hide state" below).
 - **Pointers and views.** A value the task captures may not hold a checked
   pointer or a view, which point into storage another thread owns. A
   read-only pointer (`*T`) is allowed when the task is over before the code
-  that started it goes on: <!-- unreleased -->in a spawn surely awaited in its own block. A
+  that started it goes on: in a spawn surely awaited in its own block. A
   parallel `for` may not capture one, by itself or in a value that holds
   it (a field, an element, an optional): its turns run beside each other,
   a turn may write its own element of a list (7.4), and a pointer taken
@@ -6786,8 +6715,7 @@ the program has ("Values that hide state" below).
   pointer, as a function whose parallel `for` uses a pointer parameter
   is for every call. Name the binding itself in the body (`book.xs[i]`),
   or copy what the turns need before the loop
-  (`val first = p.xs[0]`).<!-- /unreleased --><!-- released: in a parallel `for`, and in a spawn surely
-  awaited in its own block. In this release a parallel `for` that captures a checked pointer is not reported: do not read through one what the iterations write. -->
+  (`val first = p.xs[0]`).
 - **Values that hide state.** The type of a function value or of an
   interface value does not show what the value holds. The program does: a
   `func` value is one of the program's closures of that type, and an
@@ -6818,7 +6746,7 @@ the program has ("Values that hide state" below).
   that object can be written (it has a `var` field, or it is a list, a map
   or a set), the code that started the task may not use the same binding
   while the task may run: between the `spawn` and its sure `await`, or
-  anywhere after a spawn that has none.<!-- unreleased --> A lambda that starts a task and does not `await` it on every way out has left the task running when it returns: the code after a call of the lambda is code after the spawn. A lambda held by a local `val` that is only called runs where it is called. Any other lambda (one given to a function, stored, returned, put in a list, named by another closure) may run at any time from where it is written on, and more than once, so its task counts as started there, in a loop; a lambda or a task that names the `val` of such a lambda may start the task too. A local that the task names from outside the lambda is not private in the sense below: the lambda may run more than once for each time the local is declared. A parameter of a lambda holds what each call gives it, so an object a task reaches through one (or through a `val` or a `var` that copies it by name) has no identity, as under "Objects reached another way".<!-- /unreleased --> A spawn in a loop reached again
+  anywhere after a spawn that has none. A lambda that starts a task and does not `await` it on every way out has left the task running when it returns: the code after a call of the lambda is code after the spawn. A lambda held by a local `val` that is only called runs where it is called. Any other lambda (one given to a function, stored, returned, put in a list, named by another closure) may run at any time from where it is written on, and more than once, so its task counts as started there, in a loop; a lambda or a task that names the `val` of such a lambda may start the task too. A local that the task names from outside the lambda is not private in the sense below: the lambda may run more than once for each time the local is declared. A parameter of a lambda holds what each call gives it, so an object a task reaches through one (or through a `val` or a `var` that copies it by name) has no identity, as under "Objects reached another way". A spawn in a loop reached again
   while the task of an earlier turn may still run (its `await` was
   skipped) leaves that task with no handle, and no later `await` ends it.
   The same holds for a captured `var` below. The task of an earlier turn
@@ -6840,13 +6768,13 @@ the program has ("Values that hide state" below).
   here is anything that may write: an assignment to a field, a call of a
   method that is not `readonly` or `pure`, a call that is given the
   handle, and a `send` of the handle, since the thread that receives it
-  may write the object.<!-- unreleased --> A field of the object here is any place the
+  may write the object. A field of the object here is any place the
   object itself holds, at any depth up to the next handle: a field of a
   part it holds by value (`h.part.k`), an element of a list it holds
   (`h.items[0]`). Assigning such a place writes the object, and so does
   giving it to a `var` parameter, calling on it a method that is not
   `readonly` or `pure` (`h.part.bump()`, `Part.bump(h.part)`), and
-  changing a list, a map or a set the object holds (`h.items.push(1)`).<!-- /unreleased --> What may happen counts, not only what must: a
+  changing a list, a map or a set the object holds (`h.items.push(1)`). What may happen counts, not only what must: a
   write under an `if` in the task is a write. Another task started while
   the first may run is code around the first too: it may not capture the
   same binding, nor a second binding of the object when either task may
@@ -6861,9 +6789,9 @@ the program has ("Values that hide state" below).
   `T` by the code that started it, while the task may run, may be the
   same object; and when that code reaches a `T` that way, so may any `T`
   the task uses. Either is `E0379` when one of the two writes (an
-  assignment to a field<!-- unreleased --> or to another place the object holds, as above,
+  assignment to a field or to another place the object holds, as above,
   such a place given to a `var` parameter, a method that may change a
-  part or a list of it<!-- /unreleased -->, a method call, which may write `self`, or a call
+  part or a list of it, a method call, which may write `self`, or a call
   that is given the handle, which may write the object). A method called
   on any value, and a function given one, may also write every object the
   value reaches through the `shared` and `weak` handles it holds: in its
@@ -6881,12 +6809,12 @@ the program has ("Values that hide state" below).
   method reads the object it is called on, and so does a function whose
   `shared T` parameter is only read through: fields that hold no handle,
   `readonly` and `pure` methods, and functions it hands the parameter to
-  that do the same<!-- unreleased --> (a place of the object it gives to a `var` parameter
-  is a write, not a read)<!-- /unreleased -->. Two such reads of one object do not conflict. A
+  that do the same (a place of the object it gives to a `var` parameter
+  is a write, not a read). Two such reads of one object do not conflict. A
   constructor is a function given its arguments. Not counted as calls
   that write: methods of lists, maps and sets and of the synchronization
-  types (they move handles and write none of the objects<!-- unreleased --> the handles
-  share; a list the object itself holds is a place of it, as above<!-- /unreleased -->), built-in
+  types (they move handles and write none of the objects the handles
+  share; a list the object itself holds is a place of it, as above), built-in
   functions, built-in methods (`copy()`, `to_string()`, `weak()`,
   `shared()`), and a function called on a type name. A function that
   uses a global `Mutex` or `RWLock` holding a handle, itself or through
@@ -6913,10 +6841,10 @@ the program has ("Values that hide state" below).
   place. New at every depth: `T(...)` or `shared T(...)` whose arguments
   are numbers, `Bool`s, strings or new values themselves, a list literal
   of such values, a call of a function that makes a new object, touches
-  no global and is given only such values<!-- unreleased --> (a function of the program
+  no global and is given only such values (a function of the program
   called by its name, or a `static func` called through the name of its
   type, `Json.int(i)`, that is written in Iron, leaves no task running and
-  is given numbers, `Bool`s and strings)<!-- /unreleased -->; and a local `val` that holds a
+  is given numbers, `Bool`s and strings); and a local `val` that holds a
   new value and is named exactly once, there, in the same loop and
   closure it is declared in (`val one = shared Cell(0)` and then
   `shared Holder(one)`: the cell has moved into the holder). Used in
@@ -6937,7 +6865,6 @@ the program has ("Values that hide state" below).
   A local declared in the task is the task's own. The local itself is one
   binding: used on both sides while the task may run, it is the capture
   rule above.
-<!-- unreleased -->
   **The turns of a parallel `for`.** The iterations of a parallel `for`
   run the same body at the same time, so each is code around the others,
   as the tasks of one spawn in a loop are. A `shared` or `weak` handle
@@ -7012,7 +6939,6 @@ the program has ("Values that hide state" below).
   loop captures. In a function that is not borrow-checked a turn that
   races in one of these ways is accepted: mark the function
   `//iron:borrow`.
-<!-- /unreleased -->
   **Locks.** An access through what a guard's `get()` hands out, made
   while the guard is held, is ordered by the lock against every other
   access made under a guard of the same lock: `l.lock().get().v` used in
@@ -7065,7 +6991,7 @@ the program has ("Values that hide state" below).
   `cell` used again, or a handle taken out with `get()` and kept), and
   the mutex orders only its own users. A function that is given a lock
   reaches what the lock holds under the lock's guards: the call counts as
-  a write, made under that lock, of an object with no identity.<!-- unreleased --> A function that uses a global lock holding a handle counts the same way when it is called through a function value: a `val` bound to it, a lambda that calls it, the function given to a callee, and any function value the code cannot follow (a parameter, a field, a list element, the result of a call, a `threadsafe func` included), which may be such a function.<!-- /unreleased --> The message says which way the object was
+  a write, made under that lock, of an object with no identity. A function that uses a global lock holding a handle counts the same way when it is called through a function value: a `val` bound to it, a lambda that calls it, the function given to a callee, and any function value the code cannot follow (a parameter, a field, a list element, the result of a call, a `threadsafe func` included), which may be such a function. The message says which way the object was
   reached; `await` the task first, share the object as `Mutex[T]`, or give
   the task a copy of what it needs. Correct shapes are rejected where the
   checker cannot show that two objects of one type differ: the task
@@ -7429,10 +7355,8 @@ A function the task names as a value counts as called by the task: one
 it gives to a callee (`run(count_one)`) and one it binds (`val f =
 count_one`). A `val` of the function around the task that is bound to a
 named function is that function, and one bound to a lambda is that
-lambda, whose body then counts as the task's own. <!-- unreleased -->Any other function value is held to the rule that follows.<!-- /unreleased --><!-- released: Any other function
-value the task calls is not followed (6.9.12). -->
+lambda, whose body then counts as the task's own. Any other function value is held to the rule that follows.
 
-<!-- unreleased -->
 A task may call
 any other function value only when its type is `threadsafe func`
 (5.3.1): one read from a `var`, a field, a list element or a global, the
@@ -7523,7 +7447,6 @@ other rules of this section it applies where the checker is on: the
 initializer of a global is checked when the checker is on for its file,
 and a function marked `//iron:noborrow` that makes the value is its
 author's word.
-<!-- /unreleased -->
 
 A global of a library that the program uses through the library's stub
 has no declaration in the program, and the program sees none of the
@@ -7627,7 +7550,7 @@ given, and the caller is checked against that:
 | `replaces(a>b)` | beside `a>b`: what `b` held before the call is gone when it returns, without having been read, and `b` holds what `a` carries. A setter of the only field that can hold a pointer, which the compiler finds for itself when the assignment is the last thing the method does on every path; `MutexGuard.set` is `value>self, replaces(value>self)`. A local it is called on stops borrowing from what it was given before |
 | `calls(f)`, `calls(f: a b)` | it may call `f` in any parameter position and use `a` and `b` afterwards. These later uses are recorded for the first 64 slots, counting the receiver. |
 | `globals(guarded)` | it reaches a global that is a lock, a channel or an atomic |
-| <!-- unreleased -->`calls-unfollowed` | it calls, itself or through what it calls, a function value of a plain `func` type that is not one of its parameters, not a named function and not a lambda: one held by a field, a global, a list element, a `var` or the result of a call. A task may not call it (6.9.8)<!-- /unreleased --> |
+| `calls-unfollowed` | it calls, itself or through what it calls, a function value of a plain `func` type that is not one of its parameters, not a named function and not a lambda: one held by a field, a global, a list element, a `var` or the result of a call. A task may not call it (6.9.8) |
 | `detaches` | it starts a task that may still be running when it returns (below) |
 | `main-thread` | it must run on the main thread: a task may not call it (6.9.8) |
 | `none` | the default: it uses its arguments during the call and keeps nothing |
@@ -7820,13 +7743,12 @@ function of the standard library is unverified, so calls into it pass.
 
 A `type = "lib"` package (section 10.2) is used through its `.iron-stub`,
 which has no bodies, so the library's build writes there what the checker
-found. The second line of the stub is `-- iron-stub-borrow: <!-- unreleased -->8<!-- /unreleased --><!-- released: 7 -->`, the version
+found. The second line of the stub is `-- iron-stub-borrow: 8`, the version
 of this format (a stub of format 2, which lacks only the items `writes`,
 `result>a` and `replaces`, is still read, and so is one of format 4,
-which lacks only the capabilities, <!-- unreleased -->one of format 6, which lacks only
+which lacks only the capabilities, one of format 6, which lacks only
 the lists of changes described below, and one of format 7, which lacks only
-their `lends` items<!-- /unreleased --><!-- released: and one of format 6, which lacks only
-the lists of changes described below -->). Above each public function and method stands
+their `lends` items). Above each public function and method stands
 `//iron:stamp verified`, `//iron:stamp vouched` or
 `//iron:stamp unverified`, and the `//iron:summary` that was inferred when
 it is not the default. ` full` follows `verified` or `vouched` when the
@@ -7903,7 +7825,6 @@ The line is `none`, `all`, or items separated by spaces:
 | `calls(I.m)` | whatever the method `m` of the library's interface `I` changes in the types of the program that implement it |
 | `blocks` | whatever a `drop` or `copy` block of the program changes: the function copies or ends a value of an interface, a function type or a type parameter |
 
-<!-- unreleased -->
 After the changes, and after `all` too, come the places the function lends
 to a call of its own while a function it is given may run (section 6.9.7).
 They are no changes:
@@ -7916,7 +7837,6 @@ They are no changes:
 `PLACE` is `self PATH`, `param(M) PATH`, `global(NAME) PATH` or
 `handle{T} PATH` as above (written without the space), or `any` for a
 place the stub cannot write.
-<!-- /unreleased -->
 
 `PATH` is the steps from there to the place, each after the type of the
 value it is taken from: `{T}.field`, `{T}[]` for an element; a place that
@@ -7926,7 +7846,6 @@ stub, `__iron_changes_types_<package>`, which the program's build resolves
 like any declaration; nothing calls it and no code is made for it. A
 private type named only there is declared in the stub like the others.
 
-<!-- unreleased -->
 After the steps of a place may stand `*`, when the function may change
 anything under the place, and `+`, when the place is a list that the
 function only adds to (`push`, `insert`), which releases no element of it.
@@ -7940,7 +7859,6 @@ lists; without it, a function whose line is `all` changes what it is
 given, what the items name, and nothing else. A stub written before these
 items (borrow format 8 and older) says `all` alone, which is read as
 `all unlisted`: rebuild the library.
-<!-- /unreleased -->
 
 What the `drop` and `copy` blocks of the library change, those of its
 private types included, is stated once more at the start of the stub, above
@@ -7955,11 +7873,11 @@ build could not write in this form (`all`: more than 64 places, or a type
 the stub cannot name, such as a type of another package or an instance of a
 generic type), counts as changing anything: every operand in use across a
 call of it is `E0377`. This is so for every function of a stub older than
-format 7; building the library again writes the lines.<!-- unreleased --> A function of such a
+format 7; building the library again writes the lines. A function of such a
 stub, of a stub of format 7, or with a list that cannot be read also counts
 as lending any place while it runs a function it is given: a lambda or a
 named function given to it may then change no place that a reference
-reaches.<!-- /unreleased --> For `calls(I.m)`,
+reaches. For `calls(I.m)`,
 an implementation in the program that changes its receiver or a `var`
 parameter also counts as changing anything, since the stub does not say
 which value the library calls it on.
@@ -8068,7 +7986,7 @@ body. It is not a proof about the program, for these reasons:
   guarantee, a declared summary is taken at its word, and so is the body of
   a `//iron:noborrow` function.
 - **Some flows are not followed yet.**
-  - <!-- unreleased -->For operands in use (section 6.9.7): a function that lends a place
+  - For operands in use (section 6.9.7): a function that lends a place
     behind `self`, a `var` parameter, a pointer or a handle to a call that
     runs a function value it did not receive as a parameter (one kept in a
     field, an element or a `var`, or returned by a call) or that is its
@@ -8076,19 +7994,14 @@ body. It is not a proof about the program, for these reasons:
     value changes the place, and a function kept in a field behind `self` or
     a handle that replaces the field while it runs. Such a call is accepted;
     the compiled code keeps the operand, so it does not read freed memory
-    ("Operands kept in compiled code").<!-- /unreleased --><!-- released: For operands in use (section 6.9.7): a function that lends by value
-    a place behind `self`, a `var` parameter, a pointer or a handle to a
-    call that runs a function value, when that function value changes the
-    place, and a function kept in a field behind `self` or a handle that
-    replaces the field while it runs. Such a call is accepted and reads
-    freed memory. -->
+    ("Operands kept in compiled code").
   - A pointer to an element of a growable list that a function without a
     body leaves in storage of its caller, unless its declared summary says
     `stale(a)`.
   - A pointer into a `shared` object whose handles may live outside the
     function or whose last local holder is uncertain (section 6.9.5).
     A sole handle in the single handle field of a local is also followed.
-  - <!-- unreleased -->A function value whose function the code that runs it cannot see: one
+  - A function value whose function the code that runs it cannot see: one
     read from a `var`, a field, a list element or a global, the result of
     a call, a parameter of a lambda. A loop
     over a list is accepted when such a value changes the list, and stops
@@ -8102,21 +8015,13 @@ body. It is not a proof about the program, for these reasons:
     code"): it reads no freed memory.
     A task may call one only when its type
     is `threadsafe func`, which is checked where the value is made for
-    what the function does (6.9.8).<!-- /unreleased --><!-- released: A function value whose function the code that runs it cannot see: one
-    read from a `var`, a field, a list element or a global, the result of
-    a call, a parameter of a lambda, and, in a task, a parameter of the
-    function around it. A loop
-    over a list is accepted when such a value changes the list, and stops
-    at the list's run-time check; a task that calls one is accepted when
-    it touches a global another thread writes, which is a data race. -->
-<!-- unreleased -->
+    what the function does (6.9.8).
   - A view that is not named by one list (6.9.7): a `var` view that is
     assigned and the result of a function value. A loop over one holds no
     element: an element that a function replaces under the loop is
     accepted, and the loop variable is read after its memory was freed.
     (The view itself is held, so a list that is added to or replaced is
     reported.)
-<!-- /unreleased -->
   - A second name of an object that is not a followed copy of a handle
     (6.9.7): a local copy of a global `var` handle when a statement after
     it in its block may assign the global, awaits a task, or mentions the
@@ -8638,7 +8543,6 @@ package can fix what its public functions promise instead: `iron check
 *contract* of every public function, method and `init` of the package,
 and the file is committed with the code. Nobody writes it by hand.
 
-<!-- unreleased -->
 ```text
 # Borrow-check contracts of the public functions of this package (manual 6.9.17).
 # Written by `iron check --update-contracts`: commit it with the code, do not edit it.
@@ -8649,19 +8553,6 @@ Slot.init() verified full
 Slot.set(x: *P) verified full: writes(self), x>self, replaces(x>self)
 stronger(a: *P, b: *P) verified full: a>result, b>result
 ```
-<!-- /unreleased -->
-<!-- released:
-```text
-# Borrow-check contracts of the public functions of this package (manual 6.9.17).
-# Written by `iron check --update-contracts`: commit it with the code, do not edit it.
-format 7
-rules 151
-
-Slot.init() verified full
-Slot.set(x: *P) verified full: writes(self), x>self, replaces(x>self)
-stronger(a: *P, b: *P) verified full: a>result, b>result
-```
--->
 
 Each line is one function, named with its parameters after the receiver,
 then its stamp and, after `:`, its summary when it is not the default: the
@@ -8782,7 +8673,7 @@ which order.
 `spawn("name") { body }` runs the body concurrently and evaluates to a
 handle of type `Task[T]`, where `T` is the type of the returned value.
 `await handle` blocks until the task finishes and yields that value.
-<!-- unreleased -->A body that returns nothing (no `return`, or only bare `return`s) gives a
+A body that returns nothing (no `return`, or only bare `return`s) gives a
 `Task[Void]`: `await` of it waits for the task and has no value, so it is
 written as a statement of its own, like a call of a function that returns
 nothing (`E0388` when it is used as a value, section 2.1.1). `Task[Void]`
@@ -8790,7 +8681,7 @@ is written wherever a handle type is: a binding, a parameter, a result, a
 field, a `[Task[Void]]` list.
 A body that returns a value returns one on every path: a bare `return`
 beside a `return value` is `E0215`, and a body that can reach its end
-after a `return value` is `E0293`, as for a function with a result type.<!-- /unreleased -->
+after a `return value` is `E0293`, as for a function with a result type.
 A handle can be awaited once (`E0325`). Its `take()` method transfers the
 right to await to a new handle. This lets a function return a handle or
 store it in a field or a list. For example, `jobs.push(h.take())` moves a
@@ -8835,7 +8726,7 @@ such a spawn must be awaited), and keeps its own copy of the other values. A
 checked pointer a thread reads is checked like on the thread that took it
 (section 6.4): a pointer to a local of a function that has returned
 dangles. A thread that is still running when the program ends is stopped
-with it.<!-- unreleased --> When the system refuses a new thread (a limit on the
+with it. When the system refuses a new thread (a limit on the
 number of threads, no memory for its stack), the program stops with
 "cannot start a thread", the system's reason and error number, and the
 name of the task or of the pool; a program cannot ask for a thread and be
@@ -8851,7 +8742,7 @@ make the release certain. The jobs of a `Pool` that is itself a global
 are waited for when `main` returns, before any global is released, as
 the end of that pool would wait for them; they are not when a thread or
 a job of the default pool is still running, which ends the program
-without the release.<!-- /unreleased -->
+without the release.
 
 `Pool(name, workers)` creates a named, fixed-size worker pool. The worker
 count must be a positive integer. A pool owns its workers and cannot be
@@ -8893,11 +8784,11 @@ is written as the type argument (`val ch = Channel[Int](4)`), since no
 argument carries it. `T` may be any type, a function type included, so a
 channel can carry closures between tasks (`Channel[func(Int) -> Int](4)`)
 and `shared` handles (`Channel[shared Job](8)`).
-<!-- unreleased -->The capacity is at least 1 and at most 2147483647: any other is a mistake
+The capacity is at least 1 and at most 2147483647: any other is a mistake
 of the program and a panic, "Channel with a capacity below 1" or "Channel
 with a capacity above 2147483647", which names the line of the call and
 the capacity given.
-<!-- /unreleased -->`ch.send(v)` blocks while the channel is full and `ch.recv()` blocks while
+`ch.send(v)` blocks while the channel is full and `ch.recv()` blocks while
 it is empty. Channels are `nocopy` and are closed when their
 owner goes out of scope; there is no explicit close and no non-blocking
 receive. A channel owns the items it holds as a map owns its values
@@ -9062,7 +8953,7 @@ func main() {
 threads and waits for all of them. A bare `return` finishes one iteration.
 Returning a value from an iteration is an error (`E0215`). The body must
 not write bindings of the enclosing scope (`E0208`); use a `Mutex` to accumulate.
-<!-- unreleased -->A write is an
+A write is an
 assignment to the binding or to a part of it, a call of a method that
 may change it, and giving it or a part of it to a `var` parameter,
 whatever the callee does with it; the call counts wherever it stands in
@@ -9092,7 +8983,7 @@ no `--borrow-check`. So is what an iteration does to a global through a
 function it runs (`E0380`): `bump()` where `bump` writes a global, and
 `G[i] = peek()` where `peek` reads the list `G`. A parallel `for` is held to all of this wherever it
 is written: in a lambda, in the body of a task, in a `defer` and in the
-value of a global too.<!-- /unreleased --><!-- released: In this release a call that gives an outer binding to a `var` parameter, a mutating method called in the condition of an `if` or in a `defer`, a mutating method called through a `shared` handle or on an interface value, and one named through its type, are not reported: do not write them. -->
+value of a global too.
 With `i` the
 loop variable, `xs[i]` is the iteration's own element: it may be
 assigned, changed by a method and given to a `var` parameter. `range(n)` and lists
@@ -9119,7 +9010,6 @@ func main() {
 28
 ```
 
-<!-- unreleased -->
 Every other iteration writes its own element at the same time, so a body
 that writes `xs[i]` may use `xs` as `xs[i]` and by `len()`, and in no
 other way (`E0208`): an index that is not the loop variable alone
@@ -9204,7 +9094,6 @@ func main() {
 -9 -6
 ```
 
-<!-- /unreleased --><!-- released: In this release a body that writes `xs[i]` and reaches another element of `xs` is not reported: do not write it. -->
 
 ### 7.5 Order of execution
 
@@ -9328,7 +9217,7 @@ sees the last write to the same place that happens before it. The edges:
 | `RWLock` | releasing a write guard happens before every later `read()` or `write()` returns; releasing a read guard happens before a later `write()` returns |
 | `AtomicInt`, `AtomicBool` | every operation is sequentially consistent: all of them take place in one order that every thread sees, and a store happens before each load that reads its value, so what the storing thread did before it is seen after the load |
 | `shared`, `weak` | the release of the last strong handle, which runs the `drop` block, happens after everything every holder did with the object |
-| program end | `main` returning ends the program; a task still running is stopped where it is<!-- unreleased -->, and the globals are then not released<!-- /unreleased --> (7.1) |
+| program end | `main` returning ends the program; a task still running is stopped where it is, and the globals are then not released (7.1) |
 
 A lock, a channel or an atomic reached through a `shared` or `weak`
 handle is the same object, and these edges are those of the object,
@@ -9613,7 +9502,7 @@ These are available everywhere without an import.
 | `print(s: String)` | writes `s` without a newline |
 | `len(x) -> Int` | number of elements of a list, array or vector, or characters of a string |
 | `range(n: Int)` | the sequence `0 .. n-1`, only valid as the iterable of `for` |
-| `fill(n: Int, v: T) -> [T]` | a list of `n` copies of `v`<!-- unreleased -->; panics when `n` is negative<!-- /unreleased --> |
+| `fill(n: Int, v: T) -> [T]` | a list of `n` copies of `v`; panics when `n` is negative |
 | `min(a: Int, b: Int) -> Int`, `max(a: Int, b: Int) -> Int` | smaller or larger of two integers |
 | `clamp(x: Int, lo: Int, hi: Int) -> Int` | `x` limited to `[lo, hi]` |
 | `abs(x: Int) -> Int` | absolute value |
@@ -9640,7 +9529,7 @@ no newline, then one
 
 #### 9.1.1 `Result` and how the library reports failure
 
-[Handling failure](handling-failure.md) teaches `Result`<!-- unreleased -->, `try`<!-- /unreleased --> and
+[Handling failure](handling-failure.md) teaches `Result`, `try` and
 `match` together, with a complete program; this section is the reference
 for `Result`.
 
@@ -9651,7 +9540,7 @@ which one tells the caller what kind of thing happened:
 |---|---|---|
 | Nothing is there, and that is an ordinary outcome | `T?`: the value or `null` | `IO.read_line()` at the end of the input, `OS.env(name)` for a variable that is not set |
 | The operation failed, for a reason the caller may need | `Result[T, E]`: `Ok(value)` or `Err(error)` | `"12x".to_int()`, `IO.read_file(path)` |
-| The program broke one of its own invariants | a panic: the program stops with the source line | an index out of range, `pop()` on an empty list, <!-- unreleased -->an integer division by zero<!-- /unreleased --><!-- released: a division by zero --> |
+| The program broke one of its own invariants | a panic: the program stops with the source line | an index out of range, `pop()` on an empty list, an integer division by zero |
 
 Two things follow, and the converted modules hold to them. No operation
 reports failure as a value that is also a valid success: a text that is
@@ -9690,8 +9579,8 @@ variants. Four methods cover the common cases without one:
 does, and the `Result` keeps its own. They are therefore not available
 for a value that is never copied implicitly: one that owns a list, a map
 or a set, or holds an interface value (`E0328`), or a `nocopy` value such
-<!-- unreleased -->as a `LineReader`<!-- /unreleased --><!-- released: as a `FileHandle` --> (`E0286`). Such a value is used in the `Ok` arm of a
-`match`, which lends it; `.copy()` there makes a second owner. <!-- unreleased -->`expect`
+as a `LineReader` (`E0286`). Such a value is used in the `Ok` arm of a
+`match`, which lends it; `.copy()` there makes a second owner. `expect`
 on a `Result` that nothing else owns (the result of a call, of an `await`
 or of a `try`, as in `LineReader.open(path).expect("the log opens")`)
 copies nothing: the value moves out of the `Result`, which ends there, so
@@ -9700,7 +9589,7 @@ field or an element goes on owning its value. A value match moves the
 payload of such a `Result` the same way (section 4.7.1). A
 `Result` whose value or error is or holds an interface value is itself
 never copied implicitly, like any enum with such a payload (section 6.8):
-`val r2 = r` is `E0328`, and `r.copy()` copies it. <!-- /unreleased -->`value_or`
+`val r2 = r` is `E0328`, and `r.copy()` copies it. `value_or`
 has no meaning on a `Result[Void, E]` (`E0388`). A `Result` has no other
 methods (`E0220`), and no other enum has any (section 5.6).
 
@@ -9764,7 +9653,6 @@ no quantity
 64 true 7 -1 -1
 ```
 
-<!-- unreleased -->
 An error is passed to the caller as it is with `try` (section 9.1.2), and
 by returning it from the `Err` arm, as `quantity` does, when the caller is
 given a different error than the one received; with a `match` that gives a
@@ -9774,13 +9662,6 @@ function is not nested. A `Result` that a statement ignores
 4.12); `val _ = IO.delete_file(path)` ignores it on purpose.
 [Handling failure](handling-failure.md) shows each form and when to use
 it.
-<!-- /unreleased -->
-<!-- released: An error is passed to the caller by returning it from the `Err` arm, as
-`quantity` does: there is no shorter form for it yet, and nothing reports
-a `Result` that a statement ignores (`IO.delete_file(path)` on a line of
-its own compiles). A `match` is a statement, so each arm that produces a
-value either returns it or assigns it to a `var` declared before the
-`match`. -->
 
 **Rule for library authors.** A function of a library (the standard
 library's modules, and any package meant for others) follows the table
@@ -9805,7 +9686,6 @@ time; [the failure convention](failure-convention.md) lists every
 operation of the library that can fail, with how it reports failure now
 and how it will.
 
-<!-- unreleased -->
 #### 9.1.2 `try`
 
 `try e`, for an `e` of type `Result[T, E]`, is the value of the `Ok`. When
@@ -9996,11 +9876,10 @@ same call or operator, and a `try` in the subject of a `match` or `for`
 that borrows from a map. With the borrow checker on, `try` on a `Result`
 that can hold a pointer, a function value or an interface value is
 rejected for now (`E0376`): `match` on it instead.
-<!-- /unreleased -->
 
 ### 9.2 `String` methods
 
-All string methods are `readonly`; indexes count characters from 0<!-- unreleased -->.
+All string methods are `readonly`; indexes count characters from 0.
 `index_of` and `rindex_of` return an `Int?`: the position, or `null` when
 the text does not occur. A position outside the string is a panic, as on a
 list (section 9.3), and never a shorter or empty text: `char_at(i)` and
@@ -10015,26 +9894,20 @@ the end included: `"hello".substring(5, 5)` is `""`, and
 `default` for an `i` outside the string: it is what a scanner that looks
 one byte past its input asks for. `repeat(n)` gives `""` for `n == 0` and
 panics for a negative `n` ("repeat with a negative count").
-<!-- /unreleased --><!-- released: and a
-missing substring gives `-1`. Unlike list indexing, string positions never
-panic: `substring(start, end)` clamps both ends to the string
-(`"hello".substring(3, 10)` is `"lo"`, an empty range gives `""`),
-`char_at(i)` out of range is `""` and `byte_at(i)` out of range is `-1`.
--->
 `to_int()` and `to_float()` return a `Result` (section 9.1.1): the number,
 or a `ParseError` that says why the text is not one. They accept ASCII
 whitespace around the number (`" 42\n".to_int()` is `Ok(42)`) and nothing
 else that is not part of it. `to_int` reads an optional sign and decimal
 digits; `to_float` reads an optional sign, digits with an optional
 fraction or a fraction alone (`".5"`, `"5."`) and an optional exponent
-(`"1e3"`), <!-- unreleased -->or one of the three words a `Float` prints as, in exactly
+(`"1e3"`), or one of the three words a `Float` prints as, in exactly
 that spelling: `"inf"`, `"-inf"` and `"NaN"`. Nothing else is a number (no
 hexadecimal, `"+inf"`, `"infinity"`, `"nan"` or `"Inf"`). So the text of
 every `Float` reads back as the same value, negative zero (`"-0"`)
 included; a NaN reads back as a NaN. A program that reads a number from
 a file and needs an ordinary one tests `x.is_finite()` before its range:
 every comparison with NaN is false, so `x <= 0.0` alone lets `"NaN"`
-through.<!-- /unreleased --><!-- released: and nothing else (no hexadecimal, `inf` or `nan`). -->
+through.
 
 | `ParseError` | When |
 |---|---|
@@ -10050,16 +9923,15 @@ characters (`ß`) keeps its case. With an empty pattern, `split("")` gives
 the characters, `replace("", x)` returns the string unchanged and
 `count("")` is `0`. `pad_left` and `pad_right` pad with the first
 character of `ch`, or with spaces when `ch` is empty.
-`String.from_byte(b)` is the one-byte string for `b` in `0..255`<!-- unreleased -->; any
-other value is a panic ("from_byte of a value that is not a byte")<!-- /unreleased --><!-- released: and `""`
-for any other value -->.
+`String.from_byte(b)` is the one-byte string for `b` in `0..255`; any
+other value is a panic ("from_byte of a value that is not a byte").
 
 | Method | Description |
 |---|---|
 | `len() -> Int`, `byte_len() -> Int` | characters, bytes |
 | `upper() -> String`, `lower() -> String`, `trim() -> String` | case and whitespace |
 | `contains(sub) -> Bool`, `starts_with(p) -> Bool`, `ends_with(s) -> Bool` | tests |
-| <!-- unreleased -->`index_of(sub) -> Int?`, `rindex_of(sub) -> Int?`<!-- /unreleased --><!-- released: `index_of(sub) -> Int`, `rindex_of(sub) -> Int` -->, `count(sub) -> Int` | search<!-- unreleased -->: the first or last position, or `null`; the number of occurrences<!-- /unreleased --> |
+| `index_of(sub) -> Int?`, `rindex_of(sub) -> Int?`, `count(sub) -> Int` | search: the first or last position, or `null`; the number of occurrences |
 | `split(sep: String) -> [String]`, `chars() -> [String]` | split into parts or characters |
 | `join(parts: [String]) -> String` | join `parts` with the receiver as separator |
 | `replace(old, new) -> String`, `repeat(n) -> String` | rewriting |
@@ -10067,19 +9939,18 @@ for any other value -->.
 | `pad_left(width, ch) -> String`, `pad_right(width, ch) -> String` | padding |
 | `to_int() -> Result[Int, ParseError]`, `to_float() -> Result[Float, ParseError]` | parsing: the number, or why the text is not one |
 | `to_int_or(default: Int) -> Int`, `to_float_or(default: Float) -> Float` | parsing with a fallback |
-| `byte_at(i) -> Int`, <!-- unreleased -->`byte_at_or(i, default: Int) -> Int`, <!-- /unreleased -->`String.from_byte(b: Int) -> String` | byte access |
-| `byte_slice(start, end) -> String` | bytes `[start, end)`, <!-- unreleased -->checked<!-- /unreleased --><!-- released: clamped --> like `substring` (for binary data) |
+| `byte_at(i) -> Int`, `byte_at_or(i, default: Int) -> Int`, `String.from_byte(b: Int) -> String` | byte access |
+| `byte_slice(start, end) -> String` | bytes `[start, end)`, checked like `substring` (for binary data) |
 | `bytes() -> Bytes`, `String.from_utf8(bytes) -> String?` | the bytes as a borrowed view; a `String` copied from valid UTF-8 bytes, or `null` (section 2.3.1) |
 | `release()` | does nothing (kept for source compatibility) |
 
-`Int`, `Int32` and `Float` have a `to_string() -> String` method<!-- unreleased -->, and
+`Int`, `Int32` and `Float` have a `to_string() -> String` method, and
 every integer type has the checked conversions `to_int32()`,
 `to_int32_or(default)` and the same for the other integer types (section
-2.9)<!-- /unreleased -->. `s[i]`
-is `s.char_at(i)` and `s[a..b]` is `s.substring(a, b)`<!-- unreleased -->; `s[a..]` is
-`s.substring(a, s.len())`<!-- /unreleased -->.
+2.9). `s[i]`
+is `s.char_at(i)` and `s[a..b]` is `s.substring(a, b)`; `s[a..]` is
+`s.substring(a, s.len())`.
 
-<!-- unreleased -->
 `to_string()` gives the text interpolation gives (`"-0"` for negative
 zero). A `Float` also has:
 
@@ -10116,7 +9987,6 @@ func main() {
 true false -0
 ```
 
-<!-- /unreleased -->
 
 #### 9.2.1 Scalar bit and overflow operations
 
@@ -10200,13 +10070,13 @@ takes an `Int`, not a `String`, an `Int8` or an `Int?`, and one passed to
 gives it (section 3.7). `reduce`'s `U` is the accumulator type the
 function writes, or the init's type when the function leaves it out; an
 integer literal init takes the written type
-(`reduce(0, func(acc: Int64, x: Int) -> Int64 { ... })`).<!-- unreleased --> The
+(`reduce(0, func(acc: Int64, x: Int) -> Int64 { ... })`). The
 accumulator starts as a copy of the init and each step ends the
 accumulator it replaces, so its type must be one that can be copied: an
 accumulator that is or holds a `nocopy` value (a `Mutex`, an `RWLock`, a
 `Channel`, a `nocopy` object, a list of them) is `E0286`. Fold into a
 value that can be copied and build the `nocopy` value from the
-result.<!-- /unreleased --> `map` cannot
+result. `map` cannot
 produce tuples (a list cannot hold them, E0202). A chain of these calls may be fused into one loop (section
 9.3.2); that never changes what the program does.
 
@@ -10286,13 +10156,11 @@ the result of the one before. `map` and `filter` may be anywhere; `reduce`,
 (`copy`, `len`, a slice, an index, ...) is not a stage: the chain ends
 before it and a new one may start after it. A chain is split wherever a
 rule below fails, and each part of two or more stages is fused on its own.
-<!-- unreleased -->
 A stage that keeps its element for each call (section 6.9.7: over a list
 another name can reach, whose elements are lists, maps, sets, interface
 values, or enums and objects that own one) runs as a loop of its own. It
 is not a stage of a chain: a chain may start with the list it returns,
 and `--warn-fusion-break` prints no note for it.
-<!-- /unreleased -->
 
 **The callbacks.** Each callback must be a named function or a lambda the
 compiler can see at the call: written there, or a `val` bound to one. A
@@ -10408,15 +10276,14 @@ functions `sin`, `cos`, `tan`, `asin`, `acos`, `sqrt`, `floor`, `ceil`,
 `round`, `log`, `log2`, `exp` (all `(x: Float) -> Float`), `atan2(y, x)`,
 `pow(base, exp)`, `hypot(a, b)`, `lerp(a, b, t)` (`Float` arguments and
 results), `sign(x: Float) -> Int`, `random() -> Float` in `[0, 1)`,
-`random_float(min, max) -> Float`<!-- unreleased --> in `[min, max]`<!-- /unreleased -->, `random_int(min: Int, max: Int) -> Int`
-(inclusive at both ends, over any range including all of `Int`<!-- unreleased -->) and `seed(n: Int)`. A range of one value (`max == min`) gives that value.
+`random_float(min, max) -> Float` in `[min, max]`, `random_int(min: Int, max: Int) -> Int`
+(inclusive at both ends, over any range including all of `Int`) and `seed(n: Int)`. A range of one value (`max == min`) gives that value.
 A reversed range is a mistake of the program and a panic, never a draw:
 `random_int` with `max < min` stops with "random_int with max below min",
 `random_float` with `max < min` with "random_float with max below min", and
 `random_float` with a bound that is NaN or infinite with "random_float
 with a bound that is not a finite number"; each names the line of the call
-and both bounds. The other functions are the platform C<!-- /unreleased --><!-- released: ; `min` when
-`max < min`) and `seed(n: Int)`. The functions are the platform C -->
+and both bounds. The other functions are the platform C
 library's: `round` rounds halfway cases away from zero, a result outside a
 function's domain is NaN (`sqrt(-1.0)`), and `sign(NaN)` is `0`. After
 `seed(n)` the sequence is the same on every run.
@@ -10448,7 +10315,7 @@ a failed write.
 |---|---|
 | `read_file(path) -> Result[String, IOError]` | the whole file as one `String` with its exact bytes (text and binary files alike) |
 | `read_file_max(path, max_bytes: Int) -> Result[String, IOError]` | the same, refusing a file that holds more than `max_bytes` (`TooLarge`) before its contents are in memory |
-| <!-- unreleased -->`read_range(path, offset: Int, max_bytes: Int) -> Result[String, IOError]` | one piece of the file: at most `max_bytes` bytes from byte `offset` on; `""` at or past the end<!-- /unreleased --> |
+| `read_range(path, offset: Int, max_bytes: Int) -> Result[String, IOError]` | one piece of the file: at most `max_bytes` bytes from byte `offset` on; `""` at or past the end |
 | `read_lines(path) -> Result[[String], IOError]` | the lines of the file, without their line endings (LF or CRLF) |
 | `write_file(path, content) -> Result[Void, IOError]` | replaces the file's contents, creating the file when it does not exist |
 | `append_file(path, content) -> Result[Void, IOError]` | adds to the end of the file, creating it when it does not exist |
@@ -10477,8 +10344,8 @@ two paths that the failure is about.
 | `InvalidPath(path)` | the path names no file: it is empty, holds a zero byte or is too long; or the destination of a copy or move is its own source |
 | `TooLarge(path, limit)` | the file holds more than `limit` bytes: the `max_bytes` of the read, or what a `String` can hold |
 | `DiskFull(path, written)` | no space is left; `written` is the number of bytes that reached the file before the write stopped (0 for a copy, whose destination is removed) |
-<!-- unreleased -->| `Closed(path)` | the operation was asked of a `FileHandle` that was closed (section 9.5.1) |
-<!-- /unreleased -->| `Other(path, code, message)` | any other failure: the system's error number and its message (a read or write the device refused, a directory that is not empty) |
+| `Closed(path)` | the operation was asked of a `FileHandle` that was closed (section 9.5.1) |
+| `Other(path, code, message)` | any other failure: the system's error number and its message (a read or write the device refused, a directory that is not empty) |
 
 A path that is empty or holds a zero byte names no file for every
 function: the tests report `false`, and the prefix before the zero byte is
@@ -10493,11 +10360,9 @@ still within `max_bytes`. The file is held in memory once. A `String`
 holds at most 4 GiB - 2 bytes (4,294,967,294): a larger file is
 `TooLarge` with that limit, whatever `max_bytes` is, and making a longer
 `String` in any other way (`+`, `repeat`, `join`, a `StringBuilder`) stops
-the program.<!-- unreleased --> A file of that size, or one that does not fit in memory, is
-read piece by piece with `read_range`.<!-- /unreleased --><!-- released:  There is no way yet to read a file piece by piece, so a file
-of that size cannot be processed. -->
+the program. A file of that size, or one that does not fit in memory, is
+read piece by piece with `read_range`.
 
-<!-- unreleased -->
 `read_range(path, offset, max_bytes)` reads one piece of a file: the bytes
 from byte `offset` on, at most `max_bytes` of them (and at most what a
 `String` holds). It gives fewer when the file ends first and `Ok("")` at
@@ -10555,12 +10420,10 @@ func main() {
 high 0
 true
 ```
-<!-- /unreleased -->
 
 When a write fails, the file keeps the bytes that reached it, and what it
 held before a `write_file` is gone.
 
-<!-- unreleased -->
 ```iron
 import io
 
@@ -10763,77 +10626,6 @@ closed: true
 done
 true
 ```
-<!-- /unreleased -->
-<!-- released:
-`FileHandle.open(path) -> Result[FileHandle, IOError]` opens the file for
-reading and writing, creating it when it does not exist (an existing file
-keeps its contents). `FileHandle` and `IOError` need no import. The handle
-is `nocopy` and closes itself when it is dropped, so it is used in the
-`Ok` arm of the `match` on the result; `h.fd` is the descriptor, and
-`h.close()` closes the file at once. The file is closed exactly once,
-when the `Result` that holds the handle is dropped (a binding, a
-temporary, an element of a list, a field) or at the first `close()`,
-whichever comes first: a later `close()` or the drop then does nothing,
-even when the descriptor number has been given to another file since.
-
-```text
-import io
-
-func describe(e: IOError) -> String {
-    match e {
-        IOError.NotFound(path) -> return "{path} does not exist"
-        IOError.TooLarge(path, limit) -> return "{path} holds more than {limit} bytes"
-        IOError.IsDirectory(path) -> return "{path} is a directory"
-        else -> return "another failure"
-    }
-    return ""
-}
-
-func size_of(path: String) -> String {
-    match IO.read_file_max(path, 16) {
-        Result.Ok(text) -> return "{text.byte_len()} bytes"
-        Result.Err(e) -> return describe(e)
-    }
-    return ""
-}
-
-func main() {
-    val path = "/tmp/iron_manual_io.txt"
-    IO.write_file(path, "one\ntwo\n").expect("the file is written")
-    println("{size_of(path)}, {size_of("/tmp/iron_manual_missing_file")}, {size_of("/tmp")}")
-    IO.append_file(path, "three and more\n").expect("the file is appended to")
-    println("{size_of(path)}")
-    match IO.read_lines(path) {
-        Result.Ok(lines) -> println("{lines.len()} lines, the second is {lines[1]}")
-        Result.Err(e) -> println(describe(e))
-    }
-    match IO.file_info(path) {
-        Result.Ok(info) -> println("{info.exists} {info.is_file} {info.size}")
-        Result.Err(e) -> println(describe(e))
-    }
-    println("{IO.extension("a/b.iron")} {IO.basename("a/b.iron")} {IO.join_path("a", "b")}")
-    println("{IO.delete_file(path).is_ok()} {IO.delete_file(path).is_err()} {IO.file_exists(path)}")
-    match FileHandle.open(path) {
-        Result.Ok(handle) -> {
-            println("open {handle.fd >= 0}")
-            handle.close()
-        }
-        Result.Err(e) -> println(describe(e))
-    }
-    val _ = IO.delete_file(path)    -- cleaning up: nothing to do if it fails
-}
-```
-
-```text
-8 bytes, /tmp/iron_manual_missing_file does not exist, /tmp is a directory
-/tmp/iron_manual_io.txt holds more than 16 bytes
-3 lines, the second is two
-true true 23
-iron b.iron a/b
-true true false
-open true
-```
--->
 
 ### 9.6 `time` (import)
 
@@ -10851,7 +10643,6 @@ saturating at the `Int` limits, NaN to 0, section 2.9) and the elapsed time
 saturates instead of wrapping. `Time.now_ms()` and `Time.now_ns()` are
 monotonic; `Time.now()` is the wall clock. `Time.sleep` of zero or a
 negative time returns at once.
-<!-- unreleased -->
 A clock that the system cannot read stops the program (`iron: panic:
 cannot read the system clock CLOCK_MONOTONIC (id 1): ...`, with the
 system's error) instead of giving a time; the two clocks used do not fail
@@ -10872,8 +10663,6 @@ to its end, so a task that must notice a shutdown quickly sleeps in short
 steps.
 `Time.sleep` does not say that it was cut short; a program that needs the
 whole time measures it with `Time.now_ms()` and sleeps again.
-<!-- /unreleased -->
-<!-- unreleased -->
 `Duration` is a length of time in nanoseconds, negative for a step toward
 the past: one `Int`, the field `ns`, which holds a little more than 292
 years either way. It is built with `Duration.nanos(n)`,
@@ -10886,12 +10675,6 @@ that nanoseconds in an `Int` cannot hold (more than 106751 days, 2562047
 hours, 153722867 minutes, 9223372036 seconds, either way) stops the
 program with a message that names it, for example `Duration.days: the
 length is outside the range of a Duration`; it never wraps.
-<!-- /unreleased -->
-<!-- released:
-`Duration` is a millisecond value type built with `Duration.millis(n)`,
-`Duration.seconds(n)`, `Duration.minutes(n)` or `Duration.from_ms(n)`,
-read with `d.ms` or `d.to_ms()`.
--->
 
 ```iron
 import time
@@ -10917,17 +10700,16 @@ holds `=` or a zero byte is never set.
 
 For long-running programs: `OS.trap_shutdown_signals()` makes SIGINT and
 SIGTERM (Ctrl+C, Ctrl+Break and closing the console on Windows) set a flag
-instead of ending the process, and <!-- unreleased -->`OS.shutdown_signal() -> Int?`<!-- /unreleased --><!-- released: `OS.shutdown_signal() -> Int` --> returns
-the first such signal received (2 or 15), or <!-- unreleased -->`null` when none has arrived<!-- /unreleased --><!-- released: 0 -->, for the program to poll and
-shut down cleanly; a second signal ends the process at once.<!-- unreleased --> When the
+instead of ending the process, and `OS.shutdown_signal() -> Int?` returns
+the first such signal received (2 or 15), or `null` when none has arrived, for the program to poll and
+shut down cleanly; a second signal ends the process at once. When the
 console is closed, Windows ends the process a few seconds later (about
 five) whatever the program does: that is the time it has to drain and
-return from `main`.<!-- /unreleased -->
+return from `main`.
 `OS.exit(code)` ends the process with an exit status (after flushing
 standard output; drops, defers and other tasks do not run),
 `OS.pid() -> Int` is the process id and `OS.cpu_count() -> Int` the
 number of CPUs the process may run on (its affinity mask on Linux).
-<!-- unreleased -->
 
 Failure follows the library convention (section 9.1.1). The status of
 `OS.exit` is 0 to 255, what a process can report on every system: any
@@ -10954,7 +10736,6 @@ func main() {
 ```output
 no signal yet
 ```
-<!-- /unreleased -->
 
 ```iron
 import os
@@ -11007,7 +10788,6 @@ func main() {
 2000 true 1
 ```
 
-<!-- unreleased -->
 ### 9.6.3 Dates, times of day and time zones (`import time`)
 
 `import time` also has the calendar: a date, a time of day, the two
@@ -11118,7 +10898,6 @@ twice: 2024-11-03T01:30:00-04:00 and 2024-11-03T01:30:00-05:00
 Month and year arithmetic, formats other than ISO 8601, week numbers and
 zone abbreviations (`EST`) are not provided. The table is regenerated from
 a newer release of the database with `scripts/gen_tzdata.py`.
-<!-- /unreleased -->
 
 ### 9.7 `log` (import)
 
@@ -11153,7 +10932,7 @@ no argument carries the element type and no expected type gives it
 | `Channel[T]` (nocopy) | `Channel[T](capacity: Int)`, `ch.send(v: T)`, `ch.recv() -> T` |
 | `Mutex[T]`, `MutexGuard[T]` (nocopy) | `Mutex(v)` or `Mutex[T](v)`, `m.lock() -> MutexGuard[T]`, `g.get() -> T`, `g.set(v: T)` |
 | `RWLock[T]`, `RWReadGuard[T]`, `RWWriteGuard[T]` (nocopy) | `RWLock(v)` or `RWLock[T](v)`, `l.read()`, `l.write()`, `g.get() -> T`, `g.set(v: T)` (write guard only) |
-| `FileHandle` (nocopy) | <!-- unreleased -->`FileHandle.open(path, mode: OpenMode) -> Result[shared FileHandle, IOError]`, `read`, `read_at`, `write`, `write_at`, `seek`, `position`, `size`, `truncate`, `sync`, `h.close()`, field `fd: Int` (section 9.5.1)<!-- /unreleased --><!-- released: `FileHandle.open(path) -> Result[FileHandle, IOError]`, `h.close()`, field `fd: Int` --> |
+| `FileHandle` (nocopy) | `FileHandle.open(path, mode: OpenMode) -> Result[shared FileHandle, IOError]`, `read`, `read_at`, `write`, `write_at`, `seek`, `position`, `size`, `truncate`, `sync`, `h.close()`, field `fd: Int` (section 9.5.1) |
 | `Map[K, V]`, `Set[T]` | section 9.10 |
 
 ### 9.10 `Hashable`, `Map` and `Set`
@@ -11225,7 +11004,7 @@ false 2
 | `m.put(k, v)` | insert or overwrite; the old value is dropped; takes ownership of `k` and `v` |
 | `m.get(k) -> V` | the value; panics when the key is absent; borrows `k` |
 | `m.get_or(k, d) -> V` | the value, or `d` when the key is absent; borrows `k`, takes ownership of `d` |
-| <!-- unreleased -->`m.find(k) -> V?` | a copy of the value, or `null` when the key is absent; borrows `k`<!-- /unreleased --> |
+| `m.find(k) -> V?` | a copy of the value, or `null` when the key is absent; borrows `k` |
 | `m.has(k) -> Bool` | whether the key is present; borrows `k` |
 | `m.remove(k) -> Bool` | drop the entry; whether it was present; borrows `k` |
 | `m.len() -> Int`, `m.clear()` | entry count; drop every entry |
@@ -11241,7 +11020,7 @@ as well as the value (a value copied out of a binding is retained or
 cloned first; for a list, an interface value or a value holding one the
 copy is written, `E0328`, and a `nocopy` value cannot be inserted from a
 binding, `E0286`). Every read by key borrows the key: `get`, `get_or`,
-<!-- unreleased -->`find`, <!-- /unreleased -->`has` and `remove` on a map, `has` and `remove` on a set, on a table held
+`find`, `has` and `remove` on a map, `has` and `remove` on a set, on a table held
 by value or behind a `shared` handle. The key is compared where it is. A
 key that is a binding, a parameter, a field or an element stays with its
 owner, with no copy and no `copy` block run, also when the key is an
@@ -11268,10 +11047,10 @@ the arms of `match m.get(k).kind`, the table is free to change. `remove`, `clear
 drop what they remove, and a map binding is never duplicated implicitly
 (`E0328`): write `copy()` or `take()`, or share it as `shared Map[K, V]`.
 `put`, `remove`, `clear`, `add` and `take` need a `var` binding (`E0235`).
-<!-- unreleased -->`get` and `get_or` return a copy of the value: a field of it is
+`get` and `get_or` return a copy of the value: a field of it is
 not an assignment target (`E0389`, section 4.3), and a mutating method
 is not called on a copy that shares nothing with the table (`E0235`,
-section 5.3).<!-- /unreleased -->
+section 5.3).
 `for (k, v) in m` visits every entry with read-only copies of the key and
 the value, except that a value holding an interface (also inside a list,
 a map or a set) or a `nocopy` part is lent to the body. The body cannot change the table while it lends the
@@ -11285,7 +11064,7 @@ request their snapshot explicitly with `m.keys()` or `s.values()`
 (`E0328`).
 Iterating a map or set whose keys hold a `nocopy` value, and `keys()` of one, is `E0286`. Iteration order is unspecified,
 and the loop body must not add or remove entries of the map it iterates.
-<!-- unreleased -->`get` is the accessor of a key the program knows is there, as `xs[i]` is
+`get` is the accessor of a key the program knows is there, as `xs[i]` is
 of an index: on a missing key it is a panic ("key not found in map", with
 the line of the call). When a missing key is an ordinary outcome, `find`
 returns a `V?`, a copy of the value or `null`, to check with `!= null`
@@ -11316,8 +11095,6 @@ copies them, and no optional holds a loan; a map whose value type is
 already optional (`Map[String, Int?]`) would answer `null` both for an
 absent key and for a key mapped to `null`. `find` on either is `E0220`:
 test `has(k)`, then read the value with `get(k)`.
-<!-- /unreleased --><!-- released: `get` on a missing key is a panic ("key not found in map"), so test with
-`has` or use `get_or` when the key may be absent. -->
 Maps and sets can be elements of a list (`[Map[String, Int]]`,
 `[Set[String]]`): the list owns its tables, `copy()` clones each one, and
 `ms[i].put(k, v)` changes the table in place. A list of channels
@@ -11414,7 +11191,7 @@ In summary: `net` provides `Net.tcp_dial(host, port, timeout)`,
 `Net.tcp_listen(host, port)`, `TcpListener.accept`, `TcpSocket.read`,
 `TcpSocket.write`, `close`, UDP (`Net.udp_bind`, `Net.udp_sendto_v4`,
 `Net.udp_sendto_v6`, `UdpSocket.recvfrom`), `IPv4Addr` / `IPv6Addr`
-parsing and formatting and `Net.lookup_host`; <!-- unreleased -->every operation that can
+parsing and formatting and `Net.lookup_host`; every operation that can
 fail returns a `Result` whose error is the enum `NetError` (section 9.1.1):
 `Net.tcp_dial -> Result[TcpSocket, NetError]`, `TcpSocket.read ->
 Result[String?, NetError]` (null once the peer has closed the stream),
@@ -11429,15 +11206,12 @@ variants of `NetError` keep what the failure knows: `InvalidArgument(name)`,
 bytes_written)`, `TimedOut(endpoint, timeout, bytes_written)`,
 `MessageTooLarge(endpoint, length)`, `OutOfMemory`, `Closed` (the program
 closed the socket) and `Other(endpoint, errno, message)`. `format` of an
-address value that names no address stops the program.<!-- /unreleased --><!-- released: every fallible call returns a
-tuple whose second element is a `NetError { code: Int }` (0 on success),
-except `UdpSocket.recvfrom`, which returns a `UdpPacket` with an `error`
-field. -->
+address value that names no address stops the program.
 `http` provides a server (`Http.listen`, `HttpServer.accept`,
 `HttpConnection.read_request`, `send_response`, `Http.listen_tls`), a
 client (`Http.get`, `Http.post_json`, `Http.request`, `HttpClient.open`)
 and response builders (`Http.response`, `json_response`, `html_response`,
-`text_response`, `file_response`, `Http.header`); <!-- unreleased -->requests and responses
+`text_response`, `file_response`, `Http.header`); requests and responses
 are objects with `headers` and `body` fields, and a response has a
 `status`. Every operation that can fail returns a `Result` whose error is
 the enum `HttpError` (section 9.1.1): `Http.listen -> Result[HttpServer,
@@ -11476,26 +11250,24 @@ status line was read. `TlsError` names the TLS failure (`Unavailable`,
 `OutOfMemory`) with the file or host name it concerns, the OpenSSL code
 and its text, the X509 verify result of a `Verify` and the system's error
 number. Both enums
-are listed in [docs/networking.md](networking.md#http-errors).<!-- /unreleased --><!-- released: requests and responses
-are objects with `headers`, `body`, `error` and `error_message` fields,
-and a response has a `status`. --><!-- unreleased --> The cause of a TLS failure (`https://`,
+are listed in [docs/networking.md](networking.md#http-errors). The cause of a TLS failure (`https://`,
 `wss://`, `Http.listen_tls`) is kept as a `TlsError`, an enum declared for
 a program that imports `http`, `websocket` or `mysql`; the `http`
 operations return it inside `HttpError.Tls`, the `websocket` operations
 inside `WebSocketError.Tls` and the `mysql` operations inside
-`MysqlError.Tls`.<!-- /unreleased -->
+`MysqlError.Tls`.
 `websocket` provides `WebSocket.connect` (and the `_with_ca`,
 `_insecure` and `_with_protocols` variants), `send_text`, `send_bytes`,
-`ping`, `receive`, `close`, `abort`, `is_open`<!-- unreleased -->, `protocol`<!-- /unreleased --> and the server side
+`ping`, `receive`, `close`, `abort`, `is_open`, `protocol` and the server side
 `HttpConnection.upgrade_websocket` (a server imports `http` too: section
-5.9)<!-- unreleased -->; every operation of it that can fail returns a
+5.9); every operation of it that can fail returns a
 `Result[T, WebSocketError]`, and `receive` gives a `WebSocketMessage`
-(`Text`, `Binary`, `Ping`, `Pong` or `Close(code, reason)`)<!-- /unreleased -->. `url` provides `Url.parse(s) ->
-<!-- unreleased -->Result[Url, UrlError]`<!-- /unreleased --><!-- released: (Url, UrlError)` -->, `Url.build(u)`, `Url.resolve(base, ref)`,
+(`Text`, `Binary`, `Ping`, `Pong` or `Close(code, reason)`). `url` provides `Url.parse(s) ->
+Result[Url, UrlError]`, `Url.build(u)`, `Url.resolve(base, ref)`,
 `Url.percent_encode`, `Url.percent_decode` and a `Url.builder()`.
 All timeouts are integer milliseconds.
 
-<!-- unreleased -->`Url.parse` splits RFC 3986 references without decoding or case folding:
+`Url.parse` splits RFC 3986 references without decoding or case folding:
 the text before the first `:` is the scheme when it is a letter followed
 by letters, digits, `+`, `-` or `.` and no `/`, `?` or `#` comes first
 (otherwise the input is a relative reference); the user info runs to the
@@ -11559,29 +11331,14 @@ example.com, no port
 example.com, port 8443
 bad port at byte 20
 ```
-<!-- /unreleased --><!-- released: `Url.parse` splits RFC 3986 references without decoding or case folding:
-the text before the first `:` is the scheme when it is a letter followed
-by letters, digits, `+`, `-` or `.` and no `/`, `?` or `#` comes first
-(otherwise the input is a relative reference); the user info runs to the
-last `@` of the authority; a host in brackets ends at the first `]`, which
-must be followed by nothing or `:` and a port (2004); a host without
-brackets cannot hold `:`, `[` or `]` (2003); the port is decimal digits up
-to 65535 (2005), and an empty port is the scheme default (`port` is -1).
-Errors: 2000 for an empty input, 2009 past 8192 bytes, 2007 for a `%`
-without two hex digits in `percent_decode`. `Url.build` writes the
-reference back so that `Url.parse` of the result gives the same fields.
-`Url.resolve` follows RFC 3986 section 5.2; an empty query or authority
-counts as absent (a `Url` cannot tell them apart). -->
 
-<!-- unreleased -->A port outside 0..65535 given to `net` is
+A port outside 0..65535 given to `net` is
 `NetError.InvalidArgument("port")`. `TcpSocket.write` writes the whole
 buffer within its deadline (on `TimedOut` and `Reset` the error carries what
-was written before it);<!-- /unreleased --><!-- released: A port outside 0..65535 given to `net` is an invalid argument (1024).
-`TcpSocket.write` writes the whole buffer within its deadline and returns
-the byte count (on an error, what was written before it); --> `TcpSocket.read`
+was written before it); `TcpSocket.read`
 returns what one receive gives, at most `max_bytes`. A `WebSocket` value
 names its connection: after `close` or `abort` every copy of it is stale
-<!-- unreleased -->(`is_open` is false, the other calls fail with `WebSocketError.Closed`).
+(`is_open` is false, the other calls fail with `WebSocketError.Closed`).
 A `WebSocketError` says which failure it was and keeps what is known:
 `InvalidArgument(name)`, `BadUrl(url, position)`, `Connect(NetError)`,
 `Tls(TlsError)`,
@@ -11596,14 +11353,10 @@ After a receive fails any other way (a protocol violation, a message over
 the limit, invalid UTF-8, the stream ending, a deadline inside a frame), or
 a send stops inside its frame, the connection is failed and later receives
 and sends fail with `Failed`. `close` always closes the transport, also
-when it reports an argument it cannot use.<!-- /unreleased --><!-- released: (`is_open` is false, the other calls return 6005); after a receive fails
-(6002 framing, 6003 too large, 6004 invalid UTF-8, or the stream ending
-inside a frame) the connection is failed and later receives and sends
-return 6005; `is_open` is false once a close frame was received. -->
+when it reports an argument it cannot use.
 
 ### 9.11.1 `json` (import)
 
-<!-- unreleased -->
 The `json` module is documented in [docs/json.md](json.md). `Json` is a
 JSON value: match on `v.node` (`JsonNode.Null`, `Bool`, `Int`, `Float`,
 `Str`, `Arr`, `Obj`) or use the typed accessors (`as_int() -> Int?`,
@@ -11623,24 +11376,7 @@ with shortest round-trip floats. `JsonWriter` streams JSON into a native
 buffer, and `JsonDoc.parse(text)` and `JsonReader.parse(text)` (both a
 `Result` with the same `JsonError`) read a document without building a
 tree.
-<!-- /unreleased -->
-<!-- released:
-The `json` module is documented in [docs/json.md](json.md). `Json` is a
-JSON value: match on `v.node` (`JsonNode.Null`, `Bool`, `Int`, `Float`,
-`Str`, `Arr`, `Obj`) or use the typed accessors (`as_int() -> Int?`,
-`get(key)`, `at(i)`, `get_string(key)`, `pointer("/a/0")`, `path("a.0")`).
-Arrays and objects are shared between copies of a `Json` (`clone()` makes
-a deep copy) and keep their insertion order; integers that fit in 64 bits
-stay `Int`. `Json.parse(text)` is a strict RFC 8259 parser that returns a
-`JsonResult` with `value`, `error` (0 on success, 4000..4099 otherwise),
-`error_message`, `line` and `column`; `Json.parse_with(text,
-JsonLimits(max_depth, max_bytes))` bounds untrusted input.
-`to_string()`, `pretty()` and `format(indent, sort_keys)` serialize with
-shortest round-trip floats. `JsonWriter` streams JSON into a native buffer
-and `JsonReader` walks a document without building a tree.
--->
 
-<!-- unreleased -->
 ```iron
 import json
 
@@ -11673,11 +11409,9 @@ func main() {
 trailing comma before closing bracket at line 1, column 6
 {"name":"Ann","visits":3}
 ```
-<!-- /unreleased -->
 
 ### 9.11.2 `mysql` (import)
 
-<!-- unreleased -->
 `import mysql` is a MySQL and MariaDB client that speaks the client/server
 protocol itself (TLS, the `caching_sha2_password`,
 `mysql_native_password`, `sha256_password` and `mysql_clear_password`
@@ -11719,28 +11453,6 @@ command is known not to have reached the server. After any error
 network failure. A row or column index that the result does not have is
 an index out of range: the readers, `is_null` and `column(i)` stop the
 program, as do `escape` and `quote` for a text that would exceed 4 GiB.
-<!-- /unreleased -->
-<!-- released:
-`import mysql` is a MySQL and MariaDB client that speaks the client/server
-protocol itself (TLS, the `caching_sha2_password`,
-`mysql_native_password`, `sha256_password` and `mysql_clear_password`
-plugins, the text and binary protocols); it is documented in
-[docs/mysql.md](mysql.md). `Mysql.connect(MysqlConfig)` and
-`Mysql.connect_url(url)` return a `nocopy MysqlConn` with `query(sql)`,
-`exec(sql, params: [MysqlValue])` (a prepared statement, cached per
-connection), `run(sql)`, `prepare(sql)`, `begin`, `commit`, `rollback`,
-`ping`, `reset`, `select_db`, `escape`, `quote` and `close`. A query
-returns a `nocopy MysqlResult` holding every row: `row_count()`,
-`column_count()`, `column(i)`, `col(name)`, `affected_rows()`,
-`last_insert_id()`, `next_result()` and typed readers by row and column
-(`int`, `uint`, `float`, `text`, `bytes`, `bool`, `datetime`, `time`
-returning `T?`, `get_int` and the like returning `(T, MysqlError)`, and
-`value` returning a `MysqlValue`). `Mysql.open_pool(config,
-MysqlPoolOptions(min, max))` returns a `shared MysqlPool` that any number of
-tasks share (`query`, `exec`, `run`, `acquire`). Every operation reports a
-`MysqlError { code, sqlstate, message, server }` (code 0 on success) and
-none panics on a server or network failure.
--->
 
 ### 9.11.3 `ml` (import)
 
@@ -11783,10 +11495,9 @@ The cryptography modules are documented in [docs/crypto.md](crypto.md).
 Binary data is a `String` (strings hold arbitrary bytes; measure and cut it
 with `byte_len` and `byte_slice`). `encoding` provides `Hex.encode`,
 `Hex.decode`, `Base64.encode`, `Base64.decode`, `Base64.url_encode` and
-`Base64.url_decode`; decoders return <!-- unreleased -->`Result[String, DecodeError]`: the
+`Base64.url_decode`; decoders return `Result[String, DecodeError]`: the
 decoded bytes, or which of `InvalidCharacter(Int)`, `Truncated(Int)` and
-`InvalidPadding(Int)` is wrong with the text, with its byte offset<!-- /unreleased --><!-- released: `DecodeResult { data: String, error:
-Int, error_message: String }` -->. `crypto` provides digests
+`InvalidPadding(Int)` is wrong with the text, with its byte offset. `crypto` provides digests
 (`Crypto.hash(HashAlgorithm.Sha256, data)`, `Crypto.sha256(data)`, ... and
 the streaming `Hasher.new(alg)` / `Hasher.hmac(alg, key)` with `update` and
 `finish`), `Crypto.hmac`, `Crypto.hkdf`, `Crypto.pbkdf2`, `Crypto.scrypt`,
@@ -11794,17 +11505,14 @@ password hashing (`hash_password`, `verify_password`,
 `password_needs_rehash`), `constant_time_equal`, `xor`, `random_bytes`,
 `random_int`, `random_token`, authenticated encryption (`seal`, `open`,
 `encrypt`, `decrypt` with `AeadAlgorithm.Aes256Gcm` or `ChaCha20Poly1305`)
-and RSA-OAEP. <!-- unreleased -->Fallible calls return `Result[String, CryptoError]`
+and RSA-OAEP. Fallible calls return `Result[String, CryptoError]`
 (`verify_password` a `Result[Bool, CryptoError]`); `CryptoError` is an enum
 that keeps the cause (`KeySize(expected, actual)`, `CostParameter(name,
 value)`, `MalformedHash(offset)`, `Library(operation, code, text)` and nine
 more, listed in the guide). A forged ciphertext is
 `Err(CryptoError.AuthenticationFailed)`, not a panic, and there is no
-plaintext to read from it.<!-- /unreleased --><!-- released: Fallible calls return `CryptoResult { data: String, error:
-Int, error_message: String }`; a forged ciphertext is error 9004, not a
-panic. --> The module is OpenSSL 3's libcrypto and links it like `http` does.
+plaintext to read from it. The module is OpenSSL 3's libcrypto and links it like `http` does.
 
-<!-- unreleased -->
 ```iron
 import crypto
 import encoding
@@ -11829,12 +11537,6 @@ ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 secret aGk_
 not decrypted: AuthenticationFailed
 ```
-<!-- /unreleased -->
-<!-- released:
-`Crypto.encrypt(AeadAlgorithm.ChaCha20Poly1305, key, "secret", "")` gives a
-`CryptoResult` whose `data` is the message; `Crypto.decrypt` of it has
-`error` 0 and the plaintext in `data`.
--->
 
 ### 9.13 `raylib` (import)
 
@@ -11865,7 +11567,6 @@ a task that calls one is an error in a borrow-checked function (6.9.8).
 A task may decode, filter and draw into an `Image`, load a `Wave`, read
 and write files and do vector math, and hand the result to the main thread.
 
-<!-- unreleased -->
 ### 9.14 `decimal` (import)
 
 `import decimal` gives `Decimal`, an exact decimal number for money:
@@ -11988,7 +11689,6 @@ back by hand, and the scale lives in the program's comments.
 `from_scaled` and `to_scaled` convert between the two at the boundary. A
 `Float` is for measurements and statistics, never for an amount of
 money: it cannot hold `0.1`.
-<!-- /unreleased -->
 
 ---
 
@@ -12046,7 +11746,6 @@ elide_checks = "off"    # optional: "off" (the default) or "on"
 caps = "io net"         # optional: the capabilities its functions may use
 ```
 
-<!-- unreleased -->
 `warnings_as_errors = "on"` in `[package]` (`"off"` is the default) makes
 `iron build`, `run`, `check` and `test` fail when the package's code, its
 tests included, has a warning. The warnings are printed as warnings, with
@@ -12057,7 +11756,6 @@ cannot fix. `--warnings-as-errors` and `--no-warnings-as-errors` replace
 the setting for one invocation (the last one given wins), and `ironc`
 takes the same two flags for a single file. Any other value stops the
 build.
-<!-- /unreleased -->
 
 The optional `[borrow]` table holds the package's borrow-check settings:
 `contracts = "packages"` (the default) or `"files"`, which calls read the
@@ -12159,8 +11857,8 @@ of each function, and `--report-borrow=json` the same as JSON (section
 6.9.2). `--elide-checks` and `--no-elide-checks`, also accepted by `iron
 test` (whose builds keep every check), replace the package's
 `elide_checks`, and `--report-elided` lists the run-time checks a release
-build dropped and why the others stayed (section 6.9.16).<!-- unreleased --> `--warnings-as-errors` and `--no-warnings-as-errors`, accepted by `iron build`, `run`, `check` and `test`, replace the package's
-`warnings_as_errors` (section 10.2).<!-- /unreleased --> `iron check --update-contracts` writes the package's `iron.borrow`
+build dropped and why the others stayed (section 6.9.16). `--warnings-as-errors` and `--no-warnings-as-errors`, accepted by `iron build`, `run`, `check` and `test`, replace the package's
+`warnings_as_errors` (section 10.2). `iron check --update-contracts` writes the package's `iron.borrow`
 (section 6.9.17), and `iron check --update-ratchet` raises the ratchet in
 `iron.toml` (section 6.9.18). `--borrow-base=REV` gives `iron build`,
 `check` and `test` the git revision `borrow_check = "changed"` is measured
@@ -12308,9 +12006,9 @@ and UTF-16 conversion, the performance counter, SRW locks and a few process
 queries ([the foreign-library guide](foreign-libraries.md#building) lists
 them), so such an adapter links with only `-L` and `-l` for itself. Any
 other Win32 function needs an import library of its own, made with
-`llvm-dlltool` from a `.def` file.<!-- unreleased --> An adapter that loads
+`llvm-dlltool` from a `.def` file. An adapter that loads
 its DLL with the runtime's `iron_library_open` needs none of the loading
-functions itself.<!-- /unreleased --> Each release publishes
+functions itself. Each release publishes
 `iron-rt-<version>-<target>.tar.gz` with a `.sha256` sidecar; `ironc`
 looks for the bundle at `$IRON_RT_DIR/<target>`, then in
 `<prefix>/lib/iron/rt/<target>`, then in `~/.iron/rt/<version>/<target>`,
@@ -12377,13 +12075,13 @@ codes cited in this manual:
 | E0273, E0297, E0298 | `heap`/`shared`/`pool` in an invalid position |
 | E0278 | I/O in a `readonly` method |
 | E0840 | a written thread-safety promise fails (5.3.1) |
-| <!-- unreleased -->E0841 | a function type or an interface type in a parameter of an `extern func`, or in a field or an enum payload of what the parameter hands over, is not `threadsafe` (5.8)<!-- /unreleased --> |
+| E0841 | a function type or an interface type in a parameter of an `extern func`, or in a field or an enum payload of what the parameter hands over, is not `threadsafe` (5.8) |
 | E0284 to E0288 | duplicate `drop`/`copy`; copy of a `nocopy` value (also a capture that is not a borrow, 6.7); `readonly drop`; early return in `drop` |
 | E0289 | checked/unchecked pointer mismatch |
 | E0292 | a literal or constant expression that does not fit the type it takes |
 | E0293 | missing return |
 | E0299, E0301, E0302 | dereferencing a `weak`; `shared` inside an arena block; `shared` applied to an optional value |
-| <!-- unreleased -->E0303 | an `init` called on a value that exists: `x.init(args)`, `x.name(args)`, `Name.init(x, args)` (5.3)<!-- /unreleased --> |
+| E0303 | an `init` called on a value that exists: `x.init(args)`, `x.name(args)`, `Name.init(x, args)` (5.3) |
 | E0310, E0311, E0312 | invalid cast; constant does not fit; constant index out of range |
 | E0314 | possibly uninitialized `var` |
 | E0320, E0321 | private declaration used from another file, or a name private to the standard library used in a program; standalone `func Type.method` form |
@@ -12396,15 +12094,15 @@ codes cited in this manual:
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a resource used after a consuming call; a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
-| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; <!-- unreleased -->an operand used in place through a narrowed path of fields and followed, in the same operation, by an operand that may replace the field (an error on every build); the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); an element that owns memory, or such a part of it, replaced while a `for` loop over its list or array runs (an error on every build when the body of the loop does it); <!-- /unreleased -->a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
+| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; an operand used in place through a narrowed path of fields and followed, in the same operation, by an operand that may replace the field (an error on every build); the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); an element that owns memory, or such a part of it, replaced while a `for` loop over its list or array runs (an error on every build when the body of the loop does it); a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
-| E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function<!-- unreleased -->; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build<!-- /unreleased --> |
-| E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function<!-- unreleased -->; a turn of a parallel `for` that runs a function which writes a global, or which reads a global list whose own element the turn writes, where no lock could order the turns (6.9.8), in every build<!-- /unreleased --> |
+| E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build |
+| E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function; a turn of a parallel `for` that runs a function which writes a global, or which reads a global list whose own element the turn writes, where no lock could order the turns (6.9.8), in every build |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
 | E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method |
 | E0383 | pointee access or arithmetic on an opaque unchecked pointer |
-| E0388 | `Void` outside a result type<!-- unreleased --> (of a function or of a task, `Task[Void]`)<!-- /unreleased -->, `*unchecked Void` and a type argument of an enum<!-- unreleased -->; a call or an `await` that gives nothing, used as a value<!-- /unreleased --> (2.1.1) |
-| E0389 | an assignment whose target is not a variable, a field or an element<!-- unreleased -->, or is a field of a temporary<!-- /unreleased --> (4.3) |
+| E0388 | `Void` outside a result type (of a function or of a task, `Task[Void]`), `*unchecked Void` and a type argument of an enum; a call or an `await` that gives nothing, used as a value (2.1.1) |
+| E0389 | an assignment whose target is not a variable, a field or an element, or is a field of a temporary (4.3) |
 | E0390 | a public function does more with what it is given than its contract in `iron.borrow` states, or has a lower stamp (6.9.17); as a note, each difference that makes the file out of date |
 | E0391 | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date |
 | E0384 | a function can use a capability that its `//iron:caps`, its object's, or the package's `caps` does not allow; reported at the call that adds it |
@@ -12414,22 +12112,22 @@ codes cited in this manual:
 | E0392 | under `iron check`, fewer verified or fully verified functions than the ratchet in `iron.toml` asks (6.9.18) |
 | E0393 | a `//iron:noborrow` without the reason, or the issue, the package asks for (6.9.18) |
 | E0394 | under the ratchet, a `//iron:noborrow` on code the checker finds nothing in (6.9.18) |
-| <!-- unreleased -->E0395 | a function with a `var` parameter used as a value, or a lambda with a `var` parameter (2.5, 5.2)<!-- /unreleased --> |
-| <!-- unreleased -->E0349 | an integer arm of an integer match subject is not a constant (4.7)<!-- /unreleased --> |
-| <!-- unreleased -->E0396 | the arms of a match that gives a value give different types (4.7.1)<!-- /unreleased --> |
-| <!-- unreleased -->E0397 | an arm of a match that gives a value ends in a statement or is empty, or no arm gives a value (4.7.1)<!-- /unreleased --> |
-| <!-- unreleased -->E0398 | a match gives a value where it cannot: right of `and` / `or`, a `while` or `elif` condition, a deferred expression, outside a function body (4.7.1)<!-- /unreleased --> |
-| <!-- unreleased -->E0399 | something a statement evaluates before a value match in it could be changed by the match (4.7.1)<!-- /unreleased --> |
+| E0395 | a function with a `var` parameter used as a value, or a lambda with a `var` parameter (2.5, 5.2) |
+| E0349 | an integer arm of an integer match subject is not a constant (4.7) |
+| E0396 | the arms of a match that gives a value give different types (4.7.1) |
+| E0397 | an arm of a match that gives a value ends in a statement or is empty, or no arm gives a value (4.7.1) |
+| E0398 | a match gives a value where it cannot: right of `and` / `or`, a `while` or `elif` condition, a deferred expression, outside a function body (4.7.1) |
+| E0399 | something a statement evaluates before a value match in it could be changed by the match (4.7.1) |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
-| <!-- unreleased -->E0337 | a local binding used after `take()` moved its value out, on every path or on some (6.8.1)<!-- /unreleased --> |
-| <!-- unreleased -->E0338 | `take()` of a value that cannot be moved from where it is: a parameter, a view, a binding a closure or a pointer shares, a field, an element or a global that is not optional or cannot be assigned there (6.8.1)<!-- /unreleased --> |
-| <!-- unreleased -->E0340, E0341 | `try` on a value that is not a `Result`; `try` on an optional (9.1.2)<!-- /unreleased --> |
-| <!-- unreleased -->E0342 | `try` where the error has nowhere to go: the function (the innermost lambda) does not return a `Result`, or it is `main`, an `init`, `drop` or `copy` body, a `spawn` or `parallel for` body, or a global's initializer (9.1.2)<!-- /unreleased --> |
-| <!-- unreleased -->E0343, E0344 | `try` on a `Result` whose error type is not the one the function returns; `try` in a `defer` body (9.1.2)<!-- /unreleased --> |
-| E0346 | a `for` loop body adds to, removes from or replaces the list it iterates<!-- unreleased --> (replacing an element that owns memory is `E0377`, section 4.6)<!-- /unreleased --> |
-| <!-- unreleased -->E0347 | `try` in a position that is not available yet, or after an operand that the tried call could change; reported when the program is built (9.1.2)<!-- /unreleased --> |
-| <!-- unreleased -->E0348 | a field or method of `T` used on a binding that `x is T` does not narrow: a global `var`, a `var` a closure captures, or a `var` parameter (3.9)<!-- /unreleased --> |
+| E0337 | a local binding used after `take()` moved its value out, on every path or on some (6.8.1) |
+| E0338 | `take()` of a value that cannot be moved from where it is: a parameter, a view, a binding a closure or a pointer shares, a field, an element or a global that is not optional or cannot be assigned there (6.8.1) |
+| E0340, E0341 | `try` on a value that is not a `Result`; `try` on an optional (9.1.2) |
+| E0342 | `try` where the error has nowhere to go: the function (the innermost lambda) does not return a `Result`, or it is `main`, an `init`, `drop` or `copy` body, a `spawn` or `parallel for` body, or a global's initializer (9.1.2) |
+| E0343, E0344 | `try` on a `Result` whose error type is not the one the function returns; `try` in a `defer` body (9.1.2) |
+| E0346 | a `for` loop body adds to, removes from or replaces the list it iterates (replacing an element that owns memory is `E0377`, section 4.6) |
+| E0347 | `try` in a position that is not available yet, or after an operand that the tried call could change; reported when the program is built (9.1.2) |
+| E0348 | a field or method of `T` used on a binding that `x is T` does not narrow: a global `var`, a `var` a closure captures, or a `var` parameter (3.9) |
 | E0350, E0351 | static function called on a value; method called through the type name |
 | E0352, E0353 | implementor's function static where the interface's is not (or the reverse); implementor's parameters or result differ from the interface signature |
 | E0354 | static function, or method built from `Self`, called through an interface value |
@@ -12445,7 +12143,7 @@ codes cited in this manual:
 | W0616, W0619 | comparing a value that is never null with `null`; reading a list known to be empty after `take()` or `clear()` |
 | W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to; a library stub whose borrow-check lines are in a newer format than the compiler reads |
 | W0618 | `//iron:fusible` on a function that has an effect or can panic (reported by `build` and `run`) |
-| <!-- unreleased -->W0620 | a `Result` used as a statement, so that its `Err` is dropped (4.12)<!-- /unreleased --> |
+| W0620 | a `Result` used as a statement, so that its `Err` is dropped (4.12) |
 | W0625 | `iron.borrow` is out of date, under `iron build`, `run` and `test` (6.9.17) |
 | W0631 | `//iron:inline` cannot be honored because the function is recursive |
 
@@ -12584,11 +12282,9 @@ unary          ::= '-' unary | 'not' unary | '~' unary
                  | 'comptime' unary | 'await' unary
 ```
 
-<!-- unreleased -->
 ```ebnf
                  | 'try' unary
 ```
-<!-- /unreleased -->
 
 ```ebnf
                  | postfix
@@ -12611,12 +12307,10 @@ primary        ::= INT | FLOAT | STRING | 'true' | 'false' | 'null' | IDENT | 's
                  | lambda
 ```
 
-<!-- unreleased -->
 ```ebnf
                  | match_expr
 match_expr     ::= 'match' expr '{' { match_arm } [ 'else' '->' arm_body ] '}'
 ```
-<!-- /unreleased -->
 
 ```ebnf
 lambda         ::= 'func' param_list [ '->' type ] block

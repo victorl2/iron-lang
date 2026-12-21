@@ -19,19 +19,15 @@ live in [examples/networking](../examples/networking/).
 
 Timeouts are integer milliseconds. A timeout is a single monotonic budget for
 the complete operation, including connect, TLS handshake, all partial writes,
-header parsing, and body/frame decoding. <!-- unreleased -->An operation of `net`, `http`,
+header parsing, and body/frame decoding. An operation of `net`, `http`,
 `websocket` or `io` that can fail returns a `Result` whose error is an enum
 of the module (`NetError`, `HttpError`, `WebSocketError`, `IOError`) that
 keeps what the failure knows; see [TCP](#tcp), [HTTP errors](#http-errors),
 [What a failure says](#what-a-failure-says) and
-[Text and binary file operations](#text-and-binary-file-operations).<!-- /unreleased --><!-- released: Transport errors use codes
-`1000..1999`, TLS uses `3000..3099`, HTTP uses `5000..5099` and WebSocket
-uses `6000..6099`. File operations do not use codes: they return a `Result`
-with an `IOError` (see [Text and binary file operations](#text-and-binary-file-operations)). -->
+[Text and binary file operations](#text-and-binary-file-operations).
 
 ## Your first HTTP client
 
-<!-- unreleased -->
 ```iron
 import http
 
@@ -51,12 +47,6 @@ func main() {
     }
 }
 ```
-<!-- /unreleased -->
-<!-- released:
-A request is one call: `val response = Http.get("http://127.0.0.1:8080/api/status", 5000)`.
-The response has the fields `error`, `error_message`, `status`, `reason`,
-`headers` and `body`.
--->
 
 Build and run it against any local service:
 
@@ -67,7 +57,6 @@ iron build status_client.iron -o status-client
 
 Reading the result:
 
-<!-- unreleased -->
 - `Result.Err(e)` means that no complete response was read: the URL, the
   connection, a timeout, a limit or the HTTP framing failed. `e` is an
   `HttpError` that says which and keeps what is known about it (see
@@ -80,15 +69,6 @@ Reading the result:
   partly filled response.
 - The timeout is one budget for the whole call: connect, writes, headers and
   body decoding.
-<!-- /unreleased -->
-<!-- released:
-- `response.error != 0` means URL parsing, TCP, timeout, limit, or HTTP
-  framing failed; `response.error_message` says which.
-- `response.status` is meaningful only when `error == 0`. A 404 or 500 is a
-  valid HTTP response, not a transport error.
-- The timeout is one budget for the whole call: connect, writes, headers and
-  body decoding.
--->
 
 ## Result ownership
 
@@ -96,15 +76,12 @@ HTTP and WebSocket operations return model values that own their string
 fields. Those strings are freed with the value that holds them,
 like any other Iron string: nothing needs to be released by hand.
 
-<!-- unreleased -->The `release` helpers of `websocket` (`WebSocketResult.release`,
+The `release` helpers of `websocket` (`WebSocketResult.release`,
 `WebSocketMessage.release`) and `value.release()` on a string remain for
-source compatibility and do nothing. `http` has no `release` function.<!-- /unreleased --><!-- released: The `release` helpers (`HttpRequest.release`, `HttpResponse.release`,
-`WebSocketMessage.release`, `value.release()` on a string, and the other
-`*Result.release` functions) remain for source
-compatibility and do nothing. -->
+source compatibility and do nothing. `http` has no `release` function.
 
 Resource handles have a separate lifetime: close or transfer the server,
-connection, client, or socket when you are done with it. <!-- unreleased -->An `HttpServer`,
+connection, client, or socket when you are done with it. An `HttpServer`,
 `HttpConnection`, `HttpClient`, `HttpsServer`, `HttpsPendingConnection` or
 `HttpsConnection` is a small
 value that copies freely, into a task or a list, and every copy names the
@@ -119,11 +96,7 @@ only: an `HttpServer` from `Http.listen`, an `HttpConnection` from
 (`HttpConnection(fd)`) is `E0320`. A close while
 another task is inside a call on the same value waits for that call, and
 wakes it when it is an accept or a read: it returns with an error at once
-rather than at its timeout. <!-- /unreleased --><!-- released: Close each
-one exactly once and do not use it, or a copy of it, afterwards: the value
-holds the native handle itself, so a second close of an `HttpClient` or an
-`HttpsConnection`, or a call on an `HttpsConnection` after its close, uses
-freed memory and can stop the program. --> Response
+rather than at its timeout.  Response
 constructors clone their header and body inputs. Low-level `iron_tls.h`
 result structs contain only resource handles and numeric `Iron_NetError`
 values.
@@ -158,10 +131,9 @@ val response = Http.request(
 User headers are raw `Name: value` lines separated by CRLF, written
 `\r\n` in an Iron string. `Host`,
 `Connection`, `Content-Length`, and `Transfer-Encoding` are owned by the
-client and rejected in the user block to avoid ambiguous message framing<!-- unreleased -->
-(`HttpError.InvalidArgument("headers")`, before anything is sent)<!-- /unreleased -->.
+client and rejected in the user block to avoid ambiguous message framing
+(`HttpError.InvalidArgument("headers")`, before anything is sent).
 
-<!-- unreleased -->
 Each of these calls returns `Result[HttpResponse, HttpError]`. A program
 that only needs the response, and has nothing better to do with a failure
 than to stop, can say so:
@@ -188,7 +160,6 @@ match Http.get("http://127.0.0.1:8080/api/status", 5000) {
     Result.Err(e) -> println("request failed: {e}")
 }
 ```
-<!-- /unreleased -->
 
 ## Server, REST, and webpages
 
@@ -202,7 +173,6 @@ Http.listen -> HttpServer.accept -> HttpConnection.read_request
 A handler reads one bounded request, answers it and closes the connection;
 the server spawns one handler per accepted connection:
 
-<!-- unreleased -->
 ```iron
 import http
 
@@ -271,16 +241,6 @@ the part that was read before the failure. When the client closed the
 connection without sending a request the error is
 `HttpError.Truncated(0, 0)`; a larger count is a head or a body that was
 cut short.
-<!-- /unreleased -->
-<!-- released:
-`Http.listen(host, port)` returns a record with `server` and `error`,
-`HttpServer.accept(server, timeout)` one with `connection` and `error`,
-`HttpConnection.read_request(connection, max_header_bytes, max_body_bytes, timeout)`
-an `HttpRequest` with an `error` field, and
-`HttpConnection.send_response(connection, response, timeout)` an `Int`
-code; 0 is success in each. `HttpConnection.close(connection)` and
-`HttpServer.close(server)` end them.
--->
 
 `HttpRequest` exposes the parsed request:
 
@@ -304,7 +264,6 @@ REST and page responses are built with:
   does not guess it from the file name
 - `Http.response(status, headers, body)`
 
-<!-- unreleased -->
 `json_response`, `html_response` and `text_response` return the response
 itself. They write their own header line, so the only thing that can be
 wrong is the status: one outside 100..999 is a mistake of the program and
@@ -330,7 +289,6 @@ func page(path: String) -> HttpResponse {
     return Http.text_response(500, "the page cannot be served")
 }
 ```
-<!-- /unreleased -->
 
 See [rest_server.iron](../examples/networking/rest_server.iron) for a runnable
 webpage plus `GET /api/status` and `POST /api/items` service.
@@ -345,10 +303,9 @@ response.
 
 The source build enables the secure backend when CMake finds the OpenSSL
 development headers and libraries. Without them, HTTP/WS and all plain socket
-features still work; <!-- unreleased -->HTTPS calls fail with
+features still work; HTTPS calls fail with
 `HttpError.Tls(TlsError.Unavailable)` and WSS calls with error `3000`
-(`TlsError.Unavailable`)<!-- /unreleased --><!-- released: HTTPS/WSS calls return typed error `3000`
-(`IRON_ERR_TLS_UNAVAILABLE`) --> instead of silently using plaintext.
+(`TlsError.Unavailable`) instead of silently using plaintext.
 Linux and macOS CI install OpenSSL explicitly, require the verified TLS test,
 and compile an HTTPS program with a cleanly installed `ironc`. CMake passes the
 exact include and library paths it validated to that compiler, including
@@ -383,7 +340,6 @@ val created = Http.request_with_ca(
 development escape hatches for local development only. They must not be used
 with production credentials.
 
-<!-- unreleased -->
 ### What a TLS failure knows
 
 The runtime keeps the cause of every TLS failure as a `TlsError`, an enum
@@ -413,7 +369,6 @@ socket did not fail.
 An `http` operation returns the `TlsError` inside its own error,
 `HttpError.Tls(cause)` ([HTTP errors](#http-errors)), and a `websocket`
 operation inside `WebSocketError.Tls`.
-<!-- /unreleased -->
 Serve HTTPS with
 `Http.listen_tls(host, port, certificate_chain_pem, private_key_pem)`, then use
 the `HttpsServer` and `HttpsConnection` methods. See
@@ -421,7 +376,6 @@ the `HttpsServer` and `HttpsConnection` methods. See
 The matching private-CA REST client is
 [https_client.iron](../examples/networking/https_client.iron).
 
-<!-- unreleased -->
 A TLS failure of an HTTPS call is `HttpError.Tls(cause)`, where the cause
 is a `TlsError` (see [TLS errors](#tls-errors)): the trust roots that did
 not load, the certificate that was not accepted and for which name, a
@@ -445,11 +399,9 @@ match Http.get_with_ca("https://localhost:8443/", "cert.pem", 5000) {
     }
 }
 ```
-<!-- /unreleased -->
 
 Production HTTPS and WSS accept loops should separate TCP admission from TLS:
 
-<!-- unreleased -->
 ```iron
 func accept_one(server: HttpsServer) {
     match HttpsServer.accept_tcp(server, 60000) {
@@ -471,13 +423,6 @@ func accept_one(server: HttpsServer) {
     }
 }
 ```
-<!-- /unreleased -->
-<!-- released:
-`HttpsServer.accept_tcp(server, timeout)` returns a record with `connection`
-and `error`; move the pending connection into a task that calls
-`HttpsPendingConnection.handshake(connection, timeout)`, which returns a
-record with the `HttpsConnection` in `connection` and an `error`.
--->
 
 The accept deadline applies only while waiting for a TCP client. Each spawned
 handler has an independent handshake deadline, so a raw client that sends no
@@ -497,7 +442,6 @@ awaited, so production servers that require draining should retain task handles.
 
 ## WebSocket and secure WebSocket
 
-<!-- unreleased -->
 Every operation that can fail returns a `Result` whose error is a
 `WebSocketError`: which failure it was and what is known about it. Connect
 with a message allocation limit and one deadline:
@@ -531,29 +475,15 @@ func main() {
     }
 }
 ```
-<!-- /unreleased -->
-<!-- released:
-Connect with a message allocation limit and one deadline:
-`val connected = WebSocket.connect("wss://events.example.com/v1", "Authorization: Bearer token", 1048576, 5000)`
-returns a `WebSocketResult` with `socket`, `protocol`, `error` and
-`error_message` fields, where `error` is 0 on success. Then
-`WebSocket.send_text(connected.socket, "subscribe", 5000)` and
-`WebSocket.close(connected.socket, 1000, "done", 5000)` return a code, 0 on
-success, and `WebSocket.receive(connected.socket, 30000)` returns a
-`WebSocketMessage` with `kind`, `data`, `close_code`, `error` and
-`error_message` fields.
--->
 
 Use `connect_with_ca` for a private root. The explicitly named
-`connect_insecure` variant is development-only. <!-- unreleased -->A message is one of
+`connect_insecure` variant is development-only. A message is one of
 `WebSocketMessage.Text(data)`, `Binary(data)`, `Ping(data)`, `Pong(data)`
-and `Close(code, reason)`.<!-- /unreleased --><!-- released: `WebSocketMessage.kind` is
-`1` for text, `2` for binary, `8` for close, `9` for ping, and `10` for pong. -->
+and `Close(code, reason)`.
 Ping is answered automatically before it is returned. Fragmented messages are
 reassembled and checked against `max_message_bytes`; text and close reasons
 are UTF-8 validated.
 
-<!-- unreleased -->
 Services such as GraphQL or MQTT can request subprotocols in preference order
 without overriding handshake-owned headers; `WebSocket.protocol` tells which
 one the server selected (`""` when none):
@@ -578,14 +508,6 @@ func main() {
     }
 }
 ```
-<!-- /unreleased -->
-<!-- released:
-Services such as GraphQL or MQTT can request subprotocols in preference order
-without overriding handshake-owned headers:
-`WebSocket.connect_with_protocols("wss://events.example.com/graphql", "Authorization: Bearer token", ["graphql-transport-ws", "graphql-ws"], 1048576, 5000)`
-returns a `WebSocketResult` whose `protocol` field is the one the server
-selected.
--->
 
 Servers use `upgrade_websocket_protocol(..., selected_protocol, ...)` with
 exactly one protocol offered by the request, or use the original upgrade call
@@ -599,13 +521,12 @@ On the server, first read the HTTP request and then transfer connection
 ownership with `HttpConnection.upgrade_websocket` or
 `HttpsConnection.upgrade_websocket`. A server imports both modules:
 `import websocket` alone does not give the names of `http`. A successful upgrade owns the original
-connection, so do not close it separately<!-- unreleased --> (closing the `HttpConnection` or the `HttpsConnection` afterwards does nothing, and every other call on it fails with `HttpError.Closed`: the WebSocket owns the socket)<!-- /unreleased -->. A
+connection, so do not close it separately (closing the `HttpConnection` or the `HttpsConnection` afterwards does nothing, and every other call on it fails with `HttpError.Closed`: the WebSocket owns the socket). A
 failed upgrade leaves the connection with the caller. See
 [websocket_echo_server.iron](../examples/networking/websocket_echo_server.iron)
 and
 [websocket_echo_secure_server.iron](../examples/networking/websocket_echo_secure_server.iron).
 
-<!-- unreleased -->
 A `WebSocket` is a small value that copies freely, into a task or a list,
 and every copy names the same connection. One task may receive from a
 socket while multiple tasks send; complete frame writes are serialized.
@@ -623,14 +544,7 @@ A call that is in the middle of a message when `close` is called may
 finish it; if it is still there when the timeout of the `close` has
 passed, the connection is cut and the `close` reports `TimedOut`.
 Every call after it, through any copy, fails with `WebSocketError.Closed`.
-<!-- /unreleased -->
-<!-- released:
-One task may receive from a socket while multiple tasks send; complete frame
-writes are serialized. There must be only one receiving task, and close/abort
-must not race other operations.
--->
 
-<!-- unreleased -->
 ### What a failure says
 
 | `WebSocketError` | When | What it keeps |
@@ -708,19 +622,6 @@ close frame instead of a reset. After `close` or `abort`, every copy of the
 `WebSocket` value is stale: `is_open` is false and the other calls fail with
 `Closed`. `is_open` is also false once a close frame was received or the
 connection failed.
-<!-- /unreleased -->
-<!-- released:
-A receive that fails with a framing error (6002, after sending close 1002),
-a message over the limit (6003, close 1009), invalid UTF-8 (6004, close
-1007) or a stream that ends inside a frame (6005) fails the connection:
-later receives and sends return 6005, because the stream is no longer at a
-frame boundary. Nothing is sent after a close frame. `close` stops sending
-after the closing handshake and drains what the peer still sends (at most
-a second) before closing, so the peer reads the close frame instead of a
-reset. After `close` or `abort`, every copy of the `WebSocket` value is
-stale: `is_open` is false and the other calls return 6005. `is_open` is
-also false once a close frame was received or a receive failed.
--->
 
 ## Text and binary file operations
 
@@ -784,7 +685,6 @@ One-shot calls such as `Http.get` remain the simplest safe option and close
 their connection. For chatty same-origin traffic, an explicit `HttpClient`
 owns a bounded pool:
 
-<!-- unreleased -->
 ```iron
 func outcome(response: Result[HttpResponse, HttpError]) -> String {
     match response {
@@ -820,13 +720,6 @@ with the parameter's name) or for HTTPS in a build without OpenSSL. A
 request waits for a free connection within its own timeout, and when none
 comes free the error is `HttpError.TimedOut` with the phase `"pool"`. A
 request on a client that was closed is `HttpError.Closed`.
-<!-- /unreleased -->
-<!-- released:
-`HttpClient.open(origin, ca_file, insecure, max_connections, idle_timeout)`
-returns a record with `client` and `error`;
-`HttpClient.request(client, method, target, headers, body, max_body_bytes, timeout)`
-returns an `HttpResponse`, and `HttpClient.close(client)` closes the pool.
--->
 
 The origin fixes scheme, host, port, certificate roots, and verification mode;
 it must not contain a path, query, or fragment (an optional trailing slash is
@@ -840,7 +733,6 @@ Servers opt into persistence per response. Use `request.keep_alive` (which
 implements HTTP/1.1 and HTTP/1.0 Connection-token rules), an idle timeout on
 each next `read_request`, and an application request-count limit:
 
-<!-- unreleased -->
 ```iron
 func serve_session(connection: HttpConnection) {
     var served = 0
@@ -863,14 +755,6 @@ func serve_session(connection: HttpConnection) {
     HttpConnection.close(connection)
 }
 ```
-<!-- /unreleased -->
-<!-- released:
-The session loop calls `HttpConnection.read_request` until its `error` is
-not 0, answers each request with
-`HttpConnection.send_response_keep_alive(connection, response, keep, timeout)`
-(an `Int` code, 0 on success) where `keep` is `request.keep_alive` and the
-request count is under the limit, and closes the connection at the end.
--->
 
 Every persistent response uses `Content-Length`, so the next message boundary
 is unambiguous. Pipelining is intentionally unsupported: send the next request
@@ -897,7 +781,6 @@ client/session handles. See
 - One-shot calls send `Connection: close`; explicit sessions use framed
   sequential HTTP persistence without pipelining.
 
-<!-- unreleased -->
 ## HTTP errors
 
 Every `http` operation that can fail returns a `Result` whose error is an
@@ -978,11 +861,9 @@ that passes inside TLS is `HttpError.TimedOut` (phase `"tls"` for the
 handshake, `"send"` or `"receive"` after it), and an allocation failure is
 `HttpError.OutOfMemory`. An `http` operation never returns
 `TlsError.TimedOut` or `TlsError.OutOfMemory`.
-<!-- /unreleased -->
 
 ## TCP
 
-<!-- unreleased -->
 Every `net` operation that can fail returns a `Result` whose error is a
 `NetError`: which failure it was, the address it concerns and the system's
 error number. Nothing reports failure as a socket that is not one, an empty
@@ -1061,26 +942,7 @@ port as given (`example.com:80`). An error number is the system's, so its
 values differ between Linux, macOS and Windows. A dial tries every address
 of a name within the one budget and reports the failure of the last one
 tried.
-<!-- /unreleased -->
-<!-- released:
-`Net.tcp_dial` connects with a deadline; `TcpSocket.read` returns up to the
-caller's limit as a binary-safe `String` (embedded zero bytes are preserved).
-Each call returns a tuple whose second element is a `NetError` with a `code`
-field, 0 on success: `val (socket, dial_error) = Net.tcp_dial("127.0.0.1", 9000, 2000)`,
-`val (written, write_error) = TcpSocket.write(socket, "ping", 1000)`,
-`val (payload, read_error) = TcpSocket.read(socket, 65536, 1000)`, then
-`TcpSocket.close(socket)`.
 
-TCP is a byte stream: one write does not guarantee one read. Loop until the
-protocol's delimiter or expected length is complete, and treat an empty
-successful read as end of stream. `TcpSocket.write` writes the whole buffer
-within its deadline (on a timeout or error the count is what was written
-before it); a read returns what one receive gives, never more than
-`max_bytes` (a large limit does not allocate a large buffer). Ports outside
-0..65535 are invalid arguments (1024), never clamped or wrapped.
--->
-
-<!-- unreleased -->
 A `TcpSocket`, `TcpListener` or `UdpSocket` is a small value that copies
 freely, into a task or a list; every copy names the same socket. Closing
 it through any copy closes it for all of them: a second close does
@@ -1090,19 +952,9 @@ returns within a tenth of a second). None of them can reach a file or
 socket the program opened since, even when the system gave it the same
 descriptor number. Closing a listener is how an accept loop in another task
 is told to stop.
-<!-- /unreleased -->
-<!-- released:
-A `TcpSocket`, `TcpListener` or `UdpSocket` holds only its descriptor number,
-and every copy names the same socket. Close it once and do not use it or a
-copy of it afterwards: a call after the close fails with code `1015`, or acts
-on a file or socket the program opened since when the system gave that one
-the same descriptor number. A close does not wake a read another task has in
-progress; it returns at its timeout.
--->
 
 ## UDP
 
-<!-- unreleased -->
 Bind datagram sockets, send to typed IPv4 or IPv6 addresses, and receive a
 bounded `UdpPacket` with the binary-safe payload and the sender's numeric
 address and port:
@@ -1137,27 +989,9 @@ zero is a packet whose `data` is empty; no datagram within the budget is
 `NetError.MessageTooLarge` (65507 bytes over IPv4; macOS limits UDP sends
 to 9216 bytes by default, `net.inet.udp.maxdgram`). Binding a port that
 another socket has bound is `NetError.AddressInUse`.
-<!-- /unreleased -->
-<!-- released:
-Bind datagram sockets, send to typed IPv4 or IPv6 addresses, and receive a
-bounded `UdpPacket` with the binary-safe payload and the sender's numeric
-address and port. `Net.udp_bind(host, port)`, `IPv4Addr.parse(text)` and
-`Net.udp_sendto_v4(socket, data, address, port, timeout)` return a tuple
-whose second element is a `NetError` with a `code` field, 0 on success;
-`UdpSocket.recvfrom(socket, max_bytes, timeout)` returns a `UdpPacket` with
-`data`, `address`, `port`, `truncated` and an `error` field.
-
-Datagram boundaries are preserved: one successful receive consumes one
-packet. If a datagram exceeds `max_bytes`, the captured prefix is returned
-with `truncated == 1` and error code `1018`. A successful zero-length
-datagram has empty data and error code `0`; a timeout has code `1004`. Sending a datagram larger
-than the system allows is error `1018` too (65507 bytes over IPv4; macOS
-limits UDP sends to 9216 bytes by default, `net.inet.udp.maxdgram`).
--->
 
 ## DNS and addresses
 
-<!-- unreleased -->
 ```iron
 import net
 
@@ -1192,19 +1026,6 @@ An address literal resolves to itself without a resolver query. A name that
 holds a zero byte is `NetError.InvalidArgument("name")` (it is never looked
 up as the text before the zero byte), and a name that does not resolve,
 the empty name included, is `NetError.Resolve`.
-<!-- /unreleased -->
-<!-- released:
-`Net.lookup_host(name, timeout)` returns a tuple of the list of `Address`
-values (`Address.V4(v4)` or `Address.V6(v6)`) and a `NetError` with a `code`
-field, 0 on success.
-
-`IPv4Addr.parse`, `IPv6Addr.parse` and the matching `format` functions
-convert between text and the typed addresses the socket calls take.
-
-An address literal resolves to itself without a resolver query. A name that
-is empty or holds a zero byte is error `1009` (it is never looked up as the
-text before the zero byte).
--->
 
 ## Concurrency
 
@@ -1216,7 +1037,6 @@ long as the client does, so serve keep-alive clients through `Http.poller`
 the parent must await completion or collect a result; a bound spawn runs on
 a thread of its own:
 
-<!-- unreleased -->
 ```iron
 func status(url: String) -> Int {
     match Http.get(url, 5000) {
@@ -1236,12 +1056,6 @@ func main() {
     println("{a} {b}")
 }
 ```
-<!-- /unreleased -->
-<!-- released:
-Two requests run at once as `val first = spawn("client-1") { return Http.get(url1, 5000) }`
-and `val second = spawn("client-2") { return Http.get(url2, 5000) }`; then
-`val a = await first` and `val b = await second` give the two responses.
--->
 
 Every accepted connection has an owner and must be closed on every handler
 path.
@@ -1257,7 +1071,6 @@ then gives the connection back with `park` (keep-alive) or `discard`
 (close). Connections waiting for their first request or parked between
 requests are closed after `idle_timeout` milliseconds.
 
-<!-- unreleased -->
 ```iron
 func serve_one(poller: HttpPoller, connection: HttpConnection) -> Int {
     match HttpConnection.read_request(connection, 16384, 1048576, 5000) {
@@ -1311,23 +1124,12 @@ func main() {
     HttpServer.close(server)
 }
 ```
-<!-- /unreleased -->
-<!-- released:
-`Http.poller(server, idle_timeout)` returns an `HttpPoller` with an `ok()`
-method and an `error` field. `poller.next(timeout)` returns a record with
-`connection` and `error`; a worker reads one request with
-`HttpConnection.read_request`, answers it with
-`HttpConnection.send_response_keep_alive` and then calls
-`poller.park(connection)` or `poller.discard(connection)`. `poller.close()`
-ends it, and the `HttpServer` is closed separately.
--->
 
 Any number of threads may call `next` at once, and each takes one ready
 connection. The fastest way to serve is a few serving threads (bound
 spawns, so they do not occupy the task pool) that each serve the
 connection they take in place, instead of handing every request to a task:
 
-<!-- unreleased -->
 ```iron
 import time
 
@@ -1380,19 +1182,12 @@ func run_workers(poller: HttpPoller, n: Int) -> Int {
     return (await first) + rest
 }
 ```
-<!-- /unreleased -->
-<!-- released:
-Each serving thread runs a loop around `poller.next(1000)`: it serves the
-connection when the `error` of the result is 0, and returns when it is
-`1013` (the poller was closed). `n` threads are started as bound spawns
-and awaited.
--->
 
 A request that waits on a database or another service holds only its own
 thread, so run about as many threads as requests you want in flight (the
 CPU count plus the database pool size is a good start).
 
-<!-- unreleased -->`next` fails with `HttpError.TimedOut` (phase `"accept"`) when its
+`next` fails with `HttpError.TimedOut` (phase `"accept"`) when its
 timeout passes and with `HttpError.Closed` once the poller is closed. When
 the system refuses to accept a connection, for example because the process
 has no descriptor left, `next` returns `HttpError.Connect` with the
@@ -1403,18 +1198,14 @@ closed, and the error says why (`HttpError.Closed` for a poller that was
 closed, `HttpError.Connect` with the system's error otherwise). `close`
 closes every connection the poller holds and wakes
 `next`; a connection handed out by `next` stays its worker's, and parking
-it after `close` closes it. The poller does not own the listener.<!-- /unreleased --><!-- released: `next` returns error 1004 when its timeout passes and 1013 once the poller
-is closed. `close` closes every connection the poller holds and wakes
-`next`; a connection handed out by `next` stays its worker's, and parking
-it after `close` closes it. The poller does not own the listener. -->
+it after `close` closes it. The poller does not own the listener.
 `closed()` tells a draining server to answer with `Connection: close`;
 `parked()`, `waiting()`, `accepted()` and `expired()` report its counts.
 [apps/inventory](../apps/inventory/) is a complete service built this way. A slow connection occupies its handler until its deadline expires, so
 give every public endpoint bounded header and body sizes and finite
-timeouts. <!-- unreleased -->Several tasks may send on a WebSocket and receive from it
+timeouts. Several tasks may send on a WebSocket and receive from it
 (complete frames are serialized, and receives take turns), and closing it
-in one task stops a receive in another.<!-- /unreleased --><!-- released: One task may receive from a WebSocket while several tasks send
-(complete frames are serialized); there must be only one receiver. -->
+in one task stops a receive in another.
 
 ## API summary
 
@@ -1433,7 +1224,7 @@ in one task stops a receive in another.<!-- /unreleased --><!-- released: One ta
 | `HttpConnection.read_request(connection, max_header_bytes, max_body_bytes, timeout)` | Parse one bounded HTTP/1.1 request. |
 | `HttpConnection.send_response(connection, response, timeout)` | Send a complete response. |
 | `Http.json_response`, `Http.html_response`, `Http.text_response`, `Http.file_response`, `Http.response` | Response constructors. |
-| `Http.header(headers, name)` | Case-insensitive header lookup<!-- unreleased -->; `null` when there is no such field<!-- /unreleased -->. |
+| `Http.header(headers, name)` | Case-insensitive header lookup; `null` when there is no such field. |
 | `WebSocket.connect(url, headers, max_message_bytes, timeout)` | A `ws://` or verified `wss://` client. |
 | `HttpConnection.upgrade_websocket(connection, request, max_message_bytes, timeout)` | Validate an upgrade and take over the connection. |
 | `WebSocket.send_text`, `WebSocket.send_bytes`, `WebSocket.receive`, `WebSocket.close` | Frames and the closing handshake. |
@@ -1450,8 +1241,8 @@ in one task stops a receive in another.<!-- /unreleased --><!-- released: One ta
 - For public HTTPS and WSS listeners, use `accept_tcp` and run each bounded
   TLS handshake in its handler task.
 - Set endpoint-specific body limits instead of the convenience maximum.
-- <!-- unreleased -->Handle the `Err` of every call and check the status of every `Ok`
-  response: a 500 is `Ok`.<!-- /unreleased --><!-- released: Check both the transport error and the application status code. -->
+- Handle the `Err` of every call and check the status of every `Ok`
+  response: a 500 is `Ok`.
 - Close every accepted connection on every handler path.
 - Use HTTPS and WSS, keep certificate verification on, protect private keys.
 - Authentication, authorization, rate limiting, logging and graceful

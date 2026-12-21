@@ -17,7 +17,7 @@ val fx_grayscale = Shader.load("", "tests/assets/shaders/grayscale.fs")
 val fx_invert    = Shader.load("", "tests/assets/shaders/invert.fs")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3471) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3501) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
 ### `Shader.load_from_memory(vs_code: String, fs_code: String) -> Shader` {#shader-load-from-memory}
 
@@ -31,7 +31,7 @@ val fs_src = Files.load_text("assets/effect.fs")
 val s = Shader.load_from_memory(vs_src, fs_src)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3473) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/shaders_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3503) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/shaders_smoke.iron)
 
 ### `Shader.is_valid(shader) -> Bool / Shader.unload(shader)` {#shader-is-valid}
 
@@ -44,7 +44,7 @@ val fx_invert = Shader.load("", "assets/invert.fs")
 if Shader.is_valid(fx_invert) { Shader.unload(fx_invert) }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3474) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/shaders_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3504) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/shaders_smoke.iron)
 
 ## Locations {#location}
 
@@ -59,7 +59,7 @@ val fx_invert = Shader.load("", "assets/invert.fs")
 val loc_intensity = Shader.get_location(fx_invert, "u_intensity")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3480) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3510) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
 ### `Shader.get_location_attrib(shader, attrib_name: String) -> Int32` {#shader-get-location-attrib}
 
@@ -72,7 +72,7 @@ val shader = Shader.load("", "assets/effect.fs")
 val attr = Shader.get_location_attrib(shader, "a_custom")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3482) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/shaders_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3512) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/shaders_smoke.iron)
 
 ### `Shader.set_location(shader, index: ShaderLocationIndex, loc: Int32)` {#shader-set-location}
 
@@ -86,7 +86,7 @@ val loc = Shader.get_location(shader, "u_value")
 Shader.set_location(shader, ShaderLocationIndex.MATRIX_MODEL, loc)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3486) · [ShaderLocationIndex enum](/raylib/reference/enums.html#shaderlocationindex)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3516) · [ShaderLocationIndex enum](/raylib/reference/enums.html#shaderlocationindex)
 
 ## Uniform setters {#uniforms}
 
@@ -104,7 +104,7 @@ val intensity_bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(128), UInt8(63)]
 Shader.set_value(fx_invert, loc_intensity, intensity_bytes, ShaderUniformDataType.FLOAT)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3491) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3521) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
 ### `Shader.set_value_v(shader, loc, values: [UInt8], data_type, count: Int32)` {#shader-set-value-v}
 
@@ -119,7 +119,7 @@ val packed: [UInt8] = Files.load_data("assets/colors.bin")
 Shader.set_value_v(shader, loc, packed, ShaderUniformDataType.VEC4, Int32(4))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3493) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/shaders_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3523) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/shaders_smoke.iron)
 
 ### `Shader.set_value_matrix(shader, loc: Int32, mat: Matrix)` {#shader-set-value-matrix}
 
@@ -133,7 +133,7 @@ val loc_model = Shader.get_location(shader, "matModel")
 Shader.set_value_matrix(shader, loc_model, Matrix.identity())
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3495) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/shaders_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3525) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/shaders_smoke.iron)
 
 ### `Shader.set_value_texture(shader, loc: Int32, tex: Texture)` {#shader-set-value-texture}
 
@@ -148,7 +148,7 @@ val background_tex = Texture.load("assets/background.png")
 Shader.set_value_texture(shader, loc_bg, background_tex)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3497) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/shaders_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3527) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/shaders_smoke.iron)
 
 ## Shader mode {#mode}
 
@@ -167,7 +167,7 @@ Texture.draw_rec(rt.texture, src_rec, Vector2.zero(), WHITE)
 Draw.end_shader_mode()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2458) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2474) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
 ## Composition example {#composition}
 

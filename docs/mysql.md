@@ -14,7 +14,6 @@ module's declarations are in
 
 ## Connecting
 
-<!-- unreleased -->
 ```iron
 import mysql
 
@@ -64,21 +63,6 @@ A `Result` kept in a binding goes on owning its connection: `expect` on
 the binding is `E0286`, and the `Ok` arm of a `match` on it only lends
 the connection for reading (`server_version()`, `is_open()`), which is not
 enough to run a query. Take the value out of the call itself.
-<!-- /unreleased -->
-<!-- released:
-```text
-import mysql
-
-func main() {
-    var conn = Mysql.connect_url("mysql://app:secret@127.0.0.1:3306/shop")
-    if conn.error.failed() {
-        println("connect failed: {conn.error.code} {conn.error.message}")
-        return
-    }
-    println("connected to {conn.server_version()}")
-}
-```
--->
 
 A connection is a `MysqlConn`. It owns a socket, so it is `nocopy` and is
 closed (with `COM_QUIT`) when its binding goes out of scope; `close()` closes
@@ -89,7 +73,6 @@ the connection's state. A function that uses a caller's connection takes
 `Mysql.connect(config)` takes a `MysqlConfig`. Construct one with the host,
 port, user, password and database, then adjust the rest:
 
-<!-- unreleased -->
 ```iron
 func run() -> Result[Void, MysqlError] {
     var cfg = MysqlConfig("db.internal", 3306, "app", "secret", "shop")
@@ -110,22 +93,6 @@ func main() {
     }
 }
 ```
-<!-- /unreleased -->
-<!-- released:
-```text
-func main() {
-    var cfg = MysqlConfig("db.internal", 3306, "app", "secret", "shop")
-    cfg.tls = MysqlTls.VerifyIdentity
-    cfg.ca_file = "/etc/ssl/db-ca.pem"
-    cfg.connect_timeout = 3000
-    cfg.timeout = 5000
-    var conn = Mysql.connect(cfg)
-    if conn.ok() {
-        println("TLS: {conn.is_tls()}, auth: {conn.auth_plugin()}")
-    }
-}
-```
--->
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -141,7 +108,7 @@ func main() {
 | `max_allowed_packet` | 1 GB | the largest packet accepted from the server |
 | `init_command` | `""` | SQL run on each new connection (and after a pool reset), such as `SET time_zone = '+00:00'`; a failure fails the connection |
 
-<!-- unreleased -->`Mysql.parse_url(url)` returns `Result[MysqlConfig, MysqlError]` (a URL that does not parse is `MysqlError.BadUrl(message)`, and the message names the part) and<!-- /unreleased --><!-- released: `Mysql.parse_url(url)` returns `(MysqlConfig, MysqlError)` and -->
+`Mysql.parse_url(url)` returns `Result[MysqlConfig, MysqlError]` (a URL that does not parse is `MysqlError.BadUrl(message)`, and the message names the part) and
 `Mysql.connect_url(url)` connects with it. The URL is
 `mysql://user:password@host:port/database?option=value&...` (`mariadb://`
 also works); user, password, database and values are percent-decoded, and
@@ -162,13 +129,11 @@ switch requests. Full authentication with `caching_sha2_password` or
 without TLS, encrypted with the server's RSA public key (from
 `server_public_key`, or fetched when `allow_public_key_retrieval` is set).
 Without either, the client refuses to send the password and reports
-<!-- unreleased -->`MysqlError.InsecureAuth`<!-- /unreleased --><!-- released: `IRON_ERR_MYSQL_INSECURE_AUTH` (7013) --> rather than exposing it.
-<!-- unreleased -->
+`MysqlError.InsecureAuth` rather than exposing it.
 A wrong password is the server's answer, `MysqlError.Server` with 1045.
 `MysqlError.Auth` is an exchange that could not be carried out: a plugin
 the client does not support, or a password that could not be encrypted
 with the server's key.
-<!-- /unreleased -->
 
 ## Queries
 
@@ -178,11 +143,10 @@ the program, and the fast one: each connection prepares a statement once
 and keeps it in a cache keyed by the SQL text (256 per connection, least
 recently used first out), so a repeated query costs one round trip.
 `query(sql)` runs SQL with the text protocol, and `run(sql)` runs SQL that
-<!-- unreleased -->whose rows, if any, are not wanted. `exec` and `query` return a
+whose rows, if any, are not wanted. `exec` and `query` return a
 `Result[MysqlResult, MysqlError]` and `run` a `Result[Void, MysqlError]`:
-a `MysqlResult` that exists is the result of a statement that ran.<!-- /unreleased --><!-- released: returns no rows and reports only the error. -->
+a `MysqlResult` that exists is the result of a statement that ran.
 
-<!-- unreleased -->
 ```iron
 func run() -> Result[Void, MysqlError] {
     var conn = try Mysql.connect_url("mysql://app:secret@127.0.0.1:3306/shop")
@@ -211,34 +175,6 @@ A `Result` written as a statement of its own is a warning (`W0620`),
 because its failure would vanish there: `conn.run(sql)` alone does not
 say whether the table exists afterwards. `try conn.run(sql)` passes the
 failure on, and `val _ = conn.rollback()` discards one on purpose.
-<!-- /unreleased -->
-<!-- released:
-```text
-func main() {
-    var conn = Mysql.connect_url("mysql://app:secret@127.0.0.1:3306/shop")
-    if conn.error.failed() {
-        return
-    }
-    conn.run("CREATE TABLE IF NOT EXISTS users (id BIGINT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(100) NOT NULL, email VARCHAR(200), born DATE)")
-    val ins = conn.exec("INSERT INTO users (name, email, born) VALUES (?, ?, ?)",
-        [MysqlValue.Text("Ada"), MysqlValue.Null, MysqlValue.Date(Mysql.date(1815, 12, 10))])
-    if ins.ok() {
-        println("inserted id {ins.last_insert_id()}, {ins.affected_rows()} row")
-    }
-    val res = conn.exec("SELECT id, name, email, born FROM users WHERE name = ?", [MysqlValue.Text("Ada")])
-    if res.failed() {
-        println("query failed: {res.error.message}")
-        return
-    }
-    var row = 0
-    while row < res.row_count() {
-        val email = res.text(row, res.col("email"))
-        println("{res.int(row, 0)} {res.text(row, 1)} email={email} born={res.text(row, 3)}")
-        row += 1
-    }
-}
-```
--->
 
 ### Parameters
 
@@ -257,14 +193,13 @@ A parameter is a `MysqlValue`:
 
 `Mysql.date(y, m, d)` and `Mysql.datetime(y, m, d, h, mi, s)` build the date
 values. Passing more or fewer parameters than the statement has
-placeholders is <!-- unreleased -->`MysqlError.ParamCount(placeholders, given)`, and a date or time
+placeholders is `MysqlError.ParamCount(placeholders, given)`, and a date or time
 that is out of range is `MysqlError.InvalidArgument` with a message that
 names the parameter; the statement is not run, and the connection stays
-usable.<!-- /unreleased --><!-- released: `IRON_ERR_MYSQL_PARAM_COUNT` (7011). -->
+usable.
 
 ### Reading results
 
-<!-- unreleased -->
 Every result is read from the server before `exec` or `query` returns: the
 connection is free for the next command at once, and a `MysqlResult` holds
 its rows in one buffer until its binding goes out of scope. `row_count()`
@@ -372,50 +307,6 @@ read in it is one `try`, and a NULL where a value is required is its
 own error is a `MysqlError`: it handles the read error with `match`. A
 function that reports both kinds declares an enum of its own (see
 [Errors](#errors)).
-<!-- /unreleased -->
-<!-- released:
-Every result is read from the server before `exec` or `query` returns: the
-connection is free for the next command at once, and a `MysqlResult` holds
-its rows in one buffer until its binding goes out of scope. `row_count()`
-and `column_count()` give its shape, `col(name)` finds a column by name or
-label (case-insensitive; `-1` when missing), and the readers take a row and
-a column index:
-
-| Reader | Returns |
-|---|---|
-| `int`, `uint`, `float`, `bool` | `Int?`, `UInt?`, `Float?`, `Bool?` |
-| `int_or`, `uint_or`, `float_or`, `text_or`, `bool_or` | the value, or the fallback given as the third argument |
-| `text`, `bytes` | `String?`: any value as text (dates as `YYYY-MM-DD HH:MM:SS`), or the raw bytes |
-| `datetime`, `time` | `MysqlDateTime?`, `MysqlTime?` |
-| `value` | `MysqlValue` chosen from the column type |
-| `is_null` | `Bool` |
-
-The short readers return `null` for SQL NULL and for a value that does not
-convert (text to `Int`, `1.5` to `Int`, a BIGINT UNSIGNED over the `Int`
-range); check them before use (`v != null and v > 0`), or read with an
-`_or` form when a default will do (`res.int_or(0, 1, 0)`). The `get_` forms (`get_int`, `get_text`, ...) return the value with
-a `MysqlError` that says which: `IRON_ERR_MYSQL_NULL` (7005),
-`IRON_ERR_MYSQL_CONVERSION` (7006) or `IRON_ERR_MYSQL_RANGE` (7007). The
-text and binary protocols read the same way: `text` of a DOUBLE or a
-DATETIME gives the same string whichever produced it.
-
-```text
-func main() {
-    var conn = Mysql.connect_url("mysql://app:secret@127.0.0.1:3306/shop")
-    val res = conn.query("SELECT 41 + 1 AS answer, NULL AS nothing")
-    val (answer, err) = res.get_int(0, res.col("answer"))
-    if err.ok() {
-        println("answer {answer}")
-    }
-    val (_, null_err) = res.get_int(0, 1)
-    println("NULL is error {null_err.code}")
-    match res.value(0, 0) {
-        MysqlValue.Int(v) -> println("an Int: {v}")
-        else -> println("something else")
-    }
-}
-```
--->
 
 `column(i)` describes a column: `name`, `org_name`, `table`, `org_table`,
 `schema`, the wire `type` and its SQL `type_name`, `flags`, `decimals`,
@@ -423,22 +314,18 @@ func main() {
 `is_nullable()`, `is_primary_key()` and `is_binary()`. `affected_rows()`,
 `last_insert_id()`, `warnings()` and `info()` report what a statement
 changed.
-<!-- unreleased -->
 `column(i)` with an index the result does not have stops the program
 (`iron: MysqlResult.column: no column 9 (the result has 5 columns)`).
-<!-- /unreleased -->
 
 ### Several result sets
 
 With `multi_statements` set, one `query` may hold several statements, and a
 stored procedure returns a result set per SELECT it runs (through `exec`
 too). The result starts at the first set; `next_result()` moves to the next
-one and returns `false` after the last. <!-- unreleased -->An error in any statement of the
+one and returns `false` after the last. An error in any statement of the
 batch is the `Err` of the call: no result set is handed out, though the
-statements before the failing one have run on the server.<!-- /unreleased --><!-- released: An error stops the batch: the sets
-before it stay readable and `error` describes the failure. -->
+statements before the failing one have run on the server.
 
-<!-- unreleased -->
 ```iron
 func run() -> Result[Void, MysqlError] {
     var cfg = MysqlConfig("127.0.0.1", 3306, "app", "secret", "shop")
@@ -459,31 +346,15 @@ func main() {
     }
 }
 ```
-<!-- /unreleased -->
-<!-- released:
-```text
-func main() {
-    var cfg = MysqlConfig("127.0.0.1", 3306, "app", "secret", "shop")
-    cfg.multi_statements = true
-    var conn = Mysql.connect(cfg)
-    var res = conn.query("SELECT 1 AS a; SELECT 'two' AS b")
-    println("{res.result_count()} sets, first {res.int(0, 0)}")
-    if res.next_result() {
-        println("second {res.text(0, 0)}")
-    }
-}
-```
--->
 
 ### Prepared statements
 
 `exec` is usually all a program needs. `prepare(sql)` returns a
-`MysqlStmt`<!-- unreleased --> (in a `Result`)<!-- /unreleased --> to manage a statement directly: `exec(params)`, `reset()`,
+`MysqlStmt` (in a `Result`) to manage a statement directly: `exec(params)`, `reset()`,
 `close()`, `param_count()` and `column_count()`. A statement belongs to its
 connection and must not outlive it; using one after its connection closed
-or went back to its pool is <!-- unreleased -->`MysqlError.StatementClosed`.<!-- /unreleased --><!-- released: `IRON_ERR_MYSQL_STMT_CLOSED` (7015). -->
+or went back to its pool is `MysqlError.StatementClosed`.
 
-<!-- unreleased -->
 ```iron
 func add_users(var conn: MysqlConn, names: [String]) -> Result[Int, MysqlError] {
     var stmt = try conn.prepare("INSERT INTO users (name) VALUES (?)")
@@ -502,7 +373,6 @@ func main() {
     }
 }
 ```
-<!-- /unreleased -->
 
 ### Escaping
 
@@ -511,15 +381,12 @@ string for a quoted literal following the session's `NO_BACKSLASH_ESCAPES`
 mode, `conn.quote(s)` also adds the quotes, `Mysql.escape(s)` assumes
 backslash escapes, and `Mysql.quote_identifier(name)` quotes a table or
 column name in backticks.
-<!-- unreleased -->
 An escaped text that would not fit in a `String` (4 GiB) stops the
 program; `escape` and `quote` never return a shortened or empty text in
 its place.
-<!-- /unreleased -->
 
 ## Transactions
 
-<!-- unreleased -->
 `begin()`, `commit()` and `rollback()` return a `Result[Void, MysqlError]`;
 `in_transaction()` reports the server's view.
 
@@ -576,46 +443,12 @@ connection that broke has no transaction left to roll back. When `commit`
 itself fails with `MysqlError.Network` or `MysqlError.Tls`, look at the
 variant's last value before repeating anything: see
 [Errors](#errors).
-<!-- /unreleased -->
-<!-- released:
-`begin()`, `commit()` and `rollback()` return a `MysqlError`;
-`in_transaction()` reports the server's view.
-
-```text
-func transfer(var conn: MysqlConn, from: Int, to: Int, amount: Int) -> MysqlError {
-    val started = conn.begin()
-    if started.failed() {
-        return started
-    }
-    val debit = conn.exec("UPDATE accounts SET balance = balance - ? WHERE id = ? AND balance >= ?",
-        [MysqlValue.Int(amount), MysqlValue.Int(from), MysqlValue.Int(amount)])
-    if debit.failed() or debit.affected_rows() != 1 {
-        conn.rollback()
-        return debit.error
-    }
-    val credit = conn.exec("UPDATE accounts SET balance = balance + ? WHERE id = ?",
-        [MysqlValue.Int(amount), MysqlValue.Int(to)])
-    if credit.failed() {
-        conn.rollback()
-        return credit.error
-    }
-    return conn.commit()
-}
-
-func main() {
-    var conn = Mysql.connect_url("mysql://app:secret@127.0.0.1:3306/bank")
-    val err = transfer(conn, 1, 2, 50)
-    println("transfer: {err.code}")
-}
-```
--->
 
 ## Connection pools
 
 A service that handles requests concurrently shares a `shared MysqlPool`. Any
 number of tasks may use it at once; each borrows its own connection.
 
-<!-- unreleased -->
 ```iron
 import http
 
@@ -690,21 +523,12 @@ func main() {
     }
 }
 ```
-<!-- /unreleased -->
-<!-- released:
-Open the pool once with `Mysql.open_pool(cfg, options)` and hand the
-`shared MysqlPool` to the task that serves each connection, for example
-`spawn("request") { return handle(db, connection) }` in an HTTP accept loop
-(see the [networking guide](networking.md)); the handler calls
-`db.exec("SELECT name FROM users WHERE id = ?", [MysqlValue.Int(id)])`.
--->
 
 `query`, `exec` and `run` on the pool borrow a connection for one statement.
 `acquire()` hands out a `MysqlConn` for several statements, such as a
 transaction; it goes back to the pool when its binding goes out of scope,
 and a transaction still open then is rolled back.
 
-<!-- unreleased -->
 ```iron
 func move_stock(db: shared MysqlPool, item: Int) -> Result[Void, MysqlError] {
     var conn = try db.acquire()
@@ -732,34 +556,14 @@ func main() {
 
 `move_stock` needs no `rollback`: when a `try` returns early, `conn` goes
 out of scope with its transaction open, and the pool rolls it back.
-<!-- /unreleased -->
-<!-- released:
-```text
-func move_stock(db: shared MysqlPool, item: Int) -> Bool {
-    var conn = db.acquire()
-    if conn.error.failed() {
-        return false
-    }
-    conn.begin()
-    conn.exec("UPDATE stock SET qty = qty - 1 WHERE item = ?", [MysqlValue.Int(item)])
-    conn.exec("INSERT INTO moves (item) VALUES (?)", [MysqlValue.Int(item)])
-    return conn.commit().ok()
-}
-
-func main() {
-    val db = Mysql.open_pool(MysqlConfig("127.0.0.1", 3306, "app", "secret", "shop"), MysqlPoolOptions(1, 8))
-    println("{move_stock(db, 7)} size={db.size()} idle={db.idle()} in use={db.in_use()}")
-}
-```
--->
 
 `MysqlPoolOptions(min, max)` sets the size; `min` connections open with the
-pool, so a bad configuration fails at `open_pool`.<!-- unreleased --> Sizes outside
-`0 <= min <= max` and `1 <= max <= 4096` are `MysqlError.InvalidArgument`.<!-- /unreleased --> The other fields:
+pool, so a bad configuration fails at `open_pool`. Sizes outside
+`0 <= min <= max` and `1 <= max <= 4096` are `MysqlError.InvalidArgument`. The other fields:
 
 | Field | Default | Meaning |
 |---|---|---|
-| `acquire_timeout` | 10000 | wait this long for a free connection, then <!-- unreleased -->`MysqlError.PoolTimeout(waited, max)`<!-- /unreleased --><!-- released: `IRON_ERR_MYSQL_POOL_TIMEOUT` (7009) --> |
+| `acquire_timeout` | 10000 | wait this long for a free connection, then `MysqlError.PoolTimeout(waited, max)` |
 | `idle_timeout` | 300000 | close connections idle this long, beyond `min` |
 | `health_check` | 30000 | ping a connection idle this long before handing it out (0: never) |
 | `max_lifetime` | 1800000 | replace connections older than this |
@@ -767,16 +571,15 @@ pool, so a bad configuration fails at `open_pool`.<!-- unreleased --> Sizes outs
 
 Before handing out an idle connection, the pool checks that the server has
 not closed it (a `wait_timeout`, a restart, `KILL`): dead connections are
-replaced without the caller seeing an error.<!-- unreleased --> `query`, `exec` and `run` on
+replaced without the caller seeing an error. `query`, `exec` and `run` on
 the pool also repeat a statement once, on another connection, when the
 connection they borrowed turned out to be dead before the statement
-reached the server.<!-- /unreleased --> `close()` closes idle
-connections and refuses new work<!-- unreleased --> (`MysqlError.PoolClosed`)<!-- /unreleased -->; connections in use close when they come
+reached the server. `close()` closes idle
+connections and refuses new work (`MysqlError.PoolClosed`); connections in use close when they come
 back. `size()`, `idle()` and `in_use()` report the counts.
 
 ## Errors
 
-<!-- unreleased -->
 An operation that talks to the server returns a `Result` whose error is a
 `MysqlError`, and nothing panics on a server or network failure.
 `MysqlError` is an enum: the variant says what happened and carries what
@@ -893,26 +696,9 @@ func main() {
 
 The `Ok` arm lends the `MysqlResult` to `first_name`, which is all a
 reader needs.
-<!-- /unreleased -->
-<!-- released:
-Every operation returns a `MysqlError`, directly or in the `error` field of
-what it returns, and nothing panics on a server or network failure.
-`ok()` and `failed()` test it, and `is_connection_error()` says whether the
-connection is unusable afterwards (a closed connection then answers every
-command with `IRON_ERR_MYSQL_CLOSED`, 7004; open a new one, or let the pool
-do it).
-
-| `code` | `server` | Meaning |
-|---|---|---|
-| 1000 to 4999 or more | `true` | the server's error number, with its `sqlstate` (1045 access denied, 1062 duplicate key, 1064 syntax, 1146 no such table, ...) |
-| 1000 to 1099 | `false` | network: 1001 refused, 1004 timeout, 1013 connection lost, ... |
-| 3000 to 3099 | `false` | TLS: 3003 handshake, 3004 certificate or host name verification, ... |
-| 7000 to 7099 | `false` | MySQL client: protocol (7000), auth (7001), argument (7002), packet too large (7003), closed (7004), NULL (7005), conversion (7006), range (7007), TLS required (7008), pool timeout (7009), pool closed (7010), parameter count (7011), URL (7012), insecure auth (7013), out of memory (7014), statement closed (7015), result too large (7016), `LOAD DATA LOCAL INFILE` refused (7017), built without OpenSSL (7018) |
--->
 
 ## Limits
 
-<!-- unreleased -->
 - A packet of 16 MB or more is split and reassembled as the protocol
   requires, in both directions. Before sending a statement over 1 MB the
   client asks the server for its `max_allowed_packet` once and refuses a
@@ -927,18 +713,3 @@ do it).
   compression is not negotiated, connections are TCP only (no Unix socket
   or named pipe), and MariaDB's `client_ed25519` plugin is not supported.
 - A connection is for one task at a time; share a pool across tasks.
-<!-- /unreleased -->
-<!-- released:
-- A packet of 16 MB or more is split and reassembled as the protocol
-  requires, in both directions. Before sending a statement over 1 MB the
-  client asks the server for its `max_allowed_packet` once and refuses a
-  larger statement with 7003 without breaking the connection. A packet
-  from the server larger than the client's `max_allowed_packet` ends the
-  connection with 7003.
-- Results are read completely into memory. Page large queries with
-  `LIMIT`, or keep `max_allowed_packet` to the size you expect.
-- `LOAD DATA LOCAL INFILE` is refused (7017), compression is not
-  negotiated, connections are TCP only (no Unix socket or named pipe), and
-  MariaDB's `client_ed25519` plugin is not supported.
-- A connection is for one task at a time; share a pool across tasks.
--->

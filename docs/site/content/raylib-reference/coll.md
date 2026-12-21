@@ -20,7 +20,7 @@ if Rectangle.collides(paddle, ball) {
 }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2825) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2841) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Rectangle.intersection(rect: Rectangle, other: Rectangle) -> Rectangle` {#rectangle-intersection}
 
@@ -34,7 +34,7 @@ val ball = Rectangle(Float32(5.0), Float32(295.0), Float32(10.0), Float32(10.0))
 val overlap = Rectangle.intersection(paddle, ball)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2826) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2842) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Rectangle.contains_point(rect: Rectangle, point: Vector2) -> Bool` {#rectangle-contains-point}
 
@@ -49,7 +49,7 @@ if Rectangle.contains_point(button, Mouse.get_position()) {
 }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2827) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2843) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Rectangle.collides_circle(rect: Rectangle, center: Vector2, radius: Float32) -> Bool` {#rectangle-collides-circle}
 
@@ -63,7 +63,7 @@ val ball_center = Vector2(Float32(15.0), Float32(300.0))
 if Rectangle.collides_circle(wall, ball_center, Float32(5.0)) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2828) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2844) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Vector2.inside_triangle(point: Vector2, p1, p2, p3: Vector2) -> Bool` {#vector2-inside-triangle}
 
@@ -79,7 +79,7 @@ val c = Vector2(Float32(150.0), Float32(200.0))
 if Vector2.inside_triangle(cursor, a, b, c) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1106) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1106) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Vector2.inside_polygon(point: Vector2, points: [Vector2]) -> Bool` {#vector2-inside-polygon}
 
@@ -96,7 +96,7 @@ val hex_vertices: [Vector2] = [
 if Vector2.inside_polygon(cursor, hex_vertices) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1107) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1107) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Vector2.on_line(point: Vector2, p1, p2: Vector2, threshold: Int32) -> Bool` {#vector2-on-line}
 
@@ -111,7 +111,7 @@ val finish = Vector2(Float32(300.0), Float32(200.0))
 if Vector2.on_line(cursor, start, finish, Int32(5)) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1108) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1108) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Collision.circles(c1: Vector2, r1: Float32, c2: Vector2, r2: Float32) -> Bool` {#collision-circles}
 
@@ -125,7 +125,7 @@ val b_pos = Vector2(Float32(106.0), Float32(100.0))
 if Collision.circles(a_pos, Float32(5.0), b_pos, Float32(5.0)) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2840) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2858) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Collision.circle_line(center: Vector2, radius: Float32, p1, p2: Vector2) -> Bool` {#collision-circle-line}
 
@@ -140,7 +140,7 @@ val wall_b = Vector2(Float32(0.0), Float32(600.0))
 if Collision.circle_line(ball, Float32(5.0), wall_a, wall_b) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2841) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2859) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Collision.point_circle(point: Vector2, center: Vector2, radius: Float32) -> Bool` {#collision-point-circle}
 
@@ -154,7 +154,7 @@ val center = Vector2(Float32(400.0), Float32(300.0))
 if Collision.point_circle(cursor, center, Float32(20.0)) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2842) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2860) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Collision.lines(start_a, end_a, start_b, end_b: Vector2) -> (Bool, Vector2)` {#collision-lines}
 
@@ -170,7 +170,7 @@ val b2 = Vector2(Float32(100.0), Float32(0.0))
 val (hit, point) = Collision.lines(a1, a2, b1, b2)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2843) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2861) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ## 3D collision {#3d}
 
@@ -186,7 +186,7 @@ val enemy_bbox = BoundingBox(Vector3(Float32(0.5), Float32(0.0), Float32(0.5)), 
 if BoundingBox.collides(player_bbox, enemy_bbox) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2858) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2876) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `BoundingBox.collides_sphere(box: BoundingBox, center: Vector3, radius: Float32) -> Bool` {#boundingbox-collides-sphere}
 
@@ -200,7 +200,7 @@ val pos = Vector3(Float32(0.0), Float32(1.0), Float32(0.0))
 if BoundingBox.collides_sphere(box, pos, Float32(1.0)) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2859) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2877) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Collision.spheres(c1: Vector3, r1: Float32, c2: Vector3, r2: Float32) -> Bool` {#collision-spheres}
 
@@ -214,7 +214,7 @@ val b_pos = Vector3(Float32(1.5), Float32(0.0), Float32(0.0))
 if Collision.spheres(a_pos, Float32(1.0), b_pos, Float32(1.0)) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2844) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2862) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Ray.hit_sphere(ray: Ray, center: Vector3, radius: Float32) -> RayCollision` {#ray-hit-sphere}
 
@@ -229,7 +229,7 @@ val hit = Ray.hit_sphere(ray, enemy, Float32(1.0))
 if hit.hit { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2866) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2884) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Ray.hit_box(ray: Ray, box: BoundingBox) -> RayCollision` {#ray-hit-box}
 
@@ -243,7 +243,7 @@ val model = Model.load("assets/ship.obj")
 val hit = Ray.hit_box(ray, Model.bounding_box(model))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2867) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2885) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Ray.hit_mesh(ray: Ray, mesh: Mesh, transform: Matrix) -> RayCollision` {#ray-hit-mesh}
 
@@ -257,7 +257,7 @@ val mesh = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
 val hit = Ray.hit_mesh(ray, mesh, Matrix.identity())
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2868) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2886) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Ray.hit_triangle(ray: Ray, p1, p2, p3: Vector3) -> RayCollision` {#ray-hit-triangle}
 
@@ -273,7 +273,7 @@ val c = Vector3(Float32(0.0), Float32(1.0), Float32(0.0))
 val hit = Ray.hit_triangle(ray, a, b, c)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2869) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2887) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ### `Ray.hit_quad(ray: Ray, p1, p2, p3, p4: Vector3) -> RayCollision` {#ray-hit-quad}
 
@@ -290,7 +290,7 @@ val bl = Vector3(Float32(-1.0), Float32(-1.0), Float32(0.0))
 val hit = Ray.hit_quad(ray, tl, tr, br, bl)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2870) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2888) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
 ## See also {#see-also}
 

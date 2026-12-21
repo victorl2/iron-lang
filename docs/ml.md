@@ -47,7 +47,6 @@ against a pinned LibTorch, with LibTorch itself. It is installed on first
 use: the first `iron build`, `iron run` or `iron test` of such a program
 downloads it, and later builds use it.
 
-<!-- unreleased -->
 ```text
 iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 11); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
@@ -56,17 +55,6 @@ iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
 iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi11 (prebuilt bridge)
 ```
-<!-- /unreleased -->
-<!-- released:
-```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 10); it is not installed, so it is installed now
-iron: ml backend cpu (auto: no NVIDIA driver found)
-iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
-iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
-iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi10 (prebuilt bridge)
-```
--->
 
 Each `downloading` line is followed by the URL and a progress bar.
 
@@ -140,22 +128,12 @@ iron ml remove                  # remove every package in ~/.iron/ml
 runtime bundles as well. A missing package is then an error that names the
 command to run:
 
-<!-- unreleased -->
 ```text
 error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 11, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi11; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
 ```
-<!-- /unreleased -->
-<!-- released:
-```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 10, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi10; downloads are off (--offline or IRON_OFFLINE)
-  install it with: iron ml install cpu
-    (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
-  `iron check` and the editor work without the backend.
-```
--->
 
 ### Development builds
 
@@ -216,7 +194,6 @@ those libraries cannot be found, it turns cuDNN off and LibTorch runs its
 own CUDA kernels instead; installing cuDNN 9 where the dynamic loader finds
 it (`libcudnn_graph.so.9`) turns it back on.
 
-<!-- unreleased -->
 What happens on a GPU, checked on an RTX 4080 with the `cu132` package:
 
 - **Mixed devices.** An operation on tensors of two devices, a module on
@@ -243,7 +220,6 @@ What happens on a GPU, checked on an RTX 4080 with the `cu132` package:
   do it; `is_pinned()` tells. `to_device_with` with `non_blocking` set
   starts the copy of a pinned tensor to the GPU without waiting for it. A
   dataset may return pinned tensors from its worker tasks.
-<!-- /unreleased -->
 
 `MlDtype` lists LibTorch's element types (`Float32`, `Float64`, `Float16`,
 `BFloat16`, `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`, `Bool`,
@@ -583,7 +559,6 @@ file written by a C++ program with `torch::serialize::OutputArchive` or
 
 Modules and optimizers write and read the same archives.
 
-<!-- unreleased -->
 **Writing a file.** `save_to` (of an archive, a module, an optimizer or a
 sampler) and `Ml.save_tensors` write to a temporary file beside the target
 (`<path>.tmp.<pid>.<n>`), flush it to the disk and rename it over the
@@ -605,7 +580,6 @@ MlInputArchive.load_from: the archive model.pt is damaged: the record archive/da
 LibTorch does not make this check itself, and would load the damaged
 tensor as other numbers. A record written with checksums turned off (its
 entry holds 0) is not checked.
-<!-- /unreleased -->
 
 ## Modules
 
@@ -625,7 +599,6 @@ C++ after `torch::manual_seed(s)`, and its archive has the same layout.
 | `save(archive)`, `load(archive)`, `save_to(path)`, `load_from(path)` | `save`, `load`, `torch::save` / `torch::load` of a module |
 | `to_string()` | `operator<<` |
 
-<!-- unreleased -->
 `load` and `load_from` do what LibTorch's C++ modules do: each parameter
 and buffer becomes the tensor of the file. The model does not check the
 file against itself: a file saved from a layer of other sizes loads
@@ -634,7 +607,6 @@ another device leaves the model on that device. To place a file's tensors,
 load it with `module().load(MlInputArchive.load_from_to(path, device))`.
 Whether `load` should instead copy into the model's own parameters and
 refuse other sizes is open (#2497).
-<!-- /unreleased -->
 
 A model is an object that implements `MlLayer`: it holds an `MlModule`,
 registers its layers as submodules, and calls their `forward` from its own.
@@ -741,12 +713,10 @@ and the other way round.
 | `MlScheduler.step_lr(opt, step_size, gamma)`, `step()` | `StepLR` |
 | `MlScheduler.reduce_on_plateau(opt, MlPlateauOptions)`, `step_on(metric)` | `ReduceLROnPlateauScheduler` |
 
-<!-- unreleased -->
 A parameter belongs to one group. `add_param_group` and its variants
 return an `InvalidArgument` error for a tensor that is already in a group
 of the optimizer, as PyTorch's `add_param_group` does; LibTorch's C++
 optimizers would step it once for each group.
-<!-- /unreleased -->
 
 `step_with` takes a loss closure, `func() -> MlResult[Tensor]`: it zeroes
 the gradients, runs the model, calls `backward` and returns the loss.
@@ -835,12 +805,10 @@ an object it could write is rejected where it declares `impl MlDataset`:
 error[E0840]: `Counting` implements `threadsafe interface MlDataset`, but its field `tally` is a `shared Tally`, which has the `var` field `count`
 ```
 
-<!-- unreleased -->
 Options the loader refuses are the error of the first batch of every
 epoch, and no worker is started: a batch size below 1, a negative number
 of workers, and with workers a `max_jobs` below 1. Without workers
 `max_jobs` is not used.
-<!-- /unreleased -->
 
 State a dataset must change goes behind a lock: a `shared Mutex[T]` field
 of a thread-safe `T` is allowed.
@@ -875,9 +843,9 @@ With a backend package, `test_ml_frontend_inventory_pin` also checks that the mo
 | `nn.module` (133 modules) | 32 | | 101 | |
 | `nn.init`, `nn.utils` | 18 | | | |
 | `serialize` | 6 | | | |
-| `data` | <!-- unreleased -->15<!-- /unreleased --><!-- released: 14 --> | <!-- unreleased --><!-- /unreleased --><!-- released: 1 --> | 9 | |
-| `autograd` | <!-- unreleased -->12<!-- /unreleased --><!-- released: 11 --> | <!-- unreleased --><!-- /unreleased --><!-- released: 1 --> | 4 | |
-| `optim` | <!-- unreleased -->12<!-- /unreleased --><!-- released: 11 --> | <!-- unreleased --><!-- /unreleased --><!-- released: 1 --> | | |
+| `data` | 15 |  | 9 | |
+| `autograd` | 12 |  | 4 | |
+| `optim` | 12 |  | | |
 | `device` | 6 | | 1 | 2 unavailable (MPS, XPU) |
 | `runtime` | 16 | | 1 | |
 | `other` | | | 5 | 2 operators, 2 outside |
@@ -1016,7 +984,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->11<!-- /unreleased --><!-- released: 10 -->) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 11) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
@@ -1068,13 +1036,13 @@ label `ml`:
   autocast; `repro.iron` checks two runs, a restart and a fresh
   inference, and on Intel and AMD x86-64 the bits of the golden for
   that vendor (`repro_cpu.out`, `repro_cpu_amd.out`);
-  `archive_fixture.iron` reads the checked-in archive<!-- unreleased -->;
+  `archive_fixture.iron` reads the checked-in archive;
   `checkpoint_errors.iron` saves to a full device and past a file size
   limit (an error each time, with no partial file and the earlier file
   intact) and loads a model file with one changed byte (refused);
   `param_groups.iron` steps two parameter groups at their own rates,
   changes one rate, refuses a parameter in two groups, turns anomaly mode
-  on and off, and continues a sampler loaded from an archive<!-- /unreleased -->;
+  on and off, and continues a sampler loaded from an archive;
 - `test_ml_backend_asan`: the same programs under AddressSanitizer, with
   leak checking on;
 - `test_ml_backend_tsan`: `data_workers.iron` and `hook_threads.iron` under
