@@ -267,6 +267,10 @@ import random
 
 from pf_borrow import Body
 
+# The stop of a part with a `drop` block, a `nocopy` object, a lock or a
+# channel that would be released where a lent value lies (#2320, #2390).
+LENT_GUARD_STOP = 'a part of a value that is in use was released'
+
 # ------------------------------------------------------------------ declarations
 
 DECLS = {
@@ -8618,6 +8622,12 @@ def settle(g, res):
                 st = res['status'] = 'missed'
             else:
                 st = res['status'] = 'agree'
+        elif st == 'other_exit' and LENT_GUARD_STOP in str(res.get('detail', '')):
+            # the break is real and the run does not reach it: the value
+            # that is lent holds a part nothing keeps (a StringBuilder is a
+            # `nocopy` object), its bytes are guarded for the call, and
+            # replacing the part there stops the program (#2390)
+            st = res['status'] = 'agree'
         elif os.environ.get('PF_BORROW_MEMCHECK') and not saw and not getattr(g, 'stale_only', False):
             res['detail'] = f'built to read freed memory, and valgrind saw none ({",".join(g.tags)}): {st}'
             st = res['status'] = 'over_reject'

@@ -30,6 +30,9 @@ builds each in the default mode and runs it under valgrind. A program
 
   - never makes a memory error;
   - ends normally, or is stopped by the pin of a list;
+  - is stopped ("a part of a value that is in use was released") when the
+    function replaces an element with a `drop` block that the stage
+    handed to it, and in no other combination (#2390);
   - when it ends normally after the element was replaced, read in the
     function what it was handed (the sum is that of the list as it was);
   - with a function that changes nothing, or another place, ends normally
@@ -370,6 +373,8 @@ def run_one(ironc, work, name, text):
         return name, 'memory', r.stderr[-3000:]
     if r.returncode in (134, -6) and PIN in r.stderr:
         return name, 'quiet-stopped' if quiet else 'stopped', r.stderr[-500:]
+    if r.returncode in (134, -6) and lent.RELEASED in r.stderr:
+        return name, 'released' if lent.released_allowed(name) else 'released-wrongly', r.stderr[-500:]
     if r.returncode != 0:
         return name, 'failed', f'exit {r.returncode}\n{r.stdout[-500:]}{r.stderr[-1500:]}'
     last = r.stdout.strip().splitlines()[-1:] or ['']
@@ -424,7 +429,7 @@ def main():
         counts[verdict] = counts.get(verdict, 0) + 1
         if verdicts:
             print(f'verdict {name} {verdict}')
-        ok = verdict in ('clean', 'stopped') or (expect_unkept and verdict in ('memory', 'wrong'))
+        ok = verdict in ('clean', 'stopped', 'released') or (expect_unkept and verdict in ('memory', 'wrong'))
         if not ok:
             bad += 1
             print(f'FAIL {name}: {verdict}\n{detail}')

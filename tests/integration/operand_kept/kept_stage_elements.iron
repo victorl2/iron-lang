@@ -4,7 +4,10 @@
 -- handed, and the replaced value is released when the call is done.
 --   - a recursive enum and an interface value: the place is held;
 --   - an object that owns counted parts and has a `drop` block: its
---     parts are retained, and the block runs once, for the replacement.
+--     parts are retained, and the block runs once, for the replacement of
+--     another element. (Replacing the element the function was handed
+--     would run the block under the function that reads it: the program
+--     stops there, #2390, released_lent_stage_element.)
 -- `filter` keeps the element as it is when the function has returned.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 enum Tree { Leaf(String), Fork(Tree, Tree) }
@@ -98,13 +101,13 @@ func main() {
     })
     println("now {shapes[0].area()}")
     -- an object with a `drop` block: the block runs for the replacement
-    -- and for nothing else.
+    -- of the other element and for nothing else.
     held.push(Res(1))
     held.push(Res(2))
     round = 0
     val before = drops
     held.forEach(func(r: Res) {
-        if round == 0 { held[0] = Res(7) }
+        if round == 0 { held[1] = Res(7) }
         round += 1
         println("res {r.a.upper().len()}")
     })

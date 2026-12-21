@@ -1,0 +1,32 @@
+-- #2390: the element a reduce stage hands to its function owns nothing to
+-- keep and holds an object with a `drop` block, and the function replaces
+-- that part of the element in the list. Such a stage is lowered as the
+-- loop it stands for, so the element is guarded for the call: the `drop`
+-- block would run under the function that reads the element, and the
+-- program stops before it does. (Before, the stage handed the element
+-- over with nothing kept and the function read the object after its
+-- `drop` block.)
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+var hs: [Holder] = []
+func main() {
+    hs.push(Holder(1))
+    hs.push(Holder(2))
+    println("before")
+    val total = hs.reduce(0, func(acc: Int, h: Holder) -> Int {
+        if h.k == 1 { hs[0].r = Res(7) }
+        return acc + h.r.n
+    })
+    println("not reached {total}")
+}

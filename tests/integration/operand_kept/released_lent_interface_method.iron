@@ -1,0 +1,34 @@
+-- #2390: the operation is a method reached through an interface.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+interface Reader { readonly func rd(h: Holder, f: func() -> Void) -> Int }
+object R1 impl Reader {
+    var z: Int
+    init() { self.z = 0 }
+    readonly func rd(h: Holder, f: func() -> Void) -> Int {
+        f()
+        return h.r.n
+    }
+}
+func main() {
+    var h = Holder(1)
+    val r: Reader = R1()
+    println("before")
+    println("{r.rd(h, func() { h.r = Res(2) })}")
+    println("not reached")
+}

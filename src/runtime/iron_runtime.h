@@ -439,6 +439,10 @@ void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size)
             iron_lent_guarded_in((const void *)(place), (size)))                    \
             iron_take_held_panic();                                                 \
     } while (0)
+/* `pop()` and `remove(i)` of a list or a bounded vector hand the element
+ * to a new owner, which drops it where no guard looks: an element that
+ * is, or holds, a value an operation was lent with a guard on its bytes
+ * may not go (#2320, #2390). */
 #define IRON_LENT_HANDOUT_CHECK(place, size, op)                                    \
     do {                                                                            \
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
@@ -2700,6 +2704,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         if (self->count <= 0) \
             iron_panic_index_oob("Iron_List_" #suffix "_pop", 0, -1, self->count); \
         IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof(T), "pop"); \
+        IRON_LENT_HANDOUT_CHECK(&self->items[self->count - 1], sizeof(T), "pop"); \
         return self->items[--self->count]; \
     } \
     T Iron_List_##suffix##_remove(Iron_List_##suffix *self, int64_t index) { \
@@ -2708,6 +2713,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         if ((uint64_t)index >= (uint64_t)self->count) \
             iron_panic_index_oob("Iron_List_" #suffix "_remove", 0, index, self->count); \
         IRON_LIST_HANDOUT_CHECK(self->items, &self->items[index], sizeof(T), "remove"); \
+        IRON_LENT_HANDOUT_CHECK(&self->items[index], sizeof(T), "remove"); \
         T removed = self->items[index]; \
         IRON_MATCH_SHIFTED(&self->items[index + 1], &self->items[index], \
                 (size_t)(self->count - index - 1) * sizeof(T)); \
@@ -2838,6 +2844,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         if (self->count <= 0) \
             iron_panic_index_oob("Iron_List_" #suffix "_pop", 0, -1, self->count); \
         IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof(T), "pop"); \
+        IRON_LENT_HANDOUT_CHECK(&self->items[self->count - 1], sizeof(T), "pop"); \
         return self->items[--self->count]; \
     } \
     T Iron_List_##suffix##_remove(Iron_List_##suffix *self, int64_t index) { \
@@ -2846,6 +2853,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         if ((uint64_t)index >= (uint64_t)self->count) \
             iron_panic_index_oob("Iron_List_" #suffix "_remove", 0, index, self->count); \
         IRON_LIST_HANDOUT_CHECK(self->items, &self->items[index], sizeof(T), "remove"); \
+        IRON_LENT_HANDOUT_CHECK(&self->items[index], sizeof(T), "remove"); \
         T removed = self->items[index]; \
         IRON_MATCH_SHIFTED(&self->items[index + 1], &self->items[index], \
                 (size_t)(self->count - index - 1) * sizeof(T)); \

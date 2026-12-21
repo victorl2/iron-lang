@@ -1,0 +1,55 @@
+-- #2390: a method that does not change its receiver, written
+-- `Crate.first(c)`. The receiver is an operand of the call as it is in
+-- `c.first()`: a temporary is dropped after the call (it was never
+-- dropped, so its `drop` block did not run and what it owned was lost),
+-- and a value read from a place is kept only while something can release
+-- it. Each call here releases nothing the method reads.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Crate {
+    var items: [String]
+    var tag: String
+    var r: Res
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+        self.r = Res(i)
+    }
+    readonly func first() -> Int { return self.items[0].len() + self.r.n }
+    readonly func with(f: func() -> Void) -> Int {
+        f()
+        return self.items[0].len() + self.r.n
+    }
+    func bump() { self.r.n += 1 }
+    readonly func twin() -> Crate { return Crate(self.r.n + 10) }
+}
+func make(i: Int) -> Crate { return Crate(i) }
+func noop() { }
+var xs: [Crate] = []
+var ys: [Crate] = []
+func retag() { ys[0].tag = "t" }
+func renew() { ys[0].r = Res(9) }
+func main() {
+    println("{Crate.first(Crate(3))}")
+    println("{Crate.first(make(4))}")
+    println("{Crate.with(make(5), noop)}")
+    println("{Crate.first(Crate.twin(make(6)))}")
+    xs.push(Crate(7))
+    xs.push(Crate(8))
+    ys.push(Crate(60))
+    println("{Crate.first(xs[1])}")
+    println("{Crate.with(xs[0], retag)}")
+    println("{Crate.with(xs[0], renew)}")
+    Crate.bump(xs[0])
+    println("{xs[0].r.n}")
+    var c = Crate(20)
+    for i in range(3) { c = Crate.twin(c) }
+    println("{Crate.first(c)}")
+    val o: Crate? = Crate(30)
+    if o != null { println("{Crate.first(o)}") }
+    println("end")
+}

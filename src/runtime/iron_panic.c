@@ -1300,8 +1300,8 @@ void iron_lent_guarded_panic(void) {
         fputs("iron: a part of a value that is in use was released\n", stderr);
         fputs("  a call that was given the value, or a for loop that reads it, is still\n"
               "  running; a part of it with a drop block, a lock or a channel cannot be\n"
-              "  replaced or dropped until it is done (assign the whole value instead, or\n"
-              "  change the part afterwards)\n", stderr);
+              "  replaced or dropped until it is done (change it afterwards; a value of\n"
+              "  an interface type may be assigned as a whole)\n", stderr);
     }
     iron_borrow_audit_note(NULL, 0, "B3");
     fflush(stdout);

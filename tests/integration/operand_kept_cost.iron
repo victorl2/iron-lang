@@ -594,6 +594,55 @@ func quiet_stage_function_named(xs: [Int]) -> Int { return xs.map(key_of).len() 
 func kept_stage_function_global(xs: [Int]) -> Int { return xs.map(stage_fn).len() }
 func kept_stage_function_filter(xs: [Int]) -> Int { return xs.filter(stage_pred).len() }
 
+-- #2390: a value with a part that nothing keeps (an object with a `drop`
+-- block) and nothing to retain or pin. The bytes it lies in are guarded
+-- for the call only where something can release the part there.
+object Seal {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { seals_dropped += 1 }
+}
+var seals_dropped = 0
+object Case {
+    var seal: Seal
+    var k: Int
+    init(i: Int) {
+        self.seal = Seal(i)
+        self.k = i
+    }
+}
+object Vault {
+    var box: Case
+    var count: Int
+    init() {
+        self.box = Case(1)
+        self.count = 0
+    }
+    func next() -> Int {
+        self.count += 1
+        return self.count
+    }
+}
+var spare = Case(9)
+func case_reads(c: Case, n: Int) -> Int { return c.seal.n + c.k + n }
+func case_writes(c: Case, n: Int) -> Int {
+    spare = Case(n)
+    return c.seal.n + c.k
+}
+func case_after(c: Case, f: func() -> Void) -> Int {
+    f()
+    return c.seal.n
+}
+func quiet_guard_to_reader(v: shared Vault) -> Int { return case_reads(v.box, 1) }
+func quiet_guard_field_operand(v: shared Vault) -> Int { return case_reads(v.box, v.count) }
+func quiet_guard_proved(v: shared Vault) -> Int { return case_reads(v.box, v.next()) }
+func quiet_guard_private(n: Int) -> Int {
+    val c = Case(n)
+    return case_writes(c, key_of(n))
+}
+func kept_guard_to_writer(v: shared Vault) -> Int { return case_writes(v.box, 2) }
+func kept_guard_function_value(v: shared Vault, f: func() -> Void) -> Int { return case_after(v.box, f) }
+
 func main() {
     val h = shared Shelf()
     var idx: Map[String, Int] = Map()
@@ -651,5 +700,10 @@ func main() {
              quiet_stage_function_named(sx) + kept_stage_function_global(sx) + quiet_stage_function_local(sx) +
              kept_stage_function_filter(sx)
     println("{sf}")
+    val vt = shared Vault()
+    val gd = quiet_guard_to_reader(vt) + quiet_guard_field_operand(vt) + quiet_guard_proved(vt) +
+            quiet_guard_private(3) + kept_guard_to_writer(vt) +
+            kept_guard_function_value(vt, func() {})
+    println("{gd} {seals_dropped}")
     println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }

@@ -1,0 +1,57 @@
+-- #2390: a list stage over elements that own nothing to keep and hold an
+-- object with a `drop` block is lowered as the loop it stands for, so the
+-- element is guarded for each call of the function. Nothing here releases
+-- a part of the element a call is reading: the function changes another
+-- list, another element after it has been read is not touched, the stage
+-- runs over a list of its own or over a temporary. No `drop` block runs
+-- because of a stage, and the output is what it was before the guard.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+var hs: [Holder] = []
+var other: [Holder] = []
+var seen = 0
+func show(h: Holder) { seen += h.r.n }
+func renew_other(h: Holder) {
+    other[0].r = Res(h.k + 40)
+    seen += h.r.n
+}
+func double(h: Holder) -> Int { return h.r.n * 2 }
+func big(h: Holder) -> Bool { return h.r.n > 1 }
+func add(acc: Int, h: Holder) -> Int { return acc + h.r.n }
+func fresh() -> [Holder] { return [Holder(21), Holder(22)] }
+func main() {
+    hs.push(Holder(1))
+    hs.push(Holder(2))
+    hs.push(Holder(3))
+    other.push(Holder(30))
+    hs.forEach(show)
+    println("each {seen}")
+    hs.forEach(renew_other)
+    println("other {seen} {other[0].r.n}")
+    hs.forEach(func(h: Holder) { seen += h.k })
+    println("lambda {seen}")
+    val ds = hs.map(double)
+    println("map {ds.len()} {ds[2]}")
+    println("filter {hs.filter(big).len()}")
+    println("reduce {hs.reduce(0, add)}")
+    val mine = [Holder(11), Holder(12)]
+    mine.forEach(show)
+    println("own {seen}")
+    fresh().forEach(show)
+    println("temporary {seen}")
+    var total = 0
+    for i in range(3) { total += hs.reduce(i, add) }
+    println("loop {total}")
+    println("end")
+}

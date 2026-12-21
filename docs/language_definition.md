@@ -6447,6 +6447,41 @@ keeps an operand that is in use by value, in every mode:
   the variable is a copy of the element. A large value that is lent where
   the variable keeps it (below) is read there, and replacing a part of it
   is not stopped.
+<!-- unreleased -->
+- A value of any other type that is lent by value and holds such a part
+  in its own bytes (an object, a tuple, an optional, an enum or an array
+  of fixed size that holds an object with a `drop` block, a `nocopy`
+  object, a lock or a channel, or an interface value whose implementor
+  does; such an object lent itself) is guarded in the same way for the
+  operation: an argument of a call of a function, of a function value or
+  of a method, the receiver of a method that does not change it (written
+  `x.m()` or `T.m(x)`), and the element a list stage (`forEach`, `map`,
+  `filter`, `reduce`) hands to its function.
+  Replacing or dropping the part where the value was read from (in a
+  variable, a field, through a handle, in an element of a list, of an
+  array of fixed size or of a bounded vector, also after the list grew)
+  stops the program with `a part of a value that is in use was released`,
+  before the `drop` block runs, and `take()`, `pop()` and `remove()` stop
+  with their own panic. Nothing keeps a value of these types that is
+  replaced, so assigning the whole value while it is lent, clearing or
+  replacing the list it is an element of, and a callee that assigns the
+  place it was lent from its own parameter stop the program as well.
+  What releases no such part goes on: another value or another element is
+  changed, a field of the value that is no such part is assigned, the list
+  grows or loses another element, the result of the call is assigned to
+  the place when the call is done. A value that is copied for the call
+  (its copy runs no `copy` block and counts what it shares) is not
+  guarded: the operation reads the copy, which is dropped after it. What
+  `get` and `get_unchecked` lend from a list is guarded as the element
+  `xs[i]`. Not guarded: a value bound with `heap`, an element of a list
+  that is laid out in columns (`layout: soa`, and every list of an object
+  that some list of the program lays out so), what `get` lends at an
+  index that is computed (`xs.get(i + 1)`; `xs[i + 1]` is guarded), the
+  object behind a `shared` handle or a pointer when it is the receiver
+  itself (a field of it is guarded), an element read through a view, and
+  an element of a list of the function's own that a view of the list
+  changes.
+<!-- /unreleased -->
 - The operation reads the lent interface value as it was when the operand
   was evaluated, whatever type the value holds and however large that type
   is: with `func read(a: Shape, f: func() -> Void) -> Int` that calls `f`

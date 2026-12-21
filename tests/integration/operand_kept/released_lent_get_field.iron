@@ -1,0 +1,34 @@
+-- #2390: the operand is a field of what `get` lends.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+object Pair {
+    var a: Int
+    var b: Holder
+    init(i: Int) {
+        self.a = i
+        self.b = Holder(i)
+    }
+}
+var ps: [Pair] = []
+func change() { ps[0].b.r = Res(7) }
+func main() {
+    ps.push(Pair(1))
+    println("before")
+    println("{read(ps.get(0).b, change)}")
+    println("not reached")
+}
