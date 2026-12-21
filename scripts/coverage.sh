@@ -2,7 +2,8 @@
 # Phase 69 Plan 01 (COV-02): llvm-cov driver for Iron.
 #
 # Configures a fresh build-cov/ tree with IRON_ENABLE_COVERAGE=ON, runs the
-# full ctest suite (minus the benchmark label), merges the profraw outputs
+# ctest suite (minus the benchmark label; a coverage build registers no
+# valgrind instruction budget, #1726), merges the profraw outputs
 # via llvm-profdata, and emits:
 #   build-cov/coverage/index.html    - human-readable HTML report
 #   build-cov/coverage/summary.json  - machine-readable per-file totals
@@ -143,8 +144,20 @@ if [ "$PROFRAW_COUNT" -eq 0 ]; then
     exit 1
 fi
 echo "  merging $PROFRAW_COUNT profraw files"
-llvm-profdata merge -sparse "$PROFILE_DIR" -o "$PROFDATA" \
-    || { echo "ERROR: llvm-profdata merge failed" >&2; exit 1; }
+# --failure-mode=all: a test that ctest killed at its timeout leaves a
+# half-written profile, and by default one unreadable file of hundreds fails
+# the whole merge (#1726). The merge fails only when no file can be read.
+MERGE_LOG="$OUTPUT_DIR/profdata-merge.log"
+if ! llvm-profdata merge -sparse --failure-mode=all "$PROFILE_DIR" -o "$PROFDATA" 2> "$MERGE_LOG"; then
+    cat "$MERGE_LOG" >&2
+    echo "ERROR: llvm-profdata merge failed" >&2
+    exit 1
+fi
+cat "$MERGE_LOG" >&2
+UNREADABLE=$(grep -c '^warning: .*\.profraw' "$MERGE_LOG" || true)
+if [ "$UNREADABLE" -gt 0 ]; then
+    echo "WARN: $UNREADABLE of $PROFRAW_COUNT profile files were unreadable and left out" >&2
+fi
 
 # 4) Emit HTML report via llvm-cov show. We target every built binary so
 #    the report covers the full instrumented surface. `-object` repeats
