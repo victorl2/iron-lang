@@ -62,16 +62,31 @@ def instructions(listing):
     return [re.sub(r"^\s+", "", l).replace("\t", "  ").rstrip() for l in listing.split("\n")]
 
 
+# Stands for the instructions between the table load and the fused loop.
+ELIDED = "..."
+
+
 def asm_excerpt(main, kernel):
     k = instructions(kernel)
     start = first(k, lambda l: "vmovd" in l)
     end = first(k, lambda l: "popcnt" in l, start)
     m = instructions(main)
     table = first(m, lambda l: "<Iron_g_SUMS__items>" in l)
-    calls = [i for i, l in enumerate(m) if i > table and re.search(r"call\s+QWORD PTR", l)]
+    # The fused loop: its counter steps by `inc` and stops at the table's 64
+    # entries. It starts at the `xor` that clears the counter, just before the
+    # `jmp` into the loop, and ends at the `jmp` back after its two calls.
+    head = next(i for i in range(table + 1, len(m) - 1)
+                if re.search(r":\s+inc\s", m[i]) and re.search(r":\s+cmp\s+\w+,0x40$", m[i + 1]))
+    loop = next(i for i in range(head - 1, max(table, head - 5), -1) if re.search(r":\s+xor\s", m[i]))
+    calls = [i for i in range(head, len(m)) if re.search(r"call\s+QWORD PTR", m[i])]
     assert len(calls) >= 2, calls
     end_loop = first(m, lambda l: re.search(r":\s+jmp\s", l) is not None, calls[1])
-    out = ["iron__simd_Iron_count_exact_2:"] + k[start:end + 1] + ["", "Iron_main:"] + m[table:end_loop + 1]
+    # The table is loaded either just before the loop (v8.0.0-alpha) or well
+    # before it (v9.0.0-alpha pins and copies it first): what lies between is
+    # not part of the loop and is elided.
+    between = [ELIDED] if loop > table + 1 else []
+    out = (["iron__simd_Iron_count_exact_2:"] + k[start:end + 1] + ["", "Iron_main:", m[table]] + between
+           + m[loop:end_loop + 1])
     head = first(out, lambda l: re.search(r":\s+inc\s", l) is not None)
     marks = {
         "comptime": numbered(out, lambda l: "<Iron_g_SUMS__items>" in l or re.search(r"cmp\s+\w+,0x40$", l) is not None),

@@ -24,8 +24,12 @@ What the script keeps:
   values), the AVX2 copy of `count_exact` (without its block label and
   source-position lines) and the fused loop of `Iron_main`, with its
   indentation taken back one level.
-- Assembly: the vector instructions of the AVX2 copy of `count_exact`, and
-  the fused loop of `Iron_main`.
+- Assembly: the vector instructions of the AVX2 copy of `count_exact`; from
+  `Iron_main` the instruction that loads the address of `Iron_g_SUMS__items`
+  and the fused loop, from the `xor` that clears its counter to the `jmp`
+  back after its two calls. When the table is loaded well before the loop
+  (it is pinned and copied first since v9.0.0-alpha), one `...` line stands
+  for the instructions between them.
 
 The lines marked in the Iron source are found by their text in
 `src/components/HeroProgram.tsx`, so they follow an edit of the example.

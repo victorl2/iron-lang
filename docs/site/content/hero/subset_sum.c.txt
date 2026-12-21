@@ -14,14 +14,14 @@ IRON_SIMD_CLONE int64_t Iron_count_exact(Iron_List_uint8_t _v1, uint8_t _v2) {
 
 { /* fused loop, line 5: filter reduce */
     typedef bool (*_FuseFn_0)(void *, uint8_t);
-    _FuseFn_0 _fuse_fn_0; iron_mem_copy(&_fuse_fn_0, &_v7.fn, sizeof(_fuse_fn_0));
-    void *_fuse_env_0 = _v7.env;
+    _FuseFn_0 _fuse_fn_0; iron_mem_copy(&_fuse_fn_0, &_v13.fn, sizeof(_fuse_fn_0));
+    void *_fuse_env_0 = _v13.env;
     typedef uint8_t (*_FuseFn_1)(void *, uint8_t, uint8_t);
-    _FuseFn_1 _fuse_fn_1; iron_mem_copy(&_fuse_fn_1, &_v15.fn, sizeof(_fuse_fn_1));
-    void *_fuse_env_1 = _v15.env;
-    for (int64_t _fi = 0; _fi < _v6.count; _fi++) {
-        uint8_t _fuse_elem = _v6.items[_fi];
+    _FuseFn_1 _fuse_fn_1; iron_mem_copy(&_fuse_fn_1, &_v23.fn, sizeof(_fuse_fn_1));
+    void *_fuse_env_1 = _v23.env;
+    for (int64_t _fi = 0; _fi < _v10.count; _fi++) {
+        uint8_t _fuse_elem = _v10.items[_fi];
         if (!_fuse_fn_0(_fuse_env_0, _fuse_elem)) continue;
-        _v18 = _fuse_fn_1(_fuse_env_1, _v18, _fuse_elem);
+        _v26 = _fuse_fn_1(_fuse_env_1, _v26, _fuse_elem);
     }
 }
