@@ -3089,6 +3089,32 @@ if(Python3_FOUND AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
         set_tests_properties(perf_windows_broker_rate PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 endif()
+# The same cases on a Windows host with the library as a vendor builds it
+# and with the program built the other way a Windows host has (#1783):
+#   _msvc       the DLL by MSVC (cl /MD), the program against the bundle;
+#   _no_bundle  the DLL by clang-cl, the program without the bundle: the
+#               runtime compiled from source, linked by MSVC's linker
+#               against MSVC's runtime library.
+# Both need an x64 Developer prompt and are skipped (77) without one, or
+# without the compiler on PATH.
+if(Python3_FOUND AND WIN32)
+    add_test(
+        NAME test_windows_broker_standin_msvc
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/broker/run.py
+                $<TARGET_FILE:ironc> --dll-compiler msvc
+    )
+    add_test(
+        NAME test_windows_broker_standin_no_bundle
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/broker/run.py
+                $<TARGET_FILE:ironc> --dll-compiler clang-cl --no-bundle
+    )
+    set_tests_properties(test_windows_broker_standin_msvc test_windows_broker_standin_no_bundle PROPERTIES
+        LABELS "integration"
+        SKIP_RETURN_CODE 77
+        RUN_SERIAL TRUE
+        TIMEOUT 3600
+    )
+endif()
 # Time.sleep(1) takes about a millisecond on every system (#2618): a check
 # of a time, by hand.
 if(Python3_FOUND)
