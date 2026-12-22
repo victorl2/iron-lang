@@ -11624,20 +11624,31 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
              * and is dropped after the block (6.4). A value that is
              * neither (a nocopy part, list_ownership.c: E0286) and a
              * `val`, which no block can change, move as before. */
+            /* An optional local that a null test narrowed is returned as
+             * CAST(IDENT), the value the test found (#2752). It is the
+             * same binding: `rvb` is the binding the return names, and
+             * what holds for `return x` holds for it. Only a binding is
+             * looked through, not a narrowed field, which stays owned by
+             * what holds it. */
+            IronHIR_Expr *rvb = rv0;
+            {
+                const IronHIR_Expr *whole = narrowed_optional_binding(rv0);
+                if (whole && whole->kind == IRON_HIR_EXPR_IDENT) rvb = rv0->cast.value;
+            }
             bool deferred_local =
                 stmt->return_stmt.deferred_names_value &&
-                rv0->kind == IRON_HIR_EXPR_IDENT &&
-                rv0->ident.var_id != IRON_HIR_VAR_INVALID &&
-                hmgeti(ctx->param_map, rv0->ident.var_id) < 0 &&
-                hmgeti(ctx->var_param_ids, rv0->ident.var_id) < 0 &&
-                hmgeti(ctx->loop_vars, rv0->ident.var_id) < 0 &&
-                !var_is_capture(ctx, rv0->ident.var_id) &&
-                !iron_hir_var_is_boxed(ctx->hir, rv0->ident.var_id) &&
-                (ptrdiff_t)rv0->ident.var_id < arrlen(ctx->hir->name_table) &&
-                ctx->hir->name_table[rv0->ident.var_id].is_mutable &&
+                rvb->kind == IRON_HIR_EXPR_IDENT &&
+                rvb->ident.var_id != IRON_HIR_VAR_INVALID &&
+                hmgeti(ctx->param_map, rvb->ident.var_id) < 0 &&
+                hmgeti(ctx->var_param_ids, rvb->ident.var_id) < 0 &&
+                hmgeti(ctx->loop_vars, rvb->ident.var_id) < 0 &&
+                !var_is_capture(ctx, rvb->ident.var_id) &&
+                !iron_hir_var_is_boxed(ctx->hir, rvb->ident.var_id) &&
+                (ptrdiff_t)rvb->ident.var_id < arrlen(ctx->hir->name_table) &&
+                ctx->hir->name_table[rvb->ident.var_id].is_mutable &&
                 type_needs_drop(rv0->type, ctx->program);
             if (deferred_local) {
-                ptrdiff_t ds = hmgeti(ctx->var_alloca_map, rv0->ident.var_id);
+                ptrdiff_t ds = hmgeti(ctx->var_alloca_map, rvb->ident.var_id);
                 IronLIR_ValueId dv = ds >= 0 ? ctx->var_alloca_map[ds].value
                                              : IRON_LIR_VALUE_INVALID;
                 deferred_local =
@@ -11674,10 +11685,15 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             /* `return x` of a droppable local moves it to the caller (its
              * scope-exit drop is skipped below); any other place is copied
              * for the caller, who will drop the returned value. */
-            IronHIR_Expr *rv = stmt->return_stmt.value;
+            IronHIR_Expr *rv = rvb;
             /* Only a binding this frame owns can move: a parameter is lent
              * by the caller and a global outlives the call, so returning
-             * either copies (the copy hook runs, rc fields are retained). */
+             * either copies (the copy hook runs, rc fields are retained).
+             * A narrowed optional local moves as the binding it is: the
+             * caller is given the value in it and the optional is not
+             * dropped. Copied, a list (which has no copy) was freed with
+             * the local and read by the caller, and an interface value or
+             * a nocopy object had two owners (#2752, #2162). */
             bool rv_owned = rv->kind == IRON_HIR_EXPR_IDENT &&
                             hmgeti(ctx->param_map, rv->ident.var_id) < 0 &&
                             hmgeti(ctx->loop_vars, rv->ident.var_id) < 0 &&
@@ -11699,7 +11715,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                  * read, and the slot's empty list is dropped as usual */
             } else if (deferred_local) {
                 /* the local stays: the caller gets a copy of its own */
-                ret_val = copy_for_new_owner(ctx, rv, ret_val, ret_type, span);
+                ret_val = copy_for_new_owner(ctx, rv0, ret_val, ret_type, span);
             } else if (rv_owned && rv_slot >= 0 &&
                 type_needs_drop(ret_type, ctx->program)) {
                 /* (A captured var belongs to the env, not this frame: it
@@ -11720,7 +11736,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             } else if (cell_list_moves) {
                 /* taken out of its cell above */
             } else if (!type_is_rc_like(ret_type)) {
-                ret_val = copy_for_new_owner(ctx, rv, ret_val, ret_type, span);
+                ret_val = copy_for_new_owner(ctx, rv0, ret_val, ret_type, span);
             }
             ret_val = coerce_to_optional(ctx, ret_val, ctx->current_func->return_type, span);
         }

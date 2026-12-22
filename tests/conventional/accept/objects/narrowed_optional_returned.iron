@@ -1,0 +1,1733 @@
+// An optional local that a null test narrowed is returned: `return o` moves
+// the binding to the caller, as it moves a local that is not optional
+// (#2752, #2162). The value is given to the caller once: a list is not
+// freed with the local, an interface value is not copied, and a `nocopy`
+// value has one owner and is dropped once. Kinds of value by ways of
+// reaching the return; each line of a `drop` block is printed once for
+// each value. A `var` that a deferred statement names does not move
+// (#2743): its list is taken and any other value is copied.
+
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Res {
+    val id: Int
+    drop { println("drop res {self.id}") }
+}
+nocopy object Tok {
+    val id: Int
+    drop { println("drop tok {self.id}") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Square impl Shape {
+    val side: Int
+    val label: String
+    readonly func area() -> Int { return self.side * self.side }
+    drop { println("drop square {self.side}") }
+}
+object Bag {
+    val items: [String]
+    val n: Int
+}
+object Wrap {
+    val t: Tok
+    val n: Int
+}
+func make(n: Int) -> Shape { return Square(n, name(n)) }
+enum Source {
+    Feed(String),
+    Order(Int),
+    System,
+}
+enum Hold {
+    Has(Tok),
+    Empty,
+}
+func show_source(s: Source) -> String {
+    match s {
+        Source.Feed(t) -> { return t }
+        Source.Order(n) -> { return "order {n}" }
+        Source.System -> { return "system" }
+    }
+}
+func show_hold(h: Hold) -> Int {
+    match h {
+        Hold.Has(t) -> { return t.id }
+        Hold.Empty -> { return 0 }
+    }
+}
+func mk_set(i: Int) -> Set[String] {
+    var s = Set[String]()
+    s.add(name(i))
+    return s
+}
+func counter(n: Int) -> func() -> Int {
+    val s = name(n)
+    return func() -> Int { return s.len() + n }
+}
+
+
+func get_iface_then() -> Shape {
+    val o: Shape? = make(1)
+    if o != null { return o }
+    return make(2)
+}
+func use_iface_then() {
+    val r = get_iface_then()
+    println("got {r.area()}")
+    println("end")
+}
+
+func get_iface_then_var() -> Shape {
+    var o: Shape? = null
+    o = make(1)
+    if o != null { return o }
+    return make(2)
+}
+func use_iface_then_var() {
+    val r = get_iface_then_var()
+    println("got {r.area()}")
+    println("end")
+}
+
+func get_iface_early() -> Shape {
+    val o: Shape? = make(1)
+    if o == null { return make(2) }
+    return o
+}
+func use_iface_early() {
+    val r = get_iface_early()
+    println("got {r.area()}")
+    println("end")
+}
+
+func get_iface_opt() -> Shape? {
+    val o: Shape? = make(1)
+    if o != null { return o }
+    return null
+}
+func use_iface_opt() {
+    val r = get_iface_opt()
+    if r != null { println("got {r.area()}") }
+    println("end")
+}
+
+func get_iface_opt_early_var() -> Shape? {
+    var o: Shape? = null
+    o = make(1)
+    if o == null { return null }
+    return o
+}
+func use_iface_opt_early_var() {
+    val r = get_iface_opt_early_var()
+    if r != null { println("got {r.area()}") }
+    println("end")
+}
+
+func get_iface_cleanup() -> Shape {
+    val extra = [name(9)]
+    val o: Shape? = make(1)
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return make(2)
+}
+func use_iface_cleanup() {
+    val r = get_iface_cleanup()
+    println("got {r.area()}")
+    println("end")
+}
+
+func get_iface_defer_other() -> Shape {
+    defer println("deferred")
+    val o: Shape? = make(1)
+    if o != null { return o }
+    return make(2)
+}
+func use_iface_defer_other() {
+    val r = get_iface_defer_other()
+    println("got {r.area()}")
+    println("end")
+}
+
+func get_iface_defer_named_val() -> Shape {
+    val o: Shape? = make(1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return make(2)
+}
+func use_iface_defer_named_val() {
+    val r = get_iface_defer_named_val()
+    println("got {r.area()}")
+    println("end")
+}
+
+func get_iface_defer_named() -> Shape {
+    var o: Shape? = null
+    o = make(1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return make(2)
+}
+func use_iface_defer_named() {
+    val r = get_iface_defer_named()
+    println("got {r.area()}")
+    println("end")
+}
+
+func get_iface_defer_writes() -> Shape {
+    var o: Shape? = null
+    o = make(1)
+    defer { o = make(3) }
+    if o != null { return o }
+    return make(2)
+}
+func use_iface_defer_writes() {
+    val r = get_iface_defer_writes()
+    println("got {r.area()}")
+    println("end")
+}
+
+func get_iface_loop() -> Shape {
+    var o: Shape? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = make(1)
+        i += 1
+    }
+    return make(2)
+}
+func use_iface_loop() {
+    val r = get_iface_loop()
+    println("got {r.area()}")
+    println("end")
+}
+
+func get_iface_reassigned() -> Shape {
+    var o: Shape? = make(1)
+    o = make(4)
+    if o != null { return o }
+    return make(2)
+}
+func use_iface_reassigned() {
+    val r = get_iface_reassigned()
+    println("got {r.area()}")
+    println("end")
+}
+
+func get_iface_and_cond() -> Shape {
+    val o: Shape? = make(1)
+    val k = 3
+    if o != null and k > 2 { return o }
+    return make(2)
+}
+func use_iface_and_cond() {
+    val r = get_iface_and_cond()
+    println("got {r.area()}")
+    println("end")
+}
+
+func get_iface_nested() -> Shape {
+    val o: Shape? = make(1)
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return make(2)
+}
+func use_iface_nested() {
+    val r = get_iface_nested()
+    println("got {r.area()}")
+    println("end")
+}
+
+func run_iface_lambda_own(f: func() -> Shape) -> Shape { return f() }
+func get_iface_lambda_own() -> Shape {
+    return run_iface_lambda_own(func() -> Shape {
+        val o: Shape? = make(1)
+        if o != null { return o }
+        return make(2)
+    })
+}
+func use_iface_lambda_own() {
+    val r = get_iface_lambda_own()
+    println("got {r.area()}")
+    println("end")
+}
+
+func get_tok_then() -> Tok {
+    val o: Tok? = Tok(1)
+    if o != null { return o }
+    return Tok(2)
+}
+func use_tok_then() {
+    val r = get_tok_then()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_tok_then_var() -> Tok {
+    var o: Tok? = null
+    o = Tok(1)
+    if o != null { return o }
+    return Tok(2)
+}
+func use_tok_then_var() {
+    val r = get_tok_then_var()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_tok_early() -> Tok {
+    val o: Tok? = Tok(1)
+    if o == null { return Tok(2) }
+    return o
+}
+func use_tok_early() {
+    val r = get_tok_early()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_tok_opt() -> Tok? {
+    val o: Tok? = Tok(1)
+    if o != null { return o }
+    return null
+}
+func use_tok_opt() {
+    val r = get_tok_opt()
+    if r != null { println("got {r.id}") }
+    println("end")
+}
+
+func get_tok_opt_early_var() -> Tok? {
+    var o: Tok? = null
+    o = Tok(1)
+    if o == null { return null }
+    return o
+}
+func use_tok_opt_early_var() {
+    val r = get_tok_opt_early_var()
+    if r != null { println("got {r.id}") }
+    println("end")
+}
+
+func get_tok_cleanup() -> Tok {
+    val extra = [name(9)]
+    val o: Tok? = Tok(1)
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return Tok(2)
+}
+func use_tok_cleanup() {
+    val r = get_tok_cleanup()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_tok_defer_other() -> Tok {
+    defer println("deferred")
+    val o: Tok? = Tok(1)
+    if o != null { return o }
+    return Tok(2)
+}
+func use_tok_defer_other() {
+    val r = get_tok_defer_other()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_tok_defer_named_val() -> Tok {
+    val o: Tok? = Tok(1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return Tok(2)
+}
+func use_tok_defer_named_val() {
+    val r = get_tok_defer_named_val()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_tok_loop() -> Tok {
+    var o: Tok? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = Tok(1)
+        i += 1
+    }
+    return Tok(2)
+}
+func use_tok_loop() {
+    val r = get_tok_loop()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_tok_reassigned() -> Tok {
+    var o: Tok? = Tok(1)
+    o = Tok(4)
+    if o != null { return o }
+    return Tok(2)
+}
+func use_tok_reassigned() {
+    val r = get_tok_reassigned()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_tok_and_cond() -> Tok {
+    val o: Tok? = Tok(1)
+    val k = 3
+    if o != null and k > 2 { return o }
+    return Tok(2)
+}
+func use_tok_and_cond() {
+    val r = get_tok_and_cond()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_tok_nested() -> Tok {
+    val o: Tok? = Tok(1)
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return Tok(2)
+}
+func use_tok_nested() {
+    val r = get_tok_nested()
+    println("got {r.id}")
+    println("end")
+}
+
+func run_tok_lambda_own(f: func() -> Tok) -> Tok { return f() }
+func get_tok_lambda_own() -> Tok {
+    return run_tok_lambda_own(func() -> Tok {
+        val o: Tok? = Tok(1)
+        if o != null { return o }
+        return Tok(2)
+    })
+}
+func use_tok_lambda_own() {
+    val r = get_tok_lambda_own()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_res_then() -> Res {
+    val o: Res? = Res(1)
+    if o != null { return o }
+    return Res(2)
+}
+func use_res_then() {
+    val r = get_res_then()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_res_then_var() -> Res {
+    var o: Res? = null
+    o = Res(1)
+    if o != null { return o }
+    return Res(2)
+}
+func use_res_then_var() {
+    val r = get_res_then_var()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_res_early() -> Res {
+    val o: Res? = Res(1)
+    if o == null { return Res(2) }
+    return o
+}
+func use_res_early() {
+    val r = get_res_early()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_res_opt() -> Res? {
+    val o: Res? = Res(1)
+    if o != null { return o }
+    return null
+}
+func use_res_opt() {
+    val r = get_res_opt()
+    if r != null { println("got {r.id}") }
+    println("end")
+}
+
+func get_res_opt_early_var() -> Res? {
+    var o: Res? = null
+    o = Res(1)
+    if o == null { return null }
+    return o
+}
+func use_res_opt_early_var() {
+    val r = get_res_opt_early_var()
+    if r != null { println("got {r.id}") }
+    println("end")
+}
+
+func get_res_cleanup() -> Res {
+    val extra = [name(9)]
+    val o: Res? = Res(1)
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return Res(2)
+}
+func use_res_cleanup() {
+    val r = get_res_cleanup()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_res_defer_other() -> Res {
+    defer println("deferred")
+    val o: Res? = Res(1)
+    if o != null { return o }
+    return Res(2)
+}
+func use_res_defer_other() {
+    val r = get_res_defer_other()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_res_defer_named_val() -> Res {
+    val o: Res? = Res(1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return Res(2)
+}
+func use_res_defer_named_val() {
+    val r = get_res_defer_named_val()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_res_defer_named() -> Res {
+    var o: Res? = null
+    o = Res(1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return Res(2)
+}
+func use_res_defer_named() {
+    val r = get_res_defer_named()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_res_defer_writes() -> Res {
+    var o: Res? = null
+    o = Res(1)
+    defer { o = Res(3) }
+    if o != null { return o }
+    return Res(2)
+}
+func use_res_defer_writes() {
+    val r = get_res_defer_writes()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_res_loop() -> Res {
+    var o: Res? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = Res(1)
+        i += 1
+    }
+    return Res(2)
+}
+func use_res_loop() {
+    val r = get_res_loop()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_res_reassigned() -> Res {
+    var o: Res? = Res(1)
+    o = Res(4)
+    if o != null { return o }
+    return Res(2)
+}
+func use_res_reassigned() {
+    val r = get_res_reassigned()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_res_and_cond() -> Res {
+    val o: Res? = Res(1)
+    val k = 3
+    if o != null and k > 2 { return o }
+    return Res(2)
+}
+func use_res_and_cond() {
+    val r = get_res_and_cond()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_res_nested() -> Res {
+    val o: Res? = Res(1)
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return Res(2)
+}
+func use_res_nested() {
+    val r = get_res_nested()
+    println("got {r.id}")
+    println("end")
+}
+
+func run_res_lambda_own(f: func() -> Res) -> Res { return f() }
+func get_res_lambda_own() -> Res {
+    return run_res_lambda_own(func() -> Res {
+        val o: Res? = Res(1)
+        if o != null { return o }
+        return Res(2)
+    })
+}
+func use_res_lambda_own() {
+    val r = get_res_lambda_own()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_bag_then() -> Bag {
+    val o: Bag? = Bag([name(1)], 1)
+    if o != null { return o }
+    return Bag([name(2)], 2)
+}
+func use_bag_then() {
+    val r = get_bag_then()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
+func get_bag_then_var() -> Bag {
+    var o: Bag? = null
+    o = Bag([name(1)], 1)
+    if o != null { return o }
+    return Bag([name(2)], 2)
+}
+func use_bag_then_var() {
+    val r = get_bag_then_var()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
+func get_bag_early() -> Bag {
+    val o: Bag? = Bag([name(1)], 1)
+    if o == null { return Bag([name(2)], 2) }
+    return o
+}
+func use_bag_early() {
+    val r = get_bag_early()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
+func get_bag_opt() -> Bag? {
+    val o: Bag? = Bag([name(1)], 1)
+    if o != null { return o }
+    return null
+}
+func use_bag_opt() {
+    val r = get_bag_opt()
+    if r != null { println("got {r.items[0]} {r.n}") }
+    println("end")
+}
+
+func get_bag_opt_early_var() -> Bag? {
+    var o: Bag? = null
+    o = Bag([name(1)], 1)
+    if o == null { return null }
+    return o
+}
+func use_bag_opt_early_var() {
+    val r = get_bag_opt_early_var()
+    if r != null { println("got {r.items[0]} {r.n}") }
+    println("end")
+}
+
+func get_bag_cleanup() -> Bag {
+    val extra = [name(9)]
+    val o: Bag? = Bag([name(1)], 1)
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return Bag([name(2)], 2)
+}
+func use_bag_cleanup() {
+    val r = get_bag_cleanup()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
+func get_bag_defer_other() -> Bag {
+    defer println("deferred")
+    val o: Bag? = Bag([name(1)], 1)
+    if o != null { return o }
+    return Bag([name(2)], 2)
+}
+func use_bag_defer_other() {
+    val r = get_bag_defer_other()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
+func get_bag_defer_named_val() -> Bag {
+    val o: Bag? = Bag([name(1)], 1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return Bag([name(2)], 2)
+}
+func use_bag_defer_named_val() {
+    val r = get_bag_defer_named_val()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
+func get_bag_defer_named() -> Bag {
+    var o: Bag? = null
+    o = Bag([name(1)], 1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return Bag([name(2)], 2)
+}
+func use_bag_defer_named() {
+    val r = get_bag_defer_named()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
+func get_bag_defer_writes() -> Bag {
+    var o: Bag? = null
+    o = Bag([name(1)], 1)
+    defer { o = Bag([name(3)], 3) }
+    if o != null { return o }
+    return Bag([name(2)], 2)
+}
+func use_bag_defer_writes() {
+    val r = get_bag_defer_writes()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
+func get_bag_loop() -> Bag {
+    var o: Bag? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = Bag([name(1)], 1)
+        i += 1
+    }
+    return Bag([name(2)], 2)
+}
+func use_bag_loop() {
+    val r = get_bag_loop()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
+func get_bag_reassigned() -> Bag {
+    var o: Bag? = Bag([name(1)], 1)
+    o = Bag([name(4)], 4)
+    if o != null { return o }
+    return Bag([name(2)], 2)
+}
+func use_bag_reassigned() {
+    val r = get_bag_reassigned()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
+func get_bag_and_cond() -> Bag {
+    val o: Bag? = Bag([name(1)], 1)
+    val k = 3
+    if o != null and k > 2 { return o }
+    return Bag([name(2)], 2)
+}
+func use_bag_and_cond() {
+    val r = get_bag_and_cond()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
+func get_bag_nested() -> Bag {
+    val o: Bag? = Bag([name(1)], 1)
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return Bag([name(2)], 2)
+}
+func use_bag_nested() {
+    val r = get_bag_nested()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
+func run_bag_lambda_own(f: func() -> Bag) -> Bag { return f() }
+func get_bag_lambda_own() -> Bag {
+    return run_bag_lambda_own(func() -> Bag {
+        val o: Bag? = Bag([name(1)], 1)
+        if o != null { return o }
+        return Bag([name(2)], 2)
+    })
+}
+func use_bag_lambda_own() {
+    val r = get_bag_lambda_own()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
+func get_wrap_then() -> Wrap {
+    val o: Wrap? = Wrap(Tok(1), 1)
+    if o != null { return o }
+    return Wrap(Tok(2), 2)
+}
+func use_wrap_then() {
+    val r = get_wrap_then()
+    println("got {r.t.id} {r.n}")
+    println("end")
+}
+
+func get_wrap_then_var() -> Wrap {
+    var o: Wrap? = null
+    o = Wrap(Tok(1), 1)
+    if o != null { return o }
+    return Wrap(Tok(2), 2)
+}
+func use_wrap_then_var() {
+    val r = get_wrap_then_var()
+    println("got {r.t.id} {r.n}")
+    println("end")
+}
+
+func get_wrap_early() -> Wrap {
+    val o: Wrap? = Wrap(Tok(1), 1)
+    if o == null { return Wrap(Tok(2), 2) }
+    return o
+}
+func use_wrap_early() {
+    val r = get_wrap_early()
+    println("got {r.t.id} {r.n}")
+    println("end")
+}
+
+func get_wrap_opt() -> Wrap? {
+    val o: Wrap? = Wrap(Tok(1), 1)
+    if o != null { return o }
+    return null
+}
+func use_wrap_opt() {
+    val r = get_wrap_opt()
+    if r != null { println("got {r.t.id} {r.n}") }
+    println("end")
+}
+
+func get_wrap_opt_early_var() -> Wrap? {
+    var o: Wrap? = null
+    o = Wrap(Tok(1), 1)
+    if o == null { return null }
+    return o
+}
+func use_wrap_opt_early_var() {
+    val r = get_wrap_opt_early_var()
+    if r != null { println("got {r.t.id} {r.n}") }
+    println("end")
+}
+
+func get_wrap_cleanup() -> Wrap {
+    val extra = [name(9)]
+    val o: Wrap? = Wrap(Tok(1), 1)
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return Wrap(Tok(2), 2)
+}
+func use_wrap_cleanup() {
+    val r = get_wrap_cleanup()
+    println("got {r.t.id} {r.n}")
+    println("end")
+}
+
+func get_wrap_defer_other() -> Wrap {
+    defer println("deferred")
+    val o: Wrap? = Wrap(Tok(1), 1)
+    if o != null { return o }
+    return Wrap(Tok(2), 2)
+}
+func use_wrap_defer_other() {
+    val r = get_wrap_defer_other()
+    println("got {r.t.id} {r.n}")
+    println("end")
+}
+
+func get_wrap_defer_named_val() -> Wrap {
+    val o: Wrap? = Wrap(Tok(1), 1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return Wrap(Tok(2), 2)
+}
+func use_wrap_defer_named_val() {
+    val r = get_wrap_defer_named_val()
+    println("got {r.t.id} {r.n}")
+    println("end")
+}
+
+func get_wrap_loop() -> Wrap {
+    var o: Wrap? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = Wrap(Tok(1), 1)
+        i += 1
+    }
+    return Wrap(Tok(2), 2)
+}
+func use_wrap_loop() {
+    val r = get_wrap_loop()
+    println("got {r.t.id} {r.n}")
+    println("end")
+}
+
+func get_wrap_reassigned() -> Wrap {
+    var o: Wrap? = Wrap(Tok(1), 1)
+    o = Wrap(Tok(4), 4)
+    if o != null { return o }
+    return Wrap(Tok(2), 2)
+}
+func use_wrap_reassigned() {
+    val r = get_wrap_reassigned()
+    println("got {r.t.id} {r.n}")
+    println("end")
+}
+
+func get_wrap_and_cond() -> Wrap {
+    val o: Wrap? = Wrap(Tok(1), 1)
+    val k = 3
+    if o != null and k > 2 { return o }
+    return Wrap(Tok(2), 2)
+}
+func use_wrap_and_cond() {
+    val r = get_wrap_and_cond()
+    println("got {r.t.id} {r.n}")
+    println("end")
+}
+
+func get_wrap_nested() -> Wrap {
+    val o: Wrap? = Wrap(Tok(1), 1)
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return Wrap(Tok(2), 2)
+}
+func use_wrap_nested() {
+    val r = get_wrap_nested()
+    println("got {r.t.id} {r.n}")
+    println("end")
+}
+
+func run_wrap_lambda_own(f: func() -> Wrap) -> Wrap { return f() }
+func get_wrap_lambda_own() -> Wrap {
+    return run_wrap_lambda_own(func() -> Wrap {
+        val o: Wrap? = Wrap(Tok(1), 1)
+        if o != null { return o }
+        return Wrap(Tok(2), 2)
+    })
+}
+func use_wrap_lambda_own() {
+    val r = get_wrap_lambda_own()
+    println("got {r.t.id} {r.n}")
+    println("end")
+}
+
+func get_enum_then() -> Source {
+    val o: Source? = Source.Feed(name(1))
+    if o != null { return o }
+    return Source.Feed(name(2))
+}
+func use_enum_then() {
+    val r = get_enum_then()
+    println("got {show_source(r)}")
+    println("end")
+}
+
+func get_enum_then_var() -> Source {
+    var o: Source? = null
+    o = Source.Feed(name(1))
+    if o != null { return o }
+    return Source.Feed(name(2))
+}
+func use_enum_then_var() {
+    val r = get_enum_then_var()
+    println("got {show_source(r)}")
+    println("end")
+}
+
+func get_enum_early() -> Source {
+    val o: Source? = Source.Feed(name(1))
+    if o == null { return Source.Feed(name(2)) }
+    return o
+}
+func use_enum_early() {
+    val r = get_enum_early()
+    println("got {show_source(r)}")
+    println("end")
+}
+
+func get_enum_opt() -> Source? {
+    val o: Source? = Source.Feed(name(1))
+    if o != null { return o }
+    return null
+}
+func use_enum_opt() {
+    val r = get_enum_opt()
+    if r != null { println("got {show_source(r)}") }
+    println("end")
+}
+
+func get_enum_opt_early_var() -> Source? {
+    var o: Source? = null
+    o = Source.Feed(name(1))
+    if o == null { return null }
+    return o
+}
+func use_enum_opt_early_var() {
+    val r = get_enum_opt_early_var()
+    if r != null { println("got {show_source(r)}") }
+    println("end")
+}
+
+func get_enum_cleanup() -> Source {
+    val extra = [name(9)]
+    val o: Source? = Source.Feed(name(1))
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return Source.Feed(name(2))
+}
+func use_enum_cleanup() {
+    val r = get_enum_cleanup()
+    println("got {show_source(r)}")
+    println("end")
+}
+
+func get_enum_defer_other() -> Source {
+    defer println("deferred")
+    val o: Source? = Source.Feed(name(1))
+    if o != null { return o }
+    return Source.Feed(name(2))
+}
+func use_enum_defer_other() {
+    val r = get_enum_defer_other()
+    println("got {show_source(r)}")
+    println("end")
+}
+
+func get_enum_defer_named_val() -> Source {
+    val o: Source? = Source.Feed(name(1))
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return Source.Feed(name(2))
+}
+func use_enum_defer_named_val() {
+    val r = get_enum_defer_named_val()
+    println("got {show_source(r)}")
+    println("end")
+}
+
+func get_enum_defer_named() -> Source {
+    var o: Source? = null
+    o = Source.Feed(name(1))
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return Source.Feed(name(2))
+}
+func use_enum_defer_named() {
+    val r = get_enum_defer_named()
+    println("got {show_source(r)}")
+    println("end")
+}
+
+func get_enum_defer_writes() -> Source {
+    var o: Source? = null
+    o = Source.Feed(name(1))
+    defer { o = Source.Feed(name(3)) }
+    if o != null { return o }
+    return Source.Feed(name(2))
+}
+func use_enum_defer_writes() {
+    val r = get_enum_defer_writes()
+    println("got {show_source(r)}")
+    println("end")
+}
+
+func get_enum_loop() -> Source {
+    var o: Source? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = Source.Feed(name(1))
+        i += 1
+    }
+    return Source.Feed(name(2))
+}
+func use_enum_loop() {
+    val r = get_enum_loop()
+    println("got {show_source(r)}")
+    println("end")
+}
+
+func get_enum_reassigned() -> Source {
+    var o: Source? = Source.Feed(name(1))
+    o = Source.Feed(name(4))
+    if o != null { return o }
+    return Source.Feed(name(2))
+}
+func use_enum_reassigned() {
+    val r = get_enum_reassigned()
+    println("got {show_source(r)}")
+    println("end")
+}
+
+func get_enum_and_cond() -> Source {
+    val o: Source? = Source.Feed(name(1))
+    val k = 3
+    if o != null and k > 2 { return o }
+    return Source.Feed(name(2))
+}
+func use_enum_and_cond() {
+    val r = get_enum_and_cond()
+    println("got {show_source(r)}")
+    println("end")
+}
+
+func get_enum_nested() -> Source {
+    val o: Source? = Source.Feed(name(1))
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return Source.Feed(name(2))
+}
+func use_enum_nested() {
+    val r = get_enum_nested()
+    println("got {show_source(r)}")
+    println("end")
+}
+
+func run_enum_lambda_own(f: func() -> Source) -> Source { return f() }
+func get_enum_lambda_own() -> Source {
+    return run_enum_lambda_own(func() -> Source {
+        val o: Source? = Source.Feed(name(1))
+        if o != null { return o }
+        return Source.Feed(name(2))
+    })
+}
+func use_enum_lambda_own() {
+    val r = get_enum_lambda_own()
+    println("got {show_source(r)}")
+    println("end")
+}
+
+func get_enum_tok_then() -> Hold {
+    val o: Hold? = Hold.Has(Tok(1))
+    if o != null { return o }
+    return Hold.Has(Tok(2))
+}
+func use_enum_tok_then() {
+    val r = get_enum_tok_then()
+    println("got {show_hold(r)}")
+    println("end")
+}
+
+func get_enum_tok_then_var() -> Hold {
+    var o: Hold? = null
+    o = Hold.Has(Tok(1))
+    if o != null { return o }
+    return Hold.Has(Tok(2))
+}
+func use_enum_tok_then_var() {
+    val r = get_enum_tok_then_var()
+    println("got {show_hold(r)}")
+    println("end")
+}
+
+func get_enum_tok_early() -> Hold {
+    val o: Hold? = Hold.Has(Tok(1))
+    if o == null { return Hold.Has(Tok(2)) }
+    return o
+}
+func use_enum_tok_early() {
+    val r = get_enum_tok_early()
+    println("got {show_hold(r)}")
+    println("end")
+}
+
+func get_enum_tok_opt() -> Hold? {
+    val o: Hold? = Hold.Has(Tok(1))
+    if o != null { return o }
+    return null
+}
+func use_enum_tok_opt() {
+    val r = get_enum_tok_opt()
+    if r != null { println("got {show_hold(r)}") }
+    println("end")
+}
+
+func get_enum_tok_opt_early_var() -> Hold? {
+    var o: Hold? = null
+    o = Hold.Has(Tok(1))
+    if o == null { return null }
+    return o
+}
+func use_enum_tok_opt_early_var() {
+    val r = get_enum_tok_opt_early_var()
+    if r != null { println("got {show_hold(r)}") }
+    println("end")
+}
+
+func get_enum_tok_cleanup() -> Hold {
+    val extra = [name(9)]
+    val o: Hold? = Hold.Has(Tok(1))
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return Hold.Has(Tok(2))
+}
+func use_enum_tok_cleanup() {
+    val r = get_enum_tok_cleanup()
+    println("got {show_hold(r)}")
+    println("end")
+}
+
+func get_enum_tok_defer_other() -> Hold {
+    defer println("deferred")
+    val o: Hold? = Hold.Has(Tok(1))
+    if o != null { return o }
+    return Hold.Has(Tok(2))
+}
+func use_enum_tok_defer_other() {
+    val r = get_enum_tok_defer_other()
+    println("got {show_hold(r)}")
+    println("end")
+}
+
+func get_enum_tok_defer_named_val() -> Hold {
+    val o: Hold? = Hold.Has(Tok(1))
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return Hold.Has(Tok(2))
+}
+func use_enum_tok_defer_named_val() {
+    val r = get_enum_tok_defer_named_val()
+    println("got {show_hold(r)}")
+    println("end")
+}
+
+func get_enum_tok_loop() -> Hold {
+    var o: Hold? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = Hold.Has(Tok(1))
+        i += 1
+    }
+    return Hold.Has(Tok(2))
+}
+func use_enum_tok_loop() {
+    val r = get_enum_tok_loop()
+    println("got {show_hold(r)}")
+    println("end")
+}
+
+func get_enum_tok_reassigned() -> Hold {
+    var o: Hold? = Hold.Has(Tok(1))
+    o = Hold.Has(Tok(4))
+    if o != null { return o }
+    return Hold.Has(Tok(2))
+}
+func use_enum_tok_reassigned() {
+    val r = get_enum_tok_reassigned()
+    println("got {show_hold(r)}")
+    println("end")
+}
+
+func get_enum_tok_and_cond() -> Hold {
+    val o: Hold? = Hold.Has(Tok(1))
+    val k = 3
+    if o != null and k > 2 { return o }
+    return Hold.Has(Tok(2))
+}
+func use_enum_tok_and_cond() {
+    val r = get_enum_tok_and_cond()
+    println("got {show_hold(r)}")
+    println("end")
+}
+
+func get_enum_tok_nested() -> Hold {
+    val o: Hold? = Hold.Has(Tok(1))
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return Hold.Has(Tok(2))
+}
+func use_enum_tok_nested() {
+    val r = get_enum_tok_nested()
+    println("got {show_hold(r)}")
+    println("end")
+}
+
+func run_enum_tok_lambda_own(f: func() -> Hold) -> Hold { return f() }
+func get_enum_tok_lambda_own() -> Hold {
+    return run_enum_tok_lambda_own(func() -> Hold {
+        val o: Hold? = Hold.Has(Tok(1))
+        if o != null { return o }
+        return Hold.Has(Tok(2))
+    })
+}
+func use_enum_tok_lambda_own() {
+    val r = get_enum_tok_lambda_own()
+    println("got {show_hold(r)}")
+    println("end")
+}
+
+func get_shared_res_then() -> shared Res {
+    val o: shared Res? = shared Res(1)
+    if o != null { return o }
+    return shared Res(2)
+}
+func use_shared_res_then() {
+    val r = get_shared_res_then()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_shared_res_then_var() -> shared Res {
+    var o: shared Res? = null
+    o = shared Res(1)
+    if o != null { return o }
+    return shared Res(2)
+}
+func use_shared_res_then_var() {
+    val r = get_shared_res_then_var()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_shared_res_early() -> shared Res {
+    val o: shared Res? = shared Res(1)
+    if o == null { return shared Res(2) }
+    return o
+}
+func use_shared_res_early() {
+    val r = get_shared_res_early()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_shared_res_opt() -> shared Res? {
+    val o: shared Res? = shared Res(1)
+    if o != null { return o }
+    return null
+}
+func use_shared_res_opt() {
+    val r = get_shared_res_opt()
+    if r != null { println("got {r.id}") }
+    println("end")
+}
+
+func get_shared_res_opt_early_var() -> shared Res? {
+    var o: shared Res? = null
+    o = shared Res(1)
+    if o == null { return null }
+    return o
+}
+func use_shared_res_opt_early_var() {
+    val r = get_shared_res_opt_early_var()
+    if r != null { println("got {r.id}") }
+    println("end")
+}
+
+func get_shared_res_cleanup() -> shared Res {
+    val extra = [name(9)]
+    val o: shared Res? = shared Res(1)
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return shared Res(2)
+}
+func use_shared_res_cleanup() {
+    val r = get_shared_res_cleanup()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_shared_res_defer_other() -> shared Res {
+    defer println("deferred")
+    val o: shared Res? = shared Res(1)
+    if o != null { return o }
+    return shared Res(2)
+}
+func use_shared_res_defer_other() {
+    val r = get_shared_res_defer_other()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_shared_res_defer_named_val() -> shared Res {
+    val o: shared Res? = shared Res(1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return shared Res(2)
+}
+func use_shared_res_defer_named_val() {
+    val r = get_shared_res_defer_named_val()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_shared_res_defer_named() -> shared Res {
+    var o: shared Res? = null
+    o = shared Res(1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return shared Res(2)
+}
+func use_shared_res_defer_named() {
+    val r = get_shared_res_defer_named()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_shared_res_defer_writes() -> shared Res {
+    var o: shared Res? = null
+    o = shared Res(1)
+    defer { o = shared Res(3) }
+    if o != null { return o }
+    return shared Res(2)
+}
+func use_shared_res_defer_writes() {
+    val r = get_shared_res_defer_writes()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_shared_res_loop() -> shared Res {
+    var o: shared Res? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = shared Res(1)
+        i += 1
+    }
+    return shared Res(2)
+}
+func use_shared_res_loop() {
+    val r = get_shared_res_loop()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_shared_res_reassigned() -> shared Res {
+    var o: shared Res? = shared Res(1)
+    o = shared Res(4)
+    if o != null { return o }
+    return shared Res(2)
+}
+func use_shared_res_reassigned() {
+    val r = get_shared_res_reassigned()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_shared_res_and_cond() -> shared Res {
+    val o: shared Res? = shared Res(1)
+    val k = 3
+    if o != null and k > 2 { return o }
+    return shared Res(2)
+}
+func use_shared_res_and_cond() {
+    val r = get_shared_res_and_cond()
+    println("got {r.id}")
+    println("end")
+}
+
+func get_shared_res_nested() -> shared Res {
+    val o: shared Res? = shared Res(1)
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return shared Res(2)
+}
+func use_shared_res_nested() {
+    val r = get_shared_res_nested()
+    println("got {r.id}")
+    println("end")
+}
+
+func run_shared_res_lambda_own(f: func() -> shared Res) -> shared Res { return f() }
+func get_shared_res_lambda_own() -> shared Res {
+    return run_shared_res_lambda_own(func() -> shared Res {
+        val o: shared Res? = shared Res(1)
+        if o != null { return o }
+        return shared Res(2)
+    })
+}
+func use_shared_res_lambda_own() {
+    val r = get_shared_res_lambda_own()
+    println("got {r.id}")
+    println("end")
+}
+
+func main() {
+    println("-- iface then")
+    use_iface_then()
+    println("-- iface then_var")
+    use_iface_then_var()
+    println("-- iface early")
+    use_iface_early()
+    println("-- iface opt")
+    use_iface_opt()
+    println("-- iface opt_early_var")
+    use_iface_opt_early_var()
+    println("-- iface cleanup")
+    use_iface_cleanup()
+    println("-- iface defer_other")
+    use_iface_defer_other()
+    println("-- iface defer_named_val")
+    use_iface_defer_named_val()
+    println("-- iface defer_named")
+    use_iface_defer_named()
+    println("-- iface defer_writes")
+    use_iface_defer_writes()
+    println("-- iface loop")
+    use_iface_loop()
+    println("-- iface reassigned")
+    use_iface_reassigned()
+    println("-- iface and_cond")
+    use_iface_and_cond()
+    println("-- iface nested")
+    use_iface_nested()
+    println("-- iface lambda_own")
+    use_iface_lambda_own()
+    println("-- tok then")
+    use_tok_then()
+    println("-- tok then_var")
+    use_tok_then_var()
+    println("-- tok early")
+    use_tok_early()
+    println("-- tok opt")
+    use_tok_opt()
+    println("-- tok opt_early_var")
+    use_tok_opt_early_var()
+    println("-- tok cleanup")
+    use_tok_cleanup()
+    println("-- tok defer_other")
+    use_tok_defer_other()
+    println("-- tok defer_named_val")
+    use_tok_defer_named_val()
+    println("-- tok loop")
+    use_tok_loop()
+    println("-- tok reassigned")
+    use_tok_reassigned()
+    println("-- tok and_cond")
+    use_tok_and_cond()
+    println("-- tok nested")
+    use_tok_nested()
+    println("-- tok lambda_own")
+    use_tok_lambda_own()
+    println("-- res then")
+    use_res_then()
+    println("-- res then_var")
+    use_res_then_var()
+    println("-- res early")
+    use_res_early()
+    println("-- res opt")
+    use_res_opt()
+    println("-- res opt_early_var")
+    use_res_opt_early_var()
+    println("-- res cleanup")
+    use_res_cleanup()
+    println("-- res defer_other")
+    use_res_defer_other()
+    println("-- res defer_named_val")
+    use_res_defer_named_val()
+    println("-- res defer_named")
+    use_res_defer_named()
+    println("-- res defer_writes")
+    use_res_defer_writes()
+    println("-- res loop")
+    use_res_loop()
+    println("-- res reassigned")
+    use_res_reassigned()
+    println("-- res and_cond")
+    use_res_and_cond()
+    println("-- res nested")
+    use_res_nested()
+    println("-- res lambda_own")
+    use_res_lambda_own()
+    println("-- bag then")
+    use_bag_then()
+    println("-- bag then_var")
+    use_bag_then_var()
+    println("-- bag early")
+    use_bag_early()
+    println("-- bag opt")
+    use_bag_opt()
+    println("-- bag opt_early_var")
+    use_bag_opt_early_var()
+    println("-- bag cleanup")
+    use_bag_cleanup()
+    println("-- bag defer_other")
+    use_bag_defer_other()
+    println("-- bag defer_named_val")
+    use_bag_defer_named_val()
+    println("-- bag defer_named")
+    use_bag_defer_named()
+    println("-- bag defer_writes")
+    use_bag_defer_writes()
+    println("-- bag loop")
+    use_bag_loop()
+    println("-- bag reassigned")
+    use_bag_reassigned()
+    println("-- bag and_cond")
+    use_bag_and_cond()
+    println("-- bag nested")
+    use_bag_nested()
+    println("-- bag lambda_own")
+    use_bag_lambda_own()
+    println("-- wrap then")
+    use_wrap_then()
+    println("-- wrap then_var")
+    use_wrap_then_var()
+    println("-- wrap early")
+    use_wrap_early()
+    println("-- wrap opt")
+    use_wrap_opt()
+    println("-- wrap opt_early_var")
+    use_wrap_opt_early_var()
+    println("-- wrap cleanup")
+    use_wrap_cleanup()
+    println("-- wrap defer_other")
+    use_wrap_defer_other()
+    println("-- wrap defer_named_val")
+    use_wrap_defer_named_val()
+    println("-- wrap loop")
+    use_wrap_loop()
+    println("-- wrap reassigned")
+    use_wrap_reassigned()
+    println("-- wrap and_cond")
+    use_wrap_and_cond()
+    println("-- wrap nested")
+    use_wrap_nested()
+    println("-- wrap lambda_own")
+    use_wrap_lambda_own()
+    println("-- enum then")
+    use_enum_then()
+    println("-- enum then_var")
+    use_enum_then_var()
+    println("-- enum early")
+    use_enum_early()
+    println("-- enum opt")
+    use_enum_opt()
+    println("-- enum opt_early_var")
+    use_enum_opt_early_var()
+    println("-- enum cleanup")
+    use_enum_cleanup()
+    println("-- enum defer_other")
+    use_enum_defer_other()
+    println("-- enum defer_named_val")
+    use_enum_defer_named_val()
+    println("-- enum defer_named")
+    use_enum_defer_named()
+    println("-- enum defer_writes")
+    use_enum_defer_writes()
+    println("-- enum loop")
+    use_enum_loop()
+    println("-- enum reassigned")
+    use_enum_reassigned()
+    println("-- enum and_cond")
+    use_enum_and_cond()
+    println("-- enum nested")
+    use_enum_nested()
+    println("-- enum lambda_own")
+    use_enum_lambda_own()
+    println("-- enum_tok then")
+    use_enum_tok_then()
+    println("-- enum_tok then_var")
+    use_enum_tok_then_var()
+    println("-- enum_tok early")
+    use_enum_tok_early()
+    println("-- enum_tok opt")
+    use_enum_tok_opt()
+    println("-- enum_tok opt_early_var")
+    use_enum_tok_opt_early_var()
+    println("-- enum_tok cleanup")
+    use_enum_tok_cleanup()
+    println("-- enum_tok defer_other")
+    use_enum_tok_defer_other()
+    println("-- enum_tok defer_named_val")
+    use_enum_tok_defer_named_val()
+    println("-- enum_tok loop")
+    use_enum_tok_loop()
+    println("-- enum_tok reassigned")
+    use_enum_tok_reassigned()
+    println("-- enum_tok and_cond")
+    use_enum_tok_and_cond()
+    println("-- enum_tok nested")
+    use_enum_tok_nested()
+    println("-- enum_tok lambda_own")
+    use_enum_tok_lambda_own()
+    println("-- shared_res then")
+    use_shared_res_then()
+    println("-- shared_res then_var")
+    use_shared_res_then_var()
+    println("-- shared_res early")
+    use_shared_res_early()
+    println("-- shared_res opt")
+    use_shared_res_opt()
+    println("-- shared_res opt_early_var")
+    use_shared_res_opt_early_var()
+    println("-- shared_res cleanup")
+    use_shared_res_cleanup()
+    println("-- shared_res defer_other")
+    use_shared_res_defer_other()
+    println("-- shared_res defer_named_val")
+    use_shared_res_defer_named_val()
+    println("-- shared_res defer_named")
+    use_shared_res_defer_named()
+    println("-- shared_res defer_writes")
+    use_shared_res_defer_writes()
+    println("-- shared_res loop")
+    use_shared_res_loop()
+    println("-- shared_res reassigned")
+    use_shared_res_reassigned()
+    println("-- shared_res and_cond")
+    use_shared_res_and_cond()
+    println("-- shared_res nested")
+    use_shared_res_nested()
+    println("-- shared_res lambda_own")
+    use_shared_res_lambda_own()
+}

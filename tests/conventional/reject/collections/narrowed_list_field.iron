@@ -1,0 +1,16 @@
+// expect: E0328 every build
+// An optional list field narrowed by a null test stays owned by its
+// object: returning it is not the move of a local (#2752).
+object Roster {
+    val names: [String]?
+}
+func names() -> [String] {
+    val r = Roster(["ann", "bob"])
+    if r.names != null {
+        return r.names
+    }
+    return []
+}
+func main() {
+    println("{names().len()}")
+}

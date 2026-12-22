@@ -1,0 +1,19 @@
+// expect: E0286 every build
+// An optional nocopy global narrowed by a null test outlives the call:
+// returning it is not the move of a local (#2752).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+val standing: Ticket? = Ticket(1)
+func or_new() -> Ticket {
+    if standing != null {
+        return standing
+    }
+    return Ticket(2)
+}
+func main() {
+    val t = or_new()
+    println("ticket {t.id}")
+}

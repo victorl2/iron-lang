@@ -1,0 +1,23 @@
+// expect: E0286 every build
+// A lambda returns an optional nocopy ticket of the enclosing function that
+// its own null test narrowed. The ticket stays the function's: only a
+// local of the lambda itself moves out of it (#2752).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+func run(f: func() -> Ticket) -> Ticket { return f() }
+func open_ticket() -> Ticket {
+    val found: Ticket? = Ticket(1)
+    return run(func() -> Ticket {
+        if found != null {
+            return found
+        }
+        return Ticket(2)
+    })
+}
+func main() {
+    val t = open_ticket()
+    println("ticket {t.id}")
+}
