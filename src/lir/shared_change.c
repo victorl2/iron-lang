@@ -311,6 +311,9 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
                 strcmp(name, "iron_view_ends_with") == 0 || strcmp(name, "iron_sb_len") == 0 ||
                 strncmp(name, "iron_view_load_", 15) == 0 || strncmp(name, "iron_hint_", 10) == 0))
         return true;
+    /* The range check of a `for` loop over a slice of a list (#2357):
+     * three numbers compared. */
+    if (!cf && strcmp(name, "iron_view_check_range") == 0) return true;
     /* Arithmetic the runtime does on numbers, lanes and the bytes of a
      * view (hir_to_lir.c, lower_intrinsic). */
     if (!cf && (strncmp(name, "iron_simd_", 10) == 0 || strncmp(name, "iron_t_simd_", 12) == 0 ||

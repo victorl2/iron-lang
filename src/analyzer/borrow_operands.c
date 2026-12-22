@@ -59,6 +59,7 @@
  * (IRON_OPW_LENDS, "A place lent while a function the caller gave runs"),
  * and the call that knows the function compares the two (#1534). */
 
+#include "analyzer/view_check.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
@@ -4690,7 +4691,8 @@ static bool in_map_copy(const Iron_Node *e) {
 
 /* The list a loop reads when its iterable is a view of a growable list
  * made in the loop header (`xs.view()`, `xs.view_mut()`,
- * `xs.view_mut().as_view()`): such a loop is compiled as the loop over the
+ * `xs.view_mut().as_view()`, and `xs.view().slice(a, b)` with bounds that
+ * only read): such a loop is compiled as the loop over the
  * list (#2357, for_view_list in hir_to_lir.c), so its variable is the
  * element as the variable of that loop is. NULL for any other iterable. */
 static const Iron_Node *header_view_list(const Iron_Node *e) {
@@ -4700,6 +4702,16 @@ static const Iron_Node *header_view_list(const Iron_Node *e) {
                         ((const Iron_MethodCallExpr *)e)->intrinsic == IRON_INTR_VIEW_AS_READ &&
                         ((const Iron_MethodCallExpr *)e)->arg_count == 0; depth++)
         e = ((const Iron_MethodCallExpr *)e)->object;
+    /* A slice of it made there too, with bounds that only read: the loop
+     * over the list from the one bound to the other. */
+    const Iron_MethodCallExpr *slice = iron_for_header_slice(e);
+    if (slice) {
+        e = slice->object;
+        for (int depth = 0; depth < 8 && e && e->kind == IRON_NODE_METHOD_CALL &&
+                            ((const Iron_MethodCallExpr *)e)->intrinsic == IRON_INTR_VIEW_AS_READ &&
+                            ((const Iron_MethodCallExpr *)e)->arg_count == 0; depth++)
+            e = ((const Iron_MethodCallExpr *)e)->object;
+    }
     if (!e || e->kind != IRON_NODE_METHOD_CALL) return NULL;
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
     if (mc->arg_count != 0 || !is_expression(mc->object) ||

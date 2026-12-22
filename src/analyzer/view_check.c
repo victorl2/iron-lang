@@ -27,6 +27,7 @@
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
+#include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
 
 #include <stdio.h>
@@ -1456,4 +1457,61 @@ void iron_align_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *d
         Iron_Visitor v = { .ctx = &ac, .visit_node = align_visit, .post_visit = NULL };
         iron_ast_walk(body, &v);
     }
+}
+
+/* ── The slice in the header of a `for` loop (#2357) ─────────────────────── */
+
+static bool header_slice_place(const Iron_Node *e) {
+    for (int depth = 0; e && depth < 32; depth++) {
+        if (e->kind == IRON_NODE_IDENT) return true;
+        if (e->kind != IRON_NODE_FIELD_ACCESS) return false;
+        const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
+        /* A `pub` field is read through a getter. */
+        if (fa->is_pub_access || fa->is_enum_candidate) return false;
+        e = fa->object;
+    }
+    return false;
+}
+
+static bool header_slice_bound(const Iron_Node *e, int depth) {
+    if (!e || depth > 16) return false;
+    const Iron_Type *t = expr_type((Iron_Node *)e);
+    if (!t || t->kind != IRON_TYPE_INT) return false;
+    switch ((int)e->kind) {
+    case IRON_NODE_INT_LIT:
+        return true;
+    case IRON_NODE_IDENT:
+    case IRON_NODE_FIELD_ACCESS:
+        return header_slice_place(e);
+    case IRON_NODE_BINARY: {
+        const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)e;
+        int op = (int)b->op;
+        if (op != IRON_TOK_PLUS && op != IRON_TOK_MINUS && op != IRON_TOK_STAR &&
+            op != IRON_TOK_SLASH && op != IRON_TOK_PERCENT)
+            return false;
+        return header_slice_bound(b->left, depth + 1) && header_slice_bound(b->right, depth + 1);
+    }
+    case IRON_NODE_UNARY: {
+        const Iron_UnaryExpr *u = (const Iron_UnaryExpr *)e;
+        return (int)u->op == IRON_TOK_MINUS && header_slice_bound(u->operand, depth + 1);
+    }
+    case IRON_NODE_METHOD_CALL: {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+        if (mc->arg_count != 0 || !header_slice_place(mc->object)) return false;
+        const Iron_Type *rt = expr_type(mc->object);
+        if (mc->intrinsic == IRON_INTR_VIEW_LEN) return is_view(rt);
+        return mc->is_builtin_len && rt && rt->kind == IRON_TYPE_ARRAY;
+    }
+    default:
+        return false;
+    }
+}
+
+const Iron_MethodCallExpr *iron_for_header_slice(const Iron_Node *e) {
+    if (!e || e->kind != IRON_NODE_METHOD_CALL) return NULL;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+    if (mc->intrinsic != IRON_INTR_VIEW_SLICE || mc->arg_count != 2 || !mc->object ||
+        !header_slice_bound(mc->args[0], 0) || !header_slice_bound(mc->args[1], 0))
+        return NULL;
+    return mc;
 }

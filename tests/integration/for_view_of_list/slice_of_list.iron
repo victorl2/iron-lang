@@ -1,0 +1,143 @@
+-- #2357: a `for` loop over a slice of a view of a list, both made in the
+-- loop header, with bounds that only read, is the loop over the list from
+-- the one bound to the other: it pins the list and its variable is kept
+-- as the variable of the loop over the list is. Every loop of this file
+-- is such a loop; the test requires that none is compiled as a loop over
+-- a view, then runs the file. The function value read out of a field
+-- replaces the elements the loops are reading (the program of the issue,
+-- over a slice): each round reads the element it was given.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+}
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+enum Item { Empty, One(String), Many([String]) }
+enum Tree { Leaf(String), Node(Tree, Tree) }
+func depth(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(s) -> return 1
+        Tree.Node(l, r) -> return 1 + depth(l) + depth(r)
+    }
+}
+object Row {
+    var cells: [String]
+    init(i: Int) { self.cells = [name(i), name(i + 1), name(i + 2)] }
+}
+object Store {
+    var xs: [Holder]
+    var rows: [Row]
+    var items: [Item]
+    var trees: [Tree]
+    var lo: Int
+    var hi: Int
+    var hook: func() -> Void
+    init() {
+        self.xs = [Holder(1), Holder(2), Holder(3), Holder(4)]
+        self.rows = [Row(20), Row(30), Row(40)]
+        self.items = [Item.Empty, Item.One(name(7)), Item.Many([name(8), name(9)]), Item.Empty]
+        self.trees = [Tree.Leaf(name(50)), Tree.Node(Tree.Leaf(name(51)), Tree.Leaf(name(52)))]
+        self.lo = 1
+        self.hi = 3
+        self.hook = func() {}
+    }
+    func run() {
+        for x in self.xs.view().slice(1, 3) {
+            self.hook()
+            println("{x.shape.label().upper()} {x.note}")
+        }
+        for x in self.xs.view().slice(self.lo, self.hi) {
+            self.hook()
+            println("{x.shape.label()} {x.note.upper()}")
+        }
+        for r in self.rows.view().slice(self.lo, self.rows.len()) {
+            for c in r.cells.view().slice(self.lo - 1, r.cells.len() - 1) {
+                self.hook()
+                println(c.upper())
+            }
+        }
+        for it in self.items.view_mut().slice(1, self.items.len() - 1) {
+            self.hook()
+            match it {
+                Item.Empty -> println("empty")
+                Item.One(s) -> println(s)
+                Item.Many(ss) -> println("{ss.len()} {ss[0]}")
+            }
+        }
+        for t in self.trees.view_mut().slice(0, 2).as_view() {
+            self.hook()
+            println("{depth(t)}")
+        }
+        for t in self.trees.view_mut().as_view().slice(self.hi - 2, self.hi - 1) {
+            self.hook()
+            println("{depth(t)}")
+        }
+    }
+    func first_long(from: Int, n: Int) -> String {
+        for r in self.rows.view().slice(from, self.rows.len()) {
+            for c in r.cells.view().slice(0, 2) {
+                if c.len() > n { return c }
+            }
+        }
+        return ""
+    }
+}
+var store = Store()
+var names: [String] = [name(60), name(61), name(62), name(63), name(64)]
+var turn = 0
+func chg() {
+    turn += 1
+    for i in range(4) { store.xs[i] = Holder(80 + i) }
+    for i in range(3) { store.rows[i].cells[1] = name(90 + i) }
+    if turn % 2 == 1 {
+        store.items[1] = Item.Empty
+        store.items[2] = Item.One(name(turn))
+        store.trees[0] = Tree.Leaf(name(70))
+        store.trees[1] = Tree.Leaf(name(71))
+    } else {
+        store.items[1] = Item.Many([name(turn), name(turn + 1)])
+        store.items[2] = Item.One(name(turn + 2))
+        store.trees[0] = Tree.Node(Tree.Leaf(name(72)), Tree.Node(Tree.Leaf(name(73)), Tree.Leaf(name(74))))
+        store.trees[1] = Tree.Node(Tree.Leaf(name(75)), Tree.Leaf(name(76)))
+    }
+}
+func total(xs: [Int], a: Int, b: Int) -> Int {
+    var t = 0
+    for x in xs.view().slice(a, b) {
+        if x < 0 { continue }
+        if x > 100 { break }
+        t += x
+    }
+    return t
+}
+func count[T](xs: [T], a: Int, b: Int) -> Int {
+    var n = 0
+    for x in xs.view().slice(a, b) { n += 1 }
+    return n
+}
+func main() {
+    store.hook = chg
+    store.run()
+    println(store.first_long(1, 3))
+    println(store.first_long(3, 3))
+    val n = names.len()
+    for s in names.view().slice(n / 2, n) { println(s.upper()) }
+    for s in names.view().slice(-(-1), n % 4 * 2) { println(s) }
+    for s in names.view().slice(n, n) { println(s) }
+    for s in names.view().slice(0, 0) { println(s) }
+    val v = names.view()
+    for s in names.view().slice(v.len() - 1, v.len()) { println(s) }
+    val nums = [1, 2, -3, 4, 500, 6]
+    println("{total(nums, 0, 6)} {total(nums, 2, 2)} {total(nums, 5, 6)} {total(nums, 1, 4)}")
+    println("{count(nums, 1, 5)} {count(names, 0, 5)} {count(store.xs, 2, 3)}")
+}

@@ -2,14 +2,18 @@
 -- #2357: the views a `for` loop still reads as views, because no list is
 -- named in the loop header or because the loop over what is named does
 -- something else (a loop over an array of fixed size or a bounded vector
--- reads a copy of its own). They run as before.
+-- reads a copy of its own). They run as before. A slice made in the loop
+-- header stays a view when a bound of it runs code (a call) or when it is
+-- a slice of a slice.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func first() -> Int { return 1 }
 func show(v: View[String]) {
     for s in v { println(s.upper()) }
 }
 func main() {
     val xs: [String] = [name(1), name(2), name(3), name(4)]
-    for s in xs.view().slice(1, 3) { println(s) }
+    for s in xs.view().slice(first(), 3) { println(s) }
+    for s in xs.view().slice(0, 4).slice(1, 3) { println("{s.len()}") }
     val v = xs.view()
     for s in v { println("{s.len()}") }
     show(xs.view())

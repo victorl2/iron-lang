@@ -41,6 +41,10 @@
 #     stops it" is one whose list is added to under a loop over a view of
 #     it made in the loop header: that loop is the loop over the list and
 #     pins it (#2357), so the program stops there and reads nothing freed.
+#     for_element_by_view_slice_grows and _slice_arm are the same for a
+#     slice of such a view made in the loop header, which is the loop over
+#     the list from the one bound to the other (#2357): the first stops at
+#     the pin, the second runs clean, its arm holding the payload.
 #     for_element_shared_field* (a `shared` list kept in a field, changed
 #     in the body of its loop: an error on every build) and
 #     for_element_by_shared_field_method, _by_interface_*, _by_function_*
@@ -237,7 +241,8 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         for_element_by_method_grows|for_element_by_view_inner_list|for_element_field|\
         for_element_inner_clear|for_element_inner_map|for_element_inner_push|for_element_object|\
         for_element_by_interface_inner_list|for_element_shared_field_inner_list|\
-        for_element_by_view_grows|for_element_by_method_relay_receiver_pop|\
+        for_element_by_view_grows|for_element_by_view_slice_grows|\
+        for_element_by_method_relay_receiver_pop|\
         for_element_by_bounded_callee)
             expect=stops ;;
         *)
@@ -277,7 +282,7 @@ done
 [ "${always}" -ge 33 ] || fail "only ${always} fixtures that are errors on every build"
 [ "${called}" -ge 97 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -ge 78 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
-[ "${stopped}" -eq 12 ] || fail "${stopped} fixtures stopped at the pin, expected 12"
+[ "${stopped}" -eq 13 ] || fail "${stopped} fixtures stopped at the pin, expected 13"
 [ "${unkept}" -eq 21 ] || fail "${unkept} fixtures not kept, expected 21"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
 

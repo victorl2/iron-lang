@@ -23,6 +23,8 @@
 #include "analyzer/list_ownership.h"
 #include "analyzer/global_order.h"
 #include "analyzer/typecheck.h"
+#include "analyzer/view_check.h"
+#include "analyzer/intrinsics.h"
 #include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
@@ -1945,6 +1947,15 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 
             IronHIR_Stmt *s = iron_hir_stmt_for(mod, loop_var, iterable,
                                                   body_blk, span);
+            /* A slice made in the header whose bounds only read (#2357). */
+            {
+                const Iron_Node *it = fs->iterable;
+                for (int depth = 0; depth < 8 && it && it->kind == IRON_NODE_METHOD_CALL &&
+                                    ((const Iron_MethodCallExpr *)it)->intrinsic == IRON_INTR_VIEW_AS_READ &&
+                                    ((const Iron_MethodCallExpr *)it)->arg_count == 0; depth++)
+                    it = ((const Iron_MethodCallExpr *)it)->object;
+                s->for_loop.header_slice = iron_for_header_slice(it) != NULL;
+            }
             iron_hir_block_add_stmt(loop_blk, s);
             if (loop_blk != blk)
                 iron_hir_block_add_stmt(blk, iron_hir_stmt_block(mod, loop_blk, span));

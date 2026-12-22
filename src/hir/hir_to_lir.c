@@ -8607,17 +8607,39 @@ static bool match_growable_list(const Iron_Type *t) {
  * grow or lose elements under it with no stop at run time, and nothing the
  * generated code does to keep the variable of a loop over a list (the pin,
  * the hold of the element, the keep for the round) was done (#2357).
+ * A slice of such a view made there as well (`xs.view().slice(a, b)`) is
+ * the same list read from `a` to `b`: the bounds are given in `from` and
+ * `to`, and the loop checks them against the count of the list as the
+ * slice does and then runs over the list from the one to the other. Only
+ * where the bounds do nothing but read (`header_slice`, which
+ * iron_for_header_slice decided on the source), so that the list is as
+ * the view found it when the loop pins it; one slice, not a slice of a
+ * slice.
  * Not a list of interface values, which is stored by implementor and is
  * read in another order by its own loop; not an array of fixed size or a
  * bounded vector, which a loop copies and a view reads in place. A view
- * that is not made in the loop header (a binding, a parameter, a slice,
- * the result of a call) names no list here and is read as a view. */
-static IronHIR_Expr *for_view_list(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *iterable) {
+ * that is not made in the loop header (a binding, a parameter, the result
+ * of a call) names no list here and is read as a view. */
+static IronHIR_Expr *for_view_list(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *iterable, bool header_slice,
+                                   IronHIR_Expr **from, IronHIR_Expr **to) {
     IronHIR_Expr *e = iterable;
+    IronHIR_Expr *lo = NULL, *hi = NULL;
+    *from = *to = NULL;
     for (int depth = 0; depth < 8 && e && e->kind == IRON_HIR_EXPR_METHOD_CALL &&
                         e->method_call.intrinsic == IRON_INTR_VIEW_AS_READ &&
                         e->method_call.arg_count == 0; depth++)
         e = e->method_call.object;
+    if (e && e->kind == IRON_HIR_EXPR_METHOD_CALL &&
+        e->method_call.intrinsic == IRON_INTR_VIEW_SLICE && e->method_call.arg_count == 2) {
+        lo = e->method_call.args[0];
+        hi = e->method_call.args[1];
+        if (!header_slice || !lo || !hi) return iterable;
+        e = e->method_call.object;
+        for (int depth = 0; depth < 8 && e && e->kind == IRON_HIR_EXPR_METHOD_CALL &&
+                            e->method_call.intrinsic == IRON_INTR_VIEW_AS_READ &&
+                            e->method_call.arg_count == 0; depth++)
+            e = e->method_call.object;
+    }
     if (!e || e->kind != IRON_HIR_EXPR_METHOD_CALL || e->method_call.arg_count != 0 ||
         (e->method_call.intrinsic != IRON_INTR_LIST_VIEW &&
          e->method_call.intrinsic != IRON_INTR_LIST_VIEW_MUT))
@@ -8661,6 +8683,8 @@ static IronHIR_Expr *for_view_list(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *iterable) 
                 return iterable;
         }
     }
+    *from = lo;
+    *to = hi;
     return list;
 }
 
@@ -10355,7 +10379,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                       iterable->method_call.intrinsic == IRON_INTR_VIEW_BLOCKS;
         IronHIR_Expr *source = blocks ? iterable->method_call.object : iterable;
         /* A loop over a view of a list is the loop over the list (#2357). */
-        if (!blocks) source = for_view_list(ctx, source);
+        IronHIR_Expr *slice_from = NULL, *slice_to = NULL;
+        if (!blocks) source = for_view_list(ctx, source, stmt->for_loop.header_slice,
+                                            &slice_from, &slice_to);
         /* A list a map lends is read in place by the whole loop: the
          * table stays pinned until the loop is left, on every way out. */
         int loan_scope_depth = 0;
@@ -10366,6 +10392,25 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         IronLIR_ValueId iterable_val = lower_expr(ctx, source);
         IronLIR_ValueId fill = blocks ? lower_expr(ctx, iterable->method_call.args[0])
                                       : IRON_LIR_VALUE_INVALID;
+        /* The bounds of a slice of the list (for_view_list), after the
+         * list as the slice evaluates them after its view. */
+        IronLIR_ValueId from_val = slice_from ? lower_expr(ctx, slice_from) : IRON_LIR_VALUE_INVALID;
+        IronLIR_ValueId to_val = slice_to ? lower_expr(ctx, slice_to) : IRON_LIR_VALUE_INVALID;
+        /* The range is checked against the count of the list as `slice`
+         * checks it against the length of the view. Before the pin, so
+         * that the pin of a loop that changes no list still goes
+         * (prune_iter_pins asks every call between the pin and its end). */
+        bool slice_checked = false;
+        if (from_val != IRON_LIR_VALUE_INVALID && to_val != IRON_LIR_VALUE_INVALID &&
+            iterable_val != IRON_LIR_VALUE_INVALID && ctx->current_block &&
+            !block_is_terminated(ctx->current_block)) {
+            Iron_Type *it = iron_type_make_primitive(IRON_TYPE_INT);
+            IronLIR_ValueId rargs[3] = { from_val, to_val,
+                iron_lir_get_field(ctx->current_func, ctx->current_block, iterable_val, "count",
+                                   it, span)->id };
+            intr_call(ctx, "iron_view_check_range", NULL, rargs, 3, NULL, false, span);
+            slice_checked = true;
+        }
         finish_statement_temps(ctx, span);
         pre_header = ctx->current_block;
         /* A temporary iterable (`for x in build()`) is owned by the loop
@@ -10499,7 +10544,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* Alloca for loop index */
         IronLIR_ValueId idx_alloca = emit_alloca_in_entry(ctx, int_type, "__for_idx", span);
         IronLIR_ValueId zero_val   = iron_lir_const_int(ctx->current_func, pre_header, 0, int_type, span)->id;
-        iron_lir_store(ctx->current_func, pre_header, idx_alloca, zero_val, span);
+        /* A loop over a slice of the list starts at its first bound. */
+        iron_lir_store(ctx->current_func, pre_header, idx_alloca,
+                       slice_checked ? from_val : zero_val, span);
 
         /* Alloca for loop variable */
         Iron_Type *elem_type = NULL;
@@ -10541,6 +10588,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             IronLIR_ValueId args[] = { count_init, lanes };
             count_init = intr_call(ctx, "iron_view_block_count", NULL, args, 2, int_type, false, span);
         }
+        /* A loop over a slice of the list ends at its second bound (both
+         * checked above, before the pin). */
+        if (slice_checked) count_init = to_val;
         iron_lir_store(ctx->current_func, pre_header, count_alloca, count_init, span);
 
         if (!block_is_terminated(pre_header)) {

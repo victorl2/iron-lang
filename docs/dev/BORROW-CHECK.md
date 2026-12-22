@@ -4510,13 +4510,18 @@ after. The rounds that paid nothing before read freed memory. A round in
 which nothing changes shared state loses the keep and its holds
 (`iron_lir_prune_round_keeps`) and pays nothing.
 
-A loop over a view made in the loop header (`for h in self.items.view()`)
+A loop over a view made in the loop header (`for h in self.items.view()`),
+or over a slice of it made there with bounds that only read
+(`for h in self.items.view().slice(a, b)`),
 is the loop over the list (#2357), so its element is held the same way
 (`borrow_for_element_gaps/view_holds_interface.iron`, which the checker
-accepts and which runs clean). Not kept, and still reading freed memory:
+accepts and which runs clean; `for_view_of_list/slice_of_list.iron`).
+Not kept, and still reading freed memory in a default build:
 the variable of a loop over a view that is not made in the loop header
-and whose element has such a part
-(`borrow_for_element_gaps/view_slice_holds_interface.iron`, #2357): such
+(a binding, a parameter, the result of a call, a slice with a bound that
+calls a function) and whose element has such a part
+(`compile_fail/borrow/view_read_by_function_value_loop_slice.iron`,
+rejected where the checker is on, #2376): such
 a view pins nothing and the list under it may move (#2204), so no address
 in it can be held. Also not kept: a loop over a
 temporary (the loop's own). A loop over an array of fixed size or a
@@ -8584,7 +8589,10 @@ interface values, `header_view_of_list`) is the loop over the list
 function value of an origin the code does not show is held against it as
 against the loop over the list, not as against a view: the program is
 accepted and stops at the pin (`for_view_list_*_by_function_value_panics`).
-A slice, a binding, a bounded vector, an array of fixed size and a `heap`
+A slice of such a view made there too, with bounds that only read, is
+that loop from the one bound to the other and is held the same way
+(#2357, `iron_for_header_slice`). Any other slice, a binding, a bounded
+vector, an array of fixed size and a `heap`
 list are read as views and are held as views. The rule for the variable
 of a loop (`note_loop` in `borrow_operands.c`, #1538) did not know such
 a loop: `for w in ws.view()` over a global with a function value read
@@ -9324,7 +9332,8 @@ Left as views, on purpose:
   has the type of the list and is a handle to it, and a loop over the
   handle does not build (#2393). `for_view_list` reads that off the
   binding (the value of the allocation, or a slot typed as a pointer);
-- a view that is not made in the loop header: a slice, a `val` bound to
+- a view that is not made in the loop header: a slice (but see below
+  for one made in the header), a `val` bound to
   a view, a view parameter, the result of a call. The code has no list
   to pin: the view may be of a list, of an array inside an object or of
   a payload, and of a buffer the list has left since. Pinning the bytes
@@ -9360,6 +9369,59 @@ The two gaps this section pinned (`view_bound_list_grows`, a loop over a
 view bound to a `val`, and `view_slice_holds_interface`, a loop over a
 slice) are rejected since #2376: a view that is not the loop itself is
 held against a function value read out of storage.
+
+**A slice made in the loop header (#2357, the decision of 2026-12-18).**
+`for x in xs.view().slice(a, b)` (with `.view_mut()`, and `.as_view()`
+before or after the slice) names its list as `for x in xs.view()` does,
+and is lowered as the loop over `xs` from `a` to `b`: `for_view_list`
+gives the two bounds beside the list, the loop evaluates the list, then
+`a`, then `b`, as the slice of the view did, checks the range against
+the count of the list with the check of `slice`
+(`iron_view_check_range`, the same message), starts its index at `a` and
+ends it at `b`. The check is before the pin, so that the pin of a loop
+that changes no list is still removed (`prune_iter_pins` asks every call
+between a pin and its end), and it is named among the calls that change
+nothing (`runtime_reads_values`, `shared_change.c`). Everything else is
+the loop over the list: the pin, the element noted for the variable, the
+keep for the round and its holds, which go by the index.
+
+Only where the bounds do nothing but read (`iron_for_header_slice`,
+`view_check.c`, asked on the source and carried to the lowering in
+`for_loop.header_slice`): a number, a name or a field (not a `pub` field
+read through a getter) of type `Int`, `len()` of a list or a
+view that is a name or a field, and `+`, `-`, `*`, `/`, `%` and the
+unary minus of those. (Not `len()` of a String, nor a bit operation or a
+conversion: such a loop stays a loop over the view.) Such a bound may stop the program and changes
+nothing, so the list is, when the loop pins it, as the view found it. A
+bound that calls a function could change the list after the view was
+taken; that loop stays a loop over the view, as a slice of a slice does.
+The two passes of the checker that know a view made in a loop header
+(`header_view_list` in `borrow_operands.c`, `header_scan_visit` in
+`borrow_structural.c`) ask the same function, so a loop is held as the
+loop over the list exactly where it is compiled as one: a function value
+of an origin the code does not show is accepted under it and stops at
+the pin or finds the element kept, where the same loop was rejected as a
+read of a view since #2376 and, in a default build, read freed memory.
+
+One bounds check per round stays in such a loop where the loop over the
+whole list has none (the index is proven below the second bound, not
+below the count).
+
+Evidence: `for_view_of_list/slice_of_list.iron` (the program of the
+issue over a slice, an enum with a list payload matched, a recursive
+enum, nested loops, the bound forms, `break`, `continue`, `return`, a
+generic function; accepted in the three modes, clean under valgrind in
+two builds, no slice of a view in its C; main's compiler rejects it with
+`strict` and its default build has 31 invalid reads);
+`v4/regressions/for_view_slice_{grown,popped,cleared,replaced}_by_function_value_panics.iron`
+stop at the pin; `compile_fail/borrow/for_element_by_view_slice_arm.iron`
+(the second program of the issue over a slice) and
+`for_element_by_view_slice_grows.iron`, built without the rule, run
+clean and stop at the pin (`borrow_for_element_memcheck.sh`);
+`for_view_of_list/read_in_place.iron` keeps a slice with a bound that
+calls a function and a slice of a slice as views, and
+`compile_fail/borrow/view_read_by_function_value_loop_slice.iron` is
+that first one, still rejected.
 
 ### Globals of a library in its consumers (#1612)
 

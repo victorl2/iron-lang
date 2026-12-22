@@ -29,3 +29,7 @@ tests/integration/v4/regressions/for_view_list_grown_by_function_value_panics.ir
 tests/integration/v4/regressions/for_view_list_popped_by_function_value_panics.iron | B3: as for_view_list_grown_by_function_value_panics, where the list loses its last element (#2357, #1740)
 tests/integration/v4/regressions/for_view_list_cleared_by_function_value_panics.iron | B3: as for_view_list_grown_by_function_value_panics, where the list is emptied (#2357, #1740)
 tests/integration/v4/regressions/for_view_list_replaced_by_function_value_panics.iron | B3: as for_view_list_grown_by_function_value_panics, where the list is replaced and its buffer freed (#2357, #1740)
+tests/integration/v4/regressions/for_view_slice_grown_by_function_value_panics.iron | B3: as for_view_list_grown_by_function_value_panics, under a loop over a slice of the view made in the loop header (#2357, #1740)
+tests/integration/v4/regressions/for_view_slice_popped_by_function_value_panics.iron | B3: as for_view_slice_grown_by_function_value_panics, where the list loses its last element (#2357, #1740)
+tests/integration/v4/regressions/for_view_slice_cleared_by_function_value_panics.iron | B3: as for_view_slice_grown_by_function_value_panics, where the list is emptied (#2357, #1740)
+tests/integration/v4/regressions/for_view_slice_replaced_by_function_value_panics.iron | B3: as for_view_slice_grown_by_function_value_panics, where the list is replaced and its buffer freed (#2357, #1740)
