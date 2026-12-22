@@ -2836,6 +2836,16 @@ static bool instr_may_stop(IronLIR_Func *fn, IronLIR_Instr *in) {
     }
 }
 
+typedef struct { const Iron_Type *key; bool value; } InlineArrayTypes;
+
+static bool type_stores_inline_array(InlineArrayTypes **seen, const Iron_Type *t) {
+    ptrdiff_t at = hmgeti(*seen, t);
+    if (at >= 0) return (*seen)[at].value;
+    bool yes = iron_type_stores_inline_array(t);
+    hmput(*seen, t, yes);
+    return yes;
+}
+
 void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                                       IronLIR_OptimizeInfo *info) {
     /* Build exclusion sets for values that must NOT be inlined:
@@ -3025,6 +3035,9 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
      * operand is decided before its user. */
     struct { IronLIR_ValueId key; bool value; } *stops = NULL;
 
+    /* What iron_type_stores_inline_array said of a type, for this function. */
+    InlineArrayTypes *inline_array_types = NULL;
+
     /* Pass 2: mark eligible instructions */
     for (int bi = 0; bi < fn->block_count; bi++) {
         IronLIR_Block *blk = fn->blocks[bi];
@@ -3102,7 +3115,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                        (in->type->kind == IRON_TYPE_OBJECT || in->type->kind == IRON_TYPE_TUPLE) &&
                        (ptrdiff_t)in->id < arrlen(fn->value_table) &&
                        fn->value_table[in->id] == in &&
-                       iron_type_stores_inline_array(in->type)) {
+                       type_stores_inline_array(&inline_array_types, in->type)) {
                 ptrdiff_t use = hmgeti(use_site_pos, in->id);
                 IronLIR_Instr *user = use >= 0 ? blk->instrs[use_site_pos[use].value] : NULL;
                 if (user && user->kind == IRON_LIR_GET_FIELD && user->field.object == in->id)
@@ -3227,6 +3240,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
     hmfree(use_site_pos);
     hmfree(excluded);
     hmfree(stops);
+    hmfree(inline_array_types);
 }
 
 /* ── Strength reduction pass (Phase 17-02) ───────────────────────────────── */
