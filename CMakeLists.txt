@@ -2588,6 +2588,19 @@ if(NOT WIN32)
             SKIP_REGULAR_EXPRESSION "borrow_tsan SKIP"
             TIMEOUT 600
         )
+        # A turn of a parallel `for` reads and writes its own element of an
+        # array of fixed size where it lies (#2418, #2428): every place of
+        # the array by kind of element and access, accepted in the three
+        # modes, built with the thread sanitizer at -O0 and run without a
+        # report, printing what the loop without `parallel` prints. One
+        # program in five here; the whole matrix (matrix.py without
+        # --stride) when the lowering of an element access changes.
+        add_test(NAME test_fixed_array_turn_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/fixed_array_turn/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/fixed_array_turn_matrix -j 4 --stride 5)
+        set_tests_properties(test_fixed_array_turn_matrix PROPERTIES
+            LABELS "integration;codegen;tsan" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "fixed_array_turn_matrix (OK|SKIPPED)")
         # What a `threadsafe func` does (#2175): the reject fixtures in the
         # three modes, and each one a second thread runs races under the
         # thread sanitizer when the rule is off.
