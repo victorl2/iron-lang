@@ -1,0 +1,46 @@
+-- B3 (#2357, #2414), not followed: a function value read out of a field,
+-- which the rule does not follow to an array behind `self` (#2289),
+-- replaces the elements under a loop over a view of the array. The round
+-- over a view keeps nothing of an interface value in the element: the
+-- variable reads the value that was released.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+}
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+object Store {
+    var xs: [Holder; 2]
+    var f: func() -> Void
+    init() {
+        self.xs = [Holder(1), Holder(2)]
+        self.f = func() {}
+    }
+    //iron:borrow
+    func run() {
+        for s in self.xs.view() {
+            self.f()
+            println("{s.shape.label().upper()} {s.note}")
+        }
+    }
+}
+var store = Store()
+func chg() {
+    store.xs[0] = Holder(8)
+    store.xs[1] = Holder(9)
+}
+//iron:borrow
+func main() {
+    store.f = chg
+    store.run()
+}

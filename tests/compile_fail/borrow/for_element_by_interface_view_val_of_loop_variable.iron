@@ -1,0 +1,41 @@
+-- B3 (#2414): a view of a list in the variable of an outer loop, bound in
+-- a round of that loop, and a loop over it. Its variable is an element of
+-- `gs[..].names`, which the copy the outer variable is does not hold: a
+-- method called through an interface replaces those elements before the
+-- round reads its variable. (Built without the rule, it reads freed
+-- memory.)
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    init(i: Int) { self.shape = Circle(name(i)) }
+}
+object Grp {
+    var names: [Holder]
+    init(i: Int) { self.names = [Holder(i), Holder(i + 1)] }
+}
+var gs: [Grp] = [Grp(1), Grp(2)]
+interface Change { func go() -> Void }
+object Doer impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+        gs[0].names[0] = Holder(8)
+        gs[0].names[1] = Holder(8)
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Doer()
+    for g in gs {
+        val v = g.names.view()
+        for s in v {
+            c.go()
+            println(s.shape.label().upper())
+        }
+    }
+}

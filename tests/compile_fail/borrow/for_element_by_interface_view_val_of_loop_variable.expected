@@ -1,0 +1,1 @@
+error[E0377]: `s` is an element of `gs[..].names` as it sits there, and that element may be changed before this round of the loop is done with `s`

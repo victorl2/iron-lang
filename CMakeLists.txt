@@ -4427,6 +4427,24 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_matrix (OK|SKIPPED)")
     endif()
+    # A loop over a view is held as the loop over what it is a view of,
+    # whoever makes the change (#2414): the kind of list, where it is, how
+    # the loop names the view, the route of the change (a method through
+    # an interface, a function value read out of a field, a callee), the
+    # change, before or after the read of the variable and the kind of
+    # element. E0377 where the element is changed before the read by a
+    # route the rule follows; no memory error in what is accepted, but
+    # for the cells named with their issue. One program in twenty-three
+    # here; the whole matrix (matrix.py without --stride) when the rule of
+    # the loop variable or the keep of a round over a view changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_for_view_route_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_view_route/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_view_route_matrix -j 4 --stride 23)
+        set_tests_properties(test_for_view_route_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_view_route_matrix (OK|SKIPPED)")
+    endif()
     # The copy a loop over an array of fixed size or a bounded vector reads
     # owns what it copied (#2136): every kind of element such a copy is
     # made for, by container, where the array is, the route of the change,

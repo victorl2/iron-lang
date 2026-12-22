@@ -1,0 +1,48 @@
+-- B3 (#2414): the view is bound to a `val` before the loop and is a view
+-- of an array of fixed size in a field of a global: a method called
+-- through an interface assigns the array before the round reads its
+-- variable. (Built without the rule, it reads freed memory.)
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+}
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+object Crate {
+    var n: Int
+    var xs: [Holder; 2]
+    init() {
+        self.n = 1
+        self.xs = [Holder(1), Holder(2)]
+    }
+}
+var g: Crate = Crate()
+interface Change {
+    func go() -> Void
+}
+object Doer impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+    g.xs = [Holder(7), Holder(8)]
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Doer()
+    val v = g.xs.view()
+    for s in v {
+        c.go()
+        println("{s.shape.label().upper()} {s.note}")
+    }
+}

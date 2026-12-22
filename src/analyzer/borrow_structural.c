@@ -520,6 +520,10 @@ static const Iron_Node *view_origin_of(const Iron_Node *e, bool text) {
 
 static const Iron_Node *view_origin(const Iron_Node *e) { return view_origin_of(e, false); }
 
+/* For the rule of the variable of a loop (note_loop in borrow_operands.c):
+ * the two rules name a view by one source. */
+const Iron_Node *iron_borrow_view_origin(const Iron_Node *e) { return view_origin(e); }
+
 /* The list or the array a view-typed expression is a view of, when B3 can
  * name it: view_origin(), which must be a list or an array (not a String),
  * or a view parameter, which is a view of a list of the caller's that this

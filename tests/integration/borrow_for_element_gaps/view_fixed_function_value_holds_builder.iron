@@ -1,0 +1,42 @@
+-- B3 (#2539, #2414), not followed: a function value read out of a field,
+-- which the rule does not follow to an array behind `self` (#2289), adds
+-- to the builder of each element under a loop over a view of the array.
+-- The round keeps nothing of a builder: the variable goes on with the
+-- buffer the builder left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+object Store {
+    var xs: [Row; 2]
+    var f: func() -> Void
+    init() {
+        self.xs = [Row(1), Row(2)]
+        self.f = func() {}
+    }
+    //iron:borrow
+    func run() {
+        val v = self.xs.view()
+        for s in v {
+            self.f()
+            val b = s.sb.bytes()
+            println("{b[0]}")
+        }
+    }
+}
+var store = Store()
+func chg() {
+    for i in range(400) { store.xs[0].sb.push_str("more text for the builder") }
+    for i in range(400) { store.xs[1].sb.push_str("more text for the builder") }
+}
+//iron:borrow
+func main() {
+    store.f = chg
+    store.run()
+}
