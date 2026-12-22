@@ -170,7 +170,9 @@ tagged release. History: 8.0.0 (the packages of `v8.0.0-alpha`) was uploaded
 by hand on 2026-12-15. Of 8.0.1, `darwin-arm64` and `linux-x64` were uploaded
 by hand and `darwin-x64` and `win32-x64` by the workflow, started by hand
 (run 49699754485, 2026-12-16), which proved the token exchange and the
-upload.
+upload. 9.0.0 (the packages of `v9.0.0-alpha`) is not uploaded: nothing
+started the workflow for that release, and whether to start it by hand is
+decided on #2678.
 
 ### What the workflow does
 
@@ -234,10 +236,19 @@ Nothing else in the repository can publish: no other workflow has
 
 ### Not exercised yet
 
-The `workflow_run` start after a real release, and the `vscode-packages` job
-of `release.yml` that builds and attaches the four packages, have never run.
-The first tagged release after `v8.0.0-alpha` is the first run of both; step
-9 of the [release runbook](release-runbook.md) says what to look at.
+The `workflow_run` start has never published a release. `v9.0.0-alpha` was
+the first tagged release after it was written, and it did not apply there:
+the Release run of the `release` event failed in `test`, and the run that
+built the packages (50783117430, 2026-12-21) was started by hand and ended
+`failure`, because one macOS job was never given a runner (#2678). Every
+**Publish extension** run after the two was `skipped`, as the conditions
+below say. The next tagged release whose Release run succeeds as a whole is
+the first run of this start; step 9 of the
+[release runbook](release-runbook.md) says what to look at.
+
+The `vscode-packages` job of `release.yml` has run once for a release, in
+that same run: it built and attached the four packages of 9.0.0, and
+`publish-plan.mjs` accepts all four.
 
 ### What stops automatic publishing
 
