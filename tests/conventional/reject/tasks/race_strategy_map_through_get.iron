@@ -1,0 +1,65 @@
+// expect: E0379
+// A map of strategies by name in a `var`: a task feeds one strategy the
+// morning bars through `get` while the starter feeds the same strategy
+// the afternoon bars, both changing the value the map keeps.
+interface Strategy {
+    func on_bar(close: Int)
+    readonly func position() -> Int
+}
+
+object Momentum impl Strategy {
+    var last: Int
+    var held: Int
+    var trail: [Int]
+
+    init() {
+        self.last = 0
+        self.held = 0
+        self.trail = []
+    }
+
+    func on_bar(close: Int) {
+        if close > self.last {
+            self.held += 1
+        }
+        self.last = close
+        self.trail.push(close)
+    }
+
+    readonly func position() -> Int {
+        return self.held
+    }
+}
+
+object Flat impl Strategy {
+    var bars: Int
+
+    init() {
+        self.bars = 0
+    }
+
+    func on_bar(close: Int) {
+        self.bars += 1
+    }
+
+    readonly func position() -> Int {
+        return 0
+    }
+}
+
+func main() {
+    var strategies = Map[String, Strategy]()
+    strategies.put("momentum", Momentum())
+    strategies.put("flat", Flat())
+    val morning = spawn("morning") {
+        for bar in range(100000) {
+            strategies.get("momentum").on_bar(bar % 17)
+        }
+        return 100000
+    }
+    for bar in range(100000) {
+        strategies.get("momentum").on_bar(bar % 13)
+    }
+    val n = await morning
+    println("{n} bars, position {strategies.get("momentum").position()}")
+}

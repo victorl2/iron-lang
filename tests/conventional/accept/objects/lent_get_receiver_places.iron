@@ -1,0 +1,273 @@
+// A method that changes its receiver, called on what `get` lends, changes
+// the value where the list or the map keeps it (#1832, #2410): an
+// interface value, an object that holds one, a `nocopy` object and an
+// object with a list of interface values, in a list and in a map, and a
+// part of such a value.
+interface Handler {
+    func run() -> Int
+    readonly func seen() -> Int
+}
+
+object Adder impl Handler {
+    var total: Int
+    init() {
+        self.total = 0
+    }
+    func run() -> Int {
+        self.total += 1
+        return self.total
+    }
+    readonly func seen() -> Int {
+        return self.total
+    }
+}
+
+object Tick impl Handler {
+    var n: Int8
+    init() {
+        self.n = 0
+    }
+    func run() -> Int {
+        self.n += 1
+        return Int(self.n)
+    }
+    readonly func seen() -> Int {
+        return Int(self.n)
+    }
+}
+
+object Slot {
+    var h: Handler
+    var runs: Int
+    init() {
+        self.h = Adder()
+        self.runs = 0
+    }
+    func run() -> Int {
+        self.runs += 1
+        return self.h.run()
+    }
+}
+
+nocopy object Token {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    drop {
+        println("drop token {self.n}")
+    }
+}
+
+object Holder {
+    var tok: Token
+    var swaps: Int
+    init(n: Int) {
+        self.tok = Token(n)
+        self.swaps = 0
+    }
+    func swap(n: Int) {
+        self.tok = Token(n)
+        self.swaps += 1
+    }
+}
+
+nocopy object Counter {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func bump() -> Int {
+        self.n += 1
+        return self.n
+    }
+}
+
+object Bag {
+    var hs: [Handler]
+    var n: Int
+    init() {
+        self.hs = [Adder(), Tick()]
+        self.n = 0
+    }
+    func run() -> Int {
+        self.n += 1
+        for i in range(self.hs.len()) {
+            val r = self.hs[i].run()
+        }
+        return self.n
+    }
+}
+
+object Rack {
+    var fixed: [Slot; 1]
+    var bounded: [Handler; <=4]
+    init() {
+        self.fixed = [Slot()]
+        self.bounded = [Adder(), Tick()]
+    }
+}
+
+object Doc {
+    var text: StringBuilder
+    init() {
+        self.text = StringBuilder.new()
+    }
+}
+
+func fresh_rows() -> [[Holder]] {
+    var row: [Holder] = []
+    row.push(Holder(40))
+    row.push(Holder(41))
+    var rows: [[Holder]] = []
+    rows.push(row.take())
+    return rows.take()
+}
+
+func fresh_holder_maps() -> [Map[String, Holder]] {
+    var maps: [Map[String, Holder]] = []
+    maps.push(Map[String, Holder]())
+    maps[0].put("m", Holder(70))
+    return maps.take()
+}
+
+// A generic function: the functions of the program are checked once more
+// for each type it is used with.
+func same[T](x: T) -> T {
+    return x
+}
+
+func fresh_holders() -> [Holder] {
+    var hs: [Holder] = []
+    hs.push(Holder(30))
+    return hs.take()
+}
+
+object Desk {
+    var slots: Map[String, Slot]
+    var bags: [Bag]
+    init() {
+        self.slots = Map[String, Slot]()
+        self.slots.put("a", Slot())
+        self.bags = [Bag()]
+    }
+    func work() -> Int {
+        val a = self.slots.get("a").run()
+        val b = self.slots.get("a").h.run()
+        val c = self.bags.get(0).run()
+        return a + b + c
+    }
+}
+
+func drive(var hs: [Handler], var by_name: Map[String, Handler]) -> Int {
+    return hs.get(0).run() + hs.get_unchecked(1).run() + by_name.get("add").run() +
+           by_name.get("tick").run()
+}
+
+func main() {
+    var hs: [Handler] = [Adder(), Tick()]
+    var by_name = Map[String, Handler]()
+    by_name.put("add", Adder())
+    by_name.put("tick", Tick())
+    val d1 = drive(hs, by_name)
+    val d2 = drive(hs, by_name)
+    println("handlers {d1} {d2} list {hs.get(0).seen()} {hs.get(1).seen()} map {by_name.get("add").seen()} {by_name.get("tick").seen()}")
+
+    var slots: [Slot] = [Slot()]
+    var slot_map = Map[Int, Slot]()
+    slot_map.put(7, Slot())
+    val s1 = slots.get(0).run() + slots.get(0).run() + slots.get(0).h.run()
+    val s2 = slot_map.get(7).run() + slot_map.get(7).run() + slot_map.get(7).h.run()
+    println("slots {s1} {slots.get(0).runs} {slots.get(0).h.seen()} map {s2} {slot_map.get(7).runs} {slot_map.get(7).h.seen()}")
+
+    var counters: [Counter] = []
+    counters.push(Counter())
+    var counter_map = Map[String, Counter]()
+    counter_map.put("c", Counter())
+    val c1 = counters.get(0).bump() + counters.get(0).bump()
+    val c2 = counter_map.get("c").bump() + counter_map.get("c").bump()
+    println("counters {c1} {counters.get(0).n} map {c2} {counter_map.get("c").n}")
+
+    var bags: [Bag] = [Bag()]
+    var bag_map = Map[String, Bag]()
+    bag_map.put("b", Bag())
+    val b1 = bags.get(0).run() + bags.get(0).run()
+    val b2 = bag_map.get("b").run() + bag_map.get("b").run()
+    println("bags {b1} {bags.get(0).n} {bags.get(0).hs.get(0).seen()} {bags.get(0).hs.get(1).seen()} map {b2} {bag_map.get("b").n} {bag_map.get("b").hs.get(0).seen()} {bag_map.get("b").hs.get(1).seen()}")
+
+    var holders = Map[Int, Holder]()
+    holders.put(0, Holder(10))
+    holders.get(0).swap(100)
+    println("holder {holders.get(0).tok.n} swaps {holders.get(0).swaps}")
+    var holder_list: [Holder] = []
+    holder_list.push(Holder(20))
+    holder_list.get(0).swap(200)
+    println("holder {holder_list.get(0).tok.n} swaps {holder_list.get(0).swaps}")
+
+    // a part in an array of fixed size or a bounded vector of the value
+    var racks = Map[String, Rack]()
+    racks.put("r", Rack())
+    var rack_list: [Rack] = [Rack()]
+    val r1 = racks.get("r").fixed[0].run() + racks.get("r").fixed[0].h.run() +
+             racks.get("r").bounded[1].run() + racks.get("r").bounded.get(1).run()
+    val r2 = rack_list.get(0).fixed[0].run() + rack_list.get(0).fixed[0].h.run() +
+             rack_list.get(0).bounded[1].run() + rack_list.get(0).bounded.get(1).run()
+    println("racks {r1} {racks.get("r").fixed[0].runs} {racks.get("r").bounded[1].seen()} list {r2} {rack_list.get(0).fixed[0].runs} {rack_list.get(0).bounded[1].seen()}")
+
+    // a list that is a temporary lives until the statement ends
+    fresh_holders().get(0).swap(300)
+    println("after fresh")
+    fresh_holders()[0].swap(301)
+    println("after fresh subscript")
+
+    // one get after another: a list of lists, a map of lists, a list of maps
+    var rows: [[Holder]] = fresh_rows()
+    rows.get(0).get(1).swap(410)
+    var row_map = Map[String, [Holder]]()
+    row_map.put("r", [Holder(50)])
+    row_map.get("r").get(0).swap(500)
+    var map_list: [Map[String, Holder]] = []
+    map_list.push(Map[String, Holder]())
+    map_list[0].put("m", Holder(60))
+    map_list.get(0).get("m").swap(600)
+    println("chains {rows.get(0).get(1).tok.n} {row_map.get("r").get(0).tok.n} {map_list.get(0).get("m").tok.n} {same(3)}")
+    fresh_rows().get(0).get(1).swap(411)
+    println("after fresh rows")
+    fresh_holder_maps()[0].get("m").swap(700)
+    fresh_holder_maps().get(0).get("m").swap(701)
+    println("after fresh maps")
+
+    // the call as an operand of another call
+    var seen: [Int] = []
+    seen.push(by_name.get("add").run())
+    var counts = Map[Int, Int]()
+    counts.put(by_name.get("add").run(), 1)
+    for i in range(hs.get(0).run() - hs.get(0).run() + 2) {
+        seen.push(i)
+    }
+    println("operands {seen.len()} {counts.len()} {by_name.get("tick").run()}")
+
+    // library types that are not copied
+    var builders: [StringBuilder] = []
+    builders.push(StringBuilder.new())
+    var builder_map = Map[String, StringBuilder]()
+    builder_map.put("b", StringBuilder.new())
+    var docs: [Doc] = []
+    docs.push(Doc())
+    builders.get(0).push_str("0123456789abcdef0123456789abcdef")
+    builder_map.get("b").push_str("0123456789abcdef0123456789abcdef")
+    docs.get(0).text.push_str("0123456789abcdef0123456789abcdef")
+    println("builders {builders.get(0).len()} {builder_map.get("b").len()} {docs.get(0).text.len()}")
+    var boxes: [Box[Int]] = []
+    boxes.push(Box(5))
+    var box_map = Map[String, Box[Int]]()
+    box_map.put("x", Box(6))
+    boxes.get(0).free()
+    box_map.get("x").free()
+    println("boxes {boxes.get(0).is_null()} {box_map.get("x").is_null()}")
+
+    var desk = Desk()
+    val w1 = desk.work()
+    val w2 = desk.work()
+    println("desk {w1} {w2} {desk.slots.get("a").runs} {desk.slots.get("a").h.seen()} {desk.bags.get(0).n}")
+}

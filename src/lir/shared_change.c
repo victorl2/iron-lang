@@ -283,7 +283,8 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
     /* Taking and letting go of the pin of a map (a held operand, a value a
      * getter lends) changes the pin table and no place of the program. */
     if (in->call.arg_count == 1 &&
-        (strcmp(name, "__hash.pin") == 0 || strcmp(name, "iron_list_iter_unpin") == 0))
+        (strcmp(name, "__hash.pin") == 0 || strcmp(name, "__hash.pin_lent") == 0 ||
+         strcmp(name, "iron_list_iter_unpin") == 0))
         return true;
     if (in->call.arg_count == 1 &&
         ((strncmp(name, "Iron_List_", 10) == 0 &&

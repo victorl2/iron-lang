@@ -4904,8 +4904,9 @@ static void emit_hash_glue(EmitCtx *ctx, const Iron_Type *t, const char *name, b
                             defer ? "IRON_HMAP_FUNCS" : "IRON_HMAP_DEFINE", name, k_c, v_c);
         iron_strbuf_appendf(&body,
             "#define %s_get(m, ...) %s_get_at((m), (__VA_ARGS__), IRON_SITE)\n"
-            "#define %s_lend(m, ...) %s_lend_at((m), (__VA_ARGS__), IRON_SITE)\n",
-            name, name, name, name);
+            "#define %s_lend(m, ...) %s_lend_at((m), (__VA_ARGS__), IRON_SITE)\n"
+            "#define %s_lend_ref(m, ...) %s_lend_ref_at((m), (__VA_ARGS__), IRON_SITE)\n",
+            name, name, name, name, name, name);
     } else {
         iron_strbuf_appendf(&body, "%s(%s, %s)\n",
                             defer ? "IRON_HSET_FUNCS" : "IRON_HSET_DEFINE", name, k_c);

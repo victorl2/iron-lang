@@ -102,6 +102,13 @@ func nested_param(xss: [[Handler]], m: Map[String, [Handler]]) -> Int {
     val c = m.get("a")[0].run() // E0235
     return a + b + c
 }
+func array_values(var fixed: Map[String, [Slot; 2]], var bounded: Map[String, [Handler; <=4]],
+                 var lists: [[Slot; 2]]) -> Int {
+    val a = fixed.get("a")[0].run() // E0235
+    val b = fixed.get("a").get(1).run() // E0235
+    val c = bounded.get("a")[0].run() // E0235
+    return a + b + c + lists.get(0)[0].run()
+}
 func var_params(var xs: [Handler], var m: Map[String, Handler], var bs: [Bag]) -> Int {
     return xs.get(0).run() + m.get("a").run() + bs.get(0).hs.get(0).run()
 }

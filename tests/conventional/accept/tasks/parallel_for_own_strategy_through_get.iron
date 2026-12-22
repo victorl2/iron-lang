@@ -1,0 +1,72 @@
+// Every turn of a parallel loop runs its own strategy, reached through
+// `get` with the loop variable, and reads back what that strategy kept:
+// no turn touches another turn's element.
+interface Strategy {
+    func on_bar(close: Int)
+    readonly func position() -> Int
+}
+
+object Momentum impl Strategy {
+    var last: Int
+    var held: Int
+    var trail: [Int]
+
+    init() {
+        self.last = 0
+        self.held = 0
+        self.trail = []
+    }
+
+    func on_bar(close: Int) {
+        if close > self.last {
+            self.held += 1
+        }
+        self.last = close
+        self.trail.push(close)
+    }
+
+    readonly func position() -> Int {
+        return self.held
+    }
+}
+
+object Flat impl Strategy {
+    var bars: Int
+
+    init() {
+        self.bars = 0
+    }
+
+    func on_bar(close: Int) {
+        self.bars += 1
+    }
+
+    readonly func position() -> Int {
+        return 0
+    }
+}
+
+func main() {
+    var strategies: [Strategy] = []
+    var positions: [Int] = []
+    for i in range(16) {
+        if i % 4 == 3 {
+            strategies.push(Flat())
+        } else {
+            strategies.push(Momentum())
+        }
+        positions.push(0)
+    }
+    for i in range(16) parallel {
+        for bar in range(50) {
+            strategies.get(i).on_bar((bar * (i + 3)) % 17)
+        }
+        strategies[i].on_bar(100)
+        positions[i] = strategies.get(i).position()
+    }
+    var total = 0
+    for p in positions {
+        total += p
+    }
+    println("positions {positions.len()} total {total} first {strategies.get(0).position()} flat {strategies.get(3).position()}")
+}

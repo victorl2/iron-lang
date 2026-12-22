@@ -2763,7 +2763,17 @@ it, 6.8 and 9.10) is still in its collection, so a mutating method called
 on it, or on a part of it, needs a collection that can be changed, as
 `xs[i].run()` does: on a `val` list or map, on a parameter that is not
 `var` and on a field of `self` in a `readonly` method,
-`handlers.get(i).run()` is `E0235`.
+`handlers.get(i).run()` is `E0235`.<!-- unreleased --> Where the collection can be
+changed, the method changes the value the collection holds
+(`handlers.get(name).run()` on a `Map[String, Handler]` runs the handler
+the map keeps). While the method runs on a value a map lends, the map
+cannot change: a `put`, `remove` or `clear` of it from inside the method
+is a panic, as in a `for` loop over what `get` lends. A value is not
+changed this way while a `for (k, v) in m` loop over the map lends its
+values to the body: written in the body of a loop over that map the call
+is `E0346`, and reached any other way (a function the body calls, a map
+named by a field) it is the same panic. To change every value, loop over `m.keys()` and reach each one
+with `m.get(k)`.<!-- /unreleased -->
 A write of a
 `var` parameter is an assignment to it, to a field of it or to an element
 of it, a call on it or on a part of it that may change it (a method of a
@@ -9920,7 +9930,10 @@ func main() {
 
 Every other iteration writes its own element at the same time, so a body
 that writes `xs[i]` may use `xs` as `xs[i]` and by `len()`, and in no
-other way (`E0208`): an index that is not the loop variable alone
+other way (`E0208`)<!-- unreleased --> (`xs.get(i)` and `xs.get_unchecked(i)` name the
+element `xs[i]` here, to change it by a method and to read it; the value
+of a map that `m.get(k)` lends is in a table every iteration shares, so
+no iteration may change it by a method)<!-- /unreleased -->: an index that is not the loop variable alone
 (`xs[0]`, `xs[i - 1]`, `xs[j]`), a loop over `xs`, and `xs` or the value
 that holds it given to a call may all reach an element that another
 iteration is writing. What is apart from the list may be used: another

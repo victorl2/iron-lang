@@ -1,0 +1,12 @@
+// expect: E0370 every build
+// A text buffer kept in a map is doubled by appending its own bytes: the
+// buffer grows while the view of its old bytes is being copied.
+func main() {
+    var buffers = Map[String, StringBuilder]()
+    buffers.put("log", StringBuilder.new())
+    for i in range(10) {
+        buffers.get("log").push_str("0123456789abcdef")
+    }
+    buffers.get("log").push_bytes(buffers.get("log").bytes())
+    println("{buffers.get("log").len()}")
+}

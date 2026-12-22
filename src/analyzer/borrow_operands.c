@@ -3433,7 +3433,10 @@ static const char *operation_word(const Iron_Node *op) {
     switch ((int)op->kind) {
         case IRON_NODE_BINARY: return "operator";
         case IRON_NODE_INTERP_STRING: return "string interpolation";
-        case IRON_NODE_INDEX: case IRON_NODE_SLICE: return "subscript";
+        /* (a subscript made of a `get` is written as a call, #1832) */
+        case IRON_NODE_INDEX:
+            return ((const Iron_IndexExpr *)op)->lent_get ? "call" : "subscript";
+        case IRON_NODE_SLICE: return "subscript";
         case IRON_NODE_ASSIGN: return "assignment";
         default: return "call";
     }

@@ -521,7 +521,7 @@ void ilsp_facade_signature_help(struct IronLsp_Server    *server,
     FindCallCtx ctx = { doc, cursor_byte, NULL, 0 };
     Iron_Visitor v = { .ctx = &ctx, .visit_node = find_call_visit, .post_visit = NULL };
     for (int i = 0; i < program->decl_count; i++) {
-        if (program->decls[i]) iron_ast_walk(program->decls[i], &v);
+        if (program->decls[i]) iron_ast_walk_source(program->decls[i], &v);
     }
     if (!ctx.best) goto done;
 

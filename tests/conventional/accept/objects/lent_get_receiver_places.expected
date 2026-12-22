@@ -1,0 +1,38 @@
+handlers 4 8 list 2 2 map 2 2
+slots 6 2 3 map 6 2 3
+counters 3 2 map 3 2
+bags 3 2 2 2 map 3 2 2 2
+drop token 10
+holder 100 swaps 1
+drop token 20
+holder 200 swaps 1
+racks 6 1 2 list 6 1 2
+drop token 30
+drop token 300
+after fresh
+drop token 30
+drop token 301
+after fresh subscript
+drop token 41
+drop token 50
+drop token 60
+chains 410 500 600 3
+drop token 41
+drop token 40
+drop token 411
+after fresh rows
+drop token 70
+drop token 700
+drop token 70
+drop token 701
+after fresh maps
+operands 2 1 3
+builders 32 32 32
+boxes true true
+desk 4 9 2 4 2
+drop token 600
+drop token 500
+drop token 40
+drop token 410
+drop token 200
+drop token 100

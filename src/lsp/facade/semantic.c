@@ -417,7 +417,7 @@ uint32_t *ilsp_facade_semantic_tokens(IronLsp_Server *server, IronLsp_Document *
             /* Instances of generics repeat their template's spans. */
             if (d && !(d->span.end_line && d->span.end_line - 1 < first_line) &&
                 !(d->span.line && d->span.line - 1 > last_line))
-                iron_ast_walk(d, &v);
+                iron_ast_walk_source(d, &v);
         }
         size_t n = (size_t)arrlen(c.toks);
         sort_tokens(c.toks, n);
@@ -653,7 +653,7 @@ IronLsp_InlayHint *ilsp_facade_inlay_hints(IronLsp_Server *server, IronLsp_Docum
                       param_names, binding_types };
         Iron_Visitor v = { .ctx = &c, .visit_node = hint_visit, .post_visit = NULL };
         for (int i = 0; i < program->decl_count; i++) {
-            if (program->decls[i]) iron_ast_walk(program->decls[i], &v);
+            if (program->decls[i]) iron_ast_walk_source(program->decls[i], &v);
         }
         size_t n = (size_t)arrlen(c.hints);
         if (n > 0) qsort(c.hints, n, sizeof(IronLsp_InlayHint), cmp_hint);

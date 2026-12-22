@@ -548,7 +548,7 @@ static void emit_scope_locals(IronLsp_CompletionCandidate  **out_arr,
     Iron_Node *fn = enclosing_func(program, c.line, c.col);
     if (!fn) return;
     Iron_Visitor v = { .ctx = &c, .visit_node = locals_visit, .post_visit = locals_post };
-    iron_ast_walk(fn, &v);
+    iron_ast_walk_source(fn, &v);
     for (ptrdiff_t i = 0; i < arrlen(c.found); i++) {
         maybe_push(out_arr, arena, c.found[i].name, c.found[i].kind,
                    ILSP_COMPLETION_BUCKET_LOCAL, c.found[i].detail,
@@ -1184,7 +1184,7 @@ static void emit_member_fields(IronLsp_CompletionCandidate **out_arr,
     }
     Iron_Visitor v = { .ctx = &f, .visit_node = receiver_visit, .post_visit = NULL };
     for (int i = 0; i < program->decl_count; i++) {
-        if (program->decls[i]) iron_ast_walk(program->decls[i], &v);
+        if (program->decls[i]) iron_ast_walk_source(program->decls[i], &v);
     }
     if (!f.best) f.best = f.by_field;
     Iron_InterfaceDecl *generic_iface = generic_receiver_constraint(

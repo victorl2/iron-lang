@@ -164,7 +164,7 @@ static bool innermost_visit(Iron_Visitor *v, Iron_Node *n) {
 static Iron_Node *descend_into(Iron_Node *decl, uint32_t line, uint32_t col) {
     InnermostCtx c = { line, col, NULL };
     Iron_Visitor v = { .ctx = &c, .visit_node = innermost_visit, .post_visit = NULL };
-    iron_ast_walk(decl, &v);
+    iron_ast_walk_source(decl, &v);
     return c.best;
 }
 

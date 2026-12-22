@@ -207,6 +207,17 @@ static void collect_local_names(ConcurrencyCtx *ctx,
 static bool method_call_mutates(ConcurrencyCtx *ctx, Iron_MethodCallExpr *mc, bool through_handle);
 
 /* Recursively walk a spawn body, recording outer-variable writes and reads. */
+/* Is the place reached through a subscript the type check made of a
+ * `get` whose value a method changes (Iron_IndexExpr.lent_get)? */
+static bool through_lent_get(const Iron_Node *n) {
+    while (n && (n->kind == IRON_NODE_FIELD_ACCESS || n->kind == IRON_NODE_INDEX)) {
+        if (n->kind == IRON_NODE_INDEX && ((const Iron_IndexExpr *)n)->lent_get) return true;
+        n = n->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)n)->object
+                                              : ((const Iron_IndexExpr *)n)->object;
+    }
+    return false;
+}
+
 static void collect_spawn_refs(ConcurrencyCtx *ctx, Iron_Node *node) {
     if (!node) return;
 
@@ -310,13 +321,25 @@ static void collect_spawn_refs(ConcurrencyCtx *ctx, Iron_Node *node) {
             bool on_type = mc->object && mc->object->kind == IRON_NODE_IDENT &&
                            ((Iron_Ident *)mc->object)->resolved_sym &&
                            ((Iron_Ident *)mc->object)->resolved_sym->sym_kind == IRON_SYM_TYPE;
+            /* (a receiver reached through a `get` that the type check
+             * read as a subscript is changed by this call: that is why it
+             * was, #1832) */
             if (root && !on_type && !name_is_local(ctx, root) &&
-                method_call_mutates(ctx, mc, false))
+                (method_call_mutates(ctx, mc, false) || through_lent_get(mc->object)))
                 arrpush(ctx->spawn_writes, root);
             collect_spawn_refs(ctx, mc->object);
             for (int i = 0; i < mc->arg_count; i++) {
                 collect_spawn_refs(ctx, mc->args[i]);
             }
+            break;
+        }
+        /* The subscript made of a `get` (#1832) names what the call it
+         * stands for named: the collection and the key. */
+        case IRON_NODE_INDEX: {
+            Iron_IndexExpr *ix = (Iron_IndexExpr *)node;
+            if (!ix->lent_get) break;
+            collect_spawn_refs(ctx, ix->object);
+            collect_spawn_refs(ctx, ix->index);
             break;
         }
         case IRON_NODE_MATCH: {
@@ -369,7 +392,10 @@ static void collect_spawn_refs(ConcurrencyCtx *ctx, Iron_Node *node) {
 static bool is_lent_item(const Iron_Node *n) { return iron_ast_lent_item_index(n) != NULL; }
 
 static bool is_item(const Iron_Node *n) {
-    return n && (n->kind == IRON_NODE_INDEX || is_lent_item(n));
+    /* (the subscript the type check makes of a map's `get` under a method
+     * that changes the value, #1832, is what a map lends: no step) */
+    if (n && n->kind == IRON_NODE_INDEX) return !((const Iron_IndexExpr *)n)->map_get;
+    return is_lent_item(n);
 }
 
 static Iron_Node *item_index(const Iron_Node *n) {
@@ -1109,6 +1135,25 @@ static bool turn_elements_visit(Iron_Visitor *v, Iron_Node *n) {
                 return false;
             }
             const Iron_Type *rt = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
+            /* `xs.get(i)` reads the element `xs[i]` names, and is compared
+             * as that place: a turn that changes its own element through
+             * `get` (read as the subscript since the type check, #1832)
+             * may read it through `get` as well. */
+            if (mc->method && mc->arg_count == 1 && rt && rt->kind == IRON_TYPE_ARRAY &&
+                (strcmp(mc->method, "get") == 0 || strcmp(mc->method, "get_unchecked") == 0) &&
+                is_turn_place(mc->object)) {
+                Iron_IndexExpr *ix = ARENA_ALLOC(t->ctx->arena, Iron_IndexExpr);
+                if (!ix) return true;   /* read as a use of the whole list */
+                memset(ix, 0, sizeof(*ix));
+                ix->span = mc->span;
+                ix->kind = IRON_NODE_INDEX;
+                ix->resolved_type = mc->resolved_type;
+                ix->object = mc->object;
+                ix->index = mc->args[0];
+                turn_use(t, (Iron_Node *)ix, false);
+                turn_walk_indexes(v, (Iron_Node *)ix);
+                return false;
+            }
             if (!mc->method || strcmp(mc->method, "len") != 0 || mc->arg_count != 0 || !rt ||
                 (rt->kind != IRON_TYPE_ARRAY && rt->kind != IRON_TYPE_VIEW) || !is_turn_place(mc->object))
                 return true;

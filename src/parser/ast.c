@@ -85,8 +85,20 @@ static void walk_children(Iron_Node **children, int count, Iron_Visitor *v) {
 
 /* ── Main walk ───────────────────────────────────────────────────────────── */
 
+/* Set while iron_ast_walk_source runs on this thread. */
+static _Thread_local bool walk_source_form;
+
+void iron_ast_walk_source(Iron_Node *root, Iron_Visitor *v) {
+    bool was = walk_source_form;
+    walk_source_form = true;
+    iron_ast_walk(root, v);
+    walk_source_form = was;
+}
+
 void iron_ast_walk(Iron_Node *root, Iron_Visitor *v) {
     if (!root || !v || !v->visit_node) return;
+    if (walk_source_form && root->kind == IRON_NODE_INDEX && ((Iron_IndexExpr *)root)->lent_get)
+        root = (Iron_Node *)((Iron_IndexExpr *)root)->lent_get;
 
     bool recurse = v->visit_node(v, root);
     if (!recurse) return;

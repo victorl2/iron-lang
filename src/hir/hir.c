@@ -977,6 +977,9 @@ bool iron_hir_expr_is_place(const IronHIR_Expr *e) {
         if (e->kind == IRON_HIR_EXPR_INDEX && e->index.array &&
             e->index.array->type && e->index.array->type->kind == IRON_TYPE_VIEW)
             return true;
+        /* The element a method changes where a temporary list keeps it:
+         * the lowering keeps the list until the statement ends (#1832). */
+        if (e->kind == IRON_HIR_EXPR_INDEX && e->index.lend_place) return true;
         e = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
           : e->kind == IRON_HIR_EXPR_INDEX        ? e->index.array
                                                    : e->cast.value;

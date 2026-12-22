@@ -2014,6 +2014,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 if (iron_hir_map_get_lends(get)) {
                     let->let.borrows = true;
                     get->method_call.scoped_loan = true;
+                    get->method_call.round_value = true;
                 }
                 iron_hir_block_add_stmt(body_blk, let);
                 declare_var(ctx, fs->var_name2, vv);
@@ -3229,6 +3230,14 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     /* ── Index access ────────────────────────────────────────────────────── */
     case IRON_NODE_INDEX: {
         Iron_IndexExpr *ix = (Iron_IndexExpr *)node;
+        if (ix->map_get) {
+            /* the `m.get(k)` this node was made from (typecheck.c), with
+             * what a pass since then put in place of its operands */
+            Iron_MethodCallExpr *get = (Iron_MethodCallExpr *)ix->lent_get;
+            get->object = ix->object;
+            get->args[0] = ix->index;
+            return lower_expr_hir(ctx, (Iron_Node *)get);
+        }
         IronHIR_Expr *arr = lower_expr_hir(ctx, ix->object);
         IronHIR_Expr *idx = lower_expr_hir(ctx, ix->index);
         if (arr && arr->type && arr->type->kind == IRON_TYPE_STRING) {
@@ -3238,7 +3247,9 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             return iron_hir_expr_method_call(mod, arr, "char_at", cargs, 1,
                                              arr->type, span);
         }
-        return iron_hir_expr_index(mod, arr, idx, ix->resolved_type, span);
+        IronHIR_Expr *elem = iron_hir_expr_index(mod, arr, idx, ix->resolved_type, span);
+        if (elem) elem->index.unchecked = ix->unchecked;
+        return elem;
     }
 
     /* ── Slice ───────────────────────────────────────────────────────────── */

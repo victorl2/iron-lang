@@ -45,7 +45,4 @@ reject/closures/handler_subscribes_during_emit.iron accepted:strict #1740
 reject/closures/price_callback_clears_feed.iron accepted:on #1740
 reject/closures/price_callback_clears_feed.iron accepted:strict #1740
 
-// Wrong at run time
-accept/objects/command_handlers.iron run:output #1832
-
 // Valgrind (the memcheck run only)

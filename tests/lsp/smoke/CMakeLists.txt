@@ -109,6 +109,17 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
         PASS_REGULAR_EXPRESSION "take_method OK"
         TIMEOUT 300)
 
+    # A `get` whose value a method changes in place hovers, shows its
+    # signature and is coloured as the call it is (#1832).
+    add_test(
+        NAME lsp_lent_get_method
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/lent_get_method.py
+            $<TARGET_FILE:ironls>)
+    set_tests_properties(lsp_lent_get_method PROPERTIES
+        LABELS "smoke;lsp_smoke"
+        PASS_REGULAR_EXPRESSION "lent_get_method OK"
+        TIMEOUT 300)
+
     # The checked integer conversions are offered after `n.`, hover and
     # show their signature as they are written (#2160).
     add_test(

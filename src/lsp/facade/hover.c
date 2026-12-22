@@ -1050,7 +1050,7 @@ static const char *try_keyword_markdown(const IronLsp_Document *doc, Iron_Progra
         Iron_Node *d = program->decls[i];
         if (!d || !hover_span_covers(&d->span, line, col)) continue;
         owner.depth = 0;
-        iron_ast_walk(d, &v);
+        iron_ast_walk_source(d, &v);
     }
     const Iron_Type *rt = NULL;
     const char *type_name = NULL, *name = NULL;

@@ -1,0 +1,43 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- The variable of a loop over a map of values that are lent has the bytes
+-- of its value: a method that changes a value where the table keeps it,
+-- on a map the compiler does not see as the one of the loop (a field
+-- here), stops instead of releasing the label the variable reads (#1832).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Strategy { func on_bar(c: Int) }
+object Flat impl Strategy {
+    var bars: Int
+    init() { self.bars = 0 }
+    func on_bar(c: Int) { self.bars += 1 }
+}
+object Desk {
+    var s: Strategy
+    var label: String
+    init(i: Int) {
+        self.s = Flat()
+        self.label = name(i)
+    }
+    func rename(i: Int) {
+        self.label = name(i)
+    }
+}
+object Floor {
+    var desks: Map[String, Desk]
+    init() {
+        self.desks = Map[String, Desk]()
+        self.desks.put("a", Desk(0))
+    }
+    func shake() -> Int {
+        var n = 0
+        for (k, d) in self.desks {
+            self.desks.get(k).rename(7)
+            n += d.label.upper().len()
+        }
+        return n
+    }
+}
+func main() {
+    var f = Floor()
+    println("{f.shake()}")
+    println("not reached")
+}

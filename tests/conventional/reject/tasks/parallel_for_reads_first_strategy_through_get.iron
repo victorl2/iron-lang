@@ -1,0 +1,68 @@
+// expect: E0208 every build
+// Every turn of a parallel loop runs its own strategy through `get`, and
+// compares it with the first one, which the first turn is changing at the
+// same time.
+interface Strategy {
+    func on_bar(close: Int)
+    readonly func position() -> Int
+}
+
+object Momentum impl Strategy {
+    var last: Int
+    var held: Int
+    var trail: [Int]
+
+    init() {
+        self.last = 0
+        self.held = 0
+        self.trail = []
+    }
+
+    func on_bar(close: Int) {
+        if close > self.last {
+            self.held += 1
+        }
+        self.last = close
+        self.trail.push(close)
+    }
+
+    readonly func position() -> Int {
+        return self.held
+    }
+}
+
+object Flat impl Strategy {
+    var bars: Int
+
+    init() {
+        self.bars = 0
+    }
+
+    func on_bar(close: Int) {
+        self.bars += 1
+    }
+
+    readonly func position() -> Int {
+        return 0
+    }
+}
+
+func main() {
+    var strategies: [Strategy] = []
+    var ahead: [Int] = []
+    for i in range(16) {
+        if i % 4 == 3 {
+            strategies.push(Flat())
+        } else {
+            strategies.push(Momentum())
+        }
+        ahead.push(0)
+    }
+    for i in range(16) parallel {
+        for bar in range(50) {
+            strategies.get(i).on_bar((bar * (i + 3)) % 17)
+        }
+        ahead[i] = strategies.get(i).position() - strategies.get(0).position()
+    }
+    println("ahead {ahead.len()}")
+}
