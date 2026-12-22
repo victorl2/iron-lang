@@ -1,0 +1,1 @@
+error[E0377]: cannot call `grow`, which changes list `xs`, while a `for` loop over it is running

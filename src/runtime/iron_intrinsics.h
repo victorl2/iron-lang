@@ -551,6 +551,11 @@ void Iron_stringbuilder__release(int64_t data);
     ({ __typeof__(v) _v = (v); int64_t _a = (a), _z = (z);                      \
        IRON_VIEW_CHECK_RANGE(_a, _z, _v.len, IRON_SITE);                        \
        _v.ptr += _a; _v.len = _z - _a; _v; })
+/* The range check of `slice` alone, for a `for` loop over a slice of a list
+ * made in its header, which runs over the list itself (#2357). */
+#define iron_view_check_range(a, z, n)                                          \
+    do { int64_t _a = (a), _z = (z), _n = (n);                                  \
+         IRON_VIEW_CHECK_RANGE(_a, _z, _n, IRON_SITE); } while (0)
 /* With an outstanding reservation, capacity encodes the allocated slot count
  * as -capacity-1. Keep the promised length past the exposed view, in the
  * last bytes of the allocation. Cancelling recovers the capacity from the

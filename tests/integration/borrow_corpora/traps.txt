@@ -75,6 +75,10 @@ tests/integration/v4/regressions/for_view_list_cleared_by_function_value_panics.
 tests/integration/v4/regressions/for_view_list_grown_by_function_value_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/for_view_list_popped_by_function_value_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/for_view_list_replaced_by_function_value_panics.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/for_view_slice_cleared_by_function_value_panics.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/for_view_slice_grown_by_function_value_panics.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/for_view_slice_popped_by_function_value_panics.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/for_view_slice_replaced_by_function_value_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/guard_changes_lock.iron | dangling | E0376
 tests/integration/v4/regressions/guard_forward_store.iron | dangling | E0376
 tests/integration/v4/regressions/guard_helper_store.iron | dangling | E0376

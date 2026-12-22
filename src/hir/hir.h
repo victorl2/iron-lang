@@ -321,6 +321,9 @@ struct IronHIR_Stmt {
             IronHIR_VarId  var_id;
             IronHIR_Expr  *iterable;
             IronHIR_Block *body;
+            /* The iterable is a slice made in the loop header whose bounds
+             * do nothing but read (iron_for_header_slice, #2357). */
+            bool           header_slice;
         } for_loop;
 
         /* IRON_HIR_STMT_MATCH */

@@ -1,0 +1,29 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- #2357: as for_view_list_popped_by_function_value_panics, under a for loop
+-- over a slice of a view of the list, both made in the loop header: that
+-- loop is the loop over the list from the one bound to the other and pins
+-- it, so the program stops. Before, the loop read the view and went on in
+-- the buffer the list had left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Store {
+    var xs: [String]
+    var hook: func() -> Void
+    init() {
+        self.xs = [name(1), name(2)]
+        self.hook = func() {}
+    }
+    func run() {
+        for x in self.xs.view_mut().slice(0, 2) {
+            self.hook()
+            println(x.upper())
+        }
+    }
+}
+var store = Store()
+func chg() {
+    store.xs.pop()
+}
+func main() {
+    store.hook = chg
+    store.run()
+}

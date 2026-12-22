@@ -5899,7 +5899,7 @@ def area_matchheld(g):
     return b
 
 
-def area_matchmoved(g):
+def area_matchmoved(g, forced=None):
     """A match arm that reads a payload in place while the element it
     matched changes places inside its list, or is released from another
     address than its own (#2020). A default build accepts the program, and
@@ -5942,6 +5942,11 @@ def area_matchmoved(g):
     near = g.pick(None, None, None, None, 'other', 'last')
     n = g.pick(2, 3)
     i = g.rng.randrange(n)
+    if forced:
+        # area_matchslice: every program loops, over a slice of a view of
+        # the global made in the loop header; what was drawn stays drawn
+        subject = 'for'
+        box = 'list' if box in ('field', 'soa') else box
     if near == 'last' or subject == 'for':
         how = 'direct' if how == 'nest' else how
     if near == 'last' and how == 'ret':
@@ -6003,14 +6008,28 @@ def area_matchmoved(g):
           'computed': f'gxs.get(mzero() + {i})', 'for': 'e'}[subject] + tail
     # Where the loop of `subject == 'for'` is (#2261): over the global
     # (`global`), in a method over a field of its receiver (`method`), over
-    # a view the function is given (`viewparam`) or over a view of the
-    # global (`viewglobal`). Drawn from a copy of the stream, so the
+    # a view the function is given (`viewparam`), over a view of the
+    # global (`viewglobal`) or over a slice of one (`sliceglobal`). Drawn from a copy of the stream, so the
     # programs of the seeds are the ones they were before it was drawn.
     side = random.Random()
     side.setstate(g.rng.getstate())
     where = side.choice(('global', 'global', 'method', 'viewparam', 'viewglobal'))
+    # Half of the loops over a view of the global are over a slice of it
+    # made in the loop header (`sliceglobal`, #2357): for a list that is
+    # the loop over the list from the one bound to the other, so its round
+    # holds the subject; for an array of fixed size or a bounded vector it
+    # is a loop over a view. Drawn from the same copy.
+    if where == 'viewglobal' and side.choice((False, True)):
+        where = 'sliceglobal'
     if subject != 'for' or part:
         where = 'global'
+    if forced:
+        where = forced
+    # the slice, with bounds that only read (the whole view: the round of
+    # the subject is counted from the first element)
+    sliced = side.choice(('gxs.view().slice(0, gxs.len())', f'gxs.view().slice(0, {n})',
+                          'gxs.view_mut().slice(0, gxs.len()).as_view()',
+                          f'gxs.view().slice({n} - gxs.len(), gxs.len() - 1 + 1)'))
     g.tag(payload, box, move, subject, op, how, near or 'breaks', n, i)
     if where != 'global':
         g.tag(where)
@@ -6031,7 +6050,8 @@ def area_matchmoved(g):
     if subject == 'for':
         L.line('var mround = 0')
         L.open('for e in ' + {'global': 'gxs', 'method': 'self.xs', 'viewparam': 'mv',
-                              'viewglobal': 'gxs.view()'}[where])
+                              'viewglobal': 'gxs.view()',
+                              'sliceglobal': sliced}[where])
         L.open(f'if mround == {i}')
     L.open(f'match {at}')
     L.open(f'{pat("v")} ->')
@@ -6082,6 +6102,17 @@ def area_matchmoved(g):
     g.safe = near is not None
     g.must = False
     return b
+
+
+def area_matchslice(g):
+    """area_matchmoved where every subject is the variable of a `for` loop
+    over a slice of a view of the global, both made in the loop header
+    (#2357). Over a list that is the loop over the list from the one bound
+    to the other: the round holds the subject and the arm reads the
+    numbers it matched, in a default build. Over an array of fixed size or
+    a bounded vector it is a loop over a view, as before. With the checker
+    the function value given to the function that loops is E0377."""
+    return area_matchmoved(g, forced='sliceglobal')
 
 
 def area_typeview(g):
@@ -9372,6 +9403,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'elemwrite': area_elemwrite, 'elemview': area_elemview, 'operandlent': area_operandlent,
        'ifaceowned': area_ifaceowned, 'forkept': area_forkept, 'ifaceelem': area_ifaceelem}
 OWN['partsheld'] = area_partsheld
+OWN['matchslice'] = area_matchslice
 OWN['boxheld'] = area_boxheld
 OWN['elemroute'] = area_elemroute
 OWN['elemunpinned'] = area_elemunpinned
@@ -9564,7 +9596,11 @@ def settle(g, res):
         # the arm of such a loop may read the freed payload in a default
         # build (#2357). The checker's verdict is what is asked of those
         # programs (area_matchmoved, `viewparam` and `viewglobal`).
-        unheld = ('viewparam' in g.tags or 'viewglobal' in g.tags) and not g.safe and \
+        # (A slice of a view of a list made in the loop header is the loop
+        # over the list and holds: `sliceglobal` is taken only over an
+        # array of fixed size or a bounded vector.)
+        unheld = ('viewparam' in g.tags or 'viewglobal' in g.tags or
+                  ('sliceglobal' in g.tags and ('fixed' in g.tags or 'bounded' in g.tags))) and not g.safe and \
             st == 'missed' and str(res.get('detail', '')).startswith('valgrind') and \
             'B3' in (res.get('rules') or ())
         if st in ('clean', 'false_reject') and g.safe:

@@ -1,0 +1,18 @@
+-- B3 (#2357): the list is added to by a function the body calls, under a
+-- loop over a slice of a view of it made in the loop header.
+-- Without the rule the pin of the loop stops it: such a loop is the loop
+-- over the list from the one bound to the other and pins the list. Before,
+-- nothing stopped it at run time, and the loop went on in the buffer the
+-- list had left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2), name(3)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+//iron:borrow
+func main() {
+    for s in xs.view().slice(1, 3) {
+        grow()
+        println(s.upper())
+    }
+}

@@ -1,10 +1,11 @@
 -- B3 (#2376): a view read after a change the rule of #2228 did not follow:
--- the variable of a loop over a view that is not made in the loop header
--- (here a slice; the same for a binding, a parameter and the result of a
--- call) is not kept for the round (#2357): a function value read out of a
--- field replaces the elements and the variable reads freed memory. The
--- loop over `self.xs.view()` is the loop over the list and is kept as that
--- one is.
+-- the variable of a loop over a view that is not the list of the loop
+-- (here a slice with a bound that runs code; the same for a binding, a
+-- parameter and the result of a call) is not kept for the round (#2357): a
+-- function value read out of a field replaces the elements and the
+-- variable reads freed memory. The loops over `self.xs.view()` and over
+-- `self.xs.view().slice(0, 2)` are the loop over the list and are kept as
+-- that one is (for_view_of_list/slice_of_list.iron).
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape {
     readonly func label() -> String
@@ -21,6 +22,7 @@ object Holder {
         self.note = name(i + 10)
     }
 }
+func first() -> Int { return 0 }
 object Store {
     var xs: [Holder]
     var hook: func() -> Void
@@ -29,7 +31,7 @@ object Store {
         self.hook = func() {}
     }
     func run() {
-        for x in self.xs.view().slice(0, 2) {
+        for x in self.xs.view().slice(first(), 2) {
             self.hook()
             println("{x.shape.label().upper()} {x.note}")
         }

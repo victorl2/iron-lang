@@ -3949,6 +3949,17 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_borrow_matchmoved PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=matchmoved;PF_BORROW_MEMCHECK=1")
+        # The same where every subject is the variable of a `for` loop over
+        # a slice of a view of the global made in the loop header (#2357):
+        # over a list that is the loop over the list from the one bound to
+        # the other, whose round holds the subject. Seeds of their own.
+        add_test(NAME prog_fuzz_borrow_matchslice
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_matchslice 1 150 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_matchslice_runtime)
+        set_tests_properties(prog_fuzz_borrow_matchslice PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=matchslice;PF_BORROW_MEMCHECK=1")
     endif()
     # An arm of a type match whose subject, a local binding other code can
     # reach, is replaced while the arm runs (#2019): a `var` parameter

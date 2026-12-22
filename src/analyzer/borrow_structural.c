@@ -3908,7 +3908,8 @@ static bool lambda_called_only(const Iron_Node *decl, const Iron_Node *lambda) {
 }
 
 /* The views a `for` loop makes in its header over a growable list
- * (`for x in xs.view()`, `.view_mut()`, `.view_mut().as_view()`): such a
+ * (`for x in xs.view()`, `.view_mut()`, `.view_mut().as_view()`, and a
+ * slice of one with bounds that only read): such a
  * loop is the loop over the list (#2357, for_view_list in hir_to_lir.c),
  * it pins the list and keeps its variable as that loop does, and it holds
  * the list as that loop does (start_for). A function value of an origin
@@ -3927,13 +3928,26 @@ static bool header_scan_visit(Iron_Visitor *v, Iron_Node *n) {
     const Iron_Node *e = fs->iterable;
     const Iron_Type *vt = expr_type(e);
     if (!is_view(vt)) return true;
-    const Iron_Node *chain[10];
+    const Iron_Node *chain[20];
     int count = 0;
     while (count < 8 && e && e->kind == IRON_NODE_METHOD_CALL &&
            ((const Iron_MethodCallExpr *)e)->intrinsic == IRON_INTR_VIEW_AS_READ &&
            ((const Iron_MethodCallExpr *)e)->arg_count == 0) {
         chain[count++] = e;
         e = ((const Iron_MethodCallExpr *)e)->object;
+    }
+    /* A slice of such a view made there too, with bounds that only read:
+     * the loop over the list from the one bound to the other. */
+    const Iron_MethodCallExpr *slice = iron_for_header_slice(e);
+    if (slice) {
+        chain[count++] = e;
+        e = slice->object;
+        while (count < 18 && e && e->kind == IRON_NODE_METHOD_CALL &&
+               ((const Iron_MethodCallExpr *)e)->intrinsic == IRON_INTR_VIEW_AS_READ &&
+               ((const Iron_MethodCallExpr *)e)->arg_count == 0) {
+            chain[count++] = e;
+            e = ((const Iron_MethodCallExpr *)e)->object;
+        }
     }
     if (!e || e->kind != IRON_NODE_METHOD_CALL) return true;
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;

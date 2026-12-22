@@ -39,6 +39,19 @@ typedef struct Iron_ViewLive {
 void iron_view_live(Iron_Program *program, Iron_Node *root, Iron_Arena *arena,
                     const Iron_ViewLive *client);
 
+/* The slice a `for` loop makes in its header of a view of a list made
+ * there too (`for x in xs.view().slice(a, b)`) when its bounds do nothing
+ * but read: a number, a name or a field of type Int (not a `pub` field,
+ * which is read through a getter), `p.len()` of a list or a view that is
+ * a name or a field, and sums, differences, products, quotients and
+ * remainders of those. Evaluating such a bound
+ * may stop the program and changes nothing, so the list is as the view
+ * found it when the loop starts, and the loop is compiled as the loop
+ * over the list from `a` to `b` (#2357, for_view_list in hir_to_lir.c).
+ * `e` is the iterable with any `.as_view()` taken off; NULL when it is
+ * not such a slice. Does not look at what is sliced. */
+const Iron_MethodCallExpr *iron_for_header_slice(const Iron_Node *e);
+
 unsigned iron_natural_alignment(const struct Iron_Type *t);
 
 /* W0631: `//iron:inline` on a function that calls itself. */

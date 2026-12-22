@@ -12,13 +12,24 @@
 #       The accepted ones (those with an .expected file) are accepted in
 #       the three modes, print their expected output and run without a
 #       memory error or a leak, in the default build and with --release.
+#   for_view_of_list/slice_*.iron   every loop is over a slice of such a
+#       view made in the loop header too, with bounds that only read
+#       (`xs.view().slice(a, b)`): the loop over the list from the one
+#       bound to the other. The generated C makes no slice of a view,
+#       checks the range of every loop as `slice` does and pins a list;
+#       the file is accepted in the three modes and runs clean, where a
+#       function value replaces the elements under the loops. Before, such
+#       a loop read the view: nothing was pinned and its variable was not
+#       kept for the round.
 #   for_view_of_list/read_in_place.iron, heap_list.iron   the views a loop
-#       still reads as views (a slice, a binding, a parameter, a view of an
+#       still reads as views (a slice with a bound that runs code, a slice
+#       of a slice, a binding, a parameter, a view of an
 #       array of fixed size, of a bounded vector, the bytes of a String; a
 #       view of a `heap` list, which is a handle): their first line says
 #       "stays a view", and they run as before. A file that says
 #       "-- leaks:" is run without leak checking.
-#   v4/regressions/for_view_list_*_panics.iron   the list grows, loses
+#   v4/regressions/for_view_list_*_panics.iron, for_view_slice_*_panics.iron
+#       (the second under a slice made in the loop header)   the list grows, loses
 #       elements, is emptied or replaced under such a loop by a function
 #       value the checker does not follow: the pin of the loop stops the
 #       program (the fixture runner checks the panic; here, that valgrind
@@ -38,6 +49,7 @@ same=0
 for f in "${TESTS}"/integration/for_view_of_list/*.iron; do
     name="$(basename "${f}" .iron)"
     [ "$(head -1 "${f}")" = "-- stays a view" ] && continue
+    case "${name}" in slice_*) continue ;; esac
     grep -qE "${header}" "${f}" || fail "no loop over a view of a list: ${f}"
     mkdir -p "${work}/view" "${work}/list"
     cp "${f}" "${work}/view/${name}.iron"
@@ -55,6 +67,29 @@ for f in "${TESTS}"/integration/for_view_of_list/*.iron; do
     same=$((same + 1))
 done
 [ "${same}" -ge 2 ] || fail "only ${same} fixtures found"
+
+# A slice of the view made in the loop header: no loop over a view is left.
+slice_header='^ *for [A-Za-z_][A-Za-z0-9_]* in .*\.view(_mut)?\(\)(\.as_view\(\))?\.slice\(.*\)(\.as_view\(\))? \{'
+sliced=0
+for f in "${TESTS}"/integration/for_view_of_list/slice_*.iron; do
+    name="$(basename "${f}" .iron)"
+    [ -f "${f%.iron}.expected" ] || fail "no expected output: ${f}"
+    loops="$(grep -cE "${slice_header}" "${f}")"
+    [ "${loops}" -ge 1 ] || fail "no loop over a slice of a view of a list: ${f}"
+    [ "$(grep -cE '^ *for [A-Za-z_][A-Za-z0-9_]* in .* \{' "${f}")" -eq "$((loops + $(grep -cE '^ *for [A-Za-z_][A-Za-z0-9_]* in range\(.*\) \{' "${f}")))" ] ||
+        fail "a loop that is not over a slice made in its header: ${f}"
+    mkdir -p "${work}/slice"
+    cp "${f}" "${work}/slice/${name}.iron"
+    (cd "${work}/slice" && "${IRONC}" build --emit-c "${name}.iron" > "${name}.log" 2>&1) ||
+        { cat "${work}/slice/${name}.log"; fail "does not build: ${f}"; }
+    c="${work}/slice/.iron-build/${name}.c"
+    grep -q 'iron_view_slice(' "${c}" && fail "a loop over a slice is read as a view: ${f}"
+    checks="$(grep -c 'iron_view_check_range(' "${c}")"
+    [ "${checks}" -ge "${loops}" ] || fail "${checks} range checks for ${loops} loops over a slice: ${f}"
+    grep -q 'iron_list_iter_pin(' "${c}" || fail "no loop pins its list: ${f}"
+    sliced=$((sliced + 1))
+done
+[ "${sliced}" -ge 1 ] || fail "no fixture of a loop over a slice"
 
 ran=0
 for f in "${TESTS}"/integration/for_view_of_list/*.expected; do
@@ -82,12 +117,13 @@ for f in "${TESTS}"/integration/for_view_of_list/*.expected; do
     done
     ran=$((ran + 1))
 done
-[ "${ran}" -ge 3 ] || fail "only ${ran} fixtures with an expected output"
+[ "${ran}" -ge 4 ] || fail "only ${ran} fixtures with an expected output"
 
 stops=0
-for f in "${TESTS}"/integration/v4/regressions/for_view_list_*_panics.iron; do
+for f in "${TESTS}"/integration/v4/regressions/for_view_list_*_panics.iron \
+         "${TESTS}"/integration/v4/regressions/for_view_slice_*_panics.iron; do
     name="$(basename "${f}" .iron)"
-    grep -qE "${header}" "${f}" || fail "no loop over a view of a list: ${f}"
+    grep -qE "${header}|${slice_header}" "${f}" || fail "no loop over a view of a list: ${f}"
     out="$("${IRONC}" check "${f}" --borrow-check=strict 2>&1)" ||
         { echo "${out}"; fail "rejected with strict, make it a compile_fail fixture: ${f}"; }
     (cd "${work}" && "${IRONC}" build "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
@@ -103,6 +139,6 @@ for f in "${TESTS}"/integration/v4/regressions/for_view_list_*_panics.iron; do
         { cat "${work}/${name}.vg"; fail "not stopped by the pin of the loop (exit ${rc}): ${f}"; }
     stops=$((stops + 1))
 done
-[ "${stops}" -ge 4 ] || fail "only ${stops} fixtures of a list changed under the loop"
+[ "${stops}" -ge 8 ] || fail "only ${stops} fixtures of a list changed under the loop"
 
-echo "for_view_of_list OK (${same} files generate the C of the loop over the list, ${ran} run clean, ${stops} stopped by the pin)"
+echo "for_view_of_list OK (${same} files generate the C of the loop over the list, ${sliced} of loops over a slice, ${ran} run clean, ${stops} stopped by the pin)"

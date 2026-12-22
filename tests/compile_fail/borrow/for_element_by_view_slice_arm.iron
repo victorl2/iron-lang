@@ -1,0 +1,27 @@
+-- B3 (#2357): an arm of a `match` on the variable of a loop over a slice
+-- of a view of the list, made in the loop header, calls a function that
+-- replaces the element. Without the rule the round keeps the payload: the
+-- loop is the loop over the list from the one bound to the other, and the
+-- arm holds its subject as it does there. Before, the loop read a view,
+-- nothing was held, and the arm read the freed payload in a default build.
+enum Bag {
+    Items([Int]),
+    None
+}
+var xs: [Bag] = [Bag.Items([1, 2, 3]), Bag.Items([4, 5, 6]), Bag.Items([7, 8, 9])]
+func change() {
+    xs[1] = Bag.None
+    xs[2] = Bag.None
+}
+//iron:borrow
+func main() {
+    for e in xs.view().slice(1, xs.len()) {
+        match e {
+            Bag.Items(v) -> {
+                change()
+                println("{v[0]}")
+            }
+            Bag.None -> println("none")
+        }
+    }
+}
