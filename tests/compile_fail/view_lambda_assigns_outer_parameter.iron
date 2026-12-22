@@ -1,0 +1,12 @@
+-- #2680: the lambda assigns the view it was given, a view of a local of its caller.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var ys: [String] = [name(1), name(2)]
+func call(f: func(View[String]) -> Void) {
+    val t = [name(1), name(2)]
+    f(t.view())
+}
+func main() {
+    var keep = ys.view()
+    call(func(p) { keep = p })
+    println("{keep.len()} {keep[0]}")
+}

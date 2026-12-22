@@ -1,0 +1,12 @@
+-- B3 (#2651, #2696): as view_read_by_stage_lambda_captured, for `reduce` with a
+-- start value that is no view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+
+//iron:borrow
+func main() { val v = xs.view()
+ val ints = [1, 2]
+ val out = ints.reduce(0, func(a: Int, i: Int) -> Int { grow()
+ return a + v[0].len() })
+ println("{out}") }

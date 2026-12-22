@@ -1,0 +1,14 @@
+-- B3 (#2651, #2696): `reduce` hands the view it is given to the lambda beside it: the
+-- view parameter of the lambda is that view, and a view of the bytes of an element of it
+-- is read after the element was replaced.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func setx() { xs[0] = name(77) }
+func allS(l: [String]) -> View[String] { return l.view() }
+//iron:borrow
+func main() { val ints = [1]
+ val r = ints.reduce(allS(xs), func(w: View[String], i: Int) -> View[String] { val b = w[0].bytes()
+ setx()
+ println("{b[0]}")
+ return w })
+ println("{r.len()}") }

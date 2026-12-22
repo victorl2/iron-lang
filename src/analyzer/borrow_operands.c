@@ -1444,6 +1444,13 @@ static const Iron_Node *held_lambda(const Iron_Node *x) {
     return vd->binding_count == 0 && vd->init && vd->init->kind == IRON_NODE_LAMBDA ? vd->init : NULL;
 }
 
+/* The lambda a call runs when its callee is one this function wrote: a
+ * `val` bound to it, or the lambda itself, called where it is written
+ * (#2696). */
+static const Iron_Node *called_lambda(const Iron_Node *callee) {
+    return callee && callee->kind == IRON_NODE_LAMBDA ? callee : held_lambda(callee);
+}
+
 static void lambda_changes(const Operands *c, const Iron_BorrowSummaries *table,
                            const Iron_Node *lambda, ChangeSink sink, void *ctx);
 
@@ -1487,7 +1494,7 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
         } else if (n->kind == IRON_NODE_CALL) {
             const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
             const Iron_Node *target = ce->callee;
-            const Iron_Node *held = held_lambda(target);
+            const Iron_Node *held = called_lambda(target);
             if (held) {
                 /* A lambda this function wrote: its body is read where it
                  * is written when the function's own changes are listed,
@@ -4200,7 +4207,7 @@ static void check_call_own(Operands *c, Iron_Node *n, const Iron_Node *callee, H
      * its body does; any other may be any function of the program. */
     if (!callee && n->kind == IRON_NODE_CALL) {
         const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
-        const Iron_Node *lambda = held_lambda(ce->callee);
+        const Iron_Node *lambda = called_lambda(ce->callee);
         if (lambda) lambda_changes(c, c->summaries, lambda, later_sink, &l);
         else if (value_call(ce)) emit_unknown(later_sink, &l, n, NULL, (Iron_Span){0}, ce->callee);
     } else if (!callee && n->kind == IRON_NODE_METHOD_CALL) {

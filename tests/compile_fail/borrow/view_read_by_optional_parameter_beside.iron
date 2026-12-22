@@ -1,0 +1,13 @@
+-- B3 (#2681): `pick` has one view parameter, and a `String?` beside it. The call gives a
+-- String for the optional one; the result is still a view of what `b` is a view of.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+func pick(a: String?, b: View[String]) -> View[String] { return b }
+//iron:borrow
+func main() {
+    val s = name(3)
+    val v = pick(s, xs.view())
+    grow()
+    println(v[0].upper())
+}

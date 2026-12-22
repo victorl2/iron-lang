@@ -1,0 +1,12 @@
+-- E0370: a function returns a view of a list behind a `shared` handle that it reached
+-- through its list parameter. The caller holds the result against its argument, and the
+-- object behind the handle has other owners.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P { var tags: [String]
+ init(s: String) { self.tags = [s] } }
+func f(l: [shared P]) -> View[String] { return l[0].tags.view() }
+func main() { val p = shared P(name(1))
+ val hs = [p]
+ val v = f(hs)
+ for i in range(100) { p.tags.push(name(i)) }
+ println("{v[0].len()}") }

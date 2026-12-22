@@ -1,0 +1,1 @@
+error[E0377]: cannot call `S.show` here: it adds to or removes from `xs` while a view of it that it holds is in use

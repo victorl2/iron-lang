@@ -1,0 +1,9 @@
+-- B3 (#2696): as lent_to_lambda_called_in_place; the body runs the function `run`
+-- was given, which may change the list its parameter refers to.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+//iron:borrow
+func run(f: func() -> Void) { func(w: [String]) { f()
+    println(w[0].upper()) }(xs) }
+func main() { run(grow) }

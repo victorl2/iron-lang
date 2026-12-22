@@ -1,0 +1,6 @@
+-- #2695: the list given to `f` is a temporary, released when the call returns: the view
+-- `f` returns of it cannot be read, also not in the same expression (E0370).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func make_list() -> [String] { return [name(1), name(2)] }
+func f(l: [String]) -> View[String] { return l.view() }
+func main() { println(f(make_list())[0].upper()) }

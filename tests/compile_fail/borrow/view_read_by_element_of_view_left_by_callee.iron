@@ -1,0 +1,17 @@
+-- #2721: a view of an element reached through a view of a `var` view that a
+-- callee assigned through its `var` parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func setx() { xs[0] = name(77) }
+func set(var dst: View[String], src: [String]) { dst = src.view() }
+//iron:borrow
+func go() {
+    var q = ys.view()
+    set(q, xs)
+    val r = q.slice(0, 1)
+    val b = r[0].bytes()
+    setx()
+    println("{b[0]}")
+}
+func main() { go() }

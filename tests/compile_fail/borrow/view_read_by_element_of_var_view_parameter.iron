@@ -1,0 +1,16 @@
+-- #2696: a view of an element reached through a `var` view that was given for
+-- a `var` parameter of a callee that only advances it. The variable is still
+-- a view of what its initializer names, so the element is held under that.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2), name(3)]
+func setx() { xs[1] = name(77) }
+func adv(var cur: View[String]) { cur = cur.slice(1, cur.len()) }
+//iron:borrow
+func go() {
+    var r = xs.view()
+    adv(r)
+    val b = r[0].bytes()
+    setx()
+    println("{b[0]}")
+}
+func main() { go() }

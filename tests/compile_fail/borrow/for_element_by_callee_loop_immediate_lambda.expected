@@ -1,0 +1,1 @@
+error[E0377]: cannot call `pop`, which adds to or removes from `g`, while a view of it is in use

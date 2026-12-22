@@ -1,0 +1,9 @@
+-- B3 (#2696): a list given to a lambda that is called where it is written is lent to
+-- that call as it is to a call of a `val` bound to the lambda: the body changes the list
+-- while its parameter still refers to it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+//iron:borrow
+func main() { func(l: [String]) { grow()
+    println(l[0].upper()) }(xs) }

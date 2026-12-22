@@ -1,0 +1,1 @@
+error[E0377]: cannot call `hold` here: it adds to or removes from `rows[..]` while a view of `rows` that it holds is in use

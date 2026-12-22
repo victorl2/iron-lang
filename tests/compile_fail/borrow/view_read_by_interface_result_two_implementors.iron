@@ -1,0 +1,18 @@
+-- B3 (#2681, #2696): as view_read_by_interface_result_optional_beside, with two
+-- implementors behind the interface value.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+interface V { func vw(r: [String], o: String?) -> View[String] }
+object K impl V { var n: Int
+  init() { self.n = 0 }
+  func vw(r: [String], o: String?) -> View[String] { return r.view() } }
+object K2 impl V { var n: Int
+  init() { self.n = 0 }
+  func vw(r: [String], o: String?) -> View[String] { return r.view().slice(0, 1) } }
+//iron:borrow
+func main() { var k: V = K()
+  if xs.len() > 5 { k = K2() }
+  val v = k.vw(xs, "abc")
+  grow()
+  println(v[0].upper()) }

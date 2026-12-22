@@ -107,6 +107,10 @@
 #     interface or a function value read out of a field. Built without the
 #     rule, all seven read freed memory: a
 #     round over a view keeps nothing of those parts (#2357, #2539).
+#     for_element_by_callee_loop_immediate_lambda (#2658): the function
+#     value is called inside a lambda that is called where it is written,
+#     in a loop over a view parameter. Built without the rule it reads
+#     freed memory, for the same reason.
 #     for_element_by_interface_view_mut_* and
 #     for_element_by_function_value_view_mut_* (#2725): a writable view of
 #     what the loop is over is given to a method called through an
@@ -196,9 +200,7 @@
 #       element that holds an interface value or is an enum whose
 #       payload has a `drop` block, #2326; an element that holds a
 #       StringBuilder changed by a function value read out of a field,
-#       #2344; an element that holds a lock, #2381; callee_loop_immediate_lambda:
-#       a function value that reaches the loop of a callee through a
-#       lambda called where it is written, #2582; callee_loop_under_view_element:
+#       #2344; an element that holds a lock, #2381; callee_loop_under_view_element:
 #       a loop under an element of a view parameter, #2607;
 #       view_fixed_function_value_holds_interface, _holds_builder: a view
 #       of an array of fixed size behind `self`, #2357, #2539):
@@ -270,7 +272,8 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         for_element_by_interface_view_val_list|for_element_by_interface_view_slice_inner|\
         for_element_by_interface_view_call_result|\
         for_element_by_interface_view_val_of_loop_variable|\
-        for_element_by_function_value_view_fixed_builder)
+        for_element_by_function_value_view_fixed_builder|\
+        for_element_by_callee_loop_immediate_lambda)
             expect=fails ;;
         # (for_element_by_bounded_callee: the loop reads the copy it owns,
         # and the second round pops from the vector the first one emptied.)
@@ -308,8 +311,9 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         fails)
             [ "${invalid}" -eq 1 ] ||
                 { cat "${work}/${name}.vg"; fail "listed as not kept, and no invalid read (exit ${rc}): take it off the list: ${f}"; }
-            # (The loop over a view of #2372 retains the String the pop
-            # released and releases it again: so it does without #2136.)
+            # (The loops over a view of #2372 and #2658 retain the String
+            # the pop released and release it again: so they do without
+            # #2136.)
             [ "${name}" = for_element_by_interface_view_param_loop_pop ] ||
             # (A round over a view of which nothing is pinned releases the
             # String of the interface value that was replaced under it a
@@ -321,6 +325,7 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
                 for_element_by_interface_view_val_of_loop_variable)
                     grep -qE 'Invalid free' "${work}/${name}.vg" ||
                         { cat "${work}/${name}.vg"; fail "listed as freeing twice (#2357), and it does not: take it off the list: ${f}"; } ;;
+                for_element_by_callee_loop_immediate_lambda) ;;
                 *)
                     ! grep -qE 'Invalid free|Mismatched free' "${work}/${name}.vg" ||
                         { cat "${work}/${name}.vg"; fail "not kept, and what was freed is freed again: ${f}"; } ;;
@@ -332,7 +337,7 @@ done
 [ "${called}" -ge 109 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -ge 78 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
 [ "${stopped}" -eq 15 ] || fail "${stopped} fixtures stopped at the pin, expected 15"
-[ "${unkept}" -eq 27 ] || fail "${unkept} fixtures not kept, expected 27"
+[ "${unkept}" -eq 28 ] || fail "${unkept} fixtures not kept, expected 28"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \

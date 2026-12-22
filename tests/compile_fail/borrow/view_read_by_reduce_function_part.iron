@@ -1,0 +1,14 @@
+-- B3 (#2651, #2696): `reduce` hands the view it is given to the function beside it:
+-- what that function does while it holds its view parameter (here a view of the bytes of
+-- an element, read after the element was replaced) it does to that view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func setx() { xs[0] = name(77) }
+func step(w: View[String], i: Int) -> View[String] { val b = w[0].bytes()
+ setx()
+ println("{b[0]}")
+ return w }
+//iron:borrow
+func main() { val ints = [1]
+ val r = ints.reduce(xs.view(), step)
+ println("{r.len()}") }

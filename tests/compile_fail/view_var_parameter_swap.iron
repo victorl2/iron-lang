@@ -1,0 +1,16 @@
+-- #2690: a generic swap of two view variables: each may be the other's view afterwards.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func swapv[T](var a: T, var b: T) {
+    val t = a
+    a = b
+    b = t
+}
+func main() {
+    var xs = [name(1), name(2)]
+    var ys = [name(3), name(4)]
+    var p = xs.view()
+    var q = ys.view()
+    swapv(p, q)
+    for i in range(100) { xs.push(name(i)) }
+    println("{q[0].len()} {p[0].len()}")
+}

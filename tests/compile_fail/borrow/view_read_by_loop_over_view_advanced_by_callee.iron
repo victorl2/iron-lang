@@ -1,0 +1,23 @@
+-- #2696: a `var` view that is given for a `var` parameter of a callee that
+-- only advances it (`cur = cur.slice(1, cur.len())`) is still a view of what
+-- its initializer names, so a loop over it holds that list as before. (Not
+-- so when the callee may leave another view in it: the variable then has no
+-- one value.)
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xss: [[String]] = [[name(1), name(2)], [name(3)], [name(4)]]
+func adv(var cur: View[[String]]) { cur = cur.slice(1, cur.len()) }
+func chg() {
+    xss[0][0] = name(77)
+    xss[1][0] = name(77)
+}
+//iron:borrow
+func go() {
+    var r = xss.view()
+    adv(r)
+    for e in r {
+        val b = e[0].bytes()
+        chg()
+        println("{b[0]}")
+    }
+}
+func main() { go() }

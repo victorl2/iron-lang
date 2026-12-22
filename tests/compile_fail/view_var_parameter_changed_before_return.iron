@@ -1,0 +1,16 @@
+-- #2696: what a `var` view parameter holds when the function returns is the
+-- caller's from then on, so the return reads it: its source cannot be
+-- changed between the assignment and the return (E0370).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var ys: [String] = [name(3), name(4)]
+func set(var dst: View[String], src: [String]) { dst = src.view() }
+func helper(var cur: View[String], var l: [String]) {
+    set(cur, l)
+    for i in range(100) { l.push(name(i)) }
+}
+func main() {
+    var zs = [name(1), name(2), name(3)]
+    var c = ys.view()
+    helper(c, zs)
+    println("{c[0].len()}")
+}

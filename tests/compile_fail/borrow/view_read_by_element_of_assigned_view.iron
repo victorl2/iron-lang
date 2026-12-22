@@ -1,0 +1,16 @@
+-- #2721: a view of an element reached through a `var` view that is assigned.
+-- The variable has no one value, so the element is held under each view
+-- the variable may be.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func setx() { xs[0] = name(77) }
+//iron:borrow
+func go() {
+    var r = ys.view()
+    r = xs.view()
+    val b = r[0].bytes()
+    setx()
+    println("{b[0]}")
+}
+func main() { go() }

@@ -1,0 +1,13 @@
+-- E0370 (#2690, #2696): an `init` is given a view variable for a `var` parameter and
+-- a view of a local list: the variable is that view after the call, and the list grows
+-- before it is read.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var ys: [String] = [name(3), name(4)]
+object K { var n: Int
+  init(var dst: View[String], src: View[String]) { self.n = 0
+    dst = src } }
+func main() { var zs = [name(1), name(2)]
+  var r = ys.view()
+  val k = K(r, zs.view())
+  for i in range(100) { zs.push(name(i)) }
+  println("{r[0].len()} {k.n}") }

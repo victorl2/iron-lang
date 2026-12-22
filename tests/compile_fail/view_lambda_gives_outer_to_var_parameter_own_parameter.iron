@@ -1,0 +1,10 @@
+-- E0369 (#2680, #2696): as view_lambda_gives_outer_to_var_parameter, the callee leaves
+-- the view the lambda was given as its parameter in the variable.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var ys: [String] = [name(3), name(4)]
+func call(f: func(View[String]) -> Void) { val t = [name(1), name(2)]
+  f(t.view()) }
+func setv(var dst: View[String], src: View[String]) { dst = src }
+func main() { var keep = ys.view()
+  call(func(v) { setv(keep, v) })
+  println("{keep.len()} {keep[0]}") }

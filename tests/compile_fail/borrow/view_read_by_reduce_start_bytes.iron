@@ -1,0 +1,15 @@
+-- B3 (#2651): the bytes of a global String as the start value.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gs = name(5)
+func tick() { gs = name(7) }
+func step(v: Bytes, i: Int) -> Bytes {
+    tick()
+    println("{v[0]}")
+    return v
+}
+//iron:borrow
+func main() {
+    val ints: [Int] = [1]
+    val r = ints.reduce(gs.bytes(), step)
+    println("{r.len()}")
+}

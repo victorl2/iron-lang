@@ -1,0 +1,13 @@
+-- #2680: a lambda written as an argument assigns a view of its own local to a view
+-- variable of the function around it (E0369).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var ys: [String] = [name(1), name(2)]
+func call(f: func(Int) -> Void) { f(1) }
+func main() {
+    var keep = ys.view()
+    call(func(n) {
+        val t = [name(n), name(2)]
+        keep = t.view()
+    })
+    println("{keep.len()} {keep[0]}")
+}

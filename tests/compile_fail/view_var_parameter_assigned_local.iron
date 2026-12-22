@@ -1,0 +1,12 @@
+-- #2690: a view of a local of the callee leaves through its `var` view parameter (E0369).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func keep_local(var dst: View[String]) {
+    val t = [name(1), name(2)]
+    dst = t.view()
+}
+func main() {
+    val ys = [name(3), name(4)]
+    var r = ys.view()
+    keep_local(r)
+    println("{r[0].len()}")
+}

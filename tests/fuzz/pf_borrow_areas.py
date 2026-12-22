@@ -223,6 +223,11 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            value, a later entry of the function), read after a change
            behind a global or a second parameter that the caller makes the
            same object (#2698). See area_viewgiven.
+  viewfn   a view reached or changed through a lambda called in place,
+           the result of a function value, a function with an optional
+           parameter beside its view parameter, a view of a part of an
+           argument, `reduce`, or a `var` view parameter (#2696). See
+           area_viewfn.
   viewroute `viewread` by the routes the rule of #2228 did not follow
            (#2376): the change is made by a method called through an
            interface, by a function value read out of storage, or by a
@@ -4689,6 +4694,236 @@ def area_viewroute(g):
     """`viewread` by the routes the rule of #2228 did not follow (#2376):
     see area_viewread."""
     return area_viewread(g, routes=True)
+
+
+def area_viewfn(g):
+    """A view that is reached or changed through a lambda, the result of a
+    function value, a list stage or a `var` view parameter (#2696): the
+    shapes of its members #2658, #2682, #2681, #2695, #2651 and #2690 that
+    the checker alone rejects.
+
+    `src` is what the view is of: a global list (`list`) or the bytes of a
+    global String (`text`). `route`:
+      - `inplace`: the change is made in a lambda that is called where it
+        is written, in the function that holds the view (`main`), in a
+        function it calls (`callee`), inside a lambda given to a function
+        that holds the view (`given`), or by a callee that runs its
+        parameter in such a lambda (`via`); or the lambda is given the
+        view for its parameter and changes the source before it reads the
+        parameter, called where it is written (`viewarg`) or by the name
+        of the `val` it is bound to (`boundarg`);
+      - `lresult`: the view is the result of a lambda that is given the
+        list or the String, bound to a `val` (`bound`) or written at the
+        call (`atcall`);
+      - `optional`: the view is the result of a function with a `String?`
+        parameter beside its view parameter (`plain`), or of such a method
+        called through an interface (`iface`);
+      - `part`: the view is the result of a function that returns a view of
+        a part of the list it is given (a list in an element, the bytes of
+        an element), held where it is called (`main`) or by a function
+        that was given the list (`callee`);
+      - `reduce`: the view is the start value of `reduce`, beside a
+        function by name (`named`), a lambda (`lambda`) or a function the
+        caller was given (`param`), which changes the source before it
+        reads the view, or the view `reduce` returns is read after the
+        change (`result`);
+      - `varparam`: the view reaches a variable through a `var` view
+        parameter, from a view (`view`) or from the list or the String
+        itself (`source`) the call is given; the callee is a method called
+        through an interface (`iface`) or through a `shared` handle
+        (`handle`); or the variable is then handed to a function that
+        changes the source before it reads its view parameter (`handed`).
+
+    Every break is accepted by a default build and reads freed memory
+    (PF_BORROW_MEMCHECK), and is E0377 with the checker. Near misses
+    (`g.safe`), accepted in every mode and clean: the twin of the source is
+    changed (`other`), the view is read before the change only
+    (`before`), or (for `varparam`) the callee leaves a slice of the
+    variable in it and only reads what it is given beside it, which is
+    then changed (`beside`)."""
+    g.family = 'elemwrite'
+    src = g.pick('list', 'list', 'text')
+    route = g.pick('inplace', 'inplace', 'lresult', 'optional', 'part', 'reduce', 'reduce',
+                   'varparam', 'varparam')
+    form = {'inplace': ('main', 'callee', 'given', 'via', 'viewarg', 'boundarg'),
+            'lresult': ('bound', 'atcall'),
+            'optional': ('plain', 'iface'), 'part': ('main', 'callee'),
+            'reduce': ('named', 'lambda', 'param', 'result'),
+            'varparam': ('view', 'source', 'iface', 'handle', 'handed')}[route]
+    form = g.pick(*form)
+    near = g.pick(None, None, None, 'other', 'before', 'beside')
+    if near == 'beside' and route != 'varparam':
+        near = 'other'
+    if near == 'before' and route == 'inplace' and form in ('viewarg', 'boundarg'):
+        near = 'other'
+    if near == 'before' and form == 'handed':
+        near = 'other'
+    if near == 'beside' and form == 'iface':
+        # (what an implementor leaves in the variable is not read: the
+        # signature decides, and the call is rejected)
+        form = 'handle'
+    beside = near == 'beside'
+    if near == 'before' and (route == 'reduce' or form in ('given', 'callee') and route != 'inplace'):
+        near = 'other'
+    if near == 'before' and route == 'inplace' and form == 'given':
+        near = 'other'
+    g.tag('viewfn', src, route, form, near or 'breaks')
+
+    g.tops.append('func vfname(i: Int) -> String {\n'
+                  '    return "name number {i} long enough for the heap"\n}')
+    part = route == 'part'
+    if src == 'list':
+        vt = 'View[String]'
+        if part:
+            g.tops.append('var vfrows: [[String]] = [[vfname(1), vfname(2)], [vfname(3)]]')
+            g.tops.append('var vfrows2: [[String]] = [[vfname(4)], [vfname(5)]]')
+            target = 'vfrows2[0]' if near == 'other' else 'vfrows[0]'
+            g.tops.append('func vfpart(r: [[String]]) -> View[String] {\n    return r[0].view()\n}')
+            source, take = 'vfrows', 'vfpart(vfrows)'
+        else:
+            g.tops.append('var vfxs: [String] = [vfname(1), vfname(2)]')
+            g.tops.append('var vfys: [String] = [vfname(3), vfname(4)]')
+            target = 'vfys' if near == 'other' else 'vfxs'
+            source, take = 'vfxs', 'vfxs.view()'
+        g.tops.append(f'func vfchg() {{\n    for k in range(64) {{\n        {target}.push(vfname(k))\n'
+                      '    }\n}')
+        local, local_take = 'val vfloc = [vfname(8), vfname(9)]', 'vfloc.view()'
+
+        def read(v):
+            return f'println({v}[0].upper())'
+    else:
+        vt = 'Bytes'
+        if part:
+            g.tops.append('var vfxs: [String] = [vfname(1), vfname(2)]')
+            g.tops.append('var vfys: [String] = [vfname(3), vfname(4)]')
+            target = 'vfys[0]' if near == 'other' else 'vfxs[0]'
+            g.tops.append('func vfpart(l: [String]) -> Bytes {\n    return l[0].bytes()\n}')
+            source, take = 'vfxs', 'vfpart(vfxs)'
+        else:
+            g.tops.append('var vfs = vfname(5)')
+            g.tops.append('var vft = vfname(6)')
+            target = 'vft' if near == 'other' else 'vfs'
+            source, take = 'vfs', 'vfs.bytes()'
+        g.tops.append(f'func vfchg() {{\n    {target} = vfname(7)\n}}')
+        local, local_take = 'val vfloc = vfname(8)', 'vfloc.bytes()'
+
+        def read(v):
+            return f'println("{{{v}[0]}}")'
+    st = 'String' if src == 'text' else '[String]'
+    made = 'p.bytes()' if src == 'text' else 'p.view()'
+
+    b = Body()
+
+    def held(lines_before, change, v='v'):
+        """The view is live across `change`, or read before it only."""
+        for x in lines_before:
+            b.line(x)
+        if near == 'before':
+            b.line(read(v))
+            b.line(change)
+        else:
+            b.line(change)
+            b.line(read(v))
+
+    if route == 'inplace':
+        if form == 'main':
+            held([f'val v = {take}'], 'func() {\n    vfchg()\n}()')
+        elif form == 'callee':
+            g.tops.append('func vfch() {\n    func() {\n        vfchg()\n    }()\n}')
+            held([f'val v = {take}'], 'vfch()')
+        elif form == 'via':
+            g.tops.append('func vfvia(f: func() -> Void) {\n    func() {\n        f()\n    }()\n}')
+            held([f'val v = {take}'], 'vfvia(vfchg)')
+        elif form == 'viewarg':
+            b.line(f'func(w: {vt}) {{\n    vfchg()\n    {read("w")}\n}}({take})')
+        elif form == 'boundarg':
+            b.line(f'val vfg = func(w: {vt}) {{\n    vfchg()\n    {read("w")}\n}}')
+            b.line(f'vfg({take})')
+        else:
+            g.tops.append(f'func vfapply(f: func() -> Void) {{\n    val v = {take}\n    f()\n'
+                          f'    {read("v")}\n}}')
+            b.line('vfapply(func() {\n    func() {\n        vfchg()\n    }()\n})')
+    elif route == 'lresult':
+        lam = f'func(p: {st}) -> {vt} {{\n    return {made}\n}}'
+        if form == 'bound':
+            held([f'val vff = {lam}', f'val v = vff({source})'], 'vfchg()')
+        else:
+            held([f'val v = {lam}({source})'], 'vfchg()')
+    elif route == 'optional' and form == 'iface':
+        g.tops.append(f'interface VfPick {{\n    func pick(a: String?, b: {vt}) -> {vt}\n}}')
+        g.tops.append('object VfFirst impl VfPick {\n    var n: Int\n    init() {\n        self.n = 0\n    }\n'
+                      f'    func pick(a: String?, b: {vt}) -> {vt} {{\n        return b\n    }}\n}}')
+        held(['var vfp: VfPick = VfFirst()', 'val vfo = vfname(3)', f'val v = vfp.pick(vfo, {take})'],
+             'vfchg()')
+    elif route == 'optional':
+        g.tops.append(f'func vfpick(a: String?, b: {vt}) -> {vt} {{\n    return b\n}}')
+        held(['val vfo = vfname(3)', f'val v = vfpick(vfo, {take})'], 'vfchg()')
+    elif route == 'part':
+        if form == 'main':
+            held([f'val v = {take}'], 'vfchg()')
+        else:
+            pt = '[String]' if src == 'text' else '[[String]]'
+            g.tops.append(f'func vfhold(r: {pt}) {{\n    val v = vfpart(r)\n    vfchg()\n'
+                          f'    {read("v")}\n}}')
+            b.line(f'vfhold({source})')
+    elif route == 'reduce':
+        b.line('val vfints: [Int] = [1]')
+        step = f'vfchg()\n    {read("v")}\n    return v'
+        if form == 'result':
+            g.tops.append(f'func vfstep(v: {vt}, i: Int) -> {vt} {{\n    return v\n}}')
+            b.line(f'val r = vfints.reduce({take}, vfstep)')
+            b.line('vfchg()')
+            b.line(read('r'))
+        elif form == 'lambda':
+            b.line(f'val r = vfints.reduce({take}, func(v: {vt}, i: Int) -> {vt} {{\n    {step}\n}})')
+            b.line('println("{r.len()}")')
+        else:
+            g.tops.append(f'func vfstep(v: {vt}, i: Int) -> {vt} {{\n    {step}\n}}')
+            if form == 'named':
+                b.line(f'val r = vfints.reduce({take}, vfstep)')
+                b.line('println("{r.len()}")')
+            else:
+                g.tops.append(f'func vfrun(f: func({vt}, Int) -> {vt}) {{\n'
+                              '    val ints: [Int] = [1]\n'
+                              f'    val r = ints.reduce({take}, f)\n'
+                              '    println("{r.len()}")\n}')
+                b.line('vfrun(vfstep)')
+    else:
+        # `beside`: the callee keeps a slice of the variable and reads the
+        # other argument only.
+        if form == 'source':
+            assign = 'dst = dst.slice(0, 1)\n    println("{p.len()}")' if beside else f'dst = {made}'
+            sig, given = f'var dst: {vt}, p: {st}', source
+        else:
+            assign = 'dst = dst.slice(0, 1)\n    println("{src.len()}")' if beside else 'dst = src'
+            sig, given = f'var dst: {vt}, src: {vt}', take
+        before = [local, f'var r = {local_take}']
+        if form == 'iface':
+            g.tops.append(f'interface VfSet {{\n    func set({sig}) -> Void\n}}')
+            g.tops.append('object VfSetter impl VfSet {\n    var n: Int\n    init() {\n        self.n = 0\n    }\n'
+                          f'    func set({sig}) -> Void {{\n    {assign}\n    }}\n}}')
+            before += ['var vfk: VfSet = VfSetter()', f'vfk.set(r, {given})']
+        elif form == 'handle':
+            g.tops.append('object VfKeeper {\n    var n: Int\n    init() {\n        self.n = 0\n    }\n'
+                          f'    func set({sig}) {{\n    {assign}\n    }}\n}}')
+            before += ['val vfk = shared VfKeeper()', f'vfk.set(r, {given})']
+        else:
+            g.tops.append(f'func vfset({sig}) {{\n    {assign}\n}}')
+            before.append(f'vfset(r, {given})')
+        if form == 'handed':
+            g.tops.append(f'func vfshow(w: {vt}) {{\n    vfchg()\n    {read("w")}\n}}')
+            for x in before:
+                b.line(x)
+            b.line('vfshow(r)')
+        else:
+            held(before, 'vfchg()', v='r')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    g.loop_stops = False
+    g.stale_only = False
+    return b
 
 
 def area_viewhandle(g):
@@ -9952,6 +10187,7 @@ OWN['viewroute'] = area_viewroute
 OWN['viewhandle'] = area_viewhandle
 OWN['viewlater'] = area_viewlater
 OWN['viewgiven'] = area_viewgiven
+OWN['viewfn'] = area_viewfn
 OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum

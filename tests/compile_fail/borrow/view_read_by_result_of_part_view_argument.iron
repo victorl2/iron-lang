@@ -1,0 +1,11 @@
+-- B3 (#2695): the same with a view of the list of lists as the argument.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var rows: [[String]] = [[name(1), name(2)], [name(3)]]
+func growr() { for i in range(100) { rows[0].push(name(i)) } }
+func f(r: View[[String]]) -> View[String] { return r[0].view() }
+//iron:borrow
+func main() {
+    val v = f(rows.view())
+    growr()
+    println(v[0].upper())
+}

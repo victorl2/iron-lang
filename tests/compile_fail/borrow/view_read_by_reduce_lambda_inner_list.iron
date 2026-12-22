@@ -1,0 +1,20 @@
+-- B3 (#2651, #2696): as view_read_by_reduce_lambda_part, with a view of a list inside
+-- an element, which is added to before the view is read.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+object P { var tags: [String]
+ init(s: String) { self.tags = [s] } }
+var ps: [P] = [P(name(1))]
+func setp() { for i in range(100) { ps[0].tags.push(name(i)) } }
+func repl() { ps[0] = P(name(7)) }
+func growp() { for i in range(100) { ps.push(P(name(i))) } }
+func set(var dst: View[P], src: [P]) { dst = src.view() }
+func setv(var dst: View[P], src: View[P]) { dst = src }
+
+//iron:borrow
+func main() { val ints = [1]
+ val r = ints.reduce(ps.view(), func(w: View[P], i: Int) -> View[P] { val t = w[0].tags.view()
+ setp()
+ println("{t[0].len()}")
+ return w })
+ println("{r.len()}") }

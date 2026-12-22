@@ -1,0 +1,114 @@
+-- Near misses of the rules of #2696: each is close to a program that is rejected, is
+-- accepted in the three modes, and runs without a memory error or a leak
+-- (borrow_view_matrix.py).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+var ns: [Int] = [1, 2, 3]
+var rows: [[String]] = [[name(1), name(2)], [name(3)]]
+var others: [[String]] = [[name(4)]]
+func grow_ys() { for i in range(100) { ys.push(name(i)) } }
+func grow_others() { for i in range(100) { others[0].push(name(i)) } }
+func set_n() { ns[0] = 5 }
+func nop() {}
+
+-- #2658: a lambda called where it is written that changes another list, or nothing.
+func quiet() { func() { grow_ys() }() }
+func in_place() {
+    val v = xs.view()
+    quiet()
+    func() { nop() }()
+    func(n: Int) { if n > 0 { grow_ys() } }(1)
+    println(v[0].upper())
+}
+
+-- #2682: the result of a lambda, with another list changed by a callee.
+func lambda_result() {
+    val f = func(p: [String]) -> View[String] { return p.view() }
+    val v = f(xs)
+    grow_ys()
+    println(v[1].upper())
+}
+
+-- #2681: the String given for the optional parameter is not what the result borrows:
+-- it may be replaced while the view is read.
+func pick(a: String?, b: View[String]) -> View[String] { return b }
+func optional_beside() {
+    var s = name(3)
+    val v = pick(s, xs.view())
+    s = name(4)
+    grow_ys()
+    println("{v[0].upper()} {s.len()}")
+}
+
+-- #2695: a view of a part of the argument, with a change under another list; a view of
+-- a list of numbers, with an element written where it sits.
+func part(r: [[String]]) -> View[String] { return r[0].view() }
+func whole(r: [Int]) -> View[Int] { return r.view() }
+func part_of_argument() {
+    val v = part(rows)
+    grow_others()
+    println(v[0].upper())
+    val w = whole(ns)
+    set_n()
+    println("{w[0]}")
+}
+
+-- #2695: a String literal is no temporary.
+func bytes_of(s: String) -> Bytes { return s.bytes() }
+func literal_argument() { println("{bytes_of("abc")[0]}") }
+
+-- #2690: a `var` view parameter that is given a slice of itself, or (a slice of) a view
+-- the callee was given; the caller then changes another list.
+func skip(var cur: Bytes) { cur = cur.slice(1, cur.len()) }
+func setv(var dst: View[String], src: View[String]) { dst = src.slice(0, 1) }
+func var_view_parameter() {
+    val text = name(8)
+    var cur = text.bytes()
+    skip(cur)
+    skip(cur)
+    println("{cur.len()} {cur[0]}")
+    val zs = [name(5), name(6)]
+    var r = ys.view()
+    setv(r, zs.view())
+    for i in range(100) { xs.push(name(i)) }
+    println(r[0].upper())
+}
+
+-- #2680: a lambda written as an argument reads a view of the function around it, and
+-- assigns a variable that is no view.
+func each(f: func(Int) -> Void) { f(1) }
+func lambda_reads_outer_view() {
+    val v = ys.view()
+    var total = 0
+    each(func(n) { total = total + v[0].len() + n })
+    println("{total}")
+}
+
+-- #2651: `reduce` with a view as its start value and a function that changes nothing,
+-- or another list.
+func step(v: View[String], i: Int) -> View[String] {
+    println(v[0].upper())
+    return v
+}
+func reduce_start() {
+    val ints: [Int] = [1]
+    val r = ints.reduce(xs.view(), step)
+    println(r[0].upper())
+    val q = ints.reduce(xs.view(), func(v, i) {
+        grow_ys()
+        return v
+    })
+    println(q[0].upper())
+}
+
+func main() {
+    in_place()
+    lambda_result()
+    optional_beside()
+    part_of_argument()
+    literal_argument()
+    var_view_parameter()
+    lambda_reads_outer_view()
+    reduce_start()
+}

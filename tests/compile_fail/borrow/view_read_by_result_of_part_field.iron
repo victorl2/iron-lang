@@ -1,0 +1,15 @@
+-- B3 (#2695): a function returns a view of a list in a field of an element.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var tags: [String]
+    init() { self.tags = [name(1), name(2)] }
+}
+var rs: [Row] = [Row()]
+func growt() { for i in range(100) { rs[0].tags.push(name(i)) } }
+func f(l: [Row]) -> View[String] { return l[0].tags.view() }
+//iron:borrow
+func main() {
+    val v = f(rs)
+    growt()
+    println(v[0].upper())
+}

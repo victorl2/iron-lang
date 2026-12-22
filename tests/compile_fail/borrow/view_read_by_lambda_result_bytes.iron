@@ -1,0 +1,11 @@
+-- B3 (#2682): the bytes a lambda bound to a `val` returns of the String it is given.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gs = name(5)
+func tick() { gs = name(7) }
+//iron:borrow
+func main() {
+    val f = func(p: String) -> Bytes { return p.bytes() }
+    val v = f(gs)
+    tick()
+    println("{v[0]}")
+}

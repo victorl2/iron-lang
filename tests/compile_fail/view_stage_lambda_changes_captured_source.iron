@@ -1,0 +1,9 @@
+-- E0370 (#2651, #2696): a list stage runs the lambda it is given, so a change the
+-- lambda makes to the source of a view it reads afterwards is a change under the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+func main() { var zs = [name(1)]
+ val v = zs.view()
+ val ints = [1, 2]
+ ints.forEach(func(i) { for k in range(100) { zs.push(name(k)) }
+ println("{v[0].len()}") }) }

@@ -3355,6 +3355,21 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 8
         PASS_REGULAR_EXPRESSION "borrow_corpora OK")
 
+    # The matrix of #2696: how a view is made (a list, a String, a map
+    # value, a list behind a shared handle, the result of a call) by how
+    # the change of its source reaches it (a named function, a lambda
+    # called in place, a stored function value, a returned lambda, a
+    # lambda in the initializer of a global, a list stage, reduce, a var
+    # view parameter). Every cell is rejected and wrong at run time
+    # without the rule, or accepted and clean, or names an open issue.
+    add_test(NAME test_borrow_view_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/borrow_view_matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests)
+    set_tests_properties(test_borrow_view_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 6
+        PASS_REGULAR_EXPRESSION "borrow_view_matrix (OK|SKIPPED)")
+
     # The result cache against the same files (#959): a check without the
     # cache, a cold one and a warm one show the same thing.
     add_test(NAME test_borrow_cache_whole_corpus
@@ -4252,6 +4267,22 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_borrow_viewhandle PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewhandle;PF_BORROW_MEMCHECK=1")
+    endif()
+    # A view reached or changed through a lambda called in place, the
+    # result of a function value, an optional parameter beside the view
+    # parameter, a view of a part of an argument, reduce, or a var view
+    # parameter (#2696): each break is accepted by a default build, reads
+    # freed memory under valgrind and is E0377 with the checker; the near
+    # misses (the twin changed, the view read before the change) are
+    # accepted in every mode and run clean. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewfn
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewfn 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewfn_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewfn PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewfn;PF_BORROW_MEMCHECK=1")
     endif()
     # A write through a view (#2403, #2404, #2405): a view of a part of an
     # element read after the part or the element was assigned through a

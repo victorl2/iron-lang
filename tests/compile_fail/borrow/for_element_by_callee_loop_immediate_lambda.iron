@@ -1,6 +1,7 @@
--- B3 (#2582), not followed: a lambda that calls the function it was given, called where it is
--- written, in a loop over a view: the callee of such a call is a value. Accepted, and the loop
--- reads an element the function took off the list.
+-- B3 (#2582, #2658): a lambda that calls the function it was given, called where it is
+-- written, in a loop over a view. The lambda runs there, so what it runs the function
+-- around it runs: the loop of `relay` is held against `pop`. Built without the rule the
+-- loop reads an element the function took off the list.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object P {
     var name: String
@@ -20,4 +21,5 @@ func relay(v: View[P], f: func() -> Void) {
         println(s.name.upper())
     }
 }
+//iron:borrow
 func main() { relay(g.view(), pop) }

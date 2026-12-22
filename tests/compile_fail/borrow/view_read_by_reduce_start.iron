@@ -1,0 +1,16 @@
+-- B3 (#2651): `reduce` hands the view it is given as its start value to the function
+-- given beside it, which changes the list before it reads the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+func step(v: View[String], i: Int) -> View[String] {
+    grow()
+    println(v[0].upper())
+    return v
+}
+//iron:borrow
+func main() {
+    val ints: [Int] = [1]
+    val r = ints.reduce(xs.view(), step)
+    println("{r.len()}")
+}

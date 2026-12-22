@@ -1076,6 +1076,171 @@ const Iron_Node *iron_borrow_bound_lambda(const Iron_Node *e) {
     return f && f->kind == IRON_NODE_LAMBDA ? f : NULL;
 }
 
+static bool view_source_type(const Iron_Type *t) {
+    return t && (t->kind == IRON_TYPE_VIEW || t->kind == IRON_TYPE_STRING ||
+                 t->kind == IRON_TYPE_ARRAY);
+}
+
+int iron_borrow_view_result_sources(const Iron_Node *call, const Iron_Node *method, int *at, int max) {
+    Iron_Node **args = NULL, **params = NULL;
+    Iron_Type **types = NULL;
+    int count = 0, known = 0, first = 0;
+    if (!call) return 0;
+    if (call->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
+        args = ce->args;
+        count = ce->arg_count;
+        const Iron_Type *ft = ce->callee ? ((const Iron_ExprNode *)ce->callee)->resolved_type : NULL;
+        if (ft && ft->kind == IRON_TYPE_FUNC && ft->func.param_count == count) {
+            types = ft->func.param_types;
+            known = count;
+        }
+    } else if (call->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+        args = mc->args;
+        count = mc->arg_count;
+        if (method && method->kind == IRON_NODE_METHOD_DECL) {
+            const Iron_MethodDecl *md = (const Iron_MethodDecl *)method;
+            first = md->param_count - count;
+            if (first >= 0) { params = md->params; known = count; }
+        } else if (method && method->kind == IRON_NODE_FUNC_DECL) {
+            /* The signature of an interface method. */
+            const Iron_FuncDecl *fd = (const Iron_FuncDecl *)method;
+            first = fd->param_count - count;
+            if (first >= 0) { params = fd->params; known = count; }
+        } else if (!method && mc->object && mc->method) {
+            /* A function kept in a field of the receiver, called as a
+             * method is: its type says what its parameters are. */
+            const Iron_Type *t = ((const Iron_ExprNode *)mc->object)->resolved_type;
+            for (int depth = 0; t && depth < 8; depth++) {
+                if (t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+                else if (t->kind == IRON_TYPE_RC) t = t->rc.inner;
+                else if (t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+                else break;
+            }
+            const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+            for (int i = 0; od && i < od->field_count; i++) {
+                const Iron_Field *field = (const Iron_Field *)od->fields[i];
+                if (!field || field->kind != IRON_NODE_FIELD || !field->name ||
+                    strcmp(field->name, mc->method) != 0)
+                    continue;
+                const Iron_Type *ft = field->resolved_type ? field->resolved_type
+                                                           : field->field_type_cached;
+                while (ft && ft->kind == IRON_TYPE_NULLABLE) ft = ft->nullable.inner;
+                if (ft && ft->kind == IRON_TYPE_FUNC && ft->func.param_count == count) {
+                    types = ft->func.param_types;
+                    known = count;
+                }
+                break;
+            }
+        }
+    } else {
+        return 0;
+    }
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        const Iron_Type *t = args[i] ? ((const Iron_ExprNode *)args[i])->resolved_type : NULL;
+        if (!view_source_type(t)) continue;
+        const Iron_Type *pt = NULL;
+        if (i < known && types) pt = types[i];
+        if (i < known && params && params[first + i] && params[first + i]->kind == IRON_NODE_PARAM)
+            pt = ((const Iron_Param *)params[first + i])->resolved_type;
+        if (pt && pt->kind != IRON_TYPE_GENERIC_PARAM && !view_source_type(pt)) continue;
+        if (n < max) at[n] = i;
+        n++;
+    }
+    return n;
+}
+
+/* Can a value of type `t`, or something stored under it, be what a view
+ * of elements `elem` is a view of? A type that is not known, a handle, a
+ * map, a function value, a pointer and an object that cannot be copied
+ * (its numbers may be a buffer, #2344) are taken to. */
+static bool holds_view_source(const Iron_Type *t, const Iron_Type *elem, int depth) {
+    if (!t || !elem || depth > 12 || elem->kind == IRON_TYPE_GENERIC_PARAM) return true;
+    switch ((int)t->kind) {
+        case IRON_TYPE_BOOL: case IRON_TYPE_VOID: case IRON_TYPE_NULL: case IRON_TYPE_SIMD:
+        case IRON_TYPE_ERROR:
+            return false;
+        case IRON_TYPE_STRING:
+            return elem->kind == IRON_TYPE_UINT8;
+        case IRON_TYPE_NULLABLE:
+            return holds_view_source(t->nullable.inner, elem, depth + 1);
+        case IRON_TYPE_VIEW:
+            return iron_type_equals(t->view.elem, elem) ||
+                   holds_view_source(t->view.elem, elem, depth + 1);
+        case IRON_TYPE_ARRAY:
+            return iron_type_equals(t->array.elem, elem) ||
+                   holds_view_source(t->array.elem, elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (holds_view_source(t->tuple.elem_types[i], elem, depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM: {
+            const Iron_EnumDecl *ed = t->enu.decl;
+            if (!ed) return true;
+            if (!ed->has_payloads) return false;
+            if (!t->enu.variant_payload_types || iron_type_enum_has_boxed_payload(t)) return true;
+            for (int i = 0; i < ed->variant_count; i++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
+                const Iron_Type **pts = (const Iron_Type **)t->enu.variant_payload_types[i];
+                if (ev && ev->payload_count > 0 && !pts) return true;
+                for (int k = 0; ev && k < ev->payload_count; k++)
+                    if (holds_view_source(pts[k], elem, depth + 1)) return true;
+            }
+            return false;
+        }
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || t->object.elem || t->object.elem2 || od->is_nocopy ||
+                od->generic_param_count > 0)
+                return true;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached)
+                                        : NULL;
+                if (!f || f->kind != IRON_NODE_FIELD || holds_view_source(ft, elem, depth + 1))
+                    return true;
+            }
+            return false;
+        }
+        default:
+            return !iron_type_is_numeric(t);
+    }
+}
+
+bool iron_borrow_view_source_in(const Iron_Type *given, const Iron_Type *view) {
+    if (!given || !view || view->kind != IRON_TYPE_VIEW) return true;
+    return holds_view_source(given, view->view.elem, 0);
+}
+
+bool iron_borrow_part_yields(const Iron_Type *given, const Iron_Type *view) {
+    if (!given || !view || view->kind != IRON_TYPE_VIEW) return true;
+    if (given->kind == IRON_TYPE_STRING) return false;
+    if (given->kind == IRON_TYPE_VIEW) return holds_view_source(given->view.elem, view->view.elem, 0);
+    if (given->kind == IRON_TYPE_ARRAY) return holds_view_source(given->array.elem, view->view.elem, 0);
+    return true;
+}
+
+const Iron_Node *iron_borrow_interface_signature(const Iron_Type *t, const char *method) {
+    if (!t || t->kind != IRON_TYPE_INTERFACE || !t->interface.decl || !method) return NULL;
+    const Iron_InterfaceDecl *id = t->interface.decl;
+    for (int i = 0; i < id->method_count; i++) {
+        const Iron_Node *sig = id->method_sigs[i];
+        if (!sig) continue;
+        const char *name = sig->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)sig)->name
+                         : sig->kind == IRON_NODE_METHOD_DECL
+                               ? ((const Iron_MethodDecl *)sig)->method_name : NULL;
+        if (name && strcmp(name, method) == 0) return sig;
+    }
+    return NULL;
+}
+
+const Iron_Node *iron_borrow_called_lambda(const Iron_Node *callee) {
+    if (callee && callee->kind == IRON_NODE_LAMBDA) return callee;
+    return iron_borrow_bound_lambda(callee);
+}
+
 const Iron_Node *iron_borrow_bound_callee(const Iron_Node *call) {
     if (!call || call->kind != IRON_NODE_CALL) return NULL;
     const Iron_CallExpr *ce = (const Iron_CallExpr *)call;

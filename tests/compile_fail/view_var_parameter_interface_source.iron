@@ -1,0 +1,15 @@
+-- E0370 (#2690, #2696): a method called through an interface is given a view variable
+-- for a `var` parameter and a view of a local list: the variable may be that view after
+-- the call, and the list grows before it is read.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var ys: [String] = [name(3), name(4)]
+interface S { func set(var dst: View[String], src: View[String]) -> Void }
+object K impl S { var n: Int
+  init() { self.n = 0 }
+  func set(var dst: View[String], src: View[String]) -> Void { dst = src } }
+func main() { var k: S = K()
+  var zs = [name(1), name(2)]
+  var r = ys.view()
+  k.set(r, zs.view())
+  for i in range(100) { zs.push(name(i)) }
+  println("{r[0].len()}") }
