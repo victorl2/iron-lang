@@ -1,8 +1,7 @@
--- B3 (#2747): an element reached through a view is borrowed by a call until
--- it returns, and the callee changes what the view is a view of.
--- The element is given to a function that returns the pointer it was given,
--- and the result is given to a function that adds to the list before it
--- reads it.
+-- #2747: the address of an element reached through a view is allowed only
+-- directly as a call argument, as the address of an element of the list is
+-- (E0330): the list the view is a view of may reallocate.
+-- The view is a parameter.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape { readonly func label() -> String }
 object Circle impl Shape {
@@ -29,13 +28,12 @@ object Doer impl Change {
     func go() -> Void { chg() }
 }
 var doer: Change = Doer(1)
-func first(p: *Holder) -> *Holder { return p }
-func use(p: *Holder) {
+func show(p: *Holder) { println(p.shape.label().upper()) }
+func keep_first(v: View[Holder]) {
+    val p: *Holder = v[0]
     chg()
-    println(p.shape.label().upper())
+    show(p)
 }
-//iron:borrow
 func main() {
-    val v = xs.view()
-    use(first(v[0]))
+    keep_first(xs.view())
 }

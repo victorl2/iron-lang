@@ -1,1 +1,0 @@
-error[E0377]: cannot call `use`, which adds to or removes from `xs`, while a view of it is in use

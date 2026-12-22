@@ -38,6 +38,10 @@
 #   borrow_accept/view_call_element_near_misses.iron   the same for an
 #       element reached through a view that a call borrows (#2747), whose
 #       breaks are compile_fail/borrow/view_read_by_call_element_*.
+#   compile_fail/borrow/view_element_pointer_kept_*.iron   a pointer to an
+#       element reached through a view, kept after the call it was lent
+#       to (#2747): E0376 in the three modes, an invalid read without the
+#       hint.
 #   borrow_view_read_gaps/*.iron   what the rule does not follow: accepted
 #       with strict, and the program reads freed memory. When one comes to
 #       be rejected this fails: move the fixture to compile_fail/borrow.
@@ -72,6 +76,32 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     called=$((called + 1))
 done
 [ "${called}" -ge 194 ] || fail "only ${called} fixtures of a view read after a call"
+
+# A pointer to an element reached through a view that is kept after the
+# call it was lent to returned (#2747): E0376 in the three modes, as for
+# the element of the list by its name, and an invalid read without the
+# hint. (Where the call that is given the result changes the list itself
+# the hold of that call reports E0377 beside it.)
+lent=0
+for f in "${TESTS}"/compile_fail/borrow/view_element_pointer_kept_*.iron; do
+    name="$(basename "${f}" .iron)"
+    grep -q '^ *//iron:borrow' "${f}" || fail "the rule of the lent pointer needs the hint: ${f}"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
+        grep -q 'error\[E0376\]' <<< "${out}" || { echo "${out}"; fail "no E0376 (${mode:-default}): ${f}"; }
+        [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v -e E0376 -e E0377)" ] ||
+            { echo "${out}"; fail "another error (${mode:-default}): ${f}"; }
+    done
+    grep -v '^ *//iron:borrow' "${f}" > "${work}/${name}.iron"
+    (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
+        { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
+    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+    rc=$?
+    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+        { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
+    lent=$((lent + 1))
+done
+[ "${lent}" -ge 12 ] || fail "only ${lent} fixtures of a kept pointer to an element of a view"
 
 kept=0
 for f in "${TESTS}"/compile_fail/borrow/view_of_loop_variable_var_view_*.iron; do
@@ -137,4 +167,4 @@ for f in "${TESTS}"/integration/borrow_view_read_gaps/*.iron; do
     gaps=$((gaps + 1))
 done
 
-echo "borrow_view_read_memcheck OK (${called} rejected with the checker and wrong at run time, ${kept} rejected and stopped at the pin of the round, near misses clean, ${gaps} known gaps)"
+echo "borrow_view_read_memcheck OK (${called} rejected with the checker and wrong at run time, ${lent} kept pointers rejected and wrong at run time, ${kept} rejected and stopped at the pin of the round, near misses clean, ${gaps} known gaps)"

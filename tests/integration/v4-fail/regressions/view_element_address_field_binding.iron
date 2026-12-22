@@ -1,0 +1,37 @@
+-- #2747: the address of an element reached through a view is allowed only
+-- directly as a call argument, as the address of an element of the list is
+-- (E0330): the list the view is a view of may reallocate.
+-- The pointer to a field of the element is bound to a `val`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    var items: [String]
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+var ys: [Holder] = [Holder(3), Holder(4)]
+var zs: [Holder] = [Holder(5), Holder(6)]
+func chg() { for i in range(40) { xs.push(Holder(i)) } }
+interface Change { func go() -> Void }
+object Doer impl Change {
+    val k: Int
+    func go() -> Void { chg() }
+}
+var doer: Change = Doer(1)
+func show_note(p: *String) { println(p.upper()) }
+func main() {
+    val v = xs.view()
+    val p: *String = v[0].note
+    chg()
+    show_note(p)
+}

@@ -1357,27 +1357,31 @@ static bool is_lvalue_expression(const Iron_Node *expr) {
 
 /* An address into an inline field or fixed array inside a growable list
  * moves with the outer element too. Walk the whole storage path, rather
- * than checking only an immediate index operand (#680). */
-static bool address_roots_in_growable_list(Iron_Node *expr) {
+ * than checking only an immediate index operand (#680).
+ * An element reached through a view is the same element by its other name:
+ * what the view is a view of may be such a list (#2747). Returns 0 when
+ * the place is in neither, 1 in a list, 2 behind a view. */
+static int address_roots_in_growable_list(Iron_Node *expr) {
     while (expr) {
         if (expr->kind == IRON_NODE_FIELD_ACCESS) {
             /* A place reached through a pointer or an rc handle kept in an
              * element is not stored in the list. */
             Iron_Node *fo = ((Iron_FieldAccess *)expr)->object;
             Iron_Type *ft = fo ? ((Iron_ExprNode *)fo)->resolved_type : NULL;
-            if (ft && (ft->kind == IRON_TYPE_PTR || ft->kind == IRON_TYPE_RC)) return false;
+            if (ft && (ft->kind == IRON_TYPE_PTR || ft->kind == IRON_TYPE_RC)) return 0;
             expr = fo;
         } else if (expr->kind == IRON_NODE_INDEX) {
             Iron_Node *obj = ((Iron_IndexExpr *)expr)->object;
             Iron_Type *t = obj ? ((Iron_ExprNode *)obj)->resolved_type : NULL;
             if (t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0 &&
-                !t->array.is_bounded) return true;
+                !t->array.is_bounded) return 1;
+            if (t && t->kind == IRON_TYPE_VIEW) return 2;
             expr = obj;
         } else {
-            return false;
+            return 0;
         }
     }
-    return false;
+    return 0;
 }
 
 /* Follow inline storage to its owner. A pointer or rc field lives in
@@ -16018,7 +16022,11 @@ static Iron_Type *check_expected(TypeCtx *ctx, Iron_Node **slot, Iron_Type *expe
         message = "cannot take address of rvalue (temporary or place without storage)";
     } else if (!call_parameter && address_roots_in_growable_list(place)) {
         code = IRON_ERR_PTR_INTO_LIST;
-        message = "cannot take the address of a list element or its field because the list may reallocate";
+        message = address_roots_in_growable_list(place) == 2
+                      ? "cannot take the address of an element of a view or its field because the "
+                        "list it is a view of may reallocate"
+                      : "cannot take the address of a list element or its field because the list "
+                        "may reallocate";
     } else if (!call_parameter && place->kind == IRON_NODE_IDENT &&
                narrowing_get(ctx, ((Iron_Ident *)place)->name) &&
                ((Iron_Ident *)place)->resolved_sym && ((Iron_Ident *)place)->resolved_sym->is_mutable) {

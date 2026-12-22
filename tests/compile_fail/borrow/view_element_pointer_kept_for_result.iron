@@ -1,0 +1,42 @@
+-- #2747: a pointer to an element reached through a view is lent to the call
+-- it is given to, as a pointer to an element of the list is: what keeps it
+-- after that call returned is stale (E0376).
+-- A loop over a list of pointers a function made from the element.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    var items: [String]
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+var ys: [Holder] = [Holder(3), Holder(4)]
+var zs: [Holder] = [Holder(5), Holder(6)]
+func chg() { for i in range(40) { xs.push(Holder(i)) } }
+interface Change { func go() -> Void }
+object Doer impl Change {
+    val k: Int
+    func go() -> Void { chg() }
+}
+var doer: Change = Doer(1)
+func list_of(p: *Holder) -> [*Holder] { return [p] }
+func use(p: *Holder) {
+    chg()
+    println(p.shape.label().upper())
+}
+//iron:borrow
+func main() {
+    val v = xs.view()
+    for p in list_of(v[0]) {
+        use(p)
+    }
+}

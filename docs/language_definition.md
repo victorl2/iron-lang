@@ -4042,6 +4042,12 @@ clearing elements, or freeing it, through any handle and on any thread,
 aborts with `list changed while a pointer to one of its elements is in
 use`. A `for` loop over a list pins it in the same way (section 4.6). A method called on a list element (`xs[i].m()`) pins the list in
 the same way when it might change a list.
+<!-- unreleased -->
+An element reached through a view (`v[i]`, `v[i].field`, section 6.9.7) is
+the same element by its other name, and what the view is a view of may be
+such a list: its address is allowed only directly as a call argument too
+(`E0330`), and the pointer lives for that call.
+<!-- /unreleased -->
 
 **Receivers.** A method called on a `shared` object read out of a field,
 a list or a global keeps the object alive until the method returns, even
@@ -6108,8 +6114,8 @@ same for a part of the element) reads the view when it returns: a callee
 that changes the source while it has the element is `E0377`, as it is for
 the element of the list by its name (section 6.4, "List elements"). A call
 whose result keeps the pointer it was given stands for it where the
-result is an operand (`use(first(v[0]))`), and so does a list, a tuple or
-an enum value written there with the address in it. An assignment to a
+result is an operand (`use(first(v[0]))`, which the rule of the lent
+pointer reports as well, `E0376`). An assignment to a
 place under a writable view (`m[0].note = e`) reads the view when the
 value is stored: an `e` that changes the source is `E0370` when it names
 it and `E0377` when a function it calls does.

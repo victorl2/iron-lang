@@ -1,0 +1,1 @@
+error[E0376]: a pointer to an element of `v` is kept in a place that outlives the call, which outlives the call the element was lent to
