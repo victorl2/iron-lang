@@ -1,0 +1,87 @@
+-- B3 (#2756), accepted: a function that loops over an optional array of
+-- fixed size or bounded vector that is its `var` parameter and runs a
+-- function it is given. That function changes nothing a variable of the
+-- loop refers to: it replaces another vector, the elements own no memory,
+-- it only reads the vector, or it runs after the loop
+-- or in a function that has no loop.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+func use(s: Holder) { println("{s.shape.label().upper()} {s.note}") }
+object Crate {
+    var opt: [Holder; <=4]?
+    init() { self.opt = [Holder(1), Holder(2)] }
+    func count() -> Int {
+        if self.opt != null { return self.opt.len() }
+        return 0
+    }
+}
+var gb: Crate = Crate()
+var go: [Holder; <=4]? = [Holder(1), Holder(2)]
+var other: [Holder; <=4]? = [Holder(3)]
+var none: [Holder; <=4]? = null
+var nums: [Int; <=4]? = [1, 2]
+var fixed: [Int; 2]? = [3, 4]
+func chgn() {
+    go = [Holder(8), Holder(9)]
+}
+func set_nums() { nums = [8, 9] }
+func set_fixed() { fixed = [5, 6] }
+func reads() { println("{gb.count()}") }
+func each(var o: [Holder; <=4]?, f: func() -> Void) {
+    if o != null {
+        for s in o {
+            f()
+            use(s)
+        }
+    }
+}
+func each_num(var o: [Int; <=4]?, f: func() -> Void) {
+    if o != null {
+        for n in o {
+            f()
+            println("{n}")
+        }
+    }
+}
+func each_fixed(var o: [Int; 2]?, f: func() -> Void) {
+    if o != null {
+        for n in o {
+            f()
+            println("{n}")
+        }
+    }
+}
+func after(var o: [Holder; <=4]?, f: func() -> Void) {
+    if o != null {
+        for s in o {
+            use(s)
+        }
+    }
+    f()
+}
+func no_loop(var o: [Holder; <=4]?, f: func() -> Void) {
+    f()
+    if o != null { println("{o.len()}") }
+}
+//iron:borrow
+func main() {
+    each(other, chgn)
+    each_num(nums, set_nums)
+    each_fixed(fixed, set_fixed)
+    each(gb.opt, reads)
+    each(none, chgn)
+    after(go, chgn)
+    no_loop(go, chgn)
+}

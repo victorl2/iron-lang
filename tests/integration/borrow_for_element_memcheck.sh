@@ -58,6 +58,11 @@
 #     for_element_by_view_fixed_function_value, _view_fixed_global_loop
 #     (#2261): the loop over an array of fixed size or a bounded vector is
 #     in the function that is given the function value that changes it.
+#     for_element_by_optional_array_param_* (#2756): the same loop over
+#     an optional array of fixed size or bounded vector that is a `var`
+#     parameter, under the check that narrows it; the caller's argument is
+#     the optional, which was not taken for an array. The loop owns its
+#     copy: all ten run clean.
 #     Built without the rule, the two over a view and _fixed_global_loop_arm
 #     are kept and the other five read freed memory (#2136).
 #     for_element_by_interface_bounded_*, _array_*, _fixed_next_round and
@@ -124,7 +129,8 @@
 #       nothing the loop reads can be released (#2725).
 #   borrow_accept/for_element_near_misses.iron, for_view_near_misses.iron,
 #   for_route_near_misses.iron, for_route_callee_near_misses.iron,
-#   for_fixed_callee_loop_near_misses.iron, for_unpinned_near_misses.iron,
+#   for_fixed_callee_loop_near_misses.iron, for_optional_array_param_near_misses.iron,
+#   for_unpinned_near_misses.iron,
 #   for_view_route_near_misses.iron,
 #   builder_near_misses.iron, builder_lent_near_misses.iron,
 #   for_callee_chain_near_misses.iron
@@ -334,14 +340,15 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     esac
 done
 [ "${always}" -ge 33 ] || fail "only ${always} fixtures that are errors on every build"
-[ "${called}" -ge 109 ] || fail "only ${called} fixtures of a change made by a callee"
-[ "${kept}" -ge 78 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
+[ "${called}" -ge 119 ] || fail "only ${called} fixtures of a change made by a callee"
+[ "${kept}" -ge 88 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
 [ "${stopped}" -eq 15 ] || fail "${stopped} fixtures stopped at the pin, expected 15"
 [ "${unkept}" -eq 28 ] || fail "${unkept} fixtures not kept, expected 28"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_fixed_callee_loop_near_misses \
+            for_optional_array_param_near_misses \
             for_unpinned_near_misses for_view_route_near_misses for_round_keep function_value_field_list \
             for_round_ends_early builder_near_misses builder_lent_near_misses \
             for_round_held_parts for_round_nocopy_parts for_round_locks \

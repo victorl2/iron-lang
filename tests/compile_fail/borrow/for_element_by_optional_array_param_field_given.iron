@@ -1,0 +1,35 @@
+-- B3 (#2756): the optional bounded vector given for the `var` parameter is
+-- a field of a global object, which the function given replaces.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+func use(s: Holder) { println("{s.shape.label().upper()} {s.note}") }
+object Crate {
+    var opt: [Holder; <=4]?
+    init() { self.opt = [Holder(1), Holder(2)] }
+}
+var gb: Crate = Crate()
+func chgn() {
+    gb.opt = [Holder(8), Holder(9)]
+}
+func each(var o: [Holder; <=4]?, f: func() -> Void) {
+    if o != null {
+        for s in o {
+            f()
+            use(s)
+        }
+    }
+}
+//iron:borrow
+func main() { each(gb.opt, chgn) }

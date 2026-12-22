@@ -7693,6 +7693,19 @@ or copy per iteration. The rule, in `borrow_structural.c`:
   `view_arg_hold`; #2261, `for_element_by_*_global_loop*`,
   `for_element_by_*_method_loop*`, `for_element_by_view_fixed_*`, near
   misses in `borrow_accept/for_fixed_callee_loop_near_misses.iron`).
+  An optional one is the same array (#2756): the callee names it under
+  the check that narrows it (`if o != null { for s in o { f() } }`), but
+  the argument its caller gives for the `var` parameter, and the same
+  parameter handed on by a function between the two, is named before any
+  check and has the optional type. `is_owning_fixed` looks through the
+  optional, as `is_growable_list` and `is_table` always did; without that
+  `arg_loop_hold` made no hold for the argument and `loop_site` no entry
+  for the relay, and `each(go, chgn)` was accepted where the same program
+  without the `?` was E0377 (`for_element_by_optional_array_param_*`,
+  ten; near misses in
+  `borrow_accept/for_optional_array_param_near_misses.iron`). A loop over
+  an optional array under the receiver or under a parameter was held
+  already, since the place the callee names there is the narrowed one.
 - **An index is not compared**, as everywhere in B3: `xs[1] = v` in the
   iteration that reads `xs[0]` is rejected.
 - **Where it is an error.** A statement of the body of the loop itself

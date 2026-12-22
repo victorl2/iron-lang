@@ -436,6 +436,10 @@ static bool is_view(const Iron_Type *t) { return t && t->kind == IRON_TYPE_VIEW;
  * `for` loop over it holds it for element_change() and against its
  * replacement (Hold.fixed, start_for). */
 static bool is_owning_fixed(const Iron_Type *t) {
+    /* An optional one is the same array where it is named before the check
+     * that narrows it: the argument given for a parameter the callee
+     * checks and then iterates (#2756). */
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
     return t && t->kind == IRON_TYPE_ARRAY && t->array.size >= 0 && gives_back(t->array.elem, 0);
 }
 static bool view_var_is_bound_once(const Iron_Node *decl);
