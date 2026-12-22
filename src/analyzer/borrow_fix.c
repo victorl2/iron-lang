@@ -2521,6 +2521,14 @@ static void gen_bind_element(Cands *c, const Tree *t, const Iron_Diagnostic *d) 
         for (int i = 0; i < all.count; i++) {
             const Iron_Node *x = all.items[i];
             if (x->kind != IRON_NODE_INDEX || conditional_in(&all, p.stmt, x)) continue;
+            /* The element that was lent, not an index of a literal or of
+             * a result that holds the pointer (`[first(v[0])][0]`): bound
+             * to a local, that is the stale pointer itself (#2747). */
+            const Iron_Node *of = ((const Iron_IndexExpr *)x)->object;
+            while (of && (of->kind == IRON_NODE_INDEX || of->kind == IRON_NODE_FIELD_ACCESS))
+                of = of->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)of)->object
+                                                 : ((const Iron_FieldAccess *)of)->object;
+            if (!of || of->kind != IRON_NODE_IDENT) continue;
             /* A `val`, or a `var` when a method called on it changes it. */
             int group = c->next_group++;
             static const char *const kw[] = { "val", "var" };

@@ -1182,6 +1182,9 @@ static bool is_element_step(const Iron_Type *t) {
     t = strip(t);
     if (t && t->kind == IRON_TYPE_PTR) t = strip(t->ptr.pointee);
     else if (t && t->kind == IRON_TYPE_RC) t = strip(t->rc.inner);
+    /* An element reached through a view is the same element by its other
+     * name (#2747): what the view is a view of may be such a list. */
+    if (t && t->kind == IRON_TYPE_VIEW) return true;
     return t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0;
 }
 
@@ -1437,7 +1440,10 @@ static void loans_of(Loans *c, void *state, const Iron_Node *e, uint64_t *out, i
                     root = root->kind == IRON_NODE_FIELD_ACCESS
                                ? ((const Iron_FieldAccess *)root)->object
                                : ((const Iron_IndexExpr *)root)->object;
-                if (root && (root->kind == IRON_NODE_CALL || root->kind == IRON_NODE_METHOD_CALL))
+                /* And a part of a literal what the literal holds:
+                 * `[first(v[0])][0]` (#2747). */
+                if (root && (root->kind == IRON_NODE_CALL || root->kind == IRON_NODE_METHOD_CALL ||
+                             root->kind == IRON_NODE_ARRAY_LIT || root->kind == IRON_NODE_CONSTRUCT))
                     loans_of(c, state, root, out, depth + 1);
                 break;
             }

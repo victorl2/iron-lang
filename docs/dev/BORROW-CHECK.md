@@ -10290,24 +10290,45 @@ rooted at the name of the source counts as a change of it).
 **What is stricter than the list by its name.** A callee that changes the
 list through an interface under a pointer to an element is accepted with
 the list named and stopped by the pin (`routed_changes` asks views only).
-Through a view it is E0377: there is no pin to stop it. A result that
-carries the pointer and is used as an operand (`use(first(xs[0]))`,
-`use(mk(xs[0]).p)`) is accepted with the list named, stopped by the pin
-for the first and not at all for the second (#2754); through a view both
-are E0377.
+Through a view it is E0377: there is no pin to stop it. An object that
+keeps the pointer and is used as an operand (`use(mk(xs[0]).p)`) is E0376
+with the list named (#2754) and through a view.
+
+**A pointer that outlives the call (decided on #2747: as for the list).**
+The address of an element reached through a view is allowed only directly
+as a call argument, on every build (E0330: `address_roots_in_growable_list`
+in `typecheck.c` counts a view in the path as it counts a growable list;
+`val p: *T = v[0]`, an element of a literal, the payload of an enum value,
+a field of a construction, `return Keep(v[0])`). The type `View[T]` does
+not say what the view is a view of, so a view of an array of fixed size is
+refused too. And the pointer is lent to the call it is given to: the rule
+of the lent element in `borrow_loans.c` (`is_element_step`, one column for
+every such borrow, `settle_elements`, `stale_args`) takes an index of a
+view for an index of a list, so what keeps the pointer after the call
+returned is E0376 with the checker as it is for `xs[i]`: `val q =
+first(v[0])`, `val k = mk(v[0])`, a tuple taken apart, a `for` over the
+result, a `match` arm, a pointer the callee stored in another argument
+that a later operand or statement reads. `use(first(v[0]))` is E0376 by
+that rule and E0377 by the hold of the call, when `use` changes the list.
+A part of a list literal or of a construction holds what the whole holds
+(`loans_of`): `val item = [first(v[0])][0]` kept the lent pointer unseen,
+by name too. With the rule of the result of a lending call (#2754, #2769)
+a result that is used with no name is E0376 through a view as well
+(`use(mk(v[0]).p)`).
+Over the 6,650 `.iron` files of the repository the verdicts that changed
+are those of the new fixtures and of seven fixtures of the first part
+that these rules reject before or beside the hold of the call (two moved
+to `v4-fail/regressions/view_element_address_*`, five to
+`compile_fail/borrow/view_element_pointer_kept_*`), and one near miss
+that was `show(first(v[1]))` is removed; over the 997 probe programs every
+program newly rejected that was compared is rejected with the list by its
+name as well. Fixtures: 6 `view_element_address_*` (E0330), 12
+`view_element_pointer_kept_*` (E0376 in the three modes, an invalid read
+without the hint, `borrow_view_read_memcheck.sh`), and
+`loan_element_literal_bound` for the list by its name.
 
 **Not closed.**
 
-- A kept pointer: `val p: *T = v[0]`, `val q = first(v[0])`, `val k =
-  mk(v[0])`, then a change, then a read. With the list by its name the
-  first is E0330 and the other two E0376 (the pointer was lent for the
-  call); through a view all three are accepted and read freed memory.
-  Whether that is those two rules or a hold of the pointer as a view is
-  asked on #2747. The same question holds every other way a pointer
-  outlives the call it was given to: kept by the callee in another
-  argument or in a global and read by a later operand or statement
-  (`use2(stash(k, v[0]), k)`, by name E0376), bound by a `for` over the
-  result, by a `match` arm, by a tuple pattern.
 - What the rule of the operands in use holds for a list by its name and
   not through a view (#2734): a value that is lent and not copied
   (`use(v[0].items)`, `use(v[0])` with an object that owns a list, an
@@ -10342,7 +10363,7 @@ program with the list named: rejected there, it is rejected through the
 view or is a listed gap with its issue; accepted through the view, its
 default build runs clean under valgrind. With the compiler before the
 change (`--expect-unheld`) 182 cells that are rejected now were accepted,
-120 of them with an invalid read. 24 fixtures
+120 of them with an invalid read. 17 fixtures
 `tests/compile_fail/borrow/view_read_by_call_element_*` and
 `view_read_by_assign_target_*` (E0377 in the three modes;
 `borrow_view_read_memcheck.sh` builds each without the hint and finds the

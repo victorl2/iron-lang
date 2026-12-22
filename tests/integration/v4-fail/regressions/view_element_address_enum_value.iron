@@ -1,7 +1,7 @@
--- B3 (#2747): an element reached through a view is borrowed by a call until
--- it returns, and the callee changes what the view is a view of.
--- The addresses of two elements are the elements of a list literal that is
--- given to a function, which adds to the list before it reads them.
+-- #2747: the address of an element reached through a view is allowed only
+-- directly as a call argument, as the address of an element of the list is
+-- (E0330): the list the view is a view of may reallocate.
+-- The address is the payload of an enum value.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape { readonly func label() -> String }
 object Circle impl Shape {
@@ -28,12 +28,18 @@ object Doer impl Change {
     func go() -> Void { chg() }
 }
 var doer: Change = Doer(1)
-func take(k: [*Holder]) {
-    chg()
-    println(k[0].shape.label().upper())
+enum Carried {
+    P(*Holder),
+    N,
 }
-//iron:borrow
+func take(c: Carried) {
+    chg()
+    match c {
+        Carried.P(p) -> println(p.shape.label().upper())
+        Carried.N -> println("none")
+    }
+}
 func main() {
     val v = xs.view()
-    take([v[0], v[1]])
+    take(Carried.P(v[0]))
 }

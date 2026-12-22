@@ -1,8 +1,8 @@
--- B3 (#2747): an element reached through a view is borrowed by a call until
--- it returns, and the callee changes what the view is a view of.
--- The element is given to a function that keeps the pointer in a global and
--- returns what the global holds: the summary does not say that the
--- parameter reaches the result, and the result still points at the element.
+-- #2747: a pointer to an element reached through a view is lent to the call
+-- it is given to, as a pointer to an element of the list is: what keeps it
+-- after that call returned is stale (E0376).
+-- The callee stores the pointer in another argument, which the next
+-- operand of the same call reads after the list grew.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape { readonly func label() -> String }
 object Circle impl Shape {
@@ -34,17 +34,17 @@ object Keep {
     var p: *Holder
     init(p: *Holder) { self.p = p }
 }
-var kept: Keep = Keep(spare)
-func via(p: *Holder) -> *Holder {
-    kept.p = p
-    return kept.p
+func stash(var k: Keep, p: *Holder) -> Int {
+    k.p = p
+    return 1
 }
-func use(p: *Holder) {
+func use2(n: Int, k: Keep) {
     chg()
-    println(p.shape.label().upper())
+    println("{n} {k.p.shape.label().upper()}")
 }
 //iron:borrow
 func main() {
     val v = xs.view()
-    use(via(v[0]))
+    var k = Keep(spare)
+    use2(stash(k, v[0]), k)
 }

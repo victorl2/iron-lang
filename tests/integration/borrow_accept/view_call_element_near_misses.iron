@@ -142,8 +142,6 @@ func main() {
     val late = xs.view()
     show(late[80])
 
-    show_beside(first(late[1]))
-
     -- A method of the library on a list in the element, a value assigned
     -- under the view and an `init`, each beside a function that adds to
     -- another list; and a list that is added to by an operand that is

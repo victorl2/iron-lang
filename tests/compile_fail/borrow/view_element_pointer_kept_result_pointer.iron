@@ -1,7 +1,9 @@
--- B3 (#2747): an element reached through a view is borrowed by a call until
--- it returns, and the callee changes what the view is a view of.
--- The address of the element is the payload of an enum value that is given
--- to a function, which adds to the list before it reads it.
+-- #2747: a pointer to an element reached through a view is lent to the call
+-- it is given to, as a pointer to an element of the list is: what keeps it
+-- after that call returned is stale (E0376).
+-- The element is given to a function that returns the pointer it was given,
+-- and the result is given to a function that adds to the list before it
+-- reads it.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape { readonly func label() -> String }
 object Circle impl Shape {
@@ -28,19 +30,13 @@ object Doer impl Change {
     func go() -> Void { chg() }
 }
 var doer: Change = Doer(1)
-enum Carried {
-    P(*Holder),
-    N,
-}
-func take(c: Carried) {
+func first(p: *Holder) -> *Holder { return p }
+func use(p: *Holder) {
     chg()
-    match c {
-        Carried.P(p) -> println(p.shape.label().upper())
-        Carried.N -> println("none")
-    }
+    println(p.shape.label().upper())
 }
 //iron:borrow
 func main() {
     val v = xs.view()
-    take(Carried.P(v[0]))
+    use(first(v[0]))
 }
