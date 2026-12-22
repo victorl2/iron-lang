@@ -5727,7 +5727,10 @@ after it is accepted: the next round reads its own element. A loop over an
 array of fixed size or a bounded vector is the exception: it walks the
 elements as they were when it started, so there such a call is `E0377`
 whenever another round of the loop may follow it, read or not. Leaving
-the loop right after the call (`break`, `return`) is accepted. What such a
+the loop right after the call (`break`, `return`) is accepted.<!-- unreleased --> A loop over
+a view of such an array or vector (`for s in arr.view()`) walks no copy:
+each round reads its element where it is, so it is held as the loop over a
+list is, by the read of the variable after the call.<!-- /unreleased --> What such a
 call may change:
 
 - a call through an interface, what any method of the program that

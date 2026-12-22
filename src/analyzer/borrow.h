@@ -288,6 +288,10 @@ uint64_t iron_borrow_param_loops_hash(const struct Iron_BorrowSummaries *table,
 /* B3 reads the bodies of the functions a call can reach for the lists they
  * change. Starts the table of what was read for one check of a program;
  * call it before the keys are built and before the rule runs. */
+/* What a view-typed expression is a view of (view_origin in
+ * borrow_structural.c): an expression that is not a view, a parameter of
+ * a view type, or NULL when the source is not followed. */
+const Iron_Node *iron_borrow_view_origin(const Iron_Node *e);
 void iron_borrow_structural_begin(const struct Iron_BorrowSummaries *summaries);
 /* Frees that table and the method index the rule built, once the rules of
  * a check have run: nothing of one check is held until the thread's next. */

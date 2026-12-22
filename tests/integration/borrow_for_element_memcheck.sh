@@ -97,9 +97,20 @@
 #     stops at the pin of the loop, and _interface_view_param_loop_pop
 #     reads freed memory: nothing pins a list under a loop over a view of
 #     it that the loop was given.
+#     for_element_by_interface_view_bounded, _view_fixed_val, _view_val_list,
+#     _view_slice_inner, _view_call_result, _view_val_of_loop_variable and
+#     for_element_by_function_value_view_fixed_builder (#2414): a loop over
+#     a view that is not the loop over a list (of a bounded vector or an
+#     array of fixed size, a view bound to a `val`, also in a round of an
+#     outer loop, a slice, the result of a call), whose element holds an
+#     interface value or a builder, changed by a method called through an
+#     interface or a function value read out of a field. Built without the
+#     rule, all seven read freed memory: a
+#     round over a view keeps nothing of those parts (#2357, #2539).
 #   borrow_accept/for_element_near_misses.iron, for_view_near_misses.iron,
 #   for_route_near_misses.iron, for_route_callee_near_misses.iron,
 #   for_fixed_callee_loop_near_misses.iron, for_unpinned_near_misses.iron,
+#   for_view_route_near_misses.iron,
 #   builder_near_misses.iron, builder_lent_near_misses.iron,
 #   for_callee_chain_near_misses.iron
 #       accepted in the three modes, print their expected output and run
@@ -177,7 +188,9 @@
 #       #2344; an element that holds a lock, #2381; callee_loop_immediate_lambda:
 #       a function value that reaches the loop of a callee through a
 #       lambda called where it is written, #2582; callee_loop_under_view_element:
-#       a loop under an element of a view parameter, #2607):
+#       a loop under an element of a view parameter, #2607;
+#       view_fixed_function_value_holds_interface, _holds_builder: a view
+#       of an array of fixed size behind `self`, #2357, #2539):
 #       accepted with strict. Those named in `kept_gaps` run clean,
 #       because the round keeps the element; those named in
 #       `guarded_gaps` are stopped by the guard of the round before the
@@ -241,7 +254,12 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         # does.)
         for_element_fixed_array_replaced|\
         for_element_builder*|for_element_by_builder_*|\
-        for_element_by_interface_view_param_loop_pop)
+        for_element_by_interface_view_param_loop_pop|\
+        for_element_by_interface_view_bounded|for_element_by_interface_view_fixed_val|\
+        for_element_by_interface_view_val_list|for_element_by_interface_view_slice_inner|\
+        for_element_by_interface_view_call_result|\
+        for_element_by_interface_view_val_of_loop_variable|\
+        for_element_by_function_value_view_fixed_builder)
             expect=fails ;;
         # (for_element_by_bounded_callee: the loop reads the copy it owns,
         # and the second round pops from the vector the first one emptied.)
@@ -281,8 +299,20 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
             # (The loop over a view of #2372 retains the String the pop
             # released and releases it again: so it does without #2136.)
             [ "${name}" = for_element_by_interface_view_param_loop_pop ] ||
-                ! grep -qE 'Invalid free|Mismatched free' "${work}/${name}.vg" ||
-                { cat "${work}/${name}.vg"; fail "not kept, and what was freed is freed again: ${f}"; }
+            # (A round over a view of which nothing is pinned releases the
+            # String of the interface value that was replaced under it a
+            # second time, #2357: the five of #2414 whose element holds an
+            # interface value.)
+            case "${name}" in
+                for_element_by_interface_view_bounded|for_element_by_interface_view_fixed_val|\
+                for_element_by_interface_view_val_list|for_element_by_interface_view_call_result|\
+                for_element_by_interface_view_val_of_loop_variable)
+                    grep -qE 'Invalid free' "${work}/${name}.vg" ||
+                        { cat "${work}/${name}.vg"; fail "listed as freeing twice (#2357), and it does not: take it off the list: ${f}"; } ;;
+                *)
+                    ! grep -qE 'Invalid free|Mismatched free' "${work}/${name}.vg" ||
+                        { cat "${work}/${name}.vg"; fail "not kept, and what was freed is freed again: ${f}"; } ;;
+            esac
             unkept=$((unkept + 1)) ;;
     esac
 done
@@ -290,12 +320,12 @@ done
 [ "${called}" -ge 97 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -ge 78 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
 [ "${stopped}" -eq 13 ] || fail "${stopped} fixtures stopped at the pin, expected 13"
-[ "${unkept}" -eq 20 ] || fail "${unkept} fixtures not kept, expected 20"
+[ "${unkept}" -eq 27 ] || fail "${unkept} fixtures not kept, expected 27"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_fixed_callee_loop_near_misses \
-            for_unpinned_near_misses for_round_keep function_value_field_list \
+            for_unpinned_near_misses for_view_route_near_misses for_round_keep function_value_field_list \
             for_round_ends_early builder_near_misses builder_lent_near_misses \
             for_round_held_parts for_round_nocopy_parts for_round_locks \
             for_callee_chain_near_misses for_array_copy for_array_pins for_array_holds \

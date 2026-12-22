@@ -4354,6 +4354,10 @@ typedef struct ViewMatch {
     /* Such a loop over an array of fixed size or a bounded vector, when a
      * round starts after one that may have ended an element (#2288). */
     bool             next_round;
+    /* Such a loop over a view that was bound under another match (`val v
+     * = g.names.view()` in a round of `for g in gs`): that match plus
+     * one, whose view each round of this loop reads again; 0: none. */
+    int              over;
 } ViewMatch;
 
 typedef struct ViewBinding {
@@ -4608,16 +4612,26 @@ static void note_match(Operands *c, const Iron_Node *n) {
 
 /* `for x in <a view>`: the loop reads the view on every round, and its
  * variable is an element of it. */
-static void note_loop(Operands *c, const Iron_Node *n);
+static bool note_loop(Operands *c, const Iron_Node *n, int over);
 
 static void note_for(Operands *c, const Iron_Node *n) {
     const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
     int m = -1;
     if (fs->is_comptime || !fs->iterable) return;
     if (arrlen(c->views) == 0 || !view_root(c, fs->iterable, &m)) {
-        note_loop(c, n);
+        note_loop(c, n, -1);
         return;
     }
+    /* A view of a list in the variable of a loop, bound in a round of
+     * that loop (`val v = g.names.view()`, then `for s in v`): `s` is an
+     * element of `gs[..].names`, which the copy `g` is does not hold when
+     * the list is a growable one. The loop is held by that element, and
+     * each of its rounds reads `v` again (ViewMatch.over, #2414). */
+    if (c->matches[m].loop && is_expression(fs->iterable) &&
+        ((const Iron_ExprNode *)fs->iterable)->resolved_type &&
+        ((const Iron_ExprNode *)fs->iterable)->resolved_type->kind == IRON_TYPE_VIEW &&
+        note_loop(c, n, m))
+        return;
     add_view(c, n, fs->var_name, m, false, true);
     add_view(c, n, fs->var_name2, m, false, true);
 }
@@ -4725,27 +4739,51 @@ static const Iron_Node *header_view_list(const Iron_Node *e) {
     return mc->object;
 }
 
-static void note_loop(Operands *c, const Iron_Node *n) {
+/* `over`: the match of the view the loop is over, when that view was
+ * bound under one (note_for), or -1. True when the loop is held; with
+ * `over`, only when its element is named through the variable of the
+ * loop that match is. */
+static bool note_loop(Operands *c, const Iron_Node *n, int over) {
     const Iron_ForStmt *loop = (const Iron_ForStmt *)n;
     if (!loop->var_name || loop->var_name2 || !loop->body || loop->is_parallel ||
         !is_expression(loop->iterable))
-        return;
+        return false;
     /* The loop over a view of a list made in its header is the loop over
      * the list. */
     const Iron_Node *of_view = header_view_list(loop->iterable);
     const Iron_Node *iterable = of_view ? of_view : loop->iterable;
+    /* Any other view (of an array of fixed size or a bounded vector, a
+     * slice, a view bound to a `val`, the result of a call that hands its
+     * view on) is read where its source has the elements, and nothing is
+     * pinned for it: the variable is the element of the source, which is
+     * named as the structural rule names it (view_origin, #2414). A view
+     * parameter and a view that rule does not follow have no place here. */
+    bool viewed = false;
+    const Iron_Type *vt = ((const Iron_ExprNode *)iterable)->resolved_type;
+    if (!of_view && vt && vt->kind == IRON_TYPE_VIEW) {
+        const Iron_Node *origin = iron_borrow_view_origin(iterable);
+        const Iron_Type *ot =
+            origin && is_expression(origin) ? strip_null(((const Iron_ExprNode *)origin)->resolved_type) : NULL;
+        const Iron_Type *oitems = shared_list_items(ot);
+        const Iron_Type *olt = oitems ? strip_null(oitems) : ot;
+        if (!olt || olt->kind != IRON_TYPE_ARRAY || !olt->array.elem ||
+            !iron_type_equals(vt->view.elem, olt->array.elem))
+            return false;
+        iterable = origin;
+        viewed = true;
+    }
     const Iron_Type *t = strip_null(((const Iron_ExprNode *)iterable)->resolved_type);
     const Iron_Type *items = shared_list_items(t);
     const Iron_Type *lt = items ? strip_null(items) : t;
     if (!lt || lt->kind != IRON_TYPE_ARRAY ||
         (!owns_memory(lt->array.elem, 0) && !builder_part(lt->array.elem, 0)))
-        return;
+        return false;
     ViewMatch m;
     memset(&m, 0, sizeof(m));
     scan(c);
     Path *p = &m.hold.path;
     if (!path_of(c, c->summaries, iterable, p) || (!p->root && !p->self && p->depth == 0))
-        return;
+        return false;
     /* A list of the variable of a loop that is held here (`for s in
      * g.names` in `for g in gs`): the list is in the element `g` is, and
      * is named through it, `gs[..].names`. */
@@ -4764,7 +4802,9 @@ static void note_loop(Operands *c, const Iron_Node *n) {
     }
     if (items) extend(p, "items", false, items);
     extend(p, NULL, true, lt->array.elem);
-    if (p->cut) return;
+    if (p->cut) return false;
+    if (over >= 0 && (!outer || outer != &c->matches[over])) return false;
+    m.over = over + 1;
     m.match = n;
     m.hold.expr = iterable;
     m.hold.how = HELD_VALUE;
@@ -4773,13 +4813,16 @@ static void note_loop(Operands *c, const Iron_Node *n) {
      * only adds to a list (steps_meet). */
     m.hold.round_min = outer ? outer->hold.round_min : p->depth;
     bool own_copy = in_map_copy(iterable);
-    m.hold.round_unpinned = outer ? outer->hold.round_unpinned : lt->array.size >= 0 && !own_copy;
-    m.hold.round_copied = lt->array.size >= 0 && !own_copy;
+    m.hold.round_unpinned =
+        outer ? outer->hold.round_unpinned : viewed || (lt->array.size >= 0 && !own_copy);
+    /* A view walks no copy: each round reads the element where it is. */
+    m.hold.round_copied = lt->array.size >= 0 && !own_copy && !viewed;
     m.hold.round = true;
     m.list_steps = -1;
     m.loop = true;
     add_view(c, n, loop->var_name, (int)arrlen(c->matches), true, false);
     arrput(c->matches, m);
+    return true;
 }
 
 /* Can a value of this type refer to storage it does not own: a pointer, a
@@ -5551,6 +5594,15 @@ static void view_declare(Iron_Flow *f, void *state, Iron_FlowBinding binding, co
         /* Reported when the flow is done, if no read of the variable
          * after the change in its own round was: that says more. */
         if (iron_flow_final(f)) vf->c->matches[m].next_round = true;
+    }
+    if (v->own && vf->c->matches[m].over > 0) {
+        /* Another round of a loop over a view bound under another match
+         * reads that view again. */
+        const Iron_ForStmt *fs = (const Iron_ForStmt *)binding.decl;
+        int rm = -1;
+        const Iron_Node *root = view_root(vf->c, fs->iterable, &rm);
+        if (root && rm == vf->c->matches[m].over - 1)
+            view_report(f, state, rm, root, ((const Iron_Ident *)root)->name);
     }
     if (v->own) {
         /* The arm is entered: the subject was read just now. */

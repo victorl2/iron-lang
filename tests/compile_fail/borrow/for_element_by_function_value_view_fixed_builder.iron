@@ -1,0 +1,32 @@
+-- B3 (#2414, #2344): a loop over a view of an array of fixed size whose
+-- elements hold a StringBuilder, and a function value read out of a
+-- field that adds to the builders: the variable goes on with the buffer
+-- the builder left. (Built without the rule, it reads freed memory.)
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+var xs: [Row; 2] = [Row(1), Row(2)]
+func chg() {
+    for i in range(400) { xs[0].sb.push_str("more text for the builder") }
+    for i in range(400) { xs[1].sb.push_str("more text for the builder") }
+}
+object Hooks {
+    var f: func() -> Void
+    init(f: func() -> Void) { self.f = f }
+}
+//iron:borrow
+func main() {
+    val h = Hooks(chg)
+    for s in xs.view() {
+        h.f()
+        val b = s.sb.bytes()
+        println("{b[0]}")
+    }
+}

@@ -1,0 +1,187 @@
+-- B3 (#2414): what the rule for the variable of a loop over a view
+-- accepts, where a method called through an interface or a function value
+-- read out of a field changes what the view is a view of. A view walks no
+-- copy: each round reads the element where it is, so an element replaced
+-- after the round has read its variable is read as it is now by the next
+-- round. Accepted in the three modes; runs clean.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+-- A call through an interface stands for every method of the program that
+-- implements it: one interface for each thing that is done.
+interface Swap {
+    func go() -> Void
+}
+interface Part {
+    func go() -> Void
+}
+interface Count {
+    func go() -> Void
+}
+interface Other {
+    func go() -> Void
+}
+object W {
+    var n: Int
+    var tag: String
+    init(i: Int) {
+        self.n = i
+        self.tag = name(i)
+    }
+}
+object Hooks {
+    var f: func() -> Void
+    init(f: func() -> Void) { self.f = f }
+}
+var arr: [String; 2] = [name(1), name(2)]
+var bv: [W; <=4] = [W(3), W(4)]
+var nums: [Int; 3] = [1, 2, 3]
+var names: [String] = [name(5), name(6)]
+var others: [String] = [name(7)]
+var turn: Int = 0
+object Swapper impl Swap {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+        arr[0] = name(10 + turn)
+        arr[1] = name(20 + turn)
+        turn += 1
+    }
+}
+object Retag impl Part {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+        bv[0].tag = name(30)
+        bv[1].tag = name(31)
+    }
+}
+object Bump impl Count {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+        nums[0] = nums[0] + 10
+        nums[1] = nums[1] + 10
+        nums[2] = nums[2] + 10
+    }
+}
+object Elsewhere impl Other {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void { others[0] = name(40) }
+}
+func swap_arr() {
+    arr[0] = name(50)
+    arr[1] = name(51)
+}
+-- The elements are replaced after the round is done with its variable.
+//iron:borrow
+func after_read() {
+    var c: Swap = Swapper()
+    for s in arr.view() {
+        println(s.upper())
+        c.go()
+    }
+}
+-- The same through a view bound before the loop, a part of each element.
+//iron:borrow
+func part_after_read() {
+    var c: Part = Retag()
+    val v = bv.view()
+    for w in v {
+        println(w.tag.upper())
+        c.go()
+    }
+}
+-- The same by a function value read out of a field.
+//iron:borrow
+func function_value_after_read() {
+    val h = Hooks(swap_arr)
+    for s in arr.view().slice(0, 2) {
+        println(s.upper())
+        h.f()
+    }
+}
+-- Elements that own nothing: a number replaced gives nothing back.
+//iron:borrow
+func numbers() {
+    var c: Count = Bump()
+    for n in nums.view() {
+        c.go()
+        println("{n}")
+    }
+}
+-- The change is of another list.
+//iron:borrow
+func another_list() {
+    var c: Other = Elsewhere()
+    val v = names.view()
+    for s in v {
+        c.go()
+        println(s.upper())
+    }
+}
+object Grp {
+    var n: Int
+    var ws: [W]
+    init(i: Int) {
+        self.n = i
+        self.ws = [W(i), W(i + 1)]
+    }
+}
+var gs: [Grp] = [Grp(60), Grp(70)]
+interface Inner {
+    func go() -> Void
+}
+interface Sibling {
+    func go() -> Void
+}
+object InnerSwap impl Inner {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+        gs[0].ws[0] = W(80)
+        gs[0].ws[1] = W(81)
+    }
+}
+object Renumber impl Sibling {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+        gs[0].n = 90
+        gs[1].n = 91
+    }
+}
+-- A view of a list in the variable of an outer loop, bound in its round:
+-- the elements are replaced after the inner round has read its variable.
+//iron:borrow
+func nested_after_read() {
+    var c: Inner = InnerSwap()
+    for g in gs {
+        val v = g.ws.view()
+        for w in v {
+            println(w.tag.upper())
+            c.go()
+        }
+    }
+}
+-- The same with a number beside the list changed before the read.
+//iron:borrow
+func nested_sibling() {
+    var c: Sibling = Renumber()
+    for g in gs {
+        val v = g.ws.view()
+        for w in v {
+            c.go()
+            println(w.tag.upper())
+        }
+    }
+}
+func main() {
+    nested_after_read()
+    nested_sibling()
+    after_read()
+    part_after_read()
+    function_value_after_read()
+    numbers()
+    another_list()
+    println(others[0])
+}
