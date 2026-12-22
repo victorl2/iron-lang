@@ -3,7 +3,7 @@
 // (#2752, #2162). The value is given to the caller once: a list is not
 // freed with the local, an interface value is not copied, and a `nocopy`
 // value has one owner and is dropped once. Kinds of value by ways of
-// reaching the return; each line of a `drop` block is printed once for
+// reaching the return (a part of a destructuring `val` is such a local); each line of a `drop` block is printed once for
 // each value. A `var` that a deferred statement names does not move
 // (#2743): its list is taken and any other value is copied.
 
@@ -256,6 +256,19 @@ func use_iface_lambda_own() {
     println("end")
 }
 
+func pair_iface_destructured() -> (Shape?, Int) { return (make(1), 7) }
+func get_iface_destructured() -> Shape {
+    val (o, n) = pair_iface_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return make(2)
+}
+func use_iface_destructured() {
+    val r = get_iface_destructured()
+    println("got {r.area()}")
+    println("end")
+}
+
 func get_tok_then() -> Tok {
     val o: Tok? = Tok(1)
     if o != null { return o }
@@ -415,6 +428,19 @@ func get_tok_lambda_own() -> Tok {
 }
 func use_tok_lambda_own() {
     val r = get_tok_lambda_own()
+    println("got {r.id}")
+    println("end")
+}
+
+func pair_tok_destructured() -> (Tok?, Int) { return (Tok(1), 7) }
+func get_tok_destructured() -> Tok {
+    val (o, n) = pair_tok_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return Tok(2)
+}
+func use_tok_destructured() {
+    val r = get_tok_destructured()
     println("got {r.id}")
     println("end")
 }
@@ -608,6 +634,19 @@ func use_res_lambda_own() {
     println("end")
 }
 
+func pair_res_destructured() -> (Res?, Int) { return (Res(1), 7) }
+func get_res_destructured() -> Res {
+    val (o, n) = pair_res_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return Res(2)
+}
+func use_res_destructured() {
+    val r = get_res_destructured()
+    println("got {r.id}")
+    println("end")
+}
+
 func get_bag_then() -> Bag {
     val o: Bag? = Bag([name(1)], 1)
     if o != null { return o }
@@ -797,6 +836,19 @@ func use_bag_lambda_own() {
     println("end")
 }
 
+func pair_bag_destructured() -> (Bag?, Int) { return (Bag([name(1)], 1), 7) }
+func get_bag_destructured() -> Bag {
+    val (o, n) = pair_bag_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return Bag([name(2)], 2)
+}
+func use_bag_destructured() {
+    val r = get_bag_destructured()
+    println("got {r.items[0]} {r.n}")
+    println("end")
+}
+
 func get_wrap_then() -> Wrap {
     val o: Wrap? = Wrap(Tok(1), 1)
     if o != null { return o }
@@ -956,6 +1008,19 @@ func get_wrap_lambda_own() -> Wrap {
 }
 func use_wrap_lambda_own() {
     val r = get_wrap_lambda_own()
+    println("got {r.t.id} {r.n}")
+    println("end")
+}
+
+func pair_wrap_destructured() -> (Wrap?, Int) { return (Wrap(Tok(1), 1), 7) }
+func get_wrap_destructured() -> Wrap {
+    val (o, n) = pair_wrap_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return Wrap(Tok(2), 2)
+}
+func use_wrap_destructured() {
+    val r = get_wrap_destructured()
     println("got {r.t.id} {r.n}")
     println("end")
 }
@@ -1149,6 +1214,19 @@ func use_enum_lambda_own() {
     println("end")
 }
 
+func pair_enum_destructured() -> (Source?, Int) { return (Source.Feed(name(1)), 7) }
+func get_enum_destructured() -> Source {
+    val (o, n) = pair_enum_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return Source.Feed(name(2))
+}
+func use_enum_destructured() {
+    val r = get_enum_destructured()
+    println("got {show_source(r)}")
+    println("end")
+}
+
 func get_enum_tok_then() -> Hold {
     val o: Hold? = Hold.Has(Tok(1))
     if o != null { return o }
@@ -1308,6 +1386,19 @@ func get_enum_tok_lambda_own() -> Hold {
 }
 func use_enum_tok_lambda_own() {
     val r = get_enum_tok_lambda_own()
+    println("got {show_hold(r)}")
+    println("end")
+}
+
+func pair_enum_tok_destructured() -> (Hold?, Int) { return (Hold.Has(Tok(1)), 7) }
+func get_enum_tok_destructured() -> Hold {
+    val (o, n) = pair_enum_tok_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return Hold.Has(Tok(2))
+}
+func use_enum_tok_destructured() {
+    val r = get_enum_tok_destructured()
     println("got {show_hold(r)}")
     println("end")
 }
@@ -1501,6 +1592,19 @@ func use_shared_res_lambda_own() {
     println("end")
 }
 
+func pair_shared_res_destructured() -> (shared Res?, Int) { return (shared Res(1), 7) }
+func get_shared_res_destructured() -> shared Res {
+    val (o, n) = pair_shared_res_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return shared Res(2)
+}
+func use_shared_res_destructured() {
+    val r = get_shared_res_destructured()
+    println("got {r.id}")
+    println("end")
+}
+
 func main() {
     println("-- iface then")
     use_iface_then()
@@ -1532,6 +1636,8 @@ func main() {
     use_iface_nested()
     println("-- iface lambda_own")
     use_iface_lambda_own()
+    println("-- iface destructured")
+    use_iface_destructured()
     println("-- tok then")
     use_tok_then()
     println("-- tok then_var")
@@ -1558,6 +1664,8 @@ func main() {
     use_tok_nested()
     println("-- tok lambda_own")
     use_tok_lambda_own()
+    println("-- tok destructured")
+    use_tok_destructured()
     println("-- res then")
     use_res_then()
     println("-- res then_var")
@@ -1588,6 +1696,8 @@ func main() {
     use_res_nested()
     println("-- res lambda_own")
     use_res_lambda_own()
+    println("-- res destructured")
+    use_res_destructured()
     println("-- bag then")
     use_bag_then()
     println("-- bag then_var")
@@ -1618,6 +1728,8 @@ func main() {
     use_bag_nested()
     println("-- bag lambda_own")
     use_bag_lambda_own()
+    println("-- bag destructured")
+    use_bag_destructured()
     println("-- wrap then")
     use_wrap_then()
     println("-- wrap then_var")
@@ -1644,6 +1756,8 @@ func main() {
     use_wrap_nested()
     println("-- wrap lambda_own")
     use_wrap_lambda_own()
+    println("-- wrap destructured")
+    use_wrap_destructured()
     println("-- enum then")
     use_enum_then()
     println("-- enum then_var")
@@ -1674,6 +1788,8 @@ func main() {
     use_enum_nested()
     println("-- enum lambda_own")
     use_enum_lambda_own()
+    println("-- enum destructured")
+    use_enum_destructured()
     println("-- enum_tok then")
     use_enum_tok_then()
     println("-- enum_tok then_var")
@@ -1700,6 +1816,8 @@ func main() {
     use_enum_tok_nested()
     println("-- enum_tok lambda_own")
     use_enum_tok_lambda_own()
+    println("-- enum_tok destructured")
+    use_enum_tok_destructured()
     println("-- shared_res then")
     use_shared_res_then()
     println("-- shared_res then_var")
@@ -1730,4 +1848,6 @@ func main() {
     use_shared_res_nested()
     println("-- shared_res lambda_own")
     use_shared_res_lambda_own()
+    println("-- shared_res destructured")
+    use_shared_res_destructured()
 }

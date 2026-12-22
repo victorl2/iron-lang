@@ -66,6 +66,11 @@ drop square 1
 got 1
 end
 drop square 1
+-- iface destructured
+with 7
+got 1
+end
+drop square 1
 -- tok then
 got 1
 end
@@ -119,6 +124,11 @@ got 1
 end
 drop tok 1
 -- tok lambda_own
+got 1
+end
+drop tok 1
+-- tok destructured
+with 7
 got 1
 end
 drop tok 1
@@ -190,6 +200,11 @@ drop res 1
 got 1
 end
 drop res 1
+-- res destructured
+with 7
+got 1
+end
+drop res 1
 -- bag then
 got name number 1 long enough for the heap 1
 end
@@ -237,6 +252,10 @@ end
 got name number 1 long enough for the heap 1
 end
 -- bag lambda_own
+got name number 1 long enough for the heap 1
+end
+-- bag destructured
+with 7
 got name number 1 long enough for the heap 1
 end
 -- wrap then
@@ -295,6 +314,11 @@ drop tok 1
 got 1 1
 end
 drop tok 1
+-- wrap destructured
+with 7
+got 1 1
+end
+drop tok 1
 -- enum then
 got name number 1 long enough for the heap
 end
@@ -342,6 +366,10 @@ end
 got name number 1 long enough for the heap
 end
 -- enum lambda_own
+got name number 1 long enough for the heap
+end
+-- enum destructured
+with 7
 got name number 1 long enough for the heap
 end
 -- enum_tok then
@@ -397,6 +425,11 @@ got 1
 end
 drop tok 1
 -- enum_tok lambda_own
+got 1
+end
+drop tok 1
+-- enum_tok destructured
+with 7
 got 1
 end
 drop tok 1
@@ -463,6 +496,11 @@ got 1
 end
 drop res 1
 -- shared_res lambda_own
+got 1
+end
+drop res 1
+-- shared_res destructured
+with 7
 got 1
 end
 drop res 1

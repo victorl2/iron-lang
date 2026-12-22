@@ -298,11 +298,22 @@ bool iron_narrowed_optional_local(Iron_Node *value) {
     const Iron_Node *d = sym ? sym->decl_node : NULL;
     if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || !d || !id->resolved_type) return false;
     /* (the declaration holds the type the binding was declared with; a
-     * destructuring `val` binds parts, which are views) */
+     * part of a destructuring `val` is a local as well, of the type of
+     * its place in the tuple) */
     const Iron_Type *declared = NULL;
     if (d->kind == IRON_NODE_VAL_DECL) {
         const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
-        if (!vd->is_global && vd->binding_count == 0) declared = vd->declared_type;
+        if (!vd->is_global) declared = vd->declared_type;
+        if (declared && vd->binding_count > 0) {
+            const Iron_Type *whole = declared;
+            declared = NULL;
+            for (int i = 0; i < vd->binding_count && id->name; i++) {
+                if (!vd->binding_names[i] || strcmp(vd->binding_names[i], id->name) != 0) continue;
+                if (whole->kind == IRON_TYPE_TUPLE && i < whole->tuple.elem_count)
+                    declared = whole->tuple.elem_types[i];
+                break;
+            }
+        }
     } else if (d->kind == IRON_NODE_VAR_DECL) {
         const Iron_VarDecl *vd = (const Iron_VarDecl *)d;
         if (!vd->is_global) declared = vd->declared_type;

@@ -47,6 +47,10 @@ end
 -- list_string lambda_own
 got 2 name number 1 long enough for the heap
 end
+-- list_string destructured
+with 7
+got 2 name number 1 long enough for the heap
+end
 -- list_res then
 got 2 1
 end
@@ -130,6 +134,12 @@ got 2 1
 end
 drop res 1
 drop res 10
+-- list_res destructured
+with 7
+got 2 1
+end
+drop res 1
+drop res 10
 -- list_tok then
 got 1 1
 end
@@ -196,6 +206,11 @@ drop tok 1
 got 1 1
 end
 drop tok 1
+-- list_tok destructured
+with 7
+got 1 1
+end
+drop tok 1
 -- list_list then
 got 1 name number 1 long enough for the heap
 end
@@ -245,6 +260,10 @@ end
 -- list_list lambda_own
 got 1 name number 1 long enough for the heap
 end
+-- list_list destructured
+with 7
+got 1 name number 1 long enough for the heap
+end
 -- tuple then
 got 1
 end
@@ -292,6 +311,10 @@ end
 got 1
 end
 -- tuple lambda_own
+got 1
+end
+-- tuple destructured
+with 7
 got 1
 end
 -- tuple_tok then
@@ -350,6 +373,11 @@ drop tok 1
 got 1
 end
 drop tok 1
+-- tuple_tok destructured
+with 7
+got 1
+end
+drop tok 1
 -- string then
 got name number 1 long enough for the heap
 end
@@ -397,6 +425,10 @@ end
 got name number 1 long enough for the heap
 end
 -- string lambda_own
+got name number 1 long enough for the heap
+end
+-- string destructured
+with 7
 got name number 1 long enough for the heap
 end
 -- map then
@@ -448,6 +480,10 @@ end
 -- map lambda_own
 got 1
 end
+-- map destructured
+with 7
+got 1
+end
 -- set then
 got 1
 end
@@ -497,6 +533,10 @@ end
 -- set lambda_own
 got 1
 end
+-- set destructured
+with 7
+got 1
+end
 -- farr then
 got name number 1 long enough for the heap
 end
@@ -544,6 +584,10 @@ end
 got name number 1 long enough for the heap
 end
 -- farr lambda_own
+got name number 1 long enough for the heap
+end
+-- farr destructured
+with 7
 got name number 1 long enough for the heap
 end
 -- farr_res then
@@ -629,6 +673,12 @@ end
 drop res 1
 drop res 10
 -- farr_res lambda_own
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res destructured
+with 7
 got 1
 end
 drop res 1

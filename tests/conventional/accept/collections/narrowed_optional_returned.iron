@@ -3,7 +3,7 @@
 // (#2752, #2162). The value is given to the caller once: a list is not
 // freed with the local, an interface value is not copied, and a `nocopy`
 // value has one owner and is dropped once. Kinds of value by ways of
-// reaching the return; each line of a `drop` block is printed once for
+// reaching the return (a part of a destructuring `val` is such a local); each line of a `drop` block is printed once for
 // each value. A `var` that a deferred statement names does not move
 // (#2743): its list is taken and any other value is copied.
 
@@ -261,6 +261,19 @@ func use_list_string_lambda_own() {
     println("end")
 }
 
+func pair_list_string_destructured() -> ([String]?, Int) { return ([name(1), name(10)], 7) }
+func get_list_string_destructured() -> [String] {
+    val (o, n) = pair_list_string_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_list_string_destructured() {
+    val r = get_list_string_destructured()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
 func get_list_res_then() -> [Res] {
     val o: [Res]? = [Res(1), Res(10)]
     if o != null { return o }
@@ -446,6 +459,19 @@ func get_list_res_lambda_own() -> [Res] {
 }
 func use_list_res_lambda_own() {
     val r = get_list_res_lambda_own()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func pair_list_res_destructured() -> ([Res]?, Int) { return ([Res(1), Res(10)], 7) }
+func get_list_res_destructured() -> [Res] {
+    val (o, n) = pair_list_res_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_list_res_destructured() {
+    val r = get_list_res_destructured()
     println("got {r.len()} {r[0].id}")
     println("end")
 }
@@ -639,6 +665,19 @@ func use_list_tok_lambda_own() {
     println("end")
 }
 
+func pair_list_tok_destructured() -> ([Tok]?, Int) { return ([Tok(1)], 7) }
+func get_list_tok_destructured() -> [Tok] {
+    val (o, n) = pair_list_tok_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return [Tok(2)]
+}
+func use_list_tok_destructured() {
+    val r = get_list_tok_destructured()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
 func get_list_list_then() -> [[String]] {
     val o: [[String]]? = [[name(1)]]
     if o != null { return o }
@@ -824,6 +863,19 @@ func get_list_list_lambda_own() -> [[String]] {
 }
 func use_list_list_lambda_own() {
     val r = get_list_list_lambda_own()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func pair_list_list_destructured() -> ([[String]]?, Int) { return ([[name(1)]], 7) }
+func get_list_list_destructured() -> [[String]] {
+    val (o, n) = pair_list_list_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return [[name(2)]]
+}
+func use_list_list_destructured() {
+    val r = get_list_list_destructured()
     println("got {r.len()} {r[0][0]}")
     println("end")
 }
@@ -1017,6 +1069,19 @@ func use_tuple_lambda_own() {
     println("end")
 }
 
+func pair_tuple_destructured() -> (([String], Int)?, Int) { return (([name(1)], 1), 7) }
+func get_tuple_destructured() -> ([String], Int) {
+    val (o, n) = pair_tuple_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return ([name(2)], 2)
+}
+func use_tuple_destructured() {
+    val (ra, rb) = get_tuple_destructured()
+    println("got {rb}")
+    println("end")
+}
+
 func get_tuple_tok_then() -> (Tok, Int) {
     val o: (Tok, Int)? = (Tok(1), 1)
     if o != null { return o }
@@ -1176,6 +1241,19 @@ func get_tuple_tok_lambda_own() -> (Tok, Int) {
 }
 func use_tuple_tok_lambda_own() {
     val (ra, rb) = get_tuple_tok_lambda_own()
+    println("got {rb}")
+    println("end")
+}
+
+func pair_tuple_tok_destructured() -> ((Tok, Int)?, Int) { return ((Tok(1), 1), 7) }
+func get_tuple_tok_destructured() -> (Tok, Int) {
+    val (o, n) = pair_tuple_tok_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return (Tok(2), 2)
+}
+func use_tuple_tok_destructured() {
+    val (ra, rb) = get_tuple_tok_destructured()
     println("got {rb}")
     println("end")
 }
@@ -1369,6 +1447,19 @@ func use_string_lambda_own() {
     println("end")
 }
 
+func pair_string_destructured() -> (String?, Int) { return (name(1), 7) }
+func get_string_destructured() -> String {
+    val (o, n) = pair_string_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return name(2)
+}
+func use_string_destructured() {
+    val r = get_string_destructured()
+    println("got {r}")
+    println("end")
+}
+
 func get_map_then() -> Map[String, [String]] {
     val o: Map[String, [String]]? = mk_map(1)
     if o != null { return o }
@@ -1554,6 +1645,19 @@ func get_map_lambda_own() -> Map[String, [String]] {
 }
 func use_map_lambda_own() {
     val r = get_map_lambda_own()
+    println("got {r.len()}")
+    println("end")
+}
+
+func pair_map_destructured() -> (Map[String, [String]]?, Int) { return (mk_map(1), 7) }
+func get_map_destructured() -> Map[String, [String]] {
+    val (o, n) = pair_map_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return mk_map(2)
+}
+func use_map_destructured() {
+    val r = get_map_destructured()
     println("got {r.len()}")
     println("end")
 }
@@ -1747,6 +1851,19 @@ func use_set_lambda_own() {
     println("end")
 }
 
+func pair_set_destructured() -> (Set[String]?, Int) { return (mk_set(1), 7) }
+func get_set_destructured() -> Set[String] {
+    val (o, n) = pair_set_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return mk_set(2)
+}
+func use_set_destructured() {
+    val r = get_set_destructured()
+    println("got {r.len()}")
+    println("end")
+}
+
 func get_farr_then() -> [String; 2] {
     val o: [String; 2]? = [name(1), name(10)]
     if o != null { return o }
@@ -1932,6 +2049,19 @@ func get_farr_lambda_own() -> [String; 2] {
 }
 func use_farr_lambda_own() {
     val r = get_farr_lambda_own()
+    println("got {r[0]}")
+    println("end")
+}
+
+func pair_farr_destructured() -> ([String; 2]?, Int) { return ([name(1), name(10)], 7) }
+func get_farr_destructured() -> [String; 2] {
+    val (o, n) = pair_farr_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_farr_destructured() {
+    val r = get_farr_destructured()
     println("got {r[0]}")
     println("end")
 }
@@ -2125,6 +2255,19 @@ func use_farr_res_lambda_own() {
     println("end")
 }
 
+func pair_farr_res_destructured() -> ([Res; 2]?, Int) { return ([Res(1), Res(10)], 7) }
+func get_farr_res_destructured() -> [Res; 2] {
+    val (o, n) = pair_farr_res_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_farr_res_destructured() {
+    val r = get_farr_res_destructured()
+    println("got {r[0].id}")
+    println("end")
+}
+
 func main() {
     println("-- list_string then")
     use_list_string_then()
@@ -2156,6 +2299,8 @@ func main() {
     use_list_string_nested()
     println("-- list_string lambda_own")
     use_list_string_lambda_own()
+    println("-- list_string destructured")
+    use_list_string_destructured()
     println("-- list_res then")
     use_list_res_then()
     println("-- list_res then_var")
@@ -2186,6 +2331,8 @@ func main() {
     use_list_res_nested()
     println("-- list_res lambda_own")
     use_list_res_lambda_own()
+    println("-- list_res destructured")
+    use_list_res_destructured()
     println("-- list_tok then")
     use_list_tok_then()
     println("-- list_tok then_var")
@@ -2216,6 +2363,8 @@ func main() {
     use_list_tok_nested()
     println("-- list_tok lambda_own")
     use_list_tok_lambda_own()
+    println("-- list_tok destructured")
+    use_list_tok_destructured()
     println("-- list_list then")
     use_list_list_then()
     println("-- list_list then_var")
@@ -2246,6 +2395,8 @@ func main() {
     use_list_list_nested()
     println("-- list_list lambda_own")
     use_list_list_lambda_own()
+    println("-- list_list destructured")
+    use_list_list_destructured()
     println("-- tuple then")
     use_tuple_then()
     println("-- tuple then_var")
@@ -2276,6 +2427,8 @@ func main() {
     use_tuple_nested()
     println("-- tuple lambda_own")
     use_tuple_lambda_own()
+    println("-- tuple destructured")
+    use_tuple_destructured()
     println("-- tuple_tok then")
     use_tuple_tok_then()
     println("-- tuple_tok then_var")
@@ -2302,6 +2455,8 @@ func main() {
     use_tuple_tok_nested()
     println("-- tuple_tok lambda_own")
     use_tuple_tok_lambda_own()
+    println("-- tuple_tok destructured")
+    use_tuple_tok_destructured()
     println("-- string then")
     use_string_then()
     println("-- string then_var")
@@ -2332,6 +2487,8 @@ func main() {
     use_string_nested()
     println("-- string lambda_own")
     use_string_lambda_own()
+    println("-- string destructured")
+    use_string_destructured()
     println("-- map then")
     use_map_then()
     println("-- map then_var")
@@ -2362,6 +2519,8 @@ func main() {
     use_map_nested()
     println("-- map lambda_own")
     use_map_lambda_own()
+    println("-- map destructured")
+    use_map_destructured()
     println("-- set then")
     use_set_then()
     println("-- set then_var")
@@ -2392,6 +2551,8 @@ func main() {
     use_set_nested()
     println("-- set lambda_own")
     use_set_lambda_own()
+    println("-- set destructured")
+    use_set_destructured()
     println("-- farr then")
     use_farr_then()
     println("-- farr then_var")
@@ -2422,6 +2583,8 @@ func main() {
     use_farr_nested()
     println("-- farr lambda_own")
     use_farr_lambda_own()
+    println("-- farr destructured")
+    use_farr_destructured()
     println("-- farr_res then")
     use_farr_res_then()
     println("-- farr_res then_var")
@@ -2452,4 +2615,6 @@ func main() {
     use_farr_res_nested()
     println("-- farr_res lambda_own")
     use_farr_res_lambda_own()
+    println("-- farr_res destructured")
+    use_farr_res_destructured()
 }
