@@ -332,6 +332,66 @@ class RequiredWorkflowTests(unittest.TestCase):
                         continue
                     self.assertEqual("true", str(job.get("continue-on-error")).lower(), job_name)
 
+    def test_a_release_built_by_hand_starts_publish_extension(self):
+        # A run started by hand for a tag is not a `release` run, and the
+        # workflow_run event does not say which tag it built, so the run
+        # starts Publish extension itself (#2678).
+        jobs = read_workflow("release.yml")["jobs"]
+        if "publish-extension" not in jobs:
+            self.skipTest("release.yml does not have the job yet (#2678)")
+        job = jobs["publish-extension"]
+        # Every other job must have succeeded: an upload cannot be undone.
+        self.assertEqual(set(jobs) - {"publish-extension", "publish-development"},
+                         set(job["needs"]))
+        condition = " ".join(job["if"].split())
+        self.assertNotIn("||", condition)
+        self.assertEqual(
+            {"!cancelled()",
+             "github.event_name == 'workflow_dispatch'",
+             "github.ref == 'refs/heads/main'",
+             "startsWith(inputs.tag, 'v')",
+             "!inputs.scratch_tag",
+             "!inputs.dry_run",
+             "!contains(needs.*.result, 'failure')",
+             "!contains(needs.*.result, 'cancelled')",
+             "!contains(needs.*.result, 'skipped')"},
+            set(condition.split(" && ")))
+        self.assertEqual({"actions": "write"}, job["permissions"])
+        self.assertNotIn("environment", job)
+        self.assertEqual(1, len(job["steps"]))
+        step = job["steps"][0]
+        self.assertEqual("${{ needs.stamp.outputs.artifact_tag }}", step["env"]["TAG"])
+        self.assertNotIn("${{", step["run"])
+        for part in ("gh workflow run publish-extension.yml", "--ref main",
+                     '-f tag="$TAG"', "-f dry_run=false"):
+            self.assertIn(part, step["run"])
+
+    def test_only_publish_extension_reaches_the_marketplace(self):
+        workflow = read_workflow("publish-extension.yml")
+        self.assertEqual({"workflow_run", "workflow_dispatch"}, set(workflow["on"]))
+        self.assertEqual({"workflows": ["Release"], "types": ["completed"]},
+                         workflow["on"]["workflow_run"])
+        inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+        self.assertEqual("true", inputs["tag"]["required"])
+        self.assertEqual("true", inputs["dry_run"]["default"])
+        plan, publish = workflow["jobs"]["plan"], workflow["jobs"]["publish"]
+        self.assertIn("github.event.workflow_run.event == 'release' && "
+                      "github.event.workflow_run.conclusion == 'success'",
+                      " ".join(plan["if"].split()))
+        self.assertNotIn("id-token", plan["permissions"])
+        self.assertEqual("plan", publish["needs"])
+        self.assertIn("github.ref == 'refs/heads/main'", publish["if"])
+        self.assertEqual("write", publish["permissions"]["id-token"])
+        users = set()
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            for name, job in read_workflow(path.name)["jobs"].items():
+                environment = job.get("environment")
+                if isinstance(environment, dict):
+                    environment = environment["name"]
+                if environment == "marketplace":
+                    users.add((path.name, name))
+        self.assertEqual({("publish-extension.yml", "publish")}, users)
+
     def test_contract_tests_run_on_every_ci_event(self):
         job = read_workflow("ci.yml")["jobs"]["changes"]
         self.assertIn("!cancelled()", job["if"])

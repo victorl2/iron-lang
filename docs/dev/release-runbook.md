@@ -217,7 +217,8 @@ this job, and do not move the site flip before the tag to make them pass.
 
 If a job of the run fails or is cancelled, fix the cause on `main` and build
 the missing assets again with
-`gh workflow run release.yml --ref main -f tag=<tag>` (#2642). A cancelled
+`gh workflow run release.yml --ref main -f tag=<tag>` (#2642). After such a
+run Publish extension must be started by hand (step 9). A cancelled
 job that ran no step uploaded and replaced nothing: confirm it in step 7 by
 the checksum of each of its assets, which must equal its `.sha256` and the
 `sha256` line in the log of the job that uploaded it
@@ -323,7 +324,10 @@ start it by hand with the tag, first with `dry_run` on (read the plan), then
 off. v9.0.0-alpha was the first release with the `vscode-packages` job: its
 four packages were built and attached by the second Release run, but that
 run was a dispatch with one cancelled job, so Publish extension did not
-start by itself and the Marketplace stayed at 8.0.1 (#2678). To change only the extension of a release that is already
+start by itself. It was started by hand on 2026-12-22 (run 51082131969), and
+the Marketplace lists 9.0.0 for the four targets (#2678).
+
+To change only the extension of a release that is already
 uploaded, repackage it under the next patch number
 ([Repackage a release](vscode-marketplace.md#repackage-a-release)). A version
 number cannot be uploaded twice and a removed extension name is reserved for
