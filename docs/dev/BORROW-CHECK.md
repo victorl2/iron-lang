@@ -8871,6 +8871,52 @@ not hold these; the area `viewhandle` holds the rule).
 a function value (`fs[0](gb)`), as the same function without a closure
 (#2645).
 
+**A closure given to a function value that runs it (#2698).** The same
+code is "later" when the function gives its closure to a function value:
+a function parameter (`q(c)`, `q(func() { x.both(y) })`), a method called
+through an interface, a function value read out of storage. Nothing in
+the function says when such a closure runs, and it does run during the
+call when the caller gives a function that calls what it is given
+(`hold(run, b, b)`). The rule above is what answers: the hold and the
+change of the closure under two roots the callers can name are a clash of
+the function, placed at its calls, whoever runs the closure. #2698 was
+filed against a branch that did not have the rule yet; it adds no rule
+and holds this route with tests. The cells, each rejected in the three
+modes and each a read of freed memory in a build without the checker:
+
+| the closure reaches what runs it | two handle parameters | a parameter and a global | the global and a parameter |
+|---|---|---|---|
+| bound to a `val`, given to a function parameter | `given_closure_bound` | `given_closure_global` | area `viewgiven` |
+| written where it is given | `given_closure_at_call` (the caller's function hands it on) | area `viewgiven` | `given_closure_global_held` |
+| given by a second closure that is given too | `given_closure_given_twice` | area `viewgiven` | area `viewgiven` |
+| the function called by one that hands its parameters on | `given_closure_handed_on` | | |
+| holding the view while it runs a second closure of the function | `given_closure_captures_closure` | area `viewgiven` | area `viewgiven` |
+| a method called through an interface | `given_closure_interface` | area `viewgiven` | area `viewgiven` |
+| a function value read out of a global into a `val` | `given_closure_stored_value` | area `viewgiven` | area `viewgiven` |
+| run by a later entry of the function | | `given_closure_reentered` | |
+| a parameter of the closure is the second handle | `given_closure_earlier_entry` (the rule for a handle of unknown origin, #2646, reported in the function that wrote the closure) | | |
+| the function itself called through a function value (`app(hold, b)` with `h(run, b, b)` in `app`) | accepted, reads freed memory: #2666 | | |
+
+(`tests/compile_fail/borrow/view_read_by_*`; eight of the eleven are
+accepted by the compiler before the rule, the interface form, the earlier
+entry and, with the checker on, the stored value were rejected by older
+rules.) `borrow_accept/view_given_closure_near_misses.iron` holds what
+stays accepted: two objects, another object than the global, another
+list, a closure that reads, a change after the read, a handle of another
+type, a function that never runs the closure given two objects. The
+generated area `viewgiven` (`prog_fuzz_borrow_viewgiven`, seeds 1 to 300)
+draws six ways to give the closure, three functions the caller gives,
+three pairs of names, four holders, two changes and four near misses:
+168 breaks, each E0377 and each a read of freed memory when built without
+the checker, and 132 near misses that are accepted and run clean. The
+compiler before the rule accepts 145 of the 168.
+
+A closure whose own parameter is the second handle (`func(y: shared Book)
+{ x.both(y) }`) is rejected where it is written, in the function that
+wrote it, not at the callers: a program whose `main` alone carries
+`//iron:borrow` is not told (the default mode checks the functions that
+carry the hint).
+
 **In the repository.** Over the `.iron` files of `tests/` and
 `examples/` no verdict differs from main's but for the new fixtures.
 

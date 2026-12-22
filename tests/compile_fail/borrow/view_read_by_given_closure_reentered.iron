@@ -1,0 +1,25 @@
+-- B3 (#2698): the function that gives its closure to a function parameter
+-- is entered again by the function it was given, which runs the closure of
+-- the first entry. That closure holds a view behind the handle parameter
+-- while it changes the global the caller gave for it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+}
+val ga: shared Book = shared Book()
+val gb: shared Book = shared Book()
+func hold(q: func(func() -> Void) -> Void, x: shared Book) {
+    val c = func() { x.both(gb) }
+    q(c)
+}
+//iron:borrow
+func main() {
+    hold(func(c1: func() -> Void) { hold(func(c2: func() -> Void) { c1() }, ga) }, gb)
+}

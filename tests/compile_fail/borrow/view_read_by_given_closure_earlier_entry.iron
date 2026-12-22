@@ -1,0 +1,32 @@
+-- B3 (#2698): a closure over a handle parameter is given to a function
+-- that enters its maker again with the two handles in the other order, and
+-- the second entry calls the closure with its own second handle, which is
+-- the first handle of the entry that wrote it. The parameter of the closure
+-- is a handle of an origin the code does not show (#2646).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+}
+func grow(x: shared Book) { x.more() }
+func stop(f: func(shared Book) -> Void, p: shared Book, k: shared Book) { p.more() }
+//iron:borrow
+func o(again: func(func(shared Book) -> Void, shared Book, shared Book) -> Void,
+       f: func(shared Book) -> Void, p: shared Book, k: shared Book) {
+    val m = func(x: shared Book) { p.both(x) }
+    f(k)
+    again(m, k, p)
+}
+func w(f: func(shared Book) -> Void, p: shared Book, k: shared Book) { o(stop, f, p, k) }
+//iron:borrow
+func main() {
+    val a = shared Book()
+    val b = shared Book()
+    o(w, grow, b, a)
+}

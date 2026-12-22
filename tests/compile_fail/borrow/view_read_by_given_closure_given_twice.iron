@@ -1,0 +1,24 @@
+-- B3 (#2698): the closure that holds the view is given to the function
+-- parameter by a second closure, which is given to it too.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+}
+func run(c: func() -> Void) { c() }
+func hold(q: func(func() -> Void) -> Void, x: shared Book, y: shared Book) {
+    val c = func() { x.both(y) }
+    val d = func() { q(c) }
+    q(d)
+}
+//iron:borrow
+func main() {
+    val b = shared Book()
+    hold(run, b, b)
+}

@@ -1,0 +1,28 @@
+-- B3 (#2698): a closure given to a function parameter holds a view behind a
+-- global while a closure it writes changes what is behind a handle
+-- parameter of its function, and the caller gives the global.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+func run(c: func() -> Void) { c() }
+val gb: shared Book = shared Book()
+func hold(q: func(func() -> Void) -> Void, y: shared Book) {
+    q(func() { gb.flush(func() { y.more() }) })
+}
+//iron:borrow
+func main() {
+    hold(run, gb)
+}
