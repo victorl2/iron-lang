@@ -229,6 +229,8 @@ typedef struct {
      * left, so the source was given back (#2710). `site` is where the
      * view was taken, and the error is written there. */
     bool ended;
+    /* `return x`: only a view that can be written through is held to it */
+    bool writable_only;
 } Change;
 
 typedef struct Fact {
@@ -317,9 +319,9 @@ static Iron_Node *place_through_view(Iron_Node *place, Change *c) {
     return NULL;
 }
 
-static void add_change(FnCtx *f, Iron_Node *event, Iron_Node *at, Iron_Node *place,
-                       const char *what) {
-    Change change = { .site = at };
+static void add_change_kind(FnCtx *f, Iron_Node *event, Iron_Node *at, Iron_Node *place,
+                            const char *what, bool writable_only) {
+    Change change = { .site = at, .writable_only = writable_only };
     /* The other reader asks about each event itself. */
     if (f->ctx->live) return;
     change.through = place_through_view(place, &change);
@@ -335,6 +337,11 @@ static void add_change(FnCtx *f, Iron_Node *event, Iron_Node *at, Iron_Node *pla
     Change *changes = hmget(f->changes, event);
     arrput(changes, change);
     hmput(f->changes, event, changes);
+}
+
+static void add_change(FnCtx *f, Iron_Node *event, Iron_Node *at, Iron_Node *place,
+                       const char *what) {
+    add_change_kind(f, event, at, place, what, false);
 }
 
 /* A view cannot be captured, but a called closure can change the source of
@@ -454,6 +461,24 @@ static void collect_changes(FnCtx *f, Iron_Node *n) {
             }
             collect_invocations(f, n, ce->callee, (Iron_Node *)fd, ce->args, ce->arg_count, 0);
             if (fd) var_arguments(f, n, fd->params, fd->param_count, 0, ce->args, ce->arg_count);
+            break;
+        }
+        case IRON_NODE_RETURN: {
+            /* `return x` of a local gives the value to the caller, as
+             * `x.take()` gives it to a binding. The only code of this
+             * function that runs afterwards is a deferred statement, and
+             * one that writes through a view of `x` wrote into what the
+             * caller was given, or into the local the value had left
+             * (#2743). A read-only view reads the same bytes either way. */
+            Iron_Node *value = ((Iron_ReturnStmt *)n)->value;
+            if (!value || value->kind != IRON_NODE_IDENT || is_view(expr_type(value))) break;
+            Iron_Symbol *sym = ((Iron_Ident *)value)->resolved_sym;
+            Iron_Node *d = sym ? sym->decl_node : NULL;
+            if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || !d) break;
+            if (d->kind == IRON_NODE_VAR_DECL ? ((Iron_VarDecl *)d)->is_global
+                : d->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)d)->is_global : true)
+                break;
+            add_change_kind(f, n, value, value, "return", true);
             break;
         }
         default:
@@ -1044,10 +1069,15 @@ static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
                      c->what, c->place.root.name, p->origin->span.line);
         else
             snprintf(msg, sizeof(msg),
-                     "cannot %s '%s' while a view of it is in use (view taken at line %u)",
+                     c->writable_only
+                         ? "cannot %s '%s' while a writable view of it is in use (view taken at line %u)"
+                         : "cannot %s '%s' while a view of it is in use (view taken at line %u)",
                      c->what, c->place.root.name, p->origin->span.line);
         report(f->ctx, IRON_ERR_VIEW_SOURCE, c->site->span, msg,
-               "finish using the view first, or take it again after this change");
+               c->writable_only
+                   ? "a deferred statement runs after the return has read its value: write "
+                     "through the view before the return"
+                   : "finish using the view first, or take it again after this change");
         c->reported = true;
     }
 }
@@ -1150,6 +1180,10 @@ static void change_source(Iron_Flow *flow, Fact **state, Iron_Node *n) {
                     (!iron_flow_place_overlaps(&changes[j].place, &p->source) &&
                      !(p->written && iron_flow_place_overlaps(&changes[j].place, p->written))))
                     continue;
+                if (changes[j].writable_only) {
+                    const Iron_Type *vt = p->origin ? expr_type(p->origin) : NULL;
+                    if (!is_view(vt) || !vt->view.is_mut) continue;
+                }
                 Fact marked = *p;
                 marked.change = &changes[j];
                 insert_fact(flow, &state[i], &marked);
@@ -1392,6 +1426,7 @@ static void view_declare(Iron_Flow *flow, void *s, Iron_FlowBinding b, const Iro
 static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
     if (n->kind == IRON_NODE_RETURN) {
         FnCtx *f = iron_flow_ctx(flow);
+        change_source(flow, s, n);
         if (f->in_callback) return;
         Iron_Node *expr = ((Iron_ReturnStmt *)n)->value;
         Fact **value = slot(f, s, expr);

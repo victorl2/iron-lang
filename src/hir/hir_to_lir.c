@@ -11359,7 +11359,45 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     ctx->current_func->value_table[cv]->alloca.is_boxed &&
                     !ctx->current_func->value_table[cv]->alloca.global_name;
             }
-            if (cell_list_moves) {
+            /* `return x` of a local in a slot of this frame that a
+             * deferred block still to run names (#2743). The block runs
+             * after the value was read, and a moved local is not dropped:
+             * a block that grew or replaced the local freed what the
+             * caller was given and left its own value to nobody. So the
+             * local does not simply move. A `var` list is taken out of
+             * its slot, which keeps an empty list: the deferred block
+             * works on that, and it is dropped with the frame. Any other
+             * value is copied for the caller while the local stays alive
+             * and is dropped after the block (6.4). A value that is
+             * neither (a nocopy part, list_ownership.c: E0286) and a
+             * `val`, which no block can change, move as before. */
+            bool deferred_local =
+                stmt->return_stmt.deferred_names_value &&
+                rv0->kind == IRON_HIR_EXPR_IDENT &&
+                rv0->ident.var_id != IRON_HIR_VAR_INVALID &&
+                hmgeti(ctx->param_map, rv0->ident.var_id) < 0 &&
+                hmgeti(ctx->var_param_ids, rv0->ident.var_id) < 0 &&
+                hmgeti(ctx->loop_vars, rv0->ident.var_id) < 0 &&
+                !var_is_capture(ctx, rv0->ident.var_id) &&
+                !iron_hir_var_is_boxed(ctx->hir, rv0->ident.var_id) &&
+                (ptrdiff_t)rv0->ident.var_id < arrlen(ctx->hir->name_table) &&
+                ctx->hir->name_table[rv0->ident.var_id].is_mutable &&
+                type_needs_drop(rv0->type, ctx->program);
+            if (deferred_local) {
+                ptrdiff_t ds = hmgeti(ctx->var_alloca_map, rv0->ident.var_id);
+                IronLIR_ValueId dv = ds >= 0 ? ctx->var_alloca_map[ds].value
+                                             : IRON_LIR_VALUE_INVALID;
+                deferred_local =
+                    ds >= 0 && dv < (IronLIR_ValueId)arrlen(ctx->current_func->value_table) &&
+                    ctx->current_func->value_table[dv] &&
+                    ctx->current_func->value_table[dv]->kind == IRON_LIR_ALLOCA &&
+                    !ctx->current_func->value_table[dv]->alloca.global_name;
+            }
+            bool deferred_list = deferred_local && type_is_owned_list(rv0->type);
+            if (deferred_local && !deferred_list &&
+                (iron_type_nocopy_part(rv0->type) || iron_type_kept_nocopy_part(rv0->type)))
+                deferred_local = false;
+            if (cell_list_moves || deferred_list) {
                 IronHIR_Expr *taken = iron_hir_expr_method_call(
                     ctx->hir, rv0, "take", NULL, 0, rv0->type, rv0->span);
                 ret_val = lower_expr(ctx, taken);
@@ -11403,7 +11441,13 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     rv_slot = -1;
                 }
             }
-            if (rv_owned && rv_slot >= 0 &&
+            if (deferred_list) {
+                /* taken out of its slot above: the caller owns what was
+                 * read, and the slot's empty list is dropped as usual */
+            } else if (deferred_local) {
+                /* the local stays: the caller gets a copy of its own */
+                ret_val = copy_for_new_owner(ctx, rv, ret_val, ret_type, span);
+            } else if (rv_owned && rv_slot >= 0 &&
                 type_needs_drop(ret_type, ctx->program)) {
                 /* (A captured var belongs to the env, not this frame: it
                  * is copied for the caller below, never moved. A var in

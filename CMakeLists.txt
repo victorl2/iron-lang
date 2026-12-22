@@ -4707,6 +4707,23 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_lockfield_memcheck PROPERTIES
             LABELS "codegen;memcheck" PROCESSORS 4 TIMEOUT 3600)
     endif()
+    # A local the function returns and a deferred statement that names it
+    # (#2743): the caller gets the value at the return, each value is
+    # released once. The second entry runs the programs under valgrind,
+    # which sees a buffer the deferred statement freed under the caller.
+    add_test(NAME prog_fuzz_deferret
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_deferret deferret)
+    set_tests_properties(prog_fuzz_deferret PROPERTIES
+        LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+    if(IRON_VALGRIND_PROGRAM)
+        add_test(NAME prog_fuzz_deferret_memcheck
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                deferret $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_deferret_memcheck
+                1 96 -j4 --valgrind)
+        set_tests_properties(prog_fuzz_deferret_memcheck PROPERTIES
+            LABELS "codegen;memcheck" PROCESSORS 4 TIMEOUT 3600)
+    endif()
     # The same over values that keep a lock or a nocopy object in a list or
     # a map they own (#2400): an awaited spawn and a lambda that is only
     # called borrow them, and the second entry runs the programs under

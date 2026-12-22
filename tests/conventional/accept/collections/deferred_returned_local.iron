@@ -1,0 +1,477 @@
+// A deferred block runs after `return x` has read its value. A `var` local
+// that the block names does not simply move to the caller (#2743): a list
+// is taken, so the block finds it empty, and any other value is copied for
+// the caller while the local stays alive for the block. Kinds of value by
+// ways of changing them in the deferred block by places of the return.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+object Row {
+    val names: [String]
+    val n: Int
+}
+object Book {
+    var title: String
+    var pages: [String]
+    init(title: String) {
+        self.title = title
+        self.pages = [name(0)]
+    }
+    func add(i: Int) { self.pages.push(name(i)) }
+}
+object Res {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("  res {self.id} dropped") }
+}
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("  ticket {self.id} closed") }
+}
+enum Feed {
+    Live([String]),
+    Closed,
+}
+interface Shape {
+    func area() -> Int
+}
+object Square impl Shape {
+    val sides: [String]
+    func area() -> Int { return self.sides.len() }
+}
+
+func grow(var xs: [String]) {
+    var k = 0
+    while k < 40 {
+        xs.push(name(k))
+        k += 1
+    }
+}
+
+// ── lists ────────────────────────────────────────────────────────────────
+func list_grown() -> [String] {
+    var out: [String] = [name(0)]
+    defer {
+        var k = 0
+        while k < 40 {
+            out.push(name(k))
+            k += 1
+        }
+        println("  deferred: {out.len()}")
+    }
+    return out
+}
+func list_assigned() -> [String] {
+    var out: [String] = [name(0)]
+    defer { out = [name(7), name(8)] }
+    return out
+}
+func list_cleared() -> [String] {
+    var out: [String] = [name(0)]
+    defer { out.clear() }
+    return out
+}
+func list_var_parameter() -> [String] {
+    var out: [String] = [name(0)]
+    defer grow(out)
+    return out
+}
+func list_read() -> [String] {
+    var out: [String] = [name(0)]
+    defer println("  deferred: {out.len()}")
+    return out
+}
+func list_val_read() -> [String] {
+    val out: [String] = [name(0)]
+    defer println("  deferred: {out.len()}")
+    return out
+}
+func list_taken() -> [String] {
+    var out: [String] = [name(0)]
+    defer {
+        val rest = out.take()
+        println("  deferred: {rest.len()}")
+    }
+    return out
+}
+func ints_grown() -> [Int] {
+    var out: [Int] = [1]
+    defer {
+        var k = 0
+        while k < 400 {
+            out.push(k)
+            k += 1
+        }
+    }
+    return out
+}
+func nested_grown() -> [[String]] {
+    var out: [[String]] = [[name(0)]]
+    defer {
+        out.push([name(2)])
+        out[0].push(name(1))
+    }
+    return out
+}
+func tickets_grown() -> [Ticket] {
+    var out: [Ticket] = []
+    out.push(Ticket(1))
+    defer { out.push(Ticket(2)) }
+    return out
+}
+func generic_grown[T](first: T, more: T) -> [T] {
+    var out: [T] = [first]
+    defer {
+        var k = 0
+        while k < 40 {
+            out.push(more)
+            k += 1
+        }
+    }
+    return out
+}
+
+// A deferred statement may read a view of the local, and a writable view
+// that is last used before the return is no concern of the return.
+func view_read() -> [String] {
+    var out: [String] = [name(0), name(1)]
+    val v = out.view()
+    defer println("  deferred: {v.len()}")
+    return out
+}
+func view_written_before() -> [String; 2] {
+    var out: [String; 2] = [name(0), name(1)]
+    val v = out.view_mut()
+    v[0] = name(9)
+    defer println("  deferred")
+    return out
+}
+func view_of_another(early: Bool) -> [String] {
+    var out: [String] = [name(0)]
+    var log: [String] = [name(3)]
+    val v = log.view_mut()
+    defer { v[0] = name(4) }
+    if early { return out }
+    return []
+}
+
+// ── places of the return and of the deferred block ──────────────────────
+func return_in_branch(early: Bool) -> [String] {
+    var out: [String] = [name(0)]
+    defer grow(out)
+    if early { return out }
+    out.push(name(1))
+    return out
+}
+func deferred_in_branch(early: Bool) -> [String] {
+    var out: [String] = [name(0)]
+    if early {
+        defer grow(out)
+        return out
+    }
+    return out
+}
+func return_before_deferred(early: Bool) -> [String] {
+    var out: [String] = [name(0)]
+    if early { return out }
+    defer grow(out)
+    out.push(name(1))
+    return out
+}
+func return_in_loop() -> [String] {
+    var i = 0
+    while i < 3 {
+        var out: [String] = [name(i)]
+        defer grow(out)
+        if i == 1 { return out }
+        i += 1
+    }
+    return []
+}
+func return_in_for() -> [String] {
+    var out: [String] = [name(0)]
+    defer grow(out)
+    for i in [1, 2, 3] {
+        defer out.push(name(i))
+        if i == 2 { return out }
+    }
+    return out
+}
+func return_in_match(f: Feed) -> [String] {
+    var out: [String] = [name(0)]
+    defer grow(out)
+    match f {
+        Feed.Live(xs) -> {
+            out.push(xs[0])
+            return out
+        }
+        Feed.Closed -> { return out }
+    }
+}
+func two_deferred() -> [String] {
+    var out: [String] = [name(0)]
+    defer out.push(name(1))
+    defer { out = [name(2), name(3)] }
+    return out
+}
+func other_local_deferred() -> [String] {
+    var out: [String] = [name(0)]
+    var log: [String] = []
+    defer grow(log)
+    return out
+}
+func in_a_lambda() -> [String] {
+    val make = func() -> [String] {
+        var out: [String] = [name(0)]
+        defer grow(out)
+        return out
+    }
+    return make()
+}
+object Maker {
+    val seed: Int
+    func make() -> [String] {
+        var out: [String] = [name(self.seed)]
+        defer grow(out)
+        return out
+    }
+}
+
+// ── values that are copied ──────────────────────────────────────────────
+func string_assigned() -> String {
+    var out = name(0)
+    defer { out = name(5) + name(6) }
+    return out
+}
+func string_appended() -> String {
+    var out = name(0)
+    defer {
+        out += name(1)
+        println("  deferred: {out.len()}")
+    }
+    return out
+}
+func row_assigned() -> Row {
+    var out = Row([name(0)], 0)
+    defer { out = Row([name(5), name(6)], 2) }
+    return out
+}
+func book_field() -> Book {
+    var out = Book("first title of the book, long enough")
+    defer {
+        out.title = name(9)
+        grow(out.pages)
+    }
+    return out
+}
+func book_method() -> Book {
+    var out = Book("first title of the book, long enough")
+    defer {
+        var k = 1
+        while k < 40 {
+            out.add(k)
+            k += 1
+        }
+        println("  deferred: {out.pages.len()}")
+    }
+    return out
+}
+func tuple_assigned() -> ([String], Int) {
+    var out = ([name(0)], 0)
+    defer { out = ([name(5), name(6)], 2) }
+    return out
+}
+func enum_assigned() -> Feed {
+    var out = Feed.Live([name(0)])
+    defer { out = Feed.Live([name(5), name(6)]) }
+    return out
+}
+func enum_closed() -> Feed {
+    var out = Feed.Live([name(0)])
+    defer { out = Feed.Closed }
+    return out
+}
+func set_grown() -> Set[String] {
+    var out = Set[String]()
+    out.add(name(0))
+    defer {
+        var k = 0
+        while k < 40 {
+            out.add(name(k))
+            k += 1
+        }
+    }
+    return out
+}
+func map_grown() -> Map[String, String] {
+    var out = Map[String, String]()
+    out.put("a", name(0))
+    defer {
+        var k = 0
+        while k < 40 {
+            out.put("k{k}", name(k))
+            k += 1
+        }
+    }
+    return out
+}
+func array_written() -> [String; 2] {
+    var out: [String; 2] = [name(0), name(1)]
+    defer { out[0] = name(7) }
+    return out
+}
+func optional_assigned() -> [String]? {
+    var out: [String]? = [name(0)]
+    defer { out = [name(5), name(6)] }
+    return out
+}
+func optional_cleared() -> String? {
+    var out: String? = name(0)
+    defer { out = null }
+    return out
+}
+func shape_assigned() -> Shape {
+    var out: Shape = Square([name(0)])
+    defer { out = Square([name(1), name(2)]) }
+    return out
+}
+func res_assigned() -> Res {
+    var out = Res(1)
+    defer { out = Res(2) }
+    return out
+}
+
+func main() {
+    println("list_grown")
+    val a = list_grown()
+    println("  {a.len()} {a[0]}")
+    println("list_assigned")
+    val b = list_assigned()
+    println("  {b.len()} {b[0]}")
+    println("list_cleared")
+    val c = list_cleared()
+    println("  {c.len()} {c[0]}")
+    println("list_var_parameter")
+    val d = list_var_parameter()
+    println("  {d.len()} {d[0]}")
+    println("list_read")
+    val e = list_read()
+    println("  {e.len()} {e[0]}")
+    println("list_val_read")
+    val e2 = list_val_read()
+    println("  {e2.len()} {e2[0]}")
+    println("list_taken")
+    val e3 = list_taken()
+    println("  {e3.len()} {e3[0]}")
+    println("ints_grown")
+    val f = ints_grown()
+    println("  {f.len()} {f[0]}")
+    println("nested_grown")
+    val g = nested_grown()
+    println("  {g.len()} {g[0].len()} {g[0][0]}")
+    println("tickets_grown")
+    val h = tickets_grown()
+    println("  {h.len()} {h[0].id}")
+    println("generic_grown")
+    val i = generic_grown(name(0), name(1))
+    println("  {i.len()} {i[0]}")
+    val i2 = generic_grown(1, 2)
+    println("  {i2.len()} {i2[0]}")
+
+    println("view_read")
+    val va = view_read()
+    println("  {va.len()} {va[0]}")
+    println("view_written_before")
+    val vb = view_written_before()
+    println("  {vb[0]} {vb[1]}")
+    println("view_of_another")
+    val vc = view_of_another(true)
+    println("  {vc.len()} {vc[0]}")
+
+    println("return_in_branch")
+    val j = return_in_branch(true)
+    println("  {j.len()} {j[0]}")
+    val j2 = return_in_branch(false)
+    println("  {j2.len()} {j2[1]}")
+    println("deferred_in_branch")
+    val k = deferred_in_branch(true)
+    println("  {k.len()} {k[0]}")
+    val k2 = deferred_in_branch(false)
+    println("  {k2.len()} {k2[0]}")
+    println("return_before_deferred")
+    val l = return_before_deferred(true)
+    println("  {l.len()} {l[0]}")
+    val l2 = return_before_deferred(false)
+    println("  {l2.len()} {l2[1]}")
+    println("return_in_loop")
+    val m = return_in_loop()
+    println("  {m.len()} {m[0]}")
+    println("return_in_for")
+    val n = return_in_for()
+    println("  {n.len()} {n[1]}")
+    println("return_in_match")
+    val o = return_in_match(Feed.Live([name(4)]))
+    println("  {o.len()} {o[1]}")
+    val o2 = return_in_match(Feed.Closed)
+    println("  {o2.len()} {o2[0]}")
+    println("two_deferred")
+    val p = two_deferred()
+    println("  {p.len()} {p[0]}")
+    println("other_local_deferred")
+    val q = other_local_deferred()
+    println("  {q.len()} {q[0]}")
+    println("in_a_lambda")
+    val r = in_a_lambda()
+    println("  {r.len()} {r[0]}")
+    println("method")
+    val s = Maker(3).make()
+    println("  {s.len()} {s[0]}")
+
+    println("string_assigned")
+    println("  {string_assigned()}")
+    println("string_appended")
+    println("  {string_appended()}")
+    println("row_assigned")
+    val t = row_assigned()
+    println("  {t.names.len()} {t.names[0]} {t.n}")
+    println("book_field")
+    val u = book_field()
+    println("  {u.title} {u.pages.len()} {u.pages[0]}")
+    println("book_method")
+    val v = book_method()
+    println("  {v.title} {v.pages.len()} {v.pages[0]}")
+    println("tuple_assigned")
+    val (w1, w2) = tuple_assigned()
+    println("  {w1.len()} {w1[0]} {w2}")
+    println("enum_assigned")
+    match enum_assigned() {
+        Feed.Live(xs) -> println("  {xs.len()} {xs[0]}")
+        Feed.Closed -> println("  closed")
+    }
+    println("enum_closed")
+    match enum_closed() {
+        Feed.Live(xs) -> println("  {xs.len()} {xs[0]}")
+        Feed.Closed -> println("  closed")
+    }
+    println("set_grown")
+    val x = set_grown()
+    println("  {x.len()} {x.has(name(0))}")
+    println("map_grown")
+    val y = map_grown()
+    println("  {y.len()} {y.has("a")}")
+    println("array_written")
+    val z = array_written()
+    println("  {z[0]} {z[1]}")
+    println("optional_assigned")
+    val aa = optional_assigned()
+    if aa != null { println("  {aa.len()} {aa[0]}") }
+    println("optional_cleared")
+    val ab = optional_cleared()
+    if ab != null { println("  {ab}") }
+    println("shape_assigned")
+    var ac = shape_assigned()
+    println("  {ac.area()}")
+    println("res_assigned")
+    val ad = res_assigned()
+    println("  {ad.id}")
+}

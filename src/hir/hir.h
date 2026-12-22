@@ -336,6 +336,10 @@ struct IronHIR_Stmt {
         /* IRON_HIR_STMT_RETURN */
         struct {
             IronHIR_Expr *value;  /* NULL for void return */
+            /* `return x` of a local that a deferred block still to run
+             * names (#2743): the block runs after the value was read, so
+             * the local cannot simply move to the caller. */
+            bool          deferred_names_value;
         } return_stmt;
 
         /* IRON_HIR_STMT_DEFER */

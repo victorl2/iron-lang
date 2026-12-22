@@ -1,0 +1,16 @@
+// expect: E0370 every build
+// A deferred statement writes through a view of a list that the function
+// returns. It runs after the return has read the value, and the write
+// changed the list the caller had already been given (#2743).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func build() -> [String] {
+    var out: [String] = [name(1), name(2)]
+    val v = out.view_mut()
+    defer v.fill(name(9))
+    return out
+}
+
+func main() {
+    val b = build()
+    println("got {b[0]}")
+}

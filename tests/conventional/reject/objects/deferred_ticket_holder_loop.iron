@@ -1,0 +1,26 @@
+// expect: E0286 every build
+// A deferred block of a loop body replaces a local of the body that holds a nocopy ticket, and the
+// function returns the local. The block runs after the return has read
+// the value and the local cannot be both the caller's and the block's: a
+// copy would close the ticket twice (#2743).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+object Order {
+    val ticket: Ticket
+    val note: String
+}
+func build() -> Order {
+    for i in [1, 2] {
+        var out = Order(Ticket(i), "first note")
+        defer { out = Order(Ticket(9), "second note") }
+        if i == 2 { return out }
+    }
+    return Order(Ticket(0), "none")
+}
+func main() {
+    var b = build()
+    println("built")
+}

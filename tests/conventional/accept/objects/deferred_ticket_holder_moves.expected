@@ -1,0 +1,27 @@
+before_defer
+inner
+ticket 0 closed
+done
+built 1
+ticket 1 closed
+other_defer
+ticket 5 closed
+ticket 1 closed
+built 0
+ticket 0 closed
+shadow
+4
+built 0
+ticket 0 closed
+val_read
+built first note
+built 0
+ticket 0 closed
+lambda_barrier
+built 0
+ticket 0 closed
+map_taken
+deferred: 1
+ticket 8 closed
+built 1
+ticket 7 closed

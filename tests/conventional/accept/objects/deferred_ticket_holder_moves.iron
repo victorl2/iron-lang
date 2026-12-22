@@ -1,0 +1,91 @@
+// The neighbours of the rejected returns of a local that holds a nocopy
+// ticket (#2743): the local moves to the caller when no deferred block
+// that is pending at the return names it, and when it is a `val`, which
+// no block can change. A map of tickets is returned with take().
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+object Order {
+    val ticket: Ticket
+    val note: String
+}
+func before_defer() -> Order {
+    var out = Order(Ticket(0), "first note")
+    if out.note.len() > 30 { return out }
+    defer println("done")
+    {
+        defer { out = Order(Ticket(1), "second note") }
+        println("inner")
+    }
+    return out
+}
+func other_defer() -> Order {
+    var out = Order(Ticket(0), "first note")
+    var other = Order(Ticket(5), "other")
+    defer { other = Order(Ticket(1), "second note") }
+    return out
+}
+func shadow() -> Order {
+    var out = Order(Ticket(0), "first note")
+    defer {
+        var out = 3
+        out += 1
+        println("{out}")
+    }
+    return out
+}
+func val_read() -> Order {
+    val out = Order(Ticket(0), "first note")
+    defer println("built {out.note}")
+    return out
+}
+func lambda_barrier() -> Order {
+    var keep = 0
+    defer { keep += 1 }
+    val make = func() -> Order {
+        var keep = Order(Ticket(0), "first note")
+        return keep
+    }
+    return make()
+}
+func map_taken() -> Map[String, Ticket] {
+    var out = Map[String, Ticket]()
+    out.put("a", Ticket(7))
+    defer {
+        out.put("b", Ticket(8))
+        println("deferred: {out.len()}")
+    }
+    return out.take()
+}
+func main() {
+    println("before_defer")
+    {
+        val b = before_defer()
+        println("built {b.ticket.id}")
+    }
+    println("other_defer")
+    {
+        val b = other_defer()
+        println("built {b.ticket.id}")
+    }
+    println("shadow")
+    {
+        val b = shadow()
+        println("built {b.ticket.id}")
+    }
+    println("val_read")
+    {
+        val b = val_read()
+        println("built {b.ticket.id}")
+    }
+    println("lambda_barrier")
+    {
+        val b = lambda_barrier()
+        println("built {b.ticket.id}")
+    }
+    println("map_taken")
+    val m = map_taken()
+    println("built {m.len()}")
+}

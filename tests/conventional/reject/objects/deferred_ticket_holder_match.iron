@@ -1,0 +1,26 @@
+// expect: E0286 every build
+// A deferred block replaces a local that holds a nocopy ticket, and a match arm returns it, and the
+// function returns the local. The block runs after the return has read
+// the value and the local cannot be both the caller's and the block's: a
+// copy would close the ticket twice (#2743).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+object Order {
+    val ticket: Ticket
+    val note: String
+}
+func build() -> Order {
+    var out = Order(Ticket(0), "first note")
+    defer { out = Order(Ticket(1), "second note") }
+    match out.note.len() {
+        3 -> { return Order(Ticket(4), "f") }
+        else -> { return out }
+    }
+}
+func main() {
+    var b = build()
+    println("built")
+}

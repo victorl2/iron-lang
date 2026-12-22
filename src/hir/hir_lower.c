@@ -86,6 +86,9 @@ typedef struct {
     /* Defer stack: stb_ds array of IronHIR_Block* arrays */
     IronHIR_Block ***defer_stacks;
     int              defer_depth;
+    /* The deferred statements of each defer scope as they were written,
+     * parallel to defer_stacks: what a `return x` asks about (#2743). */
+    Iron_Node     ***defer_nodes;
     int              function_scope_depth;
 
     /* Pending lifts (lambdas, spawns, parallel-for) */
@@ -263,6 +266,24 @@ static void push_defer_scope_hir(IronHIR_LowerCtx *ctx) {
         arrput(ctx->defer_stacks, empty);
     }
     ctx->defer_stacks[ctx->defer_depth - 1] = NULL;
+    while ((int)arrlen(ctx->defer_nodes) < ctx->defer_depth) {
+        Iron_Node **none = NULL;
+        arrput(ctx->defer_nodes, none);
+    }
+    ctx->defer_nodes[ctx->defer_depth - 1] = NULL;
+}
+
+/* Is `value` a binding that a deferred statement of an enclosing block,
+ * registered before this point, names? Those statements run after a
+ * `return` has read its value. */
+static bool deferred_names_value(IronHIR_LowerCtx *ctx, Iron_Node *value) {
+    if (!value || value->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)value;
+    for (int d = 0; d < ctx->defer_depth && d < (int)arrlen(ctx->defer_nodes); d++)
+        for (int i = 0; i < (int)arrlen(ctx->defer_nodes[d]); i++)
+            if (iron_ast_names_binding(ctx->defer_nodes[d][i], id->resolved_sym, id->name))
+                return true;
+    return false;
 }
 
 static void pop_defer_scope_hir(IronHIR_LowerCtx *ctx) {
@@ -270,6 +291,10 @@ static void pop_defer_scope_hir(IronHIR_LowerCtx *ctx) {
     ctx->defer_depth--;
     arrfree(ctx->defer_stacks[ctx->defer_depth]);
     ctx->defer_stacks[ctx->defer_depth] = NULL;
+    if (ctx->defer_depth < (int)arrlen(ctx->defer_nodes)) {
+        arrfree(ctx->defer_nodes[ctx->defer_depth]);
+        ctx->defer_nodes[ctx->defer_depth] = NULL;
+    }
 }
 
 /* ── Module-level global helpers (2026-07 remediation) ───────────────────── */
@@ -2163,6 +2188,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         Iron_ReturnStmt *rs = (Iron_ReturnStmt *)node;
         IronHIR_Expr    *val = rs->value ? lower_expr_hir(ctx, rs->value) : NULL;
         IronHIR_Stmt    *s   = iron_hir_stmt_return(mod, val, span);
+        s->return_stmt.deferred_names_value = deferred_names_value(ctx, rs->value);
         iron_hir_block_add_stmt(blk, s);
         return NULL;
     }
@@ -2212,6 +2238,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         /* Push deferred block onto the current scope's defer stack */
         if (ctx->defer_depth > 0) {
             arrput(ctx->defer_stacks[ctx->defer_depth - 1], defer_body);
+            arrput(ctx->defer_nodes[ctx->defer_depth - 1], ds->expr);
         }
         return NULL;
     }
@@ -4806,6 +4833,8 @@ IronHIR_Module *iron_hir_lower(Iron_Program *program, Iron_Scope *global_scope,
             arrfree(ctx.defer_stacks[d]);
         }
         arrfree(ctx.defer_stacks);
+        for (int d = 0; d < (int)arrlen(ctx.defer_nodes); d++) arrfree(ctx.defer_nodes[d]);
+        arrfree(ctx.defer_nodes);
     }
     for (int d = 0; d < ctx.scope_depth; d++) {
         shfree(ctx.scope_stack[d]);
