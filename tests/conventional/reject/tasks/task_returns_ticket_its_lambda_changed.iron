@@ -1,0 +1,19 @@
+// expect: E0286 every build
+// The body of a task returns a nocopy ticket of its own that a lambda in
+// the body changes (#2735).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+
+func main() {
+    val h = spawn("worker") {
+        var out = Ticket(0)
+        val days = [1, 2]
+        days.forEach(func(day: Int) { out.id = day })
+        return out
+    }
+    val t = await h
+    println("got {t.id}")
+}

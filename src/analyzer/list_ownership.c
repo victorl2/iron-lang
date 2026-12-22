@@ -454,6 +454,60 @@ static bool is_top_level_decl(ListOwnCtx *c, Iron_Node *decl) {
     return false;
 }
 
+/* `return x` of a `var` local that a lambda or a spawn captures (#2735).
+ * The local lives in a cell the function shares with the closures, and
+ * the cell drops what it holds when the last of them lets go. A list is
+ * taken out of the cell, which keeps an empty list (hir_to_lir.c), and
+ * anything that can be copied is copied for the caller. A value that
+ * holds or keeps a nocopy part is neither: the copy shared the part, and
+ * the cell and the caller each dropped it. It cannot move out of a local
+ * a closure mentions (`x.take()` is E0338 for the same reason), so the
+ * return is E0286. A map or a set can be emptied: `return x.take()`. */
+static bool returns_cell_nocopy(ListOwnCtx *c, Iron_Node *value) {
+    if (!value || value->kind != IRON_NODE_IDENT) return false;
+    Iron_Symbol *sym = ((Iron_Ident *)value)->resolved_sym;
+    Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || !d || d->kind != IRON_NODE_VAR_DECL ||
+        !((Iron_VarDecl *)d)->is_boxed || is_top_level_decl(c, d))
+        return false;
+    const Iron_Type *t = node_type(value);
+    /* (a list moves; a map and a set are copied as the table they are) */
+    if (!t || (is_dynamic_list(t) && !is_hash_container(t))) return false;
+    const Iron_Type *nc = iron_type_nocopy_part(t);
+    if (!nc) nc = iron_type_kept_nocopy_part(t);
+    if (!nc) return false;
+    /* (the type checker reports a nocopy object itself where the function
+     * returns that type; not where the result is an optional or an
+     * interface, nor in the body of a spawn) */
+    if (t == nc && nc->kind == IRON_TYPE_OBJECT) {
+        for (int i = 0; i < c->diags->count; i++) {
+            const Iron_Diagnostic *o = &c->diags->items[i];
+            if (o->code == IRON_ERR_COPY_OF_NOCOPY_TYPE &&
+                o->span.line == value->span.line && o->span.col == value->span.col &&
+                o->span.filename && value->span.filename &&
+                strcmp(o->span.filename, value->span.filename) == 0)
+                return true;
+        }
+    }
+    /* (an optional lock or channel is never destroyed, #1871: nothing is
+     * dropped twice) */
+    if (t->kind == IRON_TYPE_NULLABLE && iron_type_is_shared_handle(strip_nullable(t)))
+        return false;
+    const char *name = iron_ownership_expr(value, c->arena);
+    char help[512];
+    if (is_hash_container(t))
+        snprintf(help, sizeof(help),
+                 "a lambda or a spawn mentions '%s', so it cannot move out of this function: "
+                 "write `return %s.take()`, which leaves it empty", name, name);
+    else
+        snprintf(help, sizeof(help),
+                 "a lambda or a spawn mentions '%s', so it cannot move out of this function: "
+                 "fill it without one (a `for` loop), or return a fresh value", name);
+    iron_report_nocopy(c->diags, c->arena, value, value->span, t == nc, nc, "return",
+                       iron_arena_strdup(c->arena, help, strlen(help)));
+    return true;
+}
+
 /* `return xs` moves a list the function owns: a local val / var. Anything
  * else (a parameter, which is borrowed, a global, a field, an element or a
  * loop variable) is still owned elsewhere. */
@@ -463,6 +517,7 @@ static void check_return(ListOwnCtx *c, Iron_Node *value) {
     if (iron_report_lent_use(c->arena, c->diags, value, "return", "copy")) return;
     if (value && value->kind != IRON_NODE_IDENT) require_fresh_nocopy(c, value, false, "return",
         "return a fresh value, or return a shared reference to share ownership");
+    if (returns_cell_nocopy(c, value)) return;
     if (!is_list_place(value)) return;
     if (value->kind == IRON_NODE_IDENT) {
         Iron_Symbol *sym = ((Iron_Ident *)value)->resolved_sym;

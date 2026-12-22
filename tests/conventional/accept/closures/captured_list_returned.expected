@@ -1,0 +1,19 @@
+3 label number 0, long enough for the heap
+3 14
+2 2
+2 label number 1, long enough for the heap
+3 5
+4 label number 7, long enough for the heap
+3 label number 0, long enough for the heap 4 label number 9, long enough for the heap
+label number 0, long enough for the heap / label number 10, long enough for the heap / label number 5, long enough for the heap
+deferred sees 1
+3 label number 2, long enough for the heap
+3 label number 0, long enough for the heap
+3 label number 4, long enough for the heap
+2 a string that is long enough for the heap
+43
+1 label number 1, long enough for the heap
+ticket 1 closed
+ticket 2 closed
+fill 1 ends
+fill 2 ends

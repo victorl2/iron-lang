@@ -1,0 +1,217 @@
+// A local list that a lambda or a task fills is returned by the function
+// that owns it: the list moves to the caller, as a local that nothing
+// captured does, and is released once (#2735). The matrix: what the list
+// holds (strings, numbers, objects with a drop block, nocopy objects,
+// interface values, lists) by how the function reaches the return (the
+// last statement, a loop over the list itself, a match arm, a deferred
+// block, an optional result, a method, a generic function, a lambda's own
+// local, a task).
+func label(i: Int) -> String { return "label number {i}, long enough for the heap" }
+
+object Fill {
+    var qty: Int
+    init(qty: Int) { self.qty = qty }
+    drop { println("fill {self.qty} ends") }
+}
+
+nocopy object Ticket {
+    var id: Int
+    var notes: [String]
+    init(id: Int) {
+        self.id = id
+        self.notes = [label(id)]
+    }
+    drop { println("ticket {self.id} closed") }
+}
+
+interface Leg { func size() -> Int }
+object Spot impl Leg {
+    val names: [String]
+    func size() -> Int { return self.names.len() }
+}
+object Spread impl Leg {
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val names: [String]
+    func size() -> Int { return self.a + self.names.len() }
+}
+
+enum Side { Buy, Sell }
+
+func symbols() -> [String] {
+    var out: [String] = []
+    val idx = [0, 1, 2]
+    idx.forEach(func(i: Int) { out.push(label(i)) })
+    return out
+}
+
+func sizes() -> [Int] {
+    var out: [Int] = []
+    val idx = [0, 1, 2]
+    idx.forEach(func(i: Int) { out.push(i * 7) })
+    return out
+}
+
+func fills() -> [Fill] {
+    var out: [Fill] = []
+    val idx = [1, 2]
+    idx.forEach(func(i: Int) { out.push(Fill(i)) })
+    return out
+}
+
+func tickets() -> [Ticket] {
+    var out: [Ticket] = []
+    val idx = [1, 2]
+    idx.forEach(func(i: Int) { out.push(Ticket(i)) })
+    return out
+}
+
+func legs() -> [Leg] {
+    var out: [Leg] = []
+    val idx = [0, 1, 2]
+    idx.forEach(func(i: Int) {
+        if i == 2 {
+            out.push(Spread(1, 2, 3, 4, 5, [label(i), label(i)]))
+        } else {
+            out.push(Spot([label(i)]))
+        }
+    })
+    return out
+}
+
+func rows() -> [[String]] {
+    var out: [[String]] = []
+    val idx = [0, 1]
+    idx.forEach(func(i: Int) {
+        val inner = [7, 8]
+        inner.forEach(func(j: Int) { out.push([label(i + j)]) })
+    })
+    return out
+}
+
+// The return is inside a loop over the list that is returned.
+func until_long(n: Int) -> [String] {
+    var out: [String] = []
+    val idx = [0, 1, 2]
+    idx.forEach(func(i: Int) { out.push(label(i)) })
+    for s in out {
+        if s.len() > n { return out }
+    }
+    out.push(label(9))
+    return out
+}
+
+// Two captured lists, each returned by one arm.
+func by_side(side: Side, late: Bool) -> [String] {
+    var bids: [String] = []
+    var asks: [String] = []
+    val idx = [0, 1, 2]
+    idx.forEach(func(i: Int) {
+        bids.push(label(i))
+        asks.push(label(i + 10))
+    })
+    match side {
+        Side.Buy -> { return bids }
+        Side.Sell -> { if late { return asks } }
+    }
+    bids.push(label(5))
+    return bids
+}
+
+// A deferred block runs after the list has moved out: it finds the list
+// empty, and what it adds is released with the function.
+func with_defer() -> [String] {
+    var out: [String] = [label(0)]
+    val idx = [1, 2]
+    idx.forEach(func(i: Int) { out.push(label(i)) })
+    defer {
+        out.push(label(40))
+        println("deferred sees {out.len()}")
+    }
+    return out
+}
+
+func maybe() -> [String]? {
+    var out: [String] = []
+    val idx = [0, 1, 2]
+    idx.forEach(func(i: Int) { out.push(label(i)) })
+    return out
+}
+
+object Book {
+    val base: Int
+    func levels() -> [String] {
+        var out: [String] = []
+        val idx = [0, 1, 2]
+        idx.forEach(func(i: Int) { out.push(label(i + self.base)) })
+        return out
+    }
+}
+
+func repeat[T](x: T, n: Int) -> [T] {
+    var out: [T] = []
+    val idx = [0, 1, 2]
+    idx.forEach(func(i: Int) { if i < n { out.push(x) } })
+    return out
+}
+
+// The local of a lambda, captured by a lambda inside it.
+func from_lambda() -> Int {
+    val f = func() -> [String] {
+        var acc: [String] = []
+        val idx = [0, 1, 2]
+        idx.forEach(func(i: Int) { acc.push(label(i)) })
+        return acc
+    }
+    val r = f()
+    return r.len() + r[2].len()
+}
+
+func from_task() -> [String] {
+    var out: [String] = []
+    val t = spawn("fill") { out.push(label(1)) }
+    await t
+    return out
+}
+
+func main() {
+    val s = symbols()
+    println("{s.len()} {s[0]}")
+    val n = sizes()
+    println("{n.len()} {n[2]}")
+    val f = fills()
+    println("{f.len()} {f[1].qty}")
+    val t = tickets()
+    println("{t.len()} {t[0].notes[0]}")
+    var l = legs()
+    var total = 0
+    var i = 0
+    while i < l.len() {
+        total += l[i].size()
+        i += 1
+    }
+    println("{l.len()} {total}")
+    val r = rows()
+    println("{r.len()} {r[0][0]}")
+    val early = until_long(3)
+    val full = until_long(300)
+    println("{early.len()} {early[0]} {full.len()} {full[3]}")
+    val a = by_side(Side.Buy, true)
+    val b = by_side(Side.Sell, true)
+    val c = by_side(Side.Sell, false)
+    println("{a[0]} / {b[0]} / {c[3]}")
+    val d = with_defer()
+    println("{d.len()} {d[2]}")
+    val m = maybe()
+    if m != null { println("{m.len()} {m[0]}") }
+    val lv = Book(4).levels()
+    println("{lv.len()} {lv[0]}")
+    val g = repeat("a string that is long enough for the heap", 2)
+    println("{g.len()} {g[1]}")
+    println("{from_lambda()}")
+    val ft = from_task()
+    println("{ft.len()} {ft[0]}")
+}

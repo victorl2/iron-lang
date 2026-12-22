@@ -11329,7 +11329,43 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         if (has_value) {
             /* (Wrapped into a T? return type after the copy below: the
              * copy is of the expression's own type.) */
-            ret_val = lower_expr(ctx, stmt->return_stmt.value);
+            /* A local list that a lambda captures lives in a cell the
+             * frame and its closures share, and the cell frees what it
+             * holds when the last of them lets go. Returning the list
+             * moves it, as for a local in a slot (6.8), and a list has no
+             * copy glue: the caller was given the buffer the cell then
+             * freed (#2735). The list is taken out of the cell, which is
+             * left holding an empty list: there is nothing for the cell
+             * to free, and a closure that outlives the frame reads an
+             * empty list. A cell captured from an enclosing function is
+             * not this frame's, and a parameter is lent: both are E0328. */
+            IronHIR_Expr *rv0 = stmt->return_stmt.value;
+            bool cell_list_moves =
+                rv0->kind == IRON_HIR_EXPR_IDENT && type_is_owned_list(rv0->type) &&
+                rv0->ident.var_id != IRON_HIR_VAR_INVALID &&
+                iron_hir_var_is_boxed(ctx->hir, rv0->ident.var_id) &&
+                !var_is_capture(ctx, rv0->ident.var_id) &&
+                hmgeti(ctx->param_map, rv0->ident.var_id) < 0 &&
+                hmgeti(ctx->var_param_ids, rv0->ident.var_id) < 0 &&
+                hmgeti(ctx->loop_vars, rv0->ident.var_id) < 0;
+            if (cell_list_moves) {
+                ptrdiff_t cs = hmgeti(ctx->var_alloca_map, rv0->ident.var_id);
+                IronLIR_ValueId cv = cs >= 0 ? ctx->var_alloca_map[cs].value
+                                             : IRON_LIR_VALUE_INVALID;
+                cell_list_moves =
+                    cs >= 0 && cv < (IronLIR_ValueId)arrlen(ctx->current_func->value_table) &&
+                    ctx->current_func->value_table[cv] &&
+                    ctx->current_func->value_table[cv]->kind == IRON_LIR_ALLOCA &&
+                    ctx->current_func->value_table[cv]->alloca.is_boxed &&
+                    !ctx->current_func->value_table[cv]->alloca.global_name;
+            }
+            if (cell_list_moves) {
+                IronHIR_Expr *taken = iron_hir_expr_method_call(
+                    ctx->hir, rv0, "take", NULL, 0, rv0->type, rv0->span);
+                ret_val = lower_expr(ctx, taken);
+            } else {
+                ret_val = lower_expr(ctx, stmt->return_stmt.value);
+            }
             /* Phase 26 POL-06 (Plan 26-02) + Phase 37 rc-balance: returning an
              * rc-like value (rc T / weak rc T / rc T?) bumps the count so the
              * caller's received reference is independently lifetime-tracked.
@@ -11384,6 +11420,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                        rv->ident.name && strcmp(rv->ident.name, "self") == 0) {
                 /* init hands the object it built to the caller as is: the
                  * self parameter is the object's own storage, not a copy. */
+            } else if (cell_list_moves) {
+                /* taken out of its cell above */
             } else if (!type_is_rc_like(ret_type)) {
                 ret_val = copy_for_new_owner(ctx, rv, ret_val, ret_type, span);
             }

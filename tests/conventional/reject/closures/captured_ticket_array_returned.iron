@@ -1,0 +1,23 @@
+// expect: E0286 every build
+// A fixed array of orders that hold a nocopy ticket, changed by a lambda
+// and returned by the function that owns it (#2735).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+object Order {
+    val ticket: Ticket
+    val note: String
+}
+func build() -> [Order; 1] {
+    var out: [Order; 1] = [Order(Ticket(0), "first note of the order, long enough")]
+    val days = [1, 2]
+    days.forEach(func(day: Int) { out[0] = Order(Ticket(day), "note of the order, long enough {day}") })
+    return out
+}
+
+func main() {
+    var b = build()
+    println("built")
+}

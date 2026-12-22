@@ -1,0 +1,22 @@
+// expect: E0286 every build
+// A nocopy socket that a lambda changes, returned as the interface it
+// implements (#2735).
+interface Feed { func id() -> Int }
+nocopy object Socket impl Feed {
+    var fd: Int
+    init(fd: Int) { self.fd = fd }
+    func id() -> Int { return self.fd }
+    drop { println("socket {self.fd} closed") }
+}
+
+func build() -> Feed {
+    var out = Socket(0)
+    val days = [1, 2]
+    days.forEach(func(day: Int) { out.fd = day })
+    return out
+}
+
+func main() {
+    var b = build()
+    println("built {b.id()}")
+}
