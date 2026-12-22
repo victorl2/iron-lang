@@ -1,0 +1,33 @@
+-- B3 (#2749): an array of fixed size inside an element, written through a
+-- writable view of it by a function, under the loop over the array the
+-- element is in. The function sees a view parameter and takes it for a view
+-- of a growable list; the call knows the array lies where the element is,
+-- in the bytes the loop variable copies. The elements hold an interface
+-- value, whose place the loop holds (#2136): without the rule the run is
+-- clean, and the checker rejects the call all the same.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func size() -> Int }
+object Circle impl Shape {
+    val tag: String
+    readonly func size() -> Int { return self.tag.upper().len() }
+}
+object Holder {
+    var shape: Shape
+    init(i: Int) { self.shape = Circle(name(i)) }
+}
+object Row {
+    var inner: [Holder; 2]
+    init(i: Int) { self.inner = [Holder(i), Holder(i)] }
+}
+func setv(m: ViewMut[Holder]) -> Void {
+    m[0] = Holder(8)
+    m[1] = Holder(9)
+}
+//iron:borrow
+func main() {
+    var ys: [Row; 2] = [Row(1), Row(2)]
+    for s in ys {
+        setv(ys[1].inner.view_mut())
+        println("{s.inner[0].shape.size()}")
+    }
+}

@@ -125,6 +125,15 @@
 #     the list inside the element and the others are kept:
 #     _interface_view_mut_given, whose elements hold an interface value in
 #     an array of fixed size, since the loop holds their places (#2136).
+#     for_element_by_fixed_view_* (#2749): an array of fixed size or a
+#     bounded vector inside an element, written through a writable view of
+#     it by a function the body calls, by one that was given the view or a
+#     slice of it, by a method of the element, by a function the element
+#     was given to as a `var` parameter, two levels down, under a loop
+#     over a view of the outer array. Built without the rule, six run
+#     clean (the round or the copy of the loop keeps the Strings and holds
+#     the place of the interface value, #2136) and _over_view reads freed
+#     memory: a loop over a view of an array keeps nothing.
 #   borrow_accept/view_mut_given_near_misses.iron   the same routes where
 #       nothing the loop reads can be released (#2725).
 #     for_element_by_interface_in_view_param_loop* (#2726): the function
@@ -161,7 +170,8 @@
 #   for_unpinned_near_misses.iron,
 #   for_view_route_near_misses.iron,
 #   builder_near_misses.iron, builder_lent_near_misses.iron,
-#   for_callee_chain_near_misses.iron, for_view_param_route_near_misses.iron
+#   for_callee_chain_near_misses.iron, for_view_param_route_near_misses.iron,
+#   for_fixed_view_near_misses.iron
 #       accepted in the three modes, print their expected output and run
 #       without a memory error or a leak.
 #   borrow_accept/for_round_keep.iron, function_value_field_list.iron
@@ -299,7 +309,10 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         # and keeps what they own, so the inner loop takes its copy and
         # the fixture runs clean, as for_element_by_array_in_pinned_variable
         # does.)
+        # for_element_by_fixed_view_over_view (#2749): the loop is over a
+        # view of the array, which keeps nothing.
         for_element_fixed_array_replaced|\
+        for_element_by_fixed_view_over_view|\
         for_element_builder*|for_element_by_builder_*|\
         for_element_by_interface_view_param_loop_pop|\
         for_element_by_interface_in_view_param_loop*|\
@@ -376,7 +389,7 @@ done
 [ "${called}" -ge 119 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -ge 88 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
 [ "${stopped}" -eq 15 ] || fail "${stopped} fixtures stopped at the pin, expected 15"
-[ "${unkept}" -eq 41 ] || fail "${unkept} fixtures not kept, expected 41"
+[ "${unkept}" -eq 42 ] || fail "${unkept} fixtures not kept, expected 42"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
@@ -387,6 +400,7 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_round_held_parts for_round_nocopy_parts for_round_locks \
             for_callee_chain_near_misses for_array_copy for_array_pins for_array_holds \
             view_mut_given_near_misses \
+            for_fixed_view_near_misses \
             for_round_drop_parts for_round_parked_parts for_round_parked_interface_part \
             for_round_parked_under_arm for_round_parked_whole \
             for_view_param_route_near_misses; do

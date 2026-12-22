@@ -1,0 +1,25 @@
+-- B3 (#2749): two levels down. The loop is over a list of objects that hold
+-- an array of arrays; the view is of the innermost array, and its result
+-- comes back through a function that returns its view argument.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+object Top {
+    var rows: [[Holder; 2]; 2]
+    init(i: Int) { self.rows = [[Holder(i), Holder(i)], [Holder(i), Holder(i)]] }
+}
+func setv(m: ViewMut[Holder]) -> Void {
+    m[0] = Holder(8)
+    m[1] = Holder(9)
+}
+func back(m: ViewMut[Holder]) -> ViewMut[Holder] { return m }
+//iron:borrow
+func main() {
+    var ys: [Top] = [Top(1), Top(2)]
+    for s in ys {
+        setv(back(ys[1].rows[0].view_mut()))
+        println(s.rows[0][0].label.upper())
+    }
+}

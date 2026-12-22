@@ -1,0 +1,25 @@
+-- B3 (#2749): a method of the element views its own array and gives the
+-- view to a function that writes through it, called under the loop over the
+-- list the element is in.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+func setv(m: ViewMut[Holder]) -> Void {
+    m[0] = Holder(8)
+    m[1] = Holder(9)
+}
+object Row {
+    var inner: [Holder; 2]
+    init(i: Int) { self.inner = [Holder(i), Holder(i)] }
+    func touch() { setv(self.inner.view_mut()) }
+}
+//iron:borrow
+func main() {
+    var ys: [Row] = [Row(1), Row(2)]
+    for s in ys {
+        ys[1].touch()
+        println(s.inner[0].label.upper())
+    }
+}

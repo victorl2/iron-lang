@@ -1981,10 +1981,37 @@ static const Iron_Type *global_object(const Iron_Symbol *g) {
     return rc_object(gt);
 }
 
+/* `stored` of the place an effect lands on: the effect's own count, moved
+ * behind the place of the argument. An effect on a view parameter counts
+ * the element step of the view as an element of a growable list, since the
+ * function cannot see what it was given a view of (view_list). The call
+ * can: when the argument is a view of an array of fixed size or of a
+ * bounded vector (`fixed`), the elements lie where the array sits, and
+ * that step is no buffer of a list. What the argument's own place counts
+ * stays. (A function can assign an element of its view parameter or a
+ * field of one, and nothing further down: `stored` is 1 for every effect
+ * it has there.) #2749. */
+static void effect_stored(Place *out, int stored, bool fixed) {
+    if (stored <= 0 || (fixed && stored == 1)) return;
+    out->stored = out->depth + stored;
+}
+
+/* The place of an argument, for an effect on its parameter: place_of(), or
+ * behind_of() with `behind`. A view is named by what it is a view of, and
+ * `*fixed` says whether that is an array of fixed size or a bounded
+ * vector (one walk of the view for both). */
+static bool behind_of(const Iron_Node *e, Place *out);
+static bool arg_place(const Iron_Node *arg, bool behind, Place *out, bool *fixed) {
+    *fixed = false;
+    if (arg && is_view(expr_type(arg))) arg = view_list(arg, fixed);
+    return arg && (behind ? behind_of(arg, out) : place_of(arg, out));
+}
+
 static bool effect_place(const Effect *e, const Iron_Node *call, const Iron_Node *callee,
                          Place *out, bool *is_table_out) {
     memset(out, 0, sizeof(*out));
     *is_table_out = e->is_table;
+    bool fixed = false;
     if (e->root == ROOT_SHARED) return false;
     if (e->root == ROOT_GLOBAL) {
         if (e->whole || !e->global) return false;
@@ -2010,7 +2037,7 @@ static bool effect_place(const Effect *e, const Iron_Node *call, const Iron_Node
         if (arg->kind == IRON_NODE_UNARY &&
             ((const Iron_UnaryExpr *)arg)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
             arg = ((const Iron_UnaryExpr *)arg)->operand;
-        if (!arg || !place_of(arg, out)) return false;
+        if (!arg || !arg_place(arg, false, out, &fixed)) return false;
         /* A handle stored in a field may be shared with anything: what is
          * changed through it is not known to be under the argument. The
          * handle itself, given to a `var` parameter that is assigned, is
@@ -2025,7 +2052,7 @@ static bool effect_place(const Effect *e, const Iron_Node *call, const Iron_Node
         }
     }
     if (out->depth + e->depth > PLACE_MAX) return false;
-    if (e->stored > 0) out->stored = out->depth + e->stored;
+    effect_stored(out, e->stored, fixed);
     for (int i = 0; i < e->depth; i++) out->path[out->depth++] = e->path[i];
     return true;
 }
@@ -2047,9 +2074,10 @@ static bool effect_behind(const Effect *e, const Iron_Node *call, const Iron_Nod
     if (e->root == ROOT_SELF) arg = receiver;
     else if (e->root - recv >= 0 && e->root - recv < arg_count && count - recv == arg_count)
         arg = args[e->root - recv];
-    if (!arg || !behind_of(arg, out)) return false;
+    bool fixed = false;
+    if (!arg || !arg_place(arg, true, out, &fixed)) return false;
     if (out->depth + e->depth > PLACE_MAX) return false;
-    if (e->stored > 0) out->stored = out->depth + e->stored;
+    effect_stored(out, e->stored, fixed);
     for (int i = 0; i < e->depth; i++) out->path[out->depth++] = e->path[i];
     return true;
 }

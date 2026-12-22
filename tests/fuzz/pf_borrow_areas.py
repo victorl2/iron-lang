@@ -236,6 +236,10 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
   viewelem a view of a part of an element of a `var` view that is
            assigned, read after a function that was called changed the
            part (#2721). See area_viewelem.
+  fixedview an array of fixed size or a bounded vector inside an element,
+           written through a writable view of it by a function, under the
+           loop over the list the element is in (#2749). See
+           area_fixedview.
   viewhandle a view of a list in an object behind a `shared` handle, read
            after the list was changed behind a handle that has no name: one
            read out of a field, an element or the result of a call (#2646).
@@ -5793,6 +5797,187 @@ def area_viewblock(g):
     return b
 
 
+def area_fixedview(g):
+    """An array of fixed size or a bounded vector that sits inside an
+    element, written through a writable view of it by a function, under a
+    `for` loop over the list the element is in (#2749). The function sees
+    a view parameter and cannot tell an array from a growable list; the
+    call can, and the array lies where the element is, in the bytes the
+    loop variable copies.
+
+    `outer` is what the loop is over: a local array of fixed size
+    (`fixed`), a bounded vector (`bounded`), a growable list (`list`), the
+    same three as globals (`gfixed`, `gbounded`, `global`), an array in a
+    field of a global object (`gfield`), an array of arrays (`nested`), an
+    array or a list of objects that hold an array of rows (`deep`,
+    `deeplist`: the write is two elements down), and the array of rows of
+    one element of an outer array (`deepin`). `inner` is the array in the
+    element: `fixed` or `bounded`. `write` is what is written through the
+    view: an element of it (`elem`), an interface value or a String in
+    one (`part`). `own` is what the element owns: an interface value
+    (`iface`) or a String (`str`). `route` is how the view reaches the
+    function that writes: it is the argument (`named`), the function is
+    called by one that was given the view (`relay`) or a slice of it
+    (`relays`), the argument is a slice (`slice`), a `val` bound to the
+    view (`val`), the result of a function that returns its view argument
+    (`back`), the view is made from a `var` parameter the element was
+    given to (`helper`) or by a method of the element (`method`), or a
+    lambda bound to a `val` gives it (`lambda`, over a global array). `body` and
+    `direct` write in the body of the loop, through a `val` view and by
+    index: errors of every build.
+
+    Near misses, which every mode accepts and which run clean: the array
+    in the element is a growable list (`kids`: its elements are behind
+    its buffer, which the loop variable reads where it is now), the
+    `other` list is written, the write is `after` the loop, a number is
+    written (`plain`), the loop is over indices (`index`).
+
+    A break made by a call is accepted by a build without the checker and
+    is E0377 with it. Over a growable list, or a view of one made in the
+    header of the loop, the loop variable is kept for the round and the
+    run is clean (#2287, #2357); over an array of fixed size or a bounded
+    vector the loop reads a copy that owns what it copied and holds the
+    places of the interface values (#2136), and the run is clean; a loop
+    over a view of such an array keeps nothing and reads what the
+    function released (measured under valgrind for #2749). The run of a
+    break over an array is not asked for either way (`g.stale_only`). A
+    method called through an interface is not drawn: it is the rule of
+    #2725."""
+    g.family = 'elemwrite'
+    outer = g.pick('fixed', 'fixed', 'bounded', 'list', 'global', 'gfixed', 'gbounded', 'gfield',
+                   'nested', 'deep', 'deeplist', 'deepin')
+    inner = g.pick('fixed', 'fixed', 'bounded')
+    write = g.pick('elem', 'elem', 'part')
+    own = g.pick('iface', 'iface', 'str')
+    glob = outer in ('global', 'gfixed', 'gbounded', 'gfield')
+    routes = ['named', 'named', 'relay', 'relays', 'slice', 'val', 'back', 'helper', 'method',
+              'body', 'direct']
+    if glob and outer != 'global':
+        # a lambda bound to a `val` that names a growable list is E0328,
+        # and one that names a local array of fixed size is another
+        # subject (#1768)
+        routes.append('lambda')
+    route = g.pick(*routes)
+    near = g.pick(None, None, None, None, 'kids', 'other', 'after', 'plain', 'index')
+    if near == 'kids':
+        inner = 'list'
+    if near == 'plain':
+        write = 'plain'
+    # The loop is over the list, or over a view of it made in its header
+    # (`overview`): such a loop over an array of fixed size keeps nothing.
+    # Only with a write made by a call: a write in the body of a loop over
+    # a view, the element given to a `var` parameter and a method of the
+    # element are the subject of the view check (E0370).
+    overview = route not in ('body', 'direct', 'helper', 'method') and near != 'index' and \
+        g.pick(False, False, True)
+    g.tag('fixedview', outer, inner, write, own, route, near or 'breaks')
+    if overview:
+        g.tag('overview')
+
+    top(g, 'func fvname(i: Int) -> String {\n    return "name number {i} long enough for the heap"\n}')
+    if own == 'iface':
+        top(g, 'interface FVShape {\n    readonly func label() -> String\n}')
+        top(g, 'object FVCircle impl FVShape {\n    val tag: String\n'
+               '    readonly func label() -> String {\n        return self.tag\n    }\n}')
+        top(g, 'object FVHolder {\n    var shape: FVShape\n    var n: Int\n    init(i: Int) {\n'
+               '        self.shape = FVCircle(fvname(i))\n        self.n = i\n    }\n}')
+        part_of = lambda i: f'FVCircle(fvname({i}))'
+        text_of = lambda e: f'{e}.shape.label().upper()'
+    else:
+        top(g, 'object FVHolder {\n    var shape: String\n    var n: Int\n    init(i: Int) {\n'
+               '        self.shape = fvname(i)\n        self.n = i\n    }\n}')
+        part_of = lambda i: f'fvname({i})'
+        text_of = lambda e: f'{e}.shape.upper()'
+    W = {'elem': ['m[0] = FVHolder(8)', 'm[1] = FVHolder(9)'],
+         'part': [f'm[0].shape = {part_of(8)}', f'm[1].shape = {part_of(9)}'],
+         'plain': ['m[0].n = 8', 'm[1].n = 9']}[write]
+    inner_t = {'fixed': '[FVHolder; 2]', 'bounded': '[FVHolder; <=4]', 'list': '[FVHolder]'}[inner]
+    methods = ''
+    if route == 'method':
+        methods = '    func touch() {\n        fvset(self.inner.view_mut())\n    }\n'
+    top(g, f'object FVRow {{\n    var inner: {inner_t}\n    init(i: Int) {{\n'
+           f'        self.inner = [FVHolder(i), FVHolder(i + 1)]\n    }}\n{methods}}}')
+    top(g, 'func fvset(m: ViewMut[FVHolder]) {\n' + '\n'.join('    ' + x for x in W) + '\n}')
+    if route == 'relay':
+        top(g, 'func fvrelay(m: ViewMut[FVHolder]) {\n    fvset(m)\n}')
+    if route == 'relays':
+        top(g, 'func fvrelay(m: ViewMut[FVHolder]) {\n    fvset(m.slice(0, 2))\n}')
+    if route == 'back':
+        top(g, 'func fvback(m: ViewMut[FVHolder]) -> ViewMut[FVHolder] {\n    return m\n}')
+    if route == 'helper':
+        top(g, 'func fvhelper(var r: FVRow) {\n    fvset(r.inner.view_mut())\n}')
+    if outer == 'gfield':
+        top(g, 'object FVBook {\n    var rows: [FVRow; 2]\n    init() {\n'
+               '        self.rows = [FVRow(1), FVRow(3)]\n    }\n}')
+    if outer.startswith('deep'):
+        top(g, 'object FVTop {\n    var rows: [FVRow; 2]\n    init(i: Int) {\n'
+               '        self.rows = [FVRow(i), FVRow(i + 2)]\n    }\n}')
+    decl = {'fixed': 'var fvys: [FVRow; 2] = [FVRow(1), FVRow(3)]',
+            'bounded': 'var fvys: [FVRow; <=4] = [FVRow(1), FVRow(3)]',
+            'list': 'var fvys: [FVRow] = [FVRow(1), FVRow(3)]',
+            'gfield': 'var fvbook = FVBook()',
+            'deep': 'var fvys: [FVTop; 2] = [FVTop(1), FVTop(5)]',
+            'deepin': 'var fvys: [FVTop; 2] = [FVTop(1), FVTop(5)]',
+            'deeplist': 'var fvys: [FVTop] = [FVTop(1), FVTop(5)]',
+            'nested': 'var fvys: [[FVRow; 2]; 2] = [[FVRow(1), FVRow(3)], [FVRow(5), FVRow(7)]]'}
+    decl['global'], decl['gfixed'], decl['gbounded'] = decl['list'], decl['fixed'], decl['bounded']
+    decl = decl[outer]
+    twin = decl.replace('fvys', 'fvzs').replace('fvbook', 'fvbook2')
+    b = Body()
+    for x in (decl, twin):
+        if glob:
+            top(g, x)
+        else:
+            b.line(x)
+    Y = 'fvzs' if near == 'other' else 'fvys'
+    if outer == 'gfield':
+        Y = 'fvbook2.rows' if near == 'other' else 'fvbook.rows'
+    over = {'gfield': 'fvbook.rows', 'deepin': 'fvys[0].rows'}.get(outer, 'fvys')
+    E = {'deep': f'{Y}[1].rows[0]', 'deeplist': f'{Y}[1].rows[0]', 'deepin': f'{Y}[0].rows[1]',
+         'nested': f'{Y}[1][0]'}.get(outer, f'{Y}[1]')
+    V = f'{E}.inner.view_mut()'
+    call = {'named': [f'fvset({V})'], 'relay': [f'fvrelay({V})'], 'relays': [f'fvrelay({V})'],
+            'slice': [f'fvset({V}.slice(0, 2))'], 'val': [f'val m = {V}', 'fvset(m)'],
+            'back': [f'fvset(fvback({V}))'], 'helper': [f'fvhelper({E})'],
+            'method': [f'{E}.touch()'],
+            'lambda': [f'val fvf = func() {{\n    fvset({V})\n}}', 'fvf()'],
+            'body': [f'val m = {V}'] + W,
+            'direct': [x.replace('m[', f'{E}.inner[') for x in W]}[route]
+    tail = {'deep': '.rows[0].inner[0]', 'deeplist': '.rows[0].inner[0]',
+            'nested': '[0].inner[0]'}.get(outer, '.inner[0]')
+
+    def read(v):
+        e = v + tail
+        return f'println("{{{e}.n}}")' if near == 'plain' else f'println({text_of(e)})'
+
+    if near == 'index':
+        b.open(f'for i in range({over}.len())')
+        for x in call:
+            b.line(x)
+        b.line(read(f'{over}[i]'))
+        b.close()
+    else:
+        b.open(f'for s in {over}.view()' if overview else f'for s in {over}')
+        if near != 'after':
+            for x in call:
+                b.line(x)
+        b.line(read('s'))
+        b.close()
+        if near == 'after':
+            for x in call:
+                b.line(x)
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'always' if route in ('body', 'direct') else 'checker'
+    grows = outer in ('list', 'global', 'deeplist')
+    # Over a growable list the variable is kept for the round (#2287).
+    g.kept = grows
+    g.stale_only = not grows
+    g.view_loop = False
+    return b
+
+
 def area_elemview(g):
     """`elemwrite` with a view (#2204): see area_elemwrite."""
     return area_elemwrite(g, view=True)
@@ -10195,6 +10380,7 @@ OWN['viewlambda'] = area_viewlambda
 OWN['viewelem'] = area_viewelem
 OWN['viewblock'] = area_viewblock
 OWN['viewcall'] = area_viewcall
+OWN['fixedview'] = area_fixedview
 
 
 def choose(g):

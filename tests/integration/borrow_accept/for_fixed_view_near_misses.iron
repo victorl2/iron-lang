@@ -1,0 +1,107 @@
+-- B3 (#2749), accepted: a function writes through a writable view of
+-- something inside an element while a loop over the list the element is in
+-- runs, and changes nothing the loop variable copied. The view is of a
+-- growable list in the element (its elements are behind its buffer, which
+-- the variable reads where it is now); it is of an array of fixed size and
+-- the write is of a number, or behind a growable list further down; the
+-- array is behind a growable list of the element; the other list is
+-- written; the write comes after the loop; the loop is over indices.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var label: String
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.n = i
+    }
+}
+object Group {
+    var inner: [Holder; 2]
+    init(i: Int) { self.inner = [Holder(i), Holder(i + 1)] }
+}
+object Row {
+    var inner: [Holder; 2]
+    var vec: [Holder; <=4]
+    var kids: [Holder]
+    var groups: [Group]
+    init(i: Int) {
+        self.inner = [Holder(i), Holder(i + 1)]
+        self.vec = [Holder(i + 2), Holder(i + 3)]
+        self.kids = [Holder(i + 4), Holder(i + 5)]
+        self.groups = [Group(i + 6)]
+    }
+}
+func setv(m: ViewMut[Holder]) -> Void {
+    m[0] = Holder(80)
+    m[1] = Holder(90)
+}
+func set_label(m: ViewMut[Holder]) -> Void { m[0].label = name(70) }
+func set_number(m: ViewMut[Holder]) -> Void {
+    m[0].n = 8
+    m[1].n = 9
+}
+func relay(m: ViewMut[Holder]) -> Void { setv(m.slice(0, 2)) }
+var gs: [Row; 2] = [Row(1), Row(10)]
+var hs: [Row; 2] = [Row(20), Row(30)]
+//iron:borrow
+func main() {
+    var ys: [Row] = [Row(1), Row(10)]
+    var zs: [Row] = [Row(20), Row(30)]
+    -- a growable list in the element
+    for s in ys {
+        setv(ys[1].kids.view_mut())
+        relay(ys[0].kids.view_mut())
+        println(s.kids[0].label)
+    }
+    for s in gs {
+        setv(gs[1].kids.view_mut())
+        println(s.kids[1].label)
+    }
+    -- a number in an element of the array
+    for s in ys {
+        set_number(ys[1].inner.view_mut())
+        set_number(ys[0].vec.view_mut())
+        println("{s.inner[0].n} {s.vec[1].n}")
+    }
+    for s in gs {
+        set_number(gs[1].inner.view_mut())
+        println("{s.inner[1].n}")
+    }
+    -- the array is behind a growable list of the element
+    for s in ys {
+        setv(ys[1].groups[0].inner.view_mut())
+        set_label(ys[0].groups[0].inner.view_mut())
+        println(s.groups[0].inner[0].label)
+    }
+    for s in gs {
+        setv(gs[1].groups[0].inner.view_mut())
+        println(s.groups[0].inner[1].label)
+    }
+    -- the other list
+    for s in ys {
+        setv(zs[1].inner.view_mut())
+        set_label(zs[0].vec.view_mut())
+        println(s.inner[0].label)
+    }
+    for s in gs {
+        relay(hs[1].inner.view_mut())
+        println(s.inner[0].label)
+    }
+    -- after the loop
+    for s in ys {
+        println(s.inner[1].label)
+    }
+    setv(ys[1].inner.view_mut())
+    set_label(ys[0].vec.view_mut())
+    -- over indices
+    for i in range(ys.len()) {
+        setv(ys[i].inner.view_mut())
+        set_label(ys[i].vec.view_mut())
+        println("{ys[i].inner[0].label} {ys[i].vec[0].label}")
+    }
+    for i in range(gs.len()) {
+        relay(gs[i].inner.view_mut())
+        println(gs[i].inner[1].label)
+    }
+    println("{zs[1].inner[0].label} {hs[1].inner[1].label}")
+}
