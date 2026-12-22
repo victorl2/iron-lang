@@ -927,7 +927,11 @@ is a view.<!-- /unreleased --> A function may return a view only when
 it has exactly one view, String or list parameter, and the result comes from
 that parameter.<!-- unreleased --> A lambda is held to these rules as a named function is,
 wherever it is written, the initializer of a global included: a call
-through a function value gives its result the same source. A call that
+through a function value gives its result the same source. Such a
+function may return a view of a String literal as well (`"empty".bytes()`,
+a slice of it, the literal lent to a view parameter): the bytes of a
+literal are static data whatever its length, so they outlive every view of
+them. A call that
 returns a view of a temporary list or String it is given is `E0370`: the
 temporary is given back when the call returns. A `var` view parameter is
 assigned only a view that comes from a view, String or list parameter of

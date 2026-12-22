@@ -1,0 +1,167 @@
+// The bytes of a String literal are static data whatever its length
+// (#2714): a view of them may leave the function, the lambda or the block
+// that wrote the literal. A literal of 23 bytes or less used to be kept
+// inline in each copy of the value, so the view pointed into a temporary
+// that was gone. Each row takes the view, runs a function that writes over
+// the stack below, then reads the view. The second half holds a literal
+// against the same text built at run time, which is kept inline: the two
+// compare, hash, join and print as one text.
+object Tagger {
+    val id: Int
+    readonly func tag(s: String) -> Bytes {
+        if s.len() > 100 { return s.bytes() }
+        return "tag".bytes()
+    }
+}
+
+func scrub(depth: Int, salt: String) -> Int {
+    val a = "{salt}-{depth}-zzzzzzzzzzzz"
+    val b = "{depth}:{salt}:yyyyyyyyyyyy"
+    if depth == 0 { return a.len() + b.len() }
+    return scrub(depth - 1, b.substring(0, 5)) + a.len()
+}
+
+func direct(s: String) -> Bytes {
+    if s.len() == 0 { return "empty".bytes() }
+    return s.bytes()
+}
+
+func none(s: String) -> Bytes {
+    if s.len() > 100 { return s.bytes() }
+    return "".bytes()
+}
+
+func full(s: String) -> Bytes {
+    if s.len() > 100 { return s.bytes() }
+    return "12345678901234567890123".bytes()
+}
+
+func over(s: String) -> Bytes {
+    if s.len() > 100 { return s.bytes() }
+    return "123456789012345678901234".bytes()
+}
+
+func escaped(s: String) -> Bytes {
+    if s.len() > 100 { return s.bytes() }
+    return "a\tb\"c\\d".bytes()
+}
+
+func accented(s: String) -> Bytes {
+    if s.len() > 100 { return s.bytes() }
+    return "héé ç".bytes()
+}
+
+func with_zero(s: String) -> Bytes {
+    if s.len() > 100 { return s.bytes() }
+    return "a\0b".bytes()
+}
+
+func middle(b: Bytes) -> Bytes {
+    return b.slice(1, b.len() - 1)
+}
+
+func lent(s: String) -> Bytes {
+    if s.len() > 100 { return s.bytes() }
+    return middle("hello")
+}
+
+func sliced(s: String) -> Bytes {
+    if s.len() > 100 { return s.bytes() }
+    return "hello".bytes().slice(1, 3)
+}
+
+func bound(s: String) -> Bytes {
+    if s.len() > 100 { return s.bytes() }
+    val v = "bound".bytes()
+    return v
+}
+
+func arms(s: String) -> Bytes {
+    match s.len() {
+        0 -> { return "zero".bytes() }
+        1 -> { return "one".bytes() }
+        else -> { return s.bytes() }
+    }
+}
+
+func whole(s: String) -> Bytes {
+    return s.bytes()
+}
+
+func through(s: String) -> Bytes {
+    if s.len() > 100 { return s.bytes() }
+    return whole("inner")
+}
+
+func show(b: Bytes) {
+    println("{scrub(6, "s")} [{b.to_string()}] {b.len()}")
+}
+
+func main() {
+    show(direct(""))
+    show(none("x"))
+    show(full("x"))
+    show(over("x"))
+    show(escaped("x"))
+    show(accented("x"))
+    val z = with_zero("x")
+    println("{scrub(6, "s")} {z.len()} {z[0]} {z[1]} {z[2]}")
+    show(lent("x"))
+    show(sliced("x"))
+    show(bound("x"))
+    show(arms(""))
+    show(arms("x"))
+    show(through("x"))
+    show(whole("given"))
+    val named = "named"
+    show(whole(named))
+    val t = Tagger(1)
+    show(t.tag("x"))
+
+    val fixed = func(s: String) -> Bytes {
+        if s.len() == 0 { return "empty".bytes() }
+        return s.bytes()
+    }
+    show(fixed(""))
+
+    var keep = "outer".bytes()
+    for i in range(3) {
+        if i == 1 { keep = "round".bytes() }
+        println("{scrub(4, "r")}")
+    }
+    show(keep)
+    if keep.len() == 5 {
+        keep = "block".bytes()
+    }
+    show(keep)
+
+    // A literal beside the same text built at run time.
+    val n = 7
+    val built = "ab{n}"
+    val lit = "ab7"
+    println("{built == lit} {lit == built} {built != "ab8"} {lit < "ab8"} {"ab6" < built}")
+    println("{lit.len()} {lit.byte_len()} {"héé".len()} {"héé".byte_len()} {"".len()}")
+    var seen: Map[String, Int] = Map[String, Int]()
+    seen.put("ab7", 1)
+    seen.put(built, 2)
+    seen.put("k{n}", 3)
+    println("{seen.len()} {seen.get_or("ab7", 0)} {seen.get_or("k7", 0)} {seen.has(lit)}")
+    var names: Set[String] = Set[String]()
+    names.add("ab7")
+    names.add(built)
+    names.add("other")
+    println("{names.len()} {names.has("ab{n}")}")
+    var grown = "ab"
+    grown += "7"
+    println("{grown == lit} {grown + lit} {lit + "-" + built}")
+    var long = "0123456789"
+    long += "0123456789"
+    long += "0123456789"
+    println("{long} {long.len()}")
+    val words = ["one", "two", "ab{n}"]
+    println("{", ".join(words)} {words.contains("ab7")} {words.contains(lit)}")
+    println("{lit.upper()} {lit.contains("b7")} {lit.starts_with(built)} {"x,y".split(",").len()}")
+    val exact = String.from_utf8("ab7".bytes())
+    if exact != null { println("{exact == built}") }
+    println("{"ab7".bytes().equals(built.bytes())} {lit.bytes().starts_with("ab".bytes())}")
+}

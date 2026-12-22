@@ -1702,6 +1702,33 @@ static void emit_c_string_literal(Iron_StrBuf *sb, const char *s, size_t n) {
     iron_strbuf_appendf(sb, "\"");
 }
 
+/* The initializer of an Iron_String whose bytes are static data: the heap
+ * layout, marked interned (never counted, never freed). A text of 23
+ * bytes or less is written this way too and not inline: the bytes of an
+ * inline string live in each copy of the value, so `"abc".bytes()` was a
+ * view into whichever temporary held the copy, dead when a function
+ * returned the view (#2714). `c_text` is the text already escaped for C,
+ * or NULL to escape `text` here. The count of characters is the one
+ * iron_string_from_cstr would cache. A short text is padded with zero
+ * bytes to the size of the inline buffer, so that a reader of whole
+ * words finds as many bytes behind a short string as it always did. */
+static void emit_static_string(Iron_StrBuf *sb, const char *text, size_t n, const char *c_text) {
+    uint32_t cp = 0;
+    for (size_t i = 0; i < n; cp++) {
+        unsigned char ch = (unsigned char)text[i];
+        i += (ch & 0x80) == 0x00 ? 1 : (ch & 0xE0) == 0xC0 ? 2 : (ch & 0xF0) == 0xE0 ? 3 : 4;
+    }
+    iron_strbuf_appendf(sb, "{ .heap = { .data = (char *)");
+    if (c_text) iron_strbuf_appendf(sb, "\"%s\"", c_text);
+    else emit_c_string_literal(sb, text, n);
+    if (n < 23) {
+        iron_strbuf_appendf(sb, " \"");
+        for (size_t i = n; i < 23; i++) iron_strbuf_appendf(sb, "\\0");
+        iron_strbuf_appendf(sb, "\"");
+    }
+    iron_strbuf_appendf(sb, ", .byte_length = %zuu, .codepoint_count = %uu, .flags = 0x03 } }", n, cp);
+}
+
 /* The C constant for one element of a constant global of Iron type `t`. */
 static void emit_gconst_value(Iron_StrBuf *sb, EmitCtx *ctx, const Iron_Type *t,
                               const IronLIR_GConst *c) {
@@ -1710,23 +1737,10 @@ static void emit_gconst_value(Iron_StrBuf *sb, EmitCtx *ctx, const Iron_Type *t,
         iron_strbuf_appendf(sb, "%s", c->i ? "true" : "false");
         return;
     case IRON_LIR_GCONST_STRING: {
-        /* An Iron_String constant: inline (SSO) up to 23 bytes, otherwise a
-         * heap string marked interned (never counted, never freed) that
-         * points at static bytes. */
-        size_t n = strlen(c->s);
-        if (n <= 23) {
-            iron_strbuf_appendf(sb, "{ .sso = { .data = ");
-            emit_c_string_literal(sb, c->s, n);
-            iron_strbuf_appendf(sb, ", .len = %zu } }", n);
-        } else {
-            uint32_t cp = 0;
-            for (size_t i = 0; i < n; i++)
-                if (((unsigned char)c->s[i] & 0xC0) != 0x80) cp++;
-            iron_strbuf_appendf(sb, "{ .heap = { .data = (char *)");
-            emit_c_string_literal(sb, c->s, n);
-            iron_strbuf_appendf(sb, ", .byte_length = %zuu, .codepoint_count = %uu, "
-                                    ".flags = 0x03 } }", n, cp);
-        }
+        /* An Iron_String constant: a heap string marked interned (never
+         * counted, never freed) that points at static bytes, whatever its
+         * length (see emit_static_string). */
+        emit_static_string(sb, c->s, c->slen, NULL);
         return;
     }
     case IRON_LIR_GCONST_FLOAT:
@@ -5557,15 +5571,35 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_indent(sb, ind);
         if (!is_hoisted) iron_strbuf_appendf(sb, "Iron_String ");
         emit_val(sb, instr->id);
-        /* Each distinct literal is interned once (#202): a static holds the
-         * interned value behind an atomic guard, and every use reads it.
-         * Interning is idempotent, so threads racing on first use just
-         * both take the slow path once. */
+        /* Each distinct literal has one getter, and every use calls it.
+         *
+         * A literal of 23 bytes or less is static data: the getter returns
+         * a constant that points at the bytes (#2714). The checker takes
+         * a view of a literal as a view of something that never ends
+         * (ROOT_STATIC in view_check.c), also through a call the literal
+         * is given to, and that holds only when no copy of the value
+         * carries the bytes in itself.
+         *
+         * A longer one is interned once (#202): a static holds the
+         * interned value behind an atomic guard. Interning is idempotent,
+         * so threads racing on first use just both take the slow path
+         * once. */
         {
             ptrdiff_t li = shgeti(ctx->literal_cache, esc_text);
             int lit_idx;
             if (li >= 0) {
                 lit_idx = ctx->literal_cache[li].value;
+            } else if (slen <= 23) {
+                lit_idx = ctx->literal_cache_count++;
+                char *key = iron_arena_strdup(ctx->arena, esc_text, strlen(esc_text));
+                if (!key) iron_oom_abort("emit_c.c:literal cache key");
+                shput(ctx->literal_cache, key, lit_idx);
+                Iron_StrBuf *lf = &ctx->struct_bodies;   /* before every function */
+                iron_strbuf_appendf(lf,
+                    "static inline Iron_String _iron_lit_%d_get(void) {\n"
+                    "    return (Iron_String)", lit_idx);
+                emit_static_string(lf, sv, slen, esc_text);
+                iron_strbuf_appendf(lf, ";\n}\n\n");
             } else {
                 lit_idx = ctx->literal_cache_count++;
                 char *key = iron_arena_strdup(ctx->arena, esc_text, strlen(esc_text));

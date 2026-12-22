@@ -96,6 +96,15 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_codegen_byte_loops_smoke PROPERTIES LABELS "integration")
+    # The bytes of a String literal are static data whatever its length
+    # (#2714): the generated C, and an unoptimized build of the fixture.
+    add_test(
+        NAME test_literal_bytes_static
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/literal_bytes_static.sh
+                ${CMAKE_BINARY_DIR}/ironc ${CMAKE_SOURCE_DIR}
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_literal_bytes_static PROPERTIES LABELS "integration" TIMEOUT 300)
     add_test(
         NAME test_dead_functions_smoke
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/dead_functions_smoke.sh

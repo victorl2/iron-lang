@@ -11,8 +11,9 @@ cd "$WORK"
 C_SOURCE="$WORK/.iron-build/reflection_fields.c"
 
 test -f "$C_SOURCE"
-grep -qF 'iron_string_from_literal("id", 2)' "$C_SOURCE"
-grep -qF 'iron_string_from_literal("name", 4)' "$C_SOURCE"
+# A field name is a short literal: static data, never built at run time (#2714).
+grep -qF '.data = (char *)"id" "' "$C_SOURCE"
+grep -qF '.data = (char *)"name" "' "$C_SOURCE"
 grep -qE '\.id([;[:space:]=])' "$C_SOURCE"
 grep -qE '\.count([;[:space:]=])' "$C_SOURCE"
 

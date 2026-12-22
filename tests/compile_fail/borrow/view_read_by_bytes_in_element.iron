@@ -1,7 +1,8 @@
 -- B3 (#2228): a view read after a function changed what it is a view of.
 -- Here a String of two bytes is stored where it sits, here in an element of a
 -- list: the view of its bytes points into the buffer of the list, which a
--- function grows.
+-- function grows. The String is built at run time: the bytes of a literal
+-- are static data and stay where they are (#2714).
 object G {
     var tag: String
     var n: Int
@@ -10,9 +11,12 @@ object G {
         self.n = n
     }
 }
-var gs: [G] = [G("ab", 1), G("cd", 2)]
+func tag(i: Int) -> String {
+    return "t{i}"
+}
+var gs: [G] = [G(tag(1), 1), G(tag(2), 2)]
 func grow() {
-    for i in range(200) { gs.push(G("ef", i)) }
+    for i in range(200) { gs.push(G(tag(i), i)) }
 }
 //iron:borrow
 func main() {

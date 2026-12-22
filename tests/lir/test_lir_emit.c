@@ -80,7 +80,8 @@ void test_emit_hello_world(void) {
     iron_lir_return(fn, entry, IRON_LIR_VALUE_INVALID, true, NULL, sp);
 
     /* Emit — skip new passes (copy-prop/const-fold/DCE) so the unused
-     * const_string survives in the IR and iron_string_from_literal is emitted. */
+     * const_string survives in the IR and its constant is emitted: a
+     * literal this short is static data in the heap layout (#2714). */
     Iron_Arena out_arena = iron_arena_create(131072);
     IronLIR_OptimizeInfo opt_info_1;
     iron_lir_optimize(mod, &opt_info_1, &out_arena, false, true, false);
@@ -92,7 +93,9 @@ void test_emit_hello_world(void) {
     TEST_ASSERT_NOT_NULL(strstr(result, "int main("));
     TEST_ASSERT_NOT_NULL(strstr(result, "iron_runtime_init(argc, argv)"));
     TEST_ASSERT_NOT_NULL(strstr(result, "iron_runtime_shutdown()"));
-    TEST_ASSERT_NOT_NULL(strstr(result, "iron_string_from_literal"));
+    TEST_ASSERT_NOT_NULL(strstr(result, "{ .heap = { .data = (char *)\"Hello\" \""));
+    TEST_ASSERT_NOT_NULL(strstr(result, ".byte_length = 5u, .codepoint_count = 5u, .flags = 0x03 } }"));
+    TEST_ASSERT_NULL(strstr(result, "iron_string_from_literal"));
 
     iron_lir_optimize_info_free(&opt_info_1);
     iron_arena_free(&out_arena);
