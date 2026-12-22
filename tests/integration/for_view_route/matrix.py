@@ -27,7 +27,10 @@ This writes one program for every combination that makes sense of
   element a String; an object that holds a String, a list, an interface
           value, a StringBuilder, an enum with a String, an array of
           Strings, a `nocopy` object with a `drop` block, another object;
-          an enum whose payload has a `drop` block
+          an enum whose payload has a `drop` block; an interface value;
+          an object that holds one whose implementor is kept in a cell,
+          owns a list, is optional or is matched by type; an enum with a
+          list payload, alone or in an object (#2759)
 
 and holds each program to this:
 
@@ -43,7 +46,15 @@ and holds each program to this:
     doing so this fails: take it out of the list.
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
-            [--with-plain] [--report FILE]
+            [--with-plain] [--report FILE] [--default-build] [--elems A,B]
+
+--default-build (#2759) writes each program without `//iron:borrow`, so
+that nothing is checked, for the cells whose change leaves the view a view
+of its elements (the elements, a part of each, the array or the object
+around it replaced where it lies: view_stays). A default build of each may
+make no memory error: it runs to its end or is stopped by a panic. The
+cells of default_gap, each with the open issue that holds it, may. --elems
+keeps the programs of those kinds of element.
 
 --stride N takes every Nth program. The plain loops are written for
 reference and are not run unless --with-plain is given (for_round and
@@ -86,6 +97,40 @@ ELEMS = {
     "objobj": ("object W {\n    var n: Int\n    var tag: String\n    init(i: Int) {\n        self.n = i\n        self.tag = name(i)\n    }\n}\nobject O {\n    var n: Int\n    var w: W\n    init(i: Int) {\n        self.n = i\n        self.w = W(i)\n    }\n}\n",
                "O", "O({i})", 'println(s.w.tag.upper())', "P.w = W(9)"),
 }
+# The kinds of #2759, after the others so that every program drawn before
+# they were added is still the one it was: an element that is an interface
+# value, or holds one whose implementor is kept in a cell, owns a list or
+# is optional, and an enum with a list payload, alone or in an object.
+SHAPES = ("interface Shape {\n    readonly func label() -> String\n}\n"
+          "object Circle impl Shape {\n    val tag: String\n    readonly func label() -> String { return self.tag }\n}\n"
+          "object Poly impl Shape {\n    val tag: String\n    val marks: [Int]\n"
+          "    readonly func label() -> String { return \"{self.tag} {self.marks.sum()}\" }\n}\n"
+          "object Wide impl Shape {\n    val tag: String\n    val a: Int\n    val b: Int\n    val c: Int\n    val d: Int\n"
+          "    val e: Int\n    val f: Int\n    val g: Int\n    val h: Int\n    val i: Int\n    val j: Int\n    val k: Int\n    val l: Int\n"
+          "    readonly func label() -> String { return \"{self.tag} {self.a + self.l}\" }\n}\n"
+          "func wide(i: Int) -> Shape { return Wide(name(i), i, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, i) }\n"
+          "func poly(i: Int) -> Shape { return Poly(name(i), [i, i + 1, i + 2]) }\n")
+BAG = "enum Bag {\n    Items([Int]),\n    Named(String),\n    None\n}\n"
+ELEMS.update({
+    "iface": (SHAPES, "Shape", "poly({i})", 'println(s.label().upper())', None),
+    "objwide": (SHAPES + "object HW {\n    var shape: Shape\n    var note: String\n    init(i: Int) {\n        self.shape = wide(i)\n        self.note = name(i + 10)\n    }\n}\n",
+                "HW", "HW({i})", 'println("{s.shape.label().upper()} {s.note}")', "P.shape = wide(9)"),
+    "objpoly": (SHAPES + "object HP {\n    var shape: Shape\n    var n: Int\n    init(i: Int) {\n        self.shape = poly(i)\n        self.n = i\n    }\n}\n",
+                "HP", "HP({i})", 'println("{s.shape.label().upper()} {s.n}")', "P.shape = Circle(name(9))"),
+    "objopt": (SHAPES + "func olabel(s: Shape?) -> String {\n    if s != null { return s.label() }\n    return \"none\"\n}\n"
+               "object HO {\n    var shape: Shape?\n    var n: Int\n    init(i: Int) {\n        self.shape = wide(i)\n        self.n = i\n    }\n}\n",
+               "HO", "HO({i})", 'println("{olabel(s.shape).upper()} {s.n}")', "P.shape = null"),
+    "objarm": (SHAPES + "object HA {\n    var shape: Shape\n    var n: Int\n    init(i: Int) {\n        self.shape = poly(i)\n        self.n = i\n    }\n}\n",
+               "HA", "HA({i})",
+               'match s.shape {\n            Poly(sp) -> println("poly {sp.tag} {sp.marks.sum()}")\n            Circle(sc) -> println("circle {sc.tag}")\n            Wide(sw) -> println("wide {sw.tag} {sw.l}")\n        }',
+               "P.shape = wide(9)"),
+    "enumlist": (BAG, "Bag", "Bag.Items([{i}, {i} + 1])",
+                 'match s {\n            Bag.Items(bv) -> println("items {bv.sum()}")\n            Bag.Named(bn) -> println(bn.upper())\n            Bag.None -> println("none")\n        }', None),
+    "objbag": (BAG + "object HB {\n    var bag: Bag\n    var names: [String]\n    init(i: Int) {\n        self.bag = Bag.Items([i, i + 1])\n        self.names = [name(i)]\n    }\n}\n",
+               "HB", "HB({i})",
+               'match s.bag {\n            Bag.Items(bv) -> println("items {bv.sum()} {s.names[0]}")\n            Bag.Named(bn) -> println(bn.upper())\n            Bag.None -> println("none")\n        }',
+               "P.bag = Bag.Named(name(9))"),
+})
 KINDS = {"bounded": "[T; <=4]", "fixed": "[T; 2]", "growable": "[T]"}
 CHANGES = ["clear", "pop", "assign", "element", "part", "around", "push", "push_way"]
 WHERES = ["global", "field", "element", "self"]
@@ -95,6 +140,9 @@ TIMES = ["before", "after"]
 
 def program(kind, where, form, route, change, time, elem, marker=True):
     edecl, T, mk, read, part = ELEMS[elem]
+    # A list of interface values has no view (E0220).
+    if elem == "iface" and kind == "growable":
+        return None
     ty = KINDS[kind].replace("T", T)
     def m(i): return mk.replace("{i}", str(i))
     init = f"[{m(1)}, {m(2)}]"
@@ -196,11 +244,10 @@ def known_gap(c):
     if where != "self" or route != "fnfield" or time != "before":
         return None
     # The rule does not follow a function value to a list behind `self`
-    # (#2289); the round keeps the variable instead, and keeps nothing of
-    # an interface value under a view (#2357) or of a builder (#2539).
+    # (#2289); the round keeps the variable instead (an interface value
+    # under a view as well, #2759), and keeps nothing of a builder
+    # (#2539).
     if form != "plain" and kind == "fixed":
-        if elem == "objiface" and change in ("assign", "element", "part"):
-            return 2357
         if elem == "objbuilder" and change == "part":
             return 2539
     # `xs.view()` of a list in the header, and a slice of it there, is
@@ -208,6 +255,64 @@ def known_gap(c):
     if kind == "growable" and form in ("header", "mut", "slice", "plain") and elem == "objbuilder" and change == "part":
         return 2539
     return None
+
+
+def view_stays(c):
+    """Does the change leave the bytes the view covers where they are, with
+    the elements the view counted? A view of a list that grows, loses
+    elements or is replaced is a view of a buffer the list has left: that
+    is the rule of the view (E0370, E0377 with the checker), not the keep
+    of the round."""
+    kind, where, form, route, change, time, elem = c
+    if change in ("clear", "pop", "push", "push_way"):
+        return False
+    if kind == "growable":
+        return change in ("element", "part")
+    return True
+
+
+def default_gap(c):
+    """The open issue that holds this cell in a default build, or None."""
+    kind, where, form, route, change, time, elem = c
+    # The round keeps nothing of a builder (#2539).
+    if elem == "objbuilder":
+        return 2539
+    return None
+
+
+def run_default(ironc, work, c):
+    """The same program without `//iron:borrow`: nothing is checked, and a
+    default build of it may make no memory error (#2759). It runs to its
+    end or is stopped by a panic."""
+    tag = "-".join(c)
+    path = os.path.join(work, tag + ".iron")
+    with open(path, "w") as f:
+        f.write(program(*c, marker=False))
+    rc, out = sh([ironc, "check", path], 120)
+    if rc != 0:
+        if codes(out) == ["E0377"]:
+            return tag, "rejected", "E0377", ""
+        return tag, "fail", "-", f"check: rc={rc} {codes(out)}"
+    exe = os.path.join(work, tag + ".bin")
+    rc, out = sh([ironc, "build", path, "-o", exe], 300)
+    if rc != 0:
+        return tag, "fail", "ok", f"does not build: {out[-300:]}"
+    rc, out = sh(["valgrind", "-q", "--error-exitcode=77", exe], 300)
+    try:
+        os.remove(exe)
+    except OSError:
+        pass
+    bad = re.search(r"Invalid (read|write)|uninitialised|Invalid free|Mismatched free", out)
+    gap = default_gap(c)
+    if bad and gap:
+        return tag, "gap", "ok", f"#{gap}"
+    if bad or rc == 124:
+        return tag, "fail", "ok", f"memory error or timeout: {bad.group(0) if bad else 'timeout'}"
+    if rc == 0:
+        return tag, "clean", "ok", ""
+    if "panic" in out.lower() or rc in (-6, 134):
+        return tag, "stop", "ok", ""
+    return tag, "fail", "ok", f"ended with {rc}: {out[-200:]}"
 
 
 def sh(cmd, limit):
@@ -275,6 +380,7 @@ def main():
         return 2
     ironc, work = args[0], args[1]
     jobs, stride, only, listing, with_plain, report = 4, 1, None, False, False, None
+    default_build, elems = False, None
     i = 2
     while i < len(args):
         if args[i] == "-j":
@@ -289,11 +395,20 @@ def main():
             with_plain = True; i += 1
         elif args[i] == "--list":
             listing = True; i += 1
+        elif args[i] == "--default-build":
+            default_build = True; i += 1
+        elif args[i] == "--elems":
+            elems = set(args[i + 1].split(",")); i += 2
         else:
             print(f"unknown argument {args[i]}")
             return 2
-    todo = [c for n, c in enumerate(cases(with_plain))
-            if n % stride == 0 and (not only or only in "-".join(c))]
+    if default_build:
+        # Its own count: the cells whose view stays a view of its elements.
+        pool = [c for c in cases(with_plain) if view_stays(c) and (not elems or c[6] in elems)]
+        todo = [c for n, c in enumerate(pool) if n % stride == 0 and (not only or only in "-".join(c))]
+    else:
+        todo = [c for n, c in enumerate(cases(with_plain))
+                if n % stride == 0 and (not only or only in "-".join(c)) and (not elems or c[6] in elems)]
     if listing:
         for c in todo:
             print("-".join(c))
@@ -307,7 +422,8 @@ def main():
     counts = {"rejected": 0, "clean": 0, "stop": 0, "gap": 0, "fail": 0}
     failed, lines = [], []
     with ThreadPoolExecutor(max_workers=jobs) as ex:
-        for tag, status, verdict, detail in ex.map(lambda c: run_one(ironc, work, c), todo):
+        runner = run_default if default_build else run_one
+        for tag, status, verdict, detail in ex.map(lambda c: runner(ironc, work, c), todo):
             counts[status] += 1
             lines.append(f"{tag}\t{verdict}\t{status}\t{detail}")
             if status == "fail" and len(failed) < 12:
@@ -319,10 +435,11 @@ def main():
         print(f"FAIL {tag}: {detail}")
     summary = (f'{len(todo)} programs: {counts["rejected"]} rejected, {counts["clean"]} accepted and '
                f'clean, {counts["stop"]} accepted and stopped by a panic, {counts["gap"]} known gaps')
+    name = "for_view_default_matrix" if default_build else "for_view_route_matrix"
     if counts["fail"]:
-        print(f'FAIL: for_view_route_matrix: {counts["fail"]} of {summary}')
+        print(f'FAIL: {name}: {counts["fail"]} of {summary}')
         return 1
-    print(f"for_view_route_matrix OK ({summary})")
+    print(f"{name} OK ({summary})")
     return 0
 
 

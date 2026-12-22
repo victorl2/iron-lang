@@ -5974,8 +5974,9 @@ def area_fixedview(g):
     run is clean (#2287, #2357); over an array of fixed size or a bounded
     vector the loop reads a copy that owns what it copied and holds the
     places of the interface values (#2136), and the run is clean; a loop
-    over a view of such an array keeps nothing and reads what the
-    function released (measured under valgrind for #2749). The run of a
+    over a view of such an array kept nothing and read what the
+    function released (measured under valgrind for #2749) until its
+    round kept an interface value (#2759). The run of a
     break over an array is not asked for either way (`g.stale_only`). A
     method called through an interface is not drawn: it is the rule of
     #2725."""
@@ -6000,7 +6001,8 @@ def area_fixedview(g):
     if near == 'plain':
         write = 'plain'
     # The loop is over the list, or over a view of it made in its header
-    # (`overview`): such a loop over an array of fixed size keeps nothing.
+    # (`overview`): such a loop over an array of fixed size kept nothing
+    # of an interface value until #2759.
     # Only with a write made by a call: a write in the body of a loop over
     # a view, the element given to a `var` parameter and a method of the
     # element are the subject of the view check (E0370).
@@ -6853,9 +6855,9 @@ def area_matchmoved(g, forced=None):
     global, in a method over a field of its receiver, over a view the
     function is given, over a view of the global. With the checker the call
     that gives the function value to the function that loops is E0377 in
-    each, for a list, an array of fixed size and a bounded vector alike. A
-    loop over a view holds no place for its round, so its arm may read the
-    freed payload in a default build (#2357): settle() takes that."""
+    each, for a list, an array of fixed size and a bounded vector alike. The
+    round of a loop over a view holds the subject where it is in the view
+    (#2759), so a default build runs to its end as over the list."""
     g.family = 'matchheld'
     payload = g.pick('list', 'list', 'obj', 'rec')
     box = g.pick('list', 'list', 'fixed', 'bounded', 'field', 'soa')
@@ -10696,20 +10698,9 @@ def settle(g, res):
         # kept the payload, or the arm's view went to the parked value. With the checker the change that may reach the subject
         # is E0377 (`reject_ran`; `false_reject` for a near miss the "may"
         # also covers), and a break the checker accepts fails.
-        # A loop over a view pins nothing and its round holds no place, so
-        # the arm of such a loop may read the freed payload in a default
-        # build (#2357). The checker's verdict is what is asked of those
-        # programs (area_matchmoved, `viewparam` and `viewglobal`).
-        # (A slice of a view of a list made in the loop header is the loop
-        # over the list and holds: `sliceglobal` is taken only over an
-        # array of fixed size or a bounded vector.)
-        unheld = ('viewparam' in g.tags or 'viewglobal' in g.tags or
-                  ('sliceglobal' in g.tags and ('fixed' in g.tags or 'bounded' in g.tags))) and not g.safe and \
-            st == 'missed' and str(res.get('detail', '')).startswith('valgrind') and \
-            'B3' in (res.get('rules') or ())
+        # A loop over a view holds the subject of the arm for the round as
+        # the loop over the list does (#2759): no exception for it.
         if st in ('clean', 'false_reject') and g.safe:
-            st = res['status'] = 'agree'
-        elif unheld:
             st = res['status'] = 'agree'
         elif st == 'reject_ran' and not g.safe and res.get('code') == 'E0377':
             st = res['status'] = 'agree'

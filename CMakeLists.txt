@@ -4618,6 +4618,23 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_element_call_matrix (OK|SKIPPED)")
     endif()
+    # The programs of test_for_view_route_matrix without the marker, built
+    # and run under valgrind
+    # (#2759): a default build of a loop over a view whose bytes stay where
+    # they are makes no memory error, whatever the element holds (an
+    # interface value, an optional one, an enum that is not copied by a
+    # count) and whichever route replaces it. It runs to its end or stops
+    # at a pin. One program in fifty-three here; the whole matrix
+    # (matrix.py --default-build without --stride) when the keep of a
+    # round over a view changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_for_view_default_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_view_route/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_view_default_matrix -j 4 --stride 53 --default-build)
+        set_tests_properties(test_for_view_default_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_view_default_matrix (OK|SKIPPED)")
+    endif()
     # The copy a loop over an array of fixed size or a bounded vector reads
     # owns what it copied (#2136): every kind of element such a copy is
     # made for, by container, where the array is, the route of the change,

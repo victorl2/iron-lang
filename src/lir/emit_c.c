@@ -7700,8 +7700,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                      ? fn->value_table[ka] : NULL;
                 Iron_Type *kt = (kin && kin->kind == IRON_LIR_ALLOCA) ? kin->alloca.alloc_type : NULL;
                 Iron_Type *lt = hold ? emit_get_value_type(fn, instr->call.args[1]) : NULL;
-                if (!kt || (hold && (!lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size >= 0 ||
-                                     lt->array.is_bounded || emit_type_is_split_list(lt)))) {
+                /* The round of a loop over a view holds the same parts
+                 * where the view has the element (#2759): nothing pins
+                 * those bytes, so each hold waits only for the value the
+                 * round read (iron_match_hold_round_view). */
+                bool over_view = hold && lt && lt->kind == IRON_TYPE_VIEW;
+                if (!kt || (hold && !over_view &&
+                            (!lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size >= 0 ||
+                             lt->array.is_bounded || emit_type_is_split_list(lt)))) {
                     /* A hold that silently does nothing is a read of
                      * freed memory: the build fails here. */
                     emit_indent(sb, ind);
@@ -7712,11 +7718,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* A list of objects that may be kept in columns: each
                  * member of the element is held where its column has
                  * it. */
-                const char *columns = hold && emit_list_has_columns(ctx, lt) &&
+                const char *columns = hold && !over_view && emit_list_has_columns(ctx, lt) &&
                                       kt->kind == IRON_TYPE_OBJECT && kt->object.decl
                                       ? emit_mangle_name(kt->object.decl->name, ctx->arena) : NULL;
                 Iron_StrBuf walk = iron_strbuf_create(256);
+                ctx->parts_hold_view = over_view;
                 emit_parts_holds(ctx, &walk, kt, "(*_rat)", "(*_rkey)", hold, columns);
+                ctx->parts_hold_view = false;
                 if (walk.len > 0) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "{ %s *_rkey = (%s *)", ktc, ktc);
@@ -7733,7 +7741,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         if (columns)
                             iron_strbuf_appendf(sb, "  (void)_rlist; (void)_rindex;\n");
                         else
-                            iron_strbuf_appendf(sb, "  %s *_rat = &_rlist.items[_rindex];\n", ktc);
+                            iron_strbuf_appendf(sb, "  %s *_rat = &_rlist.%s[_rindex];\n", ktc,
+                                                over_view ? "ptr" : "items");
                     }
                     iron_strbuf_appendf(sb, "%s", iron_strbuf_get(&walk));
                     emit_indent(sb, ind);

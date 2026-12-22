@@ -8722,6 +8722,15 @@ void iron_lir_settle_round_ends(IronLIR_Module *module) {
                         }
                         /* What it may write the value to. */
                         if (round_writes_nothing(in->kind)) continue;
+                        /* The glue of the keep itself (`$lent_pin_round`,
+                         * `$parts_hold`, `$round_guard`) is given the list
+                         * or the view the loop reads and writes to no slot
+                         * of the program: a view bound to a `var` before
+                         * the loop was taken for a slot that got a pointer
+                         * into the element, and the keep of every round
+                         * over it lasted to the end of the round (#2759,
+                         * a line of #2659). */
+                        if (in->kind == IRON_LIR_CALL && in->round_keep == id) continue;
                         /* A pointer into the element written anywhere but
                          * straight into a slot (a field behind a handle, a
                          * callee that may keep it) can be read back by

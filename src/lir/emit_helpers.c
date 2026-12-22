@@ -2739,6 +2739,7 @@ static void emit_lent_fields(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDe
  * value or in an enum is released by the drop of that value, which is the
  * one that parks. hir_to_lir.c (round_parts_held_by_place) asks for the
  * holds by the same walk. */
+static const char *emit_round_same_fn(EmitCtx *ctx, const Iron_Type *t);
 static void emit_parts_hold_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
                                  const char *at, const char *key, bool hold,
                                  const char *columns, int depth) {
@@ -2754,7 +2755,10 @@ static void emit_parts_hold_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type 
             return;
         }
         const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
-        if (hold)
+        if (hold && ctx->parts_hold_view)
+            iron_strbuf_appendf(sb, "        iron_match_hold_round_view((const void *)&%s, (const void *)&%s, "
+                                    "sizeof(%s), %s);\n", at, key, tc, emit_round_same_fn(ctx, t));
+        else if (hold)
             iron_strbuf_appendf(sb, "        iron_match_hold_round((const void *)&%s, (const void *)&%s, "
                                     "sizeof(%s));\n", at, key, tc);
         else
@@ -2815,6 +2819,289 @@ static void emit_parts_hold_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type 
     }
     free(a);
     free(k);
+}
+
+/* ── Is the value released at a place the one a round read? (#2759) ──────
+ * The round of a loop over a view holds the places of the interface values
+ * and enums of its element by the address the view has them at
+ * (emit_parts_hold_stmt, iron_match_hold_round_view). Nothing pins the
+ * bytes under a view: they may move or be freed, and the address may come
+ * to hold a value of another type. So such a hold parks a release only
+ * when what is released names exactly what the round's copy names:
+ * `<T>_round_same(place, key)` goes where the keep of the round goes
+ * (emit_lent_stmt) and compares what tells the parts apart (the tag of an
+ * enum or of an interface value, whether an optional has a value, the
+ * length of a vector) and every part the value owns (the buffer of a
+ * list, the table of a map or a set, a cell, a handle, the bytes of a
+ * String kept on the heap). Numbers are not compared. A value that owns
+ * nothing answers false as well (`owns`): nothing of it is released, so
+ * there is nothing to park. The round has
+ * retained or pinned each of those parts from its copy, so bytes that name
+ * the same parts are released safely as the type of the hold. A part the
+ * walk does not know answers false: nothing is parked, and the pins of the
+ * round stop the program where something the variable may read is freed.
+ * Everything is read as the type of the hold from bytes that may be
+ * anything, so only the bytes themselves are read, never what they point
+ * at. */
+static void ensure_iface_same_glue(EmitCtx *ctx, const Iron_Type *it);
+
+static void emit_same_fields(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl *od,
+                             const char *a, const char *b, int depth);
+
+static void emit_same_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
+                           const char *a, const char *b, int depth) {
+    if (!t) return;
+    if (depth > 24) { iron_strbuf_appendf(sb, "        return false;\n"); return; }
+    size_t cap = strlen(a) + strlen(b) + 320;
+    if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC) {
+        iron_strbuf_appendf(sb, "        if ((const void *)%s != (const void *)%s) return false;\n"
+                                "        if (%s) *owns = true;\n", a, b, b);
+    } else if (emit_type_is_rc_like(t)) {
+        iron_strbuf_appendf(sb, "        if (%s.has_value != %s.has_value || (%s.has_value && "
+                                "(const void *)%s.value != (const void *)%s.value)) return false;\n"
+                                "        if (%s.has_value) *owns = true;\n",
+                            a, b, a, a, b, b);
+    } else if (t->kind == IRON_TYPE_STRING) {
+        iron_strbuf_appendf(sb, "        if (!iron_string_same_owned(&%s, &%s)) return false;\n"
+                                "        if (%s.heap.flags & 0x01) *owns = true;\n", a, b, b);
+    } else if (emit_type_is_string_like(t)) {
+        iron_strbuf_appendf(sb, "        if (%s.has_value != %s.has_value || (%s.has_value && "
+                                "!iron_string_same_owned(&%s.value, &%s.value))) return false;\n"
+                                "        if (%s.has_value && (%s.value.heap.flags & 0x01)) *owns = true;\n",
+                            a, b, a, a, b, b, b);
+    } else if (t->kind == IRON_TYPE_FUNC) {
+        iron_strbuf_appendf(sb, "        if (%s.env != %s.env || %s.fn != %s.fn) return false;\n"
+                                "        if (%s.env) *owns = true;\n", a, b, a, b, b);
+    } else if (emit_field_is_owned_list(t)) {
+        bool split = t->array.elem && t->array.elem->kind == IRON_TYPE_INTERFACE &&
+                     t->array.elem->interface.decl;
+        const char *f = split ? "_tracked" : "items";
+        iron_strbuf_appendf(sb, "        if ((const void *)%s.%s != (const void *)%s.%s) return false;\n"
+                                "        if (%s.%s) *owns = true;\n", a, f, b, f, b, f);
+    } else if (emit_type_is_bvec(t)) {
+        Iron_StrBuf body = iron_strbuf_create(64);
+        char *ea = (char *)malloc(cap);
+        char *eb = (char *)malloc(cap);
+        if (!ea || !eb) iron_oom_abort("emit_helpers.c:emit_same_stmt");
+        snprintf(ea, cap, "%s.data[_i%d]", a, depth);
+        snprintf(eb, cap, "%s.data[_i%d]", b, depth);
+        emit_same_stmt(ctx, &body, t->array.elem, ea, eb, depth + 1);
+        free(ea);
+        free(eb);
+        /* The length is that of the round's copy, which is a vector. */
+        iron_strbuf_appendf(sb, "        if (%s.len != %s.len) return false;\n", a, b);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        for (int64_t _i%d = 0; _i%d < %s.len; _i%d++) {\n%s        }\n",
+                                depth, depth, b, depth, iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    } else if (t->kind == IRON_TYPE_ARRAY) {
+        /* An array of fixed size in the bytes of the value: the keep of the
+         * round does not walk it either. */
+        iron_strbuf_appendf(sb, "        return false;\n");
+    } else if (t->kind == IRON_TYPE_NULLABLE) {
+        Iron_StrBuf body = iron_strbuf_create(64);
+        char *va = (char *)malloc(cap);
+        char *vb = (char *)malloc(cap);
+        if (!va || !vb) iron_oom_abort("emit_helpers.c:emit_same_stmt");
+        snprintf(va, cap, "%s.value", a);
+        snprintf(vb, cap, "%s.value", b);
+        emit_same_stmt(ctx, &body, t->nullable.inner, va, vb, depth + 1);
+        free(va);
+        free(vb);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        if (%s.has_value != %s.has_value) return false;\n"
+                                    "        if (%s.has_value) {\n%s        }\n",
+                                a, b, b, iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        char *ea = (char *)malloc(cap);
+        char *eb = (char *)malloc(cap);
+        if (!ea || !eb) iron_oom_abort("emit_helpers.c:emit_same_stmt");
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            snprintf(ea, cap, "%s.v%d", a, i);
+            snprintf(eb, cap, "%s.v%d", b, i);
+            emit_same_stmt(ctx, sb, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, ea, eb,
+                           depth + 1);
+        }
+        free(ea);
+        free(eb);
+    } else if (t->kind == IRON_TYPE_ENUM) {
+        Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed || !ed->has_payloads) return;
+        const char *mangled = emit_type_to_c((Iron_Type *)t, ctx);
+        Iron_StrBuf arms = iron_strbuf_create(128);
+        char *pa = (char *)malloc(cap + 256);
+        char *pb = (char *)malloc(cap + 256);
+        if (!pa || !pb) iron_oom_abort("emit_helpers.c:emit_same_stmt");
+        for (int j = 0; j < ed->variant_count; j++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+            const char *variant_c = emit_c_user_identifier(ev->name, ctx->arena);
+            Iron_StrBuf arm = iron_strbuf_create(64);
+            for (int k = 0; k < ev->payload_count; k++) {
+                bool boxed = t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] &&
+                             t->enu.payload_is_boxed[j][k];
+                snprintf(pa, cap + 256, "%s.data.%s._%d", a, variant_c, k);
+                snprintf(pb, cap + 256, "%s.data.%s._%d", b, variant_c, k);
+                if (boxed) {
+                    iron_strbuf_appendf(&arm, "        if ((const void *)%s != (const void *)%s) "
+                                              "return false;\n        if (%s) *owns = true;\n", pa, pb, pb);
+                    continue;
+                }
+                Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
+                                ? t->enu.variant_payload_types[j][k] : NULL;
+                if (!pt || pt->kind == IRON_TYPE_VOID) continue;
+                emit_same_stmt(ctx, &arm, pt, pa, pb, depth + 1);
+            }
+            if (arm.len > 0)
+                iron_strbuf_appendf(&arms, "        case %s_TAG_%s:\n%s            break;\n",
+                                    mangled, variant_c, iron_strbuf_get(&arm));
+            iron_strbuf_free(&arm);
+        }
+        free(pa);
+        free(pb);
+        iron_strbuf_appendf(sb, "        if (%s.tag != %s.tag) return false;\n", a, b);
+        if (arms.len > 0)
+            iron_strbuf_appendf(sb, "        switch (%s.tag) {\n%s        default: break;\n        }\n",
+                                b, iron_strbuf_get(&arms));
+        iron_strbuf_free(&arms);
+    } else if (t->kind == IRON_TYPE_INTERFACE) {
+        if (!t->interface.decl || !iface_entry_of(ctx, t)) {
+            iron_strbuf_appendf(sb, "        return false;\n");
+            return;
+        }
+        ensure_iface_same_glue(ctx, t);
+        iron_strbuf_appendf(sb, "        if (!%s_round_same(&%s, &%s, owns)) return false;\n",
+                            emit_type_to_c((Iron_Type *)t, ctx), a, b);
+    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
+        struct Iron_ObjectDecl *od = t->object.decl;
+        if (od->name && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0)) {
+            if (t->object.elem) {
+                /* The table and its first array: what the keep pins. */
+                const char *f = strcmp(od->name, "Map") == 0 ? "keys" : "items";
+                iron_strbuf_appendf(sb, "        if ((const void *)%s.st != (const void *)%s.st || "
+                                        "(const void *)%s.%s != (const void *)%s.%s) return false;\n"
+                                        "        if (%s.st || %s.%s) *owns = true;\n",
+                                    a, b, a, f, b, f, b, b, f);
+            }
+            return;
+        }
+        if (emit_field_is_box(t)) {
+            iron_strbuf_appendf(sb, "        if ((const void *)%s.inner.addr != (const void *)%s.inner.addr) "
+                                    "return false;\n        if (%s.inner.addr) *owns = true;\n", a, b, b);
+            return;
+        }
+        if (emit_resource_field_kind(t)) {
+            iron_strbuf_appendf(sb, "        if ((const void *)%s != (const void *)%s) return false;\n"
+                                    "        if (%s) *owns = true;\n", a, b, b);
+            return;
+        }
+        /* A file is closed when its holder is dropped: not parked here. */
+        if (od->name && strcmp(od->name, "FileHandle") == 0) {
+            iron_strbuf_appendf(sb, "        return false;\n");
+            return;
+        }
+        emit_same_fields(ctx, sb, od, a, b, depth + 1);
+    }
+}
+
+static void emit_same_fields(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl *od,
+                             const char *a, const char *b, int depth) {
+    if (!od) return;
+    if (depth > 24) { iron_strbuf_appendf(sb, "        return false;\n"); return; }
+    size_t cap = strlen(a) + strlen(b) + 320;
+    char *fa = (char *)malloc(cap);
+    char *fb = (char *)malloc(cap);
+    if (!fa || !fb) iron_oom_abort("emit_helpers.c:emit_same_fields");
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        Iron_Type *ft = emit_field_type(f);
+        if (!ft || !f->name) continue;
+        const char *fc = emit_c_user_identifier(f->name, ctx->arena);
+        snprintf(fa, cap, "%s.%s", a, fc);
+        snprintf(fb, cap, "%s.%s", b, fc);
+        emit_same_stmt(ctx, sb, ft, fa, fb, depth);
+    }
+    free(fa);
+    free(fb);
+}
+
+static void ensure_iface_same_glue(EmitCtx *ctx, const Iron_Type *it) {
+    Iron_IfaceEntry *e = iface_entry_of(ctx, it);
+    if (!e) return;
+    const char *ic = emit_mangle_name(e->iface_name, ctx->arena);
+    char done[600];
+    snprintf(done, sizeof(done), "%s#same", ic);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
+        if (strcmp(ctx->emitted_lent[i], done) == 0) return;
+    char *name_copy = iron_arena_strdup(ctx->arena, done, strlen(done));
+    if (!name_copy) iron_oom_abort("emit_helpers.c:ensure_iface_same_glue");
+    arrput(ctx->emitted_lent, name_copy);
+    /* A value in a cell may hold an interface value that holds this one. */
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static bool %s_round_same(const %s *a, const %s *b, bool *owns);\n", ic, ic, ic);
+    Iron_StrBuf body = iron_strbuf_create(256);
+    for (int j = 0; j < e->impl_count; j++) {
+        Iron_IfaceImpl *im = &e->impls[j];
+        if (!im->is_alive || !im->decl) continue;
+        const char *impl_c = emit_c_user_identifier(im->type_name, ctx->arena);
+        Iron_StrBuf arm = iron_strbuf_create(64);
+        char la[300], lb[300];
+        if (iface_variant_indirect(ctx, ic, im->type_name)) {
+            /* A large implementor: its cell. */
+            iron_strbuf_appendf(&arm, "        if ((const void *)a->data.%s != (const void *)b->data.%s) "
+                                      "return false;\n        if (b->data.%s) *owns = true;\n",
+                                impl_c, impl_c, impl_c);
+        } else {
+            snprintf(la, sizeof(la), "a->data.%s", impl_c);
+            snprintf(lb, sizeof(lb), "b->data.%s", impl_c);
+            emit_same_fields(ctx, &arm, im->decl, la, lb, 0);
+        }
+        iron_strbuf_appendf(&body, "    case %s_TAG_%s:\n%s        return true;\n", ic, impl_c,
+                            iron_strbuf_get(&arm));
+        iron_strbuf_free(&arm);
+    }
+    /* A tag that is no implementor's (a value lent by reference, a row of a
+     * list, bytes of something else) is not the round's. */
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static bool %s_round_same(const %s *a, const %s *b, bool *owns) {\n"
+        "    if (a->tag != b->tag) return false;\n"
+        "    switch (b->tag) {\n%s    default:\n        return false;\n    }\n}\n\n",
+        ic, ic, ic, iron_strbuf_get(&body));
+    iron_strbuf_free(&body);
+}
+
+/* The name of `<T>_round_same` for a part a round holds by its place (an
+ * interface value or an enum, emit_type_round_held), written on first use;
+ * NULL for any other type. The function takes the two as untyped
+ * addresses, which is how the hold keeps it. */
+static const char *emit_round_same_fn(EmitCtx *ctx, const Iron_Type *t) {
+    if (!t) return NULL;
+    const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
+    if (!tc) return NULL;
+    size_t n = strlen(tc) + 32;
+    char *fn = (char *)iron_arena_alloc(ctx->arena, n, 1);
+    if (!fn) iron_oom_abort("emit_helpers.c:emit_round_same_fn");
+    snprintf(fn, n, "%s_round_same_at", tc);
+    char done[600];
+    snprintf(done, sizeof(done), "%s#same_at", tc);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
+        if (strcmp(ctx->emitted_lent[i], done) == 0) return fn;
+    char *name_copy = iron_arena_strdup(ctx->arena, done, strlen(done));
+    if (!name_copy) iron_oom_abort("emit_helpers.c:emit_round_same_fn");
+    arrput(ctx->emitted_lent, name_copy);
+    Iron_StrBuf body = iron_strbuf_create(256);
+    if (t->kind == IRON_TYPE_INTERFACE || t->kind == IRON_TYPE_ENUM)
+        emit_same_stmt(ctx, &body, t, "(*a)", "(*b)", 0);
+    else
+        iron_strbuf_appendf(&body, "        return false;\n");
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static bool %s(const void *pa, const void *pb) {\n"
+        "    const %s *a = (const %s *)pa; const %s *b = (const %s *)pb;\n"
+        "    bool _owns = false; bool *owns = &_owns;\n"
+        "    (void)a; (void)b;\n%s    return _owns;\n}\n\n",
+        fn, tc, tc, tc, tc, iron_strbuf_get(&body));
+    iron_strbuf_free(&body);
+    return fn;
 }
 
 void emit_parts_holds(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *at,

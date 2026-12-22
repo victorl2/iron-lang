@@ -110,12 +110,18 @@
 #     outer loop, a slice, the result of a call), whose element holds an
 #     interface value or a builder, changed by a method called through an
 #     interface or a function value read out of a field. Built without the
-#     rule, all seven read freed memory: a
-#     round over a view keeps nothing of those parts (#2357, #2539).
+#     rule, the five whose element holds an interface value and whose
+#     round reads the element (_view_bounded, _view_fixed_val,
+#     _view_val_list, _view_call_result, _view_val_of_loop_variable) run
+#     clean: the round of a loop over a view keeps what the element owns
+#     and holds the places of its interface values where the view has
+#     them (#2759). _view_slice_inner (the variable is a view of a list of
+#     the element, not kept) and the builder (#2539) read freed memory.
 #     for_element_by_callee_loop_immediate_lambda (#2658): the function
 #     value is called inside a lambda that is called where it is written,
 #     in a loop over a view parameter. Built without the rule it reads
-#     freed memory, for the same reason.
+#     freed memory: the list is popped under the view, and the round
+#     reads the element that left (#2772).
 #     for_element_by_interface_view_mut_* and
 #     for_element_by_function_value_view_mut_* (#2725): a writable view of
 #     what the loop is over is given to a method called through an
@@ -132,8 +138,8 @@
 #     was given to as a `var` parameter, two levels down, under a loop
 #     over a view of the outer array. Built without the rule, six run
 #     clean (the round or the copy of the loop keeps the Strings and holds
-#     the place of the interface value, #2136) and _over_view reads freed
-#     memory: a loop over a view of an array keeps nothing.
+#     the place of the interface value, #2136) and so does _over_view:
+#     the round of a loop over a view keeps an interface value (#2759).
 #   borrow_accept/view_mut_given_near_misses.iron   the same routes where
 #       nothing the loop reads can be released (#2725).
 #     for_element_by_interface_in_view_param_loop* (#2726): the function
@@ -151,8 +157,8 @@
 #     array in the variable of the outer loop, read before the call.
 #     for_element_by_view_param_var_fixed: the view given is a `var` that
 #     was assigned and may be a view of an array of fixed size. The
-#     element holds an interface value, which no round over a view keeps:
-#     built without the rule, all thirteen read freed memory.
+#     element holds an interface value, which the round of a loop over a
+#     view keeps (#2759): built without the rule, all thirteen run clean.
 #     for_element_by_interface_under_view_param_inner_list: the loop is
 #     over the list in each element of the view, which is pinned, and the
 #     round keeps the element: it runs clean.
@@ -247,7 +253,9 @@
 #       #2344; an element that holds a lock, #2381; callee_loop_under_view_element:
 #       a loop under an element of a view parameter, #2607;
 #       view_fixed_function_value_holds_interface, _holds_builder: a view
-#       of an array of fixed size behind `self`, #2357, #2539):
+#       of an array of fixed size behind `self`, #2289, #2539; the first
+#       runs clean since the round of a loop over a view keeps an
+#       interface value, #2759):
 #       accepted with strict. Those named in `kept_gaps` run clean,
 #       because the round keeps the element; those named in
 #       `guarded_gaps` are stopped by the guard of the round before the
@@ -309,18 +317,13 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         # and keeps what they own, so the inner loop takes its copy and
         # the fixture runs clean, as for_element_by_array_in_pinned_variable
         # does.)
-        # for_element_by_fixed_view_over_view (#2749): the loop is over a
-        # view of the array, which keeps nothing.
+        # (for_element_by_fixed_view_over_view, #2749, and the loops over a
+        # view parameter of #2726 run clean since #2759: the round of a
+        # loop over a view keeps an interface value.)
         for_element_fixed_array_replaced|\
-        for_element_by_fixed_view_over_view|\
         for_element_builder*|for_element_by_builder_*|\
         for_element_by_interface_view_param_loop_pop|\
-        for_element_by_interface_in_view_param_loop*|\
-        for_element_by_view_param_var_fixed|\
-        for_element_by_interface_view_bounded|for_element_by_interface_view_fixed_val|\
-        for_element_by_interface_view_val_list|for_element_by_interface_view_slice_inner|\
-        for_element_by_interface_view_call_result|\
-        for_element_by_interface_view_val_of_loop_variable|\
+        for_element_by_interface_view_slice_inner|\
         for_element_by_function_value_view_fixed_builder|\
         for_element_by_callee_loop_immediate_lambda)
             expect=fails ;;
@@ -364,20 +367,8 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
             # the pop released and release it again: so they do without
             # #2136.)
             [ "${name}" = for_element_by_interface_view_param_loop_pop ] ||
-            # (A round over a view of which nothing is pinned releases the
-            # String of the interface value that was replaced under it a
-            # second time, #2357: the five of #2414 whose element holds an
-            # interface value.)
             case "${name}" in
-                for_element_by_interface_view_bounded|for_element_by_interface_view_fixed_val|\
-                for_element_by_interface_view_val_list|for_element_by_interface_view_call_result|\
-                for_element_by_interface_view_val_of_loop_variable)
-                    grep -qE 'Invalid free' "${work}/${name}.vg" ||
-                        { cat "${work}/${name}.vg"; fail "listed as freeing twice (#2357), and it does not: take it off the list: ${f}"; } ;;
                 for_element_by_callee_loop_immediate_lambda) ;;
-                # (The loops over a view parameter of #2726 do the same with
-                # the parts of the element that was replaced, or do not.)
-                for_element_by_interface_in_view_param_loop*|for_element_by_view_param_var_fixed) ;;
                 *)
                     ! grep -qE 'Invalid free|Mismatched free' "${work}/${name}.vg" ||
                         { cat "${work}/${name}.vg"; fail "not kept, and what was freed is freed again: ${f}"; } ;;
@@ -389,7 +380,7 @@ done
 [ "${called}" -ge 119 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -ge 88 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
 [ "${stopped}" -eq 15 ] || fail "${stopped} fixtures stopped at the pin, expected 15"
-[ "${unkept}" -eq 42 ] || fail "${unkept} fixtures not kept, expected 42"
+[ "${unkept}" -eq 23 ] || fail "${unkept} fixtures not kept, expected 23"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
@@ -398,7 +389,7 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_unpinned_near_misses for_view_route_near_misses for_round_keep function_value_field_list \
             for_round_ends_early builder_near_misses builder_lent_near_misses \
             for_round_held_parts for_round_nocopy_parts for_round_locks \
-            for_callee_chain_near_misses for_array_copy for_array_pins for_array_holds \
+            for_callee_chain_near_misses for_array_copy for_array_pins for_array_holds for_view_holds \
             view_mut_given_near_misses \
             for_fixed_view_near_misses \
             for_round_drop_parts for_round_parked_parts for_round_parked_interface_part \
@@ -474,7 +465,7 @@ done
 [ "${drops}" -ge 14 ] || fail "only ${drops} fixtures in borrow_for_element_drops"
 
 # The gaps of the checker whose program the round's keep makes run clean.
-kept_gaps=" callee_loop_under_view_element function_value_enum_block_payload function_value_holds_interface function_value_holds_lock view_holds_interface view_var "
+kept_gaps=" callee_loop_under_view_element function_value_enum_block_payload function_value_holds_interface function_value_holds_lock view_fixed_function_value_holds_interface view_holds_interface view_var "
 # Those the guard of the round stops (#2382).
 guarded_gaps=" "
 gaps_guarded=0

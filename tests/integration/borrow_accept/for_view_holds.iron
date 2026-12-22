@@ -1,0 +1,288 @@
+-- The round of a `for` loop over a view keeps an element that is, or
+-- holds, an interface value or an enum whose copy is not a count (#2759):
+-- what the element owns is kept from its bytes, and the place of each
+-- such part is held where the view has it. A function value read out of
+-- a field behind `self`, which the checker does not follow (#2289),
+-- replaces the elements while the round still reads its variable: the
+-- variable reads the value the element had when the round started.
+-- Accepted in the three modes; runs clean. Built by the compiler before
+-- #2759 each loop read freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+}
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+-- An implementor that owns a list: its buffer is pinned by the round, and
+-- the value is parked when the element is replaced.
+object Poly impl Shape {
+    val tag: String
+    val marks: [Int]
+    readonly func label() -> String { return "{self.tag} {self.marks.sum()}" }
+}
+-- An implementor large enough to be kept in a cell of its own.
+object Wide impl Shape {
+    val tag: String
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val j: Int
+    val k: Int
+    val l: Int
+    readonly func label() -> String { return "{self.tag} {self.a + self.l}" }
+}
+func shape(i: Int) -> Shape {
+    if i % 3 == 0 { return Poly(name(i), [i, i + 1, i + 2]) }
+    if i % 3 == 1 { return Circle(name(i)) }
+    return Wide(name(i), i, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, i)
+}
+func olabel(s: Shape?) -> String {
+    if s != null { return s.label() }
+    return "none"
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = shape(i)
+        self.note = name(i + 100)
+    }
+}
+object Maybe {
+    var shape: Shape?
+    var inner: Holder
+    init(i: Int) {
+        self.shape = shape(i)
+        self.inner = Holder(i + 1)
+    }
+}
+enum Bag {
+    Items([Int]),
+    Named(String),
+    None
+}
+object Sack {
+    var bag: Bag
+    var names: [String]
+    init(i: Int) {
+        self.bag = Bag.Items([i, i + 1])
+        self.names = [name(i)]
+    }
+}
+
+-- An object that holds an interface value, in an array of fixed size.
+object Store {
+    var xs: [Holder; 3]
+    var f: func() -> Void
+    init() {
+        self.xs = [Holder(0), Holder(1), Holder(2)]
+        self.f = func() {}
+    }
+    func header() {
+        for s in self.xs.view() {
+            self.f()
+            println("header {s.shape.label().upper()} {s.note}")
+        }
+    }
+    func bound() {
+        val v = self.xs.view()
+        for s in v {
+            self.f()
+            println("bound {s.shape.label().upper()} {s.note}")
+        }
+    }
+    func slice() {
+        for s in self.xs.view().slice(1, 3) {
+            self.f()
+            println("slice {s.shape.label().upper()} {s.note}")
+        }
+    }
+    func writable() {
+        for s in self.xs.view_mut().as_view() {
+            self.f()
+            println("writable {s.shape.label().upper()} {s.note}")
+        }
+    }
+    -- An arm of a type match on a part of the variable, the change made
+    -- inside the arm and before it.
+    func arms() {
+        for s in self.xs.view() {
+            self.f()
+            match s.shape {
+                Poly(p) -> {
+                    self.f()
+                    println("arms poly {p.tag} {p.marks.sum()}")
+                }
+                Circle(c) -> {
+                    self.f()
+                    println("arms circle {c.tag}")
+                }
+                Wide(w) -> {
+                    self.f()
+                    println("arms wide {w.tag} {w.l}")
+                }
+            }
+        }
+    }
+    -- Every way out of a round lets go what the round held.
+    func exits() -> Int {
+        var n = 0
+        for s in self.xs.view() {
+            self.f()
+            n += s.shape.label().len()
+            if n > 40 { continue }
+            println("exits {s.note}")
+        }
+        for s in self.xs.view() {
+            self.f()
+            if s.note.len() > 0 { break }
+        }
+        for s in self.xs.view() {
+            self.f()
+            if s.shape.label().len() > 0 { return n + s.note.len() }
+        }
+        return n
+    }
+    -- Two loops over the same array, one inside the other.
+    func nested() {
+        for s in self.xs.view() {
+            for t in self.xs.view().slice(0, 1) {
+                self.f()
+                println("nested {s.shape.label()} {t.shape.label()}")
+            }
+        }
+    }
+}
+var store = Store()
+var turn: Int = 10
+func change_store() {
+    store.xs[0] = Holder(turn)
+    store.xs[1] = Holder(turn + 1)
+    store.xs[2] = Holder(turn + 2)
+    turn += 3
+}
+func part_store() {
+    store.xs[0].shape = shape(turn)
+    store.xs[1].shape = shape(turn + 1)
+    store.xs[2].shape = shape(turn + 2)
+    turn += 3
+}
+func whole_store() {
+    store.xs = [Holder(turn), Holder(turn + 1), Holder(turn + 2)]
+    turn += 3
+}
+
+-- The element is an interface value itself.
+object Shapes {
+    var xs: [Shape; 3]
+    var f: func() -> Void
+    init() {
+        self.xs = [shape(0), shape(1), shape(2)]
+        self.f = func() {}
+    }
+    func run() {
+        for s in self.xs.view() {
+            self.f()
+            println("shapes {s.label().upper()}")
+        }
+        val v = self.xs.view()
+        for s in v {
+            self.f()
+            match s {
+                Poly(p) -> println("shapes poly {p.marks.sum()}")
+                Circle(c) -> println("shapes circle {c.tag}")
+                Wide(w) -> println("shapes wide {w.a}")
+            }
+        }
+    }
+}
+var shapes = Shapes()
+func change_shapes() {
+    shapes.xs[0] = shape(turn)
+    shapes.xs[1] = shape(turn + 1)
+    shapes.xs[2] = shape(turn + 2)
+    turn += 3
+}
+
+-- An optional interface value, and one in an object in the element.
+object Maybes {
+    var xs: [Maybe; 2]
+    var f: func() -> Void
+    init() {
+        self.xs = [Maybe(0), Maybe(1)]
+        self.f = func() {}
+    }
+    func run() {
+        for s in self.xs.view() {
+            self.f()
+            println("maybe {olabel(s.shape)}")
+            println("inner {s.inner.shape.label()} {s.inner.note}")
+        }
+    }
+}
+var maybes = Maybes()
+func change_maybes() {
+    maybes.xs[0] = Maybe(turn)
+    maybes.xs[1].shape = null
+    maybes.xs[1].inner = Holder(turn + 2)
+    turn += 3
+}
+
+-- An enum with a list payload beside a list.
+object Sacks {
+    var xs: [Sack; 2]
+    var f: func() -> Void
+    init() {
+        self.xs = [Sack(1), Sack(2)]
+        self.f = func() {}
+    }
+    func run() {
+        for s in self.xs.view() {
+            self.f()
+            match s.bag {
+                Bag.Items(v) -> println("sack items {v.sum()}")
+                Bag.Named(n) -> println("sack named {n}")
+                Bag.None -> println("sack none")
+            }
+        }
+    }
+}
+var sacks = Sacks()
+func change_sacks() {
+    sacks.xs[0].bag = Bag.Named(name(turn))
+    sacks.xs[1].bag = Bag.None
+    turn += 1
+}
+
+func main() {
+    store.f = change_store
+    store.header()
+    store.bound()
+    store.slice()
+    store.writable()
+    store.arms()
+    println("exits {store.exits()}")
+    store.nested()
+    store.f = part_store
+    store.header()
+    store.bound()
+    store.arms()
+    store.f = whole_store
+    store.header()
+    store.slice()
+    store.arms()
+    shapes.f = change_shapes
+    shapes.run()
+    maybes.f = change_maybes
+    maybes.run()
+    sacks.f = change_sacks
+    sacks.run()
+}

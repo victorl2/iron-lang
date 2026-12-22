@@ -1,0 +1,48 @@
+header NAME NUMBER 0 LONG ENOUGH FOR THE HEAP 3 name number 100 long enough for the heap
+header NAME NUMBER 11 LONG ENOUGH FOR THE HEAP 22 name number 111 long enough for the heap
+header NAME NUMBER 15 LONG ENOUGH FOR THE HEAP 48 name number 115 long enough for the heap
+bound NAME NUMBER 16 LONG ENOUGH FOR THE HEAP name number 116 long enough for the heap
+bound NAME NUMBER 20 LONG ENOUGH FOR THE HEAP 40 name number 120 long enough for the heap
+bound NAME NUMBER 24 LONG ENOUGH FOR THE HEAP 75 name number 124 long enough for the heap
+slice NAME NUMBER 26 LONG ENOUGH FOR THE HEAP 52 name number 126 long enough for the heap
+slice NAME NUMBER 30 LONG ENOUGH FOR THE HEAP 93 name number 130 long enough for the heap
+writable NAME NUMBER 31 LONG ENOUGH FOR THE HEAP name number 131 long enough for the heap
+writable NAME NUMBER 35 LONG ENOUGH FOR THE HEAP 70 name number 135 long enough for the heap
+writable NAME NUMBER 39 LONG ENOUGH FOR THE HEAP 120 name number 139 long enough for the heap
+arms circle name number 40 long enough for the heap
+arms wide name number 47 long enough for the heap 47
+arms poly name number 54 long enough for the heap 165
+exits name number 158 long enough for the heap
+exits 165
+nested name number 73 long enough for the heap name number 73 long enough for the heap
+nested name number 77 long enough for the heap 154 name number 76 long enough for the heap
+nested name number 81 long enough for the heap 246 name number 79 long enough for the heap
+header NAME NUMBER 82 LONG ENOUGH FOR THE HEAP name number 182 long enough for the heap
+header NAME NUMBER 86 LONG ENOUGH FOR THE HEAP 172 name number 183 long enough for the heap
+header NAME NUMBER 90 LONG ENOUGH FOR THE HEAP 273 name number 184 long enough for the heap
+bound NAME NUMBER 91 LONG ENOUGH FOR THE HEAP name number 182 long enough for the heap
+bound NAME NUMBER 95 LONG ENOUGH FOR THE HEAP 190 name number 183 long enough for the heap
+bound NAME NUMBER 99 LONG ENOUGH FOR THE HEAP 300 name number 184 long enough for the heap
+arms circle name number 100 long enough for the heap
+arms wide name number 107 long enough for the heap 107
+arms poly name number 114 long enough for the heap 345
+header NAME NUMBER 118 LONG ENOUGH FOR THE HEAP name number 182 long enough for the heap
+header NAME NUMBER 122 LONG ENOUGH FOR THE HEAP 244 name number 222 long enough for the heap
+header NAME NUMBER 126 LONG ENOUGH FOR THE HEAP 381 name number 226 long enough for the heap
+slice NAME NUMBER 128 LONG ENOUGH FOR THE HEAP 256 name number 228 long enough for the heap
+slice NAME NUMBER 132 LONG ENOUGH FOR THE HEAP 399 name number 232 long enough for the heap
+arms circle name number 133 long enough for the heap
+arms wide name number 140 long enough for the heap 140
+arms poly name number 147 long enough for the heap 444
+shapes NAME NUMBER 0 LONG ENOUGH FOR THE HEAP 3
+shapes NAME NUMBER 155 LONG ENOUGH FOR THE HEAP 310
+shapes NAME NUMBER 159 LONG ENOUGH FOR THE HEAP 480
+shapes circle name number 160 long enough for the heap
+shapes wide 164
+shapes poly 507
+maybe name number 0 long enough for the heap 3
+inner name number 1 long enough for the heap name number 101 long enough for the heap
+maybe none
+inner name number 174 long enough for the heap 525 name number 274 long enough for the heap
+sack items 3
+sack none
