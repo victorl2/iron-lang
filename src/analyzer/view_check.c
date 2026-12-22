@@ -677,7 +677,8 @@ static void collect_changes(FnCtx *f, Iron_Node *n) {
                 }
             } else if (rt && rt->kind == IRON_TYPE_ARRAY) {
                 mutates = strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 ||
-                          strcmp(m, "set") == 0 || strcmp(m, "reverse") == 0 ||
+                          strcmp(m, "set") == 0 || strcmp(m, "set_unchecked") == 0 ||
+                          strcmp(m, "free") == 0 || strcmp(m, "reverse") == 0 ||
                           strcmp(m, "sort") == 0 ||
                           strcmp(m, "insert") == 0 || strcmp(m, "remove") == 0 ||
                           strcmp(m, "clear") == 0 || strcmp(m, "take") == 0 ||

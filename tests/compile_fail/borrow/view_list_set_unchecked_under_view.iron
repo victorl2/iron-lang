@@ -1,0 +1,11 @@
+// `xs.set_unchecked(i, v)` replaces an element as `xs[i] = v` and
+// `xs.set(i, v)` do: a view of the element that is read afterwards reads
+// freed memory (#2745). E0370 on every build.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+func main() {
+    var xs = [name(1), name(2)]
+    val kb = xs[0].bytes()
+    xs.set_unchecked(0, name(7))
+    println("{kb[0]}|{kb[1]}")
+}
