@@ -1390,6 +1390,11 @@ typedef struct Iron_Visitor {
  * After children, v->post_visit is called (if non-NULL). */
 void iron_ast_walk(Iron_Node *root, Iron_Visitor *v);
 
+/* Does the tree below `root` name the binding `sym`? An identifier that was
+ * not resolved counts when it is spelled `name`. */
+struct Iron_Symbol;
+bool iron_ast_names_binding(Iron_Node *root, const struct Iron_Symbol *sym, const char *name);
+
 /* True when a type annotation names `Self` anywhere (`Self`, `Self?`,
  * `[Self]`, `Map[String, Self]`, `func(Self) -> Int`, ...). */
 /* A deep copy of `node` in `arena`: every node and node array below it is

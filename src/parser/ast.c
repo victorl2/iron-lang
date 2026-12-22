@@ -398,6 +398,32 @@ bool iron_node_doc(const Iron_Node *n, const char **doc,
     return ok;
 }
 
+typedef struct {
+    const struct Iron_Symbol *sym;
+    const char *name;
+    bool found;
+} NamesBindingWalk;
+
+static bool names_binding_visit(Iron_Visitor *v, Iron_Node *n) {
+    NamesBindingWalk *w = (NamesBindingWalk *)v->ctx;
+    if (w->found) return false;
+    if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Ident *id = (const Iron_Ident *)n;
+        if (id->resolved_sym ? id->resolved_sym == w->sym
+                             : (id->name && w->name && strcmp(id->name, w->name) == 0))
+            w->found = true;
+    }
+    return !w->found;
+}
+
+bool iron_ast_names_binding(Iron_Node *root, const struct Iron_Symbol *sym, const char *name) {
+    if (!root || (!sym && !name)) return false;
+    NamesBindingWalk w = { sym, name, false };
+    Iron_Visitor v = { &w, names_binding_visit, NULL };
+    iron_ast_walk(root, &v);
+    return w.found;
+}
+
 bool iron_type_ann_mentions_self(Iron_Node *n) {
     if (!n || n->kind != IRON_NODE_TYPE_ANNOTATION) return false;
     Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)n;

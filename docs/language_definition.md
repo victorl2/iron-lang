@@ -934,7 +934,11 @@ in execution order. A change is allowed on a branch that never reaches a
 use of the old view, including a path that returns or takes a fresh view
 before the next read. A copy of the old view still borrows its source if
 it is used later. A later use can occur on the next loop iteration or in
-a deferred statement when its block exits.
+a deferred statement when its block exits.<!-- unreleased --> A local cannot be returned
+while a deferred statement still uses a `ViewMut` of it or of a part of
+it (`E0370`): the statement runs after the `return` has read the value,
+which is the caller's by then (section 4.9). A read-only view may be used
+there.<!-- /unreleased -->
 A temporary and a list or String reached through a heap, shared or pointer
 handle cannot be borrowed.
 
@@ -2367,6 +2371,19 @@ body runs while its block exits and cannot leave it: `return` inside it is
 an error (`E0336`), as are `break` and `continue` (`E0335`). A lambda
 inside a deferred body may return from itself. In a parallel loop inside
 deferred work, a bare `return` ends only the current iteration.
+
+<!-- unreleased -->A deferred statement runs after `return x` has read its value, so it
+never changes what the caller receives. When it names the returned local
+`x`, and `x` is a `var` that owns memory, the local does not simply move to
+the caller. A list is taken: the deferred statement finds `x` empty, and
+what it puts there is released with the block (indexing it there fails as
+on any empty list). Any other value is copied for the caller, and the
+local stays as it is for the deferred statement. A value that holds a
+`nocopy` part can be neither taken nor copied, so the `return` is `E0286`:
+do the work before the `return`, or return a map or a set of such values
+with `return x.take()`. A `val`, which a deferred statement cannot change,
+moves as every returned local does. A deferred statement that writes
+through a `ViewMut` of the returned local is `E0370` (section 2.3.1).<!-- /unreleased -->
 
 ```iron
 func main() {

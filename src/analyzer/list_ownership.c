@@ -19,6 +19,7 @@
 #include "parser/printer.h"
 #include "analyzer/types.h"
 #include "lexer/lexer.h"
+#include "vendor/stb_ds.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -29,6 +30,11 @@ typedef struct {
     Iron_DiagList *diags;
     Iron_MethodIndex *methods;  /* the program's methods by name */
     Iron_Node *explicit_getter;
+    /* `return x` of a local a deferred block names (#2743), below */
+    Iron_Node **pending;   /* deferred statements registered so far, innermost last */
+    int        *marks;     /* length of `pending` at each open block */
+    int        *bases;     /* saved `base` of each enclosing function */
+    int         base;      /* first entry that belongs to the function being walked */
 } ListOwnCtx;
 
 /* A Map or Set owns its table exactly like a list owns its buffer (#193):
@@ -611,6 +617,90 @@ static void check_captured_returns(ListOwnCtx *c, Iron_Node *body, const Iron_Ca
     iron_ast_walk(body, &v);
 }
 
+/* ── `return x` of a local a deferred block names (#2743) ────────────────
+ *
+ * A deferred statement of an enclosing block runs after `return x` has
+ * read its value. A local that owns memory moved to the caller there and
+ * was not dropped, so a deferred block that grew or replaced it freed what
+ * the caller was given. Such a `var` is no longer moved: a list is taken
+ * (the block finds it empty) and any other value is copied for the caller
+ * while the local stays alive (hir_to_lir.c). A value that holds or keeps
+ * a nocopy part is neither, and two owners would drop the part twice: the
+ * return is E0286. A `val` cannot be changed by the block and moves. */
+static bool opens_function(const Iron_Node *n) {
+    return n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL ||
+           n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN;
+}
+
+static void check_deferred_return(ListOwnCtx *c, Iron_Node *value) {
+    ListOwnCtx *w = c;
+    if (!value || value->kind != IRON_NODE_IDENT) return;
+    const Iron_Ident *id = (const Iron_Ident *)value;
+    Iron_Symbol *sym = id->resolved_sym;
+    Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || !d || d->kind != IRON_NODE_VAR_DECL ||
+        ((Iron_VarDecl *)d)->is_boxed || is_top_level_decl(c, d))
+        return;
+    const Iron_Type *t = node_type(value);
+    /* (a list is taken; a map and a set are tables that are copied) */
+    if (!t || (is_dynamic_list(t) && !is_hash_container(t))) return;
+    const Iron_Type *nc = iron_type_nocopy_part(t);
+    if (!nc) nc = iron_type_kept_nocopy_part(t);
+    if (!nc) return;
+    /* (the type checker reports a nocopy object itself) */
+    if (t == nc && nc->kind == IRON_TYPE_OBJECT) return;
+    /* (an optional lock or channel is never destroyed, #1871: nothing is
+     * dropped twice, and it moves as before) */
+    if (t->kind == IRON_TYPE_NULLABLE && iron_type_is_shared_handle(strip_nullable(t))) return;
+    bool named = false;
+    for (int i = w->base; i < (int)arrlen(w->pending) && !named; i++)
+        named = iron_ast_names_binding(w->pending[i], sym, id->name);
+    if (!named) return;
+    const char *name = iron_ownership_expr(value, c->arena);
+    char help[512];
+    if (is_hash_container(t))
+        snprintf(help, sizeof(help),
+                 "a deferred block that runs after this return mentions '%s', so it cannot move "
+                 "out here: write `return %s.take()`, which leaves it empty for the block",
+                 name, name);
+    else
+        snprintf(help, sizeof(help),
+                 "a deferred block that runs after this return mentions '%s', so it cannot move "
+                 "out here: do that work before the return, or return a fresh value", name);
+    iron_report_nocopy(c->diags, c->arena, value, value->span, t == nc, nc, "return",
+                       iron_arena_strdup(c->arena, help, strlen(help)));
+}
+
+static void deferred_return_enter(ListOwnCtx *w, Iron_Node *n) {
+    if (opens_function(n)) {
+        /* (the deferred statements of the enclosing function are not
+         * pending for a return of this one) */
+        arrput(w->bases, w->base);
+        w->base = (int)arrlen(w->pending);
+    } else if (n->kind == IRON_NODE_BLOCK) {
+        arrput(w->marks, (int)arrlen(w->pending));
+    } else if (n->kind == IRON_NODE_DEFER) {
+        if (((Iron_DeferStmt *)n)->expr) arrput(w->pending, ((Iron_DeferStmt *)n)->expr);
+    } else if (n->kind == IRON_NODE_RETURN) {
+        check_deferred_return(w, ((Iron_ReturnStmt *)n)->value);
+    }
+}
+
+static void deferred_return_leave(Iron_Visitor *v, Iron_Node *n) {
+    ListOwnCtx *w = (ListOwnCtx *)v->ctx;
+    if (opens_function(n)) {
+        if (arrlen(w->bases) > 0) {
+            int base = arrpop(w->bases);
+            w->base = base;
+        }
+    } else if (n->kind == IRON_NODE_BLOCK) {
+        if (arrlen(w->marks) > 0) {
+            int mark = arrpop(w->marks);
+            arrsetlen(w->pending, mark);
+        }
+    }
+}
+
 /* Does `type_name` have a user init? Its arguments are then ordinary
  * (borrowed) parameters; without one they become the fields directly. */
 static bool type_has_user_init(ListOwnCtx *c, const char *type_name) {
@@ -955,16 +1045,32 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
+/* The ownership checks of a node, and the deferred statements pending at
+ * it. A node whose children are not walked is not left either. */
+static bool visit_tracking_deferred(Iron_Visitor *v, Iron_Node *n) {
+    if (!visit(v, n)) return false;
+    deferred_return_enter((ListOwnCtx *)v->ctx, n);
+    return true;
+}
+
 void iron_list_ownership_check(Iron_Program *program, Iron_Arena *arena,
                                Iron_DiagList *diags,
                                const _Atomic bool *cancel_flag) {
     if (!program || !diags) return;
-    ListOwnCtx c = { program, arena, diags, iron_method_index_new(program->decls, program->decl_count), NULL };
-    Iron_Visitor v = { &c, visit, NULL };
+    ListOwnCtx c = { program, arena, diags, iron_method_index_new(program->decls, program->decl_count), NULL,
+                     NULL, NULL, NULL, 0 };
+    Iron_Visitor v = { &c, visit_tracking_deferred, deferred_return_leave };
     for (int i = 0; i < program->decl_count; i++) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
+        arrsetlen(c.pending, 0);
+        arrsetlen(c.marks, 0);
+        arrsetlen(c.bases, 0);
+        c.base = 0;
         iron_ast_walk(program->decls[i], &v);
     }
+    arrfree(c.pending);
+    arrfree(c.marks);
+    arrfree(c.bases);
     iron_method_index_free(c.methods);
 }
 

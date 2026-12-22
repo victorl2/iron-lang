@@ -1,0 +1,26 @@
+// expect: E0286 every build
+// A deferred block adds to a map of nocopy tickets, and the
+// function returns the local. The block runs after the return has read
+// the value and the local cannot be both the caller's and the block's: a
+// copy would close the ticket twice (#2743).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+object Order {
+    val ticket: Ticket
+    val note: String
+}
+func mk() -> Map[String, Ticket] {
+    var out = Map[String, Ticket]()
+    out.put("a", Ticket(0))
+    defer { out.put("b", Ticket(1)) }
+    return out
+}
+func build() -> Order { val o = mk()
+ return Order(Ticket(3), "x") }
+func main() {
+    var b = build()
+    println("built")
+}

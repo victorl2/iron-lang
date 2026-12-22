@@ -1,0 +1,96 @@
+list_grown
+  deferred: 40
+  1 name number 0 long enough for the heap
+list_assigned
+  1 name number 0 long enough for the heap
+list_cleared
+  1 name number 0 long enough for the heap
+list_var_parameter
+  1 name number 0 long enough for the heap
+list_read
+  deferred: 0
+  1 name number 0 long enough for the heap
+list_val_read
+  deferred: 1
+  1 name number 0 long enough for the heap
+list_taken
+  deferred: 0
+  1 name number 0 long enough for the heap
+ints_grown
+  1 1
+nested_grown
+  1 1 name number 0 long enough for the heap
+tickets_grown
+  ticket 2 closed
+  1 1
+generic_grown
+  1 name number 0 long enough for the heap
+  1 1
+view_read
+  deferred: 2
+  2 name number 0 long enough for the heap
+view_written_before
+  deferred
+  name number 9 long enough for the heap name number 1 long enough for the heap
+view_of_another
+  1 name number 0 long enough for the heap
+return_in_branch
+  1 name number 0 long enough for the heap
+  2 name number 1 long enough for the heap
+deferred_in_branch
+  1 name number 0 long enough for the heap
+  1 name number 0 long enough for the heap
+return_before_deferred
+  1 name number 0 long enough for the heap
+  2 name number 1 long enough for the heap
+return_in_loop
+  1 name number 1 long enough for the heap
+return_in_for
+  2 name number 1 long enough for the heap
+return_in_match
+  2 name number 4 long enough for the heap
+  1 name number 0 long enough for the heap
+two_deferred
+  1 name number 0 long enough for the heap
+other_local_deferred
+  1 name number 0 long enough for the heap
+in_a_lambda
+  1 name number 0 long enough for the heap
+method
+  1 name number 3 long enough for the heap
+string_assigned
+  name number 0 long enough for the heap
+string_appended
+  deferred: 76
+  name number 0 long enough for the heap
+row_assigned
+  1 name number 0 long enough for the heap 0
+book_field
+  first title of the book, long enough 1 name number 0 long enough for the heap
+book_method
+  deferred: 40
+  first title of the book, long enough 1 name number 0 long enough for the heap
+tuple_assigned
+  1 name number 0 long enough for the heap 0
+enum_assigned
+  1 name number 0 long enough for the heap
+enum_closed
+  1 name number 0 long enough for the heap
+set_grown
+  1 true
+map_grown
+  1 true
+array_written
+  name number 0 long enough for the heap name number 1 long enough for the heap
+optional_assigned
+  1 name number 0 long enough for the heap
+optional_cleared
+  name number 0 long enough for the heap
+shape_assigned
+  1
+res_assigned
+  res 1 dropped
+  res 2 dropped
+  1
+  res 1 dropped
+  ticket 1 closed
