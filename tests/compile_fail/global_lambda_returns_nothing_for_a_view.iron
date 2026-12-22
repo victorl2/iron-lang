@@ -1,0 +1,17 @@
+// A lambda in the initializer of a global that is declared to return a
+// view and returns nothing is the error of the type check (E0215). Its
+// body names no view, and the view check asked for room for none of them
+// and stopped the compiler with "out of memory at view flow" (#2639).
+func name(i: Int) -> String {
+    return "name number {i} long enough for the heap"
+}
+
+var xs: [String] = [name(1), name(2)]
+
+val window = func(l: [String]) -> View[String] {
+    return
+}
+
+func main() {
+    println("{window(xs).len()}")
+}

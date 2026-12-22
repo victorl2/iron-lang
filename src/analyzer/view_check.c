@@ -304,6 +304,10 @@ static void add_change(FnCtx *f, Iron_Node *event, Iron_Node *at, Iron_Node *pla
  * an outer view. Its effects belong at the call, after argument evaluation. */
 static Iron_Node *known_lambda(Iron_Node *expr) {
     const Iron_Node *decl = iron_flow_ident_binding(expr).decl;
+    /* The lambda of a global is not read where it is called: the flow of
+     * an initializer has the global as a binding, and the lambda may call
+     * itself, by its name or through another global (#2639). */
+    if (decl && decl->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)decl)->is_global) return NULL;
     if (decl && decl->kind == IRON_NODE_VAL_DECL) expr = ((Iron_ValDecl *)decl)->init;
     return expr && expr->kind == IRON_NODE_LAMBDA ? expr : NULL;
 }
@@ -924,6 +928,9 @@ static void seed_outside(FnCtx *f, Iron_Node *lambda, Iron_Arena *scratch) {
     Iron_Visitor v = { .ctx = &own, .visit_node = own_bindings_visit, .post_visit = NULL };
     iron_ast_walk(lambda, &v);
     size_t n = hmlenu(f->slots);
+    /* Nothing is followed (a lambda of a global whose body names no view,
+     * `{ return }`): no value to start with, and no room to ask for. */
+    if (n == 0) { hmfree(own.own); return; }
     f->outside = iron_arena_alloc(scratch, n * sizeof(Fact *), _Alignof(Fact *));
     if (!f->outside) iron_oom_abort("view flow");
     memset(f->outside, 0, n * sizeof(Fact *));

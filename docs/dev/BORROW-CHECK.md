@@ -8946,11 +8946,12 @@ else refers to ("A view against an interface, a stored function value
 and a function given beside it").
 
 The view check's own reading of a lambda where it is called
-(`known_lambda` in `view_check.c`) is unchanged: it reads the body of a
-global's lambda at the call for E0370, which compares names.
-`compile_fail/global_lambda_calls_itself_under_view` keeps the call of a
-global inside its own lambda (a program that is E0345) from sending that
-flow back into the lambda it is running.
+(`known_lambda` in `view_check.c`) stops at a global too: the flow of an
+initializer has the global as a binding, and the call of a global inside
+its own lambda (a program that is E0345) sent the flow back into the
+lambda it was running until the stack ended, in the view check when the
+lambda returns a view and in the view round of the structural rule for
+any lambda (`compile_fail/global_lambda_calls_itself_under_view`).
 
 **What it rejects that is correct.** A function that holds a view of a
 global list, or loops over one, while it calls a global `val` bound to a
