@@ -1,0 +1,91 @@
+-- B3 (#2725), accepted: a writable view given to a method called through
+-- an interface or to a function value while a loop runs, where no element
+-- the loop reads can be released.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Reader { func rd(m: ViewMut[String]) -> Void }
+-- Every implementation only reads through the view.
+object Count impl Reader {
+    var n: Int
+    init() { self.n = 0 }
+    func rd(m: ViewMut[String]) -> Void { self.n = self.n + m[0].len() }
+}
+object Longest impl Reader {
+    var n: Int
+    init() { self.n = 0 }
+    func rd(m: ViewMut[String]) -> Void {
+        if m[1].len() > self.n { self.n = m[1].len() }
+    }
+}
+interface Wr { func wr(m: ViewMut[String]) -> Void }
+object W impl Wr {
+    var n: Int
+    init() { self.n = 0 }
+    func wr(m: ViewMut[String]) -> Void {
+        m[0] = name(8)
+        m[1] = name(9)
+    }
+}
+interface Nums { func bump(m: ViewMut[Int]) -> Void }
+object Bump impl Nums {
+    var n: Int
+    init() { self.n = 0 }
+    func bump(m: ViewMut[Int]) -> Void {
+        m[0] = m[0] + 10
+        m[1] = m[1] + 10
+    }
+}
+func setv(m: ViewMut[String]) -> Void {
+    m[0] = name(6)
+    m[1] = name(7)
+}
+func show(v: View[String]) -> Void { println(v[0].upper()) }
+func twice(m: ViewMut[Int]) -> Void {
+    m[0] = m[0] * 2
+    m[1] = m[1] * 2
+}
+object FH {
+    val f: func(ViewMut[String]) -> Void
+    val g: func(View[String]) -> Void
+    val h: func(ViewMut[Int]) -> Void
+}
+//iron:borrow
+func main() {
+    var ys: [String; 2] = [name(1), name(2)]
+    var zs: [String; 2] = [name(3), name(4)]
+    var ns: [Int; 2] = [1, 2]
+    var r: Reader = Count()
+    var w: Wr = W()
+    var b: Nums = Bump()
+    val fh = FH(setv, show, twice)
+    -- The implementations read.
+    for s in ys {
+        r.rd(ys.view_mut())
+        println(s.upper())
+    }
+    -- A view of another array.
+    for s in ys {
+        w.wr(zs.view_mut())
+        fh.f(zs.view_mut())
+        println(s.upper())
+    }
+    println(zs[0].upper())
+    -- A view that cannot be written through.
+    for s in ys {
+        fh.g(ys.view())
+        println(s.upper())
+    }
+    -- Elements that own nothing.
+    for n in ns {
+        b.bump(ns.view_mut())
+        fh.h(ns.view_mut())
+        println("{n}")
+    }
+    println("{ns[0]} {ns[1]}")
+    -- Before and after the loop.
+    w.wr(ys.view_mut())
+    for s in ys {
+        println(s.upper())
+    }
+    fh.f(ys.view_mut())
+    println(ys[1].upper())
+}

@@ -1,0 +1,30 @@
+-- B3 (#2725): a method called through an interface is given the list
+-- itself, by `var`, and assigns its elements through a view it makes and
+-- gives to a function. The list of what an implementation changes holds
+-- no change made through a view; what it changes through one is read
+-- beside it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func setv(m: ViewMut[String]) -> Void {
+    m[0] = name(8)
+    m[1] = name(9)
+}
+interface Remake { func go(var xs: [String]) -> Void }
+object Quiet impl Remake {
+    var n: Int
+    init() { self.n = 0 }
+    func go(var xs: [String]) -> Void { self.n = self.n + xs.len() }
+}
+object Loud impl Remake {
+    var n: Int
+    init() { self.n = 0 }
+    func go(var xs: [String]) -> Void { setv(xs.view_mut()) }
+}
+//iron:borrow
+func main() {
+    var ys = [name(1), name(2)]
+    var r: Remake = Loud()
+    for s in ys {
+        r.go(ys)
+        println(s.upper())
+    }
+}

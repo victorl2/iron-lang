@@ -1,0 +1,19 @@
+-- B3 (#2725): the function value is read out of a field of an object
+-- behind a `shared` handle.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func setv(m: ViewMut[String]) -> Void {
+    m[0] = name(8)
+    m[1] = name(9)
+}
+object FH {
+    val f: func(ViewMut[String]) -> Void
+}
+//iron:borrow
+func main() {
+    var ys: [String; 2] = [name(1), name(2)]
+    val sh = shared FH(setv)
+    for s in ys {
+        sh.f(ys.view_mut())
+        println(s.upper())
+    }
+}

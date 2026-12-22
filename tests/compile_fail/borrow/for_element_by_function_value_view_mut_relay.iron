@@ -1,0 +1,20 @@
+-- B3 (#2725): the view goes through a function the code names, which
+-- gives it to a function value read out of a field.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func setv(m: ViewMut[String]) -> Void {
+    m[0] = name(8)
+    m[1] = name(9)
+}
+object FH {
+    val f: func(ViewMut[String]) -> Void
+}
+func relay(fh: FH, m: ViewMut[String]) -> Void { fh.f(m) }
+//iron:borrow
+func main() {
+    var ys: [String; 2] = [name(1), name(2)]
+    val fh = FH(setv)
+    for s in ys {
+        relay(fh, ys.view_mut())
+        println(s.upper())
+    }
+}

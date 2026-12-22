@@ -5800,7 +5800,16 @@ through it. A loop over `xs.view()`, `xs.view_mut()`, a slice of one, a
 function that was given one holds `xs` as a loop over `xs` does: the loop variable is the element as it sits
 in `xs`. A function that loops over a view parameter holds what the call
 gives it a view of. An element assigned through a writable view
-(`m[i] = v` with `m` a `ViewMut` of `xs`) is an element of `xs` assigned.
+(`m[i] = v` with `m` a `ViewMut` of `xs`) is an element of `xs` assigned.<!-- unreleased --> So it
+is for whoever is given the view: a function the code names, a method
+called through an interface, which is any of its implementations, and
+what either gives the view on to; and wherever the view is made, by the
+function that loops or by one it gives the list to. A function value has
+no body to read where it is called, so a writable view given to one (a
+function read out of a field or a list, a function parameter) counts as
+its elements assigned, whatever the function behind it does; a view that
+cannot be written through, and a writable view of elements that own no
+memory, may be given to anything.<!-- /unreleased -->
 A change of the source of a live view that names the source is `E0370`
 already (section 2.3.1) and is reported once, as that.
 

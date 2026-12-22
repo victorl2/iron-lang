@@ -1,0 +1,27 @@
+-- B3 (#2725): the same for a list, with the view bound to a `val` before
+-- the loop and one implementation of two that assigns through it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Wr { func wr(m: ViewMut[String]) -> Void }
+object Quiet impl Wr {
+    var n: Int
+    init() { self.n = 0 }
+    func wr(m: ViewMut[String]) -> Void { self.n = self.n + m.len() }
+}
+object W impl Wr {
+    var n: Int
+    init() { self.n = 0 }
+    func wr(m: ViewMut[String]) -> Void {
+        m[0] = name(8)
+        m[1] = name(9)
+    }
+}
+//iron:borrow
+func main() {
+    var ys = [name(1), name(2)]
+    var w: Wr = W()
+    val m = ys.view_mut()
+    for s in ys {
+        w.wr(m)
+        println(s.upper())
+    }
+}
