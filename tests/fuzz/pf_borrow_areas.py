@@ -212,6 +212,12 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            parameter, read after a change behind a global or a second
            parameter that the caller makes the same object (#2667). See
            area_viewlater.
+  viewgiven a view held behind a `shared` handle by a closure that its
+           function gives to a function value which runs it during the
+           call (a function parameter, an interface, a stored function
+           value, a later entry of the function), read after a change
+           behind a global or a second parameter that the caller makes the
+           same object (#2698). See area_viewgiven.
   viewroute `viewread` by the routes the rule of #2228 did not follow
            (#2376): the change is made by a method called through an
            interface, by a function value read out of storage, or by a
@@ -4520,6 +4526,143 @@ def area_viewlater(g):
         b.line('val vlj = vljobs[0]')
         b.line('vlj()')
     b.line('println("{vlgb.items.len()} {vlgb.notes.len()} {vlb.items.len()} {vlb2.items.len()}")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    g.loop_stops = False
+    g.stale_only = False
+    return b
+
+
+def area_viewgiven(g):
+    """A view of a list in an object behind a `shared` handle, held by a
+    closure that its function gives to a function value, which runs it
+    during the call: the view is read after the list was changed under
+    another name that the caller of the function makes the same object
+    (#2698). The closure is code that runs at a time the walk of its
+    function does not follow, as the closures of `viewlater` are.
+
+    `give` is how the closure reaches what runs it: bound to a `val` and
+    given to a function parameter (`bound`), written where it is given
+    (`at_call`), given by a second closure that is given too (`twice`),
+    given to a method called through an interface (`iface`), given to a
+    function value read out of a global into a `val` (`stored`), or run by
+    a later entry of the function, which the function it was given enters
+    again (`reentered`, a parameter and a global only). `runner` is what the
+    caller gives for the function parameter: a function that calls what it
+    is given (`run`), one that hands it on (`relay`) or a lambda. `roles`,
+    `what` and the near misses are those of `viewlater`. `holder` is what
+    holds the view while the change runs: a method that is given the other
+    handle and makes the change itself (`both`), a function or a method that is given a closure which
+    makes the change (`func`, `method`), or the same with that closure bound
+    to a `val` of the function (`captured`).
+
+    Every break is accepted by a default build and reads the buffer the
+    list left (PF_BORROW_MEMCHECK), and is E0377 with the checker, at the
+    call that gives one object for both names. The near misses (`g.safe`)
+    are exact and accepted in every mode."""
+    g.family = 'elemwrite'
+    give = g.pick('bound', 'bound', 'at_call', 'at_call', 'twice', 'iface', 'stored', 'reentered')
+    runner = g.pick('run', 'run', 'relay', 'lambda')
+    roles = g.pick('param_global', 'param_global', 'global_param', 'two_params', 'two_params')
+    holder = g.pick('both', 'both', 'func', 'method', 'captured')
+    what = g.pick('push', 'push', 'assign')
+    near = g.pick(None, None, None, None, None, 'other_object', 'other_field', 'in_place', 'reads')
+    if give == 'reentered':
+        roles = 'param_global'
+    g.tag('viewgiven', give, runner if give in ('bound', 'at_call', 'twice') else '-', roles,
+          holder, what, near or 'breaks')
+
+    g.tops.append('func vgname(i: Int) -> String {\n'
+                  '    return "name number {i} long enough for the heap"\n}')
+    grow = {'push': 'for k in range(64) {\n            self.items.push(vgname(k))\n        }',
+            'assign': 'self.items = [vgname(7)]'}[what]
+    g.tops.append(
+        'object VGBook {\n    var items: [String]\n    var notes: [String]\n'
+        '    init() {\n        self.items = [vgname(30), vgname(31)]\n'
+        '        self.notes = [vgname(40)]\n    }\n'
+        '    func flush(f: func() -> Void) {\n        val v = self.items.view()\n        f()\n'
+        '        println(v[0].upper())\n    }\n'
+        f'    func more() {{\n        {grow}\n    }}\n'
+        '    func note() {\n        for k in range(64) {\n            self.notes.push(vgname(k))\n'
+        '        }\n    }\n'
+        '    func set_first() {\n        self.items[0] = vgname(9)\n    }\n'
+        '    func count() -> Int {\n        return self.items.len()\n    }\n'
+        '    func both_more(o: shared VGBook) {\n        val v = self.items.view()\n'
+        '        o.more()\n        println(v[0].upper())\n    }\n'
+        '    func both_note(o: shared VGBook) {\n        val v = self.items.view()\n'
+        '        o.note()\n        println(v[0].upper())\n    }\n'
+        '    func both_set_first(o: shared VGBook) {\n        val v = self.items.view()\n'
+        '        o.set_first()\n        println(v[0].upper())\n    }\n'
+        '    func both_reads(o: shared VGBook) {\n        val v = self.items.view()\n'
+        '        println("{o.count()}")\n        println(v[0].upper())\n    }\n}')
+    g.tops.append('func vghold(b: shared VGBook, f: func() -> Void) {\n    b.flush(f)\n}')
+    g.tops.append('func vgrun(c: func() -> Void) {\n    c()\n}')
+    g.tops.append('func vgrelay(c: func() -> Void) {\n    vgrun(c)\n}')
+    g.tops.append('val vggb: shared VGBook = shared VGBook()')
+    g.tops.append('val vgga: shared VGBook = shared VGBook()')
+
+    method = {'other_field': 'note', 'in_place': 'set_first'}.get(near, 'more')
+    recv, target = {'param_global': ('x', 'vggb'), 'global_param': ('vggb', 'x'),
+                    'two_params': ('x', 'y')}[roles]
+    change = 'println("nothing")' if near == 'reads' else f'{target}.{method}()'
+    pre = ''
+    if holder == 'both':
+        call = f'{recv}.both_{"reads" if near == "reads" else method}({target})'
+    else:
+        given = f'func() {{\n    {change}\n}}'
+        if holder == 'captured':
+            pre = f'    val vgchg = func() {{\n        {change}\n    }}\n'
+            given = 'vgchg'
+        call = (f'vghold({recv}, {given})' if holder in ('func', 'captured') and g.pick(0, 1)
+                else f'{recv}.flush({given})')
+
+    def inside(text, depth):
+        return '\n'.join('    ' * depth + x for x in text.split('\n'))
+
+    handles = 'x: shared VGBook, y: shared VGBook' if roles == 'two_params' else 'x: shared VGBook'
+    qtype = 'func(func() -> Void) -> Void'
+    closure = f'func() {{\n{inside(call, 2)}\n    }}'
+    b = Body()
+    b.line('val vgb = shared VGBook()')
+    b.line('val vgb2 = shared VGBook()')
+    if roles == 'two_params':
+        args = 'vgb, vgb2' if near == 'other_object' else g.pick('vgb, vgb', 'vggb, vggb')
+    else:
+        args = 'vgb' if near == 'other_object' else 'vggb'
+    given_runner = {'run': 'vgrun', 'relay': 'vgrelay',
+                    'lambda': 'func(c: func() -> Void) {\n        c()\n    }'}[runner]
+    if give in ('bound', 'at_call', 'twice', 'reentered'):
+        if give == 'bound':
+            body = f'{pre}    val vgc = {closure}\n    q(vgc)\n'
+        elif give == 'twice':
+            body = (f'{pre}    val vgc = {closure}\n    val vgd = func() {{\n        q(vgc)\n    }}\n'
+                    '    q(vgd)\n')
+        else:
+            body = f'{pre}    q({closure})\n'
+        g.tops.append(f'func vgmk(q: {qtype}, {handles}) {{\n{body}}}')
+        if give == 'reentered':
+            # the first entry is given what the caller would give; the
+            # second, entered by the function the first was given, another
+            # object, and it is given a function that runs the closure of
+            # the first
+            b.line('vgmk(func(c1: func() -> Void) {\n'
+                   '        vgmk(func(c2: func() -> Void) {\n            c1()\n        }, vgga)\n'
+                   f'    }}, {args})')
+        else:
+            b.line(f'vgmk({given_runner}, {args})')
+    elif give == 'iface':
+        g.tops.append('interface VGRunner {\n    readonly func go(c: func() -> Void)\n}')
+        g.tops.append('object VGNow impl VGRunner {\n    var n: Int\n    init() {\n        self.n = 0\n    }\n'
+                      '    readonly func go(c: func() -> Void) {\n        c()\n    }\n}')
+        g.tops.append(f'func vgmk(r: VGRunner, {handles}) {{\n{pre}    r.go({closure})\n}}')
+        b.line(f'vgmk(VGNow(), {args})')
+    else:
+        g.tops.append(f'val vgq: {qtype} = vgrun')
+        g.tops.append(f'func vgmk({handles}) {{\n{pre}    val q = vgq\n    q({closure})\n}}')
+        b.line(f'vgmk({args})')
+    b.line('println("{vggb.items.len()} {vggb.notes.len()} {vgb.items.len()} {vgb2.items.len()}")')
     g.safe = near is not None
     g.must = False
     g.expect = 'safe' if g.safe else 'checker'
@@ -9239,6 +9382,7 @@ OWN['builder'] = area_builder
 OWN['viewroute'] = area_viewroute
 OWN['viewhandle'] = area_viewhandle
 OWN['viewlater'] = area_viewlater
+OWN['viewgiven'] = area_viewgiven
 OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum

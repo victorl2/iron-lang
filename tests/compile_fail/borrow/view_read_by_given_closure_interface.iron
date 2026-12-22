@@ -1,0 +1,28 @@
+-- B3 (#2698): a closure that holds a view behind one handle parameter while
+-- it changes what is behind another is given to a method called through an
+-- interface, whose implementation runs it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+}
+interface Runner { readonly func go(c: func() -> Void) }
+object Now impl Runner {
+    var n: Int
+    init() { self.n = 0 }
+    readonly func go(c: func() -> Void) { c() }
+}
+func hold(r: Runner, x: shared Book, y: shared Book) {
+    r.go(func() { x.both(y) })
+}
+//iron:borrow
+func main() {
+    val b = shared Book()
+    hold(Now(), b, b)
+}

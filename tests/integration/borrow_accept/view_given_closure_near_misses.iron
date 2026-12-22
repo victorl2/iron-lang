@@ -1,0 +1,95 @@
+-- Near misses of "a closure given to a function parameter that runs it"
+-- (#2698): each closure holds a view behind a handle its function was given
+-- and is given to a function value, and no call gives one object for the
+-- two names. Accepted in the three modes and clean under valgrind
+-- (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var notes: [String]
+    init() {
+        self.items = [name(30), name(31)]
+        self.notes = []
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    func first() {
+        val v = self.items.view()
+        println(v[0].upper())
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func note() { for i in range(100) { self.notes.push(name(i)) } }
+    func count() -> Int { return self.items.len() }
+}
+object Counter {
+    var n: Int
+    init() { self.n = 0 }
+    func bump() { self.n += 1 }
+}
+func run(c: func() -> Void) { c() }
+func relay(c: func() -> Void) { run(c) }
+func skip(c: func() -> Void) { println("not run") }
+val gb: shared Book = shared Book()
+val gc: shared Counter = shared Counter()
+val gq: func(func() -> Void) -> Void = run
+
+-- Two handle parameters, two objects.
+func hold(q: func(func() -> Void) -> Void, x: shared Book, y: shared Book) {
+    val c = func() { x.both(y) }
+    q(c)
+}
+-- A parameter and a global, and the caller gives another object.
+func hold_global(q: func(func() -> Void) -> Void, x: shared Book) {
+    q(func() { x.both(gb) })
+}
+-- Another list of the object changes.
+func hold_notes(q: func(func() -> Void) -> Void, x: shared Book, y: shared Book) {
+    q(func() { x.flush(func() { y.note() }) })
+}
+-- The closure reads.
+func hold_reads(q: func(func() -> Void) -> Void, x: shared Book, y: shared Book) {
+    q(func() { x.flush(func() { println("{y.count()}") }) })
+}
+-- The change comes after the view was read.
+func hold_after(q: func(func() -> Void) -> Void, x: shared Book, y: shared Book) {
+    q(func() {
+        x.first()
+        y.more()
+    })
+}
+-- A handle of another type.
+func hold_other(q: func(func() -> Void) -> Void, x: shared Book, k: shared Counter) {
+    q(func() { x.flush(func() { k.bump() }) })
+}
+-- Given to a function value read out of a global.
+func hold_stored(x: shared Book, y: shared Book) {
+    val q = gq
+    q(func() { x.both(y) })
+}
+-- Handed on with the parameters in the other order.
+func mid(q: func(func() -> Void) -> Void, x: shared Book, y: shared Book) { hold(q, y, x) }
+
+//iron:borrow
+func main() {
+    val a = shared Book()
+    val b = shared Book()
+    hold(run, a, b)
+    hold(relay, b, a)
+    hold(skip, a, b)
+    hold_global(run, a)
+    hold_notes(run, gb, a)
+    hold_reads(run, a, b)
+    hold_after(run, a, b)
+    hold_other(run, a, gc)
+    hold_stored(a, b)
+    mid(run, a, gb)
+    println("{gb.count()} {a.count()} {b.count()} {gc.n} {a.notes.len()}")
+}

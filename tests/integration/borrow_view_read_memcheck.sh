@@ -23,6 +23,9 @@
 #       list, another type, two handles bound to two objects.
 #   borrow_accept/view_later_closure_near_misses.iron   the same for a
 #       closure that outlives the function that wrote it (#2667).
+#   borrow_accept/view_given_closure_near_misses.iron   the same for a
+#       closure given to a function value that runs it (#2698), whose
+#       breaks are compile_fail/borrow/view_read_by_given_closure_*.
 #   borrow_view_read_gaps/*.iron   what the rule does not follow: accepted
 #       with strict, and the program reads freed memory. When one comes to
 #       be rejected this fails: move the fixture to compile_fail/borrow.
@@ -56,13 +59,14 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
     called=$((called + 1))
 done
-[ "${called}" -ge 143 ] || fail "only ${called} fixtures of a view read after a call"
+[ "${called}" -ge 154 ] || fail "only ${called} fixtures of a view read after a call"
 
 for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_route_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_handle_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_handle_other_places.iron" \
-         "${TESTS}/integration/borrow_accept/view_later_closure_near_misses.iron"; do
+         "${TESTS}/integration/borrow_accept/view_later_closure_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_given_closure_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
