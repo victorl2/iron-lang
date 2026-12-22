@@ -1,0 +1,1 @@
+error[E0377]: cannot call `via`, which replaces an element of list `xs`, while `outer` iterates it

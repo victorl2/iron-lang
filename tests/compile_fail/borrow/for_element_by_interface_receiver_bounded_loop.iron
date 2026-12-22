@@ -1,0 +1,48 @@
+-- B3 (#2726): no view and no function given. The loop is over a bounded
+-- vector of the receiver, which walks the elements as they were when it
+-- started and which the method cannot name as the caller does; a function it calls makes the change through
+-- an interface. The call that names the object is in error.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+interface Change { func go() -> Void }
+object Book {
+    var n: Int
+    var items: [Holder; <=4]
+    init() {
+        self.n = 1
+        self.items = [Holder(1), Holder(2)]
+    }
+    func each() -> Void {
+        for s in self.items {
+            via()
+            println("{s.shape.label().upper()} {s.note}")
+        }
+    }
+}
+var gb = Book()
+object Doer impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+        gb.items[0] = Holder(8)
+        gb.items[1] = Holder(9)
+    }
+}
+var gc: Change = Doer()
+func via() { gc.go() }
+//iron:borrow
+func main() {
+    gb.each()
+}

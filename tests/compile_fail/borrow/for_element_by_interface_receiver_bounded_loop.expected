@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Book.each` here: it replaces an element of array `gb.items` while its own `for` loop over it is running

@@ -127,13 +127,41 @@
 #     an array of fixed size, since the loop holds their places (#2136).
 #   borrow_accept/view_mut_given_near_misses.iron   the same routes where
 #       nothing the loop reads can be released (#2725).
+#     for_element_by_interface_in_view_param_loop* (#2726): the function
+#     loops over a view it is given and changes what the view is of through
+#     a method called through an interface (a parameter, a local, reached
+#     through a function it calls), with the variable read after the call
+#     or lent to it; the view handed on, the walker called through an
+#     interface, the loop left after the read. _function_given,
+#     _lambda_given: the change is made through an interface by a function
+#     the walker is given beside the view; _function_relayed: given to the
+#     function that makes the view, which hands it on;
+#     _function_given_var_list: the view is of a list that function was
+#     given as a `var` parameter. _run_lambda: by a lambda that a call in
+#     the loop runs. _view_of_part: the inner loop is over a view of an
+#     array in the variable of the outer loop, read before the call.
+#     for_element_by_view_param_var_fixed: the view given is a `var` that
+#     was assigned and may be a view of an array of fixed size. The
+#     element holds an interface value, which no round over a view keeps:
+#     built without the rule, all thirteen read freed memory.
+#     for_element_by_interface_under_view_param_inner_list: the loop is
+#     over the list in each element of the view, which is pinned, and the
+#     round keeps the element: it runs clean.
+#     for_element_by_interface_under_view_param_fixed_array,
+#     for_element_by_interface_function_given_bounded_loop,
+#     _bounded_var_loop, for_element_by_interface_receiver_bounded_loop:
+#     the loop is over an array of fixed size or a bounded vector that is
+#     not a view (in an element of the view, by its name, a `var`
+#     parameter, of the receiver). It reads the copy it took when it
+#     started, which keeps what it copied (#2136): these run clean and
+#     print the elements as they were, which is what the rule refuses.
 #   borrow_accept/for_element_near_misses.iron, for_view_near_misses.iron,
 #   for_route_near_misses.iron, for_route_callee_near_misses.iron,
 #   for_fixed_callee_loop_near_misses.iron, for_optional_array_param_near_misses.iron,
 #   for_unpinned_near_misses.iron,
 #   for_view_route_near_misses.iron,
 #   builder_near_misses.iron, builder_lent_near_misses.iron,
-#   for_callee_chain_near_misses.iron
+#   for_callee_chain_near_misses.iron, for_view_param_route_near_misses.iron
 #       accepted in the three modes, print their expected output and run
 #       without a memory error or a leak.
 #   borrow_accept/for_round_keep.iron, function_value_field_list.iron
@@ -274,6 +302,8 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         for_element_fixed_array_replaced|\
         for_element_builder*|for_element_by_builder_*|\
         for_element_by_interface_view_param_loop_pop|\
+        for_element_by_interface_in_view_param_loop*|\
+        for_element_by_view_param_var_fixed|\
         for_element_by_interface_view_bounded|for_element_by_interface_view_fixed_val|\
         for_element_by_interface_view_val_list|for_element_by_interface_view_slice_inner|\
         for_element_by_interface_view_call_result|\
@@ -332,6 +362,9 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
                     grep -qE 'Invalid free' "${work}/${name}.vg" ||
                         { cat "${work}/${name}.vg"; fail "listed as freeing twice (#2357), and it does not: take it off the list: ${f}"; } ;;
                 for_element_by_callee_loop_immediate_lambda) ;;
+                # (The loops over a view parameter of #2726 do the same with
+                # the parts of the element that was replaced, or do not.)
+                for_element_by_interface_in_view_param_loop*|for_element_by_view_param_var_fixed) ;;
                 *)
                     ! grep -qE 'Invalid free|Mismatched free' "${work}/${name}.vg" ||
                         { cat "${work}/${name}.vg"; fail "not kept, and what was freed is freed again: ${f}"; } ;;
@@ -343,7 +376,7 @@ done
 [ "${called}" -ge 119 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -ge 88 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
 [ "${stopped}" -eq 15 ] || fail "${stopped} fixtures stopped at the pin, expected 15"
-[ "${unkept}" -eq 28 ] || fail "${unkept} fixtures not kept, expected 28"
+[ "${unkept}" -eq 41 ] || fail "${unkept} fixtures not kept, expected 41"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
@@ -355,7 +388,8 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_callee_chain_near_misses for_array_copy for_array_pins for_array_holds \
             view_mut_given_near_misses \
             for_round_drop_parts for_round_parked_parts for_round_parked_interface_part \
-            for_round_parked_under_arm for_round_parked_whole; do
+            for_round_parked_under_arm for_round_parked_whole \
+            for_view_param_route_near_misses; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do

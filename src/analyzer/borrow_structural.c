@@ -161,6 +161,14 @@ typedef struct {
     /* HOLD_VIEW: the event is a call that borrows an element through the
      * view until it returns (#2747); nothing reads the view after it. */
     bool      lent;
+    /* HOLD_FOR: the loop, when it is over a view parameter or over a list
+     * or an array in an element of one (#2726): see round_held(). */
+    const Iron_Node *view_loop;
+    /* HOLD_FOR: the loop of a callee over a view it is given, around its
+     * call of a function it is given beside it. What that loop reads after
+     * the function ran is not asked: a change the function makes through
+     * an interface counts as one it makes by name does (#2726). */
+    bool             view_run;
 } Hold;
 
 static bool view_of_param(ViewOf v) { return v == VIEW_OF_PARAM || v == VIEW_OF_PARAM_PART; }
@@ -181,6 +189,8 @@ static void callee_text(const Iron_Node *d, char *buf, size_t size);
 
 typedef struct { const Iron_Node *key; Hold value; } ForBody;
 typedef struct { const Iron_Node *key; Hold *value; } LambdaHolds;   /* stb_ds array of holds */
+typedef struct { const Iron_Node *key; const Iron_Node *value; } LambdaSites;
+typedef struct { int depth; const Iron_Node *call; const Iron_Node *lambda; } RunSite;
 typedef struct { const Iron_Node *key; char value; } NodeSet;
 typedef struct { const Iron_Symbol *key; char value; } SharedLocal;
 
@@ -203,6 +213,10 @@ typedef struct {
     int             *saved;         /* stb_ds: barriers and counts to restore */
     int              lambda_depth;
     ForBody         *for_bodies;    /* loop body -> the hold it starts */
+    /* The calls that run the lambdas being read, outermost first (stb_ds):
+     * round_held() asks about the call that is written in the loop. */
+    RunSite         *sites;
+    LambdaSites     *inline_sites;  /* argument lambda -> its call */
     LambdaHolds     *inline_lambdas;/* argument lambda -> the holds of its call */
     NodeSet         *reported;
     Iron_BlockReads *read_in_place; /* see iron_borrow_blocks_note() */
@@ -239,8 +253,11 @@ typedef struct {
     bool             probing;
     bool             probe_hit;
     /* note_clashes() is given a change that only a view minds (one made
-     * through an interface, #2376): the other holds are passed over. */
+     * through an interface, #2376): the other holds are passed over, but
+     * for a loop over a view parameter whose variable is read after the
+     * call `routed_at` (round_held, #2726). */
     bool             views_only;
+    const Iron_Node *routed_at;
     /* A function value of an origin the code does not show (#2376): the
      * nodes asked (1: runs one, 2: does not), and the locals of the
      * function that something else may refer to (unknown_reaches). */
@@ -3351,6 +3368,10 @@ typedef struct {
     Iron_Span        span;      /* the iterable, in the callee */
     bool             is_table;
     bool             fixed;     /* Hold.fixed */
+    /* The loop is over a view: nothing pins what it is a view of, so what
+     * a function run in it changes through an interface counts
+     * (Hold.view_run, #2726). */
+    bool             view;
     const Iron_Type *elem;
 } GlobalLoop;
 
@@ -3367,6 +3388,7 @@ typedef struct {
     /* With a path; the argument says what a parameter itself is. */
     bool             is_table;
     bool             fixed;     /* Hold.fixed */
+    bool             view;      /* GlobalLoop.view */
     const Iron_Type *elem;
 } UnderLoop;
 
@@ -3577,7 +3599,9 @@ static void loop_site(const Iron_Node *decl, const Iron_Node *e, LoopSite *out) 
         out->under.elem = out->under.is_table ? NULL : loop_elem(t);
         out->under.fixed = self_loop_fixed(e);
     }
+    if (out->has_under) out->under.view = is_view(t);
     if (!global_loop_of(e, &out->global)) memset(&out->global, 0, sizeof(out->global));
+    else out->global.view = is_view(t);
 }
 
 static bool under_same(const UnderLoop *o, const UnderLoop *s) {
@@ -3604,10 +3628,20 @@ static bool loops_add_under(Loops *l, const UnderLoop *s) {
     uint64_t h = under_hash(s);
     ptrdiff_t at = hmgeti(l->seen, h);
     if (at >= 0) {
-        if (under_same(&l->under[l->seen[at].value], s)) return false;
+        /* (One entry for a place: a loop over a view of it is news once.) */
+        UnderLoop *first = &l->under[l->seen[at].value];
+        if (under_same(first, s)) {
+            bool news = s->view && !first->view;
+            first->view = first->view || s->view;
+            return news;
+        }
         /* Two entries with one hash: look at them all. */
         for (int i = 0; i < (int)arrlen(l->under); i++)
-            if (under_same(&l->under[i], s)) return false;
+            if (under_same(&l->under[i], s)) {
+                bool news = s->view && !l->under[i].view;
+                l->under[i].view = l->under[i].view || s->view;
+                return news;
+            }
     } else {
         hmput(l->seen, h, (int)arrlen(l->under));
     }
@@ -3618,8 +3652,11 @@ static bool loops_add_under(Loops *l, const UnderLoop *s) {
 static bool loops_add_global(Loops *l, const GlobalLoop *g) {
     for (int i = 0; i < (int)arrlen(l->globals); i++)
         if (same_place(&l->globals[i].place, &g->place) && l->globals[i].is_table == g->is_table &&
-            l->globals[i].fixed == g->fixed)
-            return false;
+            l->globals[i].fixed == g->fixed) {
+            bool news = g->view && !l->globals[i].view;
+            l->globals[i].view = l->globals[i].view || g->view;
+            return news;
+        }
     arrput(l->globals, *g);
     return true;
 }
@@ -3866,6 +3903,9 @@ static bool loop_relay(const LoopRelay *r) {
             /* A parameter it iterates: the argument given for it. */
             LoopSite s;
             loop_site(r->decl, base, &s);
+            /* (The callee loops over a view of what it is given.) */
+            if (own->view && s.has_under) s.under.view = true;
+            if (own->view && s.global.place.root) s.global.view = true;
             if (loops_add_site(r->into, &s)) grew = true;
             continue;
         }
@@ -3884,6 +3924,7 @@ static bool loop_relay(const LoopRelay *r) {
             g.is_table = own->is_table;
             g.elem = own->elem;
             g.fixed = own->fixed;
+            g.view = own->view;
             if (loops_add_global(r->into, &g)) grew = true;
         }
     }
@@ -4497,6 +4538,38 @@ static void clash_add(Structural *c, const Effect *hold, const Hold *held, Iron_
     clash_put(c->collect, &k);
 }
 
+/* A loop over a view parameter has no pin, and its variable is the element
+ * where the caller's list has it: nothing stops the program when a call
+ * whose body is not read here (a method called through an interface)
+ * changes that list or the element, and nothing keeps what the variable
+ * refers to. So such a loop is held to that call as a view is, when the
+ * variable is used after the call `at` in the same round, is lent to it
+ * or is read by a task (iron_borrow_operand_round_reads_after): a clash,
+ * which the call that gives the view places (#2726). The same for a loop
+ * over a list or an array in an element of a view parameter (`for s in
+ * v[0].arr`, `for s in h.items` in `for h in v`): the rule for the
+ * variable of a loop (borrow_operands.c), which holds any other loop to
+ * such a call, cannot name what the parameter is a view of. */
+static bool round_held(Structural *c, const Hold *h, const Iron_Node *at) {
+    if (h->kind == HOLD_FOR && h->view_run) return true;
+    if (h->kind != HOLD_FOR || !h->view_loop || !at) return false;
+    /* A change made in a lambda that a call of the loop runs: the call is
+     * the one the round is asked about, when no lambda between names the
+     * variable (it then reads the element only through what the call is
+     * given, which counts as lent). */
+    for (int i = 0; i < (int)arrlen(c->sites); i++) {
+        if (c->sites[i].depth < h->lambda_depth) continue;
+        if (!c->sites[i].call) return true;
+        for (int k = i; k < (int)arrlen(c->sites); k++)
+            if (iron_borrow_operand_round_named_in(c->summaries, c->decl, h->view_loop,
+                                                   c->sites[k].lambda))
+                return true;
+        at = c->sites[i].call;
+        break;
+    }
+    return iron_borrow_operand_round_reads_after(c->summaries, c->decl, h->view_loop, at);
+}
+
 /* A change of `place` was reached while the function is listed: a clash
  * with every hold in force that has another root. */
 static void note_clashes(Structural *c, const Place *place, const Effect *how, bool table,
@@ -4516,7 +4589,7 @@ static void note_clashes(Structural *c, const Place *place, const Effect *how, b
         bool mine = k >= (int)arrlen(c->holds);
         if (!mine && k < c->barrier) break;
         const Hold *h = mine ? &own[k - (int)arrlen(c->holds)] : &c->holds[k];
-        if (c->views_only && h->kind != HOLD_VIEW) continue;
+        if (c->views_only && h->kind != HOLD_VIEW && !round_held(c, h, c->routed_at)) continue;
         if (same_root(&h->place, place)) continue;
         /* One object, as far as anyone can tell: compared here. */
         if (h->kind == HOLD_VIEW && one_object(place, &h->place)) continue;
@@ -4819,6 +4892,17 @@ static bool hold_under_view(const Clash *k, const Hold *given, Hold *h) {
     if (k->kind == HOLD_VIEW && view_of_param(k->view_of) && k->hold.depth == 0) {
         if (k->view_of == VIEW_OF_PARAM_PART) hold_part(h);
         clash_hold_as(k, h);
+        return true;
+    }
+    if (k->kind == HOLD_FOR && k->hold.depth == 0 &&
+        (given->view_of == VIEW_OF_BOUNDED || given->view_of == VIEW_OF_FIXED)) {
+        /* A loop of the callee over the view it is given, which may be a
+         * view of this array or bounded vector: held as the loop over the
+         * array is, when a copy of an element refers to memory (start_for;
+         * held_view_of_fixed for an argument that has one name). */
+        if (!given->owns) return false;
+        clash_hold_as(k, h);
+        h->fixed = true;
         return true;
     }
     if (given->view_of != VIEW_OF_LIST && given->view_of != VIEW_OF_PART &&
@@ -6462,6 +6546,21 @@ static void start_for_shared(Structural *c, Iron_ForStmt *fs) {
     hmput(c->for_bodies, (const Iron_Node *)fs->body, h);
 }
 
+/* Is the place rooted at a parameter that is a view: something of the
+ * caller's that this function cannot name? */
+/* Is the place the receiver's or a `var` parameter's: the caller's, which
+ * the caller names? */
+static bool caller_root(const Iron_Node *decl, const Place *p) {
+    if (has_own_self(decl) && p->root_name && strcmp(p->root_name, "self") == 0) return true;
+    const Iron_Node *d = p->root ? p->root->decl_node : NULL;
+    return d && d->kind == IRON_NODE_PARAM && ((const Iron_Param *)d)->is_var && !p->root_is_handle;
+}
+
+static bool view_param_root(const Place *p) {
+    const Iron_Node *d = p->root ? p->root->decl_node : NULL;
+    return d && d->kind == IRON_NODE_PARAM && is_view(((const Iron_Param *)d)->resolved_type);
+}
+
 static void start_for(Structural *c, Iron_ForStmt *fs) {
     if (fs->is_comptime || !fs->iterable || !fs->body) return;
     const Iron_Type *t = expr_type(fs->iterable);
@@ -6479,6 +6578,7 @@ static void start_for(Structural *c, Iron_ForStmt *fs) {
         h.kind = HOLD_FOR;
         h.span = fs->iterable->span;
         h.elem = t->view.elem;
+        if (view_param_root(&h.place)) h.view_loop = (const Iron_Node *)fs;
         /* Not `plain`: E0346 does not look at a loop over a view. */
         hmput(c->for_bodies, (const Iron_Node *)fs->body, h);
         return;
@@ -6511,6 +6611,11 @@ static void start_for(Structural *c, Iron_ForStmt *fs) {
     h.is_table = table;
     h.elem = table ? NULL : reached(t)->array.elem;
     h.plain = h.place.depth == 0 && !fixed;
+    /* A list or an array in an element of a view parameter; an array of
+     * fixed size or a bounded vector that is the caller's (under `self`
+     * or a `var` parameter), which has no pin and no name here either. */
+    if (view_param_root(&h.place) || (fixed && caller_root(c->decl, &h.place)))
+        h.view_loop = (const Iron_Node *)fs;
     hmput(c->for_bodies, (const Iron_Node *)fs->body, h);
 }
 
@@ -6853,8 +6958,9 @@ static bool routed_changes(Structural *c, const Iron_Node *call, const Iron_Node
                            bool only_far, const Hold *own, int own_count) {
     int held = (int)arrlen(c->holds);
     bool view = false;
-    for (int k = 0; !view && k < own_count; k++) view = own[k].kind == HOLD_VIEW;
-    for (int k = held - 1; !view && k >= c->barrier; k--) view = c->holds[k].kind == HOLD_VIEW;
+    for (int k = 0; !view && k < own_count; k++) view = own[k].kind == HOLD_VIEW || own[k].view_run;
+    for (int k = held - 1; !view && k >= c->barrier; k--)
+        view = c->holds[k].kind == HOLD_VIEW || c->holds[k].view_loop || c->holds[k].view_run;
     const Effect *routed = routed_of(callee);
     for (int i = 0; !view && i < (int)arrlen(routed); i++) view = routed[i].viewed;
     if (!view) return false;
@@ -6894,14 +7000,18 @@ static bool routed_changes(Structural *c, const Iron_Node *call, const Iron_Node
         if (!effect_lands(e, call, callee, &place, &table)) continue;
         if (c->collect && !e->handle) {
             c->views_only = true;
+            c->routed_at = call;
             note_clashes(c, &place, e, table, e->cause, own, own_count);
+            c->routed_at = NULL;
             c->views_only = false;
         }
         for (int k = held - 1 + own_count; k >= 0; k--) {
             bool mine = k >= held;
             if (!mine && k < c->barrier) break;
             const Hold *h = mine ? &own[k - held] : &c->holds[k];
-            if (h->kind != HOLD_VIEW || !view_hit(e, &place, table, h)) continue;
+            if (h->kind == HOLD_VIEW ? !view_hit(e, &place, table, h)
+                                     : !round_held(c, h, call) || !effect_hits(e, &place, table, h))
+                continue;
             report_call(c, call, callee, e, h, &place);
             return true;
         }
@@ -7024,7 +7134,9 @@ static void block_changes(Structural *c, const Iron_Node *n) {
                 for (int d = 0; d < e->depth; d++) place.path[d] = e->path[d];
                 place.stored = e->stored;
                 c->views_only = views && !e->viewed;
+                c->routed_at = n;
                 note_clashes(c, &place, e, e->is_table, e->cause, NULL, 0);
+                c->routed_at = NULL;
                 c->views_only = false;
             }
             if (c->collect && e->root == ROOT_BEHIND) {
@@ -7040,7 +7152,7 @@ static void block_changes(Structural *c, const Iron_Node *n) {
             }
             for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--) {
                 const Hold *h = &c->holds[k];
-                if (views && h->kind != HOLD_VIEW && !e->viewed) continue;
+                if (views && h->kind != HOLD_VIEW && !e->viewed && !round_held(c, h, n)) continue;
                 bool hit;
                 if (e->root == ROOT_SHARED) {
                     hit = !h->is_table && h->elem && shared_held(h) &&
@@ -7094,6 +7206,7 @@ static bool view_arg_hold(Structural *c, const Iron_Node *arg, const Iron_Node *
     it->span = arg->span;
     it->elem = expr_type(arg)->view.elem;
     it->lambda_depth = c->lambda_depth;
+    it->view_run = true;
     return true;
 }
 
@@ -7159,6 +7272,10 @@ static void callee_loop_holds(Structural *c, const Iron_Node *call, const Iron_N
                 if (!base) continue;
                 if (own->depth == 0) {
                     if (!arg_loop_hold(c, base, bodies[b], &it)) continue;
+                    /* A list given for a `var` parameter the callee makes
+                     * a view of and loops over, or an array it loops over
+                     * by the parameter's name. */
+                    if (own->view || it.fixed) it.view_run = true;
                 } else {
                     memset(&it, 0, sizeof(it));
                     if (!under_place(base, own, c->decl && is_own_self(c->decl, base), &it.place))
@@ -7169,6 +7286,7 @@ static void callee_loop_holds(Structural *c, const Iron_Node *call, const Iron_N
                     it.is_table = own->is_table;
                     it.elem = own->elem;
                     it.fixed = own->fixed;
+                    it.view_run = own->view || own->fixed;
                     it.lambda_depth = c->lambda_depth;
                 }
                 if (body && !root_is_stable(&it.place, body)) continue;
@@ -7183,6 +7301,7 @@ static void callee_loop_holds(Structural *c, const Iron_Node *call, const Iron_N
                 it.span = l->globals[k].span;
                 it.is_table = l->globals[k].is_table;
                 it.fixed = l->globals[k].fixed;
+                it.view_run = l->globals[k].view || l->globals[k].fixed;
                 it.elem = l->globals[k].elem;
                 it.lambda_depth = c->lambda_depth;
                 arrput(*held, it);
@@ -7355,7 +7474,8 @@ static void walk_leave(Iron_Visitor *v, Iron_Node *n);
  * it captured of a held place is a `var` it shares or a handle to the
  * same list. A reading under the holds of an earlier one says nothing
  * new. */
-static void run_bound(Structural *c, const Iron_Node *lambda, const Hold *given) {
+static void run_bound(Structural *c, const Iron_Node *call, const Iron_Node *lambda,
+                      const Hold *given) {
     const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)lambda;
     int count = (int)arrlen(c->holds);
     for (int i = 0; i < (int)arrlen(given); i++) arrput(c->holds, given[i]);
@@ -7373,10 +7493,13 @@ static void run_bound(Structural *c, const Iron_Node *lambda, const Hold *given)
     if ((all > c->barrier || hands_on || unasked) &&
         bound_enter(&c->bound, lambda, all > c->barrier ? &c->holds[c->barrier] : NULL,
                     (size_t)(all - c->barrier) * sizeof(Hold))) {
+        RunSite site = { c->lambda_depth, call, lambda };
+        arrput(c->sites, site);
         c->lambda_depth++;
         Iron_Visitor v = { c, walk_visit, walk_leave };
         iron_ast_walk(le->body, &v);
         c->lambda_depth--;
+        (void)arrpop(c->sites);
         bound_leave(&c->bound);
     }
     arrsetlen(c->holds, count);
@@ -7782,13 +7905,14 @@ static void start_call(Structural *c, Iron_Node *call) {
                 for (int k = 0; k < (int)arrlen(held); k++)
                     if (body && root_is_stable(&held[k].place, body)) arrput(given, held[k]);
                 if (lambda != a) {
-                    run_bound(c, lambda, given);
+                    run_bound(c, call, lambda, given);
                     arrfree(given);
                     continue;
                 }
                 ptrdiff_t before = hmgeti(c->inline_lambdas, lambda);
                 if (before >= 0) arrfree(c->inline_lambdas[before].value);
                 hmput(c->inline_lambdas, lambda, given);
+                hmput(c->inline_sites, lambda, (const Iron_Node *)call);
                 continue;
             }
             if (!at || at->kind != IRON_TYPE_FUNC) continue;
@@ -7856,7 +7980,7 @@ static void start_call(Structural *c, Iron_Node *call) {
                                   ? iron_borrow_called_lambda(((const Iron_CallExpr *)call)->callee)
                                   : NULL;
     if (called && !c->view_pass) called_lambda_view_params(c, call, called);
-    if (called) run_bound(c, called, elements);
+    if (called) run_bound(c, call, called, elements);
     /* A list stage that is given a view hands it to the lambda beside
      * it: a view parameter of the lambda is that view (#2651). */
     for (int i = 0; !c->view_pass && i < arg_count && is_stage_given_view(c, call); i++) {
@@ -7881,13 +8005,14 @@ static void start_call(Structural *c, Iron_Node *call) {
                     root_is_stable(&elements[k].place, lbody))
                     arrput(views, elements[k]);
             if (lambda != args[i]) {
-                run_bound(c, lambda, views);
+                run_bound(c, call, lambda, views);
                 arrfree(views);
                 continue;
             }
             ptrdiff_t prior = hmgeti(c->inline_lambdas, lambda);
             if (prior >= 0) arrfree(c->inline_lambdas[prior].value);
             hmput(c->inline_lambdas, lambda, views);
+            hmput(c->inline_sites, lambda, (const Iron_Node *)call);
             continue;
         }
         Hold *given = NULL;
@@ -7916,7 +8041,7 @@ static void start_call(Structural *c, Iron_Node *call) {
             lambda_view_params(c, call, runner, first + i, lambda);
         if (lambda != args[i]) {
             /* Bound to a `val`: its body is read now, where it runs. */
-            run_bound(c, lambda, given);
+            run_bound(c, call, lambda, given);
             arrfree(given);
             continue;
         }
@@ -7927,6 +8052,7 @@ static void start_call(Structural *c, Iron_Node *call) {
         ptrdiff_t before = hmgeti(c->inline_lambdas, lambda);
         if (before >= 0) arrfree(c->inline_lambdas[before].value);
         hmput(c->inline_lambdas, lambda, given);
+        hmput(c->inline_sites, lambda, (const Iron_Node *)call);
     }
     arrfree(elements);
 }
@@ -8193,6 +8319,9 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
             if (at >= 0) {
                 Hold *given = c->inline_lambdas[at].value;
                 for (int i = 0; i < (int)arrlen(given); i++) arrput(c->holds, given[i]);
+                ptrdiff_t by = hmgeti(c->inline_sites, (const Iron_Node *)n);
+                RunSite site = { c->lambda_depth, by >= 0 ? c->inline_sites[by].value : NULL, n };
+                arrput(c->sites, site);
             } else {
                 /* It runs at a time this pass does not follow. */
                 c->barrier = (int)arrlen(c->holds);
@@ -8234,6 +8363,9 @@ static void walk_leave(Iron_Visitor *v, Iron_Node *n) {
         c->barrier = arrpop(c->saved);
         arrsetlen(c->holds, count);
         c->lambda_depth--;
+        if (n->kind == IRON_NODE_LAMBDA && arrlen(c->sites) > 0 &&
+            c->sites[arrlen(c->sites) - 1].lambda == n)
+            (void)arrpop(c->sites);
         if (n->kind == IRON_NODE_SPAWN || hmgeti(c->inline_lambdas, (const Iron_Node *)n) < 0) {
             if (n->kind == IRON_NODE_LAMBDA && c->asked_later == c->later) c->asked_later--;
             c->later--;
@@ -8333,6 +8465,8 @@ static void structural_free(Structural *c) {
     bound_free(&c->bound);
     for (int i = 0; i < (int)hmlen(c->inline_lambdas); i++) arrfree(c->inline_lambdas[i].value);
     hmfree(c->inline_lambdas);
+    hmfree(c->inline_sites);
+    arrfree(c->sites);
     hmfree(c->for_bodies);
     hmfree(c->reported);
     arrfree(c->holds);

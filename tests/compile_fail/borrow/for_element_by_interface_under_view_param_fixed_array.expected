@@ -1,0 +1,1 @@
+error[E0377]: cannot call `walk` here: it replaces an element of array `xs[..].list` while its own `for` loop over it is running

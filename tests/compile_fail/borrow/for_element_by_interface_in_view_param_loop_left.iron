@@ -1,0 +1,36 @@
+-- B3 (#2726): the round is left right after the read, and the read comes
+-- after the call through the interface, which empties the list: the view is
+-- not read again, the variable is.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+interface Change { func go() -> Void }
+var xs: [Holder] = [Holder(1), Holder(2)]
+object Doer impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void { xs.clear() }
+}
+func walk(v: View[Holder], var c: Change) {
+    for s in v {
+        c.go()
+        println("{s.shape.label().upper()} {s.note}")
+        break
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Doer()
+    walk(xs.view(), c)
+}

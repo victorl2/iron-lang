@@ -4494,6 +4494,25 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "list_in_use_matrix (OK|SKIPPED)")
     endif()
+    # A function that loops over a view it is given and changes what the
+    # view is of through an interface (#2726): the kind of list, how the
+    # function loops over the view and who it is, the route, the change,
+    # the use of the loop variable, the kind of element and how the caller
+    # names the view. E0377 where the element is changed with the variable
+    # read after the call or lent to it; accepted where it is read before
+    # the call only or another list is changed; no memory error in what is
+    # accepted, but for the cells named with their issue. One program in
+    # thirty-one here; the whole matrix (matrix.py without --stride) when
+    # the clash of a loop over a view parameter or the rule of the loop
+    # variable changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_for_view_param_route_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_view_param_route/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_view_param_route_matrix -j 4 --stride 31)
+        set_tests_properties(test_for_view_param_route_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_view_param_route_matrix (OK|SKIPPED)")
+    endif()
     # The variable of a `for` loop is kept for the round where the round
     # may run code that replaces its element (#2287): every kind of
     # element by where the list is, the route of the change (a function

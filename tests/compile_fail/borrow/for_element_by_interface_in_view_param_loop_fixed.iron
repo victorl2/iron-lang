@@ -1,0 +1,47 @@
+-- B3 (#2726): the view is a view of an array of fixed size in a field of a
+-- global, and the function that loops over it reaches the interface through
+-- a function it calls by name.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+interface Change { func go() -> Void }
+object Crate {
+    var n: Int
+    var xs: [Holder; 2]
+    init() {
+        self.n = 1
+        self.xs = [Holder(1), Holder(2)]
+    }
+}
+var g = Crate()
+object Doer impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+        g.xs[0] = Holder(8)
+        g.xs[1] = Holder(9)
+    }
+}
+func relay(var c: Change) { c.go() }
+func walk(v: View[Holder], var c: Change) {
+    for s in v {
+        relay(c)
+        println("{s.shape.label().upper()} {s.note}")
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Doer()
+    walk(g.xs.view(), c)
+}

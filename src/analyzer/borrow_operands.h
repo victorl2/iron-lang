@@ -164,6 +164,24 @@ bool iron_borrow_operand_any_blocks(void);
 bool iron_borrow_operand_some_block(bool (*is_one)(const Iron_Node *block, void *ctx), void *ctx);
 /* Forget what was read of a program (its `drop` and `copy` blocks). */
 void iron_borrow_operand_forget(void);
+/* `loop` is a `for` loop of `decl` over a view and `call` a call: may the
+ * variable of the loop, or a binding that views the element through it,
+ * be used after the call before the next round starts, lent to the call,
+ * or read by a task? True as well when that is not known: a call that is
+ * not written in the body of the loop, or in a lambda or a task there
+ * (#2726; "The variable of a loop over a view, for the callers" in
+ * borrow_operands.c). */
+bool iron_borrow_operand_round_reads_after(const Iron_BorrowSummaries *table,
+                                           const Iron_Node *decl, const Iron_Node *loop,
+                                           const Iron_Node *call);
+
+/* Is the variable of `loop`, or a view of its element, named in `e`: the
+ * body of a lambda that a call written in the loop runs. Such a lambda that
+ * names neither reads the element only through what its call is given, and
+ * the call that runs it is the one to ask about (#2726). True when it is not
+ * known. */
+bool iron_borrow_operand_round_named_in(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                        const Iron_Node *loop, const Iron_Node *e);
 /* A method signature of an interface, with or without a default body. */
 bool iron_borrow_operand_is_signature(const Iron_Node *decl);
 /* The name of the interface `decl` is a method signature of; NULL for any

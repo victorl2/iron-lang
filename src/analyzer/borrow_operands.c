@@ -122,6 +122,10 @@ typedef struct {
     NodeSet                    *reported;
     struct ViewMatch           *matches;         /* stb_ds: see "A match arm that views its subject" */
     struct ViewBinding         *views;           /* stb_ds */
+    /* The walk is made for the callers of the function (round_facts,
+     * #2726): the loops are noted, each with the bindings that view its
+     * element, and nothing is reported. */
+    bool                        rounds;
 } Operands;
 
 static bool shared_has(const Operands *c, const Iron_Symbol *sym) {
@@ -278,8 +282,11 @@ void iron_borrow_operand_far_markers(bool on) {
  * declaration. */
 static _Thread_local struct ImplList *g_impl_lists;
 
+static void forget_rounds(void);
+
 void iron_borrow_operand_forget(void) {
     forget_stub_changes();
+    forget_rounds();
     for (int i = 0; i < (int)hmlen(g_impl_lists); i++) arrfree(g_impl_lists[i].value);
     hmfree(g_impl_lists);
     g_impl_lists = NULL;
@@ -4365,6 +4372,17 @@ typedef struct ViewMatch {
      * = g.names.view()` in a round of `for g in gs`): that match plus
      * one, whose view each round of this loop reads again; 0: none. */
     int              over;
+    /* A loop noted for the callers of the function (Operands.rounds): it
+     * has no hold, only its bindings are read. `outer_round`: the loop
+     * whose variable its iterable is read out of (`for s in h.items` in
+     * `for h in v`), as that match plus one: a use of `s` is a use of the
+     * element `h` is as well. 0: none. */
+    bool             noted;
+    int              outer_round;
+    /* Such a loop over an array of fixed size or a bounded vector, which
+     * walks the elements as they were when it started (#2288): a round
+     * after a call reads what the call may have ended. */
+    bool             round_copy;
 } ViewMatch;
 
 typedef struct ViewBinding {
@@ -4620,11 +4638,40 @@ static void note_match(Operands *c, const Iron_Node *n) {
 /* `for x in <a view>`: the loop reads the view on every round, and its
  * variable is an element of it. */
 static bool note_loop(Operands *c, const Iron_Node *n, int over);
+static int mentions_view(const Operands *c, const Iron_Node *e);
 
 static void note_for(Operands *c, const Iron_Node *n) {
     const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
     int m = -1;
     if (fs->is_comptime || !fs->iterable) return;
+    if (c->rounds) {
+        /* For the callers: every loop, whose variables are the element of
+         * the round, under the loop its iterable is read out of. */
+        if (!fs->var_name || !fs->body || fs->is_parallel) return;
+        bool under = arrlen(c->views) > 0 && view_root(c, fs->iterable, &m);
+        /* A view made out of the variable (`for s in h.parts.view()`,
+         * a slice of one, what a call makes of it) is read where it sits
+         * on every round. */
+        const Iron_Type *it = is_expression(fs->iterable) ? strip_null(expr_type(fs->iterable)) : NULL;
+        if (!under && arrlen(c->views) > 0 && it && it->kind == IRON_TYPE_VIEW) {
+            m = mentions_view(c, fs->iterable);
+            under = m >= 0;
+        }
+        ViewMatch vm;
+        memset(&vm, 0, sizeof(vm));
+        vm.match = n;
+        vm.list_steps = -1;
+        vm.loop = true;
+        vm.noted = true;
+        vm.outer_round = under ? m + 1 : 0;
+        const Iron_Type *lt = is_expression(fs->iterable) ? strip_null(expr_type(fs->iterable)) : NULL;
+        vm.round_copy = lt && lt->kind == IRON_TYPE_ARRAY && lt->array.size >= 0;
+        vm.hold.expr = fs->iterable;
+        add_view(c, n, fs->var_name, (int)arrlen(c->matches), true, false);
+        add_view(c, n, fs->var_name2, (int)arrlen(c->matches), true, false);
+        arrput(c->matches, vm);
+        return;
+    }
     if (arrlen(c->views) == 0 || !view_root(c, fs->iterable, &m)) {
         note_loop(c, n, -1);
         return;
@@ -5407,12 +5454,12 @@ static void view_operand(Iron_Flow *f, uint64_t *state, const Iron_Node *operand
     if (root) view_report(f, state, m, root, ((const Iron_Ident *)root)->name);
 }
 
-static void view_uses(Iron_Flow *f, uint64_t *state, Iron_Node *n) {
-    ViewFlow *vf = iron_flow_ctx(f);
-    if (!view_any(vf, state)) return;
+/* The operands `n` uses when it runs, each given to `operand`. */
+static void operands_used(const Operands *c, Iron_Flow *f, uint64_t *state, Iron_Node *n,
+                          void (*operand)(Iron_Flow *f, uint64_t *state, const Iron_Node *e)) {
     switch ((int)n->kind) {
         case IRON_NODE_IDENT:
-            view_operand(f, state, n);
+            operand(f, state, n);
             break;
         case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: case IRON_NODE_CONSTRUCT: {
             Iron_Node **args;
@@ -5421,7 +5468,7 @@ static void view_uses(Iron_Flow *f, uint64_t *state, Iron_Node *n) {
             call_parts(n, &receiver, &args, &argc);
             /* A positional construction stores a copy of each value, taken
              * when it is read (check_call_in). */
-            if (!iron_borrow_call_target(vf->c->summaries, n)) {
+            if (!iron_borrow_call_target(c->summaries, n)) {
                 if (n->kind == IRON_NODE_CONSTRUCT) break;
                 if (n->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)n)->is_memberwise)
                     break;
@@ -5432,34 +5479,40 @@ static void view_uses(Iron_Flow *f, uint64_t *state, Iron_Node *n) {
                     if (sym && sym->sym_kind == IRON_SYM_TYPE && !ce->desugared) break;
                 }
             }
-            if (n->kind == IRON_NODE_CALL) view_operand(f, state, ((const Iron_CallExpr *)n)->callee);
-            view_operand(f, state, receiver);
-            for (int i = 0; i < argc; i++) view_operand(f, state, args[i]);
+            if (n->kind == IRON_NODE_CALL) operand(f, state, ((const Iron_CallExpr *)n)->callee);
+            operand(f, state, receiver);
+            for (int i = 0; i < argc; i++) operand(f, state, args[i]);
             break;
         }
         case IRON_NODE_BINARY:
-            view_operand(f, state, ((const Iron_BinaryExpr *)n)->left);
-            view_operand(f, state, ((const Iron_BinaryExpr *)n)->right);
+            operand(f, state, ((const Iron_BinaryExpr *)n)->left);
+            operand(f, state, ((const Iron_BinaryExpr *)n)->right);
             break;
         case IRON_NODE_INTERP_STRING: {
             const Iron_InterpString *is = (const Iron_InterpString *)n;
-            for (int i = 0; i < is->part_count; i++) view_operand(f, state, is->parts[i]);
+            for (int i = 0; i < is->part_count; i++) operand(f, state, is->parts[i]);
             break;
         }
         case IRON_NODE_INDEX:
-            view_operand(f, state, ((const Iron_IndexExpr *)n)->object);
+            operand(f, state, ((const Iron_IndexExpr *)n)->object);
             break;
         case IRON_NODE_SLICE:
-            view_operand(f, state, ((const Iron_SliceExpr *)n)->object);
+            operand(f, state, ((const Iron_SliceExpr *)n)->object);
             break;
         case IRON_NODE_ASSIGN:
             /* A compound assignment reads its place when it runs. */
-            view_operand(f, state, ((const Iron_AssignStmt *)n)->target);
-            view_operand(f, state, ((const Iron_AssignStmt *)n)->value);
+            operand(f, state, ((const Iron_AssignStmt *)n)->target);
+            operand(f, state, ((const Iron_AssignStmt *)n)->value);
             break;
         default:
             break;
     }
+}
+
+static void view_uses(Iron_Flow *f, uint64_t *state, Iron_Node *n) {
+    ViewFlow *vf = iron_flow_ctx(f);
+    if (!view_any(vf, state)) return;
+    operands_used(vf->c, f, state, n, view_operand);
 }
 
 /* A view given to a call that changes the subject: the callee's parameter
@@ -5706,6 +5759,388 @@ static void check_views(Operands *c) {
         if (!loop_reads_variable(fs)) continue;
         view_emit_in(c, m, false, &vm->cause, fs->iterable, fs->var_name, VIEW_NEXT_ROUND);
     }
+}
+
+/* ── The variable of a loop over a view, for the callers (#2726) ──────────
+ *
+ * A function that loops over a view it was given cannot say what the view
+ * is a view of: its callers can, and the rule of #1538 tells them what it
+ * changes meanwhile (a clash, borrow_structural.c). A change the function
+ * makes by a call whose body that rule does not read (a method called
+ * through an interface) is held as the rule above holds it for a loop over
+ * a list: by a read of the variable after the call in the same round, by
+ * the variable lent to the call, by a task that reads it. Which calls of
+ * the loop's body those are is answered here, for one function at a time,
+ * with the bindings and the uses of the rule above:
+ *
+ *   - the variables of the loop, and every binding that views the element
+ *     through them (note_match, note_bound), are the element; so are those
+ *     of a loop over a part of it (`for s in h.items` in `for h in v`),
+ *     which is a loop of its own as well, with rounds of its own;
+ *   - a call is followed by a read when one of them is used on some path
+ *     from the call before the next round starts, or is named in the
+ *     receiver or an argument of the call (a lambda written there
+ *     included);
+ *   - a loop over an array of fixed size or a bounded vector walks the
+ *     elements as they were when it was entered (#2288): there a use in
+ *     any later round of the loop follows the call as well;
+ *   - a task that names one of them reads it at any time: every call of
+ *     the loop counts.
+ *
+ * A call that is not written in the body of the loop, or is written in a
+ * lambda or a task there, a loop written in a task, and a function whose
+ * flow does not end are answered "read": nothing is known. */
+
+typedef struct {
+    const Iron_Node *call;
+    int              loop;      /* its match */
+} RoundPair;
+
+typedef struct { const Iron_Node *key; int value; } RoundFirst;
+
+typedef struct {
+    Operands    c;
+    RoundPair  *pairs;      /* stb_ds: the pairs of one call lie together */
+    RoundFirst *first;      /* call -> its first pair */
+    NodeSet    *loops;      /* the loops that are answered */
+    NodeSet    *read;       /* loops a task reads: every call */
+    RoundFirst *copied;     /* iterable of a loop that walks a copy -> its match */
+    bool       *live;       /* per pair */
+    uint64_t  **masks;      /* per match: its pairs, or NULL */
+    int         words;
+    bool        unknown;    /* the flow did not end */
+} RoundFacts;
+
+typedef struct { const Iron_Node *key; RoundFacts *value; } RoundSlot;
+static _Thread_local RoundSlot *g_rounds;
+
+static void forget_rounds(void) {
+    for (int i = 0; i < (int)hmlen(g_rounds); i++) {
+        RoundFacts *r = g_rounds[i].value;
+        for (int m = 0; m < (int)arrlen(r->masks); m++) free(r->masks[m]);
+        arrfree(r->masks);
+        arrfree(r->pairs);
+        arrfree(r->c.matches);
+        arrfree(r->c.views);
+        hmfree(r->c.shared_locals);
+        hmfree(r->first);
+        hmfree(r->loops);
+        hmfree(r->read);
+        hmfree(r->copied);
+        free(r->live);
+        free(r->c.fn);
+        free(r);
+    }
+    hmfree(g_rounds);
+    g_rounds = NULL;
+}
+
+static bool round_note_visit(Iron_Visitor *v, Iron_Node *n) {
+    Operands *c = v->ctx;
+    switch ((int)n->kind) {
+        case IRON_NODE_MATCH:
+            note_match(c, n);
+            break;
+        case IRON_NODE_FOR:
+            note_for(c, n);
+            break;
+        case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL: case IRON_NODE_ASSIGN:
+            if (arrlen(c->views) > 0) note_bound(c, n);
+            break;
+        default:
+            break;
+    }
+    return true;
+}
+
+typedef struct {
+    RoundFacts *r;
+    int        *open;       /* stb_ds: the matches of the loops around */
+    int        *open_depth; /* stb_ds: the lambdas and tasks entered when each started */
+    int         depth;      /* lambdas and tasks entered */
+    int         tasks;      /* tasks entered */
+} RoundPairs;
+
+static bool is_closure_node(const Iron_Node *n) {
+    return n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN;
+}
+
+static bool round_pairs_visit(Iron_Visitor *v, Iron_Node *n) {
+    RoundPairs *x = v->ctx;
+    RoundFacts *r = x->r;
+    if (is_closure_node(n)) {
+        x->depth++;
+        if (n->kind == IRON_NODE_SPAWN) x->tasks++;
+        return true;
+    }
+    if (n->kind == IRON_NODE_FOR) {
+        for (int m = 0; m < (int)arrlen(r->c.matches); m++) {
+            if (r->c.matches[m].match != n || !r->c.matches[m].noted) continue;
+            arrput(x->open, m);
+            arrput(x->open_depth, x->depth);
+            /* A loop written in a task is not walked by the flow. */
+            if (x->tasks == 0) hmput(r->loops, (const Iron_Node *)n, 1);
+            break;
+        }
+        return true;
+    }
+    if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL &&
+        n->kind != IRON_NODE_CONSTRUCT)
+        return true;
+    bool any = false;
+    for (int i = 0; i < (int)arrlen(x->open); i++) {
+        if (x->open_depth[i] != x->depth) continue;
+        if (!any) hmput(r->first, (const Iron_Node *)n, (int)arrlen(r->pairs));
+        any = true;
+        RoundPair p = { n, x->open[i] };
+        arrput(r->pairs, p);
+    }
+    return true;
+}
+
+static void round_pairs_leave(Iron_Visitor *v, Iron_Node *n) {
+    RoundPairs *x = v->ctx;
+    if (is_closure_node(n)) {
+        x->depth--;
+        if (n->kind == IRON_NODE_SPAWN) x->tasks--;
+    } else if (n->kind == IRON_NODE_FOR && arrlen(x->open) > 0 &&
+               x->r->c.matches[x->open[arrlen(x->open) - 1]].match == n) {
+        (void)arrpop(x->open);
+        (void)arrpop(x->open_depth);
+    }
+}
+
+static void round_init(Iron_Flow *f, void *state) {
+    const RoundFacts *r = iron_flow_ctx(f);
+    memset(state, 0, sizeof(uint64_t) * (size_t)r->words);
+}
+
+static void round_copy(Iron_Flow *f, void *dst, const void *src) {
+    const RoundFacts *r = iron_flow_ctx(f);
+    memcpy(dst, src, sizeof(uint64_t) * (size_t)r->words);
+}
+
+static bool round_join(Iron_Flow *f, void *dst, const void *src) {
+    const RoundFacts *r = iron_flow_ctx(f);
+    uint64_t *d = dst;
+    const uint64_t *s = src;
+    bool changed = false;
+    for (int i = 0; i < r->words; i++) {
+        uint64_t joined = d[i] | s[i];
+        if (joined != d[i]) changed = true;
+        d[i] = joined;
+    }
+    return changed;
+}
+
+/* A view of the element of loop `m` is used: every call of this round
+ * that came before is followed by a read, and so for the loops around
+ * whose element the loop is read out of. */
+static void round_read(RoundFacts *r, const uint64_t *state, int m) {
+    for (int guard = 0; m >= 0 && m < (int)arrlen(r->c.matches) && guard < 64; guard++) {
+        const uint64_t *mask = m < (int)arrlen(r->masks) ? r->masks[m] : NULL;
+        for (int w = 0; mask && w < r->words; w++) {
+            uint64_t bits = state[w] & mask[w];
+            for (int b = 0; bits; b++, bits >>= 1)
+                if (bits & 1u) r->live[w * 64 + b] = true;
+        }
+        m = r->c.matches[m].noted ? r->c.matches[m].outer_round - 1 : -1;
+    }
+}
+
+/* Is `m` the loop `loop`, or a loop whose iterable is read out of its
+ * element? */
+static bool round_within(const RoundFacts *r, int m, int loop) {
+    for (int guard = 0; m >= 0 && m < (int)arrlen(r->c.matches) && guard < 64; guard++) {
+        if (m == loop) return true;
+        m = r->c.matches[m].noted ? r->c.matches[m].outer_round - 1 : -1;
+    }
+    return false;
+}
+
+static void round_operand(Iron_Flow *f, uint64_t *state, const Iron_Node *operand) {
+    RoundFacts *r = iron_flow_ctx(f);
+    int m = -1;
+    if (held_view(&r->c, operand, &m)) round_read(r, state, m);
+}
+
+typedef struct { RoundFacts *r; int loop; bool found; } RoundNamed;
+
+static bool round_named_visit(Iron_Visitor *v, Iron_Node *n) {
+    RoundNamed *x = v->ctx;
+    if (!x->found && n->kind == IRON_NODE_IDENT &&
+        round_within(x->r, view_of(&x->r->c, iron_flow_ident_binding(n), NULL), x->loop))
+        x->found = true;
+    return !x->found;
+}
+
+/* Is a view of the element of loop `m` named anywhere in `e`? */
+static bool round_names(RoundFacts *r, const Iron_Node *e, int m) {
+    RoundNamed x = { r, m, false };
+    Iron_Visitor v = { &x, round_named_visit, NULL };
+    if (e) iron_ast_walk((Iron_Node *)e, &v);
+    return x.found;
+}
+
+static void round_expr(Iron_Flow *f, void *state, Iron_Node *n) {
+    RoundFacts *r = iron_flow_ctx(f);
+    uint64_t *bits = state;
+    /* A loop over an array is entered: it copies the array as it is now. */
+    ptrdiff_t entered = hmlen(r->copied) ? hmgeti(r->copied, (const Iron_Node *)n) : -1;
+    if (entered >= 0) {
+        const uint64_t *mask = r->masks[r->copied[entered].value];
+        for (int w = 0; mask && w < r->words; w++) bits[w] &= ~mask[w];
+    }
+    operands_used(&r->c, f, bits, n, round_operand);
+    if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL &&
+        n->kind != IRON_NODE_CONSTRUCT)
+        return;
+    ptrdiff_t at = hmgeti(r->first, (const Iron_Node *)n);
+    if (at < 0) return;
+    Iron_Node **args;
+    int argc;
+    const Iron_Node *receiver;
+    call_parts(n, &receiver, &args, &argc);
+    for (int p = r->first[at].value; p < (int)arrlen(r->pairs) && r->pairs[p].call == n; p++) {
+        /* Lent to the call, or named in what it is given. */
+        bool lent = round_names(r, receiver, r->pairs[p].loop);
+        for (int i = 0; i < argc && !lent; i++) lent = round_names(r, args[i], r->pairs[p].loop);
+        if (lent) r->live[p] = true;
+        bit_set(bits, p, true);
+    }
+}
+
+typedef struct { RoundFacts *r; const Iron_Node **loops; } RoundTask;
+
+static bool round_task_visit(Iron_Visitor *v, Iron_Node *n) {
+    RoundTask *t = v->ctx;
+    if (n->kind == IRON_NODE_FOR) arrput(t->loops, (const Iron_Node *)n);
+    if (n->kind != IRON_NODE_IDENT) return true;
+    int m = view_of(&t->r->c, iron_flow_ident_binding(n), NULL);
+    for (int guard = 0; m >= 0 && guard < 64; guard++) {
+        const ViewMatch *vm = &t->r->c.matches[m];
+        if (!vm->noted) break;
+        /* (The variable of a loop written in the task is the task's own.) */
+        bool own = false;
+        for (int i = 0; i < (int)arrlen(t->loops) && !own; i++) own = t->loops[i] == vm->match;
+        if (!own) hmput(t->r->read, vm->match, 1);
+        m = vm->outer_round - 1;
+    }
+    return true;
+}
+
+static void round_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
+    RoundFacts *r = iron_flow_ctx(f);
+    if (n->kind == IRON_NODE_ASSIGN) {
+        operands_used(&r->c, f, state, n, round_operand);
+    } else if (n->kind == IRON_NODE_SPAWN && ((const Iron_SpawnStmt *)n)->body) {
+        RoundTask t = { r, NULL };
+        Iron_Visitor v = { &t, round_task_visit, NULL };
+        iron_ast_walk(((const Iron_SpawnStmt *)n)->body, &v);
+        arrfree(t.loops);
+    }
+}
+
+static void round_declare(Iron_Flow *f, void *state, Iron_FlowBinding binding, const Iron_Node *init) {
+    RoundFacts *r = iron_flow_ctx(f);
+    (void)init;
+    const ViewBinding *v = NULL;
+    int m = view_of(&r->c, binding, &v);
+    if (m < 0) return;
+    if (!v->own || !r->c.matches[m].noted) return;
+    /* A round of the loop starts: it reads the element of the loop around
+     * that its iterable is in, and its variable is the next element. */
+    round_read(r, state, r->c.matches[m].outer_round - 1);
+    /* (A loop that walks a copy of its array reads in every later round
+     * what it copied when it was entered: round_expr.) */
+    if (r->c.matches[m].round_copy) return;
+    const uint64_t *mask = m < (int)arrlen(r->masks) ? r->masks[m] : NULL;
+    uint64_t *bits = state;
+    for (int w = 0; mask && w < r->words; w++) bits[w] &= ~mask[w];
+}
+
+static Iron_FlowClosureAction round_closure(Iron_Flow *f, void *state, Iron_Node *node,
+                                            Iron_FlowClosureKind kind) {
+    (void)f; (void)state; (void)node;
+    return kind == IRON_FLOW_CLOSURE_SPAWN ? IRON_FLOW_CLOSURE_SKIP : IRON_FLOW_CLOSURE_INLINE;
+}
+
+static RoundFacts *round_facts(const Iron_BorrowSummaries *table, const Iron_Node *decl) {
+    ptrdiff_t at = hmgeti(g_rounds, decl);
+    if (at >= 0) return g_rounds[at].value;
+    RoundFacts *r = calloc(1, sizeof(*r));
+    Iron_BorrowFunc *fn = calloc(1, sizeof(*fn));
+    if (!r || !fn) iron_oom_abort("round facts");
+    fn->decl = decl;
+    r->c.fn = fn;
+    r->c.summaries = table;
+    r->c.rounds = true;
+    hmput(g_rounds, decl, r);
+    Iron_Visitor notes = { &r->c, round_note_visit, NULL };
+    iron_ast_walk((Iron_Node *)decl, &notes);
+    RoundPairs x = { r, NULL, NULL, 0, 0 };
+    Iron_Visitor pairs = { &x, round_pairs_visit, round_pairs_leave };
+    iron_ast_walk((Iron_Node *)decl, &pairs);
+    arrfree(x.open);
+    arrfree(x.open_depth);
+    int count = (int)arrlen(r->pairs);
+    if (count == 0) return r;
+    r->words = (count + 63) / 64;
+    r->live = calloc((size_t)count, sizeof(bool));
+    if (!r->live) iron_oom_abort("round facts");
+    arrsetlen(r->masks, arrlen(r->c.matches));
+    for (int m = 0; m < (int)arrlen(r->masks); m++) r->masks[m] = NULL;
+    for (int p = 0; p < count; p++) {
+        int m = r->pairs[p].loop;
+        if (!r->masks[m]) {
+            r->masks[m] = calloc((size_t)r->words, sizeof(uint64_t));
+            if (!r->masks[m]) iron_oom_abort("round facts");
+        }
+        bit_set(r->masks[m], p, true);
+    }
+    for (int m = 0; m < (int)arrlen(r->c.matches); m++) {
+        const ViewMatch *vm = &r->c.matches[m];
+        if (vm->noted && vm->round_copy && r->masks[m] && vm->hold.expr) hmput(r->copied, vm->hold.expr, m);
+    }
+    Iron_Arena scratch = iron_arena_create(4096);
+    Iron_FlowClient client;
+    memset(&client, 0, sizeof(client));
+    client.ctx = r;
+    client.state_size = sizeof(uint64_t) * (size_t)r->words;
+    client.init = round_init;
+    client.copy = round_copy;
+    client.join = round_join;
+    client.declare = round_declare;
+    client.expr = round_expr;
+    client.stmt = round_stmt;
+    client.closure = round_closure;
+    if (!iron_flow_run(&client, (Iron_Node *)decl, &scratch, NULL)) r->unknown = true;
+    iron_arena_free(&scratch);
+    return r;
+}
+
+/* Is the variable of `loop`, or a view of its element, named in `e` (the
+ * body of a lambda a call in the loop runs)? True when it is not known. */
+bool iron_borrow_operand_round_named_in(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                        const Iron_Node *loop, const Iron_Node *e) {
+    if (!decl || !loop || !e) return true;
+    RoundFacts *r = round_facts(table, decl);
+    if (r->unknown || hmgeti(r->loops, loop) < 0) return true;
+    for (int m = 0; m < (int)arrlen(r->c.matches); m++)
+        if (r->c.matches[m].match == loop && r->c.matches[m].noted) return round_names(r, e, m);
+    return true;
+}
+
+bool iron_borrow_operand_round_reads_after(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                           const Iron_Node *loop, const Iron_Node *call) {
+    if (!decl || !loop || !call) return true;
+    RoundFacts *r = round_facts(table, decl);
+    if (r->unknown || hmgeti(r->loops, loop) < 0 || hmgeti(r->read, loop) >= 0) return true;
+    ptrdiff_t at = hmgeti(r->first, call);
+    if (at < 0) return true;
+    for (int p = r->first[at].value; p < (int)arrlen(r->pairs) && r->pairs[p].call == call; p++)
+        if (r->c.matches[r->pairs[p].loop].match == loop) return r->live[p];
+    return true;
 }
 
 static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {

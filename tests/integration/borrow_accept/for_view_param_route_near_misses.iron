@@ -1,0 +1,135 @@
+-- B3 (#2726), near misses: a function that loops over a view it is given
+-- and calls through an interface whose implementation changes the list the
+-- view is of. The rule waits for the variable of the loop to be read after
+-- the call in the same round, and compares the list: each of these is
+-- accepted in the three modes and runs without a memory error.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+interface Change { func go() -> Void }
+var xs: [Holder; <=4] = [Holder(1), Holder(2)]
+var ys: [Holder] = [Holder(3), Holder(4)]
+var zs: [Holder] = [Holder(5), Holder(6)]
+-- replaces the elements of `xs`
+object Doer impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+        xs[0] = Holder(self.k + 20)
+        xs[1] = Holder(self.k + 30)
+        self.k += 1
+    }
+}
+-- adds to `zs`
+object Adder impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+        for i in range(40) { zs.push(Holder(i)) }
+    }
+}
+-- the variable is read before the call: the next round reads the element
+-- that is there now
+func read_first(v: View[Holder], var c: Change) {
+    for s in v {
+        println("first {s.shape.label()} {s.note}")
+        c.go()
+    }
+}
+-- not read at all
+func counts(v: View[Holder], var c: Change) -> Int {
+    var n = 0
+    for s in v {
+        c.go()
+        n += 1
+    }
+    return n
+}
+-- read on another path than the call
+func either(v: View[Holder], var c: Change, change: Bool) {
+    for s in v {
+        if change {
+            c.go()
+        } else {
+            println("either {s.shape.label()} {s.note}")
+        }
+    }
+}
+-- a number read out of the element after the call is a value of its own
+func lengths(v: View[Holder], var c: Change) -> Int {
+    var n = 0
+    for s in v {
+        val before = s.note.len()
+        c.go()
+        n += before
+    }
+    return n
+}
+-- a copy made before the call owns what it holds
+func copies(v: View[Holder], var c: Change) {
+    for s in v {
+        val kept = s.note.upper()
+        c.go()
+        println("copy {kept}")
+    }
+}
+-- the list is added to and the loop is left before the view is read again
+func leaves(v: View[Holder], var c: Change) {
+    for s in v {
+        println("leaves {s.shape.label()} {s.note}")
+        c.go()
+        break
+    }
+}
+-- the call through the interface is in a lambda that a call of the loop
+-- runs: that call is the one that counts, and the variable is read before
+-- it
+var gd: Change = Doer()
+func run(f: func() -> Void) { f() }
+func by_lambda(v: View[Holder]) {
+    for s in v {
+        println("lambda {s.shape.label()} {s.note}")
+        run(func() { gd.go() })
+    }
+}
+func by_bound(v: View[Holder]) {
+    val change = func() { gd.go() }
+    for s in v {
+        println("bound {s.shape.label()} {s.note}")
+        change()
+    }
+}
+-- handed on: the same, one function further
+func outer(v: View[Holder], var c: Change) { read_first(v, c) }
+func main() {
+    var d: Change = Doer()
+    var a: Change = Adder()
+    read_first(xs.view(), d)
+    println("{counts(xs.view(), d)}")
+    either(xs.view(), d, false)
+    either(xs.view(), d, true)
+    println("{lengths(xs.view(), d)}")
+    copies(xs.view(), d)
+    outer(xs.view(), d)
+    by_lambda(xs.view())
+    by_bound(xs.view())
+    -- another list than the one that is changed, the variable read after
+    -- the call
+    for s in ys.view() {
+        d.go()
+        println("other {s.shape.label()} {s.note}")
+    }
+    leaves(zs.view(), a)
+    println("{zs.len()}")
+}
