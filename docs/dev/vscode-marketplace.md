@@ -170,9 +170,10 @@ tagged release. History: 8.0.0 (the packages of `v8.0.0-alpha`) was uploaded
 by hand on 2026-12-15. Of 8.0.1, `darwin-arm64` and `linux-x64` were uploaded
 by hand and `darwin-x64` and `win32-x64` by the workflow, started by hand
 (run 49699754485, 2026-12-16), which proved the token exchange and the
-upload. 9.0.0 (the packages of `v9.0.0-alpha`) is not uploaded: nothing
-started the workflow for that release, and whether to start it by hand is
-decided on #2678.
+upload. 9.0.0 (the packages of `v9.0.0-alpha`) was uploaded for the four
+targets on 2026-12-22 by the workflow, started by hand (dry run 51081909967,
+then run 51082131969), because nothing had started it for that release
+(#2678).
 
 ### What the workflow does
 
@@ -242,7 +243,7 @@ the Release run of the `release` event failed in `test`, and the run that
 built the packages (50783117430, 2026-12-21) was started by hand and ended
 `failure`, because one macOS job was never given a runner (#2678). Every
 **Publish extension** run after the two was `skipped`, as the conditions
-below say. The next tagged release whose Release run succeeds as a whole is
+below say, until it was started by hand. The next tagged release whose Release run succeeds as a whole is
 the first run of this start; step 9 of the
 [release runbook](release-runbook.md) says what to look at.
 
@@ -253,11 +254,13 @@ that same run: it built and attached the four packages of 9.0.0, and
 ### What stops automatic publishing
 
 - **The Release run did not end with `success` as a whole.** Any failed or
-  cancelled job counts, including a macOS job that was never given a runner.
-  `plan` does not run, and nothing is published.
+  cancelled job counts, including a macOS job that was never given a runner
+  (#2707). `plan` does not run, and nothing is published.
 - **Release was started by hand** (`workflow_dispatch`) instead of by
   publishing the release: only a run for the `release` event starts
-  publishing.
+  publishing. A last job of `release.yml` that starts it for such a run is
+  written and waits on #2678 for a push that may change workflow files;
+  until it is there, start Publish extension by hand as below.
 - **A repackaging**: no Release run happens, so nothing starts the workflow.
 - **`plan` refuses**: a package is missing or does not match its `.sha256`
   or the tag, the tag is not the commit the Release run built, the release
