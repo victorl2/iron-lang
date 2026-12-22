@@ -1,0 +1,49 @@
+-- B3 (#2747): an element reached through a view is borrowed by a call until
+-- it returns, and the callee changes what the view is a view of.
+-- The element is given to a function that keeps the pointer in another
+-- parameter and returns a pointer to that parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    var items: [String]
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+var ys: [Holder] = [Holder(3), Holder(4)]
+var zs: [Holder] = [Holder(5), Holder(6)]
+func chg() { for i in range(40) { xs.push(Holder(i)) } }
+interface Change { func go() -> Void }
+object Doer impl Change {
+    val k: Int
+    func go() -> Void { chg() }
+}
+var doer: Change = Doer(1)
+var spare: Holder = Holder(50)
+object Keep {
+    var p: *Holder
+    init(p: *Holder) { self.p = p }
+}
+func fill_keep(var k: Keep, p: *Holder) -> *Keep {
+    k.p = p
+    return k
+}
+func use_keep(k: *Keep) {
+    chg()
+    println(k.p.shape.label().upper())
+}
+//iron:borrow
+func main() {
+    val v = xs.view()
+    var k = Keep(spare)
+    use_keep(fill_keep(k, v[0]))
+}

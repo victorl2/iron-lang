@@ -1,0 +1,1 @@
+error[E0377]: cannot call `walk` here: it changes list `xs` while it has a pointer to one of its elements in use

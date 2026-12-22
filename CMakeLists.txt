@@ -4153,6 +4153,25 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewelem;PF_BORROW_MEMCHECK=1")
     endif()
+    # An element reached through a view that a call borrows until it
+    # returns, while the callee changes what the view is a view of (#2747):
+    # a list, a list in an object, a list in an element; the element given
+    # to a pointer parameter, a field of it, a receiver, a `var`
+    # parameter; the view bound to a `val`, sliced, a `var` assigned on a
+    # branch, a parameter, the parameter of a lambda; the change made by
+    # the callee, a function it calls, one it is given, a closure, through
+    # an interface. A break that the checker accepts, a break that
+    # valgrind does not see and a near miss that is rejected or does not
+    # run clean all fail. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewcall
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewcall 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewcall_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewcall PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewcall;PF_BORROW_MEMCHECK=1")
+    endif()
     # A view held behind a handle by a closure that outlives the function
     # that wrote it and captured the handle as a parameter, read after a
     # change under a global or a second parameter that the caller makes the
@@ -4490,6 +4509,21 @@ if(Python3_EXECUTABLE)
     set_tests_properties(test_view_mut_given_matrix PROPERTIES
         LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
         PASS_REGULAR_EXPRESSION "view_mut_given OK")
+    # An element reached through a view is held by the call that borrows
+    # it (#2747): every way a call borrows an element by every way the view
+    # is reached and every change the callee makes, against the verdict of
+    # the same program with the list named, and built and run under
+    # valgrind when it is accepted. One program in five here (and every
+    # reference row); the whole matrix (matrix.py without --stride) when
+    # the hold of a call or of a view changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_view_element_call_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/view_element_call/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_element_call_matrix -j 4 --stride 5)
+        set_tests_properties(test_view_element_call_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "view_element_call_matrix (OK|SKIPPED)")
+    endif()
     # The copy a loop over an array of fixed size or a bounded vector reads
     # owns what it copied (#2136): every kind of element such a copy is
     # made for, by container, where the array is, the route of the change,

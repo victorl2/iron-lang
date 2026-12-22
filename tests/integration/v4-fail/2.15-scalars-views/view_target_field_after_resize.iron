@@ -1,0 +1,22 @@
+-- The target of an assignment is reached through a writable view, and the
+-- value that is assigned resizes the list the view is of: the value is
+-- stored where the view points, after the list has moved (#2747). E0370 on
+-- every build, as for `m[0] = xs.pop()`.
+-- Here a field of the element is assigned.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    var items: [String]
+    var n: Int
+    init(i: Int) {
+        self.note = name(i + 10)
+        self.items = [name(i + 20), name(i + 30)]
+        self.n = i
+    }
+}
+func main() {
+    var xs = [Holder(1), Holder(2), Holder(3)]
+    var m = xs.view_mut()
+    m[0].note = xs.pop().note
+    println(xs[0].note)
+}

@@ -34,13 +34,28 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
  * iterable, may hold there was made. Once or more for a pair, on any pass
  * of the flow; the pairs of `at` are complete when the flow has settled,
  * which is before `live` and `given` are told anything (#2721).
- * Nothing is reported. */
+ * Nothing is reported.
+ *
+ * `holds` (may be NULL) says whether the call `event` borrows its operand
+ * `operand`, a place, until it returns (a pointer or `var` parameter, a
+ * receiver, a value that is lent and not copied). When the place is
+ * reached through a view (`v[i].f`), every value that view may be is read
+ * when the call returns: the call is asked about it as about any view made
+ * before, and `live` is told for the call itself, with `held` set (#2747). */
 typedef struct Iron_ViewLive {
     void *ctx;
     bool (*may_change)(void *ctx, Iron_Node *event, Iron_Node *origin);
-    void (*live)(void *ctx, Iron_Node *event, Iron_Node *origin);
+    void (*live)(void *ctx, Iron_Node *event, Iron_Node *origin, bool held);
     void (*given)(void *ctx, Iron_Node *event, Iron_Node *operand, Iron_Node *origin);
     void (*element)(void *ctx, Iron_Node *at, Iron_Node *origin);
+    bool (*holds)(void *ctx, Iron_Node *event, Iron_Node *operand);
+    /* May the result of the call `call` hold a pointer to what its operand
+     * `operand` lends it (it returns the pointer it was given, or
+     * something that keeps it)? Asked for an operand that is itself a call
+     * (`use(first(v[0]))`): the result then stands for what that call
+     * borrowed. NULL: taken to be so whenever the type of the result can
+     * hold a pointer. */
+    bool (*carries)(void *ctx, Iron_Node *call, Iron_Node *operand);
 } Iron_ViewLive;
 
 void iron_view_live(Iron_Program *program, Iron_Node *root, Iron_Arena *arena,

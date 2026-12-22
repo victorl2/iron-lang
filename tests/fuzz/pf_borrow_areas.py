@@ -202,6 +202,11 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            that grows, a list in an element that is lost, a bounded
            vector that loses elements. See area_viewread.
 
+  viewcall  an element reached through a view that a call borrows until
+           it returns (a pointer or `var` parameter, a receiver), while the
+           callee changes what the view is a view of (#2747). See
+           area_viewcall.
+
   builder  a StringBuilder changed under a copy of its bytes or a view of
            its buffer (#2344): in an element of a list, an array of fixed
            size or a bounded vector under the loop that reads the element,
@@ -9755,6 +9760,175 @@ AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': are
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
 # pinned 1)
 WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3, 'views': 2, 'comptime': 2, 'stdlib': 2}
+def area_viewcall(g):
+    """An element reached through a view that a call borrows until it
+    returns, while the callee changes what the view is a view of (#2747).
+    A call that is given the address of an element of a list holds the
+    list; reached through a view (`v[0]`) the element started no hold, and
+    a view pins nothing, so the callee read freed memory.
+
+    `src` is what the view is of: `list` (a global list of objects),
+    `field` (a list in a global object), `inner` (a list in an element of a
+    global list). `operand` is how the call borrows the element: its
+    address for a pointer parameter (`ptr`), the address of a field of it
+    (`ptr_field`), the receiver of a method (`receiver`), a `var` parameter
+    (`var_param`); the last two write, and take a `var` view. `vk` is the
+    view: bound to a `val`, a `slice`, a `var` bound once, a `var` assigned
+    on a branch (`var2`), a parameter of a function that makes the call
+    (`param`), the parameter of a lambda that a function calls with a view
+    (`lambda`). `via` is who makes the change while the callee has the
+    element: the `callee` itself, a function it calls (`callee2`), a
+    function it is `given` by name, a `closure` it is given, a method it
+    calls through an interface (`iface`). `change`: the list `grow`s, is
+    `clear`ed or `replace`d, the object around it is replaced (`around`),
+    the list around the element loses it (`outer_clear`).
+
+    `g.expect`: `checker` for a break, which a default build accepts, the
+    checker rejects (E0377) and which reads freed memory when it runs
+    (PF_BORROW_MEMCHECK; a list that is `clear`ed leaves its slots zeroed
+    and reads none, `g.stale_only`); `safe` for a near miss, accepted in
+    every mode and clean: `other` (the twin of the source is changed),
+    `after` (the change is made when the call has returned and the view is
+    not read again), `inplace` (a field of the element is given another
+    value where it sits, under a pointer)."""
+    g.family = 'elemwrite'
+    src = g.pick('list', 'list', 'field', 'inner')
+    operand = g.pick('ptr', 'ptr', 'ptr_field', 'receiver', 'var_param')
+    vk = g.pick('val', 'val', 'slice', 'var', 'var2', 'param', 'lambda')
+    via = g.pick('callee', 'callee', 'callee2', 'given', 'closure', 'iface')
+    near = g.pick(None, None, None, None, 'other', 'after', 'inplace')
+    writes = operand in ('receiver', 'var_param')
+    if writes and vk not in ('var', 'var2'):
+        vk = g.pick('var', 'var2')
+    if near == 'other' and vk == 'var2':
+        # the `var` is a view of the twin on the other branch
+        vk = 'var' if writes else 'val'
+    if near == 'inplace' and writes:
+        # a value that is written in place is held by the rule of the
+        # operands as well (#1522)
+        operand = 'ptr'
+        vk = 'val'
+
+    top(g, 'func vcname(i: Int) -> String {\n'
+           '    return "name number {i} long enough for the heap"\n}')
+    top(g, 'func vcflag() -> Bool {\n    return true\n}')
+    if src == 'list':
+        decl, of = 'var {R}: [VCItem] = [VCItem(1), VCItem(2)]', '{R}'
+        changes = {'grow': 'for k in range(64) {\n    {R}.push(VCItem(k))\n}',
+                   'clear': '{R}.clear()', 'replace': '{R} = [VCItem(7)]'}
+        inplace = '{R}[0].note = vcname(9)'
+        holders = ''
+    elif src == 'field':
+        decl, of = 'var {R}: VCBook = VCBook(1)', '{R}.rows'
+        changes = {'grow': 'for k in range(64) {\n    {R}.rows.push(VCItem(k))\n}',
+                   'replace': '{R}.rows = [VCItem(7)]', 'around': '{R} = VCBook(5)'}
+        inplace = '{R}.rows[0].note = vcname(9)'
+        holders = ('object VCBook {\n    var rows: [VCItem]\n    init(i: Int) {\n'
+                   '        self.rows = [VCItem(i), VCItem(i + 1)]\n    }\n}')
+    else:
+        decl, of = 'var {R}: [VCRow] = [VCRow(1), VCRow(4)]', '{R}[0].items'
+        changes = {'grow': 'for k in range(64) {\n    {R}[0].items.push(VCItem(k))\n}',
+                   'outer_clear': '{R}.clear()', 'replace': '{R} = [VCRow(9)]'}
+        inplace = '{R}[0].items[0].note = vcname(9)'
+        holders = ('object VCRow {\n    var items: [VCItem]\n    init(i: Int) {\n'
+                   '        self.items = [VCItem(i), VCItem(i + 1)]\n    }\n}')
+    change = g.pick(*sorted(changes))
+    what = inplace if near == 'inplace' else changes[change]
+    work = what.replace('{R}', 'vctwin' if near == 'other' else 'vcsrc')
+
+    # what the callee runs before it reads what it was given, its extra
+    # parameter and the argument for it
+    xtype, xarg = None, None
+    if near == 'after':
+        run = 'val n = vcflag()\nprintln("{n}")'
+    elif via == 'callee':
+        run = work
+    elif via == 'callee2':
+        run = 'vcwork()'
+    elif via == 'iface':
+        run = 'vcstep.run()'
+    else:
+        run, xtype = 'f()', 'func() -> Void'
+        xarg = 'vcwork' if via == 'given' else 'func() {\n    vcwork()\n}'
+    xp = f'f: {xtype}' if xtype else ''
+
+    method = ''
+    if operand == 'receiver':
+        method = (f'    func poke({xp}) {{\n        {ind(run, 2)}\n        self.note = vcname(5)\n'
+                  '        println(self.tag.upper())\n    }\n')
+    # (The functions below name the lists, and the callee names them.)
+    late = []
+    late.append('func vcwork() {\n    ' + ind(work) + '\n}')
+    if via == 'iface' and near != 'after':
+        late.append('interface VCStep {\n    func run() -> Void\n}\n'
+                    'object VCSwap impl VCStep {\n    var n: Int\n    init() {\n        self.n = 1\n'
+                    '    }\n    func run() -> Void {\n        self.n += 1\n        vcwork()\n    }\n}')
+        late.append('var vcstep: VCStep = VCSwap()')
+    top(g, 'object VCItem {\n    var tag: String\n    var note: String\n    init(i: Int) {\n'
+           '        self.tag = vcname(i)\n        self.note = vcname(i + 10)\n    }\n' + method + '}')
+    if holders:
+        top(g, holders)
+    top(g, decl.replace('{R}', 'vcsrc'))
+    top(g, decl.replace('{R}', 'vctwin'))
+    for text in late:
+        top(g, text)
+    more = (', ' + xp) if xp else ''
+    if operand == 'ptr':
+        top(g, f'func vcuse(p: *VCItem{more}) {{\n    {ind(run)}\n    println(p.tag.upper())\n}}')
+        call = 'vcuse({E}{A})'
+    elif operand == 'ptr_field':
+        top(g, f'func vcuse(p: *String{more}) {{\n    {ind(run)}\n    println(p.upper())\n}}')
+        call = 'vcuse({E}.tag{A})'
+    elif operand == 'var_param':
+        top(g, f'func vcuse(var p: VCItem{more}) {{\n    {ind(run)}\n    p.note = vcname(5)\n'
+               '    println(p.tag.upper())\n}')
+        call = 'vcuse({E}{A})'
+    else:
+        call = '{E}.poke({A})'
+
+    def the_call(v, arg):
+        a = '' if arg is None else (arg if operand == 'receiver' else ', ' + arg)
+        return call.replace('{E}', v + '[0]').replace('{A}', a)
+
+    view = 'view_mut' if writes else 'view'
+    vt = 'ViewMut[VCItem]' if writes else 'View[VCItem]'
+    take = of.replace('{R}', 'vcsrc') + f'.{view}()'
+    twin = of.replace('{R}', 'vctwin') + f'.{view}()'
+    g.tag('viewcall', src, operand, vk, via, change, near or 'breaks')
+    b = Body()
+    if vk == 'param':
+        # the function that is given the view hands on the function it was
+        # given
+        top(g, f'func vcwalk(v: {vt}{more}) {{\n    '
+               + ind(the_call('v', 'f' if xtype else None)) + '\n}')
+        b.line(f'vcwalk({take}' + (', ' + xarg if xtype else '') + ')')
+    elif vk == 'lambda':
+        top(g, f'func vcgive(g: func({vt}) -> Void) {{\n    g({take})\n}}')
+        b.line(f'vcgive(func(v: {vt}) {{\n    ' + ind(the_call('v', xarg)) + '\n})')
+    else:
+        if vk == 'val':
+            b.line(f'val vw = {take}')
+        elif vk == 'slice':
+            b.line(f'val vw = {take}.slice(0, 1)')
+        elif vk == 'var':
+            b.line(f'var vw = {take}')
+        else:
+            b.line(f'var vw = {twin}')
+            b.open('if vcflag()')
+            b.line(f'vw = {take}')
+            b.close()
+        b.line(the_call('vw', xarg))
+    if near == 'after':
+        b.line('vcwork()')
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    g.stale_only = src == 'list' and change == 'clear' and not g.safe
+    return b
+
+
 OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 # Areas drawn only when PF_BORROW_AREAS names them, so that the programs of
 # the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
@@ -9784,6 +9958,7 @@ OWN['viewenum'] = area_viewenum
 OWN['viewlambda'] = area_viewlambda
 OWN['viewelem'] = area_viewelem
 OWN['viewblock'] = area_viewblock
+OWN['viewcall'] = area_viewcall
 
 
 def choose(g):

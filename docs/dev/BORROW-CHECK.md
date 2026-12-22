@@ -9690,6 +9690,145 @@ calls a function and a slice of a slice as views, and
 `compile_fail/borrow/view_read_by_function_value_loop_slice.iron` is
 that first one, still rejected.
 
+### An element reached through a view is held by the call that borrows it (#2747)
+
+A call that is given the address of an element of a growable list (a `*T`
+parameter, a `var` parameter, the receiver of a method the code names, a
+part of a value that is lent and not copied) holds the list until it
+returns (`start_call`, `element_lists`): a callee that adds to the list is
+E0377, and at run time the list is pinned. The same element reached
+through a view, `use(v[0])` with `val v = xs.view()` or with `v` a view
+parameter, started no hold: `element_lists` looked for a growable list in
+the path and the type of `v` is a view. A view pins nothing, so the callee
+read its parameter in the buffer the list had left, accepted in every
+mode, with no stop at run time.
+
+Two things hold it now, and each covers what the other cannot name:
+
+- **The list the view is a view of** (`element_lists`). `v[i]` with `v` a
+  view is an element of what `view_list` says it is a view of, as it is for
+  `place_of` since #2204, and the call holds that list as it holds `xs` for
+  `xs[i]` (`HOLD_ELEMENT`): the same comparisons, the same messages, the
+  same clash for the callers when the root is a parameter. A view
+  parameter is held as a growable list of the caller's. This is exact for a
+  view with one name and says nothing for one without (a `var` view that
+  is assigned, the view parameter of a lambda).
+- **The view itself** (`held_views` in `view_check.c`). For the flow of
+  #2228 a call that borrows an operand reached through a view reads that
+  view when it returns: after the call was asked about the views made
+  before it (`ask_source`), the values the view may be are read
+  (`read_view`), and the client is told `live(call, origin, held)` for the
+  call itself. The second walk then holds those views at that call
+  (`views_live_at`) and compares them with what the callee does as it
+  compares a view that is read after the call: the callee's Effects, what
+  it changes through an interface (`routed_changes`), a function it is
+  given by name or as a lambda, a function this function was given and
+  hands on (`Clash.runs`), and for a view parameter the clash that the
+  call which gives the view places on its argument. A view expression that
+  is no name (`xs.view().slice(0, 2)[0].poke()`) keeps its value in its
+  slot until the call has run (`FnCtx.kept`); it was dropped where it was
+  indexed. The report says so: "the view is taken here, and the call
+  borrows an element of it until it returns" (`Hold.lent`).
+
+**What a borrowed operand is** (`held_views`), for a place reached through
+a view:
+
+| The operand | Held when |
+|---|---|
+| a place whose address is taken for a pointer parameter (`use(v[0])`, `use(v[0].note)`) | always: an implicit address is a pointer whoever receives it |
+| a place given to a `var` parameter or to a parameter whose value is lent and not copied | the structural rule says so (`Iron_ViewLive.holds`, `view_call_holds`, which asks `borrowed_place`, the test `start_call` makes for a list); for `T(...)` the parameters are those of the `init` |
+| the receiver of a method (`v[0].poke()`, `m[0].items.push(e)`, `v[0].items.map(f)`) | always, also for a method of the library or of an interface: with the list by its name the rule of the operands holds those (#1522), and that rule does not follow a view |
+| a call whose result can hold a pointer (`use(first(v[0]))`), or a field or an element of such a result (`use(mk(v[0]).p)`) | for each operand of the inner call that its summary says the result carries (`Iron_ViewLive.carries`, `view_call_carries`: `to_result`, and for an `init` what it keeps in `self`; yes also where the callee keeps the parameter in a global or in another parameter, or has a lambda that captures more than numbers and strings, since the pointer can come back in the result by a way `to_result` does not follow (`g.p = p` and `return g.p`, `val f = func() -> *T { return p }` and `return f()`); yes where no summary speaks: a function value, a method of the library other than `copy()`, a construction field by field). `carries_pointer` asks the type first: a result of numbers and strings holds nothing |
+| a list or tuple literal, an enum value (`take([v[0], v[1]])`, `take(Carried.P(v[0]))`), or a field or an element of one (`use([first(v[0])][0])`) | for the elements that are themselves such operands: a literal holds what its elements hold. An element read by value is a copy |
+
+A result that is made new (`xs.push(twin(v[0]))` with `twin` returning an
+object it built) holds nothing: the summary of `twin` has no `p>result`.
+
+**An assignment under a view.** `m[0].note = e` and `m[0].items[0] = e`
+store where the view points after `e` was evaluated, so the view is read
+by the assignment. The flow read it for `m[0] = e` only (the target is an
+index of the view); a target deeper under the view is read now too
+(`view_stmt`), for both readers: `m[0].note = xs.pop().note` is E0370 on
+every build as `m[0] = xs.pop()` was, and `m[0].note = next()` with a
+`next` that adds to `xs` is E0377 with the checker. This is the one change
+of the always-on check, and it has the coarseness that check has for the
+two statements `val s = e`, `m[0].note = s` (a method called on something
+rooted at the name of the source counts as a change of it).
+
+**What is stricter than the list by its name.** A callee that changes the
+list through an interface under a pointer to an element is accepted with
+the list named and stopped by the pin (`routed_changes` asks views only).
+Through a view it is E0377: there is no pin to stop it. A result that
+carries the pointer and is used as an operand (`use(first(xs[0]))`,
+`use(mk(xs[0]).p)`) is accepted with the list named, stopped by the pin
+for the first and not at all for the second (#2754); through a view both
+are E0377.
+
+**Not closed.**
+
+- A kept pointer: `val p: *T = v[0]`, `val q = first(v[0])`, `val k =
+  mk(v[0])`, then a change, then a read. With the list by its name the
+  first is E0330 and the other two E0376 (the pointer was lent for the
+  call); through a view all three are accepted and read freed memory.
+  Whether that is those two rules or a hold of the pointer as a view is
+  asked on #2747. The same question holds every other way a pointer
+  outlives the call it was given to: kept by the callee in another
+  argument or in a global and read by a later operand or statement
+  (`use2(stash(k, v[0]), k)`, by name E0376), bound by a `for` over the
+  result, by a `match` arm, by a tuple pattern.
+- What the rule of the operands in use holds for a list by its name and
+  not through a view (#2734): a value that is lent and not copied
+  (`use(v[0].items)`, `use(v[0])` with an object that owns a list, an
+  interface value), a value read by value beside a later operand that
+  changes the list, a subscript whose index changes it, a `match` on the
+  element; and a receiver of a method of the library when the change gives
+  the element another value where it sits or changes a list inside it,
+  which a view of the outer list is not ended by. None of the last group
+  reads freed memory: the inner list is pinned, or the value was copied.
+- A pointer into a list inside the element (`use(v[0].items[0])`) under a
+  callee that replaces the element, where the view has no one name: the
+  call holds the view and not the place under it. Stopped by the pin of
+  the inner list (#2751).
+- A default build: the rule is the checker's, as every rule of a view
+  against a callee is.
+
+**Coarse, as the rule for the list is.** The callee is not asked whether
+it reads its parameter after the change, nor which element it was given:
+`use(w[1])` with `w` a view of `xs[0].items` and a callee that adds to
+`xs` is rejected, as `use(xs[0].items[1])` is.
+
+**Tests.** `tests/integration/view_element_call/matrix.py`
+(`test_view_element_call_matrix`): 5 ways a call borrows an element (and
+the 3 lent ones of #2734) by 12 ways the view is reached (a `val`, a
+slice, a slice of a `val`, a `var` bound once, a `var` assigned on a
+branch, a parameter, a parameter handed on, the result of a function, the
+parameter of a lambda, and three views without a name) by 9 changes (the
+list grown by the callee, by a function it calls, through an interface, by
+a function given by name or as a lambda; the element replaced; the list
+cleared; two near misses), 693 programs. Each is compared with the same
+program with the list named: rejected there, it is rejected through the
+view or is a listed gap with its issue; accepted through the view, its
+default build runs clean under valgrind. With the compiler before the
+change (`--expect-unheld`) 182 cells that are rejected now were accepted,
+120 of them with an invalid read. 24 fixtures
+`tests/compile_fail/borrow/view_read_by_call_element_*` and
+`view_read_by_assign_target_*` (E0377 in the three modes;
+`borrow_view_read_memcheck.sh` builds each without the hint and finds the
+invalid read), three of
+`tests/integration/v4-fail/2.15-scalars-views/view_target_*_after_resize`
+(E0370 on every build), the near misses of
+`borrow_accept/view_call_element_near_misses.iron` (another list changed,
+the element given another value where it sits, a change after the call,
+a view of an array of fixed size, a method of the library and an
+assignment beside a function that changes another list, a result that is
+made new, a copy of the element; accepted in the three modes, clean with leak checking in two
+builds), and the area `viewcall` of the generated test
+(`prog_fuzz_borrow_viewcall`): of seeds 1 to 300, 186 are breaks, which
+the compiler before the change accepts and this one rejects. Three rounds
+of probing by hand (about 1,000 programs) found the rows of the table above
+beyond the first two; what they found and is not closed is in the list
+above with its issue.
+
 ### Globals of a library in its consumers (#1612)
 
 A stub declares the `pub` globals of its library, so a consumer names
