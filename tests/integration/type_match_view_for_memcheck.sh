@@ -67,8 +67,8 @@ for f in "${TESTS}"/integration/type_match_view_for/*.iron; do
     done
     (cd "${work}" && cp "${f}" "${name}.iron" && "${IRONC}" build --emit-c "${name}.iron" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
-    grep -qE 'iron_(match|round)_hold\(' "${work}/.iron-build/${name}.c" ||
-        fail "neither an arm nor a round holds the element of the subject: ${f}"
+    grep -qE 'iron_(match_hold|round_hold|match_hold_round)\(' "${work}/.iron-build/${name}.c" ||
+        fail "neither an arm, a round nor the loop holds the element of the subject: ${f}"
     # The arm of a loop over a list of interface values reads the variable
     # the round keeps: a hold of its own by the element's entry in the
     # order of the list is a hold of whatever the entry has by then (#2493).

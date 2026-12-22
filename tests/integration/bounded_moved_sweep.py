@@ -8,18 +8,21 @@ The readers are the ones generated code holds by the address of the element:
 
   lent   an interface value given by value to a function that runs the change
   match  the subject of a match on an enum, read in the arm
-  for    the element a `for` loop over the vector is reading in an arm,
-         for a list of interface values (`for_iface`); the loop over a
-         vector of enums reads a copy of the vector that owns what it
-         copied (#2136), so its arm holds nothing in the vector and no
-         operation stops it (`for`)
+  for    a `for` loop over the vector that reads one element in an arm.
+         The loop over a vector of enums reads a copy of the vector that
+         owns what it copied (#2136), so nothing is held in the vector and
+         no operation stops it (`for`). The loop over a vector of interface
+         values holds the place of every element it has still to read,
+         the one in the arm and the ones behind it (`for_iface`, #2136)
   view   an arm of a type match on a `var` parameter given the element
 
 A model follows where the element goes. `remove` and `insert` shift it, and
 the reader goes on reading the value it had; the assignment of the element
 and `clear()` release it, which parks it for the reader; `remove` and `pop`
 of the element itself, while the reader still holds it, stop the program
-(`remove() of an element that is in use`). Every sequence that does not stop
+(`remove() of an element that is in use`), and for the loop over interface
+values so do `remove` and `pop` of an element the loop has not reached yet.
+Every sequence that does not stop
 is one scenario of one program per reader, whose output the model predicts
 (what the reader read, then the vector); a sample of the sequences that stop
 is one program each. All of it runs under valgrind: no memory error, no
@@ -141,20 +144,21 @@ OPS = ([('remove', k) for k in range(4)] + [('insert', k) for k in range(5)] +
 
 def apply(vec, held, op, fresh):
     """The vector after `op`, or None when the operation is out of range.
-    `held` is the id the reader still holds in the vector, or None.
+    `held` are the ids the reader still holds in the vector.
     Returns (vec, held, stops)."""
     vec = list(vec)
+    held = set(held)
     name = op[0]
     if name == 'remove':
         if op[1] >= len(vec):
             return None
         gone = vec.pop(op[1])
-        return vec, held, gone == held and held is not None
+        return vec, held, gone in held
     if name == 'pop':
         if not vec:
             return None
         gone = vec.pop()
-        return vec, held, gone == held and held is not None
+        return vec, held, gone in held
     if name == 'insert':
         if op[1] > len(vec) or len(vec) >= CAP:
             return None
@@ -166,11 +170,10 @@ def apply(vec, held, op, fresh):
         vec.append(fresh)
         return vec, held, False
     if name == 'clear':
-        return [], None, False
+        return [], set(), False
     if op[1] >= len(vec):
         return None
-    if vec[op[1]] == held:
-        held = None
+    held.discard(vec[op[1]])
     vec[op[1]] = 0
     return vec, held, False
 
@@ -194,15 +197,18 @@ def op_text(kind, op, fresh):
 # The readers that read a copy of their own: nothing they hold is in the
 # vector, and no operation on it stops them.
 OWNED = ('for',)
+# The readers that hold every element from theirs on: a loop that has
+# still to read them.
+REST = ('for_iface',)
 
 
-def scenarios(owned=False):
+def scenarios(owned=False, rest=False):
     """(r, ops, final vector or None when the sequence stops, stopping op index)."""
     out = []
     for n in (1, 2):
         for ops in itertools.product(OPS, repeat=n):
             for r in range(len(START)):
-                vec, held, ok, stop = list(START), START[r], True, None
+                vec, held, ok, stop = list(START), set(START[r:] if rest else [START[r]]), True, None
                 for i, op in enumerate(ops):
                     res = apply(vec, held, op, 7 + i)
                     if res is None:
@@ -271,7 +277,7 @@ def main():
     failed = 0
     ran = stopped = 0
     for reader in READERS:
-        cases = scenarios(reader in OWNED)
+        cases = scenarios(reader in OWNED, reader in REST)
         runs = [c for c in cases if c[3] is None]
         stops = [c for c in cases if c[3] is not None]
         src, expected = program(reader, runs)

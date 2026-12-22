@@ -68,7 +68,8 @@
 #     by a method called through an interface or a function value; or an
 #     element is ended after the round is done with its variable, and the
 #     next round reads it as the loop copied it.
-#     Built without the rule, all nine read freed memory (#2136).
+#     Built without the rule, all nine read freed memory until the loop
+#     kept what its copy names (#2136).
 #     for_element_builder* and for_element_by_builder_* (#2344): the
 #     element holds a `StringBuilder`, or is one, that is added to,
 #     finished or given another value under the loop, by the body of the
@@ -134,6 +135,12 @@
 #       the loop keeps what every element owns, a string replaced is read
 #       as it was, what is behind a list, a table or a lock as it is now,
 #       and an element the loop has finished with is replaced whole.
+#   borrow_accept/for_array_holds.iron   the same where the elements are
+#       or hold an interface value, or an enum whose copy makes another
+#       value beside a list (#2136): the loop holds the places of those
+#       parts, a value replaced there is read as it was, a large
+#       implementor changed where it is as it is now, the list the array
+#       lies in grows, and a finished element is removed from the vector.
 #   borrow_for_element_stops/*.iron   the same where the element is or owns a
 #       list and the variable, a view bound from it or a pointer into it
 #       is read after the change, or the element is or owns a box
@@ -225,14 +232,14 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
             expect=guarded ;;
         # A local array assigned by the body of its own loop: an error of
         # every build, built here with --no-borrow-check, and the store of
-        # a local is no reason for the loop to own its copy (#2136). A
-        # loop over a part of the variable of a loop nothing keeps (an
-        # array whose elements hold an interface value) takes no copy
-        # either: it reads freed memory and frees nothing twice. (Where
-        # the outer elements own a list the outer copy keeps them, and
-        # for_element_by_array_in_pinned_variable runs clean.)
+        # a local is no reason for the loop to own its copy (#2136).
+        # (for_element_by_array_in_unkept_variable, a loop over a part of
+        # the variable of a loop over an array whose elements hold an
+        # interface value: the outer loop holds the places of those parts
+        # and keeps what they own, so the inner loop takes its copy and
+        # the fixture runs clean, as for_element_by_array_in_pinned_variable
+        # does.)
         for_element_fixed_array_replaced|\
-        for_element_by_array_in_unkept_variable|\
         for_element_builder*|for_element_by_builder_*|\
         for_element_by_interface_view_param_loop_pop)
             expect=fails ;;
@@ -283,7 +290,7 @@ done
 [ "${called}" -ge 97 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -ge 78 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
 [ "${stopped}" -eq 13 ] || fail "${stopped} fixtures stopped at the pin, expected 13"
-[ "${unkept}" -eq 21 ] || fail "${unkept} fixtures not kept, expected 21"
+[ "${unkept}" -eq 20 ] || fail "${unkept} fixtures not kept, expected 20"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
@@ -291,7 +298,7 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_unpinned_near_misses for_round_keep function_value_field_list \
             for_round_ends_early builder_near_misses builder_lent_near_misses \
             for_round_held_parts for_round_nocopy_parts for_round_locks \
-            for_callee_chain_near_misses for_array_copy for_array_pins \
+            for_callee_chain_near_misses for_array_copy for_array_pins for_array_holds \
             for_round_drop_parts for_round_parked_parts for_round_parked_interface_part \
             for_round_parked_under_arm for_round_parked_whole; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"

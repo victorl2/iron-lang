@@ -401,6 +401,11 @@ typedef struct IronLIR_DropEntry_s {
 /* The round_glue of the same pin when a `for` variable is kept for the
  * round: `$hold_unpin` with call.pin_grows. */
 #define ROUND_GLUE_UNPIN_GROWS "$hold_unpin+grows"
+/* `$loop_unpin_at` and `$loop_unpin_rest` of a loop that also holds the
+ * places of the parts of its elements (LOOP_COPY_HOLDS): the glue ends
+ * those holds as well (call.loop_holds). */
+#define LOOP_GLUE_AT_HOLDS   "$loop_unpin_at+holds"
+#define LOOP_GLUE_REST_HOLDS "$loop_unpin_rest+holds"
 
 /* An owned temporary passed as a call argument, released / dropped after
  * the call (value is the rc value, or the slot holding the object). */
@@ -2873,15 +2878,30 @@ static bool round_drop_part(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, int depth) 
  * (for_element_note is not told about it), and what a round does to the
  * array is not seen by the loop, as it was not before.
  *
- * Not yet: an element that is or holds an interface value, or that holds
- * an enum whose copy is not a count beside a part that is not copied. A
- * call that is lent such a part of the variable and an arm that matches
- * it hold the part by its place in the array (#2191, #2202), and what is
- * released there is parked until the call or the arm ends. Under pins of
- * the loop the parked value could not be freed then, and programs that
- * run clean today would stop: the loop has to hold those places itself
- * for as long as it runs, by an address that stays good when the array
- * moves (#2136, still open for those). Their loop is as before.
+ *   LOOP_COPY_HOLDS  LOOP_COPY_PINS, for an element that is or holds, in
+ *       its own bytes, an interface value or an enum whose copy makes
+ *       another value beside a part that is not copied
+ *       (round_parts_held_by_place). The loop also holds the place of
+ *       every such part of every element where the array keeps it (the
+ *       second operand of `$loop_pin` names the array; the holds are those
+ *       of `$parts_hold`, #2326, keyed by the part in the slot): what is
+ *       released there while the loop runs is parked, and is released when
+ *       the round of its element ends or the loop is left, after the pins
+ *       on what it owns. So an element that is replaced whole, or whose
+ *       part is, goes on being read as it was, as in a round of a loop
+ *       over a list. A hold goes by the address of the place. An array in
+ *       an element of a list moves when the list grows or its elements
+ *       shift: those lists are pinned for the loop by the pin under which
+ *       a list may grow and its other elements may be inserted and removed
+ *       with the holds following (#2310, iron_list_grow_pin). Removing the
+ *       element the array is in, or clearing or freeing its list, stops
+ *       the program. A source that is no place the hold can name (a call,
+ *       an index that would have to run twice), and a parameter taken by
+ *       value, which is the function's own bytes, get LOOP_COPY_PINS alone:
+ *       a replacement that frees a buffer or a cell stops with the pin's
+ *       panic.
+ * Every round reads its element out of that slot, and a call or an arm in
+ * the round takes no hold of its own on the element in the array.
  *
  * The copy is a keep like that of a round: its start is marked with the
  * number of the keep, the read of each round out of it with round_aux,
@@ -2889,7 +2909,7 @@ static bool round_drop_part(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, int depth) 
  * the start of the loop and its ways out may change a place that is not a
  * local of the function. Such a loop compiles to the code it compiled to
  * before. */
-enum { LOOP_COPY_NONE = 0, LOOP_COPY_VALUE, LOOP_COPY_COUNTS, LOOP_COPY_PINS };
+enum { LOOP_COPY_NONE = 0, LOOP_COPY_VALUE, LOOP_COPY_COUNTS, LOOP_COPY_PINS, LOOP_COPY_HOLDS };
 
 static int loop_copy_kind(HIR_to_LIR_Ctx *ctx, Iron_Type *at) {
     Iron_Type *e = at;
@@ -2904,16 +2924,21 @@ static int loop_copy_kind(HIR_to_LIR_Ctx *ctx, Iron_Type *at) {
         kind = type_is_lent_kind(e) ? HOLD_LENT
              : type_needs_copy_fixup(e, ctx->program) ? HOLD_COPY : HOLD_NONE;
     /* An interface value, and an enum whose copy makes another value in a
-     * value that is not copied: a call that is lent such a part of the
-     * variable and an arm that matches it hold it by its place in the
-     * array, and what is released there is parked until they end. Pinned
-     * by the loop, the parked value could not be freed then; the loop
-     * would have to hold those places itself, for as long as it runs
-     * (#2136, still open for these). */
-    if (iron_type_held_interface(e) || round_parts_held_by_place(ctx, e, 0) != 0)
-        return kind == HOLD_COPY && !iron_type_lent_part(e) && !iron_type_nocopy_part(e) &&
-               !type_is_lent_kind(e) && !iron_lir_copy_runs_code(ctx->lir_module, e) &&
-               !iron_lir_drop_runs_code(ctx->lir_module, e) ? LOOP_COPY_VALUE : LOOP_COPY_NONE;
+     * value that is not copied: what is released at the place of such a
+     * part is parked for whatever holds the place. The loop holds those
+     * places itself for as long as it runs, so the parked value is let go
+     * after the loop's pins on what it owns (#2136). A part the walk of
+     * the generated code does not reach is not held, and its loop is as it
+     * was. */
+    int parts = round_parts_held_by_place(ctx, e, 0);
+    if (iron_type_held_interface(e) || parts != 0) {
+        if (kind == HOLD_COPY && !iron_type_lent_part(e) && !iron_type_nocopy_part(e) &&
+            !type_is_lent_kind(e) && !iron_lir_copy_runs_code(ctx->lir_module, e) &&
+            !iron_lir_drop_runs_code(ctx->lir_module, e))
+            return LOOP_COPY_VALUE;
+        if (parts & ROUND_PARTS_UNREACHED) return LOOP_COPY_NONE;
+        return (parts & ROUND_PARTS_HELD) ? LOOP_COPY_HOLDS : LOOP_COPY_PINS;
+    }
     /* What a `val` binding would not copy without cloning a buffer, or may
      * not copy at all: a list, a map, a set, a `Box`, a `nocopy` object,
      * a lock, a channel, or a value that holds one. */
@@ -2923,6 +2948,85 @@ static int loop_copy_kind(HIR_to_LIR_Ctx *ctx, Iron_Type *at) {
         return LOOP_COPY_VALUE;
     /* Kept by what it owns, and all of that is counted. */
     return LOOP_COPY_COUNTS;
+}
+
+/* The lists to pin for the holds a loop over the array at `source` takes
+ * on the parts of its elements (LOOP_COPY_HOLDS), innermost first. -1 when
+ * `source` is no place whose address the holds can go by: it is not a
+ * binding, a field or an element all the way down, or one of the lists it
+ * lies in cannot be read a second time to be pinned (an index that is
+ * computed below it, more lists than are pinned for one place). */
+static int loop_hold_lists(IronHIR_Expr *source, IronHIR_Expr **out, int max) {
+    if (!source || !operand_place_has_address(source) || narrowed_optional_binding(source)) return -1;
+    int growable = 0;
+    for (const IronHIR_Expr *e = source; e;) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            e = e->field_access.object;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
+            const IronHIR_Expr *ix = e->index.index;
+            if (!at || at->kind != IRON_TYPE_ARRAY || !ix ||
+                (ix->kind != IRON_HIR_EXPR_INT_LIT && ix->kind != IRON_HIR_EXPR_IDENT))
+                return -1;
+            if (at->array.size < 0 && !at->array.is_bounded) {
+                /* The columns of a `layout: soa` list do not carry the grow
+                 * pin: a hold in one would stop the list's next push. */
+                if (at->array.layout_hint == 1) return -1;
+                growable++;
+            }
+            e = e->index.array;
+        } else if (e->kind == IRON_HIR_EXPR_IDENT) {
+            break;
+        } else {
+            return -1;
+        }
+    }
+    if (growable > max) return -1;
+    int n = match_subject_lists(source, out, max);
+    return n == growable ? n : -1;
+}
+
+/* Whether `v`, the read of an array, names storage a hold can go by: a
+ * load of a slot of the function, or a field or an element reached from
+ * one, from a pointer or from a handle (emit_c.c, emit_vid_is_storage_path,
+ * which has the last word). A parameter taken by value is the function's
+ * own bytes: what its elements own is released where the caller keeps the
+ * array, and the caller keeps it for the call. */
+static bool value_reads_storage(IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
+    if (depth > 32 || v == IRON_LIR_VALUE_INVALID || (ptrdiff_t)v >= arrlen(fn->value_table)) return false;
+    IronLIR_Instr *in = fn->value_table[v];
+    if (!in) return false;
+    if (in->kind == IRON_LIR_LOAD) {
+        IronLIR_ValueId p = in->load.ptr;
+        IronLIR_Instr *slot = p != IRON_LIR_VALUE_INVALID && (ptrdiff_t)p < arrlen(fn->value_table)
+                              ? fn->value_table[p] : NULL;
+        return slot && slot->kind == IRON_LIR_ALLOCA && slot->alloca.alloc_type &&
+               slot->alloca.alloc_type->kind != IRON_TYPE_RC &&
+               slot->alloca.alloc_type->kind != IRON_TYPE_WEAK_RC &&
+               slot->alloca.alloc_type->kind != IRON_TYPE_PTR;
+    }
+    if (in->kind == IRON_LIR_GET_FIELD) {
+        IronLIR_ValueId obj = in->field.object;
+        IronLIR_Instr *od = obj != IRON_LIR_VALUE_INVALID && (ptrdiff_t)obj < arrlen(fn->value_table)
+                            ? fn->value_table[obj] : NULL;
+        const Iron_Type *ot = od ? od->type : NULL;
+        /* A parameter has no instruction: its type is in the signature. */
+        if (!od && obj != IRON_LIR_VALUE_INVALID && obj >= 1 && obj <= (IronLIR_ValueId)fn->param_count)
+            ot = fn->params[obj - 1].type;
+        if (ot && (ot->kind == IRON_TYPE_RC || ot->kind == IRON_TYPE_PTR)) return true;
+        if (fn->is_mut_receiver_method && obj == 1) return true;
+        return value_reads_storage(fn, obj, depth + 1);
+    }
+    if (in->kind == IRON_LIR_GET_INDEX) {
+        IronLIR_ValueId arr = in->index.array;
+        IronLIR_Instr *ad = arr != IRON_LIR_VALUE_INVALID && (ptrdiff_t)arr < arrlen(fn->value_table)
+                            ? fn->value_table[arr] : NULL;
+        const Iron_Type *at = ad ? ad->type : NULL;
+        if (!at || at->kind != IRON_TYPE_ARRAY) return false;
+        if (at->array.size < 0 && !at->array.is_bounded) return true;   /* a list: its buffer */
+        return value_reads_storage(fn, arr, depth + 1);
+    }
+    return false;
 }
 
 /* A value hold_kind gives no keep because a part of it is never copied (a
@@ -3394,8 +3498,7 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
         int from = blk->instr_count;
         if (strcmp(entry->round_glue, "$drop") == 0 || strcmp(entry->round_glue, "$lent_unpin_round") == 0)
             emit_lifecycle_glue_call(ctx, entry->round_glue, entry->alloca_id, span);
-        else if (strcmp(entry->round_glue, "$loop_unpin_at") == 0 ||
-                 strcmp(entry->round_glue, "$loop_unpin_rest") == 0) {
+        else if (strncmp(entry->round_glue, "$loop_unpin_", 12) == 0) {
             /* The pins of the copy a loop over an array owns: those of the
              * element of the round, by the index the round has, and those
              * of the elements no round has ended for. */
@@ -3408,10 +3511,13 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
             IronLIR_ValueId given = iron_lir_load(fn, blk, at ? entry->round_index : entry->round_done,
                                                   int_t, span)->id;
             IronLIR_ValueId gargs[2] = { entry->alloca_id, given };
-            IronLIR_Instr *gref = iron_lir_func_ref(fn, blk, entry->round_glue, NULL, span);
+            bool ends_holds = strchr(entry->round_glue, '+') != NULL;
+            IronLIR_Instr *gref = iron_lir_func_ref(fn, blk, at ? "$loop_unpin_at" : "$loop_unpin_rest",
+                                                    NULL, span);
             if (gref) {
                 IronLIR_Instr *call = iron_lir_call(fn, blk, NULL, gref->id, gargs, 2, NULL, span);
                 if (call) call->call.self_by_addr = true;
+                if (call) call->call.loop_holds = ends_holds;
                 if (at) {
                     IronLIR_ValueId one = iron_lir_const_int(fn, blk, 1, int_t, span)->id;
                     IronLIR_ValueId next = iron_lir_binop(fn, blk, IRON_LIR_ADD, given, one, int_t, span)->id;
@@ -10473,6 +10579,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         int loop_keep = 0;
         IronLIR_ValueId loop_copy = IRON_LIR_VALUE_INVALID;
         IronLIR_ValueId loop_done = IRON_LIR_VALUE_INVALID;   /* LOOP_COPY_PINS */
+        bool loop_holds = false;                              /* LOOP_COPY_HOLDS */
         {
             Iron_Type *it = source ? source->type : NULL;
             bool stage = ctx->stage_operand && ctx->stage_operand->kind == IRON_HIR_EXPR_IDENT &&
@@ -10505,12 +10612,44 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 int from = blk->instr_count;
                 int copy_kind = loop_copy_kind(ctx, it);
                 bool counts = copy_kind == LOOP_COPY_COUNTS;
-                bool pins = copy_kind == LOOP_COPY_PINS;
-                iron_lir_store(fn, blk, slot, iterable_val, span);
-                if (emit_lifecycle_glue_call(ctx, pins ? "$loop_pin" : counts ? "$lent_pin_round" : "$copy",
-                                             slot, span) &&
-                    ctx->current_block == blk) {
+                bool pins = copy_kind == LOOP_COPY_PINS || copy_kind == LOOP_COPY_HOLDS;
+                /* The places of the parts the loop holds are named by the
+                 * read of the array; the lists the array lies in are
+                 * pinned first, by the pin that follows a list that grows
+                 * (loop_hold_lists). */
+                IronHIR_Expr *hold_lists[4];
+                int hold_list_count = copy_kind == LOOP_COPY_HOLDS
+                                      ? loop_hold_lists(source, hold_lists, 4) : -1;
+                bool holds = hold_list_count >= 0 && value_reads_storage(fn, iterable_val, 0);
+                IronLIR_ValueId pinned_lists[4];
+                int pinned_count = 0;
+                for (int li = 0; holds && li < hold_list_count; li++) {
+                    IronLIR_ValueId lv = lower_expr(ctx, hold_lists[li]);
+                    IronLIR_Instr *pin = lv != IRON_LIR_VALUE_INVALID && ctx->current_block == blk
+                                         ? emit_hold_pin(ctx, "$hold_pin", lv, span) : NULL;
+                    if (!pin) break;
+                    pin->call.pin_grows = true;
+                    pinned_lists[pinned_count++] = lv;
+                }
+                bool started = ctx->current_block == blk && (!holds || pinned_count == hold_list_count);
+                if (started) {
+                    iron_lir_store(fn, blk, slot, iterable_val, span);
+                    if (holds) {
+                        IronLIR_Instr *href = iron_lir_func_ref(fn, blk, "$loop_pin", NULL, span);
+                        IronLIR_ValueId hargs[2] = { slot, iterable_val };
+                        IronLIR_Instr *call = href ? iron_lir_call(fn, blk, NULL, href->id, hargs, 2,
+                                                                   NULL, span) : NULL;
+                        if (call) call->call.self_by_addr = true;
+                        started = call != NULL;
+                    } else {
+                        started = emit_lifecycle_glue_call(ctx, pins ? "$loop_pin"
+                                                                : counts ? "$lent_pin_round" : "$copy",
+                                                           slot, span) != NULL;
+                    }
+                }
+                if (started && ctx->current_block == blk) {
                     loop_keep = ++ctx->round_keeps;
+                    loop_holds = holds;
                     loop_copy = slot;
                     if (pins) {
                         /* How many elements have been let go: none yet. */
@@ -10526,10 +10665,20 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                             entry->instrs[i]->round_keep = loop_keep;
                     push_defer_scope(ctx);
                     copy_scope_depth = ctx->defer_depth;
+                    /* The pins of the lists the array lies in end last. */
+                    for (int li = 0; li < pinned_count; li++) {
+                        IronLIR_DropEntry le = {0};
+                        le.alloca_id = pinned_lists[li];
+                        le.scope_leave = DROP_ENTRY_ROUND_END;
+                        le.round_glue = ROUND_GLUE_UNPIN_GROWS;
+                        le.round_id = loop_keep;
+                        arrput(ctx->drop_stacks[ctx->defer_depth - 1], le);
+                    }
                     IronLIR_DropEntry de = {0};
                     de.alloca_id = slot;
                     de.scope_leave = DROP_ENTRY_ROUND_END;
-                    de.round_glue = pins ? "$loop_unpin_rest" : counts ? "$lent_unpin_round" : "$drop";
+                    de.round_glue = holds ? LOOP_GLUE_REST_HOLDS : pins ? "$loop_unpin_rest"
+                                  : counts ? "$lent_unpin_round" : "$drop";
                     de.round_id = loop_keep;
                     de.round_done = loop_done;
                     arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
@@ -10681,7 +10830,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             IronLIR_DropEntry de = {0};
             de.alloca_id = loop_copy;
             de.scope_leave = DROP_ENTRY_ROUND_END;
-            de.round_glue = "$loop_unpin_at";
+            de.round_glue = loop_holds ? LOOP_GLUE_AT_HOLDS : "$loop_unpin_at";
             de.round_id = loop_keep;
             de.round_index = idx_alloca;
             de.round_done = loop_done;
