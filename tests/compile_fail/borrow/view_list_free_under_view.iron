@@ -1,0 +1,11 @@
+// `xs.free()` gives the storage of the list back: a view of the list or
+// of an element that is read afterwards reads freed memory (#2745).
+// E0370 on every build.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+func main() {
+    var xs = [name(1), name(2)]
+    val kb = xs[0].bytes()
+    xs.free()
+    println("{kb[0]}|{kb[1]}")
+}
