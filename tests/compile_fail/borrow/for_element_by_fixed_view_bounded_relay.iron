@@ -1,0 +1,26 @@
+-- B3 (#2749): a bounded vector inside an element of a global list. The view
+-- is bound to a `val`, given to a function that gives a slice of it to the
+-- function that writes a String of an element through it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+object Row {
+    var inner: [Holder; <=4]
+    init(i: Int) { self.inner = [Holder(i), Holder(i)] }
+}
+var ys: [Row] = [Row(1), Row(2)]
+func setv(m: ViewMut[Holder]) -> Void {
+    m[0].label = name(8)
+    m[1].label = name(9)
+}
+func relay(m: ViewMut[Holder]) -> Void { setv(m.slice(0, 2)) }
+//iron:borrow
+func main() {
+    for s in ys {
+        val m = ys[1].inner.view_mut()
+        relay(m)
+        println(s.inner[0].label.upper())
+    }
+}

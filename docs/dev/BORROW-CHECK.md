@@ -8492,6 +8492,92 @@ What this section left for a view that is not looped over, for the bytes
 of a String and for a view of storage inside an element of a list that
 grows is the next section.
 
+### A view of an array that sits inside an element (#2749)
+
+A function that writes through a view parameter (`m[0] = v`,
+`m[0].label = v`) has an effect rooted at the parameter, and its place
+counts the element step of the view as an element of a growable list
+(`stored`, set by `place_of` through `view_list`): the function cannot see
+what it was given a view of, and a list is the kind that moves. The call
+places the effect on what the argument is a view of (`effect_place`,
+`effect_behind`), and it kept that count. For a view of an array of fixed
+size or of a bounded vector that is right as long as nobody asks where the
+elements are. `element_change` asks: a place behind a list stored in the
+element is not in the copy the loop variable is. So with the array inside
+an element,
+
+```
+for s in ys {
+    setv(ys[1].inner.view_mut())     -- inner: [Holder; 2]; setv: m[0] = Holder(8)
+    println(s.inner[0].shape.label())
+}
+```
+
+the place read `ys[..].inner[..]` with `stored` 3, "behind the buffer of a
+list in the element", and the call was no change of the element. The same
+statement written in the loop (`ys[1].inner[0] = Holder(8)`) names the
+place with no such count and was E0377 already.
+
+The call knows what the argument is a view of. `arg_place` names the
+argument by one walk of the view (`view_list`) and says whether it ends at
+an array of fixed size or a bounded vector; `effect_stored` then leaves
+out the element step of the view and keeps what the argument's own place
+counts (a growable list on the way to the array: `ys[1].kids[0].inner`
+under a loop over `ys` stays behind `kids`, and is an element change under
+a loop over `ys[1].kids`). A view parameter that is handed on is still a
+view of a growable list for the function that hands it on; the call that
+has the array decides. A function can assign an element of its view
+parameter or a field of one and nothing further down (a method that
+changes the element, a list in it, an element given to a `var` parameter
+are E0235, E0266, E0267), so `stored` is 1 for every effect on a view
+parameter and the test is the whole case.
+
+Nothing else reads the count this way: `hold_under_view` and the views a
+lambda was given add a callee's count only under a view of a growable list
+or a view parameter, and `under_place` places a loop of a callee, whose
+hold is not asked where its elements are.
+
+**What it rejects in the repository.** Nothing that was accepted.
+`scripts/compare_compiler_output.sh` against main (`fbf486ec`) over every
+`.iron` file under `tests/` and `examples/` (6,586): `check` in the
+default mode and with `strict` differs for the seven new fixtures and for
+no other file, and the generated C of the 3,715 files the default mode
+builds is the same (`--borrow-check=on` was compared two commits earlier,
+at `412ebe35`, with the same result over 6,462 files).
+
+Evidence at the time of the change:
+
+- a matrix of 2,340 programs (ten outer lists: a local or global array,
+  bounded vector or list, a field of a global, an array of arrays, two
+  levels down; the array in the element of fixed size or bounded; thirteen
+  routes; an element or a part written; five near misses): 348 that main
+  accepted in every mode are E0377 with the checker, and no near miss
+  changed. Built without the rule and run under valgrind: with main at
+  `35f9e4c5` the 232 over an array of fixed size or a bounded vector read
+  freed memory and the 96 over a growable list ran clean, the round
+  keeping the element (#2287); since #2136 holds the places of the
+  interface values under a loop over an array (`239ed1b5`) all 328 run
+  clean. (The 20 that do not build are a lambda that captures a local
+  array, #1768.) A loop over a view of the outer array keeps nothing, and
+  that program still reads freed memory (`_over_view` below). The 40
+  cells whose route is a method called through an interface were accepted
+  with either change alone: #2725 gave such a call the effects of what it
+  may run, and this change places them. With both, all 388 are E0377;
+- seven fixtures `tests/compile_fail/borrow/for_element_by_fixed_view_*`,
+  built without the rule and run under valgrind by
+  `borrow_for_element_memcheck.sh` (`_over_view` reads freed memory, the
+  six others are kept), and `borrow_accept/for_fixed_view_near_misses.iron`;
+- the area `fixedview` of the generated test
+  (`prog_fuzz_borrow_fixedview`, seeds 1-300): 111 breaks made by a call
+  (18 under a loop over a view), 20 written in the body, 169 near misses.
+  With main's compiler the 111 are missed;
+- a second reading of the change by programs written against it (1,896,
+  among them 576 cells of outer list by rows by inner array by loop by
+  write, each beside the same write made by index): no break of this
+  kind accepted and no near miss rejected. Of the 105 it newly rejects,
+  built with main at `239ed1b5`, 7 read freed memory (loops over a view),
+  18 are stopped at run time, 78 run clean and 2 do not build (#1768).
+
 ### A view is held until it is last read (#2228)
 
 A view is two words, a pointer into the storage of its source and a

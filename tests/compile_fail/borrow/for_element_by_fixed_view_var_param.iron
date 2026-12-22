@@ -1,0 +1,24 @@
+-- B3 (#2749): the element is given to a `var` parameter, and the function
+-- makes the view of the array in it for the function that writes.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+object Row {
+    var inner: [Holder; 2]
+    init(i: Int) { self.inner = [Holder(i), Holder(i)] }
+}
+func setv(m: ViewMut[Holder]) -> Void {
+    m[0] = Holder(8)
+    m[1] = Holder(9)
+}
+func helper(var r: Row) -> Void { setv(r.inner.view_mut()) }
+//iron:borrow
+func main() {
+    var ys: [Row] = [Row(1), Row(2)]
+    for s in ys {
+        helper(ys[1])
+        println(s.inner[0].label.upper())
+    }
+}

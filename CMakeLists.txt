@@ -4187,6 +4187,22 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewcall;PF_BORROW_MEMCHECK=1")
     endif()
+    # An array of fixed size or a bounded vector inside an element,
+    # written through a writable view of it by a function, under the loop
+    # over the list the element is in (#2749): the outer list a local or
+    # a global array, vector or list, an array of arrays, two levels
+    # down; the view an argument, a slice, a `val`, handed on, made by a
+    # method of the element or from a `var` parameter. Seeds 1-300,
+    # valgrind on the near misses and on the breaks a round keeps.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_fixedview
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_fixedview 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_fixedview_runtime)
+        set_tests_properties(prog_fuzz_borrow_fixedview PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=fixedview;PF_BORROW_MEMCHECK=1")
+    endif()
     # A view held behind a handle by a closure that outlives the function
     # that wrote it and captured the handle as a parameter, read after a
     # change under a global or a second parameter that the caller makes the
