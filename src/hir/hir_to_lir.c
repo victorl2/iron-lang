@@ -12864,6 +12864,8 @@ static IronLIR_GConst gconst_from_hir(const IronHIR_Expr *e) {
     default:
         c.kind = IRON_LIR_GCONST_STRING;
         c.s = e->string_lit.value ? e->string_lit.value : "";
+        /* (len 0: strlen(value), as for a literal in a function.) */
+        c.slen = e->string_lit.len ? e->string_lit.len : strlen(c.s);
         break;
     }
     return c;

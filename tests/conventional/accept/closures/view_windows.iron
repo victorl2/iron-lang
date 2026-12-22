@@ -1,8 +1,7 @@
 // Function values over views (#2640): a lambda that returns a view returns
 // a part of its one view, String or list parameter, as a named function
 // does, so the caller knows what the result borrows. Lambdas that only
-// read the views they are given have no such limit. The bytes of a short
-// literal returned from a lambda are not here: they are #2714.
+// read the views they are given have no such limit.
 func line(i: Int) -> String {
     return "line number {i} of the input, long enough for the heap"
 }
@@ -41,6 +40,10 @@ func main() {
     val first_of = func(xs: [String], skip: Int) -> View[String] {
         return xs.view().slice(skip, skip + 1)
     }
+    val fixed = func(s: String) -> Bytes {
+        if s.len() == 0 { return "empty".bytes() }
+        return s.bytes()
+    }
     val longest = func(a: View[String], b: View[String]) -> String {
         if a[0].len() >= b[0].len() { return a[0] }
         return b[0]
@@ -55,6 +58,7 @@ func main() {
     println(first_of(lines, 1)[0])
     val name = line(9)
     println(prefix(name, 4).to_string())
+    println(fixed("").to_string())
     println("{total_len(lines.view(), other.view())}")
     println(longest(lines.view(), other.view()))
 

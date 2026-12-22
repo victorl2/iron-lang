@@ -144,7 +144,9 @@ void test_global_constant_tables_are_static_const(void) {
     expect_has(c, "static const Iron_BVec_uint64_t_4 Iron_g_POW = { .len = 4, .data = {");
     expect_has(c, "static const int64_t Iron_g_L__items[3] = {");
     expect_has(c, "static const Iron_List_int64_t Iron_g_L = {");
-    expect_has(c, "static const Iron_String Iron_g_S = { .sso = { .data = \"hello\", .len = 5 } };");
+    /* A short constant points at static bytes too, as a literal does (#2714). */
+    expect_has(c, "static const Iron_String Iron_g_S = { .heap = { .data = (char *)\"hello\" \"");
+    expect_not(c, ".sso = ");
     expect_has(c, "static const int64_t Iron_g_N = ");
     /* a var keeps its mutable static */
     expect_has(c, "static int64_t Iron_g_COUNTER;");

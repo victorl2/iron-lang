@@ -115,6 +115,18 @@ the runtime's intern table). A bitwise copy of `Iron_String` is **safe**:
   table outlives every `Iron_String` value (shutdown-freed), so the
   borrowed pointer is permanently valid.
 
+A String literal, and a String constant of a global, is the heap layout
+over static bytes whatever its length (flags `0x03`: not counted, never
+freed), a literal of 23 bytes or less included (#2714). Only strings built
+at run time are inline. The bytes of an inline string are in each copy of
+the value, so a view of them (`s.bytes()`) lives as long as that copy; a
+view of a literal must outlive the function that wrote it (the view check
+takes a literal as a source that never ends, `ROOT_STATIC`), which holds
+because no copy of a literal carries the bytes. Code that reads a string
+decides by the heap flag, never by the length: a heap string may be short.
+Its static bytes are padded with zero bytes to the size of the inline
+buffer.
+
 Consequences for containers:
 
 - `List[String]` / `Map[K, String]` / `Set[String]` all use the

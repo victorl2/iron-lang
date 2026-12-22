@@ -3830,7 +3830,8 @@ def area_viewread(g, routes=False):
     `field` (a list in a global object), `text` (the bytes of a global
     String), `infixed` (an array of fixed size in an element of a global
     list), `intext` (a String of two bytes in such an element, stored where
-    it sits), `inlong` (a String on the heap in such an element), `inner`
+    it sits: built at run time, since the bytes of a literal are static
+    data and stay where they are, #2714), `inlong` (a String on the heap in such an element), `inner`
     (a list in such an element), `bounded` (a global bounded vector of
     strings). `change` is what ends it: the list `grow`s, is `clear`ed or
     `replace`d, the object around it is replaced (`around`), the String is
@@ -3899,7 +3900,7 @@ def area_viewread(g, routes=False):
     top(g, 'func vrflag() -> Bool {\n    return true\n}')
     top(g, 'object VRIn {\n    var arr: [Int; 3]\n    var list: [Int]\n    var tag: String\n'
            '    var long: String\n    init(i: Int) {\n        self.arr = [i, i + 1, i + 2]\n'
-           '        self.list = [i, i + 1, i + 2]\n        self.tag = "ab"\n'
+           '        self.list = [i, i + 1, i + 2]\n        self.tag = "t{i % 10}"\n'
            '        self.long = vrname(i)\n    }\n}')
     top(g, 'object VRCfg {\n    var title: String\n    var rows: [String]\n    init(i: Int) {\n'
            '        self.title = vrname(i)\n        self.rows = [vrname(i), vrname(i + 1)]\n    }\n}')

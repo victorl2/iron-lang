@@ -919,7 +919,8 @@ typedef struct {
     IronLIR_GConstKind kind;
     int64_t            i;   /* INT (bit pattern for UInt64), BOOL */
     double             f;   /* FLOAT */
-    const char        *s;   /* STRING, NUL-terminated UTF-8 */
+    const char        *s;   /* STRING: its bytes */
+    size_t             slen; /* STRING: how many; the text may hold zero bytes (#2783) */
 } IronLIR_GConst;
 
 typedef struct {

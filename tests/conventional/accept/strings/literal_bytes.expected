@@ -1,0 +1,32 @@
+156 [empty] 5
+156 [] 0
+156 [12345678901234567890123] 23
+156 [123456789012345678901234] 24
+156 [a	b"c\d] 7
+156 [héé ç] 8
+156 3 97 0 98
+156 [ell] 3
+156 [el] 2
+156 [bound] 5
+156 [zero] 4
+156 [one] 3
+156 [inner] 5
+156 [given] 5
+156 [named] 5
+156 [tag] 3
+156 [empty] 5
+116
+116
+116
+156 [round] 5
+156 [block] 5
+true true true true true
+3 3 3 5 0
+2 2 3 true
+2 true
+true ab7ab7 ab7-ab7
+012345678901234567890123456789 30
+one, two, ab7 true true
+AB7 true true 2
+true
+true true
