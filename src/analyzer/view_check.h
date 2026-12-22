@@ -28,12 +28,19 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
  * is itself given: the call that is given a view reads it before it runs.
  * `given` is told what those are instead: each view value the operand
  * `operand` of `event` may be, once or more for a triple.
+ * `element` (may be NULL) is told what a view is where one of its elements
+ * is named: `at` is `m[i]` with `m` a view, or a `for` loop over a view
+ * (its variable is an element), and `origin` is where a value `m`, or the
+ * iterable, may hold there was made. Once or more for a pair, on any pass
+ * of the flow; the pairs of `at` are complete when the flow has settled,
+ * which is before `live` and `given` are told anything (#2721).
  * Nothing is reported. */
 typedef struct Iron_ViewLive {
     void *ctx;
     bool (*may_change)(void *ctx, Iron_Node *event, Iron_Node *origin);
     void (*live)(void *ctx, Iron_Node *event, Iron_Node *origin);
     void (*given)(void *ctx, Iron_Node *event, Iron_Node *operand, Iron_Node *origin);
+    void (*element)(void *ctx, Iron_Node *at, Iron_Node *origin);
 } Iron_ViewLive;
 
 void iron_view_live(Iron_Program *program, Iron_Node *root, Iron_Arena *arena,

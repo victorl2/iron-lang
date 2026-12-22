@@ -8195,7 +8195,7 @@ the expression it is a view of, and `place_of` goes on from there:
 | a local `val v = <view>`; a local `var` that nothing in the program assigns or gives to a `var` parameter (`view_var_is_bound_once`, one walk of the program on the first `var` view met) | what the initializer is a view of |
 | the result of a function or a method the code names | its one view or list argument (the E0369 rule of `view_check.c`: the result comes from that parameter) |
 | a view parameter | the parameter, a root the callers can name (`effect_root`): the call places it on the argument (`effect_place`), which may be a view expression or a list lent to the parameter |
-| `m[i]` with `m` a view | an element of that list |
+| `m[i]` with `m` a view | an element of that list; of each list the flow says `m` may be a view of when `m` has no one name and a view is taken under the element (#2721, below) |
 
 What follows from the name, with no rule of its own:
 
@@ -8489,6 +8489,97 @@ or handed on by a bound closure, are closed by #2376, below):
   place is cut, as for every hold (`deep_path`);
 - a default build: the rule is the checker's, and nothing stops the
   program at run time.
+
+### A view of a part of an element of a view that has no one name (#2721)
+
+`r[0].bytes()` and `r[0].tags.view()` are views of storage inside an
+element of what `r` is a view of. Their hold is a place (`view_hold`), and
+`place_of` builds the place by walking back through `r` with
+`view_origin`. A `var` view that is assigned has no origin there: it is a
+view of one list or another. So the walk gave up, the view of the part had
+no hold, and
+
+```
+var r = xs.view()
+r = xs.view()
+val b = r[0].bytes()
+setx()               // xs[0] = name(77)
+println("{b[0]}")
+```
+
+was accepted with `strict` and read the text `setx` had given back. The
+`var` itself was held all along (#2228): the flow of `view_check.c` keeps,
+for each view binding, the values it may hold at each point, each with
+the expression that made it. What was missing is the step from those to
+the element.
+
+**The flow says what the view is where an element is named.**
+`Iron_ViewLive.element(at, origin)` is told, for `m[i]` with `m` a view
+and for a `for` loop over a view, where each value the view may hold at
+that point was made. (The flow already made `m[i]` a value of its own
+when a view is taken under it, `collect_projection`; for this reader it
+does the same for the iterable of a loop over a list reached through a
+view, `for s in r[0].subs`.) The pairs of a node are complete when the
+flow has settled, and its last pass, the only one that tells `live` and
+`given`, comes after that.
+
+**The hold is built under each of them** (`view_holds_named`, when
+`view_hold` has no hold, or one rooted at the variable of a loop that
+`loop_variable_place` could not place). `named_places` walks the
+expression the view is taken of as `place_of` does, with the same steps
+and the same refusals (a field of an object stored in place, an element
+of a list or an array, at most `PLACE_MAX` steps), and where `place_of`
+asks `view_origin` it takes `element_places`: an element of the place of
+every hold of every origin the flow named, which are asked for in the
+same way (`view_holds_of`), so a view of a list inside an element of a
+`var` view (`val t = r[0].subs.view()`, then `t[0].label.bytes()`) and a
+view parameter of a lambda are followed through. The type of what the
+view is taken of then makes the hold as it does for a place `place_of`
+names (`view_hold_by_type`). A view that has one name is not touched:
+its hold is the one `view_hold` made before.
+
+A `var` that is assigned a view of a part of its own element
+(`r = r[0].subs.view()` in a loop, a cursor that goes down a tree) has
+origins that name themselves. The places of the elements are a table of
+the function (`Structural.element_places`), filled until nothing is
+added; a round adds a step to a place, which has at most `PLACE_MAX`. So
+the view is held at every depth a place can have
+(`view_read_by_var_view_cursor`), and deeper it is the known gap of
+`borrow_view_read_gaps/deep_path.iron`, as for a path that is written
+out.
+
+**Cost.** Such a cursor over an object with `k` lists of its own type
+stands for about `k * k * k` places, and the flow asks about every view
+value at every event on every pass. In a function where the flow named
+an element, the answer for an event and an origin is kept
+(`Structural.may_change`), and `live` and `given` are taken once for a
+pair, until the flow names another view (`view_element` drops what was
+kept). A function without such an element takes none of these paths. A
+cursor over 3, 4, 5 and 6 lists in one loop: 0.07, 0.19, 1.3 and 6.7 s
+against 0.10, 0.16, 1.2 and 6.9 s for the compiler before, which held
+nothing there (wall clock on a shared machine; the flow's own set of
+marks is the cost, #2366); without the kept answers the last two took 26
+s and over two minutes.
+
+A view parameter that the `var` copies is a root the callers name: the
+function has a clash, and the call that gives it a view of a list the
+function changes is the E0377 (`view_read_by_var_view_param_*`).
+
+**The variable of a loop.** `for e in r { val w = e.items.view() ... }`
+is held in the same way, under each view `r` may be, as it is under a
+`val` view and under a loop over the list itself. The compiled code keeps
+the variable for the round (#2287), so such a program built without the
+rule reads no freed memory: a String of the variable is read in the copy
+the round holds, and a list of it that moves stops the program at the pin
+(`view_of_loop_variable_var_view_*`, which the memcheck test holds to
+exactly that).
+
+**Not closed here:** an element replaced under a loop over a `var` view
+where the loop variable itself is read
+(`borrow_for_element_gaps/view_var.iron`, which the keep of the round
+makes run clean); a `var` view that a callee assigns through a `var`
+parameter, which the flow takes for the view it was before the call
+(#2696).
 
 ### A view against an interface, a stored function value and a function given beside it (#2376)
 

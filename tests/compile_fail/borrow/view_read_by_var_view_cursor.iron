@@ -1,0 +1,35 @@
+-- B3 (#2721): a `var` view that goes down a tree, assigned a view of a list
+-- of its own first element in a loop. It is a view of the roots, of the
+-- children of a root, of their children: a view of the bytes of a String
+-- of its element is held under each of them, and a function that the
+-- program calls gives the String of a grandchild another value.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Node {
+    var label: String
+    var subs: [Node]
+    init(i: Int) {
+        self.label = name(i)
+        self.subs = []
+    }
+}
+func tree(i: Int, depth: Int) -> Node {
+    var n = Node(i)
+    if depth > 0 { n.subs.push(tree(i + 1, depth - 1)) }
+    return n
+}
+var roots: [Node] = [tree(1, 3)]
+func change() {
+    roots[0].subs[0].subs[0].label = name(9)
+}
+//iron:borrow
+func main() {
+    var r = roots.view()
+    var depth = 0
+    while depth < 2 {
+        r = r[0].subs.view()
+        depth += 1
+    }
+    val w = r[0].label.bytes()
+    change()
+    println("{w[0]}")
+}

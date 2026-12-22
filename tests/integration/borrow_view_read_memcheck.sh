@@ -26,6 +26,15 @@
 #   borrow_accept/view_given_closure_near_misses.iron   the same for a
 #       closure given to a function value that runs it (#2698), whose
 #       breaks are compile_fail/borrow/view_read_by_given_closure_*.
+#   borrow_accept/view_var_element_near_misses.iron   the same for a view
+#       of a part of an element of a `var` view that has no one name
+#       (#2721; the breaks are view_read_by_var_view_*).
+#   compile_fail/borrow/view_of_loop_variable_var_view_*.iron   a view of a
+#       list of the variable of a loop that reads an element of such a
+#       `var` view (#2721): rejected in the three modes as the others are.
+#       The variable is kept for the round (#2287), so without the hint
+#       the program stops at the pin of the round and reads no freed
+#       memory.
 #   borrow_view_read_gaps/*.iron   what the rule does not follow: accepted
 #       with strict, and the program reads freed memory. When one comes to
 #       be rejected this fails: move the fixture to compile_fail/borrow.
@@ -59,12 +68,38 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
     called=$((called + 1))
 done
-[ "${called}" -ge 154 ] || fail "only ${called} fixtures of a view read after a call"
+[ "${called}" -ge 170 ] || fail "only ${called} fixtures of a view read after a call"
+
+kept=0
+for f in "${TESTS}"/compile_fail/borrow/view_of_loop_variable_var_view_*.iron; do
+    name="$(basename "${f}" .iron)"
+    grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
+        grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
+        [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
+            { echo "${out}"; fail "another error (${mode:-default}): ${f}"; }
+    done
+    grep -v '^ *//iron:borrow' "${f}" > "${work}/${name}.iron"
+    (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
+        { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
+    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+    rc=$?
+    if grep -qE 'Invalid (read|write)' "${work}/${name}.vg"; then
+        cat "${work}/${name}.vg"
+        fail "the variable of the loop is not kept for the round, move the fixture to view_read_by_*: ${f}"
+    fi
+    grep -q 'list changed while a pointer to one of its elements is in use' "${work}/${name}.vg" ||
+        { cat "${work}/${name}.vg"; fail "expected the pin's panic (exit ${rc}): ${f}"; }
+    kept=$((kept + 1))
+done
+[ "${kept}" -ge 10 ] || fail "only ${kept} fixtures of a view of a kept loop variable"
 
 for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_route_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_handle_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_handle_other_places.iron" \
+         "${TESTS}/integration/borrow_accept/view_var_element_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_later_closure_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_given_closure_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
@@ -98,4 +133,4 @@ for f in "${TESTS}"/integration/borrow_view_read_gaps/*.iron; do
     gaps=$((gaps + 1))
 done
 
-echo "borrow_view_read_memcheck OK (${called} rejected with the checker and wrong at run time, near misses clean, ${gaps} known gaps)"
+echo "borrow_view_read_memcheck OK (${called} rejected with the checker and wrong at run time, ${kept} rejected and stopped at the pin of the round, near misses clean, ${gaps} known gaps)"
