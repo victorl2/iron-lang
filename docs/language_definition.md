@@ -3675,7 +3675,14 @@ place (section 5.2). A value is destroyed
 when its block exits (in reverse declaration order) or, for a temporary,
 as soon as the expression that used it is done: a field read off a
 temporary (`make().name`) copies the field out and then drops the
-temporary. A `match` subject that is a temporary (`match make() { ... }`,
+temporary.<!-- unreleased --> A method called on a part of a temporary
+(`make().orders[1].cancel()`) and a part lent to a function
+(`show(make().orders[1])`) use the part where it lies in the temporary: a
+change the method makes is made there, nothing is copied, and the
+temporary lives until the full expression is done, since what the call
+returns may still read it. A value read through several steps
+(`make().desk.lead.id`) is read where it lies too: only that value is
+copied out.<!-- /unreleased --> A `match` subject that is a temporary (`match make() { ... }`,
 `match make().res { ... }`) is the exception: it lives until the match is
 done, so the arm's pattern bindings can view its payload, and is dropped
 when the arm ends or leaves the match with `return`, `break` or

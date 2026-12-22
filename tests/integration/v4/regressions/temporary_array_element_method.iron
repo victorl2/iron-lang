@@ -1,0 +1,27 @@
+-- A method that changes its receiver, called on an element of an array of
+-- fixed size or of a bounded vector that is a temporary, runs on the element
+-- in the temporary: what it replaced is dropped once, and the temporary is
+-- dropped when the statement ends (#2655).
+
+nocopy object Token {
+    var n: Int
+    var buf: [Int]
+    init(n: Int) {
+        self.n = n
+        self.buf = [n, n, n]
+    }
+    drop { println("drop token {self.n} {self.buf.len()}") }
+}
+object Holder {
+    var tok: Token
+    init(n: Int) { self.tok = Token(n) }
+    func swap(n: Int) { self.tok = Token(n) }
+}
+func mkf() -> [Holder; 2] { return [Holder(1), Holder(2)] }
+func mkb() -> [Holder; <=4] { return [Holder(11), Holder(12)] }
+func main() {
+    mkf()[1].swap(3)
+    println("mid")
+    mkb()[1].swap(13)
+    println("end")
+}

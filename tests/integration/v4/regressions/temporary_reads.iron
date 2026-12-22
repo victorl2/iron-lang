@@ -2,7 +2,10 @@
 -- temporary is dropped right after the read, so nothing leaks and nothing is
 -- freed under the value read. Lists move out of the temporary, a `for` loop
 -- drops a temporary iterable when it is done, and a list element bound with
--- get() is a copy with its own drop.
+-- get() is a copy with its own drop. A value read through two fields is read
+-- where it lies: the object on the way is not copied, so its drop block runs
+-- once (#2655). A method called on a field of a temporary is lent the field
+-- in the temporary, which then lasts through the statement.
 
 object Inner {
     val name: String
