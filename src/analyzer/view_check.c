@@ -282,6 +282,12 @@ typedef struct {
     /* A view is assigned to a variable: the one way a view value is still
      * held after the block of its source was left. */
     bool assigns_view;
+    /* For the other reader: the view expressions that are no name and
+     * that a call borrows an element through (`use(xs.view()[0])`). Their
+     * value stays until that call has run (held_view). */
+    struct { const Iron_Node *key; bool value; } *kept;
+    /* The call whose borrowed element is being read (view_expr). */
+    const Iron_Node *holder;
 } FnCtx;
 
 /* The view a place is reached through: the object of the index step
@@ -477,6 +483,147 @@ static bool collect_projection(FnCtx *f, Iron_Node *n) {
     Fact origin = { .origin = n };
     hmput(f->slots, n, origin);
     return true;
+}
+
+/* The operands of a call: the receiver of a method call, then the
+ * arguments. Returns how many, at most `max`. */
+static int call_operands(Iron_Node *n, Iron_Node ***args, Iron_Node **receiver) {
+    *receiver = NULL;
+    *args = NULL;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        Iron_MethodCallExpr *m = (Iron_MethodCallExpr *)n;
+        *receiver = m->object;
+        *args = m->args;
+        return m->arg_count;
+    }
+    if (n->kind == IRON_NODE_CALL) {
+        *args = ((Iron_CallExpr *)n)->args;
+        return ((Iron_CallExpr *)n)->arg_count;
+    }
+    if (n->kind == IRON_NODE_CONSTRUCT) {
+        *args = ((Iron_ConstructExpr *)n)->args;
+        return ((Iron_ConstructExpr *)n)->arg_count;
+    }
+    return 0;
+}
+
+/* May a value of type `t` hold a checked pointer its maker was given: a
+ * pointer, or something that can keep one (an object with such a field, a
+ * list, a tuple, an optional, an enum; a function value and an interface
+ * value, whose contents the type does not show)? */
+static bool carries_pointer(const Iron_Type *t, int depth) {
+    if (!t) return false;
+    if (depth > 6) return true;
+    switch ((int)t->kind) {
+        case IRON_TYPE_PTR:
+            return !t->ptr.is_unchecked;
+        case IRON_TYPE_FUNC: case IRON_TYPE_INTERFACE: case IRON_TYPE_GENERIC_PARAM:
+            return true;
+        case IRON_TYPE_NULLABLE:
+            return carries_pointer(t->nullable.inner, depth + 1);
+        case IRON_TYPE_ARRAY:
+            return carries_pointer(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (carries_pointer(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+            if (!t->enu.decl || !t->enu.variant_payload_types) return false;
+            for (int v = 0; v < t->enu.decl->variant_count; v++) {
+                Iron_EnumVariant *ev = (Iron_EnumVariant *)t->enu.decl->variants[v];
+                for (int k = 0; ev && k < ev->payload_count; k++)
+                    if (carries_pointer(t->enu.variant_payload_types[v][k], depth + 1)) return true;
+            }
+            return false;
+        case IRON_TYPE_OBJECT: {
+            if (carries_pointer(t->object.elem, depth + 1) ||
+                carries_pointer(t->object.elem2, depth + 1))
+                return true;
+            const Iron_ObjectDecl *od = t->object.decl;
+            for (int i = 0; od && i < od->field_count; i++) {
+                const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+                if (fd && carries_pointer(fd->resolved_type, depth + 1)) return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+/* For the other reader (#2747): the views the operand `operand` of the call
+ * `call` is reached through (`v` in `use(v[0].note)`), when the call
+ * borrows the operand until it returns. The pointer the callee has is into
+ * what the view is a view of, so the view is in use until then.
+ *
+ * What stands for a borrowed operand:
+ *   - a place whose address is taken (`taken`: an implicit address is a
+ *     pointer whoever receives it), or one the client says the call
+ *     borrows (a `var` parameter, a receiver);
+ *   - a call whose result can hold a pointer, or a part of such a result
+ *     (`use(first(v[0]))`, `use(mk(v[0]).p)`): the result may be the
+ *     pointer that call was given, for the operands the client says it
+ *     carries;
+ *   - a list or tuple literal and an enum value written as the operand,
+ *     which hold what their elements hold (`take([v[0], v[1]])`).
+ * Appended to `out` (stb_ds). */
+static void held_views(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_Node ***out,
+                       int depth) {
+    const Iron_ViewLive *live = f->ctx->live;
+    if (!live || !live->holds || !operand || depth > 4096) return;
+    Iron_Node *place = operand;
+    bool taken = false;
+    if (place->kind == IRON_NODE_UNARY &&
+        ((Iron_UnaryExpr *)place)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
+        place = ((Iron_UnaryExpr *)place)->operand;
+        taken = true;
+    }
+    if (!place) return;
+    /* A part of the result of a call, or of a literal, is what the whole
+     * holds. */
+    Iron_Node *root = place;
+    while (root && (root->kind == IRON_NODE_INDEX || root->kind == IRON_NODE_FIELD_ACCESS))
+        root = place_parent(root);
+    if (root && root != place && !is_view(expr_type(root)) &&
+        (root->kind == IRON_NODE_CALL || root->kind == IRON_NODE_METHOD_CALL ||
+         root->kind == IRON_NODE_CONSTRUCT || root->kind == IRON_NODE_ARRAY_LIT ||
+         root->kind == IRON_NODE_ENUM_CONSTRUCT)) {
+        Change through = { 0 };
+        if (!place_through_view(place, &through)) place = root;
+    }
+    if (place->kind == IRON_NODE_CALL || place->kind == IRON_NODE_METHOD_CALL ||
+        place->kind == IRON_NODE_CONSTRUCT) {
+        if (!carries_pointer(expr_type(place), 0)) return;
+        Iron_Node **args, *receiver;
+        int count = call_operands(place, &args, &receiver);
+        for (int i = -1; i < count; i++) {
+            Iron_Node *given = i < 0 ? receiver : args[i];
+            if (!given) continue;
+            if (live->carries && !live->carries(live->ctx, place, given)) continue;
+            held_views(f, place, given, out, depth + 1);
+        }
+        return;
+    }
+    if (place->kind == IRON_NODE_ARRAY_LIT || place->kind == IRON_NODE_ENUM_CONSTRUCT) {
+        if (!carries_pointer(expr_type(place), 0)) return;
+        Iron_Node **elems = place->kind == IRON_NODE_ARRAY_LIT
+                                ? ((Iron_ArrayLit *)place)->elements
+                                : ((Iron_EnumConstruct *)place)->args;
+        int count = place->kind == IRON_NODE_ARRAY_LIT ? ((Iron_ArrayLit *)place)->element_count
+                                                       : ((Iron_EnumConstruct *)place)->arg_count;
+        for (int i = 0; i < count; i++) held_views(f, call, elems[i], out, depth + 1);
+        return;
+    }
+    if (place->kind != IRON_NODE_INDEX && place->kind != IRON_NODE_FIELD_ACCESS) return;
+    Change steps = { 0 };
+    Iron_Node *view = place_through_view(place, &steps);
+    if (!view) return;
+    /* (An element of a literal that is read by value is a copy: it is no
+     * operand of `call`, and the client says no.) */
+    if (!taken && !live->holds(live->ctx, call, operand)) return;
+    for (ptrdiff_t i = 0; i < arrlen(*out); i++)
+        if ((*out)[i] == view) return;
+    arrput(*out, view);
 }
 
 /* The rules of E0369 on a signature, of a named function, a method or a
@@ -736,6 +883,29 @@ static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN)
         arrput(f->closures, n);
     if (n->kind == IRON_NODE_LAMBDA) check_lambda_signature(f, n);
+    if (f->ctx->live && f->ctx->live->holds &&
+        (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
+         n->kind == IRON_NODE_CONSTRUCT)) {
+        Iron_Node **args, *receiver, **views = NULL;
+        int count = call_operands(n, &args, &receiver);
+        for (int i = -1; i < count; i++) held_views(f, n, i < 0 ? receiver : args[i], &views, 0);
+        for (ptrdiff_t i = 0; i < arrlen(views); i++)
+            if (views[i]->kind != IRON_NODE_IDENT) hmput(f->kept, views[i], true);
+        arrfree(views);
+    }
+    /* The target of an assignment that is reached through a view with no
+     * name (`xs.view_mut()[0].f = e`): the view is read when the value is
+     * stored (view_stmt). */
+    if (n->kind == IRON_NODE_ASSIGN) {
+        Iron_Node *target = ((Iron_AssignStmt *)n)->target;
+        Change steps = { 0 };
+        Iron_Node *view = target && target->kind == IRON_NODE_FIELD_ACCESS
+                              ? place_through_view(target, &steps) : NULL;
+        if (!view && target && target->kind == IRON_NODE_INDEX &&
+            !is_view(expr_type(((Iron_IndexExpr *)target)->object)))
+            view = place_through_view(target, &steps);
+        if (view && view->kind != IRON_NODE_IDENT) hmput(f->kept, view, true);
+    }
     return true;
 }
 
@@ -822,7 +992,7 @@ static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
         Change *c = p->change;
         if (!c || c->reported) continue;
         if (f->ctx->live) {
-            f->ctx->live->live(f->ctx->live->ctx, c->site, p->origin);
+            f->ctx->live->live(f->ctx->live->ctx, c->site, p->origin, c->site == f->holder);
             continue;
         }
         char msg[320];
@@ -1083,11 +1253,37 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
                 f->ctx->live->given(f->ctx->live->ctx, n, c->args[i], p->origin);
         }
     } else if (place_parent(n)) {
-        consume(flow, state, n, place_parent(n));
+        /* A view a call borrows an element through is read here and stays
+         * until that call has run. */
+        if (hmlen(f->kept) && hmgeti(f->kept, place_parent(n)) >= 0)
+            read_view(flow, slot(f, state, place_parent(n)), n);
+        else
+            consume(flow, state, n, place_parent(n));
     }
     /* After its operands were read: what a call does to the source of a
      * view it was given is the callee's to answer for. */
     if (f->ctx->live) ask_source(flow, state, n);
+    if (f->ctx->live && f->ctx->live->holds &&
+        (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
+         n->kind == IRON_NODE_CONSTRUCT)) {
+        /* An element the call borrows through a view: the callee reads it
+         * where the source has it until the call returns, so the view is
+         * read after whatever the call does (#2747). */
+        Iron_Node **args, *receiver, **views = NULL;
+        int count = call_operands(n, &args, &receiver);
+        for (int i = -1; i < count; i++) held_views(f, n, i < 0 ? receiver : args[i], &views, 0);
+        for (ptrdiff_t i = 0; i < arrlen(views); i++) {
+            bool named = views[i]->kind == IRON_NODE_IDENT;
+            Fact **value = slot(f, state, named ? iron_flow_ident_binding(views[i]).decl
+                                                : views[i]);
+            if (!value) continue;
+            f->holder = n;
+            read_view(flow, value, n);
+            f->holder = NULL;
+            if (!named) *value = NULL;
+        }
+        arrfree(views);
+    }
     if (out) *out = result;
 }
 
@@ -1249,6 +1445,25 @@ static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
         bind_view(flow, s, iron_flow_ident_binding(a->target).decl, a->value);
     if (a->target && a->target->kind == IRON_NODE_INDEX)
         consume(flow, s, n, ((Iron_IndexExpr *)a->target)->object);
+    /* A target deeper under a view (`m[0].f = e`, `m[0].items[0] = e`) is
+     * stored where the view points, after `e` was evaluated: the view is
+     * read here, as it is for `m[0] = e` (#2747). */
+    Change steps = { 0 };
+    Iron_Node *through = NULL;
+    if (a->target && a->target->kind == IRON_NODE_FIELD_ACCESS)
+        through = place_through_view(a->target, &steps);
+    else if (a->target && a->target->kind == IRON_NODE_INDEX &&
+             !is_view(expr_type(((Iron_IndexExpr *)a->target)->object)))
+        through = place_through_view(a->target, &steps);
+    if (through) {
+        bool named = through->kind == IRON_NODE_IDENT;
+        Fact **value = slot(iron_flow_ctx(flow), s,
+                            named ? iron_flow_ident_binding(through).decl : through);
+        if (value) {
+            read_view(flow, value, a->target);
+            if (!named) *value = NULL;
+        }
+    }
 }
 
 static Iron_FlowClosureAction view_closure(Iron_Flow *flow, void *s, Iron_Node *n,
@@ -1410,6 +1625,7 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
     hmfree(f->ends);
     hmfree(f->changes);
     hmfree(f->slots);
+    hmfree(f->kept);
     arrfree(f->closures);
 }
 

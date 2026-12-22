@@ -148,6 +148,9 @@ typedef struct {
     ViewOf    view_of;
     bool      owns;          /* what the view reads owns memory: a String, or elements that do */
     const Iron_Node *origin; /* where the view was taken */
+    /* HOLD_VIEW: the event is a call that borrows an element through the
+     * view until it returns (#2747); nothing reads the view after it. */
+    bool      lent;
 } Hold;
 
 typedef struct { const Iron_Node *key; Hold *value; } ViewsLive;   /* stb_ds array of holds */
@@ -1136,6 +1139,21 @@ static void element_lists(Structural *c, const Iron_Node *e, const Hold *proto, 
         if (e->kind == IRON_NODE_INDEX) {
             const Iron_Node *obj = ((const Iron_IndexExpr *)e)->object;
             Hold h = *proto;
+            if (obj && is_view(expr_type(obj))) {
+                /* `v[i]` with `v` a view: an element of what it is a view
+                 * of, which is where the pointer is into (#2747). A view
+                 * parameter is a view of a list of the caller's, taken for
+                 * a growable one (view_list). */
+                bool fixed;
+                obj = view_list(obj, &fixed);
+                if (obj && is_view(expr_type(obj))) {
+                    if (place_of(obj, &h.place)) {
+                        h.elem = expr_type(obj)->view.elem;
+                        arrput(*holds, h);
+                    }
+                    break;
+                }
+            }
             if (obj && is_growable_list(expr_type(obj)) && local_place(c, obj, &h.place) &&
                 (h.place.depth == 0 || !is_handle(expr_type(obj)))) {
                 h.elem = reached(expr_type(obj))->array.elem;
@@ -4520,6 +4538,14 @@ static bool is_call_node(const Iron_Node *n);
 #define VIEW_LABEL "the view is taken here and read after the call"
 #define VIEW_HINT \
     "read what is needed from the view before the call, or take the view again after it"
+/* A call that borrows an element through the view (Hold.lent). */
+#define VIEW_LENT_LABEL \
+    "the view is taken here, and the call borrows an element of it until it returns"
+#define VIEW_LENT_HINT \
+    "make the change before or after the call, or give the call a copy of the element"
+
+static const char *view_label(const Hold *h) { return h->lent ? VIEW_LENT_LABEL : VIEW_LABEL; }
+static const char *view_hint(const Hold *h) { return h->lent ? VIEW_LENT_HINT : VIEW_HINT; }
 
 /* ── A function value of an origin the code does not show (#2376) ────────── */
 
@@ -4618,7 +4644,8 @@ static void report_unknown(Structural *c, const Iron_Node *at, const Iron_Node *
                  name);
     iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, at->span,
                                   msg, "what a function value read out of storage changes is not known",
-                                  hold->span, VIEW_LABEL, UNKNOWN_HINT);
+                                  hold->span, view_label(hold),
+                                  hold->lent ? VIEW_LENT_HINT : UNKNOWN_HINT);
 }
 
 /* The view `h` is read after a function value of an origin the code does
@@ -5643,7 +5670,7 @@ static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h) {
 }
 
 /* The view taken at `origin` is read after `n`, which may change it. */
-static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin) {
+static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin, bool lent) {
     Structural *c = (Structural *)ctx;
     int count;
     bool made;
@@ -5661,10 +5688,14 @@ static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin) {
         ptrdiff_t at = hmgeti(c->views_live, (const Iron_Node *)n);
         Hold *held = at >= 0 ? c->views_live[at].value : NULL;
         bool known = false;
-        for (int i = 0; !known && i < (int)arrlen(held); i++)
+        for (int i = 0; !known && i < (int)arrlen(held); i++) {
             known = held[i].origin == h->origin && same_place(&held[i].place, &h->place);
+            /* Read after the call as well: that is what is said. */
+            if (known && !lent) held[i].lent = false;
+        }
         if (known) continue;
         arrput(held, *h);
+        arrlast(held).lent = lent;
         hmput(c->views_live, (const Iron_Node *)n, held);
     }
     if (made) arrfree(may_be);
@@ -5957,7 +5988,7 @@ static void report_view_change(Structural *c, const Iron_Node *at, const Hold *h
     view_change_text(how, place, hold, false, does, sizeof(does), of, sizeof(of));
     snprintf(msg, sizeof(msg), "cannot %s while a view of %s is in use", does, of);
     iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, at->span,
-                                  msg, NULL, hold->span, VIEW_LABEL, VIEW_HINT);
+                                  msg, NULL, hold->span, view_label(hold), view_hint(hold));
 }
 
 /* A change of `place` was reached: is it held? `direct` when E0346 looks
@@ -6298,7 +6329,7 @@ static void report_call(Structural *c, const Iron_Node *call, const Iron_Node *c
                  does, of);
         snprintf(label, sizeof(label), "`%s` does that%s", who, where);
         iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
-                                      call->span, msg, label, hold->span, VIEW_LABEL, VIEW_HINT);
+                                      call->span, msg, label, hold->span, view_label(hold), view_hint(hold));
         return;
     }
     const char *thing = held_thing(hold);
@@ -6517,7 +6548,7 @@ static void report_block(Structural *c, const Iron_Node *at, const Iron_Node *bl
                  who, what, of);
         snprintf(label, sizeof(label), "%s does that%s", who, where);
         iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
-                                      at->span, msg, label, hold->span, VIEW_LABEL, VIEW_HINT);
+                                      at->span, msg, label, hold->span, view_label(hold), view_hint(hold));
         return;
     }
     bool element = place.root && element_change(&place, e->replaced, e->owned, hold);
@@ -7203,6 +7234,132 @@ static void views_held_at(Structural *c, const Hold *elements, Hold **held) {
     }
 }
 
+/* The place the argument `a`, the `i`th of a call of `decl` (NULL when the
+ * call does not say what it runs), lends to the callee until the call
+ * returns: one whose address is taken for a pointer parameter, and a part
+ * of something given to a `var` parameter or to a parameter whose value is
+ * lent and not copied. NULL: the argument is a value of its own. */
+static const Iron_Node *borrowed_place(const Iron_Node *decl, Iron_Node **params,
+                                       const Iron_Node *a, int i) {
+    if (a->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)a)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
+        return ((const Iron_UnaryExpr *)a)->operand;
+    if (decl && (a->kind == IRON_NODE_INDEX || a->kind == IRON_NODE_FIELD_ACCESS)) {
+        const Iron_Param *p = params[i] && params[i]->kind == IRON_NODE_PARAM
+                                  ? (const Iron_Param *)params[i] : NULL;
+        const Iron_Type *pt = p ? p->resolved_type : NULL;
+        if (p && (p->is_var || iron_type_lent_part(pt))) return a;
+    }
+    return NULL;
+}
+
+/* For the flow of the views (Iron_ViewLive.holds): the call `call` holds
+ * its operand `operand` until it returns, as start_call() holds the lists
+ * an element is read out of. */
+static bool view_call_holds(void *ctx, Iron_Node *call, Iron_Node *operand) {
+    Structural *c = (Structural *)ctx;
+    if (call->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)call)->desugared) return false;
+    Iron_Node **args;
+    int arg_count;
+    const Iron_Node *receiver = NULL;
+    call_args(call, &receiver, &args, &arg_count);
+    Iron_Node **params = NULL;
+    int param_count = 0;
+    const Iron_Node *decl = callee_decl(c, call, &params, &param_count);
+    /* A receiver is read where it is by a method the code names, and by a
+     * method of the library or of an interface as well: the rule of the
+     * operands holds it for those with the list by its name (#1522). */
+    if (receiver == operand) return true;
+    if (!decl && call->kind != IRON_NODE_METHOD_CALL) {
+        /* `T(...)`: the parameters of the `init`. */
+        const Iron_Node *init = iron_borrow_call_target(c->summaries, call);
+        if (init && init->kind == IRON_NODE_METHOD_DECL) {
+            const Iron_MethodDecl *md = (const Iron_MethodDecl *)init;
+            int first = iron_method_recv_count(md);
+            if (md->param_count - first == arg_count) {
+                decl = init;
+                params = md->params + first;
+            }
+        }
+    }
+    for (int i = 0; i < arg_count; i++)
+        if (args[i] == operand) return borrowed_place(decl, params, operand, i) != NULL;
+    return false;
+}
+
+/* For the flow of the views (Iron_ViewLive.carries): may the result of
+ * `call` hold a pointer to what its operand `operand` lends it? The
+ * summary of the callee says so (`a>result`, and for an `init` what it
+ * keeps in `self`). Yes where no summary speaks: a function value, a
+ * method of the library, a construction field by field. */
+/* A lambda in the function captures something that is not a number, a Bool
+ * or a String: a pointer can leave the function through it by a way the
+ * summary does not follow (`val f = func() -> *T { return p }` and then
+ * `return f()`). */
+static bool keeps_visit(Iron_Visitor *v, Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_LAMBDA) return true;
+    const Iron_LambdaExpr *l = (const Iron_LambdaExpr *)n;
+    for (int i = 0; i < l->capture_count; i++) {
+        const Iron_Type *t = l->captures[i].type;
+        if (!t || !(iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL ||
+                    t->kind == IRON_TYPE_STRING))
+            *(bool *)v->ctx = true;
+    }
+    return true;
+}
+
+static bool lambda_keeps_value(const Iron_Node *decl) {
+    bool found = false;
+    Iron_Visitor v = { &found, keeps_visit, NULL };
+    iron_ast_walk((Iron_Node *)decl, &v);
+    return found;
+}
+
+static bool view_call_carries(void *ctx, Iron_Node *call, Iron_Node *operand) {
+    Structural *c = (Structural *)ctx;
+    Iron_Node **args;
+    int arg_count;
+    const Iron_Node *receiver = NULL;
+    call_args(call, &receiver, &args, &arg_count);
+    const Iron_Node *decl = target_of(c->summaries, call);
+    if (!decl || (decl->kind != IRON_NODE_FUNC_DECL && decl->kind != IRON_NODE_METHOD_DECL)) {
+        /* `x.copy()` is a new value by definition. */
+        if (!decl && call->kind == IRON_NODE_METHOD_CALL && arg_count == 0 &&
+            ((const Iron_MethodCallExpr *)call)->method &&
+            strcmp(((const Iron_MethodCallExpr *)call)->method, "copy") == 0)
+            return false;
+        return true;
+    }
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, decl);
+    if (!s) return true;
+    int self = iron_borrow_summary_self_slot(s);
+    int first = 0, param_count = ((const Iron_FuncDecl *)decl)->param_count;
+    bool init = false;
+    if (decl->kind == IRON_NODE_METHOD_DECL) {
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)decl;
+        first = iron_method_recv_count(md);
+        param_count = md->param_count;
+        init = md->is_init;
+    }
+    int slot = -1;
+    if (operand == receiver) {
+        slot = self;
+    } else {
+        if (param_count - first != arg_count) return true;
+        for (int i = 0; i < arg_count; i++)
+            if (args[i] == operand) slot = iron_borrow_summary_slot(s, decl, first + i);
+    }
+    if (slot < 0) return true;
+    const Iron_BorrowParamSummary *ps = iron_borrow_summary_param(s, slot);
+    /* Kept in a global, a lambda or another parameter, it can come back in
+     * the result by a way the summary does not follow (`g.p = p` and then
+     * `return g.p`). */
+    if (ps->to_result || ps->escapes || ps->to_param) return true;
+    if (lambda_keeps_value(decl)) return true;
+    /* What an `init` keeps in `self` is in the value it makes. */
+    return init && self >= 0 && slot != self && iron_borrow_summary_flows(s, slot, self);
+}
+
 static void start_call(Structural *c, Iron_Node *call) {
     Iron_Node **args;
     int arg_count;
@@ -7231,17 +7388,7 @@ static void start_call(Structural *c, Iron_Node *call) {
     for (int i = 0; i < arg_count && !c->view_pass; i++) {
         const Iron_Node *a = args[i];
         if (!a) continue;
-        const Iron_Node *place = NULL;
-        if (a->kind == IRON_NODE_UNARY &&
-            ((const Iron_UnaryExpr *)a)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
-            place = ((const Iron_UnaryExpr *)a)->operand;
-        } else if (decl && (a->kind == IRON_NODE_INDEX || a->kind == IRON_NODE_FIELD_ACCESS)) {
-            const Iron_Param *p = params[i] && params[i]->kind == IRON_NODE_PARAM
-                                      ? (const Iron_Param *)params[i] : NULL;
-            const Iron_Type *pt = p ? p->resolved_type : NULL;
-            if (p && (p->is_var || iron_type_lent_part(pt)))
-                place = a;
-        }
+        const Iron_Node *place = borrowed_place(decl, params, a, i);
         if (place) {
             h.span = a->span;
             element_lists(c, place, &h, &elements);
@@ -7830,7 +7977,8 @@ static void walk_leave(Iron_Visitor *v, Iron_Node *n) {
 static void view_round(Structural *c, Iron_Node *root) {
     if (!c->saw_view || !c->program) return;
     Iron_Arena scratch = iron_arena_create(4096);
-    Iron_ViewLive client = { c, view_may_change, view_is_live, view_is_given, view_element };
+    Iron_ViewLive client = { c, view_may_change, view_is_live, view_is_given, view_element,
+                             view_call_holds, view_call_carries };
     iron_view_live(c->program, root, &scratch, &client);
     iron_arena_free(&scratch);
     if (hmlen(c->views_live) == 0 && hmlen(c->views_given) == 0) return;

@@ -1,0 +1,43 @@
+-- B3 (#2747): an element reached through a view is borrowed by a call until
+-- it returns, and the callee changes what the view is a view of.
+-- The element is given to the `var` parameter of an `init`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    var items: [String]
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+var ys: [Holder] = [Holder(3), Holder(4)]
+var zs: [Holder] = [Holder(5), Holder(6)]
+func chg() { for i in range(40) { xs.push(Holder(i)) } }
+interface Change { func go() -> Void }
+object Doer impl Change {
+    val k: Int
+    func go() -> Void { chg() }
+}
+var doer: Change = Doer(1)
+object Wrap {
+    val n: Int
+    init(var h: Holder) {
+        chg()
+        h.note = name(4)
+        self.n = 1
+    }
+}
+//iron:borrow
+func main() {
+    var m = xs.view_mut()
+    val w = Wrap(m[0])
+    println("{w.n} {xs[0].note}")
+}

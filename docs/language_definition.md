@@ -6055,6 +6055,18 @@ closure that changes the source to a function that runs it and reads the
 view afterwards<!-- unreleased -->, or that gives it beside the view to a function value<!-- /unreleased -->.
 
 <!-- unreleased -->
+A call that borrows an element reached through a view until it returns
+(`use(v[0])` with a pointer or a `var` parameter, `v[0].update()`, and the
+same for a part of the element) reads the view when it returns: a callee
+that changes the source while it has the element is `E0377`, as it is for
+the element of the list by its name (section 6.4, "List elements"). A call
+whose result keeps the pointer it was given stands for it where the
+result is an operand (`use(first(v[0]))`), and so does a list, a tuple or
+an enum value written there with the address in it. An assignment to a
+place under a writable view (`m[0].note = e`) reads the view when the
+value is stored: an `e` that changes the source is `E0370` when it names
+it and `E0377` when a function it calls does.
+
 A method called through an interface counts for what any type that
 implements it changes.
 

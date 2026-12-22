@@ -1,0 +1,177 @@
+-- B3 (#2747), near misses of an element reached through a view that a call
+-- borrows while the callee changes something: accepted in the default
+-- mode, with --borrow-check=on and with strict, and each runs clean under
+-- valgrind (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    var items: [String]
+    var n: Int
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+        self.items = [name(i + 20), name(i + 30)]
+        self.n = i
+    }
+    -- A method that changes its receiver where it is, and another list.
+    func rename(i: Int) {
+        grow_ys()
+        self.note = name(i)
+        println(self.shape.label().upper())
+    }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+var ys: [Holder] = [Holder(3), Holder(4)]
+var zs: [Holder] = [Holder(5), Holder(6)]
+func grow() { for i in range(40) { xs.push(Holder(i)) } }
+func grow_ys() { for i in range(40) { ys.push(Holder(i)) } }
+
+interface Change { func go() -> Void }
+-- An implementation that changes another list.
+object Other impl Change {
+    val k: Int
+    func go() -> Void { grow_ys() }
+}
+var doer: Change = Other(1)
+
+-- The callee only reads.
+func show(p: *Holder) { println(p.shape.label().upper()) }
+-- The callee adds to another list.
+func show_beside(p: *Holder) {
+    grow_ys()
+    println(p.shape.label().upper())
+}
+func show_note(p: *String) {
+    grow_ys()
+    println(p.upper())
+}
+func show_item(p: *String) {
+    grow_ys()
+    println(p.upper())
+}
+-- The callee gives the element another value where it sits: the pointer
+-- reads the element that is there.
+func show_replaced(p: *Holder) {
+    xs[0] = Holder(7)
+    println(p.shape.label().upper())
+}
+-- The callee runs a function it is given.
+func show_after(p: *Holder, f: func() -> Void) {
+    f()
+    println(p.shape.label().upper())
+}
+-- The callee changes another list through an interface.
+func show_through(p: *Holder) {
+    doer.go()
+    println(p.shape.label().upper())
+}
+func set_note(var h: Holder) {
+    grow_ys()
+    h.note = name(8)
+}
+-- A function that returns the pointer it was given.
+func first(p: *Holder) -> *Holder { return p }
+-- Functions that are given the element by address and return a value of
+-- their own: an object, an interface value.
+func twin(p: *Holder) -> Holder { return Holder(p.items.len()) }
+func shape_of(p: *Holder) -> Shape { return Circle(p.note) }
+func show_shape(s: Shape) {
+    grow()
+    println(s.label().upper())
+}
+-- A value that comes from a function that adds to another list.
+func other_name() -> String {
+    grow_ys()
+    return name(60)
+}
+func grow_count() -> Int {
+    grow()
+    return 1
+}
+-- An `init` that takes the element by a `var` parameter and adds to
+-- another list. (It writes a number: a String assigned there is not
+-- released, #1758.)
+object Tagged {
+    val n: Int
+    init(var h: Holder) {
+        grow_ys()
+        h.n = 61
+        self.n = 1
+    }
+}
+-- A view parameter whose element is borrowed by a callee that adds to
+-- another list, and one that hands on the function it was given.
+func walk(v: View[Holder]) { show_beside(v[0]) }
+func walk_with(v: View[Holder], f: func() -> Void) { show_after(v[1], f) }
+func give(g: func(View[Holder]) -> Void) { g(xs.view()) }
+
+func main() {
+    val v = xs.view()
+    show(v[0])
+    show_beside(v[1])
+    show_note(v[0].note)
+    show_item(v[0].items[1])
+    show_replaced(v[0])
+    show_after(v[1], grow_ys)
+    show_after(v[1], func() { grow_ys() })
+    show_through(v[0])
+    walk(v)
+    walk(xs.view().slice(0, 1))
+    walk_with(xs.view(), grow_ys)
+    give(func(w: View[Holder]) { show_beside(w[1]) })
+    -- The list is added to after the call returned, and the view is not
+    -- read again.
+    grow()
+
+    -- A `var` view that is one view or another, and a callee that changes
+    -- a third list.
+    var m = zs.view_mut()
+    if xs.len() > 1 { m = xs.view_mut() }
+    show_beside(m[0])
+    m[1].rename(9)
+    set_note(m[1])
+    println(xs[1].note)
+    -- The list is added to before the view is taken.
+    grow()
+    val late = xs.view()
+    show(late[80])
+
+    show_beside(first(late[1]))
+
+    -- A method of the library on a list in the element, a value assigned
+    -- under the view and an `init`, each beside a function that adds to
+    -- another list; and a list that is added to by an operand that is
+    -- evaluated after the element was read, with the view not read again.
+    var w = xs.view_mut()
+    w[0].items.push(other_name())
+    w[0].note = other_name()
+    w[0].items[0] = other_name()
+    w[1].n += w[0].items.len()
+    val t = Tagged(w[1])
+    println("{t.n} {xs[1].note} {xs[0].items.len()} {xs[1].n}")
+    println("{w[0].items.len() + grow_count()}")
+
+    -- A new value made from an element is added to the list the view is
+    -- of, or given to a function that adds to it: the result holds no
+    -- pointer to the element (the summaries of `twin` and `shape_of`).
+    val again = xs.view()
+    xs.push(twin(again[0]))
+    val once = xs.view()
+    show_shape(shape_of(once[1]))
+    -- A copy of an element is a new value too.
+    val more = xs.view()
+    xs.push(more[0].copy())
+    println("{xs.len()}")
+
+    -- A view of an array of fixed size that owns nothing a callee can
+    -- reach: the callee adds to a global list.
+    val fixed: [Holder; 2] = [Holder(11), Holder(12)]
+    val f = fixed.view()
+    show_beside(f[1])
+}
