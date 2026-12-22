@@ -938,6 +938,40 @@ a deferred statement when its block exits.
 A temporary and a list or String reached through a heap, shared or pointer
 handle cannot be borrowed.
 
+<!-- unreleased -->
+A view lives no longer than what it is a view of. A `var` view may be
+assigned a view of a list or a String declared in a block inside its own,
+and may be read there. Reading it after that block has ended (after the
+`if`, on a later round of the loop, in a deferred statement of a block
+around it) is `E0369` on every build, written where the view was taken. A
+variable that is assigned another view before the block ends, or that is
+not read again, holds nothing wrong.
+
+The variable of a `for` loop and a binding of a `match` arm are names for
+a value that sits somewhere else: the element in what the loop is over,
+the payload in the subject. A growable list reached from the variable or
+the binding through fields of objects and elements of growable lists only
+(`r.items`, a row of a list of lists, a list payload) is read where it
+is, when the loop is over a list reached that same way, or over a view,
+and when the subject of the `match` is a variable or a part of one reached
+that same way. A view of such a list is a view of the list the loop is
+over, or of the subject: it may be kept past the loop or the arm, it ends
+with the block of that list or subject, and a change that names the list
+or the subject while it is live is `E0370`. Anything else may be a copy
+made for the round or the arm: the bytes of a String (`s.bytes()`,
+`r.name.bytes()`), an array of fixed size, a bounded vector, and whatever
+is reached through a value of an enum, optional or interface type (the
+types are the declared ones, a null check does not change them), through
+a binding of a nested pattern, or through a `match` on the variable of a
+loop or on a binding of another arm. A view of it ends with the round or
+the arm, and reading it afterwards is `E0369`; take the view of the
+element where it is instead (`xs[i].bytes()`). A loop over a temporary
+(`for r in make()`), a loop over a table, a loop or a `match` over a list
+or a value behind a `shared`, heap or pointer handle and a `match` on a
+temporary keep their value for the loop or the arm only, so every view
+taken through the variable or the binding ends with it.
+<!-- /unreleased -->
+
 A write through a `ViewMut` (`m[i] = v`, `m[i].name = s`) replaces a value
 where it sits. The view it goes through, a slice of it and any other view
 of the same list stay good. A view of the value that is replaced, or of a

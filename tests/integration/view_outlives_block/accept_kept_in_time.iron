@@ -1,0 +1,85 @@
+-- #2710: a view kept in a variable of an outer block is an error only where
+-- it is read after the block of its source ended. Each function is correct
+-- and runs without a memory error.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+
+func assigned_another_view_before_the_end() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(5), name(6)]
+        keep = t.view()
+        println("{keep[0]}")
+        keep = ys.view()
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func not_read_after_the_block() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(7), name(8)]
+        keep = t.view()
+        println("{keep[0]}")
+    }
+    println("done")
+}
+
+func source_declared_later_in_the_same_block() {
+    var keep = ys.view()
+    val t = [name(9), name(10)]
+    keep = t.view()
+    println("{keep.len()} {keep[0]}")
+}
+
+func read_in_the_block_of_the_source() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(11), name(12)]
+        if xs.len() > 1 {
+            keep = t.view()
+        }
+        println("{keep[0]}")
+    }
+    println("done")
+}
+
+func read_by_a_defer_of_the_same_block() {
+    val t = [name(13), name(14)]
+    val keep = t.view()
+    defer { println("{keep[0]}") }
+    println("before")
+}
+
+func assigned_on_every_round_before_the_read() {
+    var keep = ys.view()
+    var i = 0
+    while i < 2 {
+        val t = [name(20 + i), name(2)]
+        keep = t.view()
+        println("{keep[0]}")
+        i += 1
+    }
+}
+
+func assigned_again_after_the_loop() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(30 + i)]
+        keep = t.view()
+        println("{keep[0]}")
+    }
+    keep = xs.view()
+    println("{keep[0]}")
+}
+
+func main() {
+    assigned_another_view_before_the_end()
+    not_read_after_the_block()
+    source_declared_later_in_the_same_block()
+    read_in_the_block_of_the_source()
+    read_by_a_defer_of_the_same_block()
+    assigned_on_every_round_before_the_read()
+    assigned_again_after_the_loop()
+}

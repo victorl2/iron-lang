@@ -1,0 +1,140 @@
+-- #2710: a view kept in a variable is read after the block its source is
+-- declared in has ended. One function for each kind of block. Each marked
+-- line is the place the view is taken, where the error is written; on main
+-- before the fix every function was accepted in every mode and read freed
+-- memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+
+func in_if() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        keep = t.view() // E0369
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func in_else() {
+    var keep = ys.view()
+    if xs.len() > 5 {
+        println("a")
+    } else {
+        val t = [name(1), name(2)]
+        keep = t.view() // E0369
+    }
+    println("{keep[0]}")
+}
+
+func in_while_read_after() {
+    var keep = ys.view()
+    var i = 0
+    while i < 2 {
+        val t = [name(i), name(2)]
+        keep = t.view() // E0369
+        i += 1
+    }
+    println("{keep[0]}")
+}
+
+func in_while_read_next_round() {
+    var keep = ys.view()
+    var i = 0
+    while i < 2 {
+        println("{keep[0]}")
+        val t = [name(i), name(2)]
+        keep = t.view() // E0369
+        i += 1
+    }
+}
+
+func in_for() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        keep = t.view() // E0369
+    }
+    println("{keep[0]}")
+}
+
+func in_match_arm() {
+    var keep = ys.view()
+    match xs.len() {
+        2 -> {
+            val t = [name(1), name(2)]
+            keep = t.view() // E0369
+        }
+        else -> {}
+    }
+    println("{keep[0]}")
+}
+
+func left_by_break() {
+    var keep = ys.view()
+    while true {
+        val t = [name(1), name(2)]
+        keep = t.view() // E0369
+        break
+    }
+    println("{keep[0]}")
+}
+
+func left_by_continue() {
+    var keep = ys.view()
+    var i = 0
+    while i < 3 {
+        i += 1
+        val t = [name(i), name(2)]
+        if i == 1 {
+            keep = t.view() // E0369
+            continue
+        }
+        println("{keep[0]}")
+    }
+}
+
+func read_by_defer() {
+    var keep = ys.view()
+    defer { println("{keep[0]}") }
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        keep = t.view() // E0369
+    }
+}
+
+func assigned_by_defer() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        defer { keep = t.view() } // E0369
+    }
+    println("{keep[0]}")
+}
+
+func through_a_variable_of_the_block_between() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        var inner = ys.view()
+        if xs.len() > 1 {
+            val t = [name(1), name(2)]
+            inner = t.view() // E0369
+        }
+        keep = inner
+    }
+    println("{keep[0]}")
+}
+
+func main() {
+    in_if()
+    in_else()
+    in_while_read_after()
+    in_while_read_next_round()
+    in_for()
+    in_match_arm()
+    left_by_break()
+    left_by_continue()
+    read_by_defer()
+    assigned_by_defer()
+    through_a_variable_of_the_block_between()
+}

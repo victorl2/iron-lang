@@ -1,0 +1,102 @@
+-- #2710: the kinds of source a view kept past the block may be a view of.
+-- Each marked line is where the view of the value of the inner block is
+-- taken.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+
+object Row {
+    val tag: String
+    val items: [String]
+}
+
+func first(v: View[String]) -> View[String] { return v.slice(0, 1) }
+
+func bytes_of_a_string() {
+    var keep = xs[0].bytes()
+    if xs.len() > 0 {
+        val s = name(7)
+        keep = s.bytes() // E0369
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func writable_view() {
+    var zs = [name(8)]
+    var keep = zs.view_mut()
+    if xs.len() > 0 {
+        var t = [name(1), name(2)]
+        keep = t.view_mut() // E0369
+    }
+    keep[0] = name(4)
+    println("{zs[0]}")
+}
+
+func slice_of_a_view() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        keep = t.view().slice(0, 1) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func copy_of_a_view() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        val v = t.view() // E0369
+        val w = v.slice(0, 1)
+        keep = w
+    }
+    println("{keep[0]}")
+}
+
+func result_of_a_function() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        keep = first(t) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func list_in_a_field() {
+    var keep = ys.view()
+    var kb = ys[0].bytes()
+    if xs.len() > 0 {
+        val r = Row(name(1), [name(2)])
+        keep = r.items.view() // E0369
+        kb = r.tag.bytes() // E0369
+    }
+    println("{keep[0]} {kb[0]}")
+}
+
+func element_of_a_list() {
+    var kb = ys[0].bytes()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        kb = t[1].bytes() // E0369
+    }
+    println("{kb[0]}")
+}
+
+func fixed_array() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val a: [String; 2] = [name(1), name(2)]
+        keep = a.view() // E0369
+    }
+    println("{keep[0]}")
+}
+
+func main() {
+    bytes_of_a_string()
+    writable_view()
+    slice_of_a_view()
+    copy_of_a_view()
+    result_of_a_function()
+    list_in_a_field()
+    element_of_a_list()
+    fixed_array()
+}

@@ -1,0 +1,316 @@
+-- #2710: the variable of a for loop and the binding of a match arm are names
+-- for a value that sits somewhere else. A list the element or the payload
+-- owns is read where it is, so a view of it is a view of the list the loop
+-- is over, or of the subject: it ends when the block of that list or
+-- subject ends (E0369), and a change that names the list or the subject
+-- under it is E0370 on every build. Anything else the binding holds (the
+-- bytes of a String, an array of fixed size) may be a copy made for the
+-- round or the arm, so a view of it ends with the round or the arm. A loop
+-- over a temporary, over a list behind a shared handle and a match on a
+-- temporary keep their value for the loop or the arm only.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+
+enum Msg {
+    Text(String),
+    Items([String]),
+    Empty,
+}
+var note = Msg.Items([name(1)])
+
+object Row {
+    val tag: String
+    val items: [String]
+}
+
+object Cell {
+    val a: [Int; 4]
+    val n: Int
+}
+
+object Sheet {
+    var rows: [Row]
+    init() {
+        self.rows = [Row(name(1), [name(2)])]
+    }
+}
+
+-- (short enough for its bytes to sit in the String itself)
+func short(i: Int) -> String { return "s{i}" }
+func make_rows() -> [Row] { return [Row(name(5), [name(6)])] }
+func make_msg() -> Msg { return Msg.Items([name(1)]) }
+
+func bytes_of_the_loop_variable() {
+    val zs = [short(1), short(2), short(3)]
+    var keep = "zz".bytes()
+    for s in zs {
+        if s == "s1" {
+            keep = s.bytes() // E0369
+        }
+    }
+    println("{keep.to_string()}")
+}
+
+func bytes_read_on_the_next_round() {
+    val zs = [short(1), short(2), short(3)]
+    var keep = "zz".bytes()
+    for s in zs {
+        println("{keep.to_string()}")
+        keep = s.bytes() // E0369
+    }
+}
+
+func bytes_of_a_field_of_the_loop_variable() {
+    val rows = [Row(short(1), [name(2)]), Row(short(2), [name(3)])]
+    var keep = "zz".bytes()
+    for r in rows {
+        if r.items[0].len() > 0 and r.tag == "s1" {
+            keep = r.tag.bytes() // E0369
+        }
+    }
+    println("{keep.to_string()}")
+}
+
+func fixed_array_in_the_loop_variable() {
+    val cells = [Cell([1, 2, 3, 4], 1), Cell([5, 6, 7, 8], 2)]
+    val base = [7, 8, 9, 10]
+    var keep = base.view()
+    for c in cells {
+        if c.n == 1 {
+            keep = c.a.view() // E0369
+        }
+    }
+    println("{keep[0]} {keep[3]}")
+}
+
+func show(m: Msg) {
+    match m {
+        Msg.Text(t) -> { println(t) }
+        else -> {}
+    }
+}
+
+func bytes_of_the_payload() {
+    val m1 = Msg.Text(short(1))
+    val m2 = Msg.Text(short(2))
+    var keep = "zz".bytes()
+    match m1 {
+        Msg.Text(s) -> { keep = s.bytes() } // E0369
+        else -> {}
+    }
+    match m2 {
+        Msg.Text(t) -> { println(t) }
+        else -> {}
+    }
+    show(m2)
+    println("{keep.to_string()}")
+}
+
+func loop_over_a_temporary() {
+    var keep = ys.view()
+    for r in make_rows() {
+        keep = r.items.view() // E0369
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func loop_over_a_list_of_the_block() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val rows = [Row(name(1), [name(2)])]
+        for r in rows {
+            keep = r.items.view() // E0369
+        }
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func loop_over_a_val_view_of_the_block() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val rows = [Row(name(1), [name(2)])]
+        val v = rows.view().slice(0, 1)
+        for r in v {
+            keep = r.items.view() // E0369
+        }
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func loop_over_a_var_view_of_the_block() {
+    val outer = [Row(name(3), [name(4)])]
+    var keep = ys.view()
+    var v = outer.view()
+    if xs.len() > 0 {
+        val rows = [Row(name(1), [name(2)])]
+        v = rows.view()
+        for r in v {
+            keep = r.items.view() // E0369
+        }
+        v = outer.view()
+    }
+    println("{keep.len()} {keep[0]} {v.len()}")
+}
+
+func loop_in_a_loop() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val grid = [[[name(1), name(2)]]]
+        for line in grid {
+            for cell in line {
+                keep = cell.view() // E0369
+            }
+        }
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func loop_over_a_list_behind_a_handle() {
+    val sheet = shared Sheet()
+    val other = sheet
+    var keep = ys.view()
+    for r in sheet.rows {
+        keep = r.items.view() // E0369
+    }
+    other.rows = [Row(name(7), [name(8)])] // E0377 checked
+    println("{keep.len()} {keep[0]}")
+}
+
+func list_changed_after_the_loop() {
+    var rows = [Row(name(1), [name(2)]), Row(name(3), [name(4)])]
+    var keep = ys.view()
+    for r in rows {
+        keep = r.items.view()
+    }
+    rows[1] = Row(name(9), [name(10)]) // E0370
+    rows.push(Row(name(11), [name(12)])) // E0370
+    println("{keep.len()} {keep[0]}")
+}
+
+func list_changed_after_the_loop_over_a_var_view() {
+    var rows = [Row(name(1), [name(2)]), Row(name(3), [name(4)])]
+    var keep = ys.view()
+    var v = rows.view()
+    v = rows.view().slice(0, 2)
+    for r in v {
+        keep = r.items.view()
+    }
+    rows[1] = Row(name(9), [name(10)]) // E0370
+    println("{keep.len()} {keep[0]}")
+}
+
+func match_on_a_temporary() {
+    var keep = ys.view()
+    match make_msg() {
+        Msg.Items(t) -> { keep = t.view() } // E0369
+        else -> {}
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func match_on_a_value_of_the_block() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val m = Msg.Items([name(1)])
+        match m {
+            Msg.Items(t) -> { keep = t.view() } // E0369
+            else -> {}
+        }
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func subject_changed_after_the_match() {
+    var m = Msg.Items([name(1)])
+    var keep = ys.view()
+    match m {
+        Msg.Items(t) -> { keep = t.view() }
+        else -> {}
+    }
+    m = Msg.Empty // E0370
+    println("{keep.len()} {keep[0]}")
+}
+
+func global_subject_changed_after_the_match() {
+    var keep = ys.view()
+    match note {
+        Msg.Items(t) -> { keep = t.view() }
+        else -> {}
+    }
+    note = Msg.Items([name(2)]) // E0370
+    println("{keep.len()} {keep[0]}")
+}
+
+func list_payload_of_a_loop_variable() {
+    val ms = [Msg.Items([name(19)]), Msg.Empty]
+    var keep = ys.view()
+    for m in ms {
+        match m {
+            Msg.Items(t) -> { keep = t.view() } // E0369
+            else -> {}
+        }
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+object Slot {
+    val rows: [Row]
+}
+
+object Shelf {
+    val slot: Slot?
+}
+
+func list_behind_an_optional_field() {
+    var shelf = Shelf(Slot([Row(name(1), [name(2)])]))
+    var keep = ys.view()
+    if shelf.slot != null {
+        for r in shelf.slot.rows {
+            keep = r.items.view() // E0369
+        }
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+enum Only {
+    Items([String]),
+}
+
+enum Wrap {
+    One(Only),
+    None,
+}
+
+func list_payload_of_a_nested_pattern() {
+    val w = Wrap.One(Only.Items([name(7)]))
+    var keep = ys.view()
+    match w {
+        Wrap.One(Only.Items(t)) -> { keep = t.view() } // E0369
+        else -> {}
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func main() {
+    bytes_of_the_loop_variable()
+    bytes_read_on_the_next_round()
+    bytes_of_a_field_of_the_loop_variable()
+    fixed_array_in_the_loop_variable()
+    bytes_of_the_payload()
+    loop_over_a_temporary()
+    loop_over_a_list_of_the_block()
+    loop_over_a_val_view_of_the_block()
+    loop_over_a_var_view_of_the_block()
+    loop_in_a_loop()
+    loop_over_a_list_behind_a_handle()
+    list_changed_after_the_loop()
+    list_changed_after_the_loop_over_a_var_view()
+    match_on_a_temporary()
+    match_on_a_value_of_the_block()
+    subject_changed_after_the_match()
+    global_subject_changed_after_the_match()
+    list_payload_of_a_loop_variable()
+    list_behind_an_optional_field()
+    list_payload_of_a_nested_pattern()
+}

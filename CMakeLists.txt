@@ -2208,6 +2208,20 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "borrow_for_element_memcheck (OK|SKIPPED)")
     endif()
+    # A view does not outlive the block of what it is a view of (#2710):
+    # the matrix of tests/integration/view_outlives_block, kinds of block by
+    # kinds of source. Each marked line is its error in the three modes,
+    # and the correct programs run clean under valgrind.
+    if(NOT WIN32)
+        add_test(
+            NAME test_view_outlives_block
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/view_outlives_block.py
+                    $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests/integration/view_outlives_block
+        )
+        set_tests_properties(test_view_outlives_block PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "view_outlives_block OK")
+    endif()
     # A view read after a function changed what it is a view of (#2228):
     # each program of tests/compile_fail/borrow/view_read_by_* is rejected
     # in the three modes, and reads or writes freed memory under valgrind
@@ -4236,6 +4250,25 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_borrow_viewwrite PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewwrite;PF_BORROW_MEMCHECK=1")
+    endif()
+    # A view read after the block of what it is a view of has ended (#2710):
+    # a `var` view assigned in an `if`, a loop body, a `match` arm or a
+    # deferred statement, of a list, a String, a field, a slice, a
+    # function's result, of the variable of a loop or the binding of an arm
+    # over a temporary or a value of an inner block, is E0369 on every
+    # build (E0370 where the list or the subject is changed by name
+    # afterwards), and the near misses (assigned another view before the
+    # block ends, read inside it only, not read again, the source declared
+    # around) are accepted in every mode and run clean under valgrind.
+    # Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewblock
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewblock 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewblock_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewblock PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewblock;PF_BORROW_MEMCHECK=1")
     endif()
     # A view kept as the payload of an enum (#2615): the declaration of an
     # enum with a view payload and a value of a generic enum whose type
