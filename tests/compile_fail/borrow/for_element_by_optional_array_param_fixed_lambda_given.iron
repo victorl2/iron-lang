@@ -1,0 +1,31 @@
+-- B3 (#2756): the same for an optional array of fixed size, the change made
+-- by a lambda written at the call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+func use(s: Holder) { println("{s.shape.label().upper()} {s.note}") }
+var go: [Holder; 2]? = [Holder(1), Holder(2)]
+func chgn() {
+    go = [Holder(8), Holder(9)]
+}
+func each(var o: [Holder; 2]?, f: func() -> Void) {
+    if o != null {
+        for s in o {
+            f()
+            use(s)
+        }
+    }
+}
+//iron:borrow
+func main() { each(go, func() { chgn() }) }
