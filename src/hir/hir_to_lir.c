@@ -12233,7 +12233,17 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 bool arr_is_slot = target->index.array &&
                     target->index.array->kind == IRON_HIR_EXPR_IDENT &&
                     hmgeti(ctx->var_param_ids, target->index.array->ident.var_id) >= 0;
-                IronLIR_ValueId get_arr = arr_is_slot
+                /* An array of fixed size or a bounded vector keeps its
+                 * elements in itself: the element that is replaced is read
+                 * through a read of its own of the place, which the store
+                 * does not share, so that it is read where it lies and
+                 * not out of a copy of the whole array (a turn of a
+                 * parallel `for` that assigns its own element read every
+                 * other turn's, #2418). */
+                bool arr_inline = set_arr_t && set_arr_t->kind == IRON_TYPE_ARRAY &&
+                    (set_arr_t->array.is_bounded || set_arr_t->array.size >= 0) &&
+                    match_place_reads_only(target->index.array);
+                IronLIR_ValueId get_arr = (arr_is_slot || arr_inline)
                     ? lower_expr(ctx, target->index.array) : arr;
                 IronLIR_Instr *gi = iron_lir_get_index(ctx->current_func,
                     ctx->current_block, get_arr, idx, el_t, span);
