@@ -39,6 +39,7 @@ model of the rules (borrow_model.py). The source uses neither `&` nor
 """
 import json
 import os
+import random
 import re
 import subprocess
 
@@ -95,6 +96,8 @@ HELPERS = {
     'keep2': 'func keep2(var h: Hub, q: *Cell) {\n    keep(h, q)\n}',
     'keepo': 'func keepo(var h: Hub, q: ?*Cell) {\n    h.p = q\n}',
     'addp': 'func addp(var ps: [*Cell], q: *Cell) {\n    ps.push(q)\n}',
+    'setp': 'func setp(var ps: [*Cell], q: *Cell) {\n    ps.set(0, q)\n}',
+    'setup': 'func setup(var ps: [*Cell], q: *Cell) {\n    ps.set_unchecked(0, q)\n}',
     'callf': 'func callf(f: func() -> Int) -> Int {\n    return f()\n}',
     'apply': 'func apply(f: func() -> Void) {\n    f()\n}',
     'apply2': 'func apply2(f: func() -> Void) {\n    apply(f)\n}',
@@ -257,7 +260,26 @@ class BorrowGen:
             else:
                 b.line('f = func() -> Int {\n    return p.v + 1\n}')
         elif h == 'list':
-            if self.chance(0.5):
+            # `set` and `set_unchecked` keep what they are given as `push`
+            # does (#2782). Drawn from a copy of the stream, so the other
+            # draws of a seed are the ones they were before. The slot holds
+            # a pointer to a global first, which nothing ends.
+            side = random.Random()
+            side.setstate(self.rng.getstate())
+            how = side.choice(('set', 'set_unchecked')) if side.random() < 0.4 else None
+            if how:
+                self.tag('list_' + how)
+                if 'val gseat = Cell(0)' not in self.tops:
+                    self.tops.append('val gseat = Cell(0)')
+                b.open('if ps.len() == 0')
+                b.line(f'ps.push({self.need("ptr")}(gseat))')
+                b.close()
+                if self.chance(0.5):
+                    fn = self.need('setp' if how == 'set' else 'setup')
+                    b.line(f'{fn}(ps, {place})')
+                else:
+                    b.line(f'ps.{how}(0, {self.need("ptr")}({place}))')
+            elif self.chance(0.5):
                 b.line(f'{self.need("addp")}(ps, {place})')
             else:
                 b.line(f'ps.push({self.need("ptr")}({place}))')

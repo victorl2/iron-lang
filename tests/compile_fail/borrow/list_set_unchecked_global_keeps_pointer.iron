@@ -1,0 +1,19 @@
+// A function that gives a pointer to `set` of a global list keeps it past
+// the call, as one that gives it to `push` or writes `kept[0] = p` does
+// (#2782).
+object Item { val n: Int }
+val permanent = Item(9)
+var kept: [*Item] = []
+
+func start(p: *Item) { kept.push(p) }
+func keep(p: *Item) { kept.set_unchecked(0, p) }
+
+//iron:borrow
+func main() {
+    start(permanent)
+    val scratch = Arena(4096)
+    val second = heap(in: scratch) Item(2)
+    keep(second)
+    scratch.reset()
+    println("{kept[0].n}")
+}

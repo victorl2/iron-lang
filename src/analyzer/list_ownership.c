@@ -13,6 +13,7 @@
  * same visitor reports both. */
 
 #include "analyzer/list_ownership.h"
+#include "analyzer/borrow_builtins.h"
 #include "analyzer/method_index.h"
 #include "analyzer/generics.h"
 #include "analyzer/scope.h"
@@ -1011,9 +1012,11 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             }
             if (!rt && mc->object)
                 rt = ((Iron_ExprNode *)mc->object)->resolved_type;
-            if (rt && rt->kind == IRON_TYPE_ARRAY && mc->method && mc->arg_count > 0 &&
-                (strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0 ||
-                 strcmp(mc->method, "set") == 0))
+            /* The list owns what it is given to store. Asked of the one
+             * table of list methods: a list kept here had `set` and not
+             * `set_unchecked` (#2782). */
+            if (rt && rt->kind == IRON_TYPE_ARRAY && mc->arg_count > 0 &&
+                iron_list_method_stores(mc->method))
                 require_fresh(c, mc->args[mc->arg_count - 1], "storing it in a list");
             /* A map stores the key and the value of put and get_or's
              * default; a set stores what it adds (#193). The key of a read

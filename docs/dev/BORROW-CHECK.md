@@ -2973,6 +2973,28 @@ the list intrinsics, the names `resolve_array_builtin_method` types) to
 be a read or a change, so a method added later is classified or the test
 fails.
 
+**The passes that still had their own list (#2745, #2782).** The view
+check (`collect_changes`, view_check.c) lacked `set_unchecked` and
+`free`, list ownership (list_ownership.c) lacked `set_unchecked`, and the
+loans (borrow_loans.c) knew `push` and `insert` only. They now ask the
+same table: `iron_list_method_changes`, and `iron_list_method_stores` for
+a method that stores its last argument in the list (the summaries that
+say `value>self`: `push`, `insert`, `set`, `set_unchecked`).
+
+| Pass | Was accepted | Now |
+|---|---|---|
+| view check, every build | a view read after `xs.set_unchecked(i, v)` or `xs.free()` (freed memory) | `E0370` (#2771) |
+| list ownership, every build | `xs.set_unchecked(i, v)` of a list, a table or an object that holds one and is still owned (freed twice), or of a `nocopy` object (its `drop` ran twice) | `E0328`, `E0286`, as for `set` |
+| loans, checked modes | a pointer given to `set` or `set_unchecked` of a list and read there after what it points to ended (stopped at run time) | `E0376`, `E0378`, as for `push` and `xs[i] = p` |
+| loans, checked modes | a function whose only store of its pointer parameter is `set`, `set_unchecked`, `put` or `add` on a global or behind a handle: `scan_call` saw no reason to follow the parameter, so its summary had no `escapes(p)` | `E0378` at the caller |
+
+`test_view_change_matrix` writes every method of `LIST_CHANGES` under a
+view, by how the list is reached, and reads the names out of
+borrow_builtins.c: a method that is added there fails it until it has a
+column or a reason. `pf_borrow.py` draws the two `set` spellings in its
+`life` family, `pf_borrow_areas.py` draws `free` and `set_unchecked` under
+a view.
+
 **What each pass gains.**
 
 | Pass | Was accepted | Now |

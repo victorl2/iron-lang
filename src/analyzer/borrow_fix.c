@@ -2,6 +2,7 @@
  * JSON form of a diagnostic. See borrow_fix.h. */
 #include "analyzer/borrow_fix.h"
 #include "analyzer/borrow_alloc.h"
+#include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/caps.h"
 #include "analyzer/scope.h"
@@ -1027,9 +1028,7 @@ static void eff_node(Cands *c, const Iron_Node *n, Eff *e) {
                 /* A method of a built-in type (a list, a map): it changes
                  * only its receiver, and may stop at a check. */
                 if (!runtime_never_stops(method)) e->stops = true;
-                static const char *const mut[] = { "push", "pop", "set", "insert", "remove",
-                                                   "clear", "reverse", "sort", "put", NULL };
-                if (name_in(method, mut)) {
+                if (iron_list_method_changes(method) || (method && !strcmp(method, "put"))) {
                     e->overwrites = true;
                     if (is_param_or_self(place_root(((const Iron_MethodCallExpr *)n)->object)))
                         e->overwrites_param = true;

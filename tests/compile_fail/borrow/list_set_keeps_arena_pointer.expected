@@ -1,0 +1,1 @@
+error[E0376]: `kept` is used after the arena `scratch`, which holds its storage, was reset

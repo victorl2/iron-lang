@@ -5,12 +5,14 @@
 # `// E0338`) on each marked line and no other error, with the borrow
 # checker off, on and strict. The substring check of run_tests.sh cannot
 # tell ten errors from one.
-# Usage: keep_nocopy_positions.sh IRONC
+# list_store_shapes.iron (#2782) is held the same way, to E0328 and E0286.
+# Usage: keep_nocopy_positions.sh IRONC [FIXTURE_PREFIX]
 IRONC=$1
+prefix=${2:-keep_nocopy_shapes}
 cd "$(dirname "$0")" || exit 2
 fail=0
 count=0
-for f in keep_nocopy_shapes*.iron; do
+for f in "$prefix"*.iron; do
     [ -f "$f" ] || continue
     count=$((count + 1))
     want=$(grep -nE '// E[0-9]{4}' "$f" \
@@ -32,6 +34,6 @@ for f in keep_nocopy_shapes*.iron; do
         fi
     done
 done
-echo "keep nocopy positions: $count fixtures"
+echo "$prefix positions: $count fixtures"
 [ "$count" -gt 0 ] || fail=1
 exit $fail

@@ -1,0 +1,79 @@
+// A buffer filled with set_unchecked: every value stored is fresh (a copy,
+// a take, a literal, a call result) or owns nothing that is shared.
+object Row {
+    var items: [Int]
+
+    init(first: Int) {
+        self.items = [first, first + 1, first + 2]
+    }
+
+    readonly func total() -> Int {
+        return self.items.sum()
+    }
+}
+
+interface Shape {
+    func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+
+    func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+nocopy object Ticket {
+    val label: String
+}
+
+func series(start: Int) -> [Int] {
+    return [start, start + 1, start + 2, start + 3]
+}
+
+func label(n: Int) -> String {
+    return "instrument number {n} with a long name"
+}
+
+func main() {
+    var rows = [[1], [2], [3], [4]]
+    var spare = [7, 8, 9]
+    rows.set_unchecked(0, spare.copy())
+    spare.push(10)
+    rows.set_unchecked(1, spare.take())
+    rows.set_unchecked(2, [5, 6])
+    rows.set_unchecked(3, series(20))
+    println("{rows[0].len()} {rows[1].len()} {rows[2].len()} {rows[3].len()} {spare.len()}")
+
+    var names = [label(1), label(2)]
+    val renamed = label(3)
+    names.set_unchecked(0, renamed)
+    names.set_unchecked(1, label(4))
+    println("{names[0]}, {names[1]}, {renamed}")
+
+    var prices = [10, 20, 30]
+    for i in range(prices.len()) {
+        prices.set_unchecked(i, prices.get_unchecked(i) * 2)
+    }
+    println("{prices.sum()}")
+
+    var optional: [[Int]?] = [null, [1, 2]]
+    optional.set_unchecked(0, series(1))
+    optional.set_unchecked(1, null)
+    println("{optional[0] == null} {optional[1] == null}")
+
+    var shapes: [Shape] = [Square(1), Square(2)]
+    shapes.set_unchecked(0, Square(5))
+    println("{shapes[0].area() + shapes[1].area()}")
+
+    var books = [Row(1), Row(2)]
+    val kept = Row(9)
+    books.set_unchecked(0, kept.copy())
+    books.set_unchecked(1, Row(100))
+    println("{books[0].total()} {books[1].total()} {kept.total()}")
+
+    var tickets = [Ticket(label(5)), Ticket(label(6))]
+    tickets.set_unchecked(0, Ticket(label(7)))
+    println("{tickets[0].label}, {tickets[1].label}")
+}

@@ -1,0 +1,47 @@
+// `xs.set_unchecked(i, v)` stores `v` in the list as `xs.set(i, v)` and
+// `xs[i] = v` do (#2782): a list, a table, an object that holds one or a
+// `nocopy` object that is still owned elsewhere is not duplicated. Without
+// the rule both owners freed the list, and the `nocopy` object's drop ran
+// twice. One error on each marked line, in every mode.
+nocopy object Journal {
+    val n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+
+object Row {
+    var items: [Int]
+    init(n: Int) { self.items = [n, n + 1, n + 2, n + 3, n + 4, n + 5, n + 6, n + 7, n + 8] }
+}
+
+func from_parameter(var ys: [[Int]], zs: [Int]) {
+    ys.set_unchecked(0, zs) // E0328
+}
+
+func main() {
+    var ys = [[1, 2, 3, 4, 5, 6, 7, 8, 9], [3]]
+    var zs = [9, 8, 7, 6, 5, 4, 3, 2, 1]
+    val ks = [1, 2, 3]
+    val r = Row(1)
+    var rows = [Row(2), Row(3)]
+    var fixed: [[Int]; 2] = [[1], [2]]
+    var bounded: [[Int]; <=4] = [[1], [2]]
+    var m = Map[String, Int]()
+    var ms = [Map[String, Int]()]
+    var opt: [[Int]?] = [null]
+    ys.set_unchecked(0, zs) // E0328
+    ys.set_unchecked(0, ks) // E0328
+    ys.set_unchecked(0, ys[1]) // E0328
+    ys.set_unchecked(0, r.items) // E0328
+    rows.set_unchecked(0, r) // E0328
+    fixed.set_unchecked(0, zs) // E0328
+    bounded.set_unchecked(0, zs) // E0328
+    ms.set_unchecked(0, m) // E0328
+    opt.set_unchecked(0, zs) // E0328
+    from_parameter(ys, zs)
+    var js = [Journal(1), Journal(2)]
+    val j = Journal(3)
+    js.set_unchecked(0, j) // E0286
+    js.set_unchecked(1, js[0]) // E0286
+    println("{ys.len()} {rows.len()} {m.len()} {j.n}")
+}

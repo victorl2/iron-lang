@@ -49,4 +49,10 @@ bool iron_list_method_changes(const char *method);
  * method is in one of the two lists (test_borrow_builtins). */
 bool iron_list_method_reads(const char *method);
 
+/* Does the built-in list method `method` store its last argument in the
+ * list (#2782)? Those whose summary says `value>self`: push, insert, set
+ * and set_unchecked. The list then owns the value, and keeps what it
+ * points to. */
+bool iron_list_method_stores(const char *method);
+
 #endif /* IRON_BORROW_BUILTINS_H */

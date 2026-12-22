@@ -1515,6 +1515,17 @@ def area_views(g):
         else:
             top(g, 'var gys: [Int] = [5]')
             mut = 'gys.clear()'
+    # The changes #2745 and #2771 added. Drawn from a copy of the stream, so
+    # the other draws of a seed are the ones they were before. An element
+    # of a list of numbers written by a named function ends no storage, so
+    # `set_unchecked` is drawn where the change is written under the view.
+    side = random.Random()
+    side.setstate(g.rng.getstate())
+    if side.random() < 0.3:
+        changed = L if not near else 'ys' if route == 'lam' else 'gys'
+        how = side.choice(('free', 'set_unchecked') if route == 'lam' else ('free',))
+        mut = f'{changed}.free()' if how == 'free' else f'{changed}.set_unchecked(0, 9)'
+        g.tag(how)
     g.tag(route, 'near' if near else 'mut')
     early = near or g.chance(0.15)
     if early and not near:
