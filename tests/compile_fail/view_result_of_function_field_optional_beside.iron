@@ -1,0 +1,13 @@
+-- E0370 (#2681, #2696): the result of a function kept in a field is a view of its one
+-- view, String or list argument, counted by the parameters of the function type: a
+-- String given for a `String?` parameter is no source.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object O { var pick: func(String?, View[String]) -> View[String]
+ init(p: func(String?, View[String]) -> View[String]) { self.pick = p } }
+func pk(a: String?, b: View[String]) -> View[String] { return b }
+
+func main() { val o = O(pk)
+ var zs = [name(1)]
+ val v = o.pick(name(1), zs.view())
+ for i in range(100) { zs.push(name(i)) }
+ println("{v[0].len()}") }

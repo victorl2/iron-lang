@@ -1,0 +1,9 @@
+-- E0370 (#2651, #2696): as view_stage_lambda_changes_captured_source, for `map`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+func main() { var zs = [name(1)]
+ val v = zs.view()
+ val ints = [1, 2]
+ val out = ints.map(func(i: Int) -> Int { for k in range(100) { zs.push(name(k)) }
+ return v[0].len() })
+ println("{out[0]}") }

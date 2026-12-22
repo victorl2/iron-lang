@@ -1,0 +1,155 @@
+-- The near misses of a view variable given for a `var` parameter (#2690, #2696):
+-- after the call the variable is a view of what the body of the callee assigns
+-- it from, and of nothing else that the call was given. Accepted in the three
+-- modes, and clean at run time.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func make_list() -> [String] { return [name(1), name(2)] }
+
+-- a cursor that is advanced, beside a list the callee adds to
+func next_pos(var cur: Bytes, var out: [Int]) {
+    out.push(cur.len())
+    cur = cur.slice(1, cur.len())
+}
+func positions() {
+    val s = name(1)
+    var pos: [Int] = []
+    var c = s.bytes()
+    while c.len() > 30 { next_pos(c, pos) }
+    println("{pos.len()} {c.len()}")
+}
+func next_token(var cur: Bytes, var out: [String]) {
+    out.push("tok {cur.len()} long enough to be on the heap")
+    cur = cur.slice(1, cur.len())
+}
+func tokens() {
+    val s = name(1)
+    var toks: [String] = []
+    var c = s.bytes()
+    while c.len() > 30 { next_token(c, toks) }
+    println("{toks.len()} {c.len()} {toks[0]}")
+}
+
+-- a String, an optional String or a list given beside the cursor is not what
+-- the cursor is a view of after the call: a temporary is fine
+func labelled(var cur: Bytes, label: String) {
+    println(label)
+    cur = cur.slice(1, cur.len())
+}
+func optional_label(var cur: Bytes, label: String?) { cur = cur.slice(1, cur.len()) }
+func skipping(var cur: Bytes, skips: [Int]) { cur = cur.slice(skips[0], cur.len()) }
+func labels() {
+    val s = name(1)
+    var c = s.bytes()
+    labelled(c, "at {c.len()}")
+    labelled(c, name(3))
+    optional_label(c, name(3))
+    skipping(c, [1, 2])
+    println("{c.len()}")
+}
+
+-- the variable is a view of one view argument and not of the String beside it
+func head(var dst: View[String], src: View[String], label: String) {
+    println(label)
+    dst = src.slice(0, 1)
+}
+func heads() {
+    var r = ys.view()
+    head(r, xs.view(), name(3))
+    println(r[0].upper())
+}
+
+-- a list the callee only reads changes after the call
+func past(var cur: Bytes, seen: [String]) { cur = cur.slice(seen.len(), cur.len()) }
+func past_ints(var cur: Bytes, seen: [Int]) { cur = cur.slice(seen.len(), cur.len()) }
+func changed_after() {
+    val s = name(1)
+    var seen = [name(1)]
+    var counts = [1]
+    var c = s.bytes()
+    past(c, seen)
+    past_ints(c, counts)
+    seen.push(name(2))
+    counts.push(2)
+    println("{c.len()} {c[0]} {seen.len()} {counts.len()}")
+}
+
+-- a view of a list of Strings a call returned is a view of the list, not of a
+-- String in it: an element is given another value under it
+func whole(l: [String]) -> View[String] { return l.view() }
+func set_first() { xs[0] = name(77) }
+func element_set() {
+    val v = whole(xs)
+    set_first()
+    println("{v.len()} {v[0]}")
+}
+
+-- a helper that hands its own cursor on, a function that calls itself, and
+-- two that call each other: the cursor borrows what it borrowed
+func skip_one(var cur: Bytes) { cur = cur.slice(1, cur.len()) }
+func skip_two(var cur: Bytes) {
+    skip_one(cur)
+    skip_one(cur)
+}
+func skip_n(var cur: Bytes, n: Int) {
+    if n > 0 {
+        cur = cur.slice(1, cur.len())
+        skip_n(cur, n - 1)
+    }
+}
+func parse(var cur: Bytes, var out: [String], depth: Int) {
+    out.push("depth {depth} at {cur.len()} long enough to be on the heap")
+    cur = cur.slice(1, cur.len())
+    if depth > 0 { parse_inner(cur, out, depth - 1) }
+}
+func parse_inner(var cur: Bytes, var out: [String], depth: Int) {
+    cur = cur.slice(1, cur.len())
+    parse(cur, out, depth)
+}
+func helpers() {
+    val s = name(1)
+    var out: [String] = []
+    var c = s.bytes()
+    skip_two(c)
+    skip_n(c, 3)
+    parse(c, out, 2)
+    out.push(name(9))
+    println("{c.len()} {out.len()} {out[2]}")
+}
+
+-- A callee that adds to its list and then leaves a view of it leaves a good
+-- one: what the call changes comes before what it leaves. The same when it
+-- takes another view meanwhile and puts the first one back.
+func grow_then_leave(var cur: View[String], var l: [String]) {
+    for i in range(100) { l.push(name(i)) }
+    cur = l.view()
+}
+func leave_and_restore(var cur: View[String], var l: [String]) {
+    val keep = cur
+    cur = l.view()
+    println("{cur.len()}")
+    for i in range(100) { l.push(name(i)) }
+    cur = keep
+}
+func left_after_change() {
+    var zs = [name(1), name(2), name(3)]
+    val os = [name(4), name(5), name(6)]
+    var c = os.view()
+    grow_then_leave(c, zs)
+    println("{c.len()} {c[0]}")
+    var d = os.view()
+    leave_and_restore(d, zs)
+    println("{d.len()} {d[0]}")
+}
+
+func main() {
+    left_after_change()
+    helpers()
+    positions()
+    tokens()
+    labels()
+    heads()
+    changed_after()
+    element_set()
+}

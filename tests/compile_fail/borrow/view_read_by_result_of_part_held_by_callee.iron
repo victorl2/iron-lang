@@ -1,0 +1,13 @@
+-- B3 (#2695): the function that holds such a view was given the list: the clash is placed
+-- at its call, on the list and what is under it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var rows: [[String]] = [[name(1), name(2)], [name(3)]]
+func growr() { for i in range(100) { rows[0].push(name(i)) } }
+func f(r: [[String]]) -> View[String] { return r[0].view() }
+func hold(r: [[String]]) {
+    val v = f(r)
+    growr()
+    println(v[0].upper())
+}
+//iron:borrow
+func main() { hold(rows) }

@@ -1,0 +1,20 @@
+-- B3 (#2690, #2696): a view variable that was given for a `var` parameter is a view
+-- of what the callee left in it, not of what it was declared with: the function it is
+-- handed to afterwards changes that list while it holds the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+func setx() { xs[0] = name(77) }
+func show(w: View[String]) { val b = w[0].bytes()
+ setx()
+ println("{b[0]}") }
+func showg(w: View[String]) { grow()
+ println("{w[0].len()}") }
+func set(var dst: View[String], src: [String]) { dst = src.view() }
+func setv(var dst: View[String], src: View[String]) { dst = src }
+
+//iron:borrow
+func main() { var r = ys.view()
+ set(r, xs)
+ showg(r) }

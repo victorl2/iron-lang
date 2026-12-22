@@ -1,0 +1,15 @@
+-- B3 (#2681, #2696): the result of a method called through an interface is a view of
+-- its one view, String or list parameter, counted by the signature of the interface as
+-- E0369 counts it: a String given for a `String?` parameter is no source.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+interface V { func vw(r: [String], o: String?) -> View[String] }
+object K impl V { var n: Int
+  init() { self.n = 0 }
+  func vw(r: [String], o: String?) -> View[String] { return r.view() } }
+//iron:borrow
+func main() { var k: V = K()
+  val v = k.vw(xs, "abc")
+  grow()
+  println(v[0].upper()) }

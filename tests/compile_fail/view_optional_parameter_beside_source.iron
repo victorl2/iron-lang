@@ -1,0 +1,11 @@
+-- #2681, #2695: the optional list beside the real one is not what the result borrows:
+-- the result is a view of `xs`, which is added to while it is read (E0370).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func f(o: [String]?, l: [String]) -> View[String] { return l.view() }
+func main() {
+    val v = f(ys, xs)
+    for i in range(100) { xs.push(name(i)) }
+    println(v[0].upper())
+}

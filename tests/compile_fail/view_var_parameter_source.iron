@@ -1,0 +1,12 @@
+-- #2690: a view assigned through a `var` view parameter. After the call `r` may be a
+-- view of `zs`, so `zs` cannot be added to while `r` is read (E0370).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var ys: [String] = [name(1), name(2)]
+func setv(var dst: View[String], src: View[String]) { dst = src }
+func main() {
+    var zs = [name(1), name(2)]
+    var r = ys.view()
+    setv(r, zs.view())
+    for i in range(100) { zs.push(name(i)) }
+    println("{r[0].len()}")
+}

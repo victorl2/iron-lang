@@ -34,6 +34,10 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
  * iterable, may hold there was made. Once or more for a pair, on any pass
  * of the flow; the pairs of `at` are complete when the flow has settled,
  * which is before `live` and `given` are told anything (#2721).
+ * `part`: the value is the result of a call that was given the view taken
+ * at `origin` (or the list or the String `origin` names): the function
+ * may have returned a view of that source or of a list or a String stored
+ * anywhere under it (#2695).
  * Nothing is reported.
  *
  * `holds` (may be NULL) says whether the call `event` borrows its operand
@@ -44,9 +48,9 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
  * before, and `live` is told for the call itself, with `held` set (#2747). */
 typedef struct Iron_ViewLive {
     void *ctx;
-    bool (*may_change)(void *ctx, Iron_Node *event, Iron_Node *origin);
-    void (*live)(void *ctx, Iron_Node *event, Iron_Node *origin, bool held);
-    void (*given)(void *ctx, Iron_Node *event, Iron_Node *operand, Iron_Node *origin);
+    bool (*may_change)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part);
+    void (*live)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, bool held);
+    void (*given)(void *ctx, Iron_Node *event, Iron_Node *operand, Iron_Node *origin, bool part);
     void (*element)(void *ctx, Iron_Node *at, Iron_Node *origin);
     bool (*holds)(void *ctx, Iron_Node *event, Iron_Node *operand);
     /* May the result of the call `call` hold a pointer to what its operand
@@ -56,7 +60,23 @@ typedef struct Iron_ViewLive {
      * borrowed. NULL: taken to be so whenever the type of the result can
      * hold a pointer. */
     bool (*carries)(void *ctx, Iron_Node *call, Iron_Node *operand);
+    /* What this check keeps from one function of a program to the next
+     * (what each callee leaves in its `var` view parameters). The caller
+     * owns the slot, starts it NULL and ends it with
+     * iron_view_live_forget(); NULL: nothing is kept. */
+    void **memo;
 } Iron_ViewLive;
+
+void iron_view_live_forget(void **memo);
+
+/* Does `callee`, a function or a method whose body is read, leave in its
+ * `var` view parameter `param` only what it was given there or a slice of
+ * it (`cur = cur.slice(1, cur.len())`)? The variable given for it is then
+ * a view of the same source after the call. False when the body is not
+ * read (an interface signature, a generic function). `memo` as in
+ * Iron_ViewLive. */
+bool iron_view_var_param_keeps(Iron_Program *program, void **memo, const struct Iron_Node *callee,
+                               const struct Iron_Node *param);
 
 void iron_view_live(Iron_Program *program, Iron_Node *root, Iron_Arena *arena,
                     const Iron_ViewLive *client);

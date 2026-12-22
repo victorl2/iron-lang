@@ -1,0 +1,1 @@
+error[E0377]: cannot call `step`, which adds to or removes from `xs`, while a view of it is in use

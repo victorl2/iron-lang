@@ -4004,7 +4004,12 @@ static void ls_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
                      "store a copy of the value");
                 continue;
             }
-            if (d->why != IRON_LOAN_END_SCOPE || !claim(c, idx)) continue;
+            if (d->why != IRON_LOAN_END_SCOPE) continue;
+            /* A view of a local assigned to a `var` view parameter is E0369 on
+             * every build (#2696), as for a view that outlives its block. */
+            const Iron_Type *own = strip(c->type[idx]);
+            if (own && own->kind == IRON_TYPE_VIEW) continue;
+            if (!claim(c, idx)) continue;
             const char *name = row_name(c, idx), *o = d->origin ? d->origin : "?";
             char msg[320], label[160];
             snprintf(msg, sizeof(msg),

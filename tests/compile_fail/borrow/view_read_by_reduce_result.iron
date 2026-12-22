@@ -1,0 +1,12 @@
+-- B3 (#2651): the view `reduce` returns is a view of what its start value is a view of.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+func step(v: View[String], i: Int) -> View[String] { return v }
+//iron:borrow
+func main() {
+    val ints: [Int] = [1]
+    val r = ints.reduce(xs.view(), step)
+    grow()
+    println(r[0].upper())
+}

@@ -1,0 +1,6 @@
+-- #2695: the result is given on as an argument.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func make_list() -> [String] { return [name(1), name(2)] }
+func f(l: [String]) -> View[String] { return l.view() }
+func show(v: View[String]) { println(v[0].upper()) }
+func main() { show(f(make_list())) }

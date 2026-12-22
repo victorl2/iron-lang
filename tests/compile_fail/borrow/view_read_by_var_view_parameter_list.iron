@@ -1,0 +1,13 @@
+-- B3 (#2690): the callee takes the view of a list it was given.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+var ys: [String] = [name(3), name(4)]
+func setl(var dst: View[String], src: [String]) { dst = src.view() }
+//iron:borrow
+func main() {
+    var r = ys.view()
+    setl(r, xs)
+    grow()
+    println(r[0].upper())
+}

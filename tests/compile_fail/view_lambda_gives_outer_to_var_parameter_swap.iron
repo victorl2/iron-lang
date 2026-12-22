@@ -1,0 +1,13 @@
+-- E0369 (#2680, #2696): as view_lambda_gives_outer_to_var_parameter, the callee swaps
+-- the variable with a view of a list of the lambda.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var ys: [String] = [name(3), name(4)]
+func call(f: func(Int) -> Void) { f(1) }
+func swapv(var a: View[String], var b: View[String]) { val t = a
+  a = b
+  b = t }
+func main() { var keep = ys.view()
+  call(func(n) { val t = [name(n), name(2)]
+     var loc = t.view()
+     swapv(keep, loc) })
+  println("{keep.len()} {keep[0]}") }

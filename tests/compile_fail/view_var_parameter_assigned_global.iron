@@ -1,0 +1,13 @@
+-- #2690: the caller takes the variable for a view of what it gave the call. A view of a
+-- global is none of that, as when it is returned (E0369).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+func point(var dst: View[String]) { dst = xs.view() }
+func main() {
+    val ys = [name(3), name(4)]
+    var r = ys.view()
+    point(r)
+    for i in range(100) { xs.push(name(i)) }
+    println("{r[0].len()}")
+}

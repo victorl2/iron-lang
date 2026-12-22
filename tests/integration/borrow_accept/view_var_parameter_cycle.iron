@@ -1,0 +1,144 @@
+-- #2696: what a function leaves in its `var` view parameter is read from its
+-- body, and for functions that call each other the bodies are read again
+-- until nothing new is found. A ring of parsers that each call the next two
+-- is read once per round, not once per path through the ring (which took
+-- minutes for a ring of this size).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func parse0(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse1(cur, toks, d - 1) }
+    if d > 2 { parse2(cur, toks, d - 1) }
+}
+func parse1(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse2(cur, toks, d - 1) }
+    if d > 2 { parse3(cur, toks, d - 1) }
+}
+func parse2(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse3(cur, toks, d - 1) }
+    if d > 2 { parse4(cur, toks, d - 1) }
+}
+func parse3(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse4(cur, toks, d - 1) }
+    if d > 2 { parse5(cur, toks, d - 1) }
+}
+func parse4(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse5(cur, toks, d - 1) }
+    if d > 2 { parse6(cur, toks, d - 1) }
+}
+func parse5(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse6(cur, toks, d - 1) }
+    if d > 2 { parse7(cur, toks, d - 1) }
+}
+func parse6(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse7(cur, toks, d - 1) }
+    if d > 2 { parse8(cur, toks, d - 1) }
+}
+func parse7(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse8(cur, toks, d - 1) }
+    if d > 2 { parse9(cur, toks, d - 1) }
+}
+func parse8(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse9(cur, toks, d - 1) }
+    if d > 2 { parse10(cur, toks, d - 1) }
+}
+func parse9(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse10(cur, toks, d - 1) }
+    if d > 2 { parse11(cur, toks, d - 1) }
+}
+func parse10(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse11(cur, toks, d - 1) }
+    if d > 2 { parse12(cur, toks, d - 1) }
+}
+func parse11(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse12(cur, toks, d - 1) }
+    if d > 2 { parse13(cur, toks, d - 1) }
+}
+func parse12(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse13(cur, toks, d - 1) }
+    if d > 2 { parse14(cur, toks, d - 1) }
+}
+func parse13(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse14(cur, toks, d - 1) }
+    if d > 2 { parse15(cur, toks, d - 1) }
+}
+func parse14(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse15(cur, toks, d - 1) }
+    if d > 2 { parse16(cur, toks, d - 1) }
+}
+func parse15(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse16(cur, toks, d - 1) }
+    if d > 2 { parse17(cur, toks, d - 1) }
+}
+func parse16(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse17(cur, toks, d - 1) }
+    if d > 2 { parse18(cur, toks, d - 1) }
+}
+func parse17(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse18(cur, toks, d - 1) }
+    if d > 2 { parse19(cur, toks, d - 1) }
+}
+func parse18(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse19(cur, toks, d - 1) }
+    if d > 2 { parse20(cur, toks, d - 1) }
+}
+func parse19(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse20(cur, toks, d - 1) }
+    if d > 2 { parse21(cur, toks, d - 1) }
+}
+func parse20(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse21(cur, toks, d - 1) }
+    if d > 2 { parse22(cur, toks, d - 1) }
+}
+func parse21(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse22(cur, toks, d - 1) }
+    if d > 2 { parse23(cur, toks, d - 1) }
+}
+func parse22(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse23(cur, toks, d - 1) }
+    if d > 2 { parse24(cur, toks, d - 1) }
+}
+func parse23(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse24(cur, toks, d - 1) }
+    if d > 2 { parse25(cur, toks, d - 1) }
+}
+func parse24(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse25(cur, toks, d - 1) }
+    if d > 2 { parse0(cur, toks, d - 1) }
+}
+func parse25(var cur: View[String], toks: [String], d: Int) {
+    if cur.len() > 1 { cur = cur.slice(1, cur.len()) }
+    if d > 1 { parse0(cur, toks, d - 1) }
+    if d > 2 { parse1(cur, toks, d - 1) }
+}
+func main() {
+    var toks = [name(1), name(2), name(3), name(4), name(5), name(6), name(7), name(8)]
+    var c = toks.view()
+    parse0(c, toks, 3)
+    println("{c.len()} {c[0]}")
+    toks.push(name(9))
+    println("{toks.len()}")
+}

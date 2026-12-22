@@ -1,0 +1,12 @@
+-- B3 (#2695): the same through a view parameter of the holder.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var rows: [[String]] = [[name(1), name(2)], [name(3)]]
+func growr() { for i in range(100) { rows[0].push(name(i)) } }
+func f(r: View[[String]]) -> View[String] { return r[0].view() }
+func hold(r: View[[String]]) {
+    val v = f(r)
+    growr()
+    println(v[0].upper())
+}
+//iron:borrow
+func main() { hold(rows.view()) }

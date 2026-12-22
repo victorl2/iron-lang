@@ -1,0 +1,11 @@
+-- E0369 (#2680, #2696): a lambda gives a view variable of the function around it to a
+-- `var` parameter: the callee assigns it, here a view of a list of the lambda, which is
+-- read after the lambda returned.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var ys: [String] = [name(3), name(4)]
+func call(f: func(Int) -> Void) { f(1) }
+func setv(var dst: View[String], src: View[String]) { dst = src }
+func main() { var keep = ys.view()
+  call(func(n) { val t = [name(n), name(2)]
+     setv(keep, t.view()) })
+  println("{keep.len()} {keep[0]}") }

@@ -1,0 +1,11 @@
+-- B3 (#2696): a lambda bound to a `val` and called by that name is given the view
+-- parameter of the function around it, and runs the function that was given beside the
+-- view before it reads its parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+func each(v: View[String], f: func() -> Void) { val g = func(w: View[String]) { f()
+    println(w[0].upper()) }
+  g(v) }
+//iron:borrow
+func main() { each(xs.view(), grow) }

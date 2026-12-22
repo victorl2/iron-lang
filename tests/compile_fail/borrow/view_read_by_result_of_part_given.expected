@@ -1,0 +1,1 @@
+error[E0377]: cannot call `growr`, which adds to or removes from `rows[..]`, while a view of `rows` is in use

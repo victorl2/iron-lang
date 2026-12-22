@@ -927,7 +927,22 @@ is a view.<!-- /unreleased --> A function may return a view only when
 it has exactly one view, String or list parameter, and the result comes from
 that parameter.<!-- unreleased --> A lambda is held to these rules as a named function is,
 wherever it is written, the initializer of a global included: a call
-through a function value gives its result the same source.<!-- /unreleased --> While a view is live, its source cannot be reassigned,
+through a function value gives its result the same source. A call that
+returns a view of a temporary list or String it is given is `E0370`: the
+temporary is given back when the call returns. A `var` view parameter is
+assigned only a view that comes from a view, String or list parameter of
+the function (`E0369`), and after the call the variable that was given
+for it borrows the argument the function assigns it from (every view,
+String or list argument of a fitting type when the function is called
+through an interface or is generic), which cannot be a temporary. The
+return of the function reads what the parameter holds, so the function
+cannot change the source of that view after assigning it (`E0370`). A list
+stage (`forEach`, `map`, `filter`, `reduce`) and a method called through
+an interface run the lambda they are given, so a change the lambda makes
+to the source of a view it reads afterwards is `E0370` as in the
+function around it. A lambda cannot assign a view to a view variable of the
+function around it, nor give that variable to a `var` parameter
+(`E0369`).<!-- /unreleased --> While a view is live, its source cannot be reassigned,
 resized, taken, passed to a `var` parameter or mutated directly (`E0370`);
 writes go through `ViewMut`. A view borrows its source until its last use
 in execution order. A change is allowed on a branch that never reaches a
@@ -5706,7 +5721,9 @@ and giving it to a callee gives that function: `val f = wipe`, then `f()`
 or `apply(f)` in a loop over the list `wipe` replaces, is rejected as the
 call `wipe()` is, and a callee that runs `val g = f`, then `g(it)`, runs
 its parameter `f`. A function given by name to a callee that calls it
-counts for the function that gives it as a call of it. Any other function
+counts for the function that gives it as a call of it.<!-- unreleased --> A lambda that is
+called where it is written (`func() { wipe() }()`) runs there, as a `val`
+bound to it and called by name does.<!-- /unreleased --> Any other function
 value is not followed here (6.9.12).
 
 A `val` that copies a handle is a second name of the object the handle
@@ -6084,6 +6101,15 @@ place under a writable view (`m[0].note = e`) reads the view when the
 value is stored: an `e` that changes the source is `E0370` when it names
 it and `E0377` when a function it calls does.
 
+The view a call returns is a view of the one view, String or list it was
+given, or of something stored under it when the type of the argument can
+hold such a thing (the bytes of an element of a `[String]`, a list in an
+element of a `[[Int]]`), also when the call goes through a function value
+or an interface. A list stage that is given a view (`reduce` with a view
+as its start value) holds it while the function it was given runs.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 A method called through an interface counts for what any type that
 implements it changes.
 

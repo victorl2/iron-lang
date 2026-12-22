@@ -1,0 +1,1 @@
+error[E0370]: a view cannot borrow a temporary value: it is freed at the end of the statement

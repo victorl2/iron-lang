@@ -218,7 +218,7 @@ static void bound_lambda_run(LambdaCalls *k, const Iron_Node *lambda) {
 /* The lambdas bound to a `val` that the call `n` runs. */
 static void bound_lambdas_at(LambdaCalls *k, const Iron_Node *n) {
     if (n->kind == IRON_NODE_CALL && !((const Iron_CallExpr *)n)->desugared)
-        bound_lambda_run(k, iron_borrow_bound_lambda(((const Iron_CallExpr *)n)->callee));
+        bound_lambda_run(k, iron_borrow_called_lambda(((const Iron_CallExpr *)n)->callee));
     Iron_Node **args;
     int argc, first;
     const Iron_Node *decl = runner_of(k->x->table, n, &args, &argc, &first);

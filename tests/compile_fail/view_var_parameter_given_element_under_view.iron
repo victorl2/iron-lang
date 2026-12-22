@@ -1,0 +1,16 @@
+-- #2696: an element reached through a view, given beside a `var` view
+-- parameter that the callee assigns a view of it. The variable is afterwards
+-- a view of a place under what the view `r` is a view of, not of `r`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var ys: [String] = [name(3), name(4), name(5)]
+func adv(var cur: View[String]) { cur = cur.slice(1, cur.len()) }
+func setb(var cur: Bytes, s: String) { cur = s.bytes() }
+func main() {
+    var xs = [name(1), name(2), name(3)]
+    var r = xs.view()
+    adv(r)
+    var b = ys[0].bytes()
+    setb(b, r[0])
+    xs[1] = name(5)
+    println("{b[0]}")
+}

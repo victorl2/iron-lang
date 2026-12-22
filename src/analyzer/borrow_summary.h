@@ -382,6 +382,32 @@ const char *iron_borrow_direct_store_field(const Iron_Node *decl);
 
 const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const Iron_Node *call);
 
+/* The arguments of `call` (an IRON_NODE_CALL or an IRON_NODE_METHOD_CALL
+ * that returns a view) that its result may be a view of: the positions
+ * are written to `at` (up to `max`) and their number is returned. E0369
+ * holds a function that returns a view to exactly one view, String or
+ * list parameter, counted by the types of its parameters, so the call
+ * counts the same way (#2681): an argument is a candidate when its type
+ * is a view, a String or a list and the parameter it is given for is one
+ * too. A String given for a `String?` or an interface parameter is none.
+ * `method`: the declaration a method call runs, NULL when it is not known
+ * (then, and for a parameter whose type is a type parameter, the type of
+ * the argument decides alone). One candidate is the source. */
+int iron_borrow_view_result_sources(const Iron_Node *call, const Iron_Node *method, int *at, int max);
+/* Can a view of type `view` be a view of a value of type `given`, or of
+ * something stored under it? A list of Int holds nothing a Bytes is a
+ * view of. */
+bool iron_borrow_view_source_in(const struct Iron_Type *given, const struct Iron_Type *view);
+/* A call was given a value of type `given` (a view, a String or a list)
+ * and returned, or left in a `var` view parameter, a view of type `view`:
+ * can that be a view of something stored under the value, and not of the
+ * value itself? `f(l: [String]) -> View[String]` cannot: a String holds
+ * no list of Strings. `f(l: [String]) -> Bytes` can (`l[0].bytes()`). */
+bool iron_borrow_part_yields(const struct Iron_Type *given, const struct Iron_Type *view);
+/* The signature of `method` in the interface `t`; NULL when `t` is no
+ * interface or declares no such method. */
+const Iron_Node *iron_borrow_interface_signature(const struct Iron_Type *t, const char *method);
+
 /* The function a function-valued expression is, where the function that
  * holds it shows it (#1763): a function named (its IRON_NODE_FUNC_DECL), a
  * lambda written there (its IRON_NODE_LAMBDA), a parameter (its
@@ -434,6 +460,10 @@ bool iron_borrow_call_unfollowed(const Iron_BorrowSummaries *table, const Iron_N
 /* The lambda a name is bound to (iron_borrow_function_value through a
  * `val`), NULL for a lambda written in place and for anything else. */
 const Iron_Node *iron_borrow_bound_lambda(const Iron_Node *e);
+/* The lambda a call runs when `callee` is its callee: one bound to a `val`
+ * the callee names, or a lambda that is called where it is written
+ * (`func() { ... }()`), which runs there and nowhere else (#2658). */
+const Iron_Node *iron_borrow_called_lambda(const Iron_Node *callee);
 /* The declaration with a body that a call of a `val` bound to a named
  * function runs (`val f = wipe`, then `f()`); NULL otherwise, and for a
  * call that names its function itself. */

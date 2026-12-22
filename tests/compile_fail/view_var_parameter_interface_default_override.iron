@@ -1,0 +1,14 @@
+-- E0370 (#2690, #2696): as view_var_parameter_interface_default_body; the body the
+-- interface gives assigns nothing, and the implementor that is called does.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var ys: [String] = [name(3), name(4)]
+interface S { func set(var dst: View[String], src: View[String]) { println("no") } }
+object K impl S { var n: Int
+ init() { self.n = 0 }
+ func set(var dst: View[String], src: View[String]) { dst = src } }
+func main() { var zs = [name(1), name(2)]
+  var r = ys.view()
+  var k: S = K()
+  k.set(r, zs.view())
+  for i in range(100) { zs.push(name(i)) }
+  println("{r[0].len()}") }

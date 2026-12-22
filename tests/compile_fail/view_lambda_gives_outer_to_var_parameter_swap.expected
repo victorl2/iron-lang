@@ -1,0 +1,1 @@
+error[E0369]: a lambda cannot give 'keep', a view variable of the function around it, to a `var` parameter

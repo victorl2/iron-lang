@@ -1,0 +1,12 @@
+-- #2680: with the standard library alone: the bytes of the accumulator of `reduce`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    val ls = [name(1), name(2)]
+    val first = name(0)
+    var keep = first.bytes()
+    val all = ls.reduce(name(0), func(acc, s) {
+        keep = acc.bytes()
+        return acc + s
+    })
+    println("{keep.len()} {all.len()}")
+}

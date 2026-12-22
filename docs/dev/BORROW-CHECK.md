@@ -7874,11 +7874,11 @@ result of a call (#1522), and a callee whose target the call does not show
 (a function value that is called with the value: `k(f)`). The routes of
 the function value itself (a lambda bound to a `var` or called where it is
 written, a function value called with it, the result of a call, a field, a
-global `val`) are #2582. Over a view parameter all of them but the lambda
-called where it is written are rejected since #2551, which holds a view
-against a function value it cannot name; that one is pinned in
-`tests/integration/borrow_for_element_gaps/callee_loop_immediate_lambda.iron`
-(reads freed memory under valgrind). Over a global list they are accepted
+global `val`) are #2582. Over a view parameter they are rejected: #2551
+holds a view against a function value it cannot name, and a lambda called
+where it is written runs there (#2696,
+`compile_fail/borrow/for_element_by_callee_loop_immediate_lambda.iron`,
+which was the pinned gap `callee_loop_immediate_lambda`). Over a global list they are accepted
 and stop at the pin of the loop at run time. A loop under an element of a view
 parameter (`for s in v[0].arr`) is not a loop under a parameter, since
 only the receiver and a `var` parameter root a path (#2607, pinned in
@@ -9211,6 +9211,262 @@ a closure or a named function that makes the change, two changes, four
 near misses. With main's compiler 170 of the 300 programs are accepted
 and read freed memory; with the rule the 170 are E0377 and the 130 near
 misses are accepted and run clean.
+
+### What the checker knows about a function value (#2696)
+
+Fifteen reports of one day were one gap: a view that is reached, or whose
+source is changed, through something that is called and is not a function
+the call names. Each was closed, or was being closed, by a rule of its
+own for its own shape. This section states once what B3 and the view
+check know about a function value, where they know it from and what they
+take for granted when they do not know; the rules of the members follow
+from it, and one matrix test holds every shape.
+
+**A function value is one of five things, by where the code that runs it
+got it.**
+
+| the value at the call | what is known | where from |
+|---|---|---|
+| a function the call names, or a local `val` bound once to one (`val f = wipe`) | everything its body does: the places it changes, the function parameters it calls and what it holds while it does, the clashes it hands to its callers | its summary (`Effects`, `calls`, `Clash`), made from its body |
+| a lambda bound to a local `val` and called by that name, or a lambda called where it is written (`func() { ... }()`) | the same, and it runs here: its body is read at the call with the holds in force there (`run_bound`). A view parameter of it is the view the call gives it (`lambda_views`) | its body, read where it runs (`iron_borrow_called_lambda`) |
+| a lambda written as an argument, or a function named as one | the same for its body; whether and when it runs is the callee's: its summary says which parameters it calls (`calls`) and what it holds meanwhile (`Clash.runs`). A method with no body to read (a list stage of the runtime: `forEach`, `map`, `filter`, `reduce`; a method called through an interface) runs it: the view check reads the lambda at the call (`E0370` for a change it makes under a view it reads afterwards), and a stage holds the list and the view it was given, which is the view parameter of the lambda or of the function beside it (`stage_lambda_view_params`, `clash_given`) | its body, and the summary of the callee |
+| a parameter of the function | nothing here; the caller knows what it gave, so what the function holds while it runs the parameter is a clash handed to the caller (`Clash.runs`) | the call of the function |
+| anything else: read out of a `var`, a field, an element or a global (a global `val` too, #2683), the result of a call, a parameter of a lambda, a parameter a closure kept for later | nothing | - |
+
+A value of the last row is a function of an origin the code does not
+show. **What is assumed of it:** it may change every place a function
+can reach without being given it: a global, what is behind a `shared`
+handle, a local that a closure captured (#2376). It changes no local
+that nothing else refers to. And it is held to what every function is
+held to, which is the next point.
+
+**What any function may return, hold and change, whatever its origin.**
+These are rules of every build, so they hold for a value whose function
+is not known:
+
+- *Return.* A view it returns comes from its one view, String or list
+  parameter (`E0369`, `check_signature`; a lambda too, #2640). So the
+  result of a call through any function value is a view of the one view,
+  String or list argument, counted as the declaration counts when there
+  is one, as the function type counts when there is none
+  (`iron_borrow_view_result_sources`: a String given for a `String?`
+  parameter is no source, #2681; the signature of an interface method is
+  a declaration, and a function kept in a field has its type). It is a view of that argument or of something stored
+  under it (`rows[0].view()`, `names[0].bytes()`), the second only when
+  the type of the argument can hold what such a view is a view of
+  (`iron_borrow_part_yields`: a `[String]` holds no list of Strings, so
+  a `View[String]` of it is the list; a `Bytes` of it may be an
+  element). A type that is not known, a handle, a map, an interface
+  value, a pointer and a `nocopy` object are taken to hold one. What is
+  behind a handle in the parameter is not the parameter's to lend: a
+  returned view that borrows through one is `E0370`, as a bound one is.
+- *Hold.* Nothing after it returned. A view cannot be stored or captured
+  by a closure that is kept (`E0369`), so the only ways a view leaves a
+  function are its result and a `var` view parameter. A `var` view
+  parameter is assigned only a view that comes from a view, String or
+  list parameter (`E0369`, `var_param_assign`, also when a call the
+  function makes leaves it there), and a function value has no `var`
+  parameter (`E0395`). A lambda does not assign a view variable of the
+  function around it, nor give it to a `var` parameter (`E0369`,
+  `check_outer_assigns`): a view of a local of the lambda, or of its
+  parameter, would be read after the lambda returned.
+- *Change.* What its body says, for the first four rows; everything it
+  can reach, for the last.
+
+**Where the knowledge comes from, in order.** The signature (types
+alone: the source of a result, the `var` parameters, the candidates when
+no body can be read). The body, read where it runs (a lambda this
+function wrote; `callee_outs` reads the body of a callee once for which
+parameter each `var` view parameter is assigned from). The summary (what
+a named callee changes, calls and holds). Nothing: the assumption above.
+
+**The members, by this statement.**
+
+| member | what was missing | now | cells of the matrix |
+|---|---|---|---|
+| #2658 | a lambda called where it is written was a value of an origin not shown to some walks and a lambda "written and not run" to others | second row: `iron_borrow_called_lambda` everywhere a bound lambda is asked for (`bound_lambdas_at`, `bound_lambdas_run_by`, `view_hold_may_change`, `start_call`, `called_scan_visit`, the operand rule's `called_lambda`) | every source x `inplace` |
+| #2682 | the result of a lambda or of a function value was a view of nothing | *Return*: `view_origin_of` names the result of any call | `call` x every route, and `view_read_by_lambda_result*` |
+| #2681 | B3 counted the candidates by the arguments, E0369 by the parameters | *Return*: one count, by the parameters | `view_read_by_optional_*`, `view_read_by_interface_result_*` |
+| #2695 | the result was taken for a view of the argument itself; a temporary given to such a call was not looked at | *Return*: "or of something under it" (`VIEW_OF_PART`, `Fact.part`); a call that returns a view of a temporary list or String is `E0370` (`check_call_source`) | `view_read_by_result_of_part*`, `view_call_of_temporary*` |
+| #2651 | `reduce` has a declaration with no body, so its lambda was neither a parameter that is called nor a stage | third row: a stage holds the view it is given while its lambda runs (`is_stage_given_view`) | every source x `stage`, x `reduce` |
+| #2690 | a view assigned to a `var` view parameter left the function unseen | *Hold*: `E0369` in the callee; at the call the variable is afterwards a view of what the callee assigns it from (`view_outs`), which must be borrowable (`E0370`) | every source x `var_param` |
+| #2680 | a lambda assigned a view of its own local to a variable of the function around it | *Hold*: `E0369` | `view_lambda_assigns_outer_*`, `view_lambda_gives_outer_*` |
+
+Each of the seven was accepted by a default build of main and read freed
+memory there (valgrind, the reproductions of the issues): a view pins
+nothing, so no run-time stop stood behind the checker for any of them.
+#2680, #2690 and the temporary of #2695 are now errors of every build.
+The others are `E0377`, an error with the checker; a default build that
+does not ask for the checker builds them as before, as it builds every
+other program that only B3 rejects.
+
+**A `var` view parameter at the call.** After `next(cur, out)` the
+variable given for a `var` view parameter is what it was, or a view of an
+argument the body of the callee assigns it from. The body is read for
+that the first time a call asks (`callee_outs`: the view check is run on
+the callee with nothing reported, and each assignment to such a
+parameter, and each call that is given one, says which parameters its
+value is rooted at). So a cursor that is given a slice of itself beside a
+list the callee adds to, or beside a temporary label, borrows nothing
+new. A function that calls itself, or functions that call each other, are
+read until a round finds nothing new: each body is read once when it is
+first asked for, a call of a body that was asked for already is given
+what the readings so far found, and when the first request returns every
+body asked for meanwhile is read again, the last one asked for first,
+until no reading adds a pair (`read_outs`; 64 rounds at most, and a group
+that has not settled by then goes by the types). So a ring of n parsers
+costs rounds times n readings; reading each body to its own fixpoint
+inside the reading of its caller took a reading per path through the
+ring (minutes for 26 functions that each call the next two,
+`borrow_accept/view_var_parameter_cycle.iron`). What is found is kept for the program
+(`ViewCtx.outs`; B3 hands the slot from one function to the next,
+`Iron_ViewLive.memo`). Where no body is read (a method called through an
+interface, whose implementors are not read even when the interface gives
+the method a body; a generic function; a chain of more than 256 calls)
+every view, String or list argument whose type can hold a source of the
+view counts (`iron_borrow_view_source_in`). The callee is found for a
+named function, a method, a method through a `shared` handle or an
+interface, and an `init` (`callees_of`).
+
+Giving a view variable for a `var` parameter assigns the variable and
+changes no source: it is no longer "a change of the variable while a view
+of it is in use", which rejected a helper that hands its own `var` cursor
+to another helper (`E0370` on main). For B3 such a variable is no longer
+bound once (`view_var_visit`), so a view it is given after the call is
+held against what the flow says it may be, not against its initializer.
+Not when the body of the callee is read and leaves in the parameter only
+what it was given there or a slice of it (`cur = cur.slice(1, cur.len())`,
+`iron_view_var_param_keeps`): the variable is then a view of what its
+initializer names, and a loop over it or a view of an element read out
+of it is held as on main (dropping that for every `var` parameter
+accepted `adv(r)` followed by `for e in r { .. }` under a callee that
+replaces the elements, which main rejects). A call through an interface asks
+every method that implements the signature in this program, and the
+variable stays bound once when each of them keeps it: what such a method
+changes through a writable view (#2725) is placed at what the variable is
+a view of, and a variable that is not followed has no such place
+(`w.wr(m)` with `var m = ys.view_mut()` under a loop over `ys` was
+accepted when the signature was asked, which has no body).
+
+What a `var` view parameter holds when the function returns is the
+caller's from then on, so the return reads it (`view_exit`): `set(cur, l)`
+followed by `l.push(x)` in the callee is `E0370` there, on every build.
+The loans rule leaves a `var` parameter of view type to the view check,
+as it leaves a view that outlives its block: a view of a local assigned
+to it is `E0369` and not also `E0376`.
+
+**A place under a view that has no one value.** A view of a part of an
+element of such a variable (`r[0].bytes()` after `set(r, xs)`) is held
+under each view the flow says the variable may be, by the section on
+#2721 above; the values a callee leaves in the variable are among them,
+since the flow names them (`view_outs`).
+
+**A part of an array stored where it sits.** The result of a call that
+was given a view of a bounded vector or an array of fixed size is that
+view or a view of something under it (`hold_part`). The hold of a part
+is compared as a list's is, and a list keeps its buffer when the list it
+sits in grows; an array stored in an element does not. So such a hold
+keeps what it was made of (`Hold.whole`) and `view_hit` asks both: what
+ends a view of the array, and what ends a view of something under it.
+Without it `same(gs[0].xs.view())` with `xs: [Row; <=4]` was accepted
+under a callee that adds to `gs`, where the view itself is rejected
+(found by the matrix of #2414 when it met this change:
+`view_read_by_result_of_part_of_bounded_in_element`).
+
+**The order at a call.** What the arguments hold is read before the call
+takes them (`view_outs_given`: a view written as an argument is a value of
+the call alone), and it is added to the variables after the call's own
+changes (`view_outs`, last in `view_expr`). So a callee that adds to its
+list and then leaves a view of it leaves a good one, and the call is not
+"a change of the list while the view it leaves is in use"; the other
+order is `E0370` in the callee, at its return. An argument that is a
+place under a view (`setb(b, r[0])`, `set(q, r[1].tags)`) is what the flow
+says `r` is a view of with the path added (`collect_projection`), not the
+variable `r`: a change of the list under `r` ends the view the callee
+left.
+
+**Cost.** A value is known by the argument it is a view of. A body with
+many calls that are each given several views beside several lists holds
+a value per call and argument in every variable, and each call copies
+them from one variable to the next: 12 GB for a ring of 12 functions
+with 8 views and 12 lists, 250 MB for 12 functions that do not call
+back. Past 32 pairs in a body (`OUT_SITES_EXACT`) the first argument that
+names a list or a String stands for the others (the place is the same;
+only the line a diagnostic names for where the view was taken is the
+first call's). For the other reader a value an event has reached is kept
+behind the ones none has, which copies those: `insert_facts` copies them
+once for all the values a call or a join adds. That ring is 24 MB and
+16 s now, the others under 1.3 s
+(`borrow_accept/view_var_parameter_many.iron`).
+
+**Rejected though it runs clean.** A lambda that only advances a view
+variable of the function around it (`cur = cur.slice(1, cur.len())` in a
+lambda given to `forEach`): the rule is "a lambda does not assign such a
+variable", not "does not assign it a view of its own". A view of a
+global assigned to a `var` view parameter (as when it is returned). The
+"may" facts of the last row of the table: a view read after a function
+value of an origin not shown ran, when that value in fact changes
+nothing (the near-miss column of `stored` and `returned` in the matrix).
+A `var` view parameter of a method called through an interface that in
+fact keeps a slice of itself, when a view, String or list argument of a
+fitting type beside it is a temporary or is changed afterwards (a
+tokenizer behind an interface with `var cur: Bytes, var out: [String]`
+in a loop). A variable that a second call gives another view is still
+held against what the first call left in it (the callee may assign on
+one path only), and a `var` view parameter is read as given when the
+call is made (`slide(w, prices)` at the top of a loop that adds to
+`prices` at its end). A view of a global `val`, of a field of an object
+parameter, of a narrowed optional parameter or of the variable of a loop
+over a list parameter assigned to a `var` view parameter (as when it is
+returned). A lambda given to `reduce` that gives an element of the list
+its view parameter is a view of another value where it sits.
+
+**Not closed here, each held by its issue.** A view held by a lambda in
+the initializer of a global (B3 does not walk an initializer: #2639; the
+cells `list`, `string` and `call` x `global_init` name it and fail when
+it closes). A loop
+over a `var` view that has no one value (#2733). A
+temporary whose view is taken in the same expression is never released
+(#2705). The members with a rule of their own keep it and are not
+restated: a function value called through a list or a field with the
+handle (#2645), a handle of an origin not shown (#2646, #2665, #2666),
+a closure that runs later (#2667), a parameter of a lambda (#2570,
+#2677).
+
+**The matrix.** `tests/integration/borrow_view_matrix.py`
+(`test_borrow_view_matrix`) writes a program for each cell: five ways the
+view is made (a list, the bytes of a String, a map value, a field behind
+a `shared` handle, the result of a call) by eight ways it is reached or
+its source changed (a named function, a lambda called in place, a stored
+function value, a returned lambda, a lambda in a global initializer,
+`forEach`, `reduce`, a `var` view parameter), each as a break and as a
+near miss: 80 cells. A cell is rejected in the three modes with the code
+the table names (and, for `E0377`, reads freed memory when built without
+the rule), or accepted in the three modes and clean under valgrind, or
+names the open issue that holds it and fails when the issue closes. Today:
+53 rejected, 24 accepted and clean, 3 held by #2639. With main's compiler
+11 of the cells fail.
+
+**Tests.** The matrix;
+`tests/compile_fail/borrow/view_read_by_{lambda_called_in_place*,
+lambda_in_place_given_view*, bound_lambda_given_view*, lambda_result*,
+optional_*, interface_result_*, result_of_part*, reduce_*,
+stage_lambda_captured*, var_view_parameter*}` (42; `borrow_view_read_memcheck.sh` checks each is
+`E0377` in the three modes and reads freed memory when built without the
+rule), `lent_to_lambda_called_in_place*` (2: the list is lent to the call,
+and the run-time check stops the program built without the rule),
+`for_element_by_callee_loop_immediate_lambda` (the former gap);
+`tests/compile_fail/view_{var_parameter_*, lambda_assigns_outer_*,
+lambda_gives_outer_*, call_of_temporary*,
+optional_parameter_beside_source, stage_lambda_changes_captured_source*,
+result_of_function_field_optional_beside, returned_through_handle}`
+(26, errors of every build);
+`borrow_accept/view_matrix_near_misses.iron` and
+`view_var_parameter_near_misses.iron` (accepted in the three modes, clean
+under valgrind in a debug and a release build); the generated area
+`viewfn` (`prog_fuzz_borrow_viewfn`, seeds 1 to 300: the routes above by
+two sources and three near misses; 155 breaks, each `E0377` and a read of
+freed memory without the rule, and 145 near misses accepted and clean).
 
 ### A pointer into the value of an interface place (#2124)
 

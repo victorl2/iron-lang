@@ -1,0 +1,42 @@
+-- #2696: the result of a call that was given a view of a bounded vector
+-- stored in an element of a list. It is a view of that vector or of
+-- something under it; the vector is stored where it sits, so what moves the
+-- list it sits in ends the view, as it ends the view the call was given.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+func same(v: View[Row]) -> View[Row] { return v }
+object Crate {
+    var n: Int
+    var xs: [Row; <=4]
+    init() {
+        self.n = 1
+        self.xs = [Row(1), Row(2)]
+    }
+}
+var gs: [Crate] = [Crate()]
+interface Change {
+    func go() -> Void
+}
+object Doer impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+    for i in range(40) { gs.push(Crate()) }
+    }
+}
+//iron:borrow
+func go() {
+    var c: Change = Doer()
+    val v = same(gs[0].xs.view())
+    c.go()
+    println("{v[0].n}")
+}
+func main() { go() }

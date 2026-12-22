@@ -1,0 +1,1 @@
+error[E0369]: a view assigned to the `var` parameter 'dst' must be a view of a view, String or list parameter

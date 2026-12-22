@@ -1,0 +1,118 @@
+-- #2696: functions with several `var` view parameters beside several lists
+-- that call each other in a ring. Each call may leave a view of each list in
+-- each variable, and each variable is copied to the others: the values are
+-- kept per list past 32 such pairs in a body, and added to a variable in
+-- one step, so the check stays small (it took 3 s and 124 MB).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func f0(var v0: View[String], var v1: View[String], var v2: View[String], p0: [String], p1: [String], p2: [String], p3: [String], d: Int) {
+ if d == 0 { v1 = p3.view() }
+ if d == 1 { v0 = v1 }
+ if d > 1 { if d % 2 == 0 { f1(v0, v1, v2, p0, p2, p1, p3, d - 1) } else { f1(v0, v1, v2, p0, p2, p1, p3, d - 2) } }
+ if d > 2 { if d % 2 == 0 { f2(v2, v0, v1, p2, p0, p3, p1, d - 1) } else { f2(v2, v0, v1, p2, p0, p3, p1, d - 2) } }
+ if d > 3 { if d % 2 == 0 { f3(v2, v1, v0, p2, p0, p3, p1, d - 1) } else { f3(v2, v1, v0, p2, p0, p3, p1, d - 2) } }
+ if d > 4 { if d % 2 == 0 { f4(v1, v0, v2, p3, p0, p1, p2, d - 1) } else { f4(v1, v0, v2, p3, p0, p1, p2, d - 2) } }
+ if d > 5 { if d % 2 == 0 { f5(v0, v2, v1, p1, p0, p3, p2, d - 1) } else { f5(v0, v2, v1, p1, p0, p3, p2, d - 2) } }
+ if d > 6 { if d % 2 == 0 { f6(v0, v1, v2, p0, p1, p2, p3, d - 1) } else { f6(v0, v1, v2, p0, p1, p2, p3, d - 2) } }
+ if d > 7 { if d % 2 == 0 { f7(v1, v2, v0, p3, p1, p2, p0, d - 1) } else { f7(v1, v2, v0, p3, p1, p2, p0, d - 2) } }
+ if d > 0 { if d % 2 == 0 { f0(v1, v0, v2, p2, p0, p1, p3, d - 1) } else { f0(v1, v0, v2, p2, p0, p1, p3, d - 2) } }
+}
+func f1(var v0: View[String], var v1: View[String], var v2: View[String], p0: [String], p1: [String], p2: [String], p3: [String], d: Int) {
+ if d == 1 { v2 = p2.view() }
+ if d == 2 { v2 = v0 }
+ if d > 2 { if d % 2 == 0 { f2(v1, v2, v0, p2, p3, p0, p1, d - 1) } else { f2(v1, v2, v0, p2, p3, p0, p1, d - 2) } }
+ if d > 3 { if d % 2 == 0 { f3(v1, v2, v0, p0, p1, p3, p2, d - 1) } else { f3(v1, v2, v0, p0, p1, p3, p2, d - 2) } }
+ if d > 4 { if d % 2 == 0 { f4(v2, v1, v0, p1, p0, p3, p2, d - 1) } else { f4(v2, v1, v0, p1, p0, p3, p2, d - 2) } }
+ if d > 5 { if d % 2 == 0 { f5(v0, v1, v2, p0, p3, p2, p1, d - 1) } else { f5(v0, v1, v2, p0, p3, p2, p1, d - 2) } }
+ if d > 6 { if d % 2 == 0 { f6(v2, v0, v1, p2, p0, p1, p3, d - 1) } else { f6(v2, v0, v1, p2, p0, p1, p3, d - 2) } }
+ if d > 7 { if d % 2 == 0 { f7(v2, v0, v1, p3, p2, p0, p1, d - 1) } else { f7(v2, v0, v1, p3, p2, p0, p1, d - 2) } }
+ if d > 0 { if d % 2 == 0 { f0(v0, v1, v2, p1, p2, p0, p3, d - 1) } else { f0(v0, v1, v2, p1, p2, p0, p3, d - 2) } }
+ if d > 1 { if d % 2 == 0 { f1(v1, v0, v2, p3, p2, p0, p1, d - 1) } else { f1(v1, v0, v2, p3, p2, p0, p1, d - 2) } }
+}
+func f2(var v0: View[String], var v1: View[String], var v2: View[String], p0: [String], p1: [String], p2: [String], p3: [String], d: Int) {
+ if d == 2 { v2 = p3.view() }
+ if d == 3 { v2 = v1 }
+ if d > 3 { if d % 2 == 0 { f3(v1, v0, v2, p0, p3, p2, p1, d - 1) } else { f3(v1, v0, v2, p0, p3, p2, p1, d - 2) } }
+ if d > 4 { if d % 2 == 0 { f4(v0, v1, v2, p0, p2, p1, p3, d - 1) } else { f4(v0, v1, v2, p0, p2, p1, p3, d - 2) } }
+ if d > 5 { if d % 2 == 0 { f5(v2, v1, v0, p3, p2, p1, p0, d - 1) } else { f5(v2, v1, v0, p3, p2, p1, p0, d - 2) } }
+ if d > 6 { if d % 2 == 0 { f6(v1, v2, v0, p3, p1, p2, p0, d - 1) } else { f6(v1, v2, v0, p3, p1, p2, p0, d - 2) } }
+ if d > 7 { if d % 2 == 0 { f7(v1, v2, v0, p3, p1, p0, p2, d - 1) } else { f7(v1, v2, v0, p3, p1, p0, p2, d - 2) } }
+ if d > 0 { if d % 2 == 0 { f0(v2, v0, v1, p1, p2, p3, p0, d - 1) } else { f0(v2, v0, v1, p1, p2, p3, p0, d - 2) } }
+ if d > 1 { if d % 2 == 0 { f1(v1, v2, v0, p1, p2, p3, p0, d - 1) } else { f1(v1, v2, v0, p1, p2, p3, p0, d - 2) } }
+ if d > 2 { if d % 2 == 0 { f2(v1, v0, v2, p2, p1, p0, p3, d - 1) } else { f2(v1, v0, v2, p2, p1, p0, p3, d - 2) } }
+}
+func f3(var v0: View[String], var v1: View[String], var v2: View[String], p0: [String], p1: [String], p2: [String], p3: [String], d: Int) {
+ if d == 3 { v0 = p0.view() }
+ if d == 4 { v2 = v0 }
+ if d > 4 { if d % 2 == 0 { f4(v1, v2, v0, p2, p3, p1, p0, d - 1) } else { f4(v1, v2, v0, p2, p3, p1, p0, d - 2) } }
+ if d > 5 { if d % 2 == 0 { f5(v1, v0, v2, p3, p1, p2, p0, d - 1) } else { f5(v1, v0, v2, p3, p1, p2, p0, d - 2) } }
+ if d > 6 { if d % 2 == 0 { f6(v1, v0, v2, p1, p3, p0, p2, d - 1) } else { f6(v1, v0, v2, p1, p3, p0, p2, d - 2) } }
+ if d > 7 { if d % 2 == 0 { f7(v2, v1, v0, p3, p0, p1, p2, d - 1) } else { f7(v2, v1, v0, p3, p0, p1, p2, d - 2) } }
+ if d > 0 { if d % 2 == 0 { f0(v2, v1, v0, p1, p3, p2, p0, d - 1) } else { f0(v2, v1, v0, p1, p3, p2, p0, d - 2) } }
+ if d > 1 { if d % 2 == 0 { f1(v0, v1, v2, p0, p2, p3, p1, d - 1) } else { f1(v0, v1, v2, p0, p2, p3, p1, d - 2) } }
+ if d > 2 { if d % 2 == 0 { f2(v0, v1, v2, p3, p0, p2, p1, d - 1) } else { f2(v0, v1, v2, p3, p0, p2, p1, d - 2) } }
+ if d > 3 { if d % 2 == 0 { f3(v1, v2, v0, p0, p2, p3, p1, d - 1) } else { f3(v1, v2, v0, p0, p2, p3, p1, d - 2) } }
+}
+func f4(var v0: View[String], var v1: View[String], var v2: View[String], p0: [String], p1: [String], p2: [String], p3: [String], d: Int) {
+ if d == 4 { v0 = p3.view() }
+ if d == 5 { v2 = v0 }
+ if d > 5 { if d % 2 == 0 { f5(v2, v1, v0, p0, p1, p2, p3, d - 1) } else { f5(v2, v1, v0, p0, p1, p2, p3, d - 2) } }
+ if d > 6 { if d % 2 == 0 { f6(v0, v1, v2, p0, p1, p2, p3, d - 1) } else { f6(v0, v1, v2, p0, p1, p2, p3, d - 2) } }
+ if d > 7 { if d % 2 == 0 { f7(v1, v2, v0, p1, p0, p2, p3, d - 1) } else { f7(v1, v2, v0, p1, p0, p2, p3, d - 2) } }
+ if d > 0 { if d % 2 == 0 { f0(v2, v0, v1, p1, p3, p0, p2, d - 1) } else { f0(v2, v0, v1, p1, p3, p0, p2, d - 2) } }
+ if d > 1 { if d % 2 == 0 { f1(v0, v2, v1, p0, p1, p3, p2, d - 1) } else { f1(v0, v2, v1, p0, p1, p3, p2, d - 2) } }
+ if d > 2 { if d % 2 == 0 { f2(v1, v0, v2, p0, p3, p1, p2, d - 1) } else { f2(v1, v0, v2, p0, p3, p1, p2, d - 2) } }
+ if d > 3 { if d % 2 == 0 { f3(v1, v0, v2, p1, p3, p2, p0, d - 1) } else { f3(v1, v0, v2, p1, p3, p2, p0, d - 2) } }
+ if d > 4 { if d % 2 == 0 { f4(v0, v1, v2, p3, p2, p0, p1, d - 1) } else { f4(v0, v1, v2, p3, p2, p0, p1, d - 2) } }
+}
+func f5(var v0: View[String], var v1: View[String], var v2: View[String], p0: [String], p1: [String], p2: [String], p3: [String], d: Int) {
+ if d == 5 { v2 = p3.view() }
+ if d == 6 { v1 = v2 }
+ if d > 6 { if d % 2 == 0 { f6(v2, v1, v0, p1, p0, p2, p3, d - 1) } else { f6(v2, v1, v0, p1, p0, p2, p3, d - 2) } }
+ if d > 7 { if d % 2 == 0 { f7(v2, v1, v0, p2, p3, p1, p0, d - 1) } else { f7(v2, v1, v0, p2, p3, p1, p0, d - 2) } }
+ if d > 0 { if d % 2 == 0 { f0(v0, v2, v1, p2, p1, p3, p0, d - 1) } else { f0(v0, v2, v1, p2, p1, p3, p0, d - 2) } }
+ if d > 1 { if d % 2 == 0 { f1(v0, v2, v1, p2, p1, p0, p3, d - 1) } else { f1(v0, v2, v1, p2, p1, p0, p3, d - 2) } }
+ if d > 2 { if d % 2 == 0 { f2(v1, v2, v0, p2, p3, p0, p1, d - 1) } else { f2(v1, v2, v0, p2, p3, p0, p1, d - 2) } }
+ if d > 3 { if d % 2 == 0 { f3(v0, v1, v2, p1, p3, p0, p2, d - 1) } else { f3(v0, v1, v2, p1, p3, p0, p2, d - 2) } }
+ if d > 4 { if d % 2 == 0 { f4(v1, v2, v0, p1, p2, p3, p0, d - 1) } else { f4(v1, v2, v0, p1, p2, p3, p0, d - 2) } }
+ if d > 5 { if d % 2 == 0 { f5(v1, v0, v2, p3, p0, p1, p2, d - 1) } else { f5(v1, v0, v2, p3, p0, p1, p2, d - 2) } }
+}
+func f6(var v0: View[String], var v1: View[String], var v2: View[String], p0: [String], p1: [String], p2: [String], p3: [String], d: Int) {
+ if d == 6 { v0 = p3.view() }
+ if d == 7 { v1 = v0 }
+ if d > 7 { if d % 2 == 0 { f7(v2, v1, v0, p2, p1, p0, p3, d - 1) } else { f7(v2, v1, v0, p2, p1, p0, p3, d - 2) } }
+ if d > 0 { if d % 2 == 0 { f0(v2, v1, v0, p2, p1, p3, p0, d - 1) } else { f0(v2, v1, v0, p2, p1, p3, p0, d - 2) } }
+ if d > 1 { if d % 2 == 0 { f1(v1, v2, v0, p2, p1, p3, p0, d - 1) } else { f1(v1, v2, v0, p2, p1, p3, p0, d - 2) } }
+ if d > 2 { if d % 2 == 0 { f2(v0, v1, v2, p1, p0, p3, p2, d - 1) } else { f2(v0, v1, v2, p1, p0, p3, p2, d - 2) } }
+ if d > 3 { if d % 2 == 0 { f3(v0, v1, v2, p0, p1, p2, p3, d - 1) } else { f3(v0, v1, v2, p0, p1, p2, p3, d - 2) } }
+ if d > 4 { if d % 2 == 0 { f4(v2, v0, v1, p0, p2, p3, p1, d - 1) } else { f4(v2, v0, v1, p0, p2, p3, p1, d - 2) } }
+ if d > 5 { if d % 2 == 0 { f5(v1, v2, v0, p0, p2, p3, p1, d - 1) } else { f5(v1, v2, v0, p0, p2, p3, p1, d - 2) } }
+ if d > 6 { if d % 2 == 0 { f6(v0, v2, v1, p2, p3, p1, p0, d - 1) } else { f6(v0, v2, v1, p2, p3, p1, p0, d - 2) } }
+}
+func f7(var v0: View[String], var v1: View[String], var v2: View[String], p0: [String], p1: [String], p2: [String], p3: [String], d: Int) {
+ if d == 7 { v0 = p2.view() }
+ if d == 8 { v0 = v2 }
+ if d > 0 { if d % 2 == 0 { f0(v0, v1, v2, p3, p0, p1, p2, d - 1) } else { f0(v0, v1, v2, p3, p0, p1, p2, d - 2) } }
+ if d > 1 { if d % 2 == 0 { f1(v2, v0, v1, p1, p0, p2, p3, d - 1) } else { f1(v2, v0, v1, p1, p0, p2, p3, d - 2) } }
+ if d > 2 { if d % 2 == 0 { f2(v2, v1, v0, p3, p0, p2, p1, d - 1) } else { f2(v2, v1, v0, p3, p0, p2, p1, d - 2) } }
+ if d > 3 { if d % 2 == 0 { f3(v0, v2, v1, p0, p3, p1, p2, d - 1) } else { f3(v0, v2, v1, p0, p3, p1, p2, d - 2) } }
+ if d > 4 { if d % 2 == 0 { f4(v1, v2, v0, p0, p2, p1, p3, d - 1) } else { f4(v1, v2, v0, p0, p2, p1, p3, d - 2) } }
+ if d > 5 { if d % 2 == 0 { f5(v2, v0, v1, p2, p1, p0, p3, d - 1) } else { f5(v2, v0, v1, p2, p1, p0, p3, d - 2) } }
+ if d > 6 { if d % 2 == 0 { f6(v2, v0, v1, p3, p0, p1, p2, d - 1) } else { f6(v2, v0, v1, p3, p0, p1, p2, d - 2) } }
+ if d > 7 { if d % 2 == 0 { f7(v2, v1, v0, p1, p2, p3, p0, d - 1) } else { f7(v2, v1, v0, p1, p2, p3, p0, d - 2) } }
+}
+func main() {
+ var z0 = [name(0), name(8)]
+ var z1 = [name(1), name(8)]
+ var z2 = [name(2), name(8)]
+ var z3 = [name(3), name(8)]
+ val o0 = [name(0), name(9)]
+ var c0 = o0.view()
+ val o1 = [name(1), name(9)]
+ var c1 = o1.view()
+ val o2 = [name(2), name(9)]
+ var c2 = o2.view()
+ f0(c0, c1, c2, z0, z1, z2, z3, 0)
+ println("{c0[0].len()}")
+ println("{c1[0].len()}")
+ println("{c2[0].len()}")
+}
