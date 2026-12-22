@@ -105,7 +105,9 @@ for f in "${TESTS}"/compile_fail/borrow/match_view_*.iron; do
     fi
     [ "${kind}" = always ] && always=$((always + 1))
 done
-[ "${always}" -ge 24 ] || fail "only ${always} fixtures that are errors on every build"
+# (24 before #2710: a view made out of the payload is a view of the subject
+# since then, and its fixture, view_of_payload_subject_replaced, is E0370.)
+[ "${always}" -ge 23 ] || fail "only ${always} fixtures that are errors on every build"
 [ "${pinned}" -ge 6 ] || fail "only ${pinned} fixtures stopped by a pin"
 [ "${kept}" -ge 9 ] || fail "only ${kept} fixtures whose subject is held"
 [ "${may}" -ge 2 ] || fail "only ${may} fixtures of the default mode's limit"

@@ -1,5 +1,7 @@
--- B3 (#1571): a `View` made out of the payload by a function is read after
--- the subject was replaced.
+-- #1571, #2710: a `View` made out of the payload by a function is read after
+-- the subject was replaced. The payload is the value as it sits in the
+-- subject, so the view is a view of the subject, and a change that names
+-- the subject under it is E0370 on every build (E0377 before #2710).
 enum Bag {
     Items([Int]),
     None,

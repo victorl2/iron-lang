@@ -1,0 +1,167 @@
+-- #2710: a list that the element of a for loop or the payload of a match arm
+-- owns is read where it is, so a view of it that is kept past the loop or
+-- the arm is a view of a list that is still there. Each function is
+-- correct and runs without a memory error.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+var table: [Row] = [Row("g", [name(21)]), Row("h", [name(22)])]
+
+enum Msg {
+    Text(String),
+    Items([String]),
+    Empty,
+}
+
+object Row {
+    val tag: String
+    val items: [String]
+}
+
+func last_of_a_global_list() {
+    var keep = ys.view()
+    for r in table {
+        keep = r.items.view()
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func row_of_rows() {
+    val rows = [[name(1), name(2)], [name(3)]]
+    var keep = ys.view()
+    for row in rows {
+        keep = row.view()
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func read_on_the_next_round() {
+    val rows = [[name(1), name(2)], [name(3)]]
+    var keep = ys.view()
+    for row in rows {
+        println("{keep.len()} {keep[0]}")
+        keep = row.view()
+    }
+}
+
+func loop_over_a_view() {
+    val rows = [Row("a", [name(5)]), Row("b", [name(6)])]
+    var keep = ys.view()
+    for r in rows.view() {
+        keep = r.items.view()
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func loop_over_a_var_view_declared_inside() {
+    val rows = [Row("a", [name(7)]), Row("b", [name(8)])]
+    var keep = ys.view()
+    for i in range(2) {
+        var window = rows.view()
+        if i == 1 { window = window.slice(1, 2) }
+        for r in window {
+            keep = r.items.view()
+        }
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func list_of_an_element() {
+    val rows = [Row("a", [name(9)]), Row("bcde", [name(10)])]
+    var keep = ys.view()
+    for r in rows {
+        if r.tag.len() > 3 { keep = r.items.view() }
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func found_and_left() {
+    val rows = [Row("a", [name(11)]), Row("b", [name(12)])]
+    var keep = ys.view()
+    for r in rows {
+        if r.tag == "a" {
+            keep = r.items.view()
+            break
+        }
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func loop_in_a_loop() {
+    val grid = [[[name(13), name(14)]], [[name(15)]]]
+    var keep = ys.view()
+    for line in grid {
+        for cell in line {
+            keep = cell.view()
+        }
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func bytes_read_in_the_round() {
+    var total = 0
+    for s in xs {
+        val b = s.bytes()
+        total += b.len()
+    }
+    println("{total}")
+}
+
+func list_payload_of_a_local() {
+    val m = Msg.Items([name(16), name(17)])
+    var keep = ys.view()
+    match m {
+        Msg.Items(t) -> { keep = t.view() }
+        else -> {}
+    }
+    println("{keep.len()} {keep[1]}")
+}
+
+func list_payload_of_an_element() {
+    val ms = [Msg.Items([name(18)]), Msg.Empty]
+    var keep = ys.view()
+    match ms[0] {
+        Msg.Items(t) -> { keep = t.view() }
+        else -> {}
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func list_payload_of_a_parameter(m: Msg) {
+    var keep = ys.view()
+    match m {
+        Msg.Items(t) -> { keep = t.view() }
+        else -> {}
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func last_items(rows: [Row]) -> View[String] {
+    var k = rows[0].items.view()
+    for r in rows {
+        k = r.items.view()
+    }
+    return k
+}
+
+func returned_from_a_function() {
+    val rows = [Row("a", [name(23)]), Row("b", [name(24)])]
+    val keep = last_items(rows)
+    println("{keep.len()} {keep[0]}")
+}
+
+func main() {
+    last_of_a_global_list()
+    row_of_rows()
+    read_on_the_next_round()
+    loop_over_a_view()
+    loop_over_a_var_view_declared_inside()
+    list_of_an_element()
+    found_and_left()
+    loop_in_a_loop()
+    bytes_read_in_the_round()
+    list_payload_of_a_local()
+    list_payload_of_an_element()
+    list_payload_of_a_parameter(Msg.Items([name(20)]))
+    returned_from_a_function()
+}

@@ -243,6 +243,11 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            the change only is no near miss: the next round reads its
            element as the loop copied it.
 
+  viewblock a view kept in a variable and read after the block of what it
+           is a view of has ended (#2710): E0369 on every build, E0370 for
+           a change of the list or the subject a loop variable or a payload
+           sits in, and the near misses, which are exact. See
+           area_viewblock.
   viewwrite a write through a view (#2403, #2404, #2405): a view of a part
            of an element read after the part, or the element, was assigned
            through a writable view of the list (E0370 on every build), a
@@ -5306,6 +5311,248 @@ def area_viewelem(g):
     return b
 
 
+def area_viewblock(g):
+    """A view read after the block of what it is a view of has ended (#2710).
+
+    A `var` view of the function is assigned a view of a value declared in
+    a block inside its own and is read after that block ended: E0369 on
+    every build (`g.expect == 'always'`).
+
+    `kind` `direct`: `block` is the block the source is declared in (`if`,
+    `else`, the body of a `while` or a `for`, a `match` arm, a loop left by
+    `break`, a round left by `continue` with the read on a later round, an
+    `if` with the read in a deferred statement of the function, a variable
+    of the block `between` that is assigned first). `source` is what the
+    view is of: a `list`, a writable view of one (`mut`), the `bytes` of a
+    String, a `slice`, a `copy` of a view, the `result` of a function that
+    is given the list, the list in a `field` of an object, the bytes of an
+    `elem` of a list.
+
+    `kind` `loopvar` and `payload`: the view is taken through the variable
+    of a `for` loop or a binding of a `match` arm, which are names for a
+    value that sits elsewhere. `part` `list`: the view is of a list the
+    element or the payload owns, which is read where it is. The loop or the
+    match is over a temporary (`temp`), a value of an `inner` block, a
+    `val` view of a list of an inner block (`inner_view`): E0369. Or over a
+    value of the function that is changed by name after the loop or the
+    match, while the view is read later (`after_change`): E0370. `part`
+    `bytes`: the view is of the bytes of a String of the element or the
+    payload, which may sit in a copy made for the round or the arm: read
+    after the loop or the arm it is E0369 whatever the loop or the match
+    is over (`outer` too).
+
+    `kind` `loopmatch`: the match is on the variable of a loop over a list
+    of the function, and the view is of a list payload. An element of enum
+    type is a value of the round: read after the loop it is E0369.
+
+    Near misses, accepted in every mode and clean under valgrind: the
+    variable is assigned another view before the block ends (`reassign`),
+    is read inside the block only (`inside`), is not read again
+    (`unread`), the source is declared in the block of the variable
+    (`outer`: for a loop or a match with `list`, what it is over; for
+    `after_change`, the change comes before the loop or the match).
+
+    `where`: the statements are the scenario's (`body`) or a function's it
+    calls (`callee`)."""
+    g.family = 'viewblock'
+    top(g, 'func vbname(i: Int) -> String {\n    return "name number {i} long enough for the heap"\n}')
+    top(g, 'func vbflag() -> Bool {\n    return true\n}')
+    top(g, 'var vbys: [String] = [vbname(3), vbname(4)]')
+    kind = g.pick('direct', 'direct', 'direct', 'loopvar', 'payload', 'loopmatch')
+    where = g.pick('body', 'callee')
+    stmts = []
+    code = 'E0369'
+    read = 'println("{keep.len()} {keep[0]}")'
+
+    if kind == 'direct':
+        block = g.pick('if', 'else', 'while', 'for', 'arm', 'break', 'continue', 'defer', 'between')
+        source = g.pick('list', 'mut', 'bytes', 'slice', 'copy', 'result', 'field', 'elem')
+        near = g.pick(None, None, None, 'reassign', 'inside', 'unread', 'outer')
+        if near in ('reassign', 'inside', 'unread') and block in ('break', 'continue', 'defer', 'between'):
+            block = g.pick('if', 'else', 'while', 'for', 'arm')
+        g.tag('viewblock', kind, where, block, source, near or 'breaks')
+        keep0 = 'vbys.view()'
+        decl = ['val t = [vbname(1), vbname(2)]']
+        take = 't.view()'
+        if source == 'mut':
+            stmts.append('var vbzs = [vbname(8)]')
+            keep0 = 'vbzs.view_mut()'
+            decl = ['var t = [vbname(1), vbname(2)]']
+            take = 't.view_mut()'
+        elif source == 'bytes':
+            keep0 = 'vbys[0].bytes()'
+            decl = ['val t = vbname(7)']
+            take = 't.bytes()'
+        elif source == 'slice':
+            take = 't.view().slice(0, 1)'
+        elif source == 'copy':
+            decl.append('val w = t.view()')
+            take = 'w'
+        elif source == 'result':
+            top(g, 'func vbfirst(v: View[String]) -> View[String] {\n    return v.slice(0, 1)\n}')
+            take = 'vbfirst(t)'
+        elif source == 'field':
+            top(g, 'object VBRow {\n    val tag: String\n    val items: [String]\n}')
+            decl = ['val t = VBRow(vbname(1), [vbname(2)])']
+            take = 't.items.view()'
+        elif source == 'elem':
+            keep0 = 'vbys[0].bytes()'
+            take = 't[1].bytes()'
+        stmts.append(f'var keep = {keep0}')
+        outer = decl if near == 'outer' else []
+        inner = ([] if near == 'outer' else list(decl)) + [f'keep = {take}']
+        after = [read]
+        if near == 'reassign':
+            inner += [read, f'keep = {keep0}']
+        elif near == 'inside':
+            inner.append(read)
+            after = ['println("done")']
+        elif near == 'unread':
+            after = ['println("done")']
+        body = '\n    '.join(ind(x) for x in inner)
+        stmts += outer
+        if block == 'if':
+            stmts.append('if vbflag() {\n    ' + body + '\n}')
+        elif block == 'else':
+            stmts.append('if not vbflag() {\n    println("a")\n} else {\n    ' + body + '\n}')
+        elif block == 'while':
+            stmts += ['var i = 0', 'while i < 2 {\n    ' + body + '\n    i += 1\n}']
+        elif block == 'for':
+            stmts.append('for i in range(2) {\n    ' + body + '\n}')
+        elif block == 'arm':
+            stmts.append('match vbys.len() {\n    2 -> {\n        ' + '\n        '.join(ind(x, 2) for x in inner) +
+                         '\n    }\n    else -> {}\n}')
+        elif block == 'break':
+            stmts.append('while true {\n    ' + body + '\n    break\n}')
+        elif block == 'continue':
+            first = '\n    '.join(ind(x) for x in inner[:-1])
+            stmts += ['var i = 0',
+                      'while i < 3 {\n    i += 1\n    ' + (first + '\n    ' if first else '') +
+                      'if i == 1 {\n        ' + inner[-1] + '\n        continue\n    }\n    ' + read + '\n}']
+            after = []
+        elif block == 'defer':
+            stmts.insert(len(stmts) - len(outer), 'defer {\n    ' + read + '\n}')
+            stmts.append('if vbflag() {\n    ' + body + '\n}')
+            after = []
+        else:
+            mid = ([] if near == 'outer' else list(decl)) + [f'inner = {take}']
+            stmts.append(f'if vbflag() {{\n    var inner = {keep0}\n    if vbflag() {{\n        ' +
+                         '\n        '.join(ind(x, 2) for x in mid) + '\n    }\n    keep = inner\n}')
+        stmts += after
+    elif kind == 'loopvar':
+        part = g.pick('list', 'list', 'bytes')
+        top(g, 'object VBRow {\n    val tag: String\n    val items: [String]\n}')
+        if part == 'list':
+            over = g.pick('temp', 'inner', 'inner_view', 'after_change')
+            near = g.pick(None, None, 'outer')
+            stmts.append('var keep = vbys.view()')
+            loop = 'for r in {} {{\n    keep = r.items.view()\n}}'
+            one = 'VBRow(vbname(1), [vbname(2)])'
+            two = '[VBRow(vbname(1), [vbname(2)]), VBRow(vbname(3), [vbname(4)])]'
+        else:
+            # the bytes of the element may sit in a copy made for the round,
+            # wherever the list is declared
+            over = g.pick('temp', 'inner', 'inner_view', 'outer')
+            near = g.pick(None, None, 'inside')
+            stmts.append('var keep = vbys[0].bytes()')
+            loop = 'for r in {} {{\n    keep = r.tag.bytes()\n}}'
+            if near:
+                loop = 'for r in {} {{\n    keep = r.tag.bytes()\n    println("{{keep.len()}}")\n}}'
+            one = 'VBRow(vbname(1), [vbname(2)])'
+            two = '[VBRow(vbname(1), [vbname(2)]), VBRow(vbname(3), [vbname(4)])]'
+        g.tag('viewblock', kind, where, part, over, near or 'breaks')
+        out = near == 'outer' or over == 'outer'
+        if over == 'temp':
+            top(g, 'func vbrows() -> [VBRow] {\n    return [VBRow(vbname(5), [vbname(6)])]\n}')
+            if near == 'outer':
+                stmts += ['val t = vbrows()', loop.format('t')]
+            else:
+                stmts.append(loop.format('vbrows()'))
+        elif over in ('inner', 'inner_view', 'outer'):
+            decl = [f'val t = [{one}]']
+            name = 't'
+            if over == 'inner_view':
+                decl.append('val v = t.view().slice(0, 1)')
+                name = 'v'
+            if out:
+                stmts += decl + ['if vbflag() {\n    ' + ind(loop.format(name)) + '\n}']
+            else:
+                stmts.append('if vbflag() {\n    ' + '\n    '.join(decl) + '\n    ' +
+                             ind(loop.format(name)) + '\n}')
+        else:
+            code = 'E0370'
+            stmts.append(f'var t = {two}')
+            change = 't[1] = VBRow(vbname(9), [vbname(10)])'
+            stmts += [change, loop.format('t')] if near else [loop.format('t'), change]
+        stmts.append('println("done")' if near == 'inside' else read)
+    elif kind == 'loopmatch':
+        # an element of enum type is a value of the round, and so is its
+        # payload, wherever the list is declared
+        top(g, 'enum VBMsg {\n    Text(String),\n    Items([String]),\n    Empty,\n}')
+        near = g.pick(None, None, 'inside')
+        g.tag('viewblock', kind, where, 'list', 'outer', near or 'breaks')
+        stmts += ['var keep = vbys.view()', 'val ms = [VBMsg.Items([vbname(1)]), VBMsg.Empty]',
+                  'for m in ms {\n    match m {\n        VBMsg.Items(p) -> {\n            keep = p.view()\n' +
+                  ('            ' + read + '\n' if near else '') + '        }\n        else -> {}\n    }\n}']
+        stmts.append('println("done")' if near else read)
+    else:
+        part = g.pick('list', 'list', 'bytes')
+        top(g, 'enum VBMsg {\n    Text(String),\n    Items([String]),\n    Empty,\n}')
+        if part == 'list':
+            over = g.pick('temp', 'inner', 'after_change')
+            near = g.pick(None, None, 'outer')
+            if over == 'after_change':
+                # the change before the match is rejected too (E0377 on
+                # every build, #2737): that near miss is not drawn
+                near = None
+            stmts.append('var keep = vbys.view()')
+            arm = 'VBMsg.Items(p) -> {\n        keep = p.view()\n    }'
+            made = 'VBMsg.Items([vbname(1)])'
+        else:
+            over = g.pick('temp', 'inner', 'outer')
+            near = g.pick(None, None, 'inside')
+            stmts.append('var keep = vbys[0].bytes()')
+            arm = 'VBMsg.Text(p) -> {\n        keep = p.bytes()\n    }'
+            if near:
+                arm = 'VBMsg.Text(p) -> {\n        keep = p.bytes()\n        println("{keep.len()}")\n    }'
+            made = 'VBMsg.Text(vbname(1))'
+        g.tag('viewblock', kind, where, part, over, near or 'breaks')
+        match = 'match {} {{\n    ' + arm.replace('{', '{{').replace('}', '}}') + '\n    else -> {{}}\n}}'
+        out = near == 'outer' or over == 'outer'
+        if over == 'temp':
+            top(g, f'func vbmsg() -> VBMsg {{\n    return {made}\n}}')
+            if near == 'outer':
+                stmts += ['val m = vbmsg()', match.format('m')]
+            else:
+                stmts.append(match.format('vbmsg()'))
+        elif over in ('inner', 'outer'):
+            decl = f'val m = {made}'
+            if out:
+                stmts += [decl, 'if vbflag() {\n    ' + ind(match.format('m')) + '\n}']
+            else:
+                stmts.append('if vbflag() {\n    ' + decl + '\n    ' + ind(match.format('m')) + '\n}')
+        else:
+            code = 'E0370'
+            stmts.append(f'var m = {made}')
+            change = 'm = VBMsg.Empty'
+            stmts += [change, match.format('m')] if near else [match.format('m'), change]
+        stmts.append('println("done")' if near == 'inside' else read)
+
+    b = Body()
+    if where == 'callee':
+        top(g, 'func vbwork() {\n' + '\n'.join('    ' + ind(x) for x in stmts) + '\n}')
+        b.line('vbwork()')
+    else:
+        for x in stmts:
+            b.line(x)
+    b.line('println("{vbys.len()}")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'always'
+    g.code = code
+    return b
+
+
 def area_elemview(g):
     """`elemwrite` with a view (#2204): see area_elemwrite."""
     return area_elemwrite(g, view=True)
@@ -9536,6 +9783,7 @@ OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum
 OWN['viewlambda'] = area_viewlambda
 OWN['viewelem'] = area_viewelem
+OWN['viewblock'] = area_viewblock
 
 
 def choose(g):
@@ -9657,9 +9905,9 @@ def settle(g, res):
             st = res['status'] = 'over_reject'
         else:
             st = res['status'] = 'agree'
-    if g.family in ('viewwrite', 'viewenum', 'viewlambda'):
+    if g.family in ('viewwrite', 'viewenum', 'viewlambda', 'viewblock'):
         # the breaks and the near misses are exact (area_viewwrite, area_viewenum,
-        # area_viewlambda): a break
+        # area_viewlambda, area_viewblock): a break
         # is an error of every build, a near miss is accepted in every mode
         # and runs clean
         if g.expect == 'safe':
@@ -9671,7 +9919,8 @@ def settle(g, res):
                 st = res['status'] = 'missed'
         elif st != 'rejected' or res.get('code') != g.code:
             what = {'viewenum': 'a view kept in an enum',
-                    'viewlambda': 'a lambda that breaks the view rules of a signature'}.get(
+                    'viewlambda': 'a lambda that breaks the view rules of a signature',
+                    'viewblock': 'a view read after the block of its source ended'}.get(
                         g.family, 'a write through a view')
             res['detail'] = f'{what} that is not {g.code} without a flag ({",".join(g.tags)}): {st} {res.get("code")} {str(res.get("detail", ""))[:80]}'
             st = res['status'] = 'missed'
@@ -9683,7 +9932,11 @@ def settle(g, res):
                 res['status'] = 'over_reject'
         elif want == 'always':
             # an error on every build: the check without a flag rejects it
-            if st != 'rejected' or res.get('code') != 'E0377':
+            # a view of a list payload is a view of the subject (#2710):
+            # the change of the subject under it is E0370 at the same
+            # statement, which is then not repeated as E0377
+            codes = ('E0377', 'E0370') if 'viewof' in g.tags else ('E0377',)
+            if st != 'rejected' or res.get('code') not in codes:
                 res['detail'] = f'built to read a freed payload and not rejected without a flag ({",".join(g.tags)}): {st}'
                 st = res['status'] = 'missed'
         elif want == 'may':

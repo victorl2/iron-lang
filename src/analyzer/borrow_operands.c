@@ -4995,6 +4995,19 @@ static void view_emit_in(Operands *c, int m, bool always, const Change *ch, cons
     vm->reported = true;
     /* The older parts of B3 report a change of a pinned list there. */
     if (iron_borrow_violation_at(c->fn, IRON_ERR_BORROW_STRUCTURAL, ch->at->span)) return;
+    /* A view of the payload, or of the loop variable, is a view of the
+     * subject or of the list (#2710): a change that names it under a read
+     * of that view is E0370 on every build (view_check.c, which runs
+     * first), and the statement gets no second error for it. */
+    for (int i = 0; c->diags && i < c->diags->count; i++) {
+        const Iron_Diagnostic *d = &c->diags->items[i];
+        if (d->code == IRON_ERR_VIEW_SOURCE && d->span.line >= ch->at->span.line &&
+            d->span.line <= (ch->at->span.end_line ? ch->at->span.end_line : ch->at->span.line) &&
+            (d->span.filename == ch->at->span.filename ||
+             (d->span.filename && ch->at->span.filename &&
+              strcmp(d->span.filename, ch->at->span.filename) == 0)))
+            return;
+    }
     char held[160], what[160], who[160], msg[520], label[520], where[320], used[240];
     path_text(&vm->hold.path, held, sizeof(held));
     where[0] = '\0';
