@@ -141,6 +141,14 @@ static void test_list_methods_read_or_change(void) {
     static const char *const reads[] = { "len", "get", "get_unchecked", "contains", "copy", "view" };
     for (size_t i = 0; i < sizeof(reads) / sizeof(reads[0]); i++)
         TEST_ASSERT_FALSE_MESSAGE(iron_list_method_changes(reads[i]), reads[i]);
+    static const char *const stores[] = { "push", "insert", "set", "set_unchecked" };
+    for (size_t i = 0; i < sizeof(stores) / sizeof(stores[0]); i++)
+        TEST_ASSERT_TRUE_MESSAGE(iron_list_method_stores(stores[i]), stores[i]);
+    /* A map's put() is no method of a list. */
+    static const char *const keeps_nothing[] = { "put", "get", "take", "sort", "free", "spare" };
+    for (size_t i = 0; i < sizeof(keeps_nothing) / sizeof(keeps_nothing[0]); i++)
+        TEST_ASSERT_FALSE_MESSAGE(iron_list_method_stores(keeps_nothing[i]), keeps_nothing[i]);
+    TEST_ASSERT_FALSE(iron_list_method_stores(NULL));
     TEST_ASSERT_FALSE(iron_list_method_changes(NULL));
     TEST_ASSERT_FALSE(iron_list_method_changes("map"));
 }

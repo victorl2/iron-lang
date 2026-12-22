@@ -21,6 +21,7 @@
  *     in execution order, including later iterations and deferred uses. */
 
 #include "analyzer/view_check.h"
+#include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/intrinsics.h"
@@ -676,12 +677,12 @@ static void collect_changes(FnCtx *f, Iron_Node *n) {
                         break;
                 }
             } else if (rt && rt->kind == IRON_TYPE_ARRAY) {
-                mutates = strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 ||
-                          strcmp(m, "set") == 0 || strcmp(m, "set_unchecked") == 0 ||
-                          strcmp(m, "free") == 0 || strcmp(m, "reverse") == 0 ||
-                          strcmp(m, "sort") == 0 ||
-                          strcmp(m, "insert") == 0 || strcmp(m, "remove") == 0 ||
-                          strcmp(m, "clear") == 0 || strcmp(m, "take") == 0 ||
+                /* Every change of the one table of list methods (#2745: a
+                 * list kept here lacked two of them). `view_mut`, `spare`
+                 * and `commit` are intrinsics, taken above: a writable view
+                 * alone does not end the other views (manual 2.3.1). The
+                 * last four are names an extension of a list may have. */
+                mutates = iron_list_method_changes(m) ||
                           strcmp(m, "append") == 0 || strcmp(m, "extend") == 0 ||
                           strcmp(m, "truncate") == 0 || strcmp(m, "resize") == 0;
             } else if (rt && rt->kind == IRON_TYPE_OBJECT && rt->object.decl &&

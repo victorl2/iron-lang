@@ -3370,6 +3370,17 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 6
         PASS_REGULAR_EXPRESSION "borrow_view_matrix (OK|SKIPPED)")
 
+    # The matrix of #2745: every method that changes a list by how the list
+    # is reached, under a view that is read afterwards. The methods are read
+    # out of borrow_builtins.c, so one that is added there needs a cell.
+    add_test(NAME test_view_change_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/view_change_matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_view_change_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "view_change_matrix (OK|SKIPPED)")
+
     # The result cache against the same files (#959): a check without the
     # cache, a cold one and a warm one show the same thing.
     add_test(NAME test_borrow_cache_whole_corpus

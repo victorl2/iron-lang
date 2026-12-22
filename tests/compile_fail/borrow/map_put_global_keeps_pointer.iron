@@ -1,0 +1,17 @@
+// A function that gives a pointer to `put` of a global map keeps it past
+// the call (#2782): what it keeps was asked only of functions that push to
+// a list, return something or have two pointer parameters.
+object Item { val n: Int }
+var kept = Map[Int, *Item]()
+
+func keep(p: *Item) { kept.put(0, p) }
+
+//iron:borrow
+func main() {
+    val scratch = Arena(4096)
+    val second = heap(in: scratch) Item(2)
+    keep(second)
+    scratch.reset()
+    val found = kept.find(0)
+    if found != null { println("{found.n}") }
+}

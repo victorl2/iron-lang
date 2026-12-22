@@ -97,6 +97,11 @@ bool iron_list_method_changes(const char *method) {
     return false;
 }
 
+bool iron_list_method_stores(const char *method) {
+    const Iron_BorrowBuiltin *b = iron_borrow_builtin(L, method);
+    return b && strstr(b->summary, "value>self") != NULL;
+}
+
 bool iron_list_method_reads(const char *method) {
     for (int i = 0; method && LIST_READS[i]; i++)
         if (strcmp(method, LIST_READS[i]) == 0) return true;

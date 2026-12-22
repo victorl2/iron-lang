@@ -973,8 +973,7 @@ static Iron_LoanCallEffect call_effect(Loans *c, const Iron_Node *call, int arg)
         }
         const Iron_Type *rt = mc->object ? strip(expr_type(mc->object)) : NULL;
         if (rt && rt->kind == IRON_TYPE_ARRAY && mc->method) {
-            if (arg == mc->arg_count - 1 && arg >= 0 &&
-                (strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0))
+            if (arg == mc->arg_count - 1 && arg >= 0 && iron_list_method_stores(mc->method))
                 e.to_receiver = e.plain = true;
             /* `map`, `filter`, `reduce`: declared by the library, read
              * below like any other callee. */
@@ -2673,7 +2672,7 @@ static bool lambda_scan_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
         const Iron_Type *rt = mc->object ? strip(expr_type(mc->object)) : NULL;
         if (!rt || rt->kind != IRON_TYPE_ARRAY || !mc->method || mc->arg_count < 1 ||
-            (strcmp(mc->method, "push") != 0 && strcmp(mc->method, "insert") != 0))
+            !iron_list_method_stores(mc->method))
             return true;
         const Iron_Node *arg = mc->args[mc->arg_count - 1];
         const Iron_Node *root = root_of(mc->object);
@@ -3745,7 +3744,8 @@ static void ls_expr_inner(Iron_Flow *f, void *state, Iron_Node *e) {
         }
         return;
     }
-    /* `push` and `insert` store their argument in the list. */
+    /* `push`, `insert`, `set` and `set_unchecked` store their argument in
+     * the list, `put` and `add` theirs in the table. */
     for (int i = 0; i < mc->arg_count; i++) {
         Iron_LoanCallEffect eff = call_effect(c, e, i);
         if (!eff.to_receiver || !eff.plain) continue;
@@ -4686,6 +4686,10 @@ static void scan_call(Loans *c, Iron_Node *n) {
                 int slot = root_slot(c, recv, &shared);
                 if (slot >= 0) own_changes(c, slot);
                 else if (is_global_var(c, root_of(recv))) own_changed_global(c, root_of(recv));
+                /* `set`, `set_unchecked` and `put` keep what they are
+                 * given, in a place that outlives the call (#2782): the
+                 * flow says what that is. */
+                if (slot < 0 && shared) c->stores_global = true;
             } else if (is_arena_type(expr_type(recv)) && mc->method &&
                        strcmp(mc->method, "reset") == 0) {
                 int slot = root_slot(c, recv, &shared);

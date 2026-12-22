@@ -1,0 +1,16 @@
+// A list keeps the pointer `set` and `set_unchecked` give it, as it keeps
+// what `push` and `xs[i] = p` give it (#2782): it does not outlive the
+// arena the pointer is into.
+object Item { val n: Int }
+
+//iron:borrow
+func main() {
+    val lasting = Arena(4096)
+    val first = heap(in: lasting) Item(1)
+    var kept: [*Item] = [first, first]
+    val scratch = Arena(4096)
+    val second = heap(in: scratch) Item(2)
+    kept.set(0, second)
+    scratch.reset()
+    println("{kept[0].n}")
+}
