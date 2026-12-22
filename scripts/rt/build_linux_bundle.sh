@@ -150,7 +150,10 @@ sources=$(cd "$here" && ls src/util/stb_ds_impl.c src/util/arena.c src/util/strb
     src/runtime/iron_os.c \
     src/stdlib/iron_math.c src/stdlib/iron_io.c src/stdlib/iron_time.c src/stdlib/iron_log.c \
     src/stdlib/iron_hint.c src/stdlib/iron_net.c src/stdlib/iron_http.c src/stdlib/iron_websocket.c \
-    src/stdlib/iron_encoding.c src/stdlib/iron_json.c)
+    src/stdlib/iron_encoding.c src/stdlib/iron_json.c \
+    src/stdlib/iron_compress.c src/stdlib/iron_compress_zstd.c src/stdlib/iron_compress_lz4.c \
+    src/stdlib/iron_compress_zlib.c src/stdlib/iron_compress_inflate.c \
+    src/stdlib/iron_compress_inftrees.c src/stdlib/iron_compress_inffast.c)
 cflags=(--target="$triple" --sysroot="$musl_prefix" -std=gnu17 -fwrapv -fno-strict-aliasing
         -O2 -fPIC -I "$here/src" -I "$here/src/stdlib" -I "$here/src/vendor" -D_GNU_SOURCE)
 for s in $sources; do

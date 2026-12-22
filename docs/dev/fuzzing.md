@@ -13,6 +13,7 @@ fix with a regression test.
 | `typecheck` | `build/tests/fuzz/fuzz_typecheck` | token blob (`tests/fuzz/iron_gen.c`) | parser, resolve, typecheck |
 | `hir_to_lir` | `build/tests/fuzz/fuzz_hir_to_lir` | token blob | the above, HIR lowering, HIR to LIR |
 | `check` | `build/tests/fuzz/fuzz_check` | Iron source bytes | analysis as `ironc check` and the language server run it (stdlib prelude, broken buffers included), formatter idempotence |
+| `compress_zstd`, `compress_gzip`, `compress_lz4` | `build/tests/fuzz/fuzz_compress_zstd` (and `_gzip`, `_lz4`) | bytes | the decoders and encoders of the `compress` module: the input as an archive (whole, through a reader in pieces, by lines; the three must agree) and as data (compressed whole and through a writer, read back) |
 | `lsp_frame` | `build/tests/fuzz/lsp/fuzz_lsp_frame` | bytes | Content-Length framing |
 | `lsp_json` | `build/tests/fuzz/lsp/fuzz_lsp_json` | bytes | JSON parsing into the arena |
 | `lsp_dispatch` | `build/tests/fuzz/lsp/fuzz_lsp_dispatch` | bytes | method lookup and routing |
@@ -28,6 +29,18 @@ every token kind, and it is compiled in every normal build
 (`iron_fuzz_gen_check`), so adding a keyword or token without teaching the
 generator about it fails the build under `-Werror=switch-enum`. Add the new
 spelling to `iron_gen_keyword_lit` and, for keywords, to `iron.dict`.
+
+The compress targets (`tests/fuzz/compress/fuzz_compress.c`) start from
+the archives the reference tools wrote, `tests/integration/compress/fixtures`,
+and take no dictionary. The same source builds without libFuzzer in every
+normal build (`test_compress_fuzz`): the tests `compress_fuzz_zstd`,
+`compress_fuzz_gzip` and `compress_fuzz_lz4` run it over 6,000 archives
+changed at random with a fixed seed, and the sanitizer builds run it
+instrumented. For a longer run by hand, with any seed:
+
+```sh
+build/tests/unit/test_compress_fuzz zstd 2000000 7 tests/integration/compress/fixtures
+```
 
 ## Nightly CI
 

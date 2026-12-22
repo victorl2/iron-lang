@@ -563,6 +563,40 @@ void iron_panic_filehandle_argument(const char *operation, const char *what, int
     abort();
 }
 
+void iron_panic_compress_argument(const char *type, const char *operation, const char *what,
+                                  int64_t value, int64_t low, int64_t high) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *owner = type ? type : "Compress";
+    const char *op = operation ? operation : "operation";
+    const char *name = what ? what : "argument";
+    if (iron_in_destructor) {
+        iron_destructor_panic("a compress operation with an argument out of range", name, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"compress_argument\",\"type\":", stderr);
+        write_json_string(owner);
+        fputs(",\"operation\":", stderr);
+        write_json_string(op);
+        fputs(",\"argument\":", stderr);
+        write_json_string(name);
+        fprintf(stderr, ",\"value\":%lld", (long long)value);
+        if (high >= low) fprintf(stderr, ",\"low\":%lld,\"high\":%lld", (long long)low, (long long)high);
+        fputs("}\n", stderr);
+    } else {
+        if (high >= low)
+            fprintf(stderr, "iron: %s.%s with a %s outside %lld to %lld\n", owner, op, name,
+                    (long long)low, (long long)high);
+        else
+            fprintf(stderr, "iron: %s.%s with a negative %s\n", owner, op, name);
+        fprintf(stderr, "  %s: %lld\n", name, (long long)value);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* write_at on a handle opened with OpenMode.Append: every write of such a
  * handle goes to the end of the file, so a write at an offset is a
  * contradiction in the program's own text.

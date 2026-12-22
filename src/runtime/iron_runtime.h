@@ -1488,6 +1488,14 @@ void iron_panic_filehandle_argument(const char *operation, const char *what, int
 __attribute__((noreturn))
 #endif
 void iron_panic_filehandle_append(void);
+/* An argument of the compress module outside what the operation takes
+ * (#2694): a level outside `low` to `high`, or, with high < low, a
+ * negative count. Called by src/stdlib/iron_compress.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_compress_argument(const char *type, const char *operation, const char *what,
+                                  int64_t value, int64_t low, int64_t high);
 
 /* A list of pixels shorter than the texture it updates, and a rectangle
  * that is not inside the texture (#1942). Called by the shims of

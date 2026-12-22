@@ -115,6 +115,24 @@ iron_add_fuzz_target(fuzz_check       fuzz_check.c)
 # mapping, WebSocket frames (see fuzz_stdlib.c).
 iron_add_fuzz_target(fuzz_stdlib      fuzz_stdlib.c)
 
+# The decoders and encoders of the compress module, one target per format
+# (tests/fuzz/compress/fuzz_compress.c). Seeds:
+# tests/integration/compress/fixtures.
+target_compile_options(iron_compress PRIVATE
+    -fsanitize=fuzzer-no-link,address,undefined
+    -fno-omit-frame-pointer
+    -g)
+target_link_options(iron_compress PUBLIC
+    -fsanitize=address,undefined)
+foreach(_fmt zstd:0 gzip:1 lz4:2)
+    string(REPLACE ":" ";" _pair "${_fmt}")
+    list(GET _pair 0 _name)
+    list(GET _pair 1 _id)
+    iron_add_fuzz_target(fuzz_compress_${_name} compress/fuzz_compress.c)
+    target_compile_definitions(fuzz_compress_${_name} PRIVATE IRON_FUZZ_FORMAT=${_id})
+    target_link_libraries(fuzz_compress_${_name} PRIVATE iron_compress)
+endforeach()
+
 # Build-time helper (NOT a fuzz target — no -fsanitize=fuzzer).
 # Copies tests/integration/*.iron into corpus/parser/ and creates the
 # two post-parser corpus directories (which stay empty until Plan 02

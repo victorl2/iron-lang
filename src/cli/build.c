@@ -674,6 +674,21 @@ static bool s_imports_json = false;
 /* stdlib/iron_mysql.c: compiled only into programs that import mysql
  * (opts.use_mysql), so other programs do not pay for its compile time. */
 static char *s_sl_mysql = NULL;
+/* The compress module (#2694): its glue and the vendored zstd, lz4 and
+ * zlib it calls, compiled only into programs that import compress. zlib's
+ * inflate is three units: see stdlib/iron_compress_zlib.c. */
+#define IRON_COMPRESS_SRC_COUNT 7
+static const char *const k_sl_compress_rel[IRON_COMPRESS_SRC_COUNT] = {
+    "stdlib/iron_compress.c",
+    "stdlib/iron_compress_zstd.c",
+    "stdlib/iron_compress_lz4.c",
+    "stdlib/iron_compress_zlib.c",
+    "stdlib/iron_compress_inflate.c",
+    "stdlib/iron_compress_inftrees.c",
+    "stdlib/iron_compress_inffast.c",
+};
+static char *s_sl_compress[IRON_COMPRESS_SRC_COUNT];
+static bool s_imports_compress = false;
 /* stdlib/iron_ml.c and the backend package it links (ml_backend.h),
  * for programs that import ml (opts.use_ml). */
 static char *s_sl_ml = NULL;
@@ -873,6 +888,11 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     s_sl_mysql      = make_path(base_dir, "stdlib/iron_mysql.c");
     free(s_sl_ml);
     s_sl_ml         = make_path(base_dir, "stdlib/iron_ml.c");
+    for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) {
+        free(s_sl_compress[ci]);
+        s_sl_compress[ci] = make_path(base_dir, k_sl_compress_rel[ci]);
+        if (!s_sl_compress[ci]) return 1;
+    }
 
     if (!*rt_stb_out || !*rt_arena_out || !*rt_strbuf_out || !*rt_string_out ||
         !*rt_rc_out || !*rt_builtin_out || !*rt_threads_out || !*rt_collect_out ||
@@ -965,6 +985,8 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
+    if (s_imports_compress)
+        for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) argv_buf[ai++] = s_sl_compress[ci];
     if (opts.use_tls) {
         argv_buf[ai++] = "/DIRON_HAVE_OPENSSL=1";
 #ifdef IRON_CLI_OPENSSL_INCLUDE_DIR
@@ -1163,6 +1185,8 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
+    if (s_imports_compress)
+        for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) argv_buf[ai++] = s_sl_compress[ci];
     if (opts.use_ml) argv_buf[ai++] = s_sl_ml;
     /* Phase 94 LIB-03: extra -L<dir> / -l<name> flags passed to
      * `ironc build`, in command-line order. Placed before -lm so
@@ -1325,6 +1349,10 @@ static void free_src_list(char *base_dir,
     free(s_sl_json); s_sl_json = NULL;
     free(s_sl_mysql); s_sl_mysql = NULL;
     free(s_sl_ml); s_sl_ml = NULL;
+    for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) {
+        free(s_sl_compress[ci]);
+        s_sl_compress[ci] = NULL;
+    }
     free(rt_fmt);
     free(rt_heap_track);
     free(rt_panic);
@@ -2518,6 +2546,24 @@ int iron_build(const char *source_path, const char *output_path,
     if (iron_detect_import(source, source_path, "decimal", &detect_arena)) {
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/decimal.iron",
+                                line_markers);
+    }
+
+    /* `import compress` prepends compress.iron and links iron_compress.c
+     * with the vendored zstd, lz4 and zlib (#2694). The libraries build
+     * with Emscripten, but the module has never been run there, so it is
+     * not offered for the web target yet. */
+    s_imports_compress = iron_detect_import(source, source_path, "compress", &detect_arena);
+    if (s_imports_compress) {
+        if (opts.target == IRON_TARGET_WEB) {
+            fprintf(stderr, "error: the compress module is not available for the web target\n");
+            iron_arena_free(&detect_arena);
+            free(source);
+            free(base_dir);
+            return 1;
+        }
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/compress.iron",
                                 line_markers);
     }
 

@@ -171,6 +171,8 @@ static const struct { const char *object, *field; } k_private_fields[] = {
     { "MlInputArchive", "owner" },
     { "Mutex", "inner" },
     { "MutexGuard", "inner" },
+    { "CompressReader", "handle" },
+    { "CompressWriter", "handle" },
     { "MysqlConn", "handle" },
     { "MysqlPool", "handle" },
     { "Image", "_data" },
