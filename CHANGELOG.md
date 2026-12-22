@@ -3,6 +3,32 @@
 All notable changes to Iron are published as [GitHub releases](https://github.com/victorl2/iron-lang/releases).
 This file is generated from those release notes automatically on each publish.
 
+## v10.0.0-alpha: Views Held Through Lambdas, Interfaces and Shared Handles (2026-12-22)
+
+The full notes, with every breaking change, its diagnostic and what to
+write instead, are in [docs/release/v10.0.0-alpha.md](docs/release/v10.0.0-alpha.md).
+
+- **Breaking, for every program:** a growable list of interface values
+  has no view (E0220); a view is not the payload of an enum (E0369); a
+  lambda is held to the view rules of a function signature (E0369); a
+  view is held against a change made through an interface method, a
+  stored function value, a function given beside it, a `shared` handle
+  without a name and a closure the function returns or keeps (E0377,
+  E0370); a closure or a task that captures a value which keeps a lock,
+  a channel or a `nocopy` object in a list, a map or a set borrows it or
+  is rejected (E0328, E0286); a method that changes what `get` lends is
+  a write of the list or map for tasks and a parallel `for` (E0379,
+  E0380, E0208).
+- **Breaking, standard library:** `Json.get` and `JsonDoc.get` are
+  removed, `find` is the one lookup that may be absent (E0220); writing
+  a float that is not finite as JSON stops the program.
+- **Fixes:** the round of a `for` loop keeps what its element owns
+  (interface values, enums, a `Box`, a `nocopy` object, a lock, a
+  channel, a `drop` block, arrays of fixed size and bounded vectors);
+  values lent by value are guarded where they lie; `Time.sleep` on
+  Windows waits on a high-resolution timer; the Release run publishes
+  its archives at a fresh tag.
+
 ## v9.0.0-alpha: `Result` Across Networking and JSON, `try`, and a `match` That Gives a Value (2026-12-21)
 
 The full notes, with every breaking change, its diagnostic and what to
