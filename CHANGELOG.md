@@ -8,17 +8,25 @@ This file is generated from those release notes automatically on each publish.
 The full notes, with every breaking change, its diagnostic and what to
 write instead, are in [docs/release/v10.0.0-alpha.md](docs/release/v10.0.0-alpha.md).
 
-- **Breaking, for every program:** a growable list of interface values
-  has no view (E0220); a view is not the payload of an enum (E0369); a
-  lambda is held to the view rules of a function signature (E0369); a
-  view is held against a change made through an interface method, a
-  stored function value, a function given beside it, a `shared` handle
-  without a name and a closure the function returns or keeps (E0377,
-  E0370); a closure or a task that captures a value which keeps a lock,
+- **Breaking, for every program:** a view is not the payload of an enum
+  and a lambda is held to the view rules of a function signature
+  (E0369); a closure or a task that captures a value which keeps a lock,
   a channel or a `nocopy` object in a list, a map or a set borrows it or
-  is rejected (E0328, E0286); a method that changes what `get` lends is
-  a write of the list or map for tasks and a parallel `for` (E0379,
-  E0380, E0208).
+  is rejected, and a captured binding is not returned out of a lambda or
+  a spawn (E0328, E0286); a method that changes what `get` lends is a
+  write of the list or map for the turns of a parallel `for` (E0208,
+  E0380); a growable list of interface values has no view (E0220; it
+  never built).
+- **Breaking, with the borrow checker on:** a view is held against a
+  change made through an interface method, a stored function value, a
+  function given beside it, a `shared` handle without a name and a
+  closure the function returns or keeps (E0377); a function value is
+  followed through every callee that calls it while a loop runs (E0377);
+  a method that changes what `get` lends is a write for tasks (E0379,
+  E0380).
+- **Behaviour:** three new run-time stops end a program before it reads
+  a released part of a lent value, a changed `nocopy` object or a
+  released element of a `for` round; some programs that ran now stop.
 - **Breaking, standard library:** `Json.get` and `JsonDoc.get` are
   removed, `find` is the one lookup that may be absent (E0220); writing
   a float that is not finite as JSON stops the program.
