@@ -4122,6 +4122,34 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=elemunpinned;PF_BORROW_MEMCHECK=1")
     endif()
+    # The result of a call that an element of a growable list was lent to,
+    # used where it is written (#2754): the pointer handed back by itself,
+    # in an object, a list or a generic box, through a chain of calls, by
+    # callees that are inlined or not. E0376 with the checker and a stop at
+    # the stale pointer in a default build, under valgrind; the near misses
+    # are exact. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_lentresult
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_lentresult 1 200 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_lentresult_runtime)
+        set_tests_properties(prog_fuzz_borrow_lentresult PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=lentresult;PF_BORROW_MEMCHECK=1")
+    endif()
+    # Every way the result comes back by every place of the list, every use
+    # of the result and both sizes of callee (#2754), in the three modes
+    # and run under valgrind. One program in seven here, and the near
+    # misses; the whole matrix (matrix.py without --stride) when the loan
+    # rules for a lent element or the inliner change.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_lent_result_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/lent_result/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_result_matrix -j 4 --stride 7)
+        set_tests_properties(test_lent_result_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "lent_result_matrix (OK|SKIPPED)")
+    endif()
     # The same with a view (#2204): the loop is over a view of the list (as
     # it is, bound to a `val`, sliced, the read-only form of a writable
     # one), or it is over the list and the element is written through a

@@ -186,6 +186,8 @@ typedef struct {
     NodeNode           *kept_calls;  /* runner -> installed lambda */
     NodeSet            *arg_lambdas; /* lambdas written as a call argument */
     NodeSet            *queued;      /* closures already in `pending` */
+    NodeSet            *used_results; /* calls whose result is used without a name */
+    Iron_Span          *stale_results; /* where such a result was reported; stb_ds */
     NodeSet            *constructs;  /* construction -> 1 positional, 2 through an `init` */
     /* Summaries. */
     Iron_BorrowSummaries *summaries;
@@ -2233,6 +2235,7 @@ static void report_long(Loans *c, Iron_Flow *f, const uint64_t *loans, LongKind 
                      "the element was lent to", into);
         Iron_Span none;
         memset(&none, 0, sizeof(none));
+        arrput(c->stale_results, at);   /* the call's result is not reported as well */
         emit(c, at, emsg, "the element is borrowed for this call only", none, NULL,
              "a pointer to an element of a growable list is valid during the call it is passed "
              "to and stale afterwards: keep the index, or a copy of the value");
@@ -3166,46 +3169,90 @@ static void ls_expr_inner(Iron_Flow *f, void *state, Iron_Node *e);
 static void end_payloads(Loans *c, void *state, Iron_Node *n);
 static void stale_operands(Loans *c, Iron_Flow *f, void *state, Iron_Node *e);
 
-/* `f(g(&xs[i]))` where `g` returns the pointer it was given: the element
- * was lent to `g`, so what `f` receives is stale already. */
-static void stale_args(Loans *c, Iron_Flow *f, void *state, Iron_Node *e) {
+/* How the result of the call `n` is consumed, read from the nodes around
+ * it: a result that is given no name and is used where it is written
+ * (an argument, a receiver, an operand, a returned value, what a pointer
+ * in it points to) is listed in `used_results`. A result that is bound or
+ * assigned is followed as the binding is, one that is a statement is not
+ * used, and a part of it that can hold no pointer is a plain read, as for
+ * a binding (classify_ident). */
+static void classify_result(Loans *c, const Iron_Node *n) {
+    const Iron_Node *cur = n;
+    bool built = false;     /* `cur` is a value built around what can hold a pointer */
+    for (int i = (int)arrlen(c->parents) - 1; i >= 0; i--) {
+        const Iron_Node *p = c->parents[i];
+        const Iron_Node *obj = p->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)p)->object
+                             : p->kind == IRON_NODE_INDEX        ? ((const Iron_IndexExpr *)p)->object
+                                                                 : NULL;
+        if (obj == cur) {
+            /* A step through a pointer reads the pointer. */
+            if (!is_value_aggregate(expr_type(cur)) &&
+                !(built && cur->kind == IRON_NODE_ARRAY_LIT))
+                break;
+            cur = p;
+            built = false;
+            continue;
+        }
+        /* A value built around it holds what it holds. */
+        if (p->kind == IRON_NODE_CONSTRUCT || p->kind == IRON_NODE_ARRAY_LIT ||
+            p->kind == IRON_NODE_ENUM_CONSTRUCT) {
+            /* (The literal of a list has its type from where it is
+             * written, which is not always on the node.) */
+            built = built || can_carry(expr_type(cur), 0);
+            cur = p;
+            continue;
+        }
+        if (p->kind == IRON_NODE_BLOCK) return;
+        /* What a loop goes through and what a `match` takes apart is used
+         * through the variable of the loop and the bindings of the arms. */
+        if (p->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)p)->iterable == cur) return;
+        if (p->kind == IRON_NODE_MATCH && ((const Iron_MatchStmt *)p)->subject == cur) return;
+        if (p->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)p)->init == cur) return;
+        if (p->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)p)->init == cur) return;
+        if (p->kind == IRON_NODE_ASSIGN && ((const Iron_AssignStmt *)p)->value == cur &&
+            ((const Iron_AssignStmt *)p)->op == IRON_TOK_ASSIGN)
+            return;
+        if (!built && !can_carry(expr_type(cur), 0)) return;
+        break;
+    }
+    hmput(c->used_results, n, 1);
+}
+
+/* The result of a call that an element of a growable list was lent to,
+ * used with no name: `f(g(xs[i]))` where `g` returns the pointer it was
+ * given, `f(mk(xs[i]).p)` and `mk(xs[i]).show()` where `mk` returns a value
+ * with the pointer in it, `return g(xs[i])`. The element was lent to that
+ * call only (manual 6.4), so what is used is stale already. */
+static void stale_result(Loans *c, Iron_Flow *f, void *state, Iron_Node *x) {
     if (c->elem_col < 0 || c->infer || !iron_flow_final(f)) return;
-    Iron_Node **args;
-    int argc;
-    if (e->kind == IRON_NODE_CALL) {
-        if (((Iron_CallExpr *)e)->desugared) return;
-        args = ((Iron_CallExpr *)e)->args;
-        argc = ((Iron_CallExpr *)e)->arg_count;
-    } else {
-        args = ((Iron_MethodCallExpr *)e)->args;
-        argc = ((Iron_MethodCallExpr *)e)->arg_count;
-    }
-    for (int i = 0; i < argc; i++) {
-        const Iron_Node *x = args[i];
-        if (!x || (x->kind != IRON_NODE_CALL && x->kind != IRON_NODE_METHOD_CALL)) continue;
-        const Iron_Type *t = strip(expr_type(x));
-        if (!t || t->kind != IRON_TYPE_PTR || t->ptr.is_unchecked) continue;
-        if (hmgeti(c->queued, x) >= 0) continue;
-        uint64_t *held = scratch(c);
-        if (!held) return;
-        loans_of(c, state, x, held, 0);
-        if (!test(held, c->elem_col)) continue;
-        hmput(c->queued, x, 1);
-        char msg[320];
-        if (c->elem_list)
-            snprintf(msg, sizeof(msg),
-                     "the pointer this call returns points to an element of `%s`, which was "
-                     "lent to that call only", c->elem_list);
-        else
-            snprintf(msg, sizeof(msg),
-                     "the pointer this call returns points to an element of a list, which was "
-                     "lent to that call only");
-        Iron_Span none;
-        memset(&none, 0, sizeof(none));
-        emit(c, x->span, msg, "the element is borrowed for this call only", none, NULL,
-             "a pointer to an element of a growable list is valid during the call it is passed "
-             "to and stale afterwards: pass the element itself, or a copy of the value");
-    }
+    if (hmgeti(c->used_results, (const Iron_Node *)x) < 0) return;
+    if (x->kind == IRON_NODE_CALL && ((Iron_CallExpr *)x)->desugared) return;
+    const Iron_Type *t = strip(expr_type(x));
+    if (!t || (t->kind == IRON_TYPE_PTR && t->ptr.is_unchecked)) return;
+    if (hmgeti(c->queued, x) >= 0) return;
+    uint64_t *held = scratch(c);
+    if (!held) return;
+    loans_of(c, state, x, held, 0);
+    if (!test(held, c->elem_col)) return;
+    hmput(c->queued, x, 1);
+    /* Reported where it was made: `f(Keep(g(xs[i])))` says it at `g`. */
+    for (int k = 0; k < (int)arrlen(c->stale_results); k++)
+        if (span_within(c->stale_results[k], x->span)) return;
+    arrput(c->stale_results, x->span);
+    const char *what = t->kind == IRON_TYPE_PTR ? "the pointer this call returns points to"
+                                                : "the value this call returns holds a pointer to";
+    char msg[320];
+    if (c->elem_list)
+        snprintf(msg, sizeof(msg), "%s an element of `%s`, which was lent to that call only",
+                 what, c->elem_list);
+    else
+        snprintf(msg, sizeof(msg), "%s an element of a list, which was lent to that call only",
+                 what);
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
+    emit(c, x->span, msg, "the element is borrowed for this call only", none, NULL,
+         "a pointer to an element of a growable list is valid during the call it is passed "
+         "to and stale afterwards: pass the element itself, or a copy of the value");
 }
 
 /* Attribute the end of the object to its last holder, which can differ
@@ -3633,13 +3680,13 @@ static void ls_expr(Iron_Flow *f, void *state, Iron_Node *e) {
          * setter establishes its new field fact in apply_call below. */
         if (c->track_call_pointers)
             forget_mutable_pointers(c, state);
-        stale_args(c, f, state, e);
         rc_released_by_call(c, f, state, e);
     }
     ls_expr_inner(f, state, e);
     if (c->agg_places) place_expr(c, f, state, e);
     if (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL) {
         forget_aggregate_rc(c, state);
+        stale_result(c, f, state, e);
         settle_elements(c, state, e->span);
     }
 }
@@ -5468,6 +5515,8 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     if (c->blocks) block_effects(c, n);
     if (n->kind == IRON_NODE_FOR && !c->infer && ((const Iron_ForStmt *)n)->iterable)
         hmput(c->for_iterable, (const Iron_Node *)((const Iron_ForStmt *)n)->iterable, (const Iron_Node *)n);
+    if (!c->infer && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL))
+        classify_result(c, n);
     switch ((int)n->kind) {
         case IRON_NODE_IDENT: {
             Iron_FlowBinding b = iron_flow_ident_binding(n);
@@ -5859,6 +5908,8 @@ static void loans_free(Loans *c) {
     hmfree(c->arg_lambdas);
     hmfree(c->kept_calls);
     hmfree(c->queued);
+    hmfree(c->used_results);
+    arrfree(c->stale_results);
     hmfree(c->constructs);
     hmfree(c->block_reads);
     hmfree(c->item_sets);
@@ -6144,6 +6195,15 @@ static bool interface_place_visit(Iron_Visitor *v, Iron_Node *n) {
             x = ((const Iron_UnaryExpr *)x)->operand;
         const Iron_Type *t = x && x->kind != IRON_NODE_LAMBDA ? strip(expr_type(x)) : NULL;
         if (t && t->kind == IRON_TYPE_INTERFACE) *found = true;
+        /* An element of a growable list that is lent to the call: what the
+         * call leaves behind is stale when it has returned. */
+        while (x && !*found && (x->kind == IRON_NODE_FIELD_ACCESS || x->kind == IRON_NODE_INDEX)) {
+            const Iron_Node *obj = x->kind == IRON_NODE_FIELD_ACCESS
+                                       ? ((const Iron_FieldAccess *)x)->object
+                                       : ((const Iron_IndexExpr *)x)->object;
+            if (x->kind == IRON_NODE_INDEX && obj && is_element_step(expr_type(obj))) *found = true;
+            x = obj;
+        }
     }
     return !*found;
 }
