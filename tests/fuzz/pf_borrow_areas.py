@@ -223,6 +223,9 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            interface, by a function value read out of storage, or by a
            function given beside the view to a function the reader was
            given. See area_viewread.
+  viewelem a view of a part of an element of a `var` view that is
+           assigned, read after a function that was called changed the
+           part (#2721). See area_viewelem.
   viewhandle a view of a list in an object behind a `shared` handle, read
            after the list was changed behind a handle that has no name: one
            read out of a field, an element or the result of a call (#2646).
@@ -5190,6 +5193,119 @@ def area_viewwrite(g):
     return b
 
 
+def area_viewelem(g):
+    """A view of a part of an element of a view that has no one name, read
+    after a function that was called changed the part (#2721). A `var`
+    view that is assigned is a view of one list or another; a view taken
+    of something inside one of its elements is held under each of them.
+
+    `reach` is how the `var` comes to have no one name: it is assigned the
+    view it had (`assign`), a view of the list under an `if` after a view
+    of the twin (`either`), a slice of itself (`slice`), a view in a
+    `while` loop (`while`), or it copies a view parameter and is assigned
+    a slice of it (`param`: the hold is the caller's to answer for, a
+    clash). `elem` is how the element is named: `r[0]` (`index`), the
+    variable of a loop over `r` (`loop`), an element of a slice of `r`
+    bound to a `val` (`slice`), an
+    element of a view of a list inside `r[0]` (`second`), the variable of
+    a loop over that list (`inner`). `part` is what the view is of: the
+    `bytes` of a String of the element, a list of it (`items`). `change`:
+    the `part` is given another value or grows, or the `elem` of the
+    global list is replaced.
+
+    Near misses, accepted and clean under valgrind: the view is read
+    `before` the call only, it is taken again after it (`retake`), the
+    `twin` list is changed, the `other` part of the element is."""
+    g.family = 'elemwrite'
+    top(g, 'func vename(i: Int) -> String {\n    return "name number {i} long enough for the heap"\n}')
+    top(g, 'func veflag() -> Bool {\n    return true\n}')
+    top(g, 'object VESub {\n    var label: String\n    var items: [String]\n'
+           '    init(i: Int) {\n        self.label = vename(i)\n        self.items = [vename(i + 200)]\n    }\n}')
+    top(g, 'object VEIn {\n    var label: String\n    var items: [String]\n    var subs: [VESub]\n'
+           '    init(i: Int) {\n        self.label = vename(i)\n        self.items = [vename(i + 200)]\n'
+           '        self.subs = [VESub(i + 400), VESub(i + 600)]\n    }\n}')
+    top(g, 'var vegs: [VEIn] = [VEIn(1), VEIn(2)]')
+    top(g, 'var vehs: [VEIn] = [VEIn(3), VEIn(4)]')
+    reach = g.pick('assign', 'assign', 'either', 'slice', 'while', 'param')
+    elem = g.pick('index', 'index', 'loop', 'slice', 'second', 'inner')
+    part = g.pick('bytes', 'items')
+    change = g.pick('part', 'part', 'elem')
+    near = g.pick(None, None, None, 'before', 'retake', 'twin', 'other')
+    looped = elem in ('loop', 'inner')
+    if looped and near in ('before', 'retake', 'other'):
+        # (a change of the element under the loop is the rule of #1538)
+        near = 'twin'
+    if reach == 'either' and near == 'twin':
+        # the view may be a view of the twin
+        near = None if looped else 'before'
+    if near == 'retake' and (reach == 'param' or elem == 'second'):
+        # a clash is the caller's whatever is read after the change (as
+        # with a `val`), and the view of the inner list is not taken again
+        near = 'before'
+    if near == 'other':
+        change = 'part'
+    g.tag('viewelem', reach, elem, part, change, near or 'breaks')
+
+    L = 'v' if reach == 'param' else 'vegs.view()'
+    setup = {'assign': [f'var r = {L}', f'r = {L}'],
+             'either': ['var r = vehs.view()', 'if veflag() {\n    r = vegs.view()\n}'],
+             'slice': [f'var r = {L}', 'r = r.slice(0, 2)'],
+             'while': [f'var r = {L}', 'var vei = 0',
+                       f'while vei < 2 {{\n    r = {L}.slice(0, 2)\n    vei += 1\n}}'],
+             'param': ['var r = v', 'r = v.slice(0, 2)']}[reach]
+    deep = elem in ('second', 'inner')
+    G = 'vehs' if near == 'twin' else 'vegs'
+    P = f'{G}[0].subs[0]' if deep else f'{G}[0]'
+    changed = part if near != 'other' else ('items' if part == 'bytes' else 'bytes')
+    if change == 'elem':
+        body = f'{G}[0] = VEIn(7)'
+    elif changed == 'bytes':
+        body = f'{P}.label = vename(5)'
+    else:
+        body = f'for i in range(200) {{\n        {P}.items.push(vename(i))\n    }}'
+    top(g, 'func vechange() {\n    ' + body + '\n}')
+    E = {'index': 'r[0]', 'loop': 'e', 'slice': 'q[0]', 'second': 't[0]',
+         'inner': 's'}[elem]
+    take = f'{E}.label.bytes()' if part == 'bytes' else f'{E}.items.view()'
+    read = 'println("{w[0]}")' if part == 'bytes' else 'println(w[0])'
+    use = [f'{"var" if near == "retake" else "val"} w = {take}']
+    if near == 'before':
+        use += [read, 'vechange()']
+    elif near == 'retake':
+        use += [read, 'vechange()', f'w = {take}', read]
+    else:
+        use += ['vechange()', read]
+    stmts = list(setup)
+    if elem == 'second':
+        stmts.append('val t = r[0].subs.view()')
+    if elem == 'slice':
+        stmts.append('val q = r.slice(0, 1)')
+    if looped:
+        head = 'for e in r' if elem == 'loop' else 'for s in r[0].subs'
+        stmts.append(head + ' {\n' + '\n'.join('    ' + x for x in use) + '\n    break\n}')
+    else:
+        stmts += use
+    b = Body()
+    if reach == 'param':
+        top(g, 'func vework(v: View[VEIn]) {\n' + '\n'.join('    ' + ind(x) for x in stmts) + '\n}')
+        b.line('vework(vegs.view())')
+    else:
+        for x in stmts:
+            b.line(x)
+    b.line('println("{vegs.len()} {vehs.len()}")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    # The variable of a loop is kept for the round (#2287): a view of its
+    # String reads the copy, and a list of it that moves stops the program
+    # at the pin. Rejected all the same, as under a `val` view.
+    g.kept = looped and not g.safe
+    if g.kept:
+        g.tag('obj')
+    return b
+
+
 def area_elemview(g):
     """`elemwrite` with a view (#2204): see area_elemwrite."""
     return area_elemwrite(g, view=True)
@@ -9419,6 +9535,7 @@ OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum
 OWN['viewlambda'] = area_viewlambda
+OWN['viewelem'] = area_viewelem
 
 
 def choose(g):

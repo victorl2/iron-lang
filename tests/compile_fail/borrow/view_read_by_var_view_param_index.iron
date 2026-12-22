@@ -1,0 +1,41 @@
+-- B3 (#2721): a view of the bytes of a String of an element of a `var` view which
+-- copies a view parameter and is assigned a slice of it, the element named as
+-- `r[0]`. In a function it calls the String is given another value:
+-- the view is held under each view the variable may be.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func flag() -> Bool { return true }
+object Sub {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+    }
+}
+object In {
+    var label: String
+    var items: [String]
+    var subs: [Sub]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+        self.subs = [Sub(i + 400), Sub(i + 600)]
+    }
+}
+var gs: [In] = [In(1), In(2)]
+var hs: [In] = [In(3), In(4)]
+func change() {
+    gs[0].label = name(5)
+}
+//iron:borrow
+func work(v: View[In]) {
+    var r = v
+    r = v.slice(0, 2)
+    val w = r[0].label.bytes()
+    change()
+    println("{w[0]}")
+}
+//iron:borrow
+func main() {
+    work(gs.view())
+}

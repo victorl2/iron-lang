@@ -152,6 +152,14 @@ typedef struct {
 
 typedef struct { const Iron_Node *key; Hold *value; } ViewsLive;   /* stb_ds array of holds */
 typedef struct { const Iron_Node *key; Hold value; } ViewHold;
+typedef struct { const Iron_Node *key; const Iron_Node **value; } ViewElements;   /* stb_ds array */
+/* A set of places: `seen` finds the first of a number (place_hash). */
+typedef struct {
+    Place *items;                                 /* stb_ds array */
+    struct { uint64_t key; int value; } *seen;    /* stb_ds map */
+} PlaceSet;
+typedef struct { const Iron_Node *key; PlaceSet value; } ElementPlaces;
+typedef struct { struct { const Iron_Node *event, *origin; } key; bool value; } MayChange;
 
 static void callee_text(const Iron_Node *d, char *buf, size_t size);
 
@@ -199,6 +207,16 @@ typedef struct {
     ViewsLive       *views_given;   /* argument -> the views it may be (view_is_given) */
     ViewsLive       *lambda_views;  /* view parameter of a lambda -> the views a callee gives it */
     ViewHold        *view_holds;    /* where a view was taken -> its hold (origin NULL: none) */
+    /* `m[i]` with `m` a view, or a `for` loop over a view -> where the
+     * values the view may hold there were made (view_element, #2721). */
+    ViewElements    *view_elements;
+    ViewsLive       *views_named;   /* where a view was taken -> its holds under them */
+    ElementPlaces   *element_places; /* such a node -> the places of the element */
+    MayChange       *may_change;    /* an event and where a view was taken -> view_may_change() */
+    MayChange       *told_live;     /* the pairs view_is_live() has held */
+    MayChange       *told_given;    /* an operand and where a view was taken: view_is_given() */
+    bool             elements_placed;  /* element_places holds every pair told so far */
+    bool             placing_elements; /* it is being filled */
     Iron_Symbol    **made_symbols;  /* stb_ds, each malloc'd: the roots of view parameters */
     /* view_may_change() asks direct_change() about one statement: nothing
      * is reported or listed, `probe_hit` is the answer. */
@@ -428,8 +446,10 @@ static bool view_var_is_bound_once(const Iron_Node *decl);
  * a `var` view that is assigned, which is a view of one list or another; the bytes of a String or
  * of a builder and `spare()`, which no list holds (view_hold follows them
  * to the String and the builder, `text`); the result of a
- * function value; a view chosen by an `if` or a `match`. Nothing is held
- * for those (see "Not followed" in BORROW-CHECK.md). */
+ * function value; a view chosen by an `if` or a `match`. No loop is held
+ * for those (see "Not followed" in BORROW-CHECK.md); a view is, by the
+ * flow, and so is a view of a part of one of its elements
+ * (view_holds_named, #2721). */
 /* The element type of what a `for` loop is over: a list, or a view. */
 static const Iron_Type *loop_elem(const Iron_Type *t) {
     return is_view(t) ? t->view.elem : reached(t)->array.elem;
@@ -5017,6 +5037,8 @@ static bool view_argument_hold(const Iron_Node *e, Hold *h) {
     return view_source_hold_of(e, h, true);
 }
 
+static bool view_hold_by_type(const Iron_Type *t, Hold *h);
+
 static bool view_source_hold_of(const Iron_Node *e, Hold *h, bool behind) {
     memset(h, 0, sizeof(*h));
     h->kind = HOLD_VIEW;
@@ -5032,6 +5054,12 @@ static bool view_source_hold_of(const Iron_Node *e, Hold *h, bool behind) {
         return true;
     }
     if (!place_of(src, &h->place) && !(behind && behind_of(src, &h->place))) return false;
+    return view_hold_by_type(t, h);
+}
+
+/* The rest of the hold of a view of what is at `h->place`, a list, an
+ * array, a String or a builder of type `t`. */
+static bool view_hold_by_type(const Iron_Type *t, Hold *h) {
     if (t->kind == IRON_TYPE_STRING) {
         h->view_of = VIEW_OF_TEXT;
         h->owns = true;
@@ -5104,11 +5132,237 @@ static bool is_call_node(const Iron_Node *n) {
  * a function the code names the answer is the one that walk gives. */
 static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h);
 
+/* ── A view of a part of an element of a view that has no one name (#2721) ── */
+
+/* `r[0].bytes()`, `r[0].tags.view()` and the same of the variable of a
+ * loop over `r` are views of storage inside an element of what `r` is a
+ * view of. place_of() names that through `r`, and has no name when `r` is
+ * a `var` view that is assigned or given to a `var` parameter, which is a
+ * view of one list or another. The flow knows which where the element is
+ * named (Iron_ViewLive.element): the view is then held under each of
+ * them, as it is held under the one list of a `val` view. */
+
+static const Hold *view_holds_of(Structural *c, const Iron_Node *origin, int *count, bool *made);
+
+/* The flow: the view indexed at `at`, or looped over by `at`, may be the
+ * one taken at `origin`. */
+static void view_element(void *ctx, Iron_Node *at, Iron_Node *origin) {
+    Structural *c = (Structural *)ctx;
+    ptrdiff_t i = hmgeti(c->view_elements, (const Iron_Node *)at);
+    const Iron_Node **origins = i >= 0 ? c->view_elements[i].value : NULL;
+    for (int k = 0; k < (int)arrlen(origins); k++)
+        if (origins[k] == origin) return;
+    arrput(origins, (const Iron_Node *)origin);
+    hmput(c->view_elements, (const Iron_Node *)at, origins);
+    /* What was named with fewer of them is named again. */
+    for (int k = 0; k < (int)hmlen(c->views_named); k++) arrfree(c->views_named[k].value);
+    hmfree(c->views_named);
+    c->views_named = NULL;
+    c->elements_placed = false;
+    hmfree(c->may_change);
+    hmfree(c->told_live);
+    hmfree(c->told_given);
+    c->may_change = NULL;
+    c->told_live = NULL;
+    c->told_given = NULL;
+}
+
+/* A place as a number: the same for two places same_place() takes for one
+ * (a root is one declaration and one name, a step is its text). */
+static uint64_t place_hash(const Place *p) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    const char *name = p->root && p->root->name ? p->root->name : p->root_name;
+    for (const char *q = name ? name : ""; *q; q++) h = (h ^ (uint64_t)(unsigned char)*q) * 0x100000001b3ull;
+    h = (h ^ (uint64_t)p->depth) * 0x100000001b3ull;
+    h = (h ^ (uint64_t)p->stored) * 0x100000001b3ull;
+    for (int i = 0; i < p->depth; i++) {
+        for (const char *q = p->path[i]; *q; q++)
+            h = (h ^ (uint64_t)(unsigned char)*q) * 0x100000001b3ull;
+        h = (h ^ 0x2full) * 0x100000001b3ull;
+    }
+    return h;
+}
+
+/* Adds a place the set does not hold yet. True when it was added. */
+static bool place_add(PlaceSet *out, const Place *p) {
+    uint64_t h = place_hash(p);
+    ptrdiff_t at = hmgeti(out->seen, h);
+    if (at >= 0) {
+        const Place *first = &out->items[out->seen[at].value];
+        if (same_place(first, p) && first->stored == p->stored) return false;
+        /* Two places of one number: the whole set is read. */
+        for (int i = 0; i < (int)arrlen(out->items); i++)
+            if (same_place(&out->items[i], p) && out->items[i].stored == p->stored) return false;
+    } else {
+        hmput(out->seen, h, (int)arrlen(out->items));
+    }
+    arrput(out->items, *p);
+    return true;
+}
+
+static void places_free(PlaceSet *set) {
+    arrfree(set->items);
+    hmfree(set->seen);
+    set->items = NULL;
+    set->seen = NULL;
+}
+
+/* A place with one more step, as place_of() takes it. */
+static bool place_step(const Place *from, const char *step, bool grows, PlaceSet *out) {
+    Place p = *from;
+    if (p.depth >= PLACE_MAX) return false;
+    p.path[p.depth++] = step;
+    if (grows) p.stored = p.depth;
+    return place_add(out, &p);
+}
+
+static void places_step(const PlaceSet *sub, const char *step, bool grows, PlaceSet *out) {
+    for (int i = 0; i < (int)arrlen(sub->items); i++) place_step(&sub->items[i], step, grows, out);
+}
+
+/* The elements of the view that `at` indexes or loops over: an element of
+ * each list, array or view parameter it may be a view of. Read from a
+ * table of every such `at` of the function, which is filled until nothing
+ * is added: a view that is made from an element of itself
+ * (`r = r[0].subs.view()` in a loop) has origins that name themselves,
+ * and each round adds a step to a place, which has at most PLACE_MAX. So
+ * such a view is named as deep as a place goes and no deeper, as
+ * place_of() names a path. */
+static void element_places(Structural *c, const Iron_Node *at, PlaceSet *out) {
+    if (!c->elements_placed) {
+        /* (Set first: the holds of an origin ask for the table as it is.
+         * What it held for fewer pairs stays: a pair only adds places.) */
+        c->elements_placed = true;
+        c->placing_elements = true;
+        for (bool added = true; added;) {
+            added = false;
+            for (int i = 0; i < (int)hmlen(c->view_elements); i++) {
+                const Iron_Node *node = c->view_elements[i].key;
+                ptrdiff_t at_node = hmgeti(c->element_places, node);
+                PlaceSet known = { NULL, NULL };
+                if (at_node >= 0) known = c->element_places[at_node].value;
+                bool more = false;
+                for (int k = 0; k < (int)arrlen(c->view_elements[i].value); k++) {
+                    int count;
+                    bool made;
+                    const Hold *holds = view_holds_of(c, c->view_elements[i].value[k], &count, &made);
+                    for (int b = 0; b < count; b++) {
+                        const Hold *h = &holds[b];
+                        bool grows = h->view_of == VIEW_OF_LIST || h->view_of == VIEW_OF_PARAM;
+                        if (!grows && h->view_of != VIEW_OF_BOUNDED && h->view_of != VIEW_OF_FIXED)
+                            continue;
+                        /* (A list behind a handle that has no name is no
+                         * source of a view that is bound: E0370.) */
+                        if (h->place.behind) continue;
+                        if (!place_step(&h->place, ELEMENT, grows, &known)) continue;
+                        /* (The table has the set as it is now: the holds
+                         * of the next origin may read it.) */
+                        hmput(c->element_places, node, known);
+                        more = true;
+                    }
+                    if (made) arrfree(holds);
+                }
+                if (more) added = true;
+            }
+        }
+        c->placing_elements = false;
+    }
+    ptrdiff_t i = hmgeti(c->element_places, at);
+    if (i < 0) return;
+    const Place *places = c->element_places[i].value.items;
+    for (int k = 0; k < (int)arrlen(places); k++) place_add(out, &places[k]);
+}
+
+/* The places `e` may be, with `e` a path of fields and elements from an
+ * element of a view the flow has named: what place_of() gives when the
+ * view has one name, for each view it may be. Nothing for any other
+ * expression. Appended to `out` (stb_ds). */
+static void named_places(Structural *c, const Iron_Node *e, PlaceSet *out) {
+    if (!e) return;
+    PlaceSet sub = { NULL, NULL };
+    if (e->kind == IRON_NODE_IDENT) {
+        /* The variable of a loop: an element of what the loop is over
+         * (loop_variable_place). */
+        const Iron_Ident *id = (const Iron_Ident *)e;
+        const Iron_Node *d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
+        if (!d || d->kind != IRON_NODE_FOR || !id->name) return;
+        const Iron_ForStmt *fs = (const Iron_ForStmt *)d;
+        if (fs->is_comptime || !fs->iterable || !fs->var_name || fs->var_name2 ||
+            strcmp(fs->var_name, id->name) != 0)
+            return;
+        const Iron_Type *t = expr_type(fs->iterable);
+        if (!t || (!is_view(t) && t->kind != IRON_TYPE_ARRAY)) return;
+        const Iron_Type *elem = is_view(t) ? t->view.elem : t->array.elem;
+        if (is_handle(elem) || (elem && elem->kind == IRON_TYPE_NULLABLE)) return;
+        if (is_view(t)) {
+            element_places(c, d, out);
+            return;
+        }
+        named_places(c, fs->iterable, &sub);
+        places_step(&sub, ELEMENT, t->array.size < 0, out);
+    } else if (e->kind == IRON_NODE_INDEX) {
+        const Iron_Node *list = ((const Iron_IndexExpr *)e)->object;
+        const Iron_Type *ot = list ? expr_type(list) : NULL;
+        if (!ot) return;
+        if (is_view(ot)) {
+            element_places(c, e, out);
+            return;
+        }
+        if (ot->kind != IRON_TYPE_ARRAY) return;
+        named_places(c, list, &sub);
+        places_step(&sub, ELEMENT, ot->array.size < 0, out);
+    } else if (e->kind == IRON_NODE_FIELD_ACCESS) {
+        const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
+        const Iron_Type *ot = fa->object ? expr_type(fa->object) : NULL;
+        if (!ot || !fa->field) return;
+        if (fa->object->kind != IRON_NODE_IDENT) {
+            /* An object stored in place, and nothing else (place_of). */
+            while (ot && ot->kind == IRON_TYPE_NULLABLE) ot = ot->nullable.inner;
+            if (!ot || ot->kind != IRON_TYPE_OBJECT) return;
+        }
+        named_places(c, fa->object, &sub);
+        places_step(&sub, fa->field, false, out);
+    }
+    places_free(&sub);
+}
+
+/* The holds of the view taken at `origin`, which has no hold of its own
+ * (view_hold): one under each view the flow has named on the way to it.
+ * NULL when there is none. Kept until the flow names another. */
+static const Hold *view_holds_named(Structural *c, const Iron_Node *origin) {
+    if (!hmlen(c->view_elements) || origin->kind == IRON_NODE_PARAM) return NULL;
+    bool top = !c->placing_elements;
+    ptrdiff_t at = top ? hmgeti(c->views_named, origin) : -1;
+    if (at >= 0) return c->views_named[at].value;
+    const Iron_Node *src = is_view(expr_type(origin)) ? view_origin_of(origin, true) : origin;
+    const Iron_Type *t = src ? expr_type(src) : NULL;
+    if (!t || is_view(t)) return NULL;
+    PlaceSet places = { NULL, NULL };
+    Hold *holds = NULL;
+    named_places(c, src, &places);
+    for (int i = 0; i < (int)arrlen(places.items); i++) {
+        Hold h;
+        memset(&h, 0, sizeof(h));
+        h.kind = HOLD_VIEW;
+        h.span = origin->span;
+        h.origin = origin;
+        h.place = places.items[i];
+        if (view_hold_by_type(t, &h)) arrput(holds, h);
+    }
+    places_free(&places);
+    /* (While the table of element_places() is filled the answer is not
+     * the last one.) */
+    if (top) hmput(c->views_named, origin, holds);
+    return holds;
+}
+
 /* The holds the view taken at `origin` stands for. One, its own
  * (view_hold), but for the view parameter of a lambda that a callee gives
  * a view to (lambda_views): the views it is given, and for a view of a
  * place under such a parameter (`v[0].list.view()`) that place under each
- * of them. `*made` is set when the result is an stb_ds array to free. */
+ * of them; and for a view of a part of an element of a view that has no
+ * one name, that part under each view it may be (view_holds_named).
+ * `*made` is set when the result is an stb_ds array to free. */
 static const Hold *view_holds_of(Structural *c, const Iron_Node *origin, int *count, bool *made) {
     *made = false;
     ptrdiff_t at = hmlen(c->lambda_views) ? hmgeti(c->lambda_views, origin) : -1;
@@ -5117,6 +5371,22 @@ static const Hold *view_holds_of(Structural *c, const Iron_Node *origin, int *co
         return c->lambda_views[at].value;
     }
     const Hold *h = view_hold(c, origin);
+    /* No hold of its own, or one that is rooted at the variable of a loop
+     * place_of() could not place in what the loop is over: such a variable
+     * is a name for nothing a function changes. */
+    bool at_variable = h && h->place.root && h->place.root->decl_node &&
+                       h->place.root->decl_node->kind == IRON_NODE_FOR;
+    if (!h || (at_variable && hmlen(c->view_elements))) {
+        const Hold *named = view_holds_named(c, origin);
+        if (!named && h) {
+            *count = 1;
+            return h;
+        }
+        *count = (int)arrlen(named);
+        /* Kept by views_named, but while the table of elements is filled. */
+        *made = named && c->placing_elements;
+        return named;
+    }
     *count = h ? 1 : 0;
     if (!h || !hmlen(c->lambda_views) || !h->place.root || !h->place.root->decl_node) return h;
     at = hmgeti(c->lambda_views, (const Iron_Node *)h->place.root->decl_node);
@@ -5140,11 +5410,19 @@ static const Hold *view_holds_of(Structural *c, const Iron_Node *origin, int *co
 static bool view_may_change(void *ctx, Iron_Node *n, Iron_Node *origin) {
     Structural *c = (Structural *)ctx;
     if (!is_call_node(n) && !c->blocks) return false;
+    /* The flow asks again on every pass and for every binding that has the
+     * value. The answer is the same until it names another view on the
+     * way to an element (view_element), and a view of a part of such an
+     * element may stand for many holds: kept. */
+    MayChange asked = { { n, origin }, false };
+    ptrdiff_t at = hmlen(c->view_elements) ? hmgeti(c->may_change, asked.key) : -1;
+    if (at >= 0) return c->may_change[at].value;
     int count;
     bool made, may = false;
     const Hold *holds = view_holds_of(c, origin, &count, &made);
     for (int i = 0; !may && i < count; i++) may = view_hold_may_change(c, n, &holds[i]);
     if (made) arrfree(holds);
+    if (hmlen(c->view_elements)) hmput(c->may_change, asked.key, may);
     return may;
 }
 
@@ -5244,6 +5522,13 @@ static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin) {
     Structural *c = (Structural *)ctx;
     int count;
     bool made;
+    /* Told once for a pair, as long as the flow names no other view on
+     * the way to an element (the holds of `origin` are then the same). */
+    MayChange told = { { n, origin }, true };
+    if (hmlen(c->view_elements)) {
+        if (hmgeti(c->told_live, told.key) >= 0) return;
+        hmput(c->told_live, told.key, true);
+    }
     const Hold *may_be = view_holds_of(c, origin, &count, &made);
     for (int b = 0; b < count; b++) {
         /* (The second walk says which of them the event changes.) */
@@ -5275,6 +5560,11 @@ static bool is_value_call(Structural *c, const Iron_Node *call) {
 static void view_is_given(void *ctx, Iron_Node *n, Iron_Node *operand, Iron_Node *origin) {
     Structural *c = (Structural *)ctx;
     if (!is_call_node(n)) return;
+    MayChange told = { { operand, origin }, true };
+    if (hmlen(c->view_elements)) {
+        if (hmgeti(c->told_given, told.key) >= 0) return;
+        hmput(c->told_given, told.key, true);
+    }
     Hold named;
     /* (Also a view given to a function value read out of storage, and one
      * given beside a function: start_call, #2376.) */
@@ -7318,7 +7608,7 @@ static void walk_leave(Iron_Visitor *v, Iron_Node *n) {
 static void view_round(Structural *c, Iron_Node *root) {
     if (!c->saw_view || !c->program) return;
     Iron_Arena scratch = iron_arena_create(4096);
-    Iron_ViewLive client = { c, view_may_change, view_is_live, view_is_given };
+    Iron_ViewLive client = { c, view_may_change, view_is_live, view_is_given, view_element };
     iron_view_live(c->program, root, &scratch, &client);
     iron_arena_free(&scratch);
     if (hmlen(c->views_live) == 0 && hmlen(c->views_given) == 0) return;
@@ -7393,6 +7683,16 @@ static void structural_free(Structural *c) {
     for (int i = 0; i < (int)hmlen(c->lambda_views); i++) arrfree(c->lambda_views[i].value);
     hmfree(c->lambda_views);
     hmfree(c->view_holds);
+    for (int i = 0; i < (int)hmlen(c->view_elements); i++) arrfree(c->view_elements[i].value);
+    hmfree(c->view_elements);
+    for (int i = 0; i < (int)hmlen(c->views_named); i++) arrfree(c->views_named[i].value);
+    hmfree(c->views_named);
+    for (int i = 0; i < (int)hmlen(c->element_places); i++) places_free(&c->element_places[i].value);
+    hmfree(c->element_places);
+    c->elements_placed = false;
+    hmfree(c->may_change);
+    hmfree(c->told_live);
+    hmfree(c->told_given);
     hmfree(c->unknown_runs);
     for (int i = 0; i < (int)arrlen(c->made_symbols); i++) free(c->made_symbols[i]);
     arrfree(c->made_symbols);

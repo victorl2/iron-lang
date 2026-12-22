@@ -4124,6 +4124,21 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewread;PF_BORROW_MEMCHECK=1")
     endif()
+    # A view of a part of an element of a `var` view that is assigned (the
+    # view it had, one of two under an `if`, a slice of itself, in a loop,
+    # a slice of a view parameter), read after a function changed the part
+    # or replaced the element (#2721): the element is named by an index,
+    # through a slice, through a view of a list inside it, or is the
+    # variable of a loop. Seeds 1-300, valgrind on the breaks.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewelem
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewelem 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewelem_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewelem PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewelem;PF_BORROW_MEMCHECK=1")
+    endif()
     # A view held behind a handle by a closure that outlives the function
     # that wrote it and captured the handle as a parameter, read after a
     # change under a global or a second parameter that the caller makes the

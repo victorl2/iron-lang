@@ -1,0 +1,1 @@
+error[E0377]: cannot call `work` here: it replaces `gs[..].label` while a view of it that it holds is in use

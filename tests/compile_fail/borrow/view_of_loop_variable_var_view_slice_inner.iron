@@ -1,0 +1,42 @@
+-- B3 (#2721): a view of a list of the variable of a loop that reads an
+-- element of a `var` view which is assigned a slice of itself:
+-- the variable of a loop over a list inside `r[0]`. In a function it calls the list grows.
+-- The variable is kept for the round (#2287), so the program built
+-- without the rule stops at the pin of the round and reads no freed
+-- memory; rejected as under a `val` view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func flag() -> Bool { return true }
+object Sub {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+    }
+}
+object In {
+    var label: String
+    var items: [String]
+    var subs: [Sub]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+        self.subs = [Sub(i + 400), Sub(i + 600)]
+    }
+}
+var gs: [In] = [In(1), In(2)]
+var hs: [In] = [In(3), In(4)]
+func change() {
+    for i in range(200) { gs[0].subs[0].items.push(name(i)) }
+}
+//iron:borrow
+func main() {
+    var r = gs.view()
+    r = r.slice(0, 2)
+    for s in r[0].subs {
+        val w = s.items.view()
+        change()
+        println(w[0])
+        break
+    }
+}

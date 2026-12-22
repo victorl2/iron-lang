@@ -1,0 +1,128 @@
+-- B3 (#2721): the near misses of a view of a part of an element of a `var`
+-- view that has no one name. Accepted in the three modes, and each runs
+-- without a memory error: the view is read before the call only, it is
+-- taken again after the call, the variable is a view of another list where
+-- the element is named, another part of the element is changed, the twin
+-- list is changed, and the same under a loop and through a view parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func flag() -> Bool { return true }
+object Sub {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+    }
+}
+object In {
+    var label: String
+    var items: [String]
+    var subs: [Sub]
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+        self.subs = [Sub(i + 400), Sub(i + 600)]
+        self.n = i
+    }
+}
+var gs: [In] = [In(1), In(2)]
+var hs: [In] = [In(3), In(4)]
+func rename() { gs[0].label = name(5) }
+func grow() { for i in range(200) { gs[0].items.push(name(i)) } }
+func count() { gs[0].n += 1 }
+func replace() { gs[0] = In(7) }
+func rename_twin() { hs[0].label = name(6) }
+func grow_sub() { for i in range(200) { gs[0].subs[0].items.push(name(i)) } }
+
+-- read before the call only
+func before() {
+    var r = gs.view()
+    r = gs.view()
+    val w = r[0].label.bytes()
+    println("{w[0]} {w.len()}")
+    rename()
+}
+-- taken again after the call
+func retake() {
+    var r = gs.view()
+    r = r.slice(0, 2)
+    var w = r[0].items.view()
+    println(w[0])
+    grow()
+    w = r[0].items.view()
+    println("{w.len()}")
+}
+-- where the element is named the variable is a view of the other list
+func other_list() {
+    var r = gs.view()
+    r = hs.view()
+    val w = r[0].label.bytes()
+    replace()
+    println("{w[0]} {w.len()}")
+}
+-- another part of the element, and a number of it
+func other_part() {
+    var r = hs.view()
+    if flag() { r = gs.view() }
+    val w = r[0].label.bytes()
+    grow()
+    count()
+    println("{w[0]} {w.len()}")
+}
+-- the twin list
+func twin() {
+    var r = gs.view()
+    var i = 0
+    while i < 2 {
+        r = gs.view().slice(0, 2)
+        i += 1
+    }
+    val q = r.slice(0, 1)
+    val w = q[0].items.view()
+    rename_twin()
+    println("{w.len()}")
+}
+-- a view of a list inside the element, and the list beside it
+func second() {
+    var r = gs.view()
+    r = gs.view()
+    val t = r[0].subs.view()
+    val w = t[1].label.bytes()
+    grow()
+    println("{w[0]} {w.len()}")
+}
+-- the variable of a loop, and the twin list
+func looped() {
+    var r = gs.view()
+    r = gs.view()
+    for e in r {
+        val w = e.label.bytes()
+        rename_twin()
+        println("{w[0]} {w.len()}")
+    }
+    for s in r[0].subs {
+        val w = s.items.view()
+        rename_twin()
+        println("{w.len()}")
+    }
+}
+-- a view parameter: read before the call only
+func work(v: View[In]) {
+    var r = v
+    r = v.slice(0, 2)
+    val w = r[0].subs[0].items.view()
+    println("{w.len()}")
+    grow_sub()
+}
+func main() {
+    before()
+    retake()
+    other_list()
+    other_part()
+    twin()
+    second()
+    looped()
+    work(gs.view())
+    println("{gs.len()} {hs.len()} {gs[0].n}")
+}

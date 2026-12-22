@@ -525,6 +525,11 @@ static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
         check_borrowable(f->ctx, ((Iron_AssignStmt *)n)->value);
     if (n->kind == IRON_NODE_FOR && view_slot(((Iron_ForStmt *)n)->iterable))
         check_borrowable(f->ctx, ((Iron_ForStmt *)n)->iterable);
+    /* For the other reader: a loop over a list reached through a view
+     * (`for s in r[0].subs`), whose variable is an element of it. */
+    if (n->kind == IRON_NODE_FOR && f->ctx->live && f->ctx->live->element &&
+        ((Iron_ForStmt *)n)->iterable && !view_slot(((Iron_ForStmt *)n)->iterable))
+        collect_projection(f, ((Iron_ForStmt *)n)->iterable);
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN)
         arrput(f->closures, n);
     if (n->kind == IRON_NODE_LAMBDA) check_lambda_signature(f, n);
@@ -765,6 +770,12 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
         if (value) {
             read_view(flow, value);
             if (parent) {
+                /* For the other reader: what the view that is indexed may
+                 * be here (each value is in the set as it was made). */
+                if (f->ctx->live && f->ctx->live->element && n->kind == IRON_NODE_INDEX &&
+                    view_slot(parent))
+                    for (Fact *p = *value; p; p = p->next)
+                        if (!p->change) f->ctx->live->element(f->ctx->live->ctx, n, p->origin);
                 for (Fact *p = *value; p; p = p->next) {
                     Fact projected = *p;
                     projected.origin = n;
@@ -825,7 +836,14 @@ static void view_declare(Iron_Flow *flow, void *s, Iron_FlowBinding b, const Iro
     if (b.decl->kind == IRON_NODE_FOR) {
         /* The iterator holds the original value even if the named view is
          * assigned again in the body. Each iteration reads that value. */
-        read_view(flow, slot(iron_flow_ctx(flow), s, ((Iron_ForStmt *)b.decl)->iterable));
+        FnCtx *f = iron_flow_ctx(flow);
+        Fact **value = slot(f, s, ((Iron_ForStmt *)b.decl)->iterable);
+        /* For the other reader: what the view that is looped over may be. */
+        if (value && f->ctx->live && f->ctx->live->element)
+            for (Fact *p = *value; p; p = p->next)
+                if (!p->change)
+                    f->ctx->live->element(f->ctx->live->ctx, (Iron_Node *)b.decl, p->origin);
+        read_view(flow, value);
     } else if (b.decl->kind == IRON_NODE_PARAM) {
         FnCtx *f = iron_flow_ctx(flow);
         ptrdiff_t i = hmgeti(f->slots, b.decl);
