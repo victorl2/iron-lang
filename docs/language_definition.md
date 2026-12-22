@@ -5502,7 +5502,12 @@ one call (section 6.4). What that call leaves behind is stale as soon as it
 returns, so it is reported where it is next used: a value the callee kept
 the pointer in (`keep(hub, xs[0])`, then a read of `hub`), the call's own
 result (`val q = xs[0].handle()` where `handle` returns `self.x`), and a
-result passed straight on to another call (`show(pass(xs[0]))`). Keeping
+result passed straight on to another call (`show(pass(xs[0]))`)<!-- unreleased -->, or used
+in any other way where the call is written, whether the result is the
+pointer or a value that holds it (`show(mk(xs[0]).p)`, `mk(xs[0]).total()`,
+`pass(xs[0]).n + 1`, `return pass(xs[0])`). A part of such a result that
+can hold no pointer, read by value (`mk(xs[0]).count`), is not a use of
+the pointer, and neither is a call written as a statement<!-- /unreleased -->. Keeping
 such a pointer in storage of the caller, in a global or in a `shared` object
 is reported where it is stored. A function that does so in storage it was
 given says so in its summary (`stale(a)`, 6.9.9), so that a caller that is

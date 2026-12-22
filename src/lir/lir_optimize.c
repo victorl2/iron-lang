@@ -6856,6 +6856,105 @@ void iron_lir_set_function_inlining(bool on) {
     g_function_inlining = on;
 }
 
+/* Whether a value of this type can have a checked pointer in it. A function
+ * value and an interface value count: a closure captures a pointer, an
+ * implementor has one in a field. A type that is not looked into counts. */
+static bool inline_type_keeps_pointer(const Iron_Type *t, int depth) {
+    if (!t || depth > 16) return true;
+    if (t->kind == IRON_TYPE_VOID || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_STRING ||
+        iron_type_is_numeric(t))
+        return false;
+    if (t->kind == IRON_TYPE_NULLABLE) return inline_type_keeps_pointer(t->nullable.inner, depth + 1);
+    if (t->kind == IRON_TYPE_ARRAY) return inline_type_keeps_pointer(t->array.elem, depth + 1);
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (inline_type_keeps_pointer(t->tuple.elem_types[i], depth + 1)) return true;
+        return false;
+    }
+    if (t->kind == IRON_TYPE_ENUM) return !t->enu.decl || t->enu.decl->has_payloads;
+    if (t->kind == IRON_TYPE_OBJECT) {
+        Iron_ObjectDecl *od = t->object.decl;
+        if (!od) return true;
+        for (int i = 0; i < od->field_count; i++) {
+            Iron_Field *f = (Iron_Field *)od->fields[i];
+            Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+            if (inline_type_keeps_pointer(ft, depth + 1)) return true;
+        }
+        return false;
+    }
+    return true;
+}
+
+/* Whether the callee can leave a pointer it was given where it is still
+ * found once the callee has returned: in its result, or in what it stores
+ * outside its own locals. */
+static bool inline_callee_keeps_pointer(IronLIR_Func *callee) {
+    if (inline_type_keeps_pointer(callee->return_type, 0)) return true;
+    for (int bi = 0; bi < callee->block_count; bi++) {
+        IronLIR_Block *blk = callee->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_STORE) continue;
+            IronLIR_ValueId to = in->store.ptr;
+            IronLIR_Instr *slot = to != IRON_LIR_VALUE_INVALID &&
+                                  to < (IronLIR_ValueId)arrlen(callee->value_table)
+                                      ? callee->value_table[to] : NULL;
+            if (slot && slot->kind == IRON_LIR_ALLOCA && !slot->alloca.global_name &&
+                !slot->alloca.reference_param && !slot->alloca.is_boxed)
+                continue;
+            Iron_Type *vt = NULL;
+            IronLIR_ValueId v = in->store.value;
+            if (v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(callee->value_table) &&
+                callee->value_table[v])
+                vt = callee->value_table[v]->type;
+            else if ((int)v >= 1 && (int)v <= callee->param_count)
+                vt = callee->params[v - 1].type;
+            if (inline_type_keeps_pointer(vt, 0)) return true;
+        }
+    }
+    return false;
+}
+
+/* Whether the place `v` is one whose address is lent for one call (manual
+ * 6.4): inside an element of a growable list, or behind a narrowing, which
+ * the emitter may find to be one of a binding that can change. The call
+ * emission pins the list and gives the pointer the generation of the pin,
+ * so that a copy the callee keeps is stale once the call has returned
+ * (emit_c.c, "List element borrows"). */
+static bool inline_place_is_lent(IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
+    if (depth > 32 || v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(fn->value_table))
+        return false;
+    IronLIR_Instr *d = fn->value_table[v];
+    if (!d) return false;
+    if (d->kind == IRON_LIR_GET_INDEX) {
+        Iron_Type *at = d->index.array < (IronLIR_ValueId)arrlen(fn->value_table) &&
+                        fn->value_table[d->index.array]
+                            ? fn->value_table[d->index.array]->type : NULL;
+        if (!at || at->kind != IRON_TYPE_ARRAY) return true;
+        if (at->array.size < 0 && !at->array.is_bounded) return true;
+        return inline_place_is_lent(fn, d->index.array, depth + 1);
+    }
+    if (d->kind == IRON_LIR_GET_FIELD) return inline_place_is_lent(fn, d->field.object, depth + 1);
+    if (d->kind == IRON_LIR_CAST) return true;
+    return false;
+}
+
+/* A call that lends such a place to a callee that can keep the pointer is
+ * not inlined: with the body in the caller the pointer is an address of the
+ * caller, valid for as long as the caller runs, and what the callee kept
+ * is read after the list moved (#2754). */
+static bool inline_loses_lent_pointer(IronLIR_Func *fn, IronLIR_Instr *call, IronLIR_Func *callee) {
+    bool lent = false;
+    for (int ai = 0; ai < call->call.arg_count && !lent; ai++) {
+        IronLIR_ValueId av = call->call.args[ai];
+        if (av == IRON_LIR_VALUE_INVALID || av >= (IronLIR_ValueId)arrlen(fn->value_table)) continue;
+        IronLIR_Instr *ad = fn->value_table[av];
+        if (!ad || ad->kind != IRON_LIR_ADDR_OF) continue;
+        lent = inline_place_is_lent(fn, ad->addr_of.target, 0);
+    }
+    return lent && inline_callee_keeps_pointer(callee);
+}
+
 static void run_function_inlining(IronLIR_Module *module,
                                    IronLIR_OptimizeInfo *info,
                                    Iron_Arena *arena) {
@@ -7005,6 +7104,8 @@ static void run_function_inlining(IronLIR_Module *module,
                     }
                     if (arg_mismatch) continue;
                 }
+
+                if (inline_loses_lent_pointer(fn, instr, callee)) continue;
 
                 /* Re-fetch block pointer (safe since no arrput happened yet) */
                 IronLIR_Block *call_block = fn->blocks[bi];

@@ -9847,7 +9847,8 @@ subscript:
 
 A function with no bindings at all used to skip B1; it runs when the
 function hands a place of interface type to a call
-(`hands_interface_place`).
+(`hands_interface_place`), and when it lends an element of a growable
+list to a call (#2754, below).
 
 **A closure made after the change** takes a copy of what it mentions: a
 binding whose value of an interface place is gone is read where the
@@ -10359,6 +10360,96 @@ the compiler before the change accepts and this one rejects. Three rounds
 of probing by hand (about 1,000 programs) found the rows of the table above
 beyond the first two; what they found and is not closed is in the list
 above with its issue.
+
+### The result of the call an element was lent to (#2754)
+
+The address of an element of a growable list lives for the call it is
+given to (manual 6.4). A callee that hands it back, by itself or inside
+the value it returns, leaves the caller with a stale pointer:
+
+```iron
+func mk(p: *Holder) -> Keep { return Keep(p) }
+func use(p: *Holder) {
+    chg()                       // grows the global list
+    println(p.note.upper())
+}
+func main() {
+    use(mk(xs[0]).p)
+}
+```
+
+This was accepted in the three modes and read freed memory in a default
+build. There were three causes, two in the checker and one in the
+generated code.
+
+**The checker read only one shape.** `stale_args` looked at an argument
+that was itself a call returning a pointer (`show(pass(xs[0]))`). A part
+of a result (`mk(xs[0]).p`, `mkl(xs[0])[0]`), a result given on by value
+(`showk(mk(xs[0]))`), a receiver (`mk(xs[0]).total()`), a read where the
+call is written (`pass(xs[0]).n + 1`, an interpolation, a condition), an
+element of a literal that is given on and a returned value were not
+read. Now the walk before the flow says of every call how its result is
+consumed (`classify_result` in `borrow_loans.c`, by the nodes around the
+call, as `classify_ident` does for a binding), and a result that is used
+with no name and holds the column of a lent element when its call has
+been applied is E0376 at the call (`stale_result`, in the place of
+`stale_args`). What is not a use, as for a binding (6.9.9):
+
+| the result is | then |
+|---|---|
+| bound by `val` or `var`, or assigned | the binding is followed as before: E0376 where it is next used |
+| a statement | nothing uses it |
+| what a `for` loop goes through, the subject of a `match` | the variable of the loop and the bindings of the arms are followed as before |
+| read by value down to a part that can hold no pointer (`mkn(xs[0]).count`) | a plain read |
+| built into a list literal or a construction | the value built is asked the same question |
+
+One report per result: a call around a reported call (`f(Keep(g(xs[0])))`)
+and a call whose argument was reported as kept in a place that outlives
+it say nothing more (`Loans.stale_results`).
+
+**A function with no binding was not read.** `loans_run` returned at once
+for a function with no local and no parameter, so `show(pass(xs[0]))` on
+a global list in such a function had no E0376 either, and neither had a
+callee that keeps the pointer in a global (`keepg(xs[0])`). The function
+is read when it lends an element of a growable list to a call
+(`hands_interface_place` looks for it in the same walk).
+
+**The inliner lost the pin and the generation of the call.** A call that
+lends an element pins the list and gives the pointer the generation of
+the pin (`emit_c.c`, "List element borrows"), so that a copy the callee
+keeps fails its check once the call has returned ("stale pointer
+dereference"). `run_function_inlining` put the body of a small callee in
+the caller, where the pointer is an address of the caller with the
+caller's generation: nothing pinned the list, and the copy stayed good
+for as long as the caller ran. A callee that was not inlined stopped the
+same program. Now a call is not inlined when an argument is the address
+of a place lent for the call (inside an element of a growable list, or
+behind a narrowing) and the callee can keep a pointer: its result type
+can hold one, or it stores a value that can hold one outside its own
+locals (`inline_loses_lent_pointer` in `lir_optimize.c`). A callee that
+only reads through the pointer was never a candidate (a check of a
+generation is not a pure instruction).
+
+So the same program now stops in a default build whether or not the
+callee is small, as the manual says, also when nothing changes the list:
+`quiet(first(xs[0]))` ran to its end with a small `first` and stopped
+with a larger one.
+
+Tests: `tests/integration/lent_result/matrix.py` (`test_lent_result_matrix`:
+6 ways the pointer comes back by 2 sizes of callee, 5 places of the list
+and 8 uses, 456 programs, each accepted without a flag, E0376 in the two
+checked modes and stopped under valgrind with no invalid read; 18 near
+misses accepted and clean; main at 239ed1b5 had 440 of the 474 open, 16
+with invalid reads), the area `lentresult` of the generated test
+(`prog_fuzz_borrow_lentresult`: chains of one to three such calls),
+`compile_fail/borrow/loan_element_result_*`.
+
+Not covered here, each with its own issue: an element lent to a `?*T`
+parameter is not pinned at all (#2766); an argument written after the
+element that grows the list before the call starts (#2767); a result that
+holds a pointer into a narrowed `var`, used where it is written, which
+the default build stops and the checker accepts (#2768); the initializer
+of a global, which no rule reads (#2608).
 
 ### Globals of a library in its consumers (#1612)
 

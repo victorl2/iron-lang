@@ -1,0 +1,44 @@
+-- B1 (#2754): a method is called on the value that holds the pointer.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func me() -> *P {
+        return self
+    }
+}
+
+object Keep {
+    val p: *P
+    func total() -> Int {
+        return self.p.x + 1
+    }
+}
+
+func pass(q: *P) -> *P {
+    return q
+}
+
+func mk(q: *P) -> Keep {
+    return Keep(q)
+}
+
+func mkl(q: *P) -> [*P] {
+    return [q]
+}
+
+func show(q: *P) {
+    println("{q.x}")
+}
+
+func showk(k: Keep) {
+    println("{k.p.x}")
+}
+
+//iron:borrow
+func main() {
+    var ps: [P] = [P(7), P(8)]
+    ps.push(P(9))
+    println("{mk(ps[1]).total()}")
+}

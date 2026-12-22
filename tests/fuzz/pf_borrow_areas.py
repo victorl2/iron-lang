@@ -262,6 +262,18 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            a change of the list or the subject a loop variable or a payload
            sits in, and the near misses, which are exact. See
            area_viewblock.
+
+  lentresult the result of a call that an element of a growable list was
+           lent to, used where it is written (#2754): the pointer comes
+           back by itself, in an object, in a list, in a generic box,
+           through a chain of such calls, from callees small enough to be
+           inlined or not, and is given to a function, read, returned or
+           put in a literal. E0376 with the checker, a stop at the stale
+           pointer in a default build. Near misses, which are exact: the
+           callee returns a pointer to something else, a number, a value
+           whose pointer is not read; the result is a statement; the
+           element itself is given. See area_lentresult.
+
   viewwrite a write through a view (#2403, #2404, #2405): a view of a part
            of an element read after the part, or the element, was assigned
            through a writable view of the list (E0370 on every build), a
@@ -5258,6 +5270,130 @@ def area_elemunpinned(g):
     # The copy the loop reads owns the strings it copied (#2136): a break
     # the checker rejects runs clean in a build without it.
     g.kept = True
+    return b
+
+
+def area_lentresult(g):
+    """The result of a call that an element of a growable list was lent to,
+    used where it is written (#2754). The address of the element lives for
+    that call (manual 6.4), so a callee that hands it back, by itself or in
+    the value it returns, gives the caller a stale pointer: E0376 with the
+    checker where the result is used with no name, and in a default build
+    the read stops at the pointer's check ("stale pointer dereference"), or
+    at the pin of the list when the pointer was given on to a call that
+    changes the list. Before #2754 only `f(g(xs[0]))` with `g` returning
+    the pointer itself was reported, and only in a function with a binding;
+    a default build that inlined a small callee kept no pin and no
+    generation for the call, and read the element after the list moved.
+
+    `chain`: one to three calls, each given the pointer the one before it
+    handed back: `first` (the pointer), `mk` (an object with it), `mko` (an
+    object in an object), `mkl` (a list), `mkg` (a generic box), each small
+    enough to be inlined (`S`) or not (`L`); or `me`, a method of the
+    element that returns its own address, as the first. `place`: a global
+    list, a list in a global object, a list in a list, a local list.
+    `use`: `reader` (given to a function that reads), `grower` (given to a
+    function that grows the list, then reads), `field`, `interp`, `cond`,
+    `returned` (by a function of its own), `literal`. `where`: the
+    function has a binding of its own or has none (`alone`).
+
+    Near misses, which are exact (accepted in every mode, a clean run):
+    `other` (the first callee returns a pointer to a global, which the rest
+    of the chain hands on), `number`, `plain_part` (a part of the result
+    that holds no pointer), `statement`, `element` (the element itself is
+    given to the reader)."""
+    g.family = 'lentresult'
+    g.tops.append('func lrname(i: Int) -> String {\n'
+                  '    return "name number {i} long enough for the heap"\n}')
+    g.tops.append('object LRHolder {\n    var note: String\n    var n: Int\n'
+                  '    init(i: Int) {\n        self.note = lrname(i + 10)\n        self.n = i\n    }\n'
+                  '    func me() -> *LRHolder {\n        return self\n    }\n}')
+    g.tops.append('object LRKeep {\n    val p: *LRHolder\n}\n'
+                  'object LROuter {\n    val k: LRKeep\n}\n'
+                  'object LRBox[T] {\n    val v: T\n}\n'
+                  'object LRKeepN {\n    val p: *LRHolder\n    val n: Int\n}\n'
+                  'object LRShelf {\n    var items: [LRHolder]\n    init() {\n'
+                  '        self.items = [LRHolder(1), LRHolder(2)]\n    }\n}')
+    g.tops.append('var lrxs: [LRHolder] = [LRHolder(1), LRHolder(2)]\n'
+                  'var lrxss: [[LRHolder]] = [[LRHolder(1), LRHolder(2)], [LRHolder(3)]]\n'
+                  'var lrg: LRShelf = LRShelf()\nvar lrbase: LRHolder = LRHolder(7)')
+    g.tops.append('func lrpad(n0: Int) -> Int {\n    var n = n0\n    for i in range(3) {\n'
+                  '        n += i\n    }\n    if n > 100 {\n        println("big")\n    }\n'
+                  '    return n\n}')
+    g.tops.append('func lrgrow() {\n    for i in range(40) {\n        lrxs.push(LRHolder(i))\n'
+                  '        lrxss[0].push(LRHolder(i))\n        lrg.items.push(LRHolder(i))\n    }\n}')
+    for size, pad in (('S', ''), ('L', '    lrpad(1)\n')):
+        g.tops.append(f'func lrfirst{size}(p: *LRHolder) -> *LRHolder {{\n{pad}    return p\n}}\n'
+                      f'func lrmk{size}(p: *LRHolder) -> LRKeep {{\n{pad}    return LRKeep(p)\n}}\n'
+                      f'func lrmko{size}(p: *LRHolder) -> LROuter {{\n{pad}    return LROuter(LRKeep(p))\n}}\n'
+                      f'func lrmkl{size}(p: *LRHolder) -> [*LRHolder] {{\n{pad}    return [p]\n}}\n'
+                      f'func lrmkg{size}(p: *LRHolder) -> LRBox[*LRHolder] {{\n{pad}    return LRBox[*LRHolder](p)\n}}\n'
+                      f'func lrother{size}(p: *LRHolder) -> *LRHolder {{\n{pad}    return lrbase\n}}\n'
+                      f'func lrmkn{size}(p: *LRHolder) -> LRKeepN {{\n{pad}    return LRKeepN(p, 5)\n}}')
+    g.tops.append('func lrcnt(p: *LRHolder) -> Int {\n    return p.n\n}\n'
+                  'func lrquiet(p: *LRHolder) {\n    println(p.note.upper())\n}\n'
+                  'func lruse(p: *LRHolder) {\n    lrgrow()\n    println(p.note.upper())\n}\n'
+                  'func lrquietl(l: [*LRHolder]) {\n    println(l[0].note.upper())\n}')
+    parts = {'first': '%s', 'mk': '%s.p', 'mko': '%s.k.p', 'mkl': '%s[0]', 'mkg': '%s.v'}
+    place = g.pick('global', 'global', 'field', 'inner', 'local')
+    elem = {'global': g.pick('lrxs[0]', 'lrxs[1]'), 'field': 'lrg.items[0]',
+            'inner': 'lrxss[0][1]', 'local': 'lrls[0]'}[place]
+    near = g.pick(None, None, None, None, None, 'other', 'number', 'plain_part', 'statement',
+                  'element')
+    where = g.pick('bound', 'alone') if place != 'local' else 'bound'
+    uses = ['reader', 'field', 'interp', 'cond', 'literal']
+    if place != 'local':
+        uses += ['grower', 'grower', 'returned']
+    use = g.pick(*uses)
+    steps = []
+    ptr = elem
+    for i in range(g.pick(1, 1, 2, 3)):
+        if i == 0 and near == 'other':
+            ptr = 'lrother%s(%s)' % (g.pick('S', 'L'), ptr)
+            steps.append('other')
+        elif i == 0 and near is None and g.pick(False, False, False, True):
+            ptr = '%s.me()' % ptr
+            steps.append('me')
+        else:
+            c = g.pick(*sorted(parts))
+            ptr = parts[c] % ('lr%s%s(%s)' % (c, g.pick('S', 'L'), ptr))
+            steps.append(c)
+    b = Body()
+    if place == 'local':
+        b.line('var lrls: [LRHolder] = [LRHolder(1), LRHolder(2)]')
+        b.line('lrls.push(LRHolder(3))')
+    elif where == 'bound':
+        b.line('val lrz = 3')
+        b.line('println("{lrz}")')
+    if near == 'number':
+        b.line(f'println("{{lrcnt({elem})}}")')
+        steps = ['cnt']
+    elif near == 'plain_part':
+        b.line('println("{lrmkn%s(%s).n}")' % (g.pick('S', 'L'), elem))
+        steps = ['mkn']
+    elif near == 'statement':
+        b.line('lrmk%s(%s)' % (g.pick('S', 'L'), elem))
+        b.line('lrfirst%s(%s)' % (g.pick('S', 'L'), elem))
+        steps = ['stmt']
+    elif near == 'element':
+        b.line(f'lrquiet({elem})')
+        steps = ['elem']
+    elif use == 'returned':
+        head = '    val lrw = 4\n    println("{lrw}")\n' if where == 'bound' else ''
+        g.tops.append('func lrret() -> *LRHolder {\n%s    return %s\n}' % (head, ptr))
+        b.line('lrquiet(lrret())')
+    else:
+        b.line({'reader': 'lrquiet(%s)' % ptr,
+                'grower': 'lruse(%s)' % ptr,
+                'field': 'println(%s.note.upper())' % ptr,
+                'interp': 'println("{%s.n}")' % ptr,
+                'literal': 'lrquietl([%s])' % ptr}.get(use)
+               or 'if %s.n > 0 {\n    println("positive")\n}' % ptr)
+    b.line('println("done")')
+    g.tag(place, where, use, near or 'stale', *steps)
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
     return b
 
 
@@ -10364,6 +10500,7 @@ OWN['matchslice'] = area_matchslice
 OWN['boxheld'] = area_boxheld
 OWN['elemroute'] = area_elemroute
 OWN['elemunpinned'] = area_elemunpinned
+OWN['lentresult'] = area_lentresult
 OWN['paramcheck'] = area_paramcheck
 OWN['ifacepay'] = area_ifacepay
 OWN['viewread'] = area_viewread
@@ -10624,6 +10761,27 @@ def settle(g, res):
             st = res['status'] = 'agree'
         elif st != 'missed':
             res['detail'] = f'a pointer that ended and the read did not stop at its check: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
+            st = res['status'] = 'missed'
+    if g.family == 'lentresult':
+        # exact in both directions (area_lentresult). A break: accepted
+        # without a flag, E0376 with the checker, and the run stops at the
+        # check of the stale pointer or at the pin of the list, with no
+        # memory error. A near miss: accepted in every mode, a clean run.
+        ended = res.get('panic') in ('stale pointer dereference', 'list changed while')
+        if g.safe:
+            if st in ('rejected', 'false_reject', 'reject_ran'):
+                res['detail'] = f'a near miss that is rejected ({",".join(g.tags)}): {res.get("detail", "")}'
+                st = res['status'] = 'over_reject'
+            elif st != 'clean':
+                res['detail'] = f'a near miss that does not run clean ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+                st = res['status'] = 'missed'
+        elif st in ('agree', 'site_verified') and ended and 'E0376' in str(res.get('detail', '')):
+            st = res['status'] = 'agree'
+        elif st == 'rejected':
+            res['detail'] = f'a stale result that is rejected without a flag ({",".join(g.tags)}): {res.get("detail", "")}'
+            st = res['status'] = 'over_reject'
+        elif st != 'missed':
+            res['detail'] = f'a stale result that is not E0376 with the checker and a stop at run time ({",".join(g.tags)}): {st} {res.get("panic")} {res.get("detail", "")}'
             st = res['status'] = 'missed'
     if g.family in ('ifaceheld', 'carried'):
         # accepted without a flag, and the run goes to its end with the
