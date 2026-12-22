@@ -5883,7 +5883,12 @@ with a bound that calls a function, a slice of a slice, a
 view bound to a name, a view parameter, the result of a call, a view of
 an array of fixed size or of a bounded vector) reads the view: it has no
 run-time check, and a list that such code adds to or removes from is
-read where it was.
+read where it was. Its loop variable is kept for the round all the same
+while the bytes of the view stay where they are: what the element owns
+is kept as below, and an interface value, an optional one or an enum in
+it that such code replaces is released at the end of the round. A part
+that is changed where it is and then replaced in the same round, or
+whose list is changed, stops the program.
 <!-- /unreleased -->
 <!-- released:
 The run-time check of the loop is there for a view made where the loop

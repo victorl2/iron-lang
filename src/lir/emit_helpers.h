@@ -90,6 +90,7 @@ typedef struct {
                                                     * 0 no, 1 yes, 2 being looked at */
     char        **emitted_adopt;        /* <T>_adopt already emitted (#2315) */
     bool          lent_storage;         /* emit_lent_value pins a map or a set by its storage alone (#2287) */
+    bool          parts_hold_view;      /* emit_parts_holds writes the holds of a round over a view (#2759) */
     char        **emitted_rc_lists;     /* Iron_List_rc_<T> types already emitted */
     /* Phase 26 POL-06 (Plan 26-03): per-type rc-drop trampoline synthesis dedup.
      * Parallel to emitted_drops; same arrput/arrlen/strcmp shape. The trampoline

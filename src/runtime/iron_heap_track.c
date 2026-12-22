@@ -617,6 +617,11 @@ static struct {
      * value is parked the hold is known by `home` alone. `psize` is the
      * size of the value held there. */
     bool round; const void *home; size_t psize;
+    /* The hold of a round of a loop over a view (iron_match_hold_round_view,
+     * #2759): nothing pins the bytes the view covers, so the address may
+     * come to hold another value. Such a hold parks only a release of the
+     * value the round read (`same(place, key)`), and stops nothing. */
+    bool (*same)(const void *place, const void *key);
 } *s_holds;
 static size_t s_nholds, s_holdcap;
 
@@ -872,7 +877,8 @@ void iron_lent_guard_moved_slow(const void *from, const void *to, size_t size) {
 
 static void match_hold_add(const void *place, const void *key, void **view,
                            const void *base, size_t size, uint64_t *gen,
-                           void *rcopy, size_t rsize, bool round, size_t psize) {
+                           void *rcopy, size_t rsize, bool round, size_t psize,
+                           bool (*same)(const void *, const void *)) {
     pin_lock();
     if (s_nholds == s_holdcap) {
         size_t cap = s_holdcap ? s_holdcap * 2 : 16;
@@ -893,21 +899,28 @@ static void match_hold_add(const void *place, const void *key, void **view,
     s_holds[s_nholds].round = round;
     s_holds[s_nholds].home = place;
     s_holds[s_nholds].psize = psize;
+    s_holds[s_nholds].same = same;
     s_nholds++;
     atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
     pin_unlock();
 }
 
 void iron_match_hold(const void *place, const void *key) {
-    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, false, 0);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, false, 0, NULL);
 }
 
 void iron_match_hold_round(const void *place, const void *key, size_t size) {
-    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size, NULL);
+}
+
+void iron_match_hold_round_view(const void *place, const void *key, size_t size,
+                                bool (*same)(const void *place, const void *key)) {
+    if (!same) return;
+    match_hold_add(place, key, NULL, NULL, 0, NULL, NULL, 0, true, size, same);
 }
 
 void iron_round_hold(const void *place, const void *key, void *copy, size_t size) {
-    match_hold_add(place, key, NULL, NULL, 0, NULL, copy, copy ? size : 0, false, 0);
+    match_hold_add(place, key, NULL, NULL, 0, NULL, copy, copy ? size : 0, false, 0, NULL);
 }
 
 /* A method that changes its receiver has ended on the element whose entry
@@ -925,7 +938,7 @@ void iron_round_refresh_slow(const void *place, const void *element) {
 
 void iron_match_hold_view(const void *place, void **view, const void *base, size_t size,
                           uint64_t *gen) {
-    match_hold_add(place, view, view, base, size, gen, NULL, 0, false, 0);
+    match_hold_add(place, view, view, base, size, gen, NULL, 0, false, 0, NULL);
 }
 
 /* The generation of the pointers made from a view while it is at its
@@ -1134,7 +1147,10 @@ bool iron_match_held_in(const void *place, size_t size) {
     pin_lock();
     for (size_t i = 0; i < s_nholds && !held; i++) {
         uintptr_t at = (uintptr_t)s_holds[i].place;
-        held = !s_holds[i].parked && at >= (uintptr_t)place && at - (uintptr_t)place < size;
+        /* The hold of a round over a view stops nothing: what the round
+         * reads is kept by its pins, wherever the value goes. */
+        held = !s_holds[i].parked && !s_holds[i].same &&
+               at >= (uintptr_t)place && at - (uintptr_t)place < size;
     }
     pin_unlock();
     return held;
@@ -1144,11 +1160,25 @@ bool iron_match_held_in(const void *place, size_t size) {
  * `value`, when given, is the value as the arms are to read it (an element
  * of a list of interface values, which the list keeps in another form);
  * otherwise it is read at the place, or at the binding of a view. */
+/* Does the armed hold at `i` wait for the `size` bytes released at `place`?
+ * The hold of a round over a view only for the value the round read there:
+ * the same size, and bytes that name what the round's copy of it names
+ * (`same`, written for the type of the hold; `key` is that copy). Any
+ * other value at that address is one the round does not read, of whatever
+ * type the bytes under the view have come to hold. Called with the pin
+ * lock held. */
+static bool hold_waits_for(size_t i, const void *place, const void *value, size_t size) {
+    if (s_holds[i].place != place || s_holds[i].parked) return false;
+    if (!s_holds[i].same) return true;
+    return !value && size == s_holds[i].psize && s_holds[i].same(place, s_holds[i].key);
+}
+
 static bool match_park(void *place, const void *value, size_t size, size_t align) {
     pin_lock();
     size_t first = s_nholds;
+    const size_t released = size;
     for (size_t i = 0; i < s_nholds; i++) {
-        if (s_holds[i].place == place && !s_holds[i].parked) { first = i; break; }
+        if (hold_waits_for(i, place, value, released)) { first = i; break; }
     }
     if (first == s_nholds) { pin_unlock(); return false; }
     /* A view reads the whole of its binding, which the value released
@@ -1191,7 +1221,7 @@ static bool match_park(void *place, const void *value, size_t size, size_t align
     uint64_t *ended = few;
     size_t    nended = 0, endcap = sizeof(few) / sizeof(few[0]);
     for (size_t i = first; i < s_nholds; i++) {
-        if (s_holds[i].place != place || s_holds[i].parked) continue;
+        if (!hold_waits_for(i, place, value, released)) continue;
         s_holds[i].parked = p;
         if (s_holds[i].view) *s_holds[i].view = bytes;
         if (s_holds[i].gen && *s_holds[i].gen) {

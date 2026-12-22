@@ -1,0 +1,31 @@
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Pin {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop pin") }
+}
+enum Item { Empty, One(Pin) }
+var xs: [Item; 2] = [Item.One(Pin(1)), Item.One(Pin(2))]
+interface Change {
+    func go() -> Void
+}
+object Doer impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+    xs[0] = Item.One(Pin(8))
+    xs[1] = Item.One(Pin(9))
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Doer()
+    var v = xs.view()
+    for s in v {
+        match s {
+            Item.One(p) -> println(p.label.upper())
+            Item.Empty -> println("empty")
+        }
+        c.go()
+    }
+}

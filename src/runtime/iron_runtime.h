@@ -268,6 +268,18 @@ void   iron_match_hold(const void *place, const void *key);
  * of the round, so the guard of the round does not count there, nor for
  * what is released there afterwards, which is another value (#2382). */
 void   iron_match_hold_round(const void *place, const void *key, size_t size);
+/* The same hold taken by a round of a loop over a view (#2759). A view
+ * pins nothing, so the bytes it covers may move or be freed and the
+ * address may come to hold a value of another type. This hold waits only
+ * for a release, at `place`, of `size` bytes that name what the round's
+ * copy of the part names: `same(place, key)`, a function written for the
+ * type of the part, which compares what the value owns and reads nothing
+ * behind the bytes. That is the value the round read, and it is parked
+ * until the round ends. Anything else released there is not the round's.
+ * The hold stops no `take()`, `pop()` or `remove()`: what the round reads
+ * is kept by the pins of the round wherever the value goes. */
+void   iron_match_hold_round_view(const void *place, const void *key, size_t size,
+                                  bool (*same)(const void *place, const void *key));
 void  *iron_match_unhold(const void *key);
 /* The same hold for a round of a `for` loop over a list of interface
  * values (#2218). `place` is the element's entry in the order of the list.
@@ -3551,6 +3563,15 @@ static inline const char *iron_string_data_p(const Iron_String *s) {
     const char *heap_data = s->heap.data;
     const char *sso_data  = s->sso.data;
     return (s->heap.flags & 0x01) ? heap_data : sso_data;
+}
+
+/* Do two String values own the same thing: both nothing (kept inline), or
+ * the same bytes on the heap in the same way? Reads the two values only,
+ * never what they point at (#2759, `<T>_round_same`). */
+static inline bool iron_string_same_owned(const Iron_String *a, const Iron_String *b) {
+    if (a->heap.flags != b->heap.flags) return false;
+    if (!(a->heap.flags & 0x01)) return true;
+    return a->heap.data == b->heap.data && a->heap.byte_length == b->heap.byte_length;
 }
 static inline int64_t Iron_string_byte_len(Iron_String self) {
     return iron_string_byte_len_p(&self);

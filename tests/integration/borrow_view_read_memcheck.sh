@@ -55,6 +55,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
 called=0
+kept_round=0
 for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
@@ -71,11 +72,24 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
         { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
+    case "${name}" in
+        # The view is read by a loop, and the function value replaces the
+        # elements and leaves the list where it is: the round of a loop
+        # over a view keeps an element that holds an interface value
+        # (#2759), so this one runs clean. The rule rejects it for what
+        # the function value may do to the list.
+        view_read_by_function_value_loop_slice)
+            [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
+                { cat "${work}/${name}.vg"; fail "the round keeps the element, and a failure at run time (exit ${rc}): ${f}"; }
+            kept_round=$((kept_round + 1))
+            continue ;;
+    esac
     grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
     called=$((called + 1))
 done
-[ "${called}" -ge 194 ] || fail "only ${called} fixtures of a view read after a call"
+[ "${kept_round}" -eq 1 ] || fail "${kept_round} fixtures kept by the round of a loop over a view, expected 1"
+[ "${called}" -ge 193 ] || fail "only ${called} fixtures of a view read after a call"
 
 # A pointer to an element reached through a view that is kept after the
 # call it was lent to returned (#2747): E0376 in the three modes, as for

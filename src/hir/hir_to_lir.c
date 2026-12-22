@@ -3087,8 +3087,15 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
      * the kind of the value, and an interface value is not kept: it is
      * held by its place or not at all (#2033). */
     HoldKind kind = place != var ? operand_hold_kind(ctx, place) : hold_kind(ctx, t);
+    /* The round of a loop over a view (#2759). It has no element to name,
+     * and it keeps one that is or holds an interface value all the same:
+     * by what it owns, with the places of those parts held where the view
+     * has them (below). */
+    bool over_view = lt && lt->kind == IRON_TYPE_VIEW && place == var &&
+                     list_val != IRON_LIR_VALUE_INVALID && index_val != IRON_LIR_VALUE_INVALID;
     if (place == var && kind == HOLD_PLACE)
-        kind = t->kind != IRON_TYPE_ENUM ? HOLD_NONE
+        kind = t->kind != IRON_TYPE_ENUM
+                   ? (over_view && type_needs_drop(t, ctx->program) ? HOLD_LENT : HOLD_NONE)
              : type_is_lent_kind(t) ? HOLD_LENT
              : type_needs_copy_fixup(t, ctx->program) ? HOLD_COPY : HOLD_NONE;
     /* An operand with a part that is never copied is lent where it lies
@@ -3118,15 +3125,23 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
      * inside it, which would free what the round has pinned (#2326). The
      * holds go by the address the loop read the element at, in the list
      * it has pinned: the buffer stays where it is for as long as the loop
-     * runs. A view pins nothing and the list under it may move (#2204),
-     * so the variable of a loop over a view is not kept when it has such
-     * a part, nor is one with a part the walk does not reach. */
+     * runs. The variable of a loop over a view is kept as well, by holds
+     * of another kind (below, #2759); one with a part the walk does not
+     * reach is not kept. */
     bool held_parts = false;
     if (kind == HOLD_LENT) {
         int parts = round_parts_held_by_place(ctx, t, 0);
         bool unkept = (parts & ROUND_PARTS_UNREACHED) != 0;
         held_parts = !unkept && (parts & ROUND_PARTS_HELD) != 0;
-        if (held_parts &&
+        /* A view pins nothing, and the bytes it covers may move or be
+         * freed (#2204). The holds of its round go by the address the view
+         * has the element at all the same, and each waits only for the
+         * very value the round read there (iron_match_hold_round_view): a
+         * release of anything else at that address parks nothing, and what
+         * the variable reads is then kept by the pins of the round alone,
+         * which stop the program where a buffer or a cell it may read is
+         * freed (#2759). */
+        if (held_parts && !over_view &&
             (!list_pinned || list_val == IRON_LIR_VALUE_INVALID ||
              index_val == IRON_LIR_VALUE_INVALID || !lt ||
              lt->kind != IRON_TYPE_ARRAY || lt->array.size >= 0 || lt->array.is_bounded ||
@@ -3200,7 +3215,11 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
             iron_lir_call(fn, ctx->current_block, NULL, href->id, hargs, 3, NULL, span);
             ends[end_count].glue = "$parts_unhold";
             ends[end_count++].on = slot;
-            held_slot = slot;
+            /* The guard of a round over a view is not told of the holds:
+             * one of them may park nothing (see above), and an object with
+             * a `drop` block released under the round stops the program as
+             * it did before the round held anything. */
+            if (!over_view) held_slot = slot;
         }
     }
     if (guard) {
