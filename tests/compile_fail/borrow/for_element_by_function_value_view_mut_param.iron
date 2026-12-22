@@ -1,0 +1,19 @@
+-- B3 (#2725): the function value is a parameter of the function that
+-- loops, and the list is its own: no caller can name it, so the call is
+-- held here, whatever function the callers give.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func setv(m: ViewMut[String]) -> Void {
+    m[0] = name(8)
+    m[1] = name(9)
+}
+//iron:borrow
+func run(f: func(ViewMut[String]) -> Void) -> Void {
+    var ys = [name(1), name(2)]
+    for s in ys.view() {
+        f(ys.view_mut())
+        println(s.upper())
+    }
+}
+func main() {
+    run(setv)
+}

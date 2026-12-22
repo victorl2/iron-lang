@@ -1,0 +1,24 @@
+-- B3 (#2725): the view goes through a function the code names, which
+-- gives a slice of it to a method called through an interface. The loop
+-- is over a view of the bounded vector bound to a `val`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Wr { func wr(m: ViewMut[String]) -> Void }
+object W impl Wr {
+    var n: Int
+    init() { self.n = 0 }
+    func wr(m: ViewMut[String]) -> Void {
+        m[0] = name(8)
+        m[1] = name(9)
+    }
+}
+func relay(var w: Wr, m: ViewMut[String]) -> Void { w.wr(m.slice(0, 2)) }
+//iron:borrow
+func main() {
+    var ys: [String; <=4] = [name(1), name(2)]
+    var w: Wr = W()
+    val v = ys.view()
+    for s in v {
+        relay(w, ys.view_mut())
+        println(s.upper())
+    }
+}

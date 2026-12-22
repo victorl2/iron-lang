@@ -1,0 +1,21 @@
+-- B3 (#2725): a writable view of the array a loop is over, given to a
+-- function value read out of a field. The function behind it has no body
+-- to read where it is called: it is taken to assign the elements it is
+-- given a writable view of.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func setv(m: ViewMut[String]) -> Void {
+    m[0] = name(8)
+    m[1] = name(9)
+}
+object FH {
+    val f: func(ViewMut[String]) -> Void
+}
+//iron:borrow
+func main() {
+    var ys: [String; 2] = [name(1), name(2)]
+    val fh = FH(setv)
+    for s in ys {
+        fh.f(ys.view_mut())
+        println(s.upper())
+    }
+}

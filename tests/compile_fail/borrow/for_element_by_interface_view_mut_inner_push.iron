@@ -1,0 +1,45 @@
+-- B3 (#2725): the implementation adds to a list inside the elements it is
+-- given a writable view of.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var kids: [String]
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.kids = [name(i)]
+    }
+    func reset(i: Int) -> Void { self.shape = Circle(name(i)) }
+}
+func remake(var h: Holder, i: Int) -> Void { h = Holder(i) }
+interface Wr { func wr(var m: ViewMut[Holder]) -> Void }
+object Quiet impl Wr {
+    var n: Int
+    init() { self.n = 0 }
+    func wr(var m: ViewMut[Holder]) -> Void { self.n = self.n + m.len() }
+}
+object W impl Wr {
+    var n: Int
+    init() { self.n = 0 }
+    func wr(var m: ViewMut[Holder]) -> Void {
+        for i in range(20) {
+            m[0].kids.push(name(i))
+            m[1].kids.push(name(i))
+        }
+    }
+}
+//iron:borrow
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    var w: Wr = W()
+    for s in ys {
+        var m = ys.view_mut()
+        w.wr(m)
+        println(s.shape.label().upper())
+        println(s.kids[0].upper())
+    }
+}

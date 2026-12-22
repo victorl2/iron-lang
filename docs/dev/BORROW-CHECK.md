@@ -8651,10 +8651,76 @@ a function value or to a callee that hands it to one
 (`value_call_effects`, `listed_run_effects`; the write list of the
 operand rule says which parameters a callee runs, `param_run_listed`).
 The list is part of the fixpoint and of the hash of the summaries. It is
-read for a hold of kind `HOLD_VIEW` and nothing else (`routed_changes`,
-in `call_restructures` and `function_value_restructures`): a loop keeps
+read for a hold of kind `HOLD_VIEW` (`routed_changes`, in
+`call_restructures` and `function_value_restructures`): a loop keeps
 the answer it had, which for these calls is the pin at run time. A view
-has no pin, so here the "may" fact rejects.
+has no pin, so here the "may" fact rejects. One kind of routed Effect is
+read for every hold: one made through a writable view (below).
+
+**A change made through a writable view, by code that has no body here
+(#2725).** An element assigned through a `ViewMut` parameter is an
+Effect rooted at that parameter (`effect_root` takes a view parameter),
+and `place_of` names a view by what it is a view of, so
+`setv(ys.view_mut())` under `for s in ys` was E0377 since #2204 for a
+function the code names. The write lists of the operand rule hold no
+such change: a view is a parameter passed by value or a local, which
+`place_write` leaves out. So the rule of the loop variable, which reads
+the implementations of an interface method one at a time from those
+lists (`callee_changes`, `g_loop_walk`), saw none of them, and the routed
+list, which has them, was read for views alone. Two routes had no
+reader:
+
+- **a method called through an interface** (`w.wr(ys.view_mut())`; a
+  function that hands its view parameter to one; a function or an
+  implementation that is given the list itself and makes the view,
+  `help(w, ys)` with `w.wr(xs.view_mut())` in `help`). Every Effect
+  that is made through a view is marked (`Effect.viewed`): the
+  assignment of `m[i]` or of a part of it with `m` a view
+  (`through_view`); with `var m: ViewMut[T]`, a list inside `m[i]` that
+  is added to, taken or built, and what a method of `m[i]` or a function
+  with a `var` parameter given `m[i]` changes of it (`bring_effects`
+  marks what the callee changes of a receiver or an argument that is a
+  view or is reached through one, `given_through_view`). The mark stays
+  on the Effect as the callers place it. `routed_changes` compares a routed Effect that has the mark
+  with every hold in force, loops and lent elements included, and lists
+  it as a clash as `call_restructures` does for a named callee: the
+  verdict is the one of the same change made by a function the code
+  names. `block_changes` does the same for a `drop` or `copy` block, with
+  the imprecision it has for a block that calls a function by name: the
+  block of a type counts wherever a value may end, whether or not a value
+  of that type can be there (#2742).
+  Nothing else of the routed list is read for a loop.
+- **a function value** (`fh.f(ys.view_mut())`, `fs[0](...)`, a function
+  parameter: `value_call_in`; a function field of an object behind a
+  `shared` handle or a pointer: `field_value_call`). There is no body
+  and no Effect. A writable view given to one is taken to have its
+  elements assigned (`given_view_elements`): the walk that lists Effects
+  adds the assignment of an element of what the argument is a view of
+  (`given_view_effects`, through `assign_effect`, so an element that owns
+  nothing adds none; marked `viewed`), which reaches the callers by name
+  and, through the routed list, the callers through an interface; the
+  function that makes the call compares it with its holds
+  (`given_view_changes`) and reports "cannot give a writable view of
+  `ys` to a function value while ...". That the function behind the
+  value only reads is not known and is not asked: a function parameter
+  included, since the list the view is of may be a local no caller can
+  name. So `apply(show, ys.view_mut())`, with `apply` calling its
+  function parameter with its view parameter, is rejected under a loop
+  over `ys` although `show` only reads (#2739). A `View` gives no way to
+  write.
+
+Not followed, on any route, the named one included: a view the function
+cannot name (a `var` view that is assigned, #2427; the result of a
+lambda bound to a `val`, the value of a `match`; a place of more than
+`PLACE_MAX` steps or behind a `shared` handle kept in a field), and a
+lambda bound to a `val` that is given the view as its parameter (#2696).
+The matrix is `tests/integration/view_mut_given/matrix.py`
+(`test_view_mut_given_matrix`): 521 cells, 441 of them rejected, of
+which main accepted 384. Built without the rule, 130 of the 441 read
+freed memory: every one whose elements hold an interface value and whose
+loop is over a view (a loop over the list or the array itself keeps the
+element, #2326 and #2136), by every route, the named one included. What
+a loop over a view keeps of such an element is #2759.
 
 **Clashes through an interface.** `signature_clashes` keeps the clashes
 of the implementations that wait for a function (`Clash.runs`), mapped to

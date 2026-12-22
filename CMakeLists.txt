@@ -4478,6 +4478,18 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_view_route_matrix (OK|SKIPPED)")
     endif()
+    # A writable view of what a `for` loop is over, given to a method
+    # called through an interface or to a function value (#2725): what the
+    # loop is over, how the view is made, who is given it, what that does
+    # and what the elements own. Rejected with E0377 in the three modes
+    # where an element that owns memory may be assigned; the accepted cells
+    # print what the script computes, under valgrind where it is installed.
+    add_test(NAME test_view_mut_given_matrix
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/view_mut_given/matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_view_mut_given_matrix PROPERTIES
+        LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "view_mut_given OK")
     # The copy a loop over an array of fixed size or a bounded vector reads
     # owns what it copied (#2136): every kind of element such a copy is
     # made for, by container, where the array is, the route of the change,

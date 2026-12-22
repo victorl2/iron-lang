@@ -1,0 +1,34 @@
+-- B3 (#2725): a writable view of the array a loop is over, given to a
+-- method called through an interface. The method assigns the elements
+-- through its `ViewMut` parameter: an element assigned through a view is
+-- an element of what it is a view of assigned, whoever is given the view.
+-- Without the rule the variable reads the interface value that was
+-- released (#2136).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    init(i: Int) { self.shape = Circle(name(i)) }
+}
+interface Wr { func wr(m: ViewMut[Holder]) -> Void }
+object W impl Wr {
+    var n: Int
+    init() { self.n = 0 }
+    func wr(m: ViewMut[Holder]) -> Void {
+        m[0] = Holder(8)
+        m[1] = Holder(9)
+    }
+}
+//iron:borrow
+func main() {
+    var ys: [Holder; 2] = [Holder(1), Holder(2)]
+    var w: Wr = W()
+    for s in ys {
+        w.wr(ys.view_mut())
+        println(s.shape.label().upper())
+    }
+}

@@ -107,6 +107,17 @@
 #     interface or a function value read out of a field. Built without the
 #     rule, all seven read freed memory: a
 #     round over a view keeps nothing of those parts (#2357, #2539).
+#     for_element_by_interface_view_mut_* and
+#     for_element_by_function_value_view_mut_* (#2725): a writable view of
+#     what the loop is over is given to a method called through an
+#     interface or to a function value, by the loop or by a function it
+#     calls, which may make the view itself. Built without the rule,
+#     _interface_view_mut_inner_push and _var_param stop at the pin of
+#     the list inside the element and the others are kept:
+#     _interface_view_mut_given, whose elements hold an interface value in
+#     an array of fixed size, since the loop holds their places (#2136).
+#   borrow_accept/view_mut_given_near_misses.iron   the same routes where
+#       nothing the loop reads can be released (#2725).
 #   borrow_accept/for_element_near_misses.iron, for_view_near_misses.iron,
 #   for_route_near_misses.iron, for_route_callee_near_misses.iron,
 #   for_fixed_callee_loop_near_misses.iron, for_unpinned_near_misses.iron,
@@ -266,6 +277,7 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         for_element_by_method_grows|for_element_by_view_inner_list|for_element_field|\
         for_element_inner_clear|for_element_inner_map|for_element_inner_push|for_element_object|\
         for_element_by_interface_inner_list|for_element_shared_field_inner_list|\
+        for_element_by_interface_view_mut_inner_push|for_element_by_interface_view_mut_var_param|\
         for_element_by_view_grows|for_element_by_view_slice_grows|\
         for_element_by_method_relay_receiver_pop|\
         for_element_by_bounded_callee)
@@ -317,9 +329,9 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     esac
 done
 [ "${always}" -ge 33 ] || fail "only ${always} fixtures that are errors on every build"
-[ "${called}" -ge 97 ] || fail "only ${called} fixtures of a change made by a callee"
+[ "${called}" -ge 109 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -ge 78 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
-[ "${stopped}" -eq 13 ] || fail "${stopped} fixtures stopped at the pin, expected 13"
+[ "${stopped}" -eq 15 ] || fail "${stopped} fixtures stopped at the pin, expected 15"
 [ "${unkept}" -eq 27 ] || fail "${unkept} fixtures not kept, expected 27"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
 
@@ -329,6 +341,7 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_round_ends_early builder_near_misses builder_lent_near_misses \
             for_round_held_parts for_round_nocopy_parts for_round_locks \
             for_callee_chain_near_misses for_array_copy for_array_pins for_array_holds \
+            view_mut_given_near_misses \
             for_round_drop_parts for_round_parked_parts for_round_parked_interface_part \
             for_round_parked_under_arm for_round_parked_whole; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
