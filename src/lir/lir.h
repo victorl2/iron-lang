@@ -406,6 +406,12 @@ struct IronLIR_Instr {
              * (iron_list_grow_pin). False on every other call; a pass that
              * drops it leaves the pin of a list, which stops more. */
             bool            pin_grows;
+            /* A `$loop_unpin_at` or `$loop_unpin_rest` of a loop that also
+             * holds the places of the parts of its elements (#2136,
+             * LOOP_COPY_HOLDS in hir_to_lir.c): the holds of the same
+             * elements end after their pins. The start says so by its
+             * second operand, the read of the array. */
+            bool            loop_holds;
             /* A `$match_hold` that yields the value the operation is given
              * (#2088) takes the bytes of its key from that value
              * (args[2]) and not from the place it holds: the operand is a

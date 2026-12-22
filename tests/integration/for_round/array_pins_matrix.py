@@ -44,7 +44,7 @@ loses no memory, and
     of an element the loop has finished with never stops.
 
   array_pins_matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]
-                       [--stride N] [--expect-unkept]
+                       [--stride N] [--kinds KIND,KIND] [--expect-unkept]
 
 --expect-unkept is for a compiler from before the change: memory errors,
 wrong values and missing stops are counted and are not failures.
@@ -55,7 +55,29 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from matrix import KINDS as LIST_KINDS, PARTS, PIN, name_len, LOCK_NEVER_DESTROYED  # noqa: E402
+from matrix import KINDS as LIST_KINDS, PARTS, PIN, SHAPES, TAKEN, name_len, LOCK_NEVER_DESTROYED  # noqa: E402
+
+# The element is itself an interface value, which a list keeps in another
+# form (a column for each implementor): these kinds are the array's own.
+# 'ishape' has one implementor alive, which lies in the value; 'iwide' has
+# two, and the large one is kept behind a pointer; 'ioptshape' is an
+# optional one.
+LIST_KINDS = dict(LIST_KINDS)
+LIST_KINDS['ishape'] = (SHAPES, 'Shape', 'Circle(name({i}))', 'x.size()', name_len,
+                        {'elem': ('{at} = Circle(name({v}))', 'new'),
+                         'inside': ('{at}.rename(name({v}))', 'part')})
+LIST_KINDS['iwide'] = (SHAPES + 'var spare: Shape = Circle(name(0))\n', 'Shape', 'Wide(name({i}))',
+                       'x.size()', name_len,
+                       {'elem': ('{at} = Wide(name({v}))', 'new'),
+                        'other': ('{at} = Circle(name({v}))', 'new'),
+                        'inside': ('{at}.rename(name({v}))', 'behind')})
+LIST_KINDS['ioptshape'] = (SHAPES + '''func osz(s: Shape?) -> Int {
+    if s != null { return s.size() }
+    return 0
+}
+''', 'Shape?', 'Circle(name({i}))', 'osz(x)', name_len,
+                           {'elem': ('{at} = Circle(name({v}))', 'new'),
+                            'null': ('{at} = null', 'null')})
 
 N = 3
 BOUND = 'bounded vector access out of bounds'
@@ -85,16 +107,42 @@ EFFECTS = {
     'rwlocked': ('keep', {'elem': 'drop', 'set': 'behind'}),
     'chan': ('keep', {'elem': 'drop'}),
     'optlock': ('keep', {'elem': 'drop', 'null': 'keep'}),
-    # (not 'lockslot': an enum whose copy is not a count is held by its
-    # place in an arm, and no loop over an array keeps it yet, #2136)
     'vault': ('keep', {'elem': 'drop', 'slot': 'keep'}),
+    # An element that is or holds, in its own bytes, an interface value or
+    # an enum whose copy makes another value (HELD below): the loop holds
+    # the place of that part where the array keeps it, so a value that is
+    # replaced there (the part, or the element around it) is parked and
+    # the variable reads what the element had. What lies behind the cell
+    # of a large implementor or a list is read as it is now, and a list or
+    # a box beside the part is pinned as for the kinds above.
+    'holder': ('keep', {'elem': 'drop', 'shape': 'keep', 'other': 'keep', 'inside': 'keep'}),
+    'wide': ('keep', {'elem': 'drop', 'shape': 'keep', 'other': 'keep', 'inside': 'behind'}),
+    'optshape': ('keep', {'elem': 'drop', 'shape': 'keep', 'null': 'keep', 'take': 'taken'}),
+    'vecshape': ('keep', {'elem': 'drop', 'slot': 'keep'}),
+    'shapes': ('stop', {'elem': 'drop'}),
+    'item': ('keep', {'elem': 'drop', 'empty': 'keep'}),
+    'node': ('keep', {'elem': 'drop', 'tree': 'keep'}),
+    'ledger': ('stop', {'elem': 'drop', 'tree': 'keep', 'cell': 'behind'}),
+    'ifbox': ('keep', {'elem': 'drop', 'shape': 'keep', 'boxed': 'keep'}),
+    'boxshape': ('keep', {'elem': 'drop', 'shape': 'keep', 'boxed': 'keep'}),
+    'lockslot': ('keep', {'elem': 'drop', 'free': 'keep'}),
+    'gated': ('keep', {'elem': 'drop', 'gate': 'keep'}),
+    'ishape': ('keep', {'elem': 'drop', 'inside': 'keep'}),
+    'iwide': ('keep', {'elem': 'drop', 'other': 'drop', 'inside': 'behind'}),
+    'ioptshape': ('keep', {'elem': 'drop', 'null': 'keep'}),
 }
+# The kinds whose loop holds places in the array: `pop()` hands the last
+# element to a new owner, which the hold cannot follow, so it stops while
+# the loop has still to read that element (`pop() of an element that is in
+# use`), and so does `take()` of a part the loop holds.
+HELD = ('holder', 'wide', 'optshape', 'vecshape', 'item', 'node', 'ledger', 'ifbox', 'boxshape',
+        'lockslot', 'gated', 'ishape', 'iwide', 'ioptshape')
 
 CONTAINERS = ('fixed', 'bounded')
 PLACES = ('global', 'self', 'handle', 'inlist', 'param', 'byvalue', 'local')
 # The kinds run in every place; the others where the array is a global, a
 # field of `self` or inside an element of a list.
-EVERYWHERE = ('order', 'book', 'listel', 'locked', 'boxed', 'named')
+EVERYWHERE = ('order', 'book', 'listel', 'locked', 'boxed', 'named', 'holder', 'wide', 'iwide')
 ROUTES = ('fnvalue', 'iface', 'callee')
 TARGETS = ('own', 'next', 'prev')
 WHOLE = ('all', 'pop', 'clear', 'push', 'listgrow')
@@ -126,6 +174,8 @@ def effect_of(kind, change, place='global', container='fixed'):
         if kind == 'named' and change == 'clear':
             return 'bounds'
         return 'keep'
+    if change == 'pop' and kind in HELD:
+        return 'guard'
     if change in ('all', 'pop', 'clear'):
         return drop
     if change in ('push', 'listgrow'):
@@ -267,7 +317,7 @@ def expected(kind, change, target, exit_, place='global', container='fixed'):
         t = None if whole else target_of(target, r)
         if effect in ('held', 'guard') and (whole or t is not None):
             return lines, True
-        if effect == 'stop':
+        if effect in ('stop', 'taken'):
             # what the copy has pinned: the elements no round has ended for
             if whole or (t is not None and t >= r):
                 return lines, True
@@ -332,7 +382,7 @@ def run_one(ironc, work, case, expect_unkept):
     if p.returncode != 0:
         return tag, 'fail', f'does not build:\n{p.stdout[-600:]}{p.stderr[-600:]}'
     want, stops = expected(kind, change, target, exit_, place, container)
-    said = {'guard': GUARD, 'bounds': (BOUND,)}.get(effect_of(kind, change, place, container), (PIN,))
+    said = {'guard': GUARD, 'bounds': (BOUND,), 'taken': (TAKEN,)}.get(effect_of(kind, change, place, container), (PIN,))
     leaks = 'none' if kind in LOCK_NEVER_DESTROYED or stops else 'definite,indirect'
     p = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full',
                         f'--errors-for-leak-kinds={leaks}', exe],
@@ -363,7 +413,7 @@ def main():
         print(__doc__)
         return 2
     ironc, work = args[0], args[1]
-    jobs, stride, only, expect_unkept, listing = 4, 1, None, False, False
+    jobs, stride, only, expect_unkept, listing, kinds = 4, 1, None, False, False, None
     i = 2
     while i < len(args):
         if args[i] == '-j':
@@ -372,6 +422,8 @@ def main():
             stride = int(args[i + 1]); i += 2
         elif args[i] == '--only':
             only = args[i + 1]; i += 2
+        elif args[i] == '--kinds':
+            kinds = args[i + 1].split(','); i += 2
         elif args[i] == '--expect-unkept':
             expect_unkept = True; i += 1
         elif args[i] == '--list':
@@ -379,7 +431,8 @@ def main():
         else:
             print(f'unknown argument {args[i]}')
             return 2
-    todo = [c for n, c in enumerate(cases()) if n % stride == 0 and (not only or only in '_'.join(c))]
+    todo = [c for n, c in enumerate(cases()) if n % stride == 0 and (not only or only in '_'.join(c))
+            and (not kinds or c[0] in kinds)]
     if listing:
         for c in todo:
             print('_'.join(c))

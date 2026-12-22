@@ -1,0 +1,286 @@
+-- #2136: a loop over an array of fixed size or a bounded vector whose
+-- elements are, or hold in their own bytes, an interface value or an enum
+-- whose copy makes another value beside a list. The loop reads a copy of
+-- the array, keeps what every element in it owns, and holds the place of
+-- every such part where the array keeps it: a value that is replaced
+-- there while the loop runs is parked until the round of its element ends
+-- or the loop is left. A function value read out of a field, which the
+-- checker does not follow (#1740), changes the array while the loop runs:
+-- the element of the round or of a later one is replaced whole or part by
+-- part (the variable reads what the element had), an arm that matched the
+-- variable calls the change and reads its binding, a large implementor is
+-- changed where it is (the variable reads what is there now), the list
+-- the array lies in grows, an element the loop has finished with is
+-- removed from the vector, the array is reached through a handle the
+-- function was given, and the array lies in a list laid out by column.
+-- Accepted in the three modes; clean under valgrind.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func size() -> Int
+    func rename(s: String)
+}
+object Circle impl Shape {
+    var tag: String
+    init(i: Int) { self.tag = name(i) }
+    readonly func size() -> Int { return self.tag.upper().len() }
+    func rename(s: String) { self.tag = s }
+}
+object Wide impl Shape {
+    var tag: String
+    var marks: [Int]
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    init(i: Int) {
+        self.tag = name(i)
+        self.marks = [i, i]
+        self.a = 0
+        self.b = 0
+        self.c = 0
+        self.d = 0
+        self.e = 0
+        self.f = 0
+        self.g = 0
+        self.h = 0
+    }
+    readonly func size() -> Int { return self.tag.upper().len() + self.marks.len() }
+    func rename(s: String) { self.tag = s }
+}
+func osz(s: Shape?) -> Int {
+    if s != null { return s.size() }
+    return 0
+}
+enum Tree { Leaf(String), Fork(Tree, Tree) }
+func tl(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(s) -> { return s.upper().len() }
+        Tree.Fork(l, r) -> { return tl(l) + tl(r) }
+    }
+}
+func pair(i: Int) -> Tree { return Tree.Fork(Tree.Leaf(name(i)), Tree.Leaf(name(i * 100))) }
+object Ledger {
+    var t: Tree
+    var fills: [Int]
+    init(i: Int) {
+        self.t = pair(i)
+        self.fills = [i, i + 1]
+    }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(i)
+        self.note = name(i + 1)
+    }
+}
+object Shelf {
+    var xs: [Holder; 3]
+    init() { self.xs = [Holder(1), Holder(2), Holder(3)] }
+}
+object Store {
+    var shapes: [Shape; 3]
+    var opts: [Shape?; <= 4]
+    var holders: [Holder; <= 4]
+    var ledgers: [Ledger; 2]
+    var rows: [Shelf]
+    var crate: shared Shelf
+    var columns: [Shelf, layout: soa]
+    var hook: func(Int) -> Void
+    init() {
+        self.shapes = [Circle(1), Wide(2), Circle(3)]
+        self.opts = [Circle(1), Wide(2), Circle(3)]
+        self.holders = [Holder(1), Holder(2), Holder(3)]
+        self.ledgers = [Ledger(1), Ledger(2)]
+        self.rows = [Shelf()]
+        self.crate = shared Shelf()
+        self.columns = [Shelf(), Shelf()]
+        self.hook = func(i: Int) {}
+    }
+    func run_shapes() -> Int {
+        var i = 0
+        var sum = 0
+        for x in self.shapes {
+            self.hook(i)
+            sum = sum + x.size()
+            i = i + 1
+        }
+        return sum
+    }
+    func run_arms() -> Int {
+        var i = 0
+        var sum = 0
+        for x in self.shapes {
+            match x {
+                Circle(c) -> {
+                    self.hook(i)
+                    sum = sum + c.tag.upper().len()
+                }
+                Wide(w) -> {
+                    self.hook(i)
+                    sum = sum + w.marks.len()
+                }
+            }
+            i = i + 1
+        }
+        return sum
+    }
+    func run_opts() -> Int {
+        var i = 0
+        var sum = 0
+        for x in self.opts {
+            self.hook(i)
+            sum = sum + osz(x)
+            i = i + 1
+        }
+        return sum
+    }
+    func run_holders() -> Int {
+        var i = 0
+        var sum = 0
+        for h in self.holders {
+            self.hook(i)
+            sum = sum + h.shape.size() + h.note.upper().len()
+            i = i + 1
+        }
+        return sum
+    }
+    func run_ledgers() -> Int {
+        var i = 0
+        var sum = 0
+        for l in self.ledgers {
+            self.hook(i)
+            sum = sum + tl(l.t) * 100 + l.fills[0]
+            i = i + 1
+        }
+        return sum
+    }
+    func run_rows() -> Int {
+        var i = 0
+        var sum = 0
+        for h in self.rows[0].xs {
+            self.hook(i)
+            sum = sum + h.shape.size() + h.note.upper().len()
+            i = i + 1
+        }
+        return sum
+    }
+    func run_crate(c: shared Shelf) -> Int {
+        var i = 0
+        var sum = 0
+        for h in c.xs {
+            self.hook(i)
+            sum = sum + h.shape.size() + h.note.upper().len()
+            i = i + 1
+        }
+        return sum
+    }
+    func run_columns() -> Int {
+        var i = 0
+        var sum = 0
+        for h in self.columns[0].xs {
+            self.hook(i)
+            sum = sum + h.shape.size() + h.note.upper().len()
+            i = i + 1
+        }
+        return sum
+    }
+    func run_left() -> Int {
+        var i = 0
+        var sum = 0
+        for x in self.shapes {
+            self.hook(i)
+            sum = sum + x.size()
+            if i == 0 { break }
+            i = i + 1
+        }
+        return sum
+    }
+    func run_twice() -> Int {
+        var i = 0
+        var sum = 0
+        for x in self.shapes {
+            for y in self.shapes {
+                self.hook(i)
+                sum = sum + x.size() + y.size()
+            }
+            i = i + 1
+        }
+        return sum
+    }
+}
+var store = Store()
+-- the element of the round, then the one after it
+func swap_shapes(i: Int) {
+    store.shapes[i] = Wide(i + 50)
+    if i + 1 < 3 { store.shapes[i + 1] = Circle(i + 60) }
+}
+-- a large implementor changed where it is, a small one replaced
+func rename_shapes(i: Int) {
+    store.shapes[1].rename(name(1000 + i))
+    store.shapes[2] = Circle(70)
+}
+func change_opts(i: Int) {
+    store.opts[i] = null
+    if i == 0 {
+        store.opts.push(Circle(80))
+        store.opts[2] = Wide(81)
+    }
+}
+func change_holders(i: Int) {
+    store.holders[i] = Holder(i + 90)
+    if i + 1 < 3 { store.holders[i + 1].shape = Wide(i + 95) }
+    -- the loop has finished with the first element
+    if i == 2 { val gone = store.holders.remove(0) }
+}
+func change_ledgers(i: Int) {
+    store.ledgers[i].t = Tree.Leaf(name(i + 7))
+    store.ledgers[1].fills[0] = 40 + i
+}
+func grow_rows(i: Int) {
+    for k in range(40) { store.rows.push(Shelf()) }
+    store.rows[0].xs[i] = Holder(i + 20)
+    if i + 1 < 3 { store.rows[0].xs[i + 1].shape = Wide(i + 30) }
+}
+-- the array behind a handle the method was given
+func change_crate(i: Int) {
+    store.crate.xs[i] = Holder(i + 20)
+    -- the last element holds a large implementor that owns a list
+    if i == 1 { store.crate.xs[2] = Holder(40) }
+}
+-- the array in a list laid out by column: the list grows and loses an
+-- element under the loop (the loop holds no place there, #2136)
+func change_columns(i: Int) {
+    if i == 0 { for k in range(40) { store.columns.push(Shelf()) } }
+    if i == 1 { store.columns.insert(1, Shelf()) }
+    if i == 2 { val gone = store.columns.pop() }
+}
+func main() {
+    store.hook = swap_shapes
+    println("shapes {store.run_shapes()}")
+    println("arms {store.run_arms()}")
+    println("left {store.run_left()}")
+    println("twice {store.run_twice()}")
+    store.hook = rename_shapes
+    println("renamed {store.run_shapes()}")
+    store.hook = change_opts
+    println("opts {store.run_opts()} {store.opts.len()}")
+    store.hook = change_holders
+    println("holders {store.run_holders()} {store.holders.len()}")
+    store.hook = change_ledgers
+    println("ledgers {store.run_ledgers()}")
+    store.hook = grow_rows
+    println("rows {store.run_rows()} {store.rows.len()}")
+    val crate = shared Shelf()
+    crate.xs[2].shape = Wide(9)
+    store.crate = crate
+    store.hook = change_crate
+    println("crate {store.run_crate(crate)}")
+    store.hook = change_columns
+    println("columns {store.run_columns()} {store.columns.len()}")
+}

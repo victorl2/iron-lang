@@ -1,11 +1,12 @@
 -- #2136: a loop over a bounded vector that is a part of the variable of an
--- enclosing loop nothing keeps (an element of an array of fixed size that
--- holds an interface value: the copy such a loop reads owns nothing yet).
--- The variable of the outer loop may name what a round released, so the
--- inner loop takes no copy that owns what those bytes name: counting them
--- would release, when the inner loop is left, what is freed already.
+-- enclosing loop over an array of fixed size whose elements hold an
+-- interface value. Until the outer loop held the places of those parts
+-- nothing kept its variable, and the inner loop took no copy of bytes that
+-- might name what a round released. The outer loop keeps what its elements
+-- own now, so the inner loop owns its copy as well.
 -- Rejected where the checker runs; a default build of the function
--- without the hint reads freed memory and frees nothing twice.
+-- without the hint runs clean and reads what the vector held when the
+-- inner loop started.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape { readonly func size() -> Int }
 object Dot impl Shape {

@@ -7570,7 +7570,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 break;
             }
-            if (gname && ((strcmp(gname, "$loop_pin") == 0 && instr->call.arg_count == 1) ||
+            if (gname && ((strcmp(gname, "$loop_pin") == 0 &&
+                           (instr->call.arg_count == 1 || instr->call.arg_count == 2)) ||
                           ((strcmp(gname, "$loop_unpin_at") == 0 ||
                             strcmp(gname, "$loop_unpin_rest") == 0) && instr->call.arg_count == 2))) {
                 /* The pins of the copy a loop over an array of fixed size
@@ -7629,6 +7630,62 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "}\n");
                 }
                 iron_strbuf_free(&walk);
+                /* The places of the parts the loop holds (LOOP_COPY_HOLDS):
+                 * an interface value, or an enum whose copy makes another
+                 * value, in the bytes of an element is held where the
+                 * array keeps it, by the address of the same part in the
+                 * slot (emit_parts_holds, as for the round of a loop over
+                 * a list, #2326). The holds of an element end after its
+                 * pins: what was parked for them is released when nothing
+                 * of it is pinned. */
+                bool holds = start ? instr->call.arg_count == 2 : instr->call.loop_holds;
+                if (holds) {
+                    Iron_StrBuf hw = iron_strbuf_create(256);
+                    emit_parts_holds(ctx, &hw, kt->array.elem, "(*_rat).data[_at]", "(*_rkey).data[_at]",
+                                     start, NULL);
+                    if (hw.len == 0) {
+                        /* No part of an element releases anything (an
+                         * interface whose implementors own nothing). */
+                        iron_strbuf_free(&hw);
+                        break;
+                    }
+                    if (start && !emit_vid_is_storage_path(fn, instr->call.args[1])) {
+                        /* The array is read from no storage this function
+                         * can name (hir_to_lir.c asks the same question,
+                         * value_reads_storage): a hold on a copy would
+                         * keep nothing. The loop has its pins: a release
+                         * that frees what an element owns stops there. The
+                         * ends find no hold and release nothing. */
+                        iron_strbuf_free(&hw);
+                        break;
+                    }
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "{ %s *_rkey = (%s *)", ktc, ktc);
+                    emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ";\n");
+                    emit_indent(sb, ind);
+                    if (start) {
+                        iron_strbuf_appendf(sb, "  %s *_rat = (%s *)", ktc, ktc);
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ";\n");
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "  for (int64_t _at = 0; _at < (int64_t)(*_rkey).len; _at++) {\n%s",
+                                            iron_strbuf_get(&hw));
+                    } else {
+                        iron_strbuf_appendf(sb, "  int64_t _at = (int64_t)(");
+                        emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, ");\n");
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, rest ? "  for (; _at >= 0 && _at < (int64_t)(*_rkey).len; _at++) {\n%s"
+                                                     : "  if (_at >= 0 && _at < (int64_t)(*_rkey).len) {\n%s",
+                                            iron_strbuf_get(&hw));
+                    }
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "  }\n");
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "}\n");
+                    iron_strbuf_free(&hw);
+                }
                 break;
             }
             if (gname && ((strcmp(gname, "$parts_hold") == 0 && instr->call.arg_count == 3) ||

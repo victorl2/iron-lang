@@ -5934,11 +5934,25 @@ a list changed under a loop; where borrow checking is on it is `E0377`.
 What an element owns is let go when its round ends, so a change of an
 element the loop has finished with is not stopped.
 
-Not kept yet in a loop over an array or a bounded vector: an element
-that is or holds an interface value, and one where an enum whose
-payloads are not all held by a count (a recursive enum, a payload with a
-list or a lock) comes with a part that is not copied (that lock, a list,
-a `Box`).
+An element that is or holds an interface value, and one where an enum
+whose payloads are not all held by a count (a recursive enum, a payload
+with a list or a lock) comes with a part that is not copied (that lock,
+a list, a `Box`), is kept in the same way, and the loop also holds the
+place of every such interface value and enum where the array keeps it.
+A value that is replaced there, alone or with the element or the array
+around it, is released when the round of its element ends or when the
+loop is left, and the variable reads it until then. An operation that
+would hand such a value to another owner while the loop has still to
+read it stops the program: `pop()` and `remove(i)` of that element,
+from the vector or from a list the array lies in, and `take()` of an
+optional that holds the value. A list the array lies in may grow, and
+its other elements may be inserted and removed; clearing it or giving
+it another value stops the program. Where the array is a parameter
+taken by value, the result of a call, or lies in a `layout: soa` list,
+the loop keeps what its elements own and holds no place: replacing an
+element that owns a list, a `Box` or a large implementor of an
+interface while the loop has still to read it stops the program. Where
+borrow checking is on, each of these is `E0377`.
 <!-- /unreleased -->
 <!-- released:
 before. Not kept yet: the variable of a loop over an array of fixed size
