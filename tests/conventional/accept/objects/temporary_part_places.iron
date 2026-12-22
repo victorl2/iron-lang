@@ -1,0 +1,208 @@
+-- A place inside a temporary is used where it lies (#2655). The rows are
+-- the kinds of temporary, the columns the ways a part of one is used:
+--
+--   temporary                         use of the part
+--   an array of fixed size            a method that changes it
+--   a bounded vector                  a method that reads it
+--   an object (a field)               a method of its interface that changes it
+--   an object in an object            lent to a function
+--   a constructed object              a number read through two steps
+--   an array of interface values      a String read through two steps
+--   an array of arrays                a list moved out of it for a loop
+--   an array that is a field          in a condition
+--
+-- Every ticket has a number of its own and a `drop` block that prints it:
+-- a ticket that is dropped twice, or a change that is made to a copy,
+-- shows in the output.
+
+nocopy object Ticket {
+    var id: Int
+    var fills: [Int]
+    init(id: Int) {
+        self.id = id
+        self.fills = [id, id + 1]
+    }
+    drop { println("  close {self.id} ({self.fills.len()} fills)") }
+}
+
+interface Priced {
+    readonly func label() -> String
+    func reprice(id: Int)
+}
+
+object Order impl Priced {
+    var ticket: Ticket
+    var note: String
+    init(id: Int) {
+        self.ticket = Ticket(id)
+        self.note = "order {id} with a note long enough for the heap"
+    }
+    func replace(id: Int) { self.ticket = Ticket(id) }
+    func replaced(id: Int) -> Int {
+        self.ticket = Ticket(id)
+        return id
+    }
+    readonly func id() -> Int { return self.ticket.id }
+    readonly func label() -> String { return self.note.upper() }
+    func reprice(id: Int) {
+        self.note = "repriced {id} with a note long enough for the heap"
+        self.ticket = Ticket(id)
+    }
+    func absorb(other: Order) { self.ticket = Ticket(self.ticket.id + other.ticket.id) }
+}
+
+object Desk {
+    var lead: Order
+    var pair: [Order; 2]
+    var queue: [Order; <=3]
+    var quotes: [Priced; 2]
+    var history: [Int]
+    init(base: Int) {
+        self.lead = Order(base)
+        self.pair = [Order(base + 1), Order(base + 2)]
+        self.queue = [Order(base + 3)]
+        self.quotes = [Order(base + 4), Order(base + 5)]
+        self.history = [base, base, base]
+    }
+}
+
+object Floor {
+    var desk: Desk
+    init(base: Int) { self.desk = Desk(base) }
+}
+
+func pair(base: Int) -> [Order; 2] { return [Order(base), Order(base + 1)] }
+func queue(base: Int) -> [Order; <=4] { return [Order(base), Order(base + 1)] }
+func desk(base: Int) -> Desk { return Desk(base) }
+func floor(base: Int) -> Floor { return Floor(base) }
+func quotes(base: Int) -> [Priced; 2] { return [Order(base), Order(base + 1)] }
+func grid(base: Int) -> [[Order; 2]; 2] {
+    return [[Order(base), Order(base + 1)], [Order(base + 2), Order(base + 3)]]
+}
+
+func show(o: Order) { println("  shown {o.ticket.id}") }
+func show_both(a: Order, b: Order) { println("  shown {a.ticket.id} and {b.ticket.id}") }
+
+func changing() {
+    println("fixed array, changed")
+    pair(100)[1].replace(109)
+    println("bounded vector, changed")
+    queue(110)[1].replace(119)
+    println("field, changed")
+    desk(120).lead.replace(129)
+    println("object in object, changed")
+    floor(130).desk.lead.replace(139)
+    println("constructed, changed")
+    Desk(140).pair[1].replace(149)
+    println("array of arrays, changed")
+    grid(150)[1][0].replace(159)
+    println("array field, changed")
+    desk(160).pair[0].replace(169)
+    println("bounded field, changed")
+    floor(170).desk.queue[0].replace(179)
+}
+
+func reading() {
+    println("fixed array, read")
+    println("  id {pair(200)[1].id()}")
+    println("bounded vector, read")
+    println("  id {queue(210)[0].id()}")
+    println("field, read")
+    println("  id {desk(220).lead.id()}")
+    println("object in object, read")
+    println("  id {floor(230).desk.pair[1].id()}")
+    println("constructed, read")
+    println("  id {Floor(240).desk.lead.id()}")
+    println("array of arrays, read")
+    println("  id {grid(250)[0][1].id()}")
+}
+
+func through_interface() {
+    println("interface array, changed")
+    quotes(300)[1].reprice(309)
+    println("interface array, read")
+    println("  {quotes(310)[0].label()}")
+    println("interface field, changed")
+    desk(320).quotes[0].reprice(329)
+    println("interface field, read")
+    println("  {floor(330).desk.quotes[1].label()}")
+}
+
+func lent() {
+    println("fixed array, lent")
+    show(pair(400)[1])
+    println("bounded vector, lent")
+    show(queue(410)[0])
+    println("field, lent")
+    show(desk(420).lead)
+    println("two parts, lent")
+    show_both(pair(430)[0], floor(440).desk.pair[1])
+    println("part lent to a method of a part")
+    pair(450)[0].absorb(queue(460)[1])
+}
+
+func read_through() {
+    println("number through two steps")
+    println("  {pair(500)[1].ticket.id}")
+    println("number through four steps")
+    println("  {floor(510).desk.pair[0].ticket.id}")
+    println("string through two steps")
+    val note = desk(520).pair[1].note
+    println("  {note}")
+    println("string in a comparison")
+    println("  {desk(530).lead.note == floor(540).desk.lead.note}")
+    println("two numbers in a sum")
+    val total = pair(550)[0].replaced(558) + pair(560)[1].replaced(568)
+    println("  {total}")
+}
+
+func moved_list() {
+    println("list moved out for a loop")
+    for fill in pair(600)[1].ticket.fills {
+        println("  fill {fill}")
+    }
+    println("history moved out for a loop")
+    for h in floor(610).desk.history {
+        println("  history {h}")
+    }
+    println("length of a list in place")
+    println("  {desk(620).lead.ticket.fills.len()}")
+}
+
+func first_id(of_pair: Bool) -> Int {
+    if of_pair { return pair(700)[0].ticket.id }
+    return desk(710).pair[1].id()
+}
+
+func closing(early: Bool) -> Int {
+    defer { pair(720)[1].replace(729) }
+    if early { return 1 }
+    println("  late")
+    return 2
+}
+
+func conditions() {
+    println("in a condition")
+    var rounds = 0
+    if rounds == 0 and pair(800)[1].id() > 0 { println("  taken") }
+    if rounds > 0 and pair(810)[1].id() > 0 { println("  not taken") }
+    while rounds < 2 and queue(820)[0].replaced(828 + rounds) > 0 { rounds = rounds + 1 }
+    println("in a loop")
+    for i in range(2) { pair(830)[i].replace(838 + i) }
+    println("returned")
+    println("  {first_id(true)} {first_id(false)}")
+    println("deferred")
+    println("  {closing(true)}")
+    println("  {closing(false)}")
+}
+
+func main() {
+    changing()
+    reading()
+    through_interface()
+    lent()
+    read_through()
+    moved_list()
+    conditions()
+    println("done")
+}

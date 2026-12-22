@@ -1,11 +1,10 @@
 drop outer
 drop inner in is a long name that will not fit inline anywhere
-drop inner in is a long name that will not fit inline anywhere
 bound: in is a long name that will not fit inline anywhere
 idx: y is a long name that will not fit inline anywhere
+items len: 3
 drop outer
 drop inner in is a long name that will not fit inline anywhere
-items len: 3
 drop outer
 drop inner in is a long name that will not fit inline anywhere
 names idx: b is a long name that will not fit inline anywhere

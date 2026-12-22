@@ -1,0 +1,8 @@
+drop token 2 3
+drop token 1 3
+drop token 3 3
+mid
+drop token 12 3
+drop token 11 3
+drop token 13 3
+end

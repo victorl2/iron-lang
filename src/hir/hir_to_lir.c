@@ -5147,13 +5147,101 @@ static IronHIR_Expr **place_temp_handle(IronHIR_Expr *place) {
  * for a loan kept for a body), like any temporary something is lent
  * from. place_handle_end puts the expression back: the tree is lowered
  * again where a `defer` runs on another way out. */
-typedef struct { IronHIR_Expr **at; IronHIR_Expr *expr; } PlaceHandle;
+typedef struct {
+    IronHIR_Expr **at;
+    IronHIR_Expr *expr;
+    /* The slot of a temporary the caller has to drop when the operation
+     * that used the place is done (place_temp_root), or INVALID. */
+    IronLIR_ValueId owed;
+    Iron_Type *owed_type;
+} PlaceHandle;
 
-static PlaceHandle place_handle_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, bool scoped,
-                                      Iron_Span span) {
-    PlaceHandle ph = { NULL, NULL };
+/* The temporary a place lies in the bytes of: `mkf()[1]` of an array of
+ * fixed size or a bounded vector a call returned, `make().one.f`,
+ * `Rack(1).fixed[0]`, and whatever is reached from there
+ * (`make().one.ws[0]`). The step above the temporary is a field of an
+ * object or tuple value or an element of an inline array, so the place has
+ * an address once the temporary is in a slot. Lowered as a read instead,
+ * each step copied its part out of the temporary and dropped the
+ * temporary, so a method ran on a copy: what it replaced was dropped once
+ * through the copy and again with a second copy of the same part, and a
+ * `nocopy` part was copied by a method that only read it (#2655).
+ *
+ * Returns where `place` holds the expression of the temporary, or NULL: a
+ * place that starts at a binding, one behind a pointer, a view or a handle,
+ * an element of a temporary list (its elements are not in the bytes of the
+ * list), a temporary that owns nothing (a copy of its part is the part),
+ * and a part of a tuple that is being taken apart, which moves. */
+static IronHIR_Expr **place_temp_root(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place) {
+    if (!place || iron_hir_expr_is_place(place)) return NULL;
+    IronHIR_Expr *e = place;
+    IronHIR_Expr **at = NULL;
+    for (int guard = 0; e && guard < 64; guard++) {
+        IronHIR_Expr **child = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? &e->field_access.object
+                             : e->kind == IRON_HIR_EXPR_INDEX ? &e->index.array
+                             : e->kind == IRON_HIR_EXPR_CAST ? &e->cast.value : NULL;
+        if (!child) break;
+        IronHIR_Expr *c = *child;
+        if (!c || !c->type) return NULL;
+        Iron_TypeKind ck = c->type->kind;
+        if (ck == IRON_TYPE_PTR || ck == IRON_TYPE_VIEW || ck == IRON_TYPE_RC ||
+            ck == IRON_TYPE_WEAK_RC)
+            return NULL;
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS && ck == IRON_TYPE_TUPLE &&
+            iron_hir_tuple_temp_moves(c))
+            return NULL;
+        /* Whether this step stays in the bytes of what it is taken from. */
+        bool in_bytes = e->kind == IRON_HIR_EXPR_FIELD_ACCESS
+            ? ck == IRON_TYPE_OBJECT || ck == IRON_TYPE_TUPLE
+            : e->kind == IRON_HIR_EXPR_INDEX
+            ? ck == IRON_TYPE_ARRAY && !type_is_owned_list(c->type)
+            : false;
+        at = in_bytes ? child : NULL;
+        e = c;
+    }
+    if (!at || *at != e) return NULL;   /* the step above the temporary leaves its bytes */
+    if (e->kind == IRON_HIR_EXPR_STRING_LIT || e->kind == IRON_HIR_EXPR_IDENT ||
+        e->kind == IRON_HIR_EXPR_DEREF || iron_hir_expr_is_borrowed_elem(e))
+        return NULL;
+    if (type_is_rc_like(e->type) || !type_needs_drop(e->type, ctx->program)) return NULL;
+    return at;
+}
+
+/* Whether `place`, or a part of the temporary on the way to it, was
+ * evaluated ahead of its statement for a `try` (try_walk): its value waits
+ * in a slot of its own and is read from there, as the copy it is. The
+ * temporary itself may wait: it is taken from its slot once. */
+static bool place_part_waits(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *place,
+                             const IronHIR_Expr *root) {
+    if (arrlen(ctx->try_hoists) == 0) return false;
+    const IronHIR_Expr *e = place;
+    for (int guard = 0; e && e != root && guard < 64; guard++) {
+        for (ptrdiff_t i = 0; i < arrlen(ctx->try_hoists); i++)
+            if (ctx->try_hoists[i].expr == e) return true;
+        e = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
+          : e->kind == IRON_HIR_EXPR_INDEX ? e->index.array
+          : e->kind == IRON_HIR_EXPR_CAST ? e->cast.value : NULL;
+    }
+    return false;
+}
+
+typedef enum {
+    PLACE_TEMP_NONE,        /* a place in a temporary is read out of it */
+    PLACE_TEMP_READ,        /* the temporary is dropped when the read is done */
+    PLACE_TEMP_STATEMENT    /* it lasts through the statement */
+} PlaceTempUse;
+
+static PlaceHandle place_root_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, bool scoped,
+                                    bool handles, PlaceTempUse temporaries, Iron_Span span) {
+    PlaceHandle ph = { NULL, NULL, IRON_LIR_VALUE_INVALID, NULL };
     if (!place || !ctx->current_block || block_is_terminated(ctx->current_block)) return ph;
-    IronHIR_Expr **at = place_temp_handle(place);
+    IronHIR_Expr **at = handles ? place_temp_handle(place) : NULL;
+    bool in_temp = false;
+    if (!at && temporaries != PLACE_TEMP_NONE) {
+        at = place_temp_root(ctx, place);
+        if (at && place_part_waits(ctx, place, *at)) at = NULL;
+        in_temp = at != NULL;
+    }
     if (!at) return ph;
     IronHIR_Expr *he = *at;
     IronLIR_ValueId hv = lower_expr(ctx, he);
@@ -5166,12 +5254,24 @@ static PlaceHandle place_handle_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, 
     hmput(ctx->var_alloca_map, vid, slot);
     if (scoped && ctx->drop_stacks && ctx->defer_depth > 0) {
         IronLIR_DropEntry owner = {0};
-        owner.alloca_id = hv;
+        owner.alloca_id = in_temp ? slot : hv;
         owner.object_type = he->type;
-        owner.is_direct_value = true;
+        owner.is_direct_value = !in_temp;
         arrput(ctx->drop_stacks[ctx->defer_depth - 1], owner);
-    } else {
+    } else if (!in_temp) {
         register_statement_temp(ctx, he->type, hv, span);
+    } else if (temporaries == PLACE_TEMP_STATEMENT || iron_type_lent_part(he->type) != NULL) {
+        /* A temporary is dropped where it is kept, with what the
+         * operation left in it. One a call was lent a part of lasts
+         * through the statement, like any temporary something is lent
+         * from: what the call returns may still read it (a view of the
+         * part, an element `get` lends, a pinned table). So does one that
+         * is lent by address when it is used whole (note_owned_temp). */
+        register_statement_temp(ctx, he->type, slot, span);
+    } else {
+        /* One a value was read out of is dropped when the read is done. */
+        ph.owed = slot;
+        ph.owed_type = he->type;
     }
     ph.at = at;
     ph.expr = he;
@@ -5179,8 +5279,66 @@ static PlaceHandle place_handle_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, 
     return ph;
 }
 
+static PlaceHandle place_handle_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, bool scoped,
+                                      Iron_Span span) {
+    return place_root_begin(ctx, place, scoped, true, PLACE_TEMP_NONE, span);
+}
+
 static void place_handle_end(PlaceHandle ph) {
     if (ph.at) *ph.at = ph.expr;
+}
+
+/* The operation that used a place in a temporary is done: the temporary
+ * is dropped unless it lasts through the statement. */
+static void place_temp_done(HIR_to_LIR_Ctx *ctx, PlaceHandle ph, Iron_Span span) {
+    if (ph.owed != IRON_LIR_VALUE_INVALID) emit_drop_glue_call(ctx, ph.owed, span);
+}
+
+
+/* An argument that is a part of a temporary (`show(mkf()[1])`,
+ * `w.take(make().one)`): the temporary is kept in a slot until the
+ * statement ends and the argument is the place in it, lent as a part of a
+ * local is. Read out of the temporary, the part was copied for the call
+ * and the copy dropped after it, which for a part that holds a `nocopy`
+ * object ran its `drop` block twice (#2655). */
+static PlaceHandle temp_place_lend(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, Iron_Span span) {
+    return place_root_begin(ctx, place, false, false, PLACE_TEMP_STATEMENT, span);
+}
+
+/* A value read out of a part of a temporary: the temporary is kept in a
+ * slot for the read. */
+static PlaceHandle temp_place_read(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, Iron_Span span) {
+    return place_root_begin(ctx, place, false, false, PLACE_TEMP_READ, span);
+}
+
+/* A value read out of a place that the reader will own: the copy a read
+ * off a temporary takes (take_from_owned_temp). */
+static IronLIR_ValueId own_part_read(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v, Iron_Type *t,
+                                     Iron_Span span) {
+    if (v == IRON_LIR_VALUE_INVALID || !t || !ctx->current_block ||
+        block_is_terminated(ctx->current_block))
+        return v;
+    if (type_is_rc_like(t)) {
+        emit_rc_retain_for_type(ctx, t, v, span);
+    } else if (type_needs_copy_fixup(t, ctx->program)) {
+        IronLIR_ValueId tmp = emit_alloca_in_entry(ctx, t, "__copy", span);
+        iron_lir_store(ctx->current_func, ctx->current_block, tmp, v, span);
+        emit_lifecycle_glue_call(ctx, "$copy", tmp, span);
+        v = iron_lir_load(ctx->current_func, ctx->current_block, tmp, t, span)->id;
+    }
+    return v;
+}
+
+/* Whether `e` is read through two or more steps (fields, elements). */
+static bool place_has_two_steps(const IronHIR_Expr *e) {
+    int steps = 0;
+    for (int guard = 0; e && guard < 64; guard++) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) { steps++; e = e->field_access.object; }
+        else if (e->kind == IRON_HIR_EXPR_INDEX) { steps++; e = e->index.array; }
+        else if (e->kind == IRON_HIR_EXPR_CAST) e = e->cast.value;
+        else break;
+    }
+    return steps >= 2;
 }
 
 /* A var argument supplies storage. Identifiers use the binding's slot,
@@ -5904,6 +6062,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 arrput(args, av);
                 continue;
             }
+            /* A part of a temporary is lent where it lies (#2655). */
+            PlaceHandle arg_temp = temp_place_lend(ctx, expr->call.args[i], expr->call.args[i]->span);
             av = lower_expr(ctx, expr->call.args[i]);
             /* An owned temporary is noted with its own type, before it is
              * wrapped for a T? parameter: the drop slot was typed T and
@@ -5922,6 +6082,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                                      callee_hf && !callee_hf->is_library_decl
                                                      ? callee_hf->name : NULL),
                               &slot, span);
+            place_handle_end(arg_temp);
             IronLIR_ValueId wrapped = coerce_to_optional(ctx, av, pt, span);
             if (lent) mark_address_argument(ctx, &by_addr_flags, expr->call.arg_count, i);
             av = lent && wrapped == av ? slot : wrapped;
@@ -7436,6 +7597,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 arrput(args, av);
                 continue;
             }
+            /* A part of a temporary is lent where it lies (#2655). */
+            PlaceHandle arg_temp = temp_place_lend(ctx, ae, ae->span);
             av = lower_expr(ctx, ae);
             IronLIR_ValueId slot = av;
             if (callee_tf ? lent_parameter(callee_tf, pi) :
@@ -7448,6 +7611,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                                      callee_tf && !callee_tf->is_library_decl
                                                      ? callee_tf->name : NULL),
                               &slot, span);
+            place_handle_end(arg_temp);
             IronLIR_ValueId original = av;
             /* A `T?` parameter takes a T argument (or null) wrapped, as a
              * function call does: `w.show("x")` and `T("t")` through an
@@ -8558,13 +8722,83 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     }
     /* The receiver of a method is a place: one behind a handle that an
      * expression made is reached through that handle (#2029). */
-    PlaceHandle recv_handle = { NULL, NULL };
-    if (expr && expr->kind == IRON_HIR_EXPR_METHOD_CALL)
-        recv_handle = place_handle_begin(ctx, expr->method_call.object,
-                                         expr->method_call.scoped_loan, expr->span);
+    PlaceHandle recv_handle = { NULL, NULL, IRON_LIR_VALUE_INVALID, NULL };
+    if (expr && expr->kind == IRON_HIR_EXPR_METHOD_CALL) {
+        /* So is one in the bytes of a temporary (#2655), for a method of
+         * the program or the library: an operation lowering wrote
+         * (`$expect`, `$take`, `$copy`) reads its receiver as the value
+         * it is. */
+        bool written = !expr->method_call.method || expr->method_call.method[0] == '$';
+        recv_handle = place_root_begin(ctx, expr->method_call.object,
+                                       expr->method_call.scoped_loan, true,
+                                       written ? PLACE_TEMP_NONE : PLACE_TEMP_STATEMENT,
+                                       expr->span);
+    }
+    /* A value read through several steps off a temporary (`make().one.f.n`,
+     * `mkf()[1].tok.n`) is read where it lies in the temporary, which is
+     * kept until the statement ends, and the reader owns a copy of that
+     * value alone. Step by step, each part on the way was copied out of
+     * the temporary before it, `nocopy` parts included, and dropped again
+     * (#2655). A list that is read off a temporary moves out of it and
+     * keeps the lowering it has. */
+    bool part_read = false;
+    if (expr && !recv_handle.at &&
+        (expr->kind == IRON_HIR_EXPR_FIELD_ACCESS || expr->kind == IRON_HIR_EXPR_INDEX) &&
+        expr->type && !type_is_owned_list(expr->type) && place_has_two_steps(expr)) {
+        recv_handle = temp_place_read(ctx, expr, expr->span);
+        part_read = recv_handle.at != NULL;
+    }
+    /* A list read through several steps off a temporary
+     * (`make().one.items`, `mkf()[1].tok.buf`) moves out of where it lies
+     * in the temporary, which is left with an empty list to drop: lists
+     * are never duplicated (take_from_owned_temp does the same for a
+     * field of the temporary itself). */
+    if (expr && !recv_handle.at && expr->type && type_is_owned_list(expr->type) &&
+        (expr->kind == IRON_HIR_EXPR_FIELD_ACCESS || expr->kind == IRON_HIR_EXPR_INDEX)) {
+        bool field = expr->kind == IRON_HIR_EXPR_FIELD_ACCESS;
+        IronHIR_Expr *base = field ? expr->field_access.object : expr->index.array;
+        Iron_TypeKind bk = base && base->type ? base->type->kind : IRON_TYPE_ERROR;
+        bool in_bytes = field ? bk == IRON_TYPE_OBJECT
+                              : bk == IRON_TYPE_ARRAY && !type_is_owned_list(base->type);
+        PlaceHandle from = { NULL, NULL, IRON_LIR_VALUE_INVALID, NULL };
+        if (in_bytes) from = temp_place_read(ctx, base, expr->span);
+        if (from.at) {
+            IronLIR_ValueId bv = lower_expr(ctx, base);
+            IronLIR_ValueId lv = IRON_LIR_VALUE_INVALID;
+            if (bv != IRON_LIR_VALUE_INVALID && ctx->current_block &&
+                !block_is_terminated(ctx->current_block)) {
+                IronLIR_ValueId idx = field ? IRON_LIR_VALUE_INVALID
+                                            : lower_expr(ctx, expr->index.index);
+                if (field || (idx != IRON_LIR_VALUE_INVALID && ctx->current_block &&
+                              !block_is_terminated(ctx->current_block))) {
+                    lv = field
+                        ? iron_lir_get_field(ctx->current_func, ctx->current_block, bv,
+                                             expr->field_access.field, expr->type, expr->span)->id
+                        : iron_lir_get_index(ctx->current_func, ctx->current_block, bv, idx,
+                                             expr->type, expr->span)->id;
+                    IronLIR_ValueId empty =
+                        iron_lir_array_lit(ctx->current_func, ctx->current_block,
+                                           expr->type->array.elem, NULL, 0, expr->type,
+                                           expr->span)->id;
+                    if (field)
+                        iron_lir_set_field(ctx->current_func, ctx->current_block, bv,
+                                           expr->field_access.field, empty, expr->span);
+                    else
+                        iron_lir_set_index(ctx->current_func, ctx->current_block, bv, idx,
+                                           empty, expr->span);
+                }
+            }
+            place_handle_end(from);
+            place_temp_done(ctx, from, expr->span);
+            return lv;
+        }
+    }
     ptrdiff_t first = arrlen(ctx->statement_temps);
     IronLIR_ValueId result = lower_expr_inner(ctx, expr);
     place_handle_end(recv_handle);
+    if (part_read) result = own_part_read(ctx, result, expr->type, expr->span);
+    if (recv_handle.at) place_temp_done(ctx, recv_handle, expr->span);
+    if (part_read) return result;
     if (arrlen(ctx->statement_temps) <= first || !expr || !expr->type) return result;
     bool copy = expr->kind == IRON_HIR_EXPR_METHOD_CALL && expr->method_call.method &&
                 strcmp(expr->method_call.method, "$copy") == 0;
