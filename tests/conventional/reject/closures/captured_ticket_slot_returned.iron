@@ -1,0 +1,20 @@
+// expect: E0286 every build
+// An enum whose payload is a nocopy ticket, set by a lambda and returned
+// by the function that owns it (#2735).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+enum Slot { Empty, Full(Ticket) }
+func build() -> Slot {
+    var out: Slot = Slot.Empty
+    val days = [1, 2]
+    days.forEach(func(day: Int) { out = Slot.Full(Ticket(day)) })
+    return out
+}
+
+func main() {
+    var b = build()
+    println("built")
+}

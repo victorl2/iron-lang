@@ -1,0 +1,18 @@
+// expect: E0286 every build
+// The account holds a lock. A lambda replaces the local and the function
+// returns it: a copy would share the lock, which both owners destroy (#2735).
+object Account {
+    val balance: Mutex[Int]
+    val owner: String
+}
+func build() -> Account {
+    var out: Account = Account(Mutex(0), "first owner of the account, long enough")
+    val days = [1, 2]
+    days.forEach(func(day: Int) { out = Account(Mutex(day), "owner of the account, long enough {day}") })
+    return out
+}
+
+func main() {
+    var b = build()
+    println("built")
+}

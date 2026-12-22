@@ -706,7 +706,13 @@ function is lent for the duration of the call (6.7).<!-- unreleased --> A list t
 a spawn reads from the enclosing function still belongs to that function:
 `return xs` inside the lambda or the spawn is `E0328` as well, and
 `return xs.copy()` returns a copy. A captured value that is, holds or keeps
-a `nocopy` part is `E0286` there (6.7).<!-- /unreleased --> Growing or shrinking a
+a `nocopy` part is `E0286` there (6.7). The function that owns the list
+returns it as it returns any local: `return xs` moves the list to the
+caller, and a deferred block that runs after the return finds `xs` empty.
+A `var` that is or holds a `nocopy` part and that a lambda or a spawn captures
+cannot move out while they mention it, so `return x` of it is `E0286`
+(as `x.take()` is `E0338`, 6.8.1); a map or a set of such values is
+returned with `return m.take()`.<!-- /unreleased --> Growing or shrinking a
 list and writing an element require a `var` binding (`E0235`).
 `shared [T]` is a shared list (section 6.3). The list methods are listed in
 section 9.3.

@@ -1,0 +1,19 @@
+// expect: E0286 every build
+// A map of nocopy tickets that a lambda fills, returned by name by the
+// function that owns it: `return out.take()` moves it (#2735).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+func build() -> Map[Int, Ticket] {
+    var out: Map[Int, Ticket] = Map()
+    val days = [1, 2]
+    days.forEach(func(day: Int) { out.put(day, Ticket(day)) })
+    return out
+}
+
+func main() {
+    var b = build()
+    println("built")
+}

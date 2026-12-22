@@ -1,0 +1,21 @@
+// expect: E0286 every build
+// A nocopy ticket that a lambda changes, returned where the function
+// gives an optional ticket: the lambda mentions it, so it cannot move out,
+// and a copy would close it twice (#2735).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+
+func build() -> Ticket? {
+    var out = Ticket(0)
+    val days = [1, 2]
+    days.forEach(func(day: Int) { out.id = day })
+    return out
+}
+
+func main() {
+    val b = build()
+    println("built {b != null}")
+}

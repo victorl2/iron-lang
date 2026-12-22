@@ -1,0 +1,24 @@
+// expect: E0286 every build
+// A lambda fills a local that holds a nocopy ticket, and the function
+// returns the local. The lambda mentions it, so it cannot move out, and a
+// copy would close the ticket twice (#2735).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+object Order {
+    val ticket: Ticket
+    val note: String
+}
+func build() -> Order {
+    var out: Order = Order(Ticket(0), "first note of the order, long enough")
+    val days = [1, 2]
+    days.forEach(func(day: Int) { out = Order(Ticket(day), "note of the order, long enough {day}") })
+    return out
+}
+
+func main() {
+    var b = build()
+    println("built")
+}

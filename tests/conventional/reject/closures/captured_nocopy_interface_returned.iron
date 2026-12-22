@@ -1,0 +1,21 @@
+// expect: E0286 every build
+// An interface value whose implementor is nocopy, captured by a lambda
+// and returned by the function that owns it (#2735).
+interface Feed { func id() -> Int }
+nocopy object Socket impl Feed {
+    var fd: Int
+    init(fd: Int) { self.fd = fd }
+    func id() -> Int { return self.fd }
+    drop { println("socket {self.fd} closed") }
+}
+func build() -> Feed {
+    var out: Feed = Socket(0)
+    val days = [1, 2]
+    days.forEach(func(day: Int) { out = Socket(day) })
+    return out
+}
+
+func main() {
+    var b = build()
+    println("built")
+}

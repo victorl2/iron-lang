@@ -1,0 +1,19 @@
+// expect: E0286 every build
+// An optional nocopy ticket that a lambda sets, returned by the function
+// that owns it (#2735).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+func build() -> Ticket? {
+    var out: Ticket? = null
+    val days = [1, 2]
+    days.forEach(func(day: Int) { out = Ticket(day) })
+    return out
+}
+
+func main() {
+    var b = build()
+    println("built")
+}
