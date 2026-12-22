@@ -3068,11 +3068,19 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
 
             /* Most array representations have a named length or backing store.
              * A fixed array or bounded vector stores its length and elements
-             * together. Reading one element can use its local directly when
-             * the receiver cannot change before the subscript below. */
-            bool indexed_bvec_load = false;
+             * together, and so does an object or a tuple that keeps one in a
+             * field. A value of such a type that is only there to be looked
+             * into (the vector an element is read from or written to, the
+             * object a field is read from) stands for the place it was read
+             * from: it is not copied out first. A copy reads every element,
+             * also the ones another turn of a parallel `for` is writing
+             * (#2418), and a variable captured by a closure, a task or a
+             * turn has no local to copy from (#2428). */
+            bool place_read = false;   /* read where it lies, at its one use */
+            bool place_unread = false; /* only names where a write goes */
             if (in->type && in->type->kind == IRON_TYPE_ARRAY) {
-                if (!in->type->array.is_bounded || in->kind != IRON_LIR_LOAD)
+                if (!in->type->array.is_bounded ||
+                    (in->kind != IRON_LIR_LOAD && in->kind != IRON_LIR_GET_FIELD))
                     continue;
                 /* SSA may point this ID at an alias of the actual load.
                  * Its phi slot can already be gone by the time C is emitted. */
@@ -3082,15 +3090,36 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                 ptrdiff_t use = hmgeti(use_site_pos, in->id);
                 if (use < 0) continue;
                 IronLIR_Instr *user = blk->instrs[use_site_pos[use].value];
-                if (user->kind != IRON_LIR_GET_INDEX || user->index.array != in->id)
+                if (user->kind == IRON_LIR_GET_INDEX && user->index.array == in->id)
+                    place_read = true;
+                else if (user->kind == IRON_LIR_SET_INDEX && user->index.array == in->id)
+                    /* The store goes to the vector's own storage, found from
+                     * this value's definition; the value is never read. */
+                    place_unread = true;
+                else
                     continue;
+            } else if (in->kind == IRON_LIR_LOAD && in->type &&
+                       (in->type->kind == IRON_TYPE_OBJECT || in->type->kind == IRON_TYPE_TUPLE) &&
+                       (ptrdiff_t)in->id < arrlen(fn->value_table) &&
+                       fn->value_table[in->id] == in &&
+                       iron_type_stores_inline_array(in->type)) {
+                ptrdiff_t use = hmgeti(use_site_pos, in->id);
+                IronLIR_Instr *user = use >= 0 ? blk->instrs[use_site_pos[use].value] : NULL;
+                if (user && user->kind == IRON_LIR_GET_FIELD && user->field.object == in->id)
+                    place_read = true;
+            }
+            if ((place_read || place_unread) && in->kind == IRON_LIR_LOAD) {
                 IronLIR_ValueId local = in->load.ptr;
                 if (local >= (IronLIR_ValueId)arrlen(fn->value_table)) continue;
                 IronLIR_Instr *slot = fn->value_table[local];
-                if (!slot || slot->kind != IRON_LIR_ALLOCA ||
-                    slot->alloca.global_name || slot->alloca.reference_param || slot->alloca.is_boxed)
+                if (!slot || slot->kind != IRON_LIR_ALLOCA) continue;
+                /* (The slot of a `var` parameter and of a local kept in a
+                 * cell are read through a macro; they belong to one call.) */
+                if (place_read && (slot->alloca.reference_param || slot->alloca.is_boxed))
                     continue;
-                indexed_bvec_load = true;
+                if (slot->alloca.alloc_type &&
+                    slot->alloca.alloc_type->kind != in->type->kind)
+                    continue;
             }
 
             /* Skip ordering hazard: if any memory-mutating instruction exists
@@ -3105,7 +3134,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                 if (up_idx >= 0) {
                     int use_pos = use_site_pos[up_idx].value;
                     bool hazard = false;
-                    for (int ki = ii + 1; ki < use_pos && !hazard; ki++) {
+                    for (int ki = ii + 1; ki < use_pos && !hazard && !place_unread; ki++) {
                         IronLIR_Instr *k = blk->instrs[ki];
                         if (instr_mutates_memory(k->kind)) {
                             hazard = true;
@@ -3120,7 +3149,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             }
 
             bool eligible = false;
-            if (indexed_bvec_load || instr_is_inline_expressible(in->kind)) {
+            if (place_read || place_unread || instr_is_inline_expressible(in->kind)) {
                 eligible = true;
                 /* GET_INDEX/GET_FIELD: if the object/array operand is a function
                  * parameter (not in value_table), emit_expr_to_buf's inline path
