@@ -39,6 +39,10 @@ cases run under valgrind when it is installed.
 With --windows the program is built for windows-x86_64 and run under
 Wine, with the runtime bundle tests/windows/winrt.py finds or builds
 (--runtime-cache=DIR); exit status 77 when that cannot be done here.
+This mode is run by hand and is not a test of the suite: it starts Wine
+once per case, about a thousand times with --quick, and where the init
+process does not reap orphans (a container whose first process is not an
+init) each start leaves an entry in the process table for good.
 
 Usage: compress_ops.py IRONC_BIN [--sanitize] [--valgrind] [--quick]
                        [--windows [--runtime-cache=DIR]]

@@ -3842,19 +3842,11 @@ if(Python3_EXECUTABLE)
             set_tests_properties(test_compress_ops_sanitized PROPERTIES
                 LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "compress_ops OK")
         endif()
-        # The same program built for windows-x86_64 and run under Wine,
-        # with the runtime bundle of this checkout: skipped (77) without
-        # Wine or such a runtime, as test_windows_broker_standin is, whose
-        # bundle it shares (RUN_SERIAL: never built by two tests at once).
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            add_test(NAME test_compress_ops_windows
-                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/compress/compress_ops.py
-                    $<TARGET_FILE:ironc> --windows --quick
-                    --runtime-cache=${CMAKE_BINARY_DIR}/windows-runtime)
-            set_tests_properties(test_compress_ops_windows PROPERTIES
-                LABELS "stdlib" TIMEOUT 3600 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
-                PASS_REGULAR_EXPRESSION "compress_ops OK")
-        endif()
+        # The same program built for windows-x86_64 runs under Wine with
+        # `compress_ops.py IRONC --windows --quick --runtime-cache=DIR`, by
+        # hand: it starts Wine once per case, about a thousand times, and
+        # on a machine whose init does not reap orphans every start leaves
+        # a process table entry behind. It is not a test of the suite.
         # Streaming decode beside the zstd, gzip and lz4 tools, by
         # processor time (tests/integration/compress/compress_perf.py).
         iron_perf_manual_test(perf_compress_decode LABELS stdlib PASS "compress_perf OK"
