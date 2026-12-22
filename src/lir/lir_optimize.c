@@ -6949,6 +6949,11 @@ static bool inline_loses_lent_pointer(IronLIR_Func *fn, IronLIR_Instr *call, Iro
         IronLIR_ValueId av = call->call.args[ai];
         if (av == IRON_LIR_VALUE_INVALID || av >= (IronLIR_ValueId)arrlen(fn->value_table)) continue;
         IronLIR_Instr *ad = fn->value_table[av];
+        /* The optional built around the address for a `?*T` parameter is
+         * lent in the same way (#2766). */
+        if (ad && ad->kind == IRON_LIR_CAST && ad->cast.value != IRON_LIR_VALUE_INVALID &&
+            ad->cast.value < (IronLIR_ValueId)arrlen(fn->value_table))
+            ad = fn->value_table[ad->cast.value];
         if (!ad || ad->kind != IRON_LIR_ADDR_OF) continue;
         lent = inline_place_is_lent(fn, ad->addr_of.target, 0);
     }

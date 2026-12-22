@@ -4646,6 +4646,21 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_view_default_matrix (OK|SKIPPED)")
     endif()
+    # An element of a list lent to a `?*T` parameter is lent as to a `*T`
+    # one (#2766): what is lent by who takes the pointer and what the callee
+    # does with it, each program once with `?*T` and once with `*T`, built
+    # in the default mode and run under valgrind; the two end alike, with
+    # no invalid read. One cell in eleven here; the whole matrix (matrix.py
+    # without --stride, and with --build-flag --release, --no-optimize,
+    # --debug) when the lend of a call changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_optional_ptr_lent_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/optional_ptr_lent/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/optional_ptr_lent_matrix -j 4 --stride 11)
+        set_tests_properties(test_optional_ptr_lent_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "optional_ptr_lent_matrix (OK|SKIPPED)")
+    endif()
     # The copy a loop over an array of fixed size or a bounded vector reads
     # owns what it copied (#2136): every kind of element such a copy is
     # made for, by container, where the array is, the route of the change,

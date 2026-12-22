@@ -1384,6 +1384,29 @@ static bool emit_val_is_checked_ptr_typed(IronLIR_Func *fn,
     Iron_Type *t = emit_get_value_type(fn, vid);
     return t && t->kind == IRON_TYPE_PTR && !t->ptr.is_unchecked;
 }
+/* The address a call argument lends: the ADDR_OF behind a checked pointer
+ * given to a `*T` parameter, or behind the optional built around it for a
+ * `?*T` parameter (*optional is set). The place it names decides whether
+ * the call pins a list and gives the pointer its own generation. */
+static IronLIR_Instr *emit_lent_addr_arg(IronLIR_Func *fn, IronLIR_ValueId av,
+                                         bool *optional) {
+    *optional = false;
+    IronLIR_Instr *ad = NULL;
+    if (emit_val_is_checked_ptr_typed(fn, av)) {
+        ad = emit_def_instr(fn, av);
+    } else {
+        Iron_Type *t = emit_get_value_type(fn, av);
+        IronLIR_Instr *cast = emit_def_instr(fn, av);
+        if (!t || t->kind != IRON_TYPE_NULLABLE || !t->nullable.inner ||
+            t->nullable.inner->kind != IRON_TYPE_PTR || t->nullable.inner->ptr.is_unchecked ||
+            !cast || cast->kind != IRON_LIR_CAST ||
+            !emit_val_is_checked_ptr_typed(fn, cast->cast.value))
+            return NULL;
+        ad = emit_def_instr(fn, cast->cast.value);
+        *optional = true;
+    }
+    return ad && ad->kind == IRON_LIR_ADDR_OF ? ad : NULL;
+}
 static const char *emit_checked_ptr_pointee_type_c(IronLIR_Func *fn,
                                                    IronLIR_ValueId vid,
                                                    EmitCtx *ctx) {
@@ -9849,13 +9872,17 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
          * outgrow) for the call; the pointer gets the pin's generation. */
         bool small_pins[16] = { false };
         int small_kinds[16] = { 0 };
+        bool small_opts[16] = { false };
         bool *lpinned = small_pins;
+        bool *lopt = small_opts;
         int *vkind = small_kinds;
         if (instr->call.arg_count > 16) {
             size_t n = (size_t)instr->call.arg_count;
             lpinned = iron_arena_alloc(ctx->arena, n * sizeof(*lpinned), _Alignof(bool));
+            lopt = iron_arena_alloc(ctx->arena, n * sizeof(*lopt), _Alignof(bool));
             vkind = iron_arena_alloc(ctx->arena, n * sizeof(*vkind), _Alignof(int));
-            if (!lpinned || !vkind) iron_oom_abort("argument pins");
+            if (!lpinned || !lopt || !vkind) iron_oom_abort("argument pins");
+            memset(lopt, 0, n * sizeof(*lopt));
         }
         for (int i = 0; i < instr->call.arg_count; i++) {
             IronLIR_ValueId av = instr->call.args[i];
@@ -9874,9 +9901,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 lv = emit_elem_list(ctx, fn, av, 0);
                 narrowed = emit_place_in_changeable_narrowed(fn, ctx, av, 0);
                 if (iface_refs && iface_refs[i]) narrowed = true;
-            } else if (emit_val_is_checked_ptr_typed(fn, av)) {
-                IronLIR_Instr *ad = emit_def_instr(fn, av);
-                if (ad && ad->kind == IRON_LIR_ADDR_OF) {
+            } else {
+                IronLIR_Instr *ad = emit_lent_addr_arg(fn, av, &lopt[i]);
+                if (ad) {
                     lv = emit_elem_list(ctx, fn, ad->addr_of.target, 0);
                     if (lv == IRON_LIR_VALUE_INVALID)
                         narrowed = emit_place_in_changeable_narrowed(fn, ctx, ad->addr_of.target, 0);
@@ -10343,9 +10370,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             }
             /* An element pointer into a pinned list: the pin's generation. */
             if (lpinned[i] && !(instr->call.args_by_addr && instr->call.args_by_addr[i]) && !(self_by_addr && i == 0)) {
+                /* Given to a `?*T` parameter, the pointer is the value of
+                 * an optional that is never null (#2766). */
+                if (lopt[i])
+                    iron_strbuf_appendf(sb, "(%s){ .value = ",
+                                        emit_type_to_c(emit_get_value_type(fn, arg_id), ctx));
                 iron_strbuf_appendf(sb, "(Iron_FatPtr){ .addr = (");
                 emit_expr_to_buf(sb, arg_id, fn, ctx, ctx->current_block_id, 0);
-                iron_strbuf_appendf(sb, ").addr, .gen = _lpg%u_%d }", (unsigned)instr->id, i);
+                iron_strbuf_appendf(sb, ")%s.addr, .gen = _lpg%u_%d }", lopt[i] ? ".value" : "",
+                                    (unsigned)instr->id, i);
+                if (lopt[i]) iron_strbuf_appendf(sb, ", .has_value = true }");
                 continue;
             }
             if (instr->call.self_through_handle && i == 0) {
