@@ -5833,7 +5833,15 @@ through it. A loop over `xs.view()`, `xs.view_mut()`, a slice of one, a
 `val` bound to one (or a `var` that is never assigned) or the result of a
 function that was given one holds `xs` as a loop over `xs` does: the loop variable is the element as it sits
 in `xs`. A function that loops over a view parameter holds what the call
-gives it a view of. An element assigned through a writable view
+gives it a view of.<!-- unreleased --> That includes what the function changes by code
+whose body the rule does not read (a method called through an interface):
+the call that gives the view is `E0377` when the variable of the loop is
+read after such a call in the same round, is lent to it or is read by a
+task. A function the call gives beside the view, which the loop runs, is
+held as when it makes the change by name: whatever the loop
+reads. A method or a function that loops over an array of fixed size or a
+bounded vector of its receiver or of a `var` parameter holds it against
+such a change in the same way.<!-- /unreleased --> An element assigned through a writable view
 (`m[i] = v` with `m` a `ViewMut` of `xs`) is an element of `xs` assigned.<!-- unreleased --> So it
 is for whoever is given the view: a function the code names, a method
 called through an interface, which is any of its implementations, and

@@ -1,0 +1,38 @@
+-- B3 (#2726): the variable of the loop over a view parameter is lent to the
+-- method called through an interface, which replaces the element and then
+-- reads what it was lent.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+interface Change { func take(h: Holder) -> Void }
+var xs: [Holder; <=4] = [Holder(1), Holder(2)]
+object Doer impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func take(h: Holder) -> Void {
+        xs[0] = Holder(8)
+        xs[1] = Holder(9)
+        println("{h.shape.label().upper()} {h.note}")
+    }
+}
+func walk(v: View[Holder], var c: Change) {
+    for s in v {
+        c.take(s)
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Doer()
+    walk(xs.view(), c)
+}

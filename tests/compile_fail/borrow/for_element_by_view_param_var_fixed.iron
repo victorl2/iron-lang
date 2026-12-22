@@ -1,0 +1,35 @@
+-- B3 (#2726): the view given to the function that loops over it is a `var`
+-- that was assigned, which has no one name: it may be a view of the array
+-- of fixed size whose elements the function replaces under its loop.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+var xs: [Holder; 2] = [Holder(1), Holder(2)]
+var zs: [Holder; 2] = [Holder(5), Holder(6)]
+func chg() {
+    xs[0] = Holder(8)
+    xs[1] = Holder(9)
+}
+func walk(v: View[Holder]) {
+    for s in v {
+        chg()
+        println("{s.shape.label().upper()} {s.note}")
+    }
+}
+//iron:borrow
+func main() {
+    var w = zs.view()
+    if xs.len() > 1 { w = xs.view() }
+    walk(w)
+}

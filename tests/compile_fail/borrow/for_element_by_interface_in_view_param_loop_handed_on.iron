@@ -1,0 +1,47 @@
+-- B3 (#2726): the view goes through a function that hands it on, and the
+-- function that loops over it is a method called through an interface. The
+-- call that names the list is the one in error.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+interface Change { func go() -> Void }
+var xs: [Holder] = [Holder(1), Holder(2)]
+object Doer impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+        xs[0] = Holder(8)
+        xs[1] = Holder(9)
+    }
+}
+interface Runner { func over(v: View[Holder], var c: Change) -> Void }
+object X impl Runner {
+    var n: Int
+    init() { self.n = 0 }
+    func over(v: View[Holder], var c: Change) -> Void {
+        for s in v {
+            c.go()
+            println("{s.shape.label().upper()} {s.note}")
+        }
+    }
+}
+func outer(v: View[Holder], var r: Runner, var c: Change) {
+    r.over(v, c)
+}
+//iron:borrow
+func main() {
+    var c: Change = Doer()
+    var r: Runner = X()
+    outer(xs.view(), r, c)
+}

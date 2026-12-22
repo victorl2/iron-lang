@@ -1,0 +1,36 @@
+-- B3 (#2726): as _function_given, with a lambda written at the call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+interface Change { func go() -> Void }
+var xs: [Holder] = [Holder(1), Holder(2)]
+object Doer impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+        xs[0] = Holder(8)
+        xs[1] = Holder(9)
+    }
+}
+var gc: Change = Doer()
+func walk(v: View[Holder], f: func() -> Void) {
+    for s in v {
+        f()
+        println("{s.shape.label().upper()} {s.note}")
+    }
+}
+//iron:borrow
+func main() {
+    walk(xs.view(), func() { gc.go() })
+}

@@ -8276,6 +8276,182 @@ What follows from the name, with no rule of its own:
   parameter, a view of a global or of a field of its receiver
   (`iter_during_visit`, `global_loop_of`, `view_arg_hold`).
 
+**A loop over a view parameter against a change made through an interface**
+(#2726). The clash above was listed for a change the callee makes by
+itself or by a function it calls by name. A change it makes by a method
+called through an interface was passed over: `routed_changes` gives what
+an implementation changes to the holds of views alone (`views_only`,
+#2376), because a loop over a list has a pin that stops the program, and
+the rule for the variable of a loop (`note_loop` in `borrow_operands.c`),
+which holds the element against such a call, has no place for a view
+parameter. A loop over a view parameter has no pin, and its variable is
+the bytes of the element where the caller's list has it, copied at the
+start of the round without a retain:
+
+```iron
+func walk(v: View[Holder], var c: Change) {
+    for s in v {
+        c.go()                  // Doer.go replaces xs[0]
+        println(s.note)         // reads what was released
+    }
+}
+walk(xs.view(), c)              // accepted, and read freed memory
+```
+
+So the `for` hold of such a loop (`Hold.view_loop`, set by `start_for`
+when the place of the iterable is rooted at a view parameter: the
+parameter, a slice of it, a `val` bound to it, and a list or an array in
+an element of it, `for s in v[0].arr`, `for s in h.items` in `for h in
+v`, which the rule for the variable of a loop cannot name either) is held
+to a routed change as a view is (`round_held`): `note_clashes` lists a clash "holds `v` in a loop while
+`xs` is changed", and the call that gives the view places it as any other
+clash of a loop (`clash_hold`, `held_view_of_fixed`), handed on through
+callers that pass their own view parameter, through methods and through
+`signature_clashes`. A routed change that lands under the parameter
+itself is reported in the function. The routes are those of `routed_of`:
+a method called through an interface by the function or by what it calls
+by name, and a `drop` or `copy` block that calls through one
+(`block_changes`).
+
+As for the loop over a list (manual 6.9.7), the rule waits for the
+variable: the hold counts for a call only when the variable of the loop,
+or a binding that views the element through it, is used after the call
+before the next round starts, is named in the receiver or an argument of
+the call (a lambda written there included), or is named in a task. That
+is asked of the rule for the variable of a loop
+(`iron_borrow_operand_round_reads_after`, "The variable of a loop over a
+view, for the callers" in `borrow_operands.c`), which walks the function
+once with the bindings that rule uses (`note_match`, `note_for`,
+`note_bound`) and a flow with one bit for each call written in the body
+of such a loop, set at the call, cleared where a round starts, read where
+a binding is used (`operands_used`, the uses of the rule itself). A loop
+over a part of the variable of another (`for s in h.items`) has rounds of
+its own, and a use of its variable is a use of the outer one as well
+(`ViewMatch.outer_round`). A loop over an array of fixed size or a bounded
+vector that is not a view walks the elements as they were when it was
+entered (#2288): its bits are cleared where the loop is entered and not
+where a round starts, so a use in any later round follows the call, as
+the manual says for such a loop. A loop over a view made out of the
+variable of another (`for s in h.parts.view()`, a slice of one) reads
+that variable where it sits on every round: the start of each of its
+rounds is a use of the outer variable, so a call in it is followed by a
+read whenever another round follows.
+
+A call through an interface that is written in a lambda is asked about
+at the call of the loop that runs the lambda (`Structural.sites`: the
+call of a lambda bound to a `val`, `run_bound`, and the call a lambda is
+an argument of, `inline_sites`), when no lambda between names the
+variable or a binding that views the element
+(`iron_borrow_operand_round_named_in`): `run(func() { gc.go() })` after
+the read is accepted, before it is E0377. A lambda that names the
+variable counts as a read, wherever the name is.
+
+It answers "read" for what it does not follow: a call in a task, a loop
+written in a task, a flow that does not end. A `drop` or `copy` block is
+placed by the type of an expression and not by the flow: under such a
+loop it counts whatever the read.
+
+What is compared at the call is what `effect_hits` compares for a loop: an
+element or a part of it replaced when the old value owns memory, a list or
+a builder inside the element changed, and the list itself added to,
+removed from or replaced. The last three were E0377 already where the view
+is read again (the hold of the view, #2376); with the loop left after the
+read (`c.go(); use(s); break`, the list emptied) they were accepted and
+read freed memory. A list that is only added to moves its buffer and
+releases nothing the variable refers to: rejecting it is more than is
+needed, and the same as for the callee that makes the change by name.
+
+**A function given beside the view** (#2726). `walk(xs.view(), via)`
+where `walk` runs `f()` in its loop over the view and `via` calls through
+an interface: the holds of the callee's loops (`callee_loop_holds`) were
+compared with what the function given changes by name and not with what
+it changes through an interface, for the same reason as above. The hold
+of a loop over a view argument (`Hold.view_run`, `view_arg_hold`) is now
+compared with the routed changes of the function given, named or written
+as a lambda at the call. What the loop reads after it ran the function is
+not asked (the summary of the loops of a callee, `loops_during`, does not
+say): the call is E0377 as it is when the function given makes the change
+by name, and as it is on main when the parameter is a list.
+
+The view and the function need not be given at one call: `outer(f) {
+walk(xs.view(), f) }`, `outer(via)`. The loops a callee runs around its
+call of a function parameter (`loops_during`) now say which are over a
+view (`UnderLoop.view`, `GlobalLoop.view`, set by `loop_site`, kept
+through `loop_relay`; one entry for a place, and a loop over a view of it
+is news once for the fixpoint), and `callee_loop_holds` gives such a hold
+`view_run`. A loop over an array of fixed size or a bounded vector by its
+name walks the elements as they were when it started, and such a change
+is E0377 for it whenever another round may follow (manual 6.9.7):
+`outer(f) { for s in xs { f(); use(s) } }` with `xs` a bounded vector and
+`outer(via)` was accepted (it read freed memory until the copy kept what
+it copied, #2136), and is held the same way (`fixed`). A growable list is
+pinned and its round keeps the element: that loop is left as it was. A list given for a
+`var` parameter that the callee makes a view of (`outer(var l, f) {
+walk(l.view(), f) }`, `outer(xs, via)`) is held as the view is: the entry
+of the parameter says `view`, and `loop_relay` keeps that when the
+argument one function up is a list.
+
+**An array of the caller's** (#2726). The same gap as for the view
+parameter, without a view: a loop over an array of fixed size or a
+bounded vector under the receiver or a `var` parameter (`for s in
+self.items`, `for s in l`) is one the method cannot name as its caller
+does, and a change made through an interface by a function it calls by
+name was passed over (`gb.each()` was accepted; written in the loop
+itself, `gc.go()` was E0377 already by the rule of the loop variable, and
+so was the helper under a loop over a global array). Since #2136 the
+copy such a loop walks keeps what it copied, so what the rule refuses
+here is the loop going on over the elements as they were, as the manual
+says for these loops, and no longer a read of freed memory. Such a loop gets `view_loop` too
+(`caller_root`), and is asked about its rounds in the same way; the flow
+clears its bits where the loop is entered, since it walks a copy.
+
+**A view with no one name given to a callee that loops** (#2726). The
+second walk places the clashes of a callee on each view a `var` argument
+may be (`hold_under_view`). For a loop of the callee (`HOLD_FOR`) it knew
+a view of a growable list only: `var w = zs.view()`, `if c { w =
+xs.view() }`, `walk(w)` with `xs` an array of fixed size or a bounded
+vector and `walk` replacing its elements under its loop was accepted, by
+name as through an interface, and read freed memory where the element
+holds an interface value. Such a view is now held as the loop over the
+array is (`fixed`), when a copy of an element refers to memory.
+
+**Tests.** `tests/compile_fail/borrow/for_element_by_interface_in_view_param_loop*`
+(12) and `for_element_by_view_param_var_fixed`, each accepted by main and
+reading freed memory there;
+`for_element_by_interface_under_view_param_inner_list` (a pinned list in
+each element: accepted by main, and the round keeps the element);
+`for_element_by_interface_under_view_param_fixed_array`,
+`for_element_by_interface_function_given_bounded_loop`,
+`_bounded_var_loop` and `for_element_by_interface_receiver_bounded_loop`
+(a loop over an array that is not a view: accepted by main, and the loop
+goes on over the elements as they were); near
+misses in
+`borrow_accept/for_view_param_route_near_misses.iron` (the variable read
+before the call, not read, read on another path, a number or a copy taken
+before the call, another list, the loop left before the view is read
+again, the call in a lambda run after the read). `tests/integration/for_view_param_route/matrix.py` writes the
+shapes (the kind of list, how the function loops over what it is given and
+who it is, the route, the change, the use of the variable, the kind of
+element, how the caller names the view) and holds each to: E0377 where the
+element is changed through an interface with the variable read after the
+call, lent or read by a lambda called after it; accepted where the
+variable is read before the call only, not at all or on another path, and
+where another list is changed; no memory error in what is accepted.
+`test_for_view_param_route_matrix` runs one program in thirty-one.
+
+**What it leaves.** Three shapes are rejected that run without a memory
+error (#2750): a function given beside the view that makes the change
+through an interface when the loop of the callee reads its variable
+before it runs the function or not at all, a lambda run in the loop that
+names the variable before its call through the interface, and a `drop`
+or `copy` block as the route with the variable read before it. A lambda bound to a `val` that loops over its own view
+parameter: the parameter is not placed on the argument where the lambda is
+run (`run_bound`), by name or through an interface (#2696; the cells are
+in `KNOWN_GAPS` of the matrix). A loop under an element of a view
+parameter (`for s in v[0].arr`) with a function parameter run in it
+(#2607): that route is `iter_during_visit`, which roots a path at the
+receiver and a `var` parameter only.
+
 **One report.** A change of the source of a live view that names the
 source is E0370 on every build (`view_check.c`, which runs first). The
 statement gets no E0377 as well (`already_e0370`).

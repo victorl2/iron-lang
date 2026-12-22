@@ -1,0 +1,48 @@
+-- B3 (#2726): the loop is over an array of fixed size in one element of the
+-- view the function is given, and a method called through an interface
+-- replaces the elements of that array. The loop walks the array as it was
+-- when it started: the round after the call reads an element as it was
+-- before the call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+object In {
+    var n: Int
+    var list: [Holder; 2]
+    init() {
+        self.n = 1
+        self.list = [Holder(1), Holder(2)]
+    }
+}
+interface Change { func go() -> Void }
+var xs: [In] = [In(), In()]
+object Doer impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void {
+        xs[0].list[0] = Holder(8)
+        xs[0].list[1] = Holder(9)
+    }
+}
+func walk(v: View[In], var c: Change) {
+    for s in v[0].list {
+        println("{s.shape.label().upper()} {s.note}")
+        c.go()
+    }
+}
+//iron:borrow
+func main() {
+    var c: Change = Doer()
+    walk(xs.view(), c)
+}
