@@ -564,8 +564,14 @@ struct IronLIR_Instr {
         struct { int id; } scope;
 
         /* IRON_LIR_RC_RETAIN / IRON_LIR_RC_RELEASE (Phase 26 POL-06) */
-        struct { IronLIR_ValueId target; } rc_retain;
-        struct { IronLIR_ValueId target; } rc_release;
+        /* for_kept_receiver: the handle of a receiver whose object is kept
+         * for the call (#2419), retained until the keep ends; the pair
+         * goes with the keep where that is removed (prune_iter_pins).
+         * kept_read is the read of the object that keep was given (the
+         * PTR_LOAD marked lent_whole): it says which keep the pair
+         * belongs to and is never an operand. */
+        struct { IronLIR_ValueId target; bool for_kept_receiver; IronLIR_ValueId kept_read; } rc_retain;
+        struct { IronLIR_ValueId target; bool for_kept_receiver; IronLIR_ValueId kept_read; } rc_release;
 
         /* Phase 27 POL-08 / POL-09 (Plan 27-02): weak rc payloads.
          * RETAIN/RELEASE are void-result; DOWNGRADE/UPGRADE produce a value
@@ -682,6 +688,11 @@ struct IronLIR_Instr {
         struct {
             IronLIR_ValueId    fp;
             IronLIR_GenSource gen_source;
+            /* The whole object behind a handle or a pointer, read to be
+             * kept for an operation that borrows it (#2419). Where the
+             * keep is removed the operation is given `fp`, as it was
+             * before the object was read (prune_iter_pins). */
+            bool               lent_whole;
         } ptr_load;
 
         /* IRON_LIR_PTR_STORE — Phase 20 PTR-06 OQ-A write half.

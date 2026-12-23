@@ -6097,11 +6097,75 @@ seeds 1-200 under valgrind: the programs of `partsheld` with an object
 that also owns a `Box`, a number written where it is and the `Box`
 replaced).
 
-Not covered: the receiver reached through a `shared` handle or a pointer
-(`h.read(f)`, #2419, `kept_lent_box_receiver_behind_handle`): the keep
-asks about the type of the receiver expression, which is the handle; a
-method that is not marked `readonly` and does not change its receiver is
-given the place, as it is for an object that owns no `Box`.
+The receiver behind a handle or a pointer (#2419). The keep asked about
+the type of the receiver expression, so for `h.read(f)` through a `shared`
+handle or a `*T` pointer it kept the handle and the method was given the
+address the handle holds: it read what a function value it ran, a later
+argument or the method itself left there (`handle, boxed: 2`). A `heap` or
+an arena binding has the type of its value and is lowered to its handle,
+and `note_operand` kept nothing for it, as a receiver or as an argument;
+and `T.m(x)` took the path of a method that changes its receiver, which
+gives the place.
+
+- The object behind the handle is an operand of its own
+  (`receiver_behind_handle`, the method call in `lower_expr`): after the
+  handle is lowered and kept as before (a retain where a later operand or
+  the callee may replace it), the place analysis is asked about a
+  dereference of the receiver expression, which is never private. Where
+  it is kept the object is read through the handle (`PTR_LOAD`, with the
+  generation check of a checked pointer and none for a `shared` handle),
+  the bytes go into the slot that is kept and the method is given their
+  address. What keeps the handle is released after the keep of the
+  object ends: the last release of the handle frees the cell of the
+  `Box`, which is pinned until then.
+- The generated code retains a handle read from a field, an element, a
+  global or a shared variable around a call that is given it as the
+  address of its receiver (`emit_rc_receiver_needs_pin`), and pins the
+  generation of a pointer or a `heap` binding there. A call that is given
+  the kept bytes has neither: a handle that only the method itself could
+  replace (`g.poked()` where `poked` assigns `g`) is retained where the
+  object is kept, until the keep has ended (`handle_read_from_shared_place`,
+  `for_kept_receiver`; `kept_lent_box_receiver_handle_replaced_by_callee`),
+  and the pair goes with the keep where that is removed. The pin of a
+  generation is not replaced: a method that reads kept bytes does not
+  need its receiver to outlive the call, so an arena that is reset while
+  it runs no longer stops the program ("a value was freed or reset while
+  one of its methods is running"), as it never did for an object that
+  owns no `Box`, which is copied for the call.
+- A `heap` or an arena binding of such a value is read through its handle
+  in `note_operand` and kept in the same way.
+- `T.m(x)` keeps `x` as `x.m()` does, and a temporary there is dropped
+  after the call from the slot the method is given (it was never dropped:
+  #2870, `kept_lent_box_type_method_temporary`).
+- Where the keep is removed (`prune_iter_pins`: nothing between the keep
+  and its end writes a place that is not the function's own; a read
+  through a handle has no slot to compare with, so every store counts,
+  `lent_place_root`), the method is given the handle or the pointer again
+  and the read goes with the keep: the generated code of a call that
+  changes nothing is the one of before.
+- Replacing or freeing the `Box` of the object through the handle or the
+  pointer while the method runs stops at the pin, as for a variable
+  (`stopped_lent_box_behind_handle_replaced`,
+  `stopped_lent_box_behind_pointer_replaced`); main went on. Replacing the
+  handle itself does not: the object it named is kept until the method
+  returns.
+
+Evidence: `operand_kept/kept_lent_box_receiver_routes` (each kind of value
+that owns a `Box`, the object, one that holds it in a field or in an
+optional field, an instance of a generic object, by each way of reaching
+the receiver: 34 lines, 31 of which differ built by main's compiler,
+b1d09b78), `kept_lent_box_receiver_behind_handle`,
+`kept_box_receiver_arena_binding`, and the generated area `boxbehind`
+(`prog_fuzz_borrow_boxbehind`, seeds 1-200 under valgrind: the programs
+of `boxheld` with the receiver behind a handle, a handle in a field, a
+pointer or a `heap` binding).
+
+Not covered: a method that is not marked `readonly` and does not change
+its receiver is given the place, as it is for an object that owns no
+`Box`; an object that owns no `Box` behind a handle or a pointer is given
+to a method that takes it by value as the bytes it has when the call is
+made, with nothing kept (#2864; the guard of a part with a `drop`
+block there is #2580).
 
 **An interface value (#2023).** It is lent as the bytes of the place, like
 an object, and may not be copied implicitly, so before #2023 nothing kept

@@ -1,0 +1,202 @@
+-- #2419: the receiver of a method that does not change it owns a Box, and
+-- is not a variable, a field or an element of the caller (#2319) but the
+-- object behind a `shared` handle or a pointer, a `heap` binding, or the
+-- first argument of `T.m(x)`. The method borrows the receiver through a
+-- pointer, and given the address the handle holds it read what a function
+-- value it runs, a later argument or the method itself left there: `2`
+-- where an object that owns no Box gives `1`. The object is read where the
+-- receiver is evaluated, what those bytes own is kept, and the method is
+-- given the address of the kept bytes.
+--
+-- The matrix: each kind of value that owns a Box (the object itself, an
+-- object that holds one in a field, in an optional field, an instance of
+-- a generic object) by each way of reaching the receiver. Every line shows
+-- what the method read, `1`, and what the object holds afterwards, `2`.
+object Boxed {
+    var n: Int
+    var b: Box[Int]
+    init(n: Int) {
+        self.n = n
+        self.b = Box[Int](n)
+    }
+    func set(i: Int) { self.n = i }
+    func bump() -> Int {
+        self.n = self.n + 1
+        return 0
+    }
+    readonly func read(f: func() -> Void) -> Int {
+        f()
+        return self.n
+    }
+    readonly func plus(k: Int) -> Int { return self.n + k }
+    readonly func poked() -> Int {
+        poke()
+        return self.n
+    }
+    -- The receiver is handed on to a second method of the same kind.
+    readonly func again(f: func() -> Void) -> Int { return self.read(f) }
+}
+object Outer {
+    var inner: Boxed
+    var k: Int
+    init(n: Int) {
+        self.inner = Boxed(n)
+        self.k = n
+    }
+    func set(i: Int) {
+        self.inner.set(i)
+        self.k = i
+    }
+    readonly func read(f: func() -> Void) -> Int {
+        f()
+        return self.inner.n * self.k
+    }
+}
+object Wrap {
+    var o: Boxed?
+    var k: Int
+    init(n: Int) {
+        self.o = Boxed(n)
+        self.k = n
+    }
+    func set(i: Int) { self.k = i }
+    readonly func read(f: func() -> Void) -> Int {
+        f()
+        return self.k
+    }
+}
+object Gen[T] {
+    var n: Int
+    var b: Box[T]
+    init(n: Int, t: T) {
+        self.n = n
+        self.b = Box[T](t)
+    }
+    func set(i: Int) { self.n = i }
+    readonly func read(f: func() -> Void) -> Int {
+        f()
+        return self.n
+    }
+}
+object Holder {
+    var h: shared Boxed
+    var hs: [shared Boxed]
+    init(n: Int) {
+        self.h = shared Boxed(n)
+        self.hs = [shared Boxed(n)]
+    }
+    -- a handle in a field of self
+    func own(f: func() -> Void) -> Int { return self.h.read(f) }
+}
+var global_handle: shared Boxed = shared Boxed(1)
+var global_value = Boxed(1)
+func poke() {
+    global_handle.set(2)
+    global_value.set(2)
+}
+func noop() { }
+
+func parameter(h: shared Boxed) -> Int { return h.read(func() { h.set(2) }) }
+func optional(h: shared Boxed?) -> Int {
+    if h != null { return h.read(func() { h.set(2) }) }
+    return -1
+}
+func made() -> shared Boxed { return global_handle }
+func pointer(p: *Boxed, f: func() -> Void) -> Int { return p.read(f) }
+func pointer_outer(p: *Outer, f: func() -> Void) -> Int { return p.read(f) }
+func pointer_wrap(p: *Wrap, f: func() -> Void) -> Int { return p.read(f) }
+func pointer_gen(p: *Gen[Int], f: func() -> Void) -> Int { return p.read(f) }
+func pointer_poked(p: *Boxed) -> Int { return p.poked() }
+func poke_zero() -> Int {
+    poke()
+    return 0
+}
+func pointer_plus(p: *Boxed) -> Int { return p.plus(poke_zero()) }
+func by_value(x: Boxed, f: func() -> Void) -> Int {
+    f()
+    return x.n
+}
+
+func main() {
+    -- a `shared` handle
+    val h = shared Boxed(1)
+    println("object, val handle: {h.read(func() { h.set(2) })} {h.n}")
+    var vh = shared Boxed(1)
+    println("object, var handle: {vh.read(func() { vh.set(2) })} {vh.n}")
+    val ho = shared Outer(1)
+    println("nested, handle: {ho.read(func() { ho.set(2) })} {ho.k}")
+    val hw = shared Wrap(1)
+    println("optional part, handle: {hw.read(func() { hw.set(2) })} {hw.k}")
+    val hg = shared Gen[Int](1, 5)
+    println("generic, handle: {hg.read(func() { hg.set(2) })} {hg.n}")
+    var holder = Holder(1)
+    println("object, handle in a field: {holder.h.read(func() { holder.h.set(2) })} {holder.h.n}")
+    println("object, handle in a list: {holder.hs[0].read(func() { holder.hs[0].set(2) })} {holder.hs[0].n}")
+    holder.h.set(1)
+    println("object, handle in a field of self: {holder.own(func() { holder.h.set(2) })} {holder.h.n}")
+    println("object, handle parameter: {parameter(shared Boxed(1))}")
+    println("object, optional handle: {optional(shared Boxed(1))}")
+    println("object, global handle: {global_handle.read(func() { global_handle.set(2) })} {global_handle.n}")
+    global_handle.set(1)
+    println("object, handle from a call: {made().read(func() { global_handle.set(2) })} {global_handle.n}")
+    global_handle.set(1)
+    val hs = [shared Boxed(1), shared Boxed(1)]
+    for x in hs {
+        println("object, for variable: {x.read(func() { x.set(2) })} {x.n}")
+    }
+    val inner = func() -> Int { return h.read(func() { h.set(3) }) }
+    println("object, captured handle: {inner() - 1} {h.n - 1}")
+    h.set(1)
+    println("object, handle, handed on: {h.again(func() { h.set(2) })} {h.n}")
+    -- changed by a later argument, and by the method itself
+    h.set(1)
+    println("object, handle, later argument: {h.plus(h.bump())} {h.n}")
+    println("object, handle, callee: {global_handle.poked()} {global_handle.n}")
+    global_handle.set(1)
+    global_value.set(1)
+    -- the handle is replaced while the method runs: the object it named
+    -- is kept until the method returns
+    var replaced = shared Boxed(1)
+    println("object, handle replaced: {replaced.read(func() { replaced = shared Boxed(2) })} {replaced.n}")
+    -- nothing changes: the method reads the object
+    println("object, handle, quiet: {h.read(noop) - 1} {h.n}")
+
+    -- a pointer
+    var one = Boxed(1)
+    println("object, pointer: {pointer(one, func() { one.set(2) })} {one.n}")
+    var outer = Outer(1)
+    println("nested, pointer: {pointer_outer(outer, func() { outer.set(2) })} {outer.k}")
+    var wrap = Wrap(1)
+    println("optional part, pointer: {pointer_wrap(wrap, func() { wrap.set(2) })} {wrap.k}")
+    var gen = Gen[Int](1, 5)
+    println("generic, pointer: {pointer_gen(gen, func() { gen.set(2) })} {gen.n}")
+    println("object, pointer to a global: {pointer(global_value, func() { global_value.set(2) })} {global_value.n}")
+    global_value.set(1)
+    var xs = [Boxed(1), Boxed(1)]
+    println("object, pointer to an element: {pointer(xs[1], func() { xs[1].set(2) })} {xs[1].n}")
+    println("object, pointer, callee: {pointer_poked(global_value)} {global_value.n}")
+    global_handle.set(1)
+    global_value.set(1)
+    println("object, pointer, later argument: {pointer_plus(global_value)} {global_value.n}")
+    global_handle.set(1)
+    global_value.set(1)
+
+    -- a `heap` binding, as a receiver and as an argument
+    var x = heap Boxed(1)
+    println("object, heap binding: {x.read(func() { x.set(2) })} {x.n}")
+    x.set(1)
+    println("object, heap binding, argument: {by_value(x, func() { x.set(2) })} {x.n}")
+    free x
+    var xo = heap Outer(1)
+    println("nested, heap binding: {xo.read(func() { xo.set(2) })} {xo.k}")
+    free xo
+
+    -- `T.m(x)`
+    var t = Boxed(1)
+    println("object, type method: {Boxed.read(t, func() { t.set(2) })} {t.n}")
+    var to = Outer(1)
+    println("nested, type method: {Outer.read(to, func() { to.set(2) })} {to.k}")
+    var tx = heap Boxed(1)
+    println("object, type method, heap binding: {Boxed.read(tx, func() { tx.set(2) })} {tx.n}")
+    free tx
+}

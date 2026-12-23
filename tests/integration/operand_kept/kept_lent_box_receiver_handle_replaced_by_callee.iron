@@ -1,0 +1,51 @@
+-- #2419: the receiver of a method that does not change it owns a Box and
+-- lies behind a `shared` handle that the method itself replaces, through a
+-- global, with no function value and no later argument to blame. The
+-- method is given the kept bytes of the object, so the generated code no
+-- longer retains the handle around the call for it: the handle is
+-- retained where the object is kept, until the keep has ended. Without
+-- that the last reference went with the assignment, the object was
+-- dropped and its Box freed under the pin, which stopped a program that
+-- replaces no Box. Each line shows what the method read (the object named
+-- at the call) and what the place holds afterwards. The last line calls
+-- methods that change nothing ten thousand times: no pin and no count is
+-- left behind.
+object Cell { val v: Int }
+object B2 {
+    var n: Int
+    var b: Box[Cell]
+    init(n: Int) {
+        self.n = n
+        self.b = Box[Cell](Cell(n))
+    }
+    readonly func poked(k: Int) -> Int {
+        swap(k)
+        return self.n
+    }
+    readonly func quiet() -> Int { return self.n }
+}
+object Hold {
+    var h: shared B2
+    init(n: Int) { self.h = shared B2(n) }
+}
+var g2: shared B2 = shared B2(1)
+var holder = Hold(1)
+var gs: [shared B2] = [shared B2(1)]
+var hh: shared Hold = shared Hold(1)
+func swap(k: Int) {
+    if k == 0 { g2 = shared B2(7) }
+    if k == 1 { holder.h = shared B2(7) }
+    if k == 2 { gs[0] = shared B2(7) }
+    if k == 3 { hh = shared Hold(7) }
+    if k == 4 { hh.h = shared B2(7) }
+}
+func main() {
+    println("global: {g2.poked(0)} {g2.n}")
+    println("field of a global: {holder.h.poked(1)} {holder.h.n}")
+    println("element of a global list: {gs[0].poked(2)} {gs[0].n}")
+    println("field behind a global handle, handle replaced: {hh.h.poked(3)} {hh.h.n}")
+    println("field behind a global handle, field replaced: {hh.h.poked(4)} {hh.h.n}")
+    var total = 0
+    for i in range(10000) { total = total + g2.quiet() + holder.h.quiet() + gs[0].quiet() }
+    println("quiet: {total}")
+}

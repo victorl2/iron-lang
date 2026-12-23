@@ -1,10 +1,11 @@
--- #2319, what is left as it was: the receiver of a method that does not
--- change it, reached through a `shared` handle or a pointer, when the
--- object owns a Box. The method is given the address the handle or the
--- pointer holds, and reads what a function value it runs leaves there
--- (`2`), where an object that owns no Box is read as it was at the call
--- (`1`). A field behind the handle is kept like any other place. The
--- expected output records what happens today and changes with #2419.
+-- #2419: the receiver of a method that does not change it, reached through
+-- a `shared` handle, when the object owns a Box. The method was given the
+-- address the handle holds and read what a function value it runs left
+-- there (`2`), where an object that owns no Box is read as it was at the
+-- call (`1`). The object behind the handle is read where the receiver is
+-- evaluated and kept like the receiver of #2319, as a field behind the
+-- handle always was. kept_lent_box_receiver_routes has every other way of
+-- reaching such a receiver.
 object Plain {
     var n: Int
     var s: String

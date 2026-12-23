@@ -1,0 +1,27 @@
+-- #2419: the receiver of a method that does not change it owns a Box and
+-- is the object behind a `shared` handle; a function value the method runs
+-- puts another Box in the object. The method reads the bytes the object
+-- had at the call; the cell of the Box they name is pinned, and the
+-- assignment that would free it stops the program, as it does for a
+-- receiver that is a variable (stopped_lent_box_receiver_replaced).
+object Boxed {
+    var n: Int
+    var cell: Box[Int]
+    init(n: Int) {
+        self.n = n
+        self.cell = Box[Int](n)
+    }
+    func set(i: Int) { self.n = i }
+    func renew(i: Int) { self.cell = Box[Int](i) }
+    readonly func read(f: func() -> Void) -> Int {
+        f()
+        return self.n
+    }
+}
+func main() {
+    val h = shared Boxed(3)
+    println("receiver {h.read(func() { h.set(4) })} {h.n}")
+    println("before")
+    println("receiver {h.read(func() { h.renew(5) })}")
+    println("not reached")
+}
