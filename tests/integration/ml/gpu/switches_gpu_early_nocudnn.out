@@ -1,0 +1,14 @@
+cuda work started at the start: false
+cublas before cuda work: ok
+cuda work done: cuda:0, started true
+same cublas value after: ok
+other cublas value after: InvalidArgument CUDA work has already run in this process, so cuBLAS has read CUBLAS_WORKSPACE_CONFIG (":4096:8"): set it before the first CUDA operation
+full determinism: ok
+cuda generator on cuda:0
+cuda generator, same seed, same numbers: true
+cuda generator, another seed, same numbers: false
+manual_seed on cuda, same numbers: true
+autocast on cuda:0: matmul Half, cpu autocast false
+after the region: matmul Float, autocast false
+cudnn available false
+live tensors: 0

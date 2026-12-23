@@ -1,0 +1,60 @@
+cudnn available true
+cudnn version 92600
+defaults: cudnn tf32 true, matmul tf32 false, deterministic false, benchmark false
+cudnn_is_acceptable: Float32 on cuda true, on cpu false
+ok   conv2d forward, tf32 off: within 5e-5
+ok   conv2d input gradient, tf32 off: within 5e-5
+ok   conv2d weight gradient, tf32 off: within 5e-5
+ok   cudnn_convolution, tf32 off: within 5e-5
+ok   cudnn_convolution benchmark, tf32 off: within 5e-5
+ok   cudnn_convolution_transpose, tf32 off: within 5e-5
+ok   cudnn_convolution_relu, tf32 off: within 5e-5
+ok   cudnn_convolution_add_relu, tf32 off: within 5e-5
+ok   MlConv2d forward, tf32 off: within 5e-5
+ok   MlConv2d weight gradient, tf32 off: within 5e-5
+ok   batch_norm forward, tf32 off: within 5e-5
+ok   batch_norm input gradient, tf32 off: within 5e-5
+ok   cudnn_batch_norm, tf32 off: within 5e-5
+ok   MlLSTM output (2 layers, bidirectional), tf32 off: within 5e-5
+ok   MlLSTM final cell state, tf32 off: within 5e-5
+ok   MlLSTM weight gradient, tf32 off: within 5e-5
+ok   MlGRU output, tf32 off: within 5e-5
+ok   MlGRU weight gradient, tf32 off: within 5e-5
+ok   MlRNN output, tf32 off: within 5e-5
+ok   scaled_dot_product_attention, tf32 off: within 5e-5
+ok   cudnn_affine_grid_generator, tf32 off: within 5e-5
+ok   cudnn_grid_sampler, tf32 off: within 5e-5
+ok   conv2d forward, tf32 on: within 5e-3
+ok   conv2d input gradient, tf32 on: within 5e-3
+ok   conv2d weight gradient, tf32 on: within 5e-3
+ok   cudnn_convolution, tf32 on: within 5e-3
+ok   cudnn_convolution benchmark, tf32 on: within 5e-3
+ok   cudnn_convolution_transpose, tf32 on: within 5e-3
+ok   cudnn_convolution_relu, tf32 on: within 5e-3
+ok   cudnn_convolution_add_relu, tf32 on: within 5e-3
+ok   MlConv2d forward, tf32 on: within 5e-3
+ok   MlConv2d weight gradient, tf32 on: within 5e-3
+ok   batch_norm forward, tf32 on: within 5e-3
+ok   batch_norm input gradient, tf32 on: within 5e-3
+ok   cudnn_batch_norm, tf32 on: within 5e-3
+ok   MlLSTM output (2 layers, bidirectional), tf32 on: within 5e-3
+ok   MlLSTM final cell state, tf32 on: within 5e-3
+ok   MlLSTM weight gradient, tf32 on: within 5e-3
+ok   MlGRU output, tf32 on: within 5e-3
+ok   MlGRU weight gradient, tf32 on: within 5e-3
+ok   MlRNN output, tf32 on: within 5e-3
+ok   scaled_dot_product_attention, tf32 on: within 5e-3
+ok   cudnn_affine_grid_generator, tf32 on: within 5e-3
+ok   cudnn_grid_sampler, tf32 on: within 5e-3
+conv2d in Float16: result Half
+ok   conv2d in Float16: within 5e-3
+ok   scaled_dot_product_attention in Float16: within 5e-3
+conv2d in BFloat16: result BFloat16
+ok   conv2d in BFloat16: within 3e-2
+ok   scaled_dot_product_attention in BFloat16: within 3e-2
+conv2d channels-last: result channels-last true
+ok   conv2d channels-last, tf32 off: within 5e-5
+ok   conv2d benchmark on, tf32 off: within 5e-5
+ok   conv2d benchmark on, second call, tf32 off: within 5e-5
+conv2d, its gradients, MlLSTM forward and backward, batch_norm, twice with cudnn deterministic: same bits true
+live tensors after the checks: done

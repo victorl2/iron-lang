@@ -886,6 +886,15 @@ int32_t iron_ml_cudnn_is_available(void) {
     }
 }
 
+int64_t iron_ml_cudnn_version(void) {
+    try {
+        return iron_ml_cudnn_is_available() ? static_cast<int64_t>(at::detail::getCUDAHooks().versionCuDNN())
+                                            : 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
 IronMlStatus iron_ml_set_deterministic_algorithms(int32_t on, int32_t warn_only, char **message) {
     using namespace iron_ml;
     return checked(message, [&] {

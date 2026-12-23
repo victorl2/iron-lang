@@ -9,3 +9,21 @@
 # from memory the bridge or the Iron side allocated.
 leak:libgomp.so
 leak:mm_set_tinfo
+#
+# With cuDNN (#2811), LibTorch's convolution keeps the cuDNN execution
+# plans it builds in a thread_local BenchmarkCache (Conv_v8.cpp) of the
+# thread that ran the convolution: for a backward pass, the autograd device
+# thread, which is still running at exit. LeakSanitizer does not find that
+# thread's dynamically allocated TLS block, so the plans and the cuDNN
+# descriptors they hold are reported as indirect leaks with no direct one.
+# The frames name LibTorch's cache, cudnn_frontend or cuDNN's libraries,
+# never the bridge or Iron code.
+leak:BenchmarkCache
+leak:cudnn_frontend
+leak:run_single_conv
+leak:Conv_v8
+leak:libcudnn
+# The CUDA driver's thread-specific block (pthread_setspecific called from
+# libcuda.so.1, under cudaGetDevice) of a thread going away when the check
+# runs, like libgomp's above. Seen once, in gpu.iron.
+leak:libcuda.so

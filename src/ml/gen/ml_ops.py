@@ -1414,6 +1414,15 @@ def emit_glue(ops: List[Op]) -> str:
     return "\n".join(out)
 
 
+def calls_cudnn(s: Schema) -> bool:
+    """An operator that calls cuDNN itself instead of asking LibTorch's
+    cuDNN switch first (cudnn_convolution and the other cudnn_* operators;
+    cudnn_is_acceptable and _use_cudnn_* only ask). Its entry fails where
+    the bridge found cuDNN missing, which would otherwise end the process
+    (#2810)."""
+    return "cudnn" in s.name and s.name != "cudnn_is_acceptable" and not s.name.startswith("_use_cudnn")
+
+
 def emit_bridge(ops: List[Op], part: int, parts: int) -> str:
     out = ["// iron_ml_ops_%d.cpp -- the generated operator entry points of the ml bridge," % part,
            "// part %d of %d" % (part + 1, parts),
@@ -1439,6 +1448,8 @@ def emit_bridge(ops: List[Op], part: int, parts: int) -> str:
             n = cname(base)
             call_args.append(lo.cpp.format(n=n))
         call = "%s::call(%s)" % (ops_struct(op.schema), ", ".join(call_args))
+        if calls_cudnn(op.schema):
+            call = '(require_cudnn("%s"), %s)' % (op.schema.name, call)
         r = op.result
         out.append("IronMlStatus iron_ml_op_%s(%s) {" % (c_ident(op), ", ".join(ps)))
         if r.kind == "tensor":

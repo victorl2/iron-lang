@@ -1,0 +1,7 @@
+cuda work started at the start: false
+cuda work done: cuda:0, started true
+cublas after cuda work: InvalidArgument CUDA work has already run in this process, so cuBLAS has read CUBLAS_WORKSPACE_CONFIG (unset): set it before the first CUDA operation
+full determinism after cuda work: InvalidArgument not applied: CUDA work has already run in this process, so cuBLAS has read CUBLAS_WORKSPACE_CONFIG (unset): set it before the first CUDA operation
+applied anyway: deterministic true cudnn deterministic true benchmark false matmul tf32 false cudnn tf32 false
+cudnn available false
+live tensors: 0

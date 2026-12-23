@@ -1,0 +1,37 @@
+cudnn available false
+cudnn version null
+cudnn_convolution: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_convolution_out: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_convolution_transpose: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_convolution_transpose_out: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_convolution_relu: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_convolution_relu_out: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_convolution_add_relu: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_convolution_add_relu_out: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_batch_norm: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_batch_norm_out: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_batch_norm_backward: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_batch_norm_backward_out: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_affine_grid_generator: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_affine_grid_generator_out: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_affine_grid_generator_backward: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_affine_grid_generator_backward_out: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_grid_sampler: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_grid_sampler_out: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_grid_sampler_backward: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_grid_sampler_backward_out: DeviceUnavailable, says cuDNN is not installed and how to install it: true
+cudnn_is_acceptable on cuda: false
+ok   conv2d: within 5e-5 of the cpu
+ok   conv2d input gradient: within 5e-5 of the cpu
+ok   conv2d weight gradient: within 5e-5 of the cpu
+ok   conv_transpose2d: within 5e-5 of the cpu
+ok   batch_norm (cudnn_enabled): within 5e-5 of the cpu
+ok   instance_norm (cudnn_enabled): within 5e-5 of the cpu
+ok   grid_sampler: within 5e-5 of the cpu
+ok   affine_grid_generator: within 5e-5 of the cpu
+ok   scaled_dot_product_attention: within 5e-5 of the cpu
+ok   ctc_loss: within 5e-5 of the cpu
+ok   MlLSTM output: within 5e-5 of the cpu
+ok   MlGRU output: within 5e-5 of the cpu
+ok   MlRNN output: within 5e-5 of the cpu
+the process goes on: done

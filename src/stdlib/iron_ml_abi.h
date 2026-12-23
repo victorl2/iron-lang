@@ -46,7 +46,10 @@
  * 13 and 14 were used by packages built from branches. 17 adds the
  * CUDA memory counters (#2498); 16 was used by packages built from its
  * branch. 19 adds the gradient scaler and the options of an autocast
- * region (#2814); 18 is taken by the branch of #2811. */
+ * region (#2814). 20 adds iron_ml_cudnn_version, and its cudnn_* entries
+ * fail where cuDNN is missing instead of ending the process (#2810,
+ * #2811); a program built for it must not get a bridge that aborts
+ * there. 18 was used by packages built from its branch. */
 
 #include <stdint.h>
 
@@ -54,7 +57,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 19
+#define IRON_ML_ABI_VERSION 20
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -372,6 +375,9 @@ IRON_ML_API int32_t      iron_ml_cuda_work_started(void);
 /* Upstream torch::cuda::cudnn_is_available, and false when the bridge
  * turned cuDNN off because its engine libraries are missing. */
 IRON_ML_API int32_t      iron_ml_cudnn_is_available(void);
+/* Upstream at::detail::getCUDAHooks().versionCuDNN() (92600 for cuDNN
+ * 9.26.0), and 0 where iron_ml_cudnn_is_available is false. */
+IRON_ML_API int64_t      iron_ml_cudnn_version(void);
 /* Upstream at::globalContext().setDeterministicAlgorithms. */
 IRON_ML_API IronMlStatus iron_ml_set_deterministic_algorithms(int32_t on, int32_t warn_only,
                                                               char **message);

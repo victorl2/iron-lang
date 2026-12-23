@@ -11,7 +11,10 @@
 # a package of another ABI is reinstalled; offline mode fails with the
 # command to run; no prebuilt bridge, or one with other operators, builds
 # from source; `auto` with a new driver, an old one and none (a stub
-# libcuda); `[ml] backend` of iron.toml; `iron ml status/install/remove`.
+# libcuda); `[ml] backend` of iron.toml; `iron ml status/install/remove`;
+# the cuDNN a CUDA package installs (#2811): downloaded with it, its
+# libraries beside LibTorch's, a checksum mismatch, a package without it
+# reinstalled, status and remove.
 set -u
 IRONC=$1
 IRON=$2
@@ -71,14 +74,29 @@ bridge() {
     tar -czf "$MIRROR/bridges/$name.tar.gz" -C "$WORK/b" "$name"
     sha "$MIRROR/bridges/$name.tar.gz" > "$MIRROR/bridges/$name.tar.gz.sha256"
 }
+# cudnn_wheel [EXTRA]: a wheel with the layout of NVIDIA's nvidia-cudnn
+# (EXTRA changes its bytes).
+cudnn_wheel() {
+    rm -rf "$WORK/w" && mkdir -p "$WORK/w/nvidia/cudnn/lib" "$WORK/w/nvidia_cudnn_cu13-9.26.0.51.dist-info/licenses"
+    for l in libcudnn.so.9 libcudnn_graph.so.9 libcudnn_ops.so.9; do
+        echo "fake $l ${1:-}" > "$WORK/w/nvidia/cudnn/lib/$l"
+    done
+    echo "fake licence" > "$WORK/w/nvidia_cudnn_cu13-9.26.0.51.dist-info/licenses/License.txt"
+    mkdir -p "$MIRROR/cudnn"
+    rm -f "$MIRROR/cudnn/cudnn.whl"
+    (cd "$WORK/w" && python3 -m zipfile -c "$MIRROR/cudnn/cudnn.whl" nvidia nvidia_cudnn_cu13-9.26.0.51.dist-info)
+}
 torch cpu
 torch cu132
 bridge cpu
 bridge cu132 0000000000000000
+cudnn_wheel
 for f in cpu cu132; do
     z="$MIRROR/torch/libtorch-$f.zip"
     echo "$host $f 2.15.0 file://$z $(sha "$z") $(wc -c < "$z" | tr -d ' ')"
 done > "$LIB/ml/libtorch.pin"
+wh="$MIRROR/cudnn/cudnn.whl"
+echo "cudnn $host cu132 9.26.0.51 file://$wh $(sha "$wh") $(wc -c < "$wh" | tr -d ' ')" >> "$LIB/ml/libtorch.pin"
 cat > "$LIB/ml/build_backend.sh" <<EOF
 #!/bin/sh
 # Stands in for the CMake build: a package from the archive and a manifest.
@@ -152,16 +170,49 @@ grep -q "checksum mismatch for libtorch-cu132.zip" "$WORK/badtorch.log" || { fai
 [ -z "$(leftovers)" ] || fail "checksum mismatch left $(leftovers)"
 cp "$WORK/cu132.zip" "$MIRROR/torch/libtorch-cu132.zip"
 
+# 3b. A cuDNN wheel of other bytes than the pin: the install fails and
+#     nothing is left behind.
+cp "$MIRROR/cudnn/cudnn.whl" "$WORK/cudnn.whl"
+cudnn_wheel tampered
+if build badcudnn.log; then fail "cuDNN checksum: build succeeded"; fi
+grep -q "checksum mismatch for nvidia_cudnn\|checksum mismatch for cudnn.whl" "$WORK/badcudnn.log" || { fail "cuDNN checksum: message"; cat "$WORK/badcudnn.log"; }
+[ -e "$CU" ] && fail "cuDNN checksum mismatch left $CU"
+[ -e "$IRON_CACHE_DIR/downloads/cudnn.whl" ] && fail "cuDNN checksum mismatch left the wheel in the cache"
+[ -z "$(leftovers)" ] || fail "cuDNN checksum mismatch left $(leftovers)"
+cp "$WORK/cudnn.whl" "$MIRROR/cudnn/cudnn.whl"
+
 # 4. A published bridge whose operators are not this compiler's (the
-#    cu132 asset): built from source instead.
+#    cu132 asset): built from source instead. The package installs cuDNN
+#    with it, its size announced first.
 : > "$WORK/source-builds.log"
 if build ops.log; then
     grep -q "other operator tables" "$WORK/ops.log" || fail "other operators: message"
     grep -q -- "--flavor cu132" "$WORK/source-builds.log" || fail "other operators: no source build"
     grep -q "^installed source" "$CU/manifest.txt" || fail "other operators: manifest"
+    grep -q "needs the ml backend package (LibTorch 2.15.0 cu132, [0-9]* kB, cuDNN 9.26.0.51, [0-9]* kB, bridge ABI" "$WORK/ops.log" ||
+        fail "cuDNN: size not announced"
+    grep -q "the cu132 package installs cuDNN 9.26.0.51, NVIDIA's, under NVIDIA's cuDNN licence" "$WORK/ops.log" || fail "cuDNN: licence not named"
+    grep -q "downloading cuDNN 9.26.0.51 for cu132" "$WORK/ops.log" || fail "cuDNN: no download"
+    grep -q "^cudnn 9.26.0.51\$" "$CU/manifest.txt" || fail "cuDNN: manifest"
+    for l in libcudnn.so.9 libcudnn_graph.so.9 libcudnn_ops.so.9; do
+        grep -q "fake $l" "$CU/libtorch/lib/$l" 2>/dev/null || fail "cuDNN: $l not beside LibTorch's"
+    done
+    grep -q "fake licence" "$CU/libtorch/cudnn-License.txt" || fail "cuDNN: licence not kept"
+    [ -e "$CU/.cudnn" ] && fail "cuDNN: unpacked wheel left in the package"
 else
     fail "other operators: build"
     cat "$WORK/ops.log"
+fi
+cat "$WORK/ops.log"
+
+# 4b. A CUDA package installed without cuDNN is reinstalled with it.
+sed '/^cudnn /d' "$CU/manifest.txt" > "$WORK/m" && cp "$WORK/m" "$CU/manifest.txt"
+if build nocudnn.log; then
+    grep -q "has no cuDNN; this compiler installs cuDNN 9.26.0.51 with it" "$WORK/nocudnn.log" || fail "no cuDNN: message"
+    grep -q "^cudnn 9.26.0.51\$" "$CU/manifest.txt" || fail "no cuDNN: not reinstalled"
+else
+    fail "no cuDNN: build"
+    cat "$WORK/nocudnn.log"
 fi
 
 # 5. No prebuilt bridge (a development build): built from source.
@@ -218,15 +269,19 @@ done
 "$IRONC" ml install cpu > "$WORK/again.log" 2>&1 && grep -q "already installed" "$WORK/again.log" || fail "ml install again"
 "$IRONC" ml status > "$WORK/status.log" 2>&1 || fail "ml status"
 for want in "bridge ABI $abi" "selected: cpu (IRON_ML_BACKEND), installed" "cpu    $PKG (LibTorch 2.15.0+cpu, prebuilt bridge)" \
-            "cu132  $CU (LibTorch 2.15.0+cu132, bridge built from source)"; do
+            "cu132  $CU (LibTorch 2.15.0+cu132, cuDNN 9.26.0.51, bridge built from source)"; do
     grep -qF "$want" "$WORK/status.log" || { fail "ml status: no '$want'"; cat "$WORK/status.log"; }
 done
+grep -q "^cudnn" "$WORK/status.log" && fail "ml status: a cudnn line for the cpu package"
+IRON_ML_BACKEND=cu132 "$IRONC" ml status > "$WORK/status-cu.log" 2>&1
+grep -qF "cudnn: 9.26.0.51, installed with the package (on)" "$WORK/status-cu.log" || { fail "ml status: cuDNN of cu132"; cat "$WORK/status-cu.log"; }
 : > "$WORK/source-builds.log"
 "$IRONC" ml install cpu --from-source > "$WORK/fs.log" 2>&1 && grep -q -- "--flavor cpu" "$WORK/source-builds.log" ||
     { fail "ml install --from-source"; cat "$WORK/fs.log"; }
 "$IRONC" ml install cuda > "$WORK/bad.log" 2>&1 && fail "ml install of an unknown flavor"
 "$IRONC" ml remove cu132 > "$WORK/rm.log" 2>&1 && [ ! -e "$CU" ] && [ -d "$PKG" ] &&
-    [ ! -e "$IRON_CACHE_DIR/downloads/libtorch-cu132.zip" ] || { fail "ml remove cu132"; cat "$WORK/rm.log"; }
+    [ ! -e "$IRON_CACHE_DIR/downloads/libtorch-cu132.zip" ] &&
+    [ ! -e "$IRON_CACHE_DIR/downloads/cudnn.whl" ] || { fail "ml remove cu132"; cat "$WORK/rm.log"; }
 "$IRONC" ml remove > "$WORK/rmall.log" 2>&1 && [ ! -e "$PKG" ] || { fail "ml remove"; cat "$WORK/rmall.log"; }
 
 # 10. [ml] backend of iron.toml, under the environment and the flag.

@@ -1,0 +1,227 @@
+// cudnn_absent.iron -- the CUDA package with cuDNN genuinely missing
+// (#2810), run by run_ml_tests.sh --gpu against a copy of the package
+// without cuDNN's libraries beside libcudnn.so.9, and compared with
+// cudnn_absent.out (the lines that start with "measured" are left out of
+// the comparison).
+//
+// The bridge finds the libraries missing and turns cuDNN off. Each of
+// cuDNN's own operators, which have no other kernel, then fails with
+// DeviceUnavailable instead of ending the process ("Cannot load symbol
+// cudnnCreate", then an abort, before #2810), and every operator that
+// would pick cuDNN runs LibTorch's own CUDA kernels, compared with the CPU.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("FAIL {e.to_string()}")
+        OS.exit(1)
+    }
+}
+
+func kind_name(k: MlErrorKind) -> String {
+    match k {
+        MlErrorKind.Torch -> return "Torch"
+        MlErrorKind.Index -> return "Index"
+        MlErrorKind.Value -> return "Value"
+        MlErrorKind.Type -> return "Type"
+        MlErrorKind.NotImplemented -> return "NotImplemented"
+        MlErrorKind.OutOfMemory -> return "OutOfMemory"
+        MlErrorKind.InvalidArgument -> return "InvalidArgument"
+        MlErrorKind.Backend -> return "Backend"
+        MlErrorKind.DeviceUnavailable -> return "DeviceUnavailable"
+    }
+    return "?"
+}
+
+// A direct cuDNN operator: the error's kind, and whether its message says
+// that cuDNN is not installed and how to install it.
+func refused[T](name: String, r: MlResult[T]) {
+    match r {
+        MlResult.Ok(v) -> println("FAIL {name}: gave a value with cuDNN missing")
+        MlResult.Err(e) -> {
+            val says = e.message.contains("runs on cuDNN, which is not installed") and
+                       e.message.contains("iron ml install --force")
+            println("{name}: {kind_name(e.kind)}, says cuDNN is not installed and how to install it: {says}")
+            if e.op != "Ml.{name}" {
+                println("FAIL {name}: the error names {e.op}")
+            }
+        }
+    }
+}
+
+func cpu() -> MlDevice {
+    return MlDevice.cpu()
+}
+
+func gpu() -> MlDevice {
+    return MlDevice.cuda(0)
+}
+
+func g(t: Tensor) -> Tensor {
+    return must(t.to(gpu()))
+}
+
+func on_cpu(t: Tensor) -> Tensor {
+    return must(must(t.detach()).to(cpu()))
+}
+
+func randn(sizes: [Int]) -> Tensor {
+    return must(Ml.randn_with(sizes, MlTensorOptions.of(MlDtype.Float32, cpu())))
+}
+
+func leaf(t: Tensor) -> Tensor {
+    return must(must(t.detach()).requires_grad_())
+}
+
+func diff(a: Tensor, b: Tensor) -> Float {
+    val d = must(must(must(must(on_cpu(a).sub_tensor(on_cpu(b))).abs()).max()).item()).to_float()
+    val scale = must(must(must(on_cpu(b).abs()).max()).item()).to_float()
+    if scale == 0.0 {
+        return d
+    }
+    return d / scale
+}
+
+func check(name: String, d: Float) {
+    if d <= 0.00005 {
+        println("ok   {name}: within 5e-5 of the cpu")
+    } else {
+        println("FAIL {name}: over 5e-5")
+    }
+    println("measured {name}: {d}")
+}
+
+// Gradients of sum(out * out) with respect to xs.
+func grads(out: Tensor, xs: [Tensor]) -> [Tensor] {
+    val s = must(must(out.mul_tensor(out)).sum())
+    var r: [Tensor] = []
+    match Ml.grad([s], xs) {
+        MlResult.Ok(gs) -> {
+            for t in gs {
+                if t != null {
+                    r.push(on_cpu(t))
+                }
+            }
+        }
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return r
+}
+
+func main() {
+    if not Ml.cuda_is_available() {
+        println("SKIP: no CUDA device")
+        return
+    }
+    // The CPU references on one thread: LibTorch's OpenMP workers are not
+    // instrumented, so under ThreadSanitizer (run_ml_tests.sh --gpu --tsan)
+    // their writes to memory the main thread allocated look like races.
+    expect_ok(Ml.set_num_threads(1))
+    println("cudnn available {Ml.cudnn_is_available()}")
+    val version = Ml.cudnn_version()
+    if version != null {
+        println("FAIL cudnn version {version} with cuDNN missing")
+    } else {
+        println("cudnn version null")
+    }
+    Ml.manual_seed(5)
+    val x = g(randn([2, 3, 8, 8]))
+    val w = g(randn([4, 3, 3, 3]))
+    val b = g(randn([4]))
+    val o = g(randn([2, 4, 8, 8]))
+    val ch = g(randn([3]))
+    val pos = g(must(must(randn([3]).abs()).add_scalar(MlScalar.float(0.5))))
+    val theta = g(randn([2, 2, 3]))
+    val grid = g(must(must(Ml.rand_with([2, 5, 5, 2], MlTensorOptions.of(MlDtype.Float32, cpu()))).sub_scalar(MlScalar.float(0.5))))
+    val empty = g(randn([0]))
+
+    // Every cuDNN operator of the inventory, with arguments cuDNN accepts.
+    refused("cudnn_convolution", Ml.cudnn_convolution(x, w, [1, 1], [1, 1], [1, 1], 1, false, true, false))
+    refused("cudnn_convolution_out", Ml.cudnn_convolution_out(x, w, [1, 1], [1, 1], [1, 1], 1, false, true, false, o))
+    refused("cudnn_convolution_transpose", Ml.cudnn_convolution_transpose(o, w, [1, 1], [0, 0], [1, 1], [1, 1], 1, false, true, false))
+    refused("cudnn_convolution_transpose_out", Ml.cudnn_convolution_transpose_out(o, w, [1, 1], [0, 0], [1, 1], [1, 1], 1, false, true, false, x))
+    refused("cudnn_convolution_relu", Ml.cudnn_convolution_relu(x, w, b, [1, 1], [1, 1], [1, 1], 1))
+    refused("cudnn_convolution_relu_out", Ml.cudnn_convolution_relu_out(x, w, b, [1, 1], [1, 1], [1, 1], 1, o))
+    refused("cudnn_convolution_add_relu", Ml.cudnn_convolution_add_relu(x, w, o, MlScalar.float(0.5), b, [1, 1], [1, 1], [1, 1], 1))
+    refused("cudnn_convolution_add_relu_out", Ml.cudnn_convolution_add_relu_out(x, w, o, null, null, [1, 1], [1, 1], [1, 1], 1, o))
+    refused("cudnn_batch_norm", Ml.cudnn_batch_norm(x, pos, ch, null, null, true, 0.1, 0.00001))
+    refused("cudnn_batch_norm_out", Ml.cudnn_batch_norm_out(x, pos, ch, null, null, true, 0.1, 0.00001, x, ch, ch, empty))
+    refused("cudnn_batch_norm_backward", Ml.cudnn_batch_norm_backward(x, x, pos, null, null, ch, pos, 0.00001, empty))
+    refused("cudnn_batch_norm_backward_out", Ml.cudnn_batch_norm_backward_out(x, x, pos, null, null, ch, pos, 0.00001, empty, x, ch, ch))
+    refused("cudnn_affine_grid_generator", Ml.cudnn_affine_grid_generator(theta, 2, 3, 5, 5))
+    refused("cudnn_affine_grid_generator_out", Ml.cudnn_affine_grid_generator_out(theta, 2, 3, 5, 5, grid))
+    refused("cudnn_affine_grid_generator_backward", Ml.cudnn_affine_grid_generator_backward(grid, 2, 3, 5, 5))
+    refused("cudnn_affine_grid_generator_backward_out", Ml.cudnn_affine_grid_generator_backward_out(grid, 2, 3, 5, 5, theta))
+    refused("cudnn_grid_sampler", Ml.cudnn_grid_sampler(x, grid))
+    refused("cudnn_grid_sampler_out", Ml.cudnn_grid_sampler_out(x, grid, o))
+    val go = g(randn([2, 3, 5, 5]))
+    refused("cudnn_grid_sampler_backward", Ml.cudnn_grid_sampler_backward(x, grid, go))
+    refused("cudnn_grid_sampler_backward_out", Ml.cudnn_grid_sampler_backward_out(x, grid, go, x, grid))
+    // It only asks LibTorch's switch, which the bridge turned off: false,
+    // as upstream says for a tensor cuDNN would not take.
+    println("cudnn_is_acceptable on cuda: {must(Ml.cudnn_is_acceptable(x))}")
+
+    // The operators that would pick cuDNN run LibTorch's own kernels.
+    val xc = on_cpu(x)
+    val wc = on_cpu(w)
+    check("conv2d", diff(must(Ml.conv2d(x, w)), must(Ml.conv2d(xc, wc))))
+    val xl = leaf(x)
+    val wl = leaf(w)
+    val gg = grads(must(Ml.conv2d(xl, wl)), [xl, wl])
+    val xcl = leaf(xc)
+    val wcl = leaf(wc)
+    val gc = grads(must(Ml.conv2d(xcl, wcl)), [xcl, wcl])
+    check("conv2d input gradient", diff(gg[0], gc[0]))
+    check("conv2d weight gradient", diff(gg[1], gc[1]))
+    check("conv_transpose2d", diff(must(Ml.conv_transpose2d_input(o, w)), must(Ml.conv_transpose2d_input(on_cpu(o), wc))))
+    check("batch_norm (cudnn_enabled)",
+          diff(must(Ml.batch_norm(x, pos, ch, null, null, true, 0.1, 0.00001, true)),
+               must(Ml.batch_norm(xc, on_cpu(pos), on_cpu(ch), null, null, true, 0.1, 0.00001, true))))
+    check("instance_norm (cudnn_enabled)",
+          diff(must(Ml.instance_norm(x, pos, ch, null, null, true, 0.1, 0.00001, true)),
+               must(Ml.instance_norm(xc, on_cpu(pos), on_cpu(ch), null, null, true, 0.1, 0.00001, true))))
+    val gridc = on_cpu(grid)
+    check("grid_sampler", diff(must(Ml.grid_sampler(x, grid, 0, 0, true)), must(Ml.grid_sampler(xc, gridc, 0, 0, true))))
+    check("affine_grid_generator",
+          diff(must(Ml.affine_grid_generator(theta, [2, 3, 5, 5], true)), must(Ml.affine_grid_generator(on_cpu(theta), [2, 3, 5, 5], true))))
+    val q = g(randn([2, 4, 16, 32]))
+    check("scaled_dot_product_attention",
+          diff(must(Ml.scaled_dot_product_attention(q, q, q)), must(Ml.scaled_dot_product_attention(on_cpu(q), on_cpu(q), on_cpu(q)))))
+    // CTC loss with the inputs its cuDNN path takes (blank 0, Int32 targets
+    // on the CPU in one dimension, every input length the full length).
+    val lp = must(randn([30, 4, 6]).log_softmax_int(2))
+    val targets = must(must(must(Ml.randint_with(5, [12], MlRandintOpOptions(MlDtype.Int64, null, cpu(), null))).add_scalar(MlScalar.int(1))).to_dtype(MlDtype.Int32))
+    check("ctc_loss", diff(must(Ml.ctc_loss_intlist(g(lp), targets, [30, 30, 30, 30], [3, 3, 3, 3])),
+                           must(Ml.ctc_loss_intlist(lp, targets, [30, 30, 30, 30], [3, 3, 3, 3]))))
+    val seq = randn([10, 2, 8])
+    val lstm = must(MlLSTM.new_with(MlLSTMOptions(8, 16, 2, true, false, 0.0, true)))
+    val lc = must(lstm.forward(seq))
+    expect_ok(lstm.module().to(gpu()))
+    val lg = must(lstm.forward(g(seq)))
+    expect_ok(must(lg.output.sum()).backward())
+    check("MlLSTM output", diff(lg.output, lc.output))
+    val gru = must(MlGRU.new(8, 16))
+    val grc = must(gru.forward(seq))
+    expect_ok(gru.module().to(gpu()))
+    check("MlGRU output", diff(must(gru.forward(g(seq))).output, grc.output))
+    val rnn = must(MlRNN.new(8, 16))
+    val rc = must(rnn.forward(seq))
+    expect_ok(rnn.module().to(gpu()))
+    check("MlRNN output", diff(must(rnn.forward(g(seq))).output, rc.output))
+    println("the process goes on: done")
+}

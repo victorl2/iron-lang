@@ -49,12 +49,12 @@ downloads it, and later builds use it.
 
 <!-- unreleased -->
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 17); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 20); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi17 (prebuilt bridge)
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi20 (prebuilt bridge)
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -70,15 +70,60 @@ iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi11 (
 
 Each `downloading` line is followed by the URL and a progress bar.
 
+<!-- unreleased -->
+Two downloads make a package, three for a CUDA package, each checked
+before it is used:
+<!-- /unreleased -->
+<!-- released:
 Two downloads make a package, each checked before it is used:
+-->
 
+<!-- unreleased -->
+- the bridge, a few megabytes, from the GitHub release of the compiler's
+  own version (`iron-ml-bridge-<version>-<host>-<flavor>-abi<N>.tar.gz`),
+  checked against the `.sha256` published with it;
+- LibTorch, from PyTorch's own URL in `lib/ml/libtorch.pin`, checked
+  against the SHA-256 pinned there. Iron does not redistribute it;
+- for `cu132`, cuDNN 9.26.0.51 (the build PyTorch 2.15.0+cu132 itself
+  requires), NVIDIA's `nvidia-cudnn-cu13` wheel from PyPI, where NVIDIA
+  publishes it, checked against the SHA-256 pinned in the same file. Its
+  libraries go beside LibTorch's in `libtorch/lib`, and NVIDIA's licence
+  beside them as `libtorch/cudnn-License.txt`; the manifest records
+  `cudnn 9.26.0.51`. See [cuDNN](#cudnn) for what it changes.
+<!-- /unreleased -->
+<!-- released:
 - the bridge, a few megabytes, from the GitHub release of the compiler's
   own version (`iron-ml-bridge-<version>-<host>-<flavor>-abi<N>.tar.gz`),
   checked against the `.sha256` published with it;
 - LibTorch, from PyTorch's own URL in `lib/ml/libtorch.pin`, checked
   against the SHA-256 pinned there. Iron does not redistribute it.
+-->
 
+<!-- unreleased -->
+cuDNN is NVIDIA's software under the [NVIDIA cuDNN Software License
+Agreement](https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html),
+and the install says so before it downloads it. Iron does not redistribute
+it either: the agreement lets an application ship cuDNN's runtime
+libraries only inside an application with "material additional
+functionality", "only accessed by your application", under terms
+"consistent with" the agreement, and forbids using cuDNN in a way that
+would make it subject to an open source licence. A toolchain's release
+that anyone may download and build on meets none of that cleanly, so each
+installation fetches cuDNN from NVIDIA's own channel, exactly as LibTorch
+is fetched from PyTorch's.
+<!-- /unreleased -->
+<!-- released:
 Both are kept in `~/.iron/cache/downloads` (`$IRON_CACHE_DIR/downloads`),
+where an interrupted download is resumed, and unpacked into
+`~/.iron/ml/libtorch-<version>-<flavor>-abi<N>` through a staging directory
+that is renamed into place, so a failed or interrupted install leaves
+nothing half-done. Builds that start at the same time install once: the
+others wait for it. Nothing besides `curl` (or `wget`), `tar` and `unzip`
+(or `bsdtar` or Python) is needed: no CMake, C++ compiler or CUDA toolkit.
+-->
+
+<!-- unreleased -->
+All of them are kept in `~/.iron/cache/downloads` (`$IRON_CACHE_DIR/downloads`),
 where an interrupted download is resumed, and unpacked into
 `~/.iron/ml/libtorch-<version>-<flavor>-abi<N>` through a staging directory
 that is renamed into place, so a failed or interrupted install leaves
@@ -89,8 +134,16 @@ others wait for it. Nothing besides `curl` (or `wget`), `tar` and `unzip`
 | Host | Flavor | LibTorch | Archive |
 | --- | --- | --- | --- |
 | Linux x86-64 | `cpu` | 2.15.0 | `libtorch-shared-with-deps-2.15.0+cpu.zip` (C++11 ABI, glibc 2.28), 129 MB |
+| Linux x86-64 | `cu132` | 2.15.0 | `libtorch-shared-with-deps-2.15.0+cu132.zip` (CUDA 13.2), 2.0 GB, and `nvidia_cudnn_cu13-9.26.0.51-py3-none-manylinux_2_27_x86_64.whl` (cuDNN 9.26.0.51), 519 MB |
+| macOS arm64 | `cpu` | 2.15.0 | `libtorch-macos-arm64-2.15.0.zip` (macOS 14 or later), 114 MB |
+<!-- /unreleased -->
+<!-- released:
+| Host | Flavor | LibTorch | Archive |
+| --- | --- | --- | --- |
+| Linux x86-64 | `cpu` | 2.15.0 | `libtorch-shared-with-deps-2.15.0+cpu.zip` (C++11 ABI, glibc 2.28), 129 MB |
 | Linux x86-64 | `cu132` | 2.15.0 | `libtorch-shared-with-deps-2.15.0+cu132.zip` (CUDA 13.2), 2.0 GB |
 | macOS arm64 | `cpu` | 2.15.0 | `libtorch-macos-arm64-2.15.0.zip` (macOS 14 or later), 114 MB |
+-->
 
 ### Choosing the flavor
 
@@ -116,6 +169,17 @@ any time. `--ml-backend` and `IRON_ML_BACKEND` also take a path (anything
 containing `/`): a package directory used as it is and never installed into
 (a mismatched LibTorch version there is only a warning).
 
+<!-- unreleased -->
+The compiler checks the package's `manifest.txt` before every build: the
+bridge ABI, the operator table digest, the host, the flavor, the
+LibTorch version and, for a CUDA flavor, the cuDNN version must be this
+compiler's. A package that does not fit, for
+example one left by an older compiler, is reinstalled. The manifest also
+records the CUDA version the package was built for, the CUDA toolkit used,
+the target triple, the C++ standard library ABI, the compiler, the library
+paths and where the bridge came from.
+<!-- /unreleased -->
+<!-- released:
 The compiler checks the package's `manifest.txt` before every build: the
 bridge ABI, the operator table digest, the host, the flavor and the
 LibTorch version must be this compiler's. A package that does not fit, for
@@ -123,9 +187,21 @@ example one left by an older compiler, is reinstalled. The manifest also
 records the CUDA version the package was built for, the CUDA toolkit used,
 the target triple, the C++ standard library ABI, the compiler, the library
 paths and where the bridge came from.
+-->
 
 ### Commands and offline use
 
+<!-- unreleased -->
+```sh
+iron ml status                  # the selected flavor and why, its cuDNN, the installed packages
+iron ml install                 # install the selected flavor now
+iron ml install cu132           # install a given flavor (or auto)
+iron ml install --force         # reinstall
+iron ml remove cu132            # remove a package and its cached downloads
+iron ml remove                  # remove every package in ~/.iron/ml
+```
+<!-- /unreleased -->
+<!-- released:
 ```sh
 iron ml status                  # the selected flavor and why, the installed packages
 iron ml install                 # install the selected flavor now
@@ -134,6 +210,7 @@ iron ml install --force         # reinstall
 iron ml remove cu132            # remove a package and its cached downloads
 iron ml remove                  # remove every package in ~/.iron/ml
 ```
+-->
 
 `--offline` (on `iron build`, `iron run` and `iron test`) or
 `IRON_OFFLINE=1` turns automatic downloads off, for the C toolchain and
@@ -142,7 +219,7 @@ command to run:
 
 <!-- unreleased -->
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 17, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi17; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 20, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi20; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
@@ -209,12 +286,18 @@ error. `Ml.cuda_is_available()`, `Ml.cuda_device_count()` and
 waits for queued GPU work (needed when timing). `Ml.backend_kind()` is `cpu`
 or `cuda`, and `Ml.backend_version()` the LibTorch build (`2.15.0+cpu`).
 
+<!-- unreleased -->
+The `cu132` package runs cuDNN: it installs cuDNN's libraries beside
+LibTorch's (see [cuDNN](#cudnn)).
+<!-- /unreleased -->
+<!-- released:
 LibTorch's CUDA archive ships the front library of cuDNN without the
 engine libraries it loads on first use, so a cuDNN operation (a convolution
 on a GPU, for example) would end the process. When the bridge loads and
 those libraries cannot be found, it turns cuDNN off and LibTorch runs its
 own CUDA kernels instead; installing cuDNN 9 where the dynamic loader finds
 it (`libcudnn_graph.so.9`) turns it back on.
+-->
 
 What happens on a GPU, checked on an RTX 4080 with the `cu132` package:
 
@@ -452,6 +535,17 @@ storage).
 (its `RegistrationDeclarations.h`: 3110 schemas), with the upstream schema,
 variants, module, autograd formula and tags, and a status:
 
+<!-- unreleased -->
+| Status | Count | Meaning |
+| --- | --- | --- |
+| `verified` | 2214 | declared in Iron and compared with native C++ by a parity case |
+| `generated` | 36 | declared in Iron; the bridge compiles against the typed operator |
+| `handwritten` | 4 | bound by `ml.iron` (`dim`, `numel`, `storage_offset`, `is_contiguous`) |
+| `deferred` | 0 | every type maps and the bridge entry is compiled, but `policy.txt` leaves it undeclared (none now) |
+| `adapter` | 0 | a type the generator cannot map yet (none now) |
+| `skipped` | 856 | outside the public C++ API (names starting with `_`), or skipped by `policy.txt` with a reason: the six `set` overloads taking a `Storage` and `record_stream` (Iron has no `Storage` or `Stream` type) |
+<!-- /unreleased -->
+<!-- released:
 | Status | Count | Meaning |
 | --- | --- | --- |
 | `verified` | 2192 | declared in Iron and compared with native C++ by a parity case |
@@ -460,6 +554,7 @@ variants, module, autograd formula and tags, and a status:
 | `deferred` | 0 | every type maps and the bridge entry is compiled, but `policy.txt` leaves it undeclared (none now) |
 | `adapter` | 0 | a type the generator cannot map yet (none now) |
 | `skipped` | 856 | outside the public C++ API (names starting with `_`), or skipped by `policy.txt` with a reason: the six `set` overloads taking a `Storage` and `record_stream` (Iron has no `Storage` or `Stream` type) |
+-->
 
 The declared set is chosen in `src/ml/gen/policy.txt`, which now declares
 every overload whose types map (`enable *`). Declaring them costs a program
@@ -1333,6 +1428,7 @@ The switches one by one, named after PyTorch's:
 | `Ml.set_cublas_workspace_config(":4096:8")`, `Ml.cublas_workspace_config()` | the `CUBLAS_WORKSPACE_CONFIG` variable | unset |
 | `MlAutocastGuard.new(device, dtype)`, <!-- unreleased -->`MlAutocastGuard.new_with(device, MlAutocastOptions)`, <!-- /unreleased -->`Ml.is_autocast_enabled(device)`<!-- unreleased -->, `Ml.get_autocast_dtype(device)`, `Ml.is_autocast_cache_enabled()`<!-- /unreleased --> | `torch.autocast`<!-- unreleased -->, `torch.get_autocast_dtype`, `torch.is_autocast_cache_enabled`<!-- /unreleased --> | off<!-- unreleased -->; BFloat16 on the CPU, Float16 on CUDA<!-- /unreleased --> |
 | `Ml.cudnn_is_available()` | `torch.backends.cudnn.is_available` | |
+| <!-- unreleased -->`Ml.cudnn_version()` | `torch.backends.cudnn.version` | `92600` with the `cu132` package, `null` where cuDNN is off<!-- /unreleased --> |
 
 #### Ordering errors
 
@@ -1350,14 +1446,48 @@ The guards (`MlNoGradGuard`, `MlGradModeGuard`, `MlInferenceModeGuard`, `MlAnoma
 
 #### cuDNN
 
+<!-- unreleased -->
+The `cu132` package runs cuDNN 9.26.0.51, the build PyTorch 2.15.0+cu132 requires. LibTorch's CUDA archive holds only cuDNN's front library (`libcudnn.so.9`); the install adds the rest from NVIDIA's wheel (see [Installing a backend](#installing-a-backend)). With it, `Ml.cudnn_is_available()` is true and `Ml.cudnn_version()` is `92600`, and convolutions, batch norm, RNNs (`MlLSTM`, `MlGRU`, `MlRNN` and the operators under them), grid sampling, affine grids and CTC loss on a GPU run cuDNN's kernels, as in LibTorch and PyTorch. Measured on an RTX 4080 shared with other work, forward and backward, three runs each: a 3x3 convolution of a 32x64x56x56 batch takes 1.3 ms with cuDNN and 3.0 to 3.8 ms without; a two-layer LSTM (hidden size 256, 100 steps, batch 64) takes 7.1 to 7.3 ms with cuDNN and 31 to 69 ms without.
+<!-- /unreleased -->
+<!-- released:
 The `cu132` package ships `libcudnn.so.9` without the cuDNN engine libraries. These come with the `nvidia-cudnn` wheel in PyTorch. The bridge finds them missing and turns cuDNN off, so cuDNN never runs. LibTorch uses its own CUDA kernels instead, for convolutions, batch norm, RNNs, grid sampling and CTC loss. Scaled dot-product attention picks among flash, memory-efficient and math attention without cuDNN.
+-->
 
+<!-- unreleased -->
+**TF32.** cuDNN computes Float32 convolutions and RNNs in TF32 by default, which keeps 10 bits of the mantissa: LibTorch's default (`torch.backends.cudnn.allow_tf32`), and so Iron's, since defaults are LibTorch's. cuBLAS matrix products stay in full Float32 by default (`Ml.cuda_matmul_allow_tf32()` is false). What TF32 costs, as the largest difference from the CPU over the largest value (`gpu/cudnn.iron`, RTX 4080):
+<!-- /unreleased -->
+<!-- released:
 The consequences:
 - `Ml.cudnn_is_available()` is false.
 - The cuDNN switches only round-trip.
 - Performance: convolutions and RNNs run slower than with cuDNN.
+-->
 
+<!-- unreleased -->
+| | TF32 on (default) | TF32 off |
+| --- | --- | --- |
+| `MlLSTM` output, final cell state, weight gradient (2 layers, bidirectional) | 2.7e-4 to 4.4e-4 | 2.4e-6 to 8.6e-6 |
+| `MlGRU` output and weight gradient | 2.5e-4 to 3.6e-4 | 1.5e-6 to 5.5e-6 |
+| `MlRNN` output | 5.4e-4 | 9.1e-6 |
+| convolution weight gradient | 2.3e-5 to 3.7e-5 | 2.1e-7 to 4.3e-7 |
+| convolution forward and input gradient, batch norm, attention, grid sampling | 4e-8 to 5e-7 | the same |
+
+`Ml.set_cudnn_allow_tf32(false)` turns it off, and `Ml.enable_full_determinism` turns it off with the rest. A model whose results are compared with the CPU or across machines, or whose RNN states feed decisions where a relative error of a few 1e-4 matters (a trading model, for example), should turn it off. TF32 exists for speed, but in the measurement above turning it off cost nothing measurable (the convolution took 1.0 to 1.1 ms, the LSTM 4.3 to 9.6 ms); larger models or other GPUs may differ. Without cuDNN (below), LibTorch's own kernels do not use TF32 and agree with the CPU within 6e-7.
+
+**Repeatability.** With `Ml.set_cudnn_deterministic(true)` and benchmark mode off, a convolution and its gradients, an `MlLSTM` forward and backward and batch norm give the same bits twice. `repro.iron` (an embedding, a convolution, batch norm and an LSTM, trained under `Ml.enable_full_determinism`) repeats its 20 training steps and a restart bit for bit on `cuda:0` with cuDNN on. Benchmark mode (`Ml.set_cudnn_benchmark(true)`) lets cuDNN time its algorithms and keep the fastest, which may differ between runs: leave it off where bits must repeat.
+
+**cuDNN's own operators** (`Ml.cudnn_convolution`, `cudnn_convolution_transpose`, `cudnn_convolution_relu`, `cudnn_convolution_add_relu`, `cudnn_batch_norm` and its backward, `cudnn_affine_grid_generator` and `cudnn_grid_sampler` with their backwards and out forms) call cuDNN directly and have no other kernel; each is compared bit for bit with native C++ on `cuda:0` by the parity test. `Ml.cudnn_is_acceptable(t)` says whether LibTorch would give `t` to cuDNN: true for a Float32, Float64 or Float16 tensor on a GPU with cuDNN on.
+
+**Without cuDNN.** A package whose cuDNN libraries are missing (installed by an older compiler, or with files removed) has cuDNN off: the bridge checks for every library cuDNN loads beside `libcudnn.so.9` when it starts, and `iron ml status` says so when the manifest records no cuDNN. Then:
+- `Ml.cudnn_is_available()` is false, `Ml.cudnn_version()` is null and `Ml.cudnn_is_acceptable` is false;
+- the operators that would pick cuDNN run LibTorch's own CUDA kernels, slower; scaled dot-product attention picks among flash, memory-efficient and math attention;
+- cuDNN's own operators return a `DeviceUnavailable` error that says cuDNN is not installed and to reinstall the package with `iron ml install --force`. (Before bridge ABI 20 they ended the process.)
+
+`gpu/cudnn_absent.iron` checks all of it against a copy of the package without cuDNN's libraries, and `gpu/determinism.iron`, `gpu/switches_gpu.iron` and `gpu/gpu_train.iron` run in both states.
+<!-- /unreleased -->
+<!-- released:
 `gpu/determinism.iron` calls every entry point that picks cuDNN by its own switch, on `cuda:0`.
+-->
 
 #### AddressSanitizer
 
@@ -1367,6 +1497,20 @@ A program that uses CUDA and is built with AddressSanitizer must run with `ASAN_
 
 These hold with `Ml.enable_full_determinism`, shown by `repro.iron`. That test trains a model with an embedding, a convolution, batch norm, an LSTM, attention, dropout and a linear layer, with a loader of 2 workers, for 20 Adam steps:
 
+<!-- unreleased -->
+- **Two runs:** byte-identical on the CPU and on `cuda:0`.
+- **Restart:** resuming from the step-10 checkpoint in a new process repeats steps 11 to 20 bit for bit.
+- **Inference:** a loaded model in a new process, in eval mode under no-grad, gives the same bits.
+- **CPU thread count:** training bits depend on the intra-op thread count. The same count gives the same bits; 1, 2, 4 and 8 threads give four different results. Inference of this model does not depend on it: 1 to 24 threads give the same bits.
+- **CPU kernels:** the instruction set changes the bits. `ATEN_CPU_CAPABILITY` (ATen's kernels), `MKL_CBWR` (MKL's code path) and `ONEDNN_MAX_CPU_ISA` each do. With all three pinned to AVX2 the bits still depend on the processor: every Intel model the test has run on (Core i7-13700K, Xeon Platinum 8370C and 8573C, Xeon 6975P-C) gives one set of bits and every AMD model (EPYC 7763, 9V45, 9V74) gives another (#1556). This is an observation on those seven models, not a guarantee for a vendor: which library takes the other path is not known. `repro_cpu.out` (Intel) and `repro_cpu_amd.out` (AMD) hold the bits of the 20 steps and the inference on one thread under those pins. Each is expected to change only when LibTorch or the bridge's numeric behaviour changes, and such a change goes in the release notes. Do not expect a model trained on one processor to be reproduced bit for bit on another.
+- **GPU bits:** these depend on the GPU, the driver and the toolkit, so the GPU test checks run-to-run and restart equality only, and prints all three.
+- **CPU and GPU agree within a tolerance, not bit for bit.** Measured on an RTX 4080 against values up to 0.68:
+  - one forward pass of the same checkpoint: largest difference 5.4e-7 with cuDNN, 1.2e-7 without (the test allows 1e-5);
+  - 20 training steps on each device: 7.6e-3 with cuDNN, 7.7e-3 without (the test allows 5e-2).
+- **CUDA generator:** an `MlGenerator` on `cuda:0` gives the same numbers from the same seed, and `Ml.manual_seed` seeds the default one.
+- **Old archives:** `fixtures/archive_2_15.pt`, written by native C++ against an older package, loads with every value checked.
+<!-- /unreleased -->
+<!-- released:
 - **Two runs:** byte-identical on the CPU and on `cuda:0`.
 - **Restart:** resuming from the step-10 checkpoint in a new process repeats steps 11 to 20 bit for bit.
 - **Inference:** a loaded model in a new process, in eval mode under no-grad, gives the same bits.
@@ -1378,8 +1522,14 @@ These hold with `Ml.enable_full_determinism`, shown by `repro.iron`. That test t
   - 20 training steps on each device: 7.7e-3 (the test allows 5e-2).
 - **CUDA generator:** an `MlGenerator` on `cuda:0` gives the same numbers from the same seed, and `Ml.manual_seed` seeds the default one.
 - **Old archives:** `fixtures/archive_2_15.pt`, written by native C++ against an older package, loads with every value checked.
+-->
 
+<!-- unreleased -->
+CUDA operations under deterministic algorithms, from `gpu/determinism.out` (LibTorch 2.15, cuDNN 9.26; the table is the same with cuDNN off, `gpu/determinism_nocudnn.out`).
+<!-- /unreleased -->
+<!-- released:
 CUDA operations under deterministic algorithms, from `gpu/determinism.out` (LibTorch 2.15, cuDNN off).
+-->
 
 These raise an error when the flag is on:
 - `put_` with accumulate;
@@ -1424,7 +1574,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->19<!-- /unreleased --><!-- released: 11 -->) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->20<!-- /unreleased --><!-- released: 11 -->) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
@@ -1478,7 +1628,11 @@ package lacks the library that compilation loads
 (`libnvrtc-builtins.so.13.2`), so on a CUDA tensor they return an `Err`
 whose message ends with `failed to open libnvrtc-builtins.so.13.2`. They
 work on the CPU. A program built with AddressSanitizer for a CUDA device
-needs `ASAN_OPTIONS=protect_shadow_gap=0`.
+needs `ASAN_OPTIONS=protect_shadow_gap=0`. Under AddressSanitizer or
+ThreadSanitizer the sanitizer's `dlopen` searches from the program rather
+than from the library that calls it, so cuDNN cannot load its own
+libraries: the bridge sees that at start and runs with cuDNN off, unless
+the package's `libtorch/lib` is on `LD_LIBRARY_PATH`.
 <!-- /unreleased -->
 
 - `test_ml_check_without_backend`: `iron check` of every program and of a
@@ -1536,7 +1690,13 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   CPU and GPU tolerance), `gpu/switches_gpu.iron` (the cuBLAS setting
   before and after the first CUDA work, the CUDA generator, autocast) and
   `gpu/determinism.iron` (the table above)<!-- unreleased -->, `amp.iron` on `cuda:0`, and
-  `frontend/amp.iron` against its C++ twin on `cuda:0`<!-- /unreleased -->. Set `IRON_ML_EXPECT_GPU` to
+  `frontend/amp.iron` against its C++ twin on `cuda:0`. `gpu/cudnn.iron`: cuDNN's
+  kernels against the CPU with TF32 on and off, Float16, BFloat16,
+  channels-last, benchmark mode, repeatability. Then the same package
+  without cuDNN's libraries: `gpu/cudnn_absent.iron` (each of cuDNN's own
+  operators returns an error and the process goes on; the operators that
+  would pick cuDNN agree with the CPU), `gpu/switches_gpu.iron`,
+  `gpu/determinism.iron` and `gpu/gpu_train.iron` again<!-- /unreleased -->. Set `IRON_ML_EXPECT_GPU` to
   require a device name;
 <!-- unreleased -->
 - `test_ml_gpu_asan`, `test_ml_gpu_tsan`: the programs of `test_ml_gpu`
@@ -1586,6 +1746,32 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   order, MNIST read from idx files, and a sampler saved mid-epoch and
   resumed in a second process.
 
+<!-- unreleased -->
+The parity cases (`src/ml/gen/parity_cases.txt`) call generated overloads
+twice: through `import ml` (`tests/integration/ml/parity/parity.iron`) and
+through LibTorch's C++ operator (`parity_ref.cpp`), both generated.
+`run_parity.sh` builds both against the same package, runs them on the CPU
+or on CUDA device 0, and requires every case to print the same lines: each
+result's sizes, strides, storage offset, element type, device,
+`requires_grad`, which inputs it aliases and the bits of every value; the
+inputs an in-place or out call changed; gradients after a backward pass;
+and the error kind and message of expected failures. 156 hand-written cases
+cover tensor and Scalar overloads, options, broadcasting, strided inputs,
+in-place and out forms, tuples and lists of results, optional tensors and
+`Tensor?[]` indices, factories with options and generators, views and
+aliasing, autograd and errors; generated cases add every other declared
+overload, with a value for each required argument chosen by its type and
+name (`auto_value` in `ml_parity.py`: 3x3 tensors, indices 0 to 2, masks,
+small sizes and dims, `null` for optionals), except those `auto-skip`
+lines name: factories of uninitialized memory, the MIOpen kernels (no
+package ships them), and calls that crash
+LibTorch 2.15 itself with the automatic arguments. Many generated cases
+end in an error from a shape or type check; the comparison is the same,
+the error kind and message must agree. A verdict per
+case is written to `$IRON_ML_PARITY_EVIDENCE.<device>.txt`, and each covered overload is
+`verified` in the inventory, with its case names.
+<!-- /unreleased -->
+<!-- released:
 The parity cases (`src/ml/gen/parity_cases.txt`) call generated overloads
 twice: through `import ml` (`tests/integration/ml/parity/parity.iron`) and
 through LibTorch's C++ operator (`parity_ref.cpp`), both generated.
@@ -1609,6 +1795,7 @@ end in an error from a shape or type check; the comparison is the same,
 the error kind and message must agree. A verdict per
 case is written to `$IRON_ML_PARITY_EVIDENCE.<device>.txt`, and each covered overload is
 `verified` in the inventory, with its case names.
+-->
 
 The backend tests run offline: they never install a package, exit as
 skipped without one, and the GPU tests without a CUDA package or a visible

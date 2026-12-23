@@ -10,6 +10,7 @@
 
 #if defined(__linux__) || defined(__APPLE__)
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 #if defined(__linux__) && defined(IRON_ML_CUDA_BUILD)
 #include <ATen/native/transformers/attention.h>
@@ -63,9 +64,12 @@ bool defined(const IronMlTensor *t) { return t && t->tensor.defined(); }
 // the libraries it loads on first use (libcudnn_graph.so.9 and the
 // engines, which PyTorch gets from the nvidia-cudnn wheel). Without them
 // the first cuDNN call, a convolution or scaled dot-product attention on a
-// GPU for example, aborts the process. When the front is loaded but cannot
-// find them, cuDNN is turned off and LibTorch uses its own CUDA kernels
-// instead.
+// GPU for example, aborts the process. The CUDA package installs them from
+// NVIDIA's wheel beside the front (src/cli/ml_backend.c). When the front is
+// loaded but they cannot be found (a package installed without them, or
+// with some removed), cuDNN is turned off: the operators that ask
+// LibTorch's switch use LibTorch's own CUDA kernels instead, and those
+// that call cuDNN directly fail (require_cudnn).
 #if defined(IRON_ML_CUDA_BUILD)
 // Scaled dot-product attention on CUDA picks its kernel in
 // sdp::select_sdp_backend, which asks cuDNN for its version before it
@@ -90,14 +94,46 @@ int64_t sdp_choice_without_cudnn(const at::Tensor &query, const at::Tensor &key,
 }
 #endif
 
+// The libraries cuDNN 9's front loads by name, from its own directory or
+// the loader's path, at the first call that needs each (the cuDNN
+// 9.26.0.51 the CUDA package installs, #2811). The first is looked up as
+// the front would; the others must lie beside it.
+const char *const k_cudnn_parts[] = {
+    "libcudnn_graph.so.9",          "libcudnn_ops.so.9",
+    "libcudnn_cnn.so.9",            "libcudnn_adv.so.9",
+    "libcudnn_ext.so.9",            "libcudnn_heuristic.so.9",
+    "libcudnn_engines_precompiled.so.9",
+    "libcudnn_engines_runtime_compiled.so.9",
+    "libcudnn_engines_tensor_ir.so.9",
+};
+
+// Empty when cuDNN is complete or not part of the package (the CPU
+// package); otherwise the library found missing, and cuDNN is off.
+std::string g_cudnn_missing;
+
 struct CudnnCheck {
     CudnnCheck() {
         void *front = dlopen("libcudnn.so.9", RTLD_LAZY | RTLD_NOLOAD);
         if (!front) return;
-        void *graph = dlopen("libcudnn_graph.so.9", RTLD_LAZY);
-        if (graph) {
-            dlclose(graph);
+        void *graph = dlopen(k_cudnn_parts[0], RTLD_LAZY);
+        if (!graph) {
+            g_cudnn_missing = k_cudnn_parts[0];
         } else {
+            char dir[4096] = {0};
+            if (dlinfo(graph, RTLD_DI_ORIGIN, dir) == 0) {
+                for (const char *part : k_cudnn_parts) {
+                    std::string path = std::string(dir) + "/" + part;
+                    if (access(path.c_str(), R_OK) != 0) {
+                        g_cudnn_missing = part;
+                        break;
+                    }
+                }
+            }
+            // Left loaded: the front loads it at its first call anyway, and
+            // unloading it would drop what its constructors allocated
+            // (LeakSanitizer reports that as a leak in an unknown module).
+        }
+        if (!g_cudnn_missing.empty()) {
             at::globalContext().setUserEnabledCuDNN(false);
             // Scaled dot-product attention has its own cuDNN switch.
             at::globalContext().setSDPUseCuDNN(false);
@@ -111,6 +147,18 @@ struct CudnnCheck {
 #endif
 
 }  // namespace
+
+void require_cudnn(const char *op) {
+#if defined(__linux__)
+    if (!g_cudnn_missing.empty())
+        throw DeviceError{std::string(op) + " runs on cuDNN, which is not installed: " + g_cudnn_missing +
+                          " is missing beside libcudnn.so.9; reinstall the CUDA package with "
+                          "`iron ml install --force`, which installs cuDNN with it"};
+#else
+    (void)op;
+#endif
+}
+
 }  // namespace iron_ml
 
 using namespace iron_ml;

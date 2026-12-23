@@ -136,6 +136,13 @@ struct DeviceError {
     std::string text;
 };
 
+// Throws a DeviceError when the bridge found cuDNN's libraries missing at
+// load (iron_ml_bridge.cpp). The generated entries of the operators that
+// call cuDNN without asking LibTorch's switch first (cudnn_convolution and
+// the other cudnn_* operators) call it before LibTorch: cuDNN's front
+// library ends the process when it cannot load the rest of cuDNN (#2810).
+void require_cudnn(const char *op);
+
 // The bridge's own checks fail as IRON_ML_ERR_ARGUMENT or
 // IRON_ML_ERR_DEVICE.
 template <typename F>

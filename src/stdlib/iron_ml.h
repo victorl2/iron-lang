@@ -102,6 +102,7 @@ int64_t               Iron_mlnative_abi_version(void);
 int64_t               Iron_mlnative_live_tensors(void);
 bool                  Iron_mlnative_cuda_work_started(void);
 bool                  Iron_mlnative_cudnn_is_available(void);
+int64_t               Iron_mlnative_cudnn_version(void);
 Iron_MlStatusResult   Iron_mlnative_set_deterministic_algorithms(bool on, bool warn_only);
 bool                  Iron_mlnative_deterministic_algorithms(void);
 bool                  Iron_mlnative_deterministic_algorithms_warn_only(void);

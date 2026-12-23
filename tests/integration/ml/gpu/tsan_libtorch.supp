@@ -42,3 +42,9 @@ race:std::_Sp_counted_base
 race:c10::cuda::CUDACachingAllocator::Native::NativeCachingAllocator::getDeviceStats
 race:c10::cuda::CUDACachingAllocator::Native::NativeCachingAllocator::resetPeakStats
 race:c10::cuda::CUDACachingAllocator::Native::NativeCachingAllocator::emptyCache
+# With cuDNN (#2811): LibTorch's pool of cuDNN handles, shared through a
+# counted pointer between the autograd device thread that took a handle
+# and the main thread that destroys the pool at exit (getCudnnHandle's
+# static, after the device thread ended). The same shape as above: the use
+# and the free are ordered by a count inside libtorch_cuda.so.
+race:DeviceThreadHandlePool

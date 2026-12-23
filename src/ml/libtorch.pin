@@ -14,3 +14,13 @@
 linux-x86_64 cpu 2.15.0 https://download.pytorch.org/libtorch/cpu/libtorch-shared-with-deps-2.15.0%2Bcpu.zip f26d7550019005bac238fec4ae316b220b006cfcca29b40d7313c50f26875f60 129389281
 linux-x86_64 cu132 2.15.0 https://download.pytorch.org/libtorch/cu132/libtorch-shared-with-deps-2.15.0%2Bcu132.zip 37935f5f267e4dcc8ea388a5cb13d63e3fb8365357e5d8bf22a68d747e0ee50d 1965377974
 macos-arm64 cpu 2.15.0 https://download.pytorch.org/libtorch/cpu/libtorch-macos-arm64-2.15.0.zip 9fb883c4defb251733a068c6776bc9937e5a20543ed9d5d9c88a395c287a6b70 114005686
+# cuDNN for a CUDA flavor (#2811), one line per host and flavor:
+#   cudnn  host  flavor  version  url  sha256  size
+# LibTorch's CUDA archive holds only cuDNN's front library (libcudnn.so.9);
+# without the rest of cuDNN, cuDNN is off. ironc downloads NVIDIA's wheel of
+# the build PyTorch pins for this LibTorch (torch 2.15.0+cu132 requires
+# nvidia-cudnn-cu13==9.26.0.51), from PyPI, where NVIDIA publishes it
+# (never re-hosted: cuDNN's licence lets an application ship cuDNN only
+# under conditions an open source toolchain's release cannot meet), checks
+# it against the SHA-256 and puts its libraries beside LibTorch's.
+cudnn linux-x86_64 cu132 9.26.0.51 https://files.pythonhosted.org/packages/ac/1b/ea72dd62f26ce3e0a7870b85148b75a5987507629b712deebeb87f7cce9a/nvidia_cudnn_cu13-9.26.0.51-py3-none-manylinux_2_27_x86_64.whl 9c976d539786698c71d6bcdbe2053b7485fae062ff7e1215d2f2ff67b1a2149a 519150073
