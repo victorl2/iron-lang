@@ -135,6 +135,18 @@ void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
 void     iron_sb_pinned_panic(void);              /* a builder in the element of a for loop (#2539) */
 bool     iron_list_is_pinned(const void *buf);
+/* The keeps of the views a round of a `for` loop made of parts of its
+ * variable (#2505). The variable of a loop over interface values is read
+ * where its element lies once a method has changed the element (#2218,
+ * #2473), so a view of a String or of a list in it points into what the
+ * element owns at that moment, and the next change in place releases it.
+ * Each such view keeps what it points into until the round ends: a String
+ * is retained, the buffer of a list is pinned (a change that frees or
+ * moves it stops the program, as under any pin). `head` is a slot of the
+ * round, 0 while it keeps nothing. */
+void     iron_view_keep_string(int64_t *head, const void *string);
+void     iron_view_keep_list(int64_t *head, const void *buf);
+void     iron_view_keeps_end(int64_t *head);
 /* The pin of a list while one of its elements, or an interface value in
  * one, is lent by value to an operation (#2310, iron_heap_track.c): the
  * list may grow and other elements may be inserted and removed, and the

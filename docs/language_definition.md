@@ -6083,6 +6083,20 @@ compiled code", below):
   grows the table of the map or the set, stops the program with a panic.
   What else the element owns is kept by a count.
 <!-- unreleased -->
+- The variable of a loop over interface values (a list, an array of
+  fixed size, a bounded vector or a view of one) reads what a method
+  that changes its element where it lies has left. A view of a `String`
+  or of a list in that variable (`x.name.bytes()`, `x.points.view()`, a
+  function that returns a view of such an argument) keeps what it is a
+  view of for as long as it can be read in the round: the view of a
+  `String` reads the text the `String` had when the view was made, also
+  after the `String` was replaced (a `String` short enough to be stored
+  in the object itself has no text of its own: its view shows the new
+  text), and the buffer of the list is pinned,
+  so a change that would move or free it (replacing the list, growing it
+  past its capacity, removing from it, clearing it) stops the program
+  with the same panic. A list that is changed after the last read of its
+  view is not stopped.
 - A `Box` and a `nocopy` object are never copied either. An element that
   holds one, or an interface value one of whose implementors does, is
   kept by what it owns: a `nocopy` object like any other object, part by

@@ -8015,6 +8015,55 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
                 break;
             }
+            if (gname && strcmp(gname, "$view_keep") == 0) {
+                /* What a view of a part of a `for` variable points into is
+                 * kept until the round ends (#2505, view_keep_note): the
+                 * String the call is given is retained, the buffer of the
+                 * list it is given is pinned, from the value the call is
+                 * given and right before it. The first operand is the
+                 * slot of the round. */
+                IronLIR_ValueId kv = instr->call.arg_count == 2 ? instr->call.args[1]
+                                                                : IRON_LIR_VALUE_INVALID;
+                Iron_Type *vt = kv != IRON_LIR_VALUE_INVALID ? emit_get_value_type(fn, kv) : NULL;
+                bool text = vt && vt->kind == IRON_TYPE_STRING;
+                bool list = vt && vt->kind == IRON_TYPE_ARRAY && vt->array.size < 0 &&
+                            !vt->array.is_bounded;
+                if (!text && !list) {
+                    /* A keep that silently does nothing is a read of freed
+                     * memory: the build fails here. */
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "#error \"view of a for variable without its keep\"\n");
+                    break;
+                }
+                if (list && get_stack_array_origin(ctx, kv) != IRON_LIR_VALUE_INVALID)
+                    break;      /* no buffer that could move */
+                emit_indent(sb, ind);
+                if (text) {
+                    iron_strbuf_appendf(sb, "{ Iron_String _vk = ");
+                    emit_expr_to_buf(sb, kv, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, "; iron_view_keep_string(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", &_vk); }\n");
+                } else {
+                    iron_strbuf_appendf(sb, "iron_view_keep_list(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", (const void *)(");
+                    emit_expr_to_buf(sb, kv, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ").%s);\n", emit_type_is_split_list(vt) ? "_tracked" : "items");
+                }
+                break;
+            }
+            if (gname && strcmp(gname, "$view_unkeep") == 0 &&
+                instr->call.arg_count >= 1 && instr->call.arg_count <= 3) {
+                /* The end of the round, or an end that was offered after a
+                 * statement (two operands) or inside an expression (three)
+                 * and stayed. */
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "{ int64_t *_vh = ");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, "; if (*_vh) iron_view_keeps_end(_vh); }\n");
+                break;
+            }
             if (gname && strcmp(gname, "$round_guard") == 0 &&
                 (instr->call.arg_count == 2 || instr->call.arg_count == 3)) {
                 /* The element the variable of a `for` loop is the bytes

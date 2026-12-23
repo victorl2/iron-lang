@@ -9450,6 +9450,183 @@ or handed on by a bound closure, are closed by #2376, below):
 - a default build: the rule is the checker's, and nothing stops the
   program at run time.
 
+### A view of a part of the variable of a loop over interface values (#2505)
+
+The last entry of the list above ("a default build: the rule is the
+checker's, and nothing stops the program at run time") had one family in
+which the generated code itself made the hole. The variable of a `for`
+loop over interface values is no value of its own for the round: once a
+method has changed the element where it lies the variable is given the
+element again (#2218, #2327), and a round that runs under a method of its
+element reads the element itself (#2473). The variable of a loop over
+objects is the bytes the round started with, kept by a copy or by pins
+(#2287), so a view of a part of it points into what the round keeps. A
+view of a `String` or of a list in the variable of a loop over interface
+values (`x.tag.bytes()`, `x.pts.view()`) pointed into what the element
+owned when the view was made, and the next change in place released it
+under the view. A default build accepted the program and read freed
+memory, whoever made the change: a statement of the method the round
+runs under (`self.tag = s`, the program of the issue), another method of
+the receiver, a function the round calls, a function value. With the
+checker on each is E0377 (the clash of a call through an interface,
+#2473, and the hold of a view, #2228).
+
+**The keep** (`view_keep_note` in `hir_to_lir.c`). A call that makes a
+view (its type is a view) and is given a `String` or a growable list
+that is a place in the variable of such a round keeps what it is given
+until the round ends:
+
+    $view_keep(slot, value)        right before the call, on the value
+                                   the call is given
+    $view_unkeep(slot)             on every way out of the round
+
+- The round a place belongs to (`view_keep_round_of`): the variable of a
+  `for` loop whose element type is an interface (over a list, an array of
+  fixed size, a bounded vector or a view), or a binding that views it (the
+  binding of an arm of a type match, `let.type_view`; the binding of a
+  pattern, `let.borrows`), read through fields, elements and
+  conversions. A binding with a value of its own (`val y = x`) owns what
+  a view of it points into, and has no keep.
+- A view made of such a place is a part of the variable as well, and so
+  is what is read out of it: a binding whose value is a view
+  (`val v = x.names.view()`), or a view variable that is assigned one
+  (`w = x.names.view()`), belongs to the round, and a view made of an
+  element read through it has its own keep (`v[0].bytes()` retains the
+  `String`, `g[0].view()` pins the inner list, `kv[0].tag.bytes()`).
+  The pin of the outer list does not keep what its elements own: a
+  method that assigns `names[0]` releases that `String` and leaves the
+  list where it is.
+- The variable of an inner loop over a part of the variable, or over
+  such a view, belongs to the round too (`for k in x.kids`,
+  `for s in x.names`, `for q in v`), unless the inner loop is itself a
+  loop over interface values and has its own round.
+- The call: a method of the runtime (`bytes`, `view`, `spare`), a
+  function or a method that returns a view of its one `String` or list
+  argument (E0369). The keep is on the value the call instruction is
+  given (the one operand of that type), so it is the `String` the view
+  points into also when a later operand, or the callee, replaces the
+  place. A view of a view (a slice, a function that takes a view) makes
+  no keep: the first view has one.
+- The slot (`__view_keeps`, a number that holds a pointer) is a list the
+  runtime hangs the keeps on (`iron_view_keep_string`,
+  `iron_view_keep_list`, `iron_view_keeps_end` in `iron_heap_track.c`): a
+  `String` is retained from a copy of its bytes, the buffer of a list is
+  pinned (`iron_list_iter_pin`; the registry of the columns for a list of
+  interface values). A `String` or buffer that is among the last 32
+  kept is not kept again, so a view made over and over of the same text
+  adds nothing; the search stops there, or a round that keeps a hundred
+  thousand different texts while one view stays alive would walk them
+  all for each (measured: 27 s, and 0.13 s with the bound). A retain and
+  a pin count, and the end gives each one back. What a round keeps
+  while some view of it is always alive grows with the number of
+  different texts and buffers it makes views of (32 bytes each), and
+  with every view once more than 32 are in rotation. The slot is given by its
+  address (`call.self_by_addr`), or the value range of a slot that only
+  ever stores 0 would narrow it.
+- The slot is made where the first view of the round is lowered
+  (`view_round_begin`): it is emptied once when the function is entered
+  (every way out of a round leaves it empty), and the ways out of the
+  round that were lowered before that view get their end then. A round
+  that makes no such view has no slot, no end and no value number taken:
+  its function is the code it was before.
+- A keep that cannot be placed (the lowered expression is no call, or
+  the call has not exactly one such operand) is written with one operand
+  and the emitter fails the build (`view of a for variable without its
+  keep`): a keep that silently does nothing is a read of freed memory.
+
+So a view of a `String` that is read after the `String` was replaced
+reads the text it was made of, and the variable reads what the method
+left. A list that is replaced, or grows out of its buffer, under a view
+made in the round stops the program at the pin, as it does under the
+variable of a loop over objects.
+
+**Where the keep ends early** (`view_keep_offer`, `view_keeps_settle`).
+A pin that lasted to the end of the round would stop programs every mode
+accepts: `val v = x.pts.view()`, `sum(v)`, then a call that grows the
+list. After each statement of a block of the round an end is offered
+(`$view_unkeep(slot, slot)`), and `iron_lir_prune_view_keeps` takes out
+the offers under which a view of the round may still be read. A view is
+a value of the function or the value of a slot of view type and nothing
+else (E0369: no field, element, payload, optional or closure holds one,
+and none is read after the round of the variable it is a view of), so
+the pass finds them from the instructions: the result of the call a keep
+was written for, a slot it is stored in and what is loaded from it, and
+the result, of view type, of an instruction given one of these. An offer
+is under such a value when a use of it is reached from the offer without
+passing the instruction that makes it (for a slot: a load, without
+passing a store). A view stored anywhere but in a slot, or a slot whose
+address is given away, takes out every offer of the round. An end is
+also offered where a block starts (a branch that reads no view any more
+starts with none kept: `if v[0] > 9 { println(v[1]) } else { grow() }`),
+and the ends offered in the arms of a match whose subject may be read
+out of a view (the bindings of its patterns may point into the subject)
+are of the kind offered inside an expression, below, unless the subject
+is a number or a `Bool`.
+
+**Ends inside an expression.** A view that is read in a condition, in
+the subject of a match or in one operand of a statement would otherwise
+be kept while the rest of the statement runs, and
+`if sum(x.pts.view()) > 0 { grow() }`, `match x.pts.view().len() { ... }`
+and `println("{sum(x.pts.view()) + grows()}")`, which every mode
+accepts, would stop. So an end is offered (`$view_unkeep(slot, slot,
+slot)`) after each call, method or element read that is given a view and
+gives something else (`view_keep_reads_view`), and after each field,
+element or call made of what that gave (`v[0].pts[0]`). Such an offer is
+held to more than one after a statement, because an operand read out of
+the view may be waiting for its operation: beside the views, the pass
+follows what an instruction that is no call of a function of the program
+gives when it is given a view or such a value and is no number, `Bool`
+or `String` (an object read out of the view, a part of it, the slot it
+waits in), and takes the offer out when one of those is used after it.
+A `String` read out of a view is its own owner before anything else
+runs, as one read out of a list is, and a function of the program
+returns what it owns, a view excepted.
+
+**What it costs.** A round that makes no such view has no slot
+(`iron_lir_prune_view_keeps`), and neither has one in which nothing may
+change a place that is not a local of the function, by the question the
+hold of the round is asked (`iron_lir_instr_changes_shared`;
+`quiet_no_change.iron`). Where the keep stays, a round pays one test of
+the slot at each end that stayed, and each view that is made one call
+that walks the keeps of the round and, for a `String` or a buffer it
+does not hold yet, an allocation.
+
+**Not a change of what is accepted.** No verdict of `check` moves in any
+mode: the analyzer is not touched.
+
+**Not closed** (each reads freed memory in a default build before and
+after, and is E0377 with the checker on):
+
+- a function that returns a view of an element of its list or view
+  argument (`func first(l: [String]) -> View[UInt8] { return l[0].bytes() }`
+  given `x.names`): the keep pins the list, and the element is replaced
+  (#2547); the same for a function that makes such a view of its view
+  parameter and reads it after a change, without returning it: the
+  function has no round;
+- `x.sb.bytes()` of a `StringBuilder` in the variable (#2883);
+- a `String` short enough to lie in the object itself is not on the
+  heap: its view reads the bytes of the element, and shows the new text
+  after an assignment (no memory error).
+
+An inner loop over an array of fixed size or a bounded vector in the
+variable (`for s in x.pair`) reads a copy of the array that owns
+nothing, with or without a view: another cause (#2857).
+
+Evidence: `tests/integration/for_round_iface_view/` (20 programs) in
+four builds under valgrind with leak checking, by
+`for_round_iface_view_memcheck.sh`: the `kept_*` programs read the text
+their views were made of; `runs_list_view_read_before_change` and
+`runs_view_read_in_condition` are accepted in the three modes and are
+not stopped; `quiet_no_change` has no keep in its C.
+`for_round_iface_view_stops/` (8 programs, each an invalid read before)
+stop at the pin. `for_round_iface_view/matrix.py` writes 288 programs
+(the layout of the implementor by the part, the route of the change, how
+the variable is narrowed, the change, and whether the view is read after
+it): with the compiler before, the 144 whose view is read after the
+change read freed memory; now 192 run to their end and 96 stop at the
+pin, in a default, a `--release`, a `--debug` and a `--no-optimize`
+build (`test_for_round_iface_view_matrix` runs the default build).
+
 ### A view of a part of an element of a view that has no one name (#2721)
 
 `r[0].bytes()` and `r[0].tags.view()` are views of storage inside an

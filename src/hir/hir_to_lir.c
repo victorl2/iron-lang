@@ -398,6 +398,9 @@ typedef struct IronLIR_DropEntry_s {
 /* DROP_ENTRY_HOLD_UNPIN for a pin under which the list may grow (#2310):
  * a pin is let go as the kind it was taken as. */
 #define DROP_ENTRY_HOLD_UNPIN_GROWS (-9)
+/* The end of the keeps of the views a round made of parts of its variable
+ * (#2505, view_keep_note); round_id is the number of the round, plus one. */
+#define DROP_ENTRY_VIEW_UNKEEP (-10)
 /* The round_glue of the same pin when a `for` variable is kept for the
  * round: `$hold_unpin` with call.pin_grows. */
 #define ROUND_GLUE_UNPIN_GROWS "$hold_unpin+grows"
@@ -550,6 +553,35 @@ typedef struct {
      * the subject's place, by the match that owns a subject that is no
      * place, or by what keeps the view the subject is a part of. */
     bool             match_arm_kept;
+    /* The variable of a `for` loop over interface values, and each binding
+     * that views one (the binding of an arm of a type match, of a pattern)
+     * -> the round whose views keep what they point into (view_keep_note,
+     * #2505).
+     * The value is the number of the round in view_rounds, plus one. */
+    struct { IronHIR_VarId key; int value; } *view_keep_rounds;
+    /* Those rounds. Nothing is written for one until it makes its first
+     * such view (view_round_begin): `head` is the slot from then on, and
+     * `pending` are the ways out of the round that were lowered before,
+     * each where its end goes. `sites` counts the keeps written so far: a
+     * round that has one is offered an end of its keeps after each
+     * statement (view_keep_offer). */
+    struct ViewRound {
+        IronLIR_ValueId head;
+        IronLIR_Func *func;
+        int sites;
+        bool open;
+        bool broken;        /* an end could not be placed: the build fails at the keep */
+        struct ViewRoundEnd { IronLIR_Block *blk; IronLIR_Instr *after; Iron_Span span; } *pending;
+    } *view_rounds;
+    int view_rounds_open;             /* how many of them are being lowered */
+    /* > 0 while an expression is being lowered: no end is offered after
+     * a statement that is lowered inside one (view_keep_offer). */
+    int view_keep_no_offer;
+    /* Inside a match whose subject may be read out of a view: the ends
+     * offered are of the kind offered inside an expression. */
+    int view_keep_match_hold;
+    /* Operations on a view lowered so far (view_keep_reads_view). */
+    long view_keep_reads;
     /* for-loop variable -> the element it copied, as a place (for_element_place) */
     struct { IronHIR_VarId key; struct ForElement value; } *for_elements;
     /* the lists of the loops that pinned them, as for_element_note named them */
@@ -688,6 +720,8 @@ static void expect_unsupported(HIR_to_LIR_Ctx *ctx, Iron_Span span) {
 static const char *box_helper_name(HIR_to_LIR_Ctx *ctx, const Iron_Type *elem,
                                    const char *suffix, const Iron_Type **res_elem);
 static void lower_block_stmts(HIR_to_LIR_Ctx *ctx, IronHIR_Block *block);
+struct ViewRound;
+static void view_round_end(HIR_to_LIR_Ctx *ctx, struct ViewRound *vr, IronLIR_Block *blk, Iron_Span span);
 static void round_offer_end(HIR_to_LIR_Ctx *ctx, Iron_Span span);
 static void round_note_edge(HIR_to_LIR_Ctx *ctx, IronLIR_Instr *branch, IronLIR_BlockId merge,
                             Iron_Span span);
@@ -3693,6 +3727,25 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
         if (!uref) return;
         IronLIR_ValueId uargs[1] = { entry->alloca_id };
         iron_lir_call(ctx->current_func, ctx->current_block, NULL, uref->id, uargs, 1, NULL, span);
+        return;
+    }
+    /* The end of the keeps of the views a round made of parts of its
+     * variable (#2505); round_id is the number of the round, plus one. */
+    if (entry->scope_leave == DROP_ENTRY_VIEW_UNKEEP) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        if (entry->round_id <= 0 || entry->round_id > (int)arrlen(ctx->view_rounds)) return;
+        struct ViewRound *vr = &ctx->view_rounds[entry->round_id - 1];
+        if (vr->func != ctx->current_func) return;
+        if (vr->head == IRON_LIR_VALUE_INVALID) {
+            /* No view yet: where the end goes if the round makes one
+             * further down (view_round_begin). */
+            IronLIR_Block *blk = ctx->current_block;
+            struct ViewRoundEnd pe = { blk, blk->instr_count > 0 ? blk->instrs[blk->instr_count - 1] : NULL,
+                                       span };
+            arrput(vr->pending, pe);
+            return;
+        }
+        view_round_end(ctx, vr, ctx->current_block, span);
         return;
     }
     /* The end of an arm's view of the subject of its type match (#2019);
@@ -9146,6 +9199,310 @@ static IronHIR_Expr *try_stmt_root(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     }
 }
 
+/* ── The views a round makes of parts of its variable (#2505) ────────────
+ * The variable of a `for` loop over interface values is no value of its
+ * own for the round: once a method has changed the element where it lies
+ * the variable is given the element again (#2218, #2327), and a round that
+ * runs under a method of its element reads the element itself (#2473). A
+ * view is two words and keeps nothing, so one made of a String or of a
+ * list in the variable (`x.tag.bytes()`, `x.pts.view()`, a function that
+ * returns a view of such an argument) pointed into what the element owned
+ * at that moment, and the next change in place released it under the view:
+ * a default build read freed memory, whatever the route of the change (a
+ * statement of the method the round runs under, a function, a function
+ * value). With the checker on such a program is E0377.
+ *
+ * So the call that makes such a view keeps what it is given, from the very
+ * value it is given, until the round ends: `$view_keep(slot, value)` right
+ * before the call, the String retained and the buffer of a list pinned
+ * (iron_view_keep_string, iron_view_keep_list), and `$view_unkeep(slot)`
+ * on every way out of the round. A view that is read after its String was
+ * replaced reads the text it was made of; a list that is replaced, or
+ * grows out of its buffer, under a view made in the round stops the
+ * program at the pin, as it does under the variable of a loop over
+ * objects (keep_for_round).
+ *
+ * The round a place belongs to: the variable itself, or a binding that
+ * views it (the binding of an arm of a type match, of a pattern), read
+ * through fields, elements and conversions. A binding with a value of its
+ * own (`val y = x`) owns what a view of it points into. */
+static bool view_keep_source_type(const Iron_Type *t);
+static struct ViewRound *view_keep_round_of(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    if (ctx->view_rounds_open == 0 || !ctx->view_keep_rounds) return NULL;
+    for (int guard = 0; e && guard < 256; guard++) {
+        if (e->kind == IRON_HIR_EXPR_IDENT) {
+            ptrdiff_t ri = e->ident.var_id != IRON_HIR_VAR_INVALID
+                         ? hmgeti(ctx->view_keep_rounds, e->ident.var_id) : -1;
+            if (ri < 0) return NULL;
+            struct ViewRound *vr = &ctx->view_rounds[ctx->view_keep_rounds[ri].value - 1];
+            return vr->open && vr->func == ctx->current_func ? vr : NULL;
+        }
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
+        else if (e->kind == IRON_HIR_EXPR_INDEX) e = e->index.array;
+        else if (e->kind == IRON_HIR_EXPR_CAST) e = e->cast.value;
+        else if (e->type && e->type->kind == IRON_TYPE_VIEW &&
+                 (e->kind == IRON_HIR_EXPR_METHOD_CALL || e->kind == IRON_HIR_EXPR_CALL)) {
+            /* A view: what it was made of (`x.names.view()`, a slice of
+             * one, a function that returns a view of its argument). An
+             * element read out of it is a part of the variable as well
+             * (`v[0].bytes()`, `g[0].view()`). */
+            const IronHIR_Expr *from = NULL;
+            int n = 0;
+            if (e->kind == IRON_HIR_EXPR_METHOD_CALL) {
+                const IronHIR_Expr *o = e->method_call.object;
+                if (o && o->type && (view_keep_source_type(o->type) || o->type->kind == IRON_TYPE_VIEW ||
+                                     o->type->kind == IRON_TYPE_ARRAY)) {
+                    from = o;
+                    n++;
+                }
+            }
+            int argc = e->kind == IRON_HIR_EXPR_METHOD_CALL ? e->method_call.arg_count : e->call.arg_count;
+            IronHIR_Expr **argv = e->kind == IRON_HIR_EXPR_METHOD_CALL ? e->method_call.args : e->call.args;
+            for (int i = 0; i < argc; i++) {
+                const IronHIR_Expr *a = argv[i];
+                if (a && a->type && (view_keep_source_type(a->type) || a->type->kind == IRON_TYPE_VIEW)) {
+                    from = a;
+                    n++;
+                }
+            }
+            if (n != 1) return NULL;
+            e = from;
+        }
+        else break;
+    }
+    return NULL;
+}
+
+/* `$view_unkeep(slot)` at the end of `blk`: an end of the keeps of `vr`. */
+static void view_round_end(HIR_to_LIR_Ctx *ctx, struct ViewRound *vr, IronLIR_Block *blk, Iron_Span span) {
+    IronLIR_Instr *uref = iron_lir_func_ref(vr->func, blk, "$view_unkeep", NULL, span);
+    if (!uref) return;
+    IronLIR_ValueId uargs[1] = { vr->head };
+    IronLIR_Instr *end = iron_lir_call(vr->func, blk, NULL, uref->id, uargs, 1, NULL, span);
+    /* The slot is given by its address: it holds a pointer, whatever
+     * values the function is seen to store in it (value_range.c). */
+    if (end) end->call.self_by_addr = true;
+    (void)ctx;
+}
+
+/* The first view of the round: its slot, emptied once when the function
+ * is entered (every way out of a round leaves it empty), and the end on
+ * each way out of the round that was lowered before this view. A round
+ * that makes no such view has none of this, and its function is the code
+ * it was before. */
+static void view_round_begin(HIR_to_LIR_Ctx *ctx, struct ViewRound *vr, Iron_Span span) {
+    IronLIR_Func *fn = ctx->current_func;
+    IronLIR_Block *entry = ctx->entry_block;
+    Iron_Type *slot_type = iron_type_make_primitive(IRON_TYPE_INT);
+    vr->head = emit_alloca_in_entry(ctx, slot_type, "__view_keeps", span);
+    IronLIR_Instr *none = iron_lir_const_int(fn, entry, 0, slot_type, span);
+    IronLIR_Instr *init = iron_lir_store(fn, entry, vr->head, none->id, span);
+    /* Before the terminator of the entry block, where it has one. */
+    for (int i = 0; i < entry->instr_count - 2; i++) {
+        IronLIR_Instr *t = entry->instrs[i];
+        if (!iron_lir_is_terminator(t->kind)) continue;
+        arrdel(entry->instrs, i);
+        arrput(entry->instrs, t);
+        break;
+    }
+    (void)init;
+    for (ptrdiff_t p = 0; p < arrlen(vr->pending); p++) {
+        struct ViewRoundEnd *pe = &vr->pending[p];
+        int at = 0;
+        if (pe->after) {
+            at = -1;
+            for (int i = 0; i < pe->blk->instr_count; i++)
+                if (pe->blk->instrs[i] == pe->after) { at = i + 1; break; }
+        }
+        int from = pe->blk->instr_count;
+        if (at < 0) { vr->broken = true; continue; }
+        view_round_end(ctx, vr, pe->blk, pe->span);
+        if (pe->blk->instr_count != from + 2) { vr->broken = true; continue; }
+        IronLIR_Instr *call = arrpop(pe->blk->instrs);
+        IronLIR_Instr *ref = arrpop(pe->blk->instrs);
+        arrins(pe->blk->instrs, at, ref);
+        arrins(pe->blk->instrs, at + 1, call);
+    }
+    arrfree(vr->pending);
+    vr->pending = NULL;
+}
+
+static bool view_keep_source_type(const Iron_Type *t) {
+    return t && (t->kind == IRON_TYPE_STRING || type_is_owned_list(t));
+}
+
+/* `expr` was lowered to `result`. Where it is a call that makes a view of
+ * a String or a list in the variable of a round, the keep goes in before
+ * the call instruction, on the value the call is given. */
+static void view_keep_note(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr, IronLIR_ValueId result) {
+    if (!ctx->view_keep_rounds || !expr || !expr->type || expr->type->kind != IRON_TYPE_VIEW)
+        return;
+    struct ViewRound *round = NULL;
+    if (expr->kind == IRON_HIR_EXPR_METHOD_CALL) {
+        IronHIR_Expr *o = expr->method_call.object;
+        if (o && view_keep_source_type(o->type)) round = view_keep_round_of(ctx, o);
+        for (int i = 0; !round && i < expr->method_call.arg_count; i++) {
+            IronHIR_Expr *a = expr->method_call.args[i];
+            if (a && view_keep_source_type(a->type)) round = view_keep_round_of(ctx, a);
+        }
+    } else if (expr->kind == IRON_HIR_EXPR_CALL) {
+        for (int i = 0; !round && i < expr->call.arg_count; i++) {
+            IronHIR_Expr *a = expr->call.args[i];
+            if (a && view_keep_source_type(a->type)) round = view_keep_round_of(ctx, a);
+        }
+    }
+    if (!round || !ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    IronLIR_Func *fn = ctx->current_func;
+    /* The call, and the one String or list it is given (a function that
+     * returns a view has one such parameter, E0369). */
+    IronLIR_Instr *call = result != IRON_LIR_VALUE_INVALID &&
+                          (ptrdiff_t)result < arrlen(fn->value_table) ? fn->value_table[result] : NULL;
+    IronLIR_Block *at = NULL;
+    int pos = -1;
+    IronLIR_ValueId given = IRON_LIR_VALUE_INVALID;
+    if (call && call->kind == IRON_LIR_CALL) {
+        int sources = 0;
+        for (int i = 0; i < call->call.arg_count; i++) {
+            IronLIR_ValueId a = call->call.args[i];
+            IronLIR_Instr *ai = a != IRON_LIR_VALUE_INVALID && (ptrdiff_t)a < arrlen(fn->value_table)
+                              ? fn->value_table[a] : NULL;
+            if (ai && view_keep_source_type(ai->type)) { given = a; sources++; }
+        }
+        if (sources != 1) given = IRON_LIR_VALUE_INVALID;
+        for (int b = fn->block_count - 1; given != IRON_LIR_VALUE_INVALID && b >= 0 && !at; b--) {
+            IronLIR_Block *blk = fn->blocks[b];
+            for (int i = blk->instr_count - 1; i >= 0; i--)
+                if (blk->instrs[i] == call) { at = blk; pos = i; break; }
+        }
+    }
+    Iron_Span span = expr->span;
+    if (round->head == IRON_LIR_VALUE_INVALID) {
+        view_round_begin(ctx, round, span);
+        /* The call may have been in the entry block, or in a block that
+         * was given an end: where it is now. */
+        at = NULL;
+        for (int b = fn->block_count - 1; given != IRON_LIR_VALUE_INVALID && b >= 0 && !at; b--) {
+            IronLIR_Block *blk = fn->blocks[b];
+            for (int i = blk->instr_count - 1; i >= 0; i--)
+                if (blk->instrs[i] == call) { at = blk; pos = i; break; }
+        }
+    }
+    if (round->broken) at = NULL;
+    IronLIR_Block *cur = ctx->current_block;
+    int from = cur->instr_count;
+    IronLIR_Instr *ref = iron_lir_func_ref(fn, cur, "$view_keep", NULL, span);
+    if (!ref) return;
+    /* A keep that cannot be placed is written with one operand, and the
+     * emitter fails the build there: a view without its keep is a read of
+     * freed memory. */
+    IronLIR_ValueId args[2] = { round->head, given };
+    IronLIR_Instr *keep = iron_lir_call(fn, cur, NULL, ref->id, args, at ? 2 : 1, NULL, span);
+    /* The slot is given by its address: it holds a pointer, whatever
+     * values the function is seen to store in it (value_range.c). */
+    if (keep) keep->call.self_by_addr = true;
+    if (!keep || !at || cur->instr_count != from + 2) return;
+    /* Before the call: both instructions move up to where it is. */
+    (void)arrpop(cur->instrs);
+    (void)arrpop(cur->instrs);
+    cur->instr_count -= 2;
+    arrins(at->instrs, pos, ref);
+    arrins(at->instrs, pos + 1, keep);
+    at->instr_count += 2;
+    round->sites++;
+}
+
+/* The keeps of a round end with the round, and before that where no view
+ * made in it is read any more: a list that is changed after the last read
+ * of its view is no stop (`val v = x.pts.view()`, `sum(v)`, then a call
+ * that grows the list, which every mode accepts). After each statement of
+ * a block of the round an end is offered, `$view_unkeep(slot, slot)`, and
+ * iron_lir_prune_view_keeps takes out the offers under which a view made
+ * in the round, or a view made of one, may still be read. An end
+ * offered inside an expression (after an operation on a view), or in the
+ * arms of a match whose subject may be read out of a view (the bindings
+ * of its patterns may point into the subject), is held to more: an
+ * operand read out of a view may be waiting for its operation. */
+static void view_keep_offer(HIR_to_LIR_Ctx *ctx, Iron_Span span, bool in_expr) {
+    if ((!in_expr && ctx->view_keep_no_offer > 0) || !ctx->current_block ||
+        block_is_terminated(ctx->current_block))
+        return;
+    /* In the arms of a match whose subject may be read out of a view the
+     * bindings of the patterns may point into the subject: every end
+     * offered there is held to what an end inside an expression is. */
+    if (ctx->view_keep_match_hold > 0) in_expr = true;
+    for (ptrdiff_t i = 0; i < arrlen(ctx->view_rounds); i++) {
+        struct ViewRound *ro = &ctx->view_rounds[i];
+        if (!ro->open || ro->func != ctx->current_func || ro->sites == 0) continue;
+        IronLIR_Instr *uref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
+                                                "$view_unkeep", NULL, span);
+        if (!uref) return;
+        /* An offer inside an expression is written with the slot three
+         * times: it is held to more (view_keeps_settle). */
+        IronLIR_ValueId uargs[3] = { ro->head, ro->head, ro->head };
+        IronLIR_Instr *end = iron_lir_call(ctx->current_func, ctx->current_block, NULL, uref->id,
+                                           uargs, in_expr ? 3 : 2, NULL, span);
+        if (end) end->call.self_by_addr = true;
+    }
+}
+
+/* Whether `stmt` is a match whose subject is read out of a view: an
+ * element of one, or a part of such an element. */
+static bool view_keep_match_of_view(const IronHIR_Stmt *stmt) {
+    if (!stmt || stmt->kind != IRON_HIR_STMT_MATCH) return false;
+    const IronHIR_Expr *e = stmt->match_stmt.scrutinee;
+    /* A number or a Bool has no part a pattern could bind. */
+    if (e && e->type && (e->type->kind == IRON_TYPE_BOOL || iron_type_is_numeric(e->type)))
+        return false;
+    for (int guard = 0; e && guard < 256; guard++) {
+        if (e->type && e->type->kind == IRON_TYPE_VIEW) return true;
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
+        else if (e->kind == IRON_HIR_EXPR_INDEX) e = e->index.array;
+        else if (e->kind == IRON_HIR_EXPR_CAST) e = e->cast.value;
+        else return e->kind != IRON_HIR_EXPR_IDENT;     /* not a place: taken to be one */
+    }
+    return true;
+}
+
+/* A statement of a block, and the offer after it. */
+static void lower_stmt_offering(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
+    if (ctx->view_rounds_open == 0) {
+        lower_stmt(ctx, stmt);
+        return;
+    }
+    bool held = view_keep_match_of_view(stmt);
+    if (held) ctx->view_keep_match_hold++;
+    lower_stmt(ctx, stmt);
+    if (held) ctx->view_keep_match_hold--;
+    if (ctx->current_block) view_keep_offer(ctx, stmt->span, false);
+}
+
+/* Whether `expr` is an operation on a view that gives something else: a
+ * call or a method that is given one, an element read out of one. After
+ * it an end is offered too, so that a view read in a condition, or in one
+ * operand of a statement, is not kept while the rest of the statement
+ * runs (`if sum(x.pts.view()) > 0 { grow() }`, which every mode accepts
+ * and which reads nothing of the view after the sum). */
+static bool view_keep_reads_view(const IronHIR_Expr *expr) {
+    if (!expr || !expr->type || expr->type->kind == IRON_TYPE_VIEW) return false;
+    if (expr->kind == IRON_HIR_EXPR_METHOD_CALL) {
+        const IronHIR_Expr *o = expr->method_call.object;
+        if (o && o->type && o->type->kind == IRON_TYPE_VIEW) return true;
+        for (int i = 0; i < expr->method_call.arg_count; i++) {
+            const IronHIR_Expr *a = expr->method_call.args[i];
+            if (a && a->type && a->type->kind == IRON_TYPE_VIEW) return true;
+        }
+    } else if (expr->kind == IRON_HIR_EXPR_CALL) {
+        for (int i = 0; i < expr->call.arg_count; i++) {
+            const IronHIR_Expr *a = expr->call.args[i];
+            if (a && a->type && a->type->kind == IRON_TYPE_VIEW) return true;
+        }
+    } else if (expr->kind == IRON_HIR_EXPR_INDEX) {
+        const IronHIR_Expr *o = expr->index.array;
+        return o && o->type && o->type->kind == IRON_TYPE_VIEW;
+    }
+    return false;
+}
+
 static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     /* A value evaluated ahead of its statement (try_walk). */
     for (ptrdiff_t i = arrlen(ctx->try_hoists); i-- > 0;) {
@@ -9236,9 +9593,24 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     /* What a view is made of is read where the caller keeps it. */
     bool view_expr = expr && expr->type && expr->type->kind == IRON_TYPE_VIEW;
     if (view_expr) ctx->source_ctx++;
+    ctx->view_keep_no_offer++;
+    long view_reads_before = ctx->view_keep_reads;
     IronLIR_ValueId result = lower_expr_inner(ctx, expr);
+    ctx->view_keep_no_offer--;
     if (view_expr) ctx->source_ctx--;
+    view_keep_note(ctx, expr, result);
     place_handle_end(recv_handle);
+    if (ctx->view_rounds_open > 0 && expr) {
+        /* After an operation on a view, and after each read or call made
+         * of what it gave (`v[0].pts[0]`, `v[0].tag.len()`). */
+        bool reads = view_keep_reads_view(expr);
+        bool part = ctx->view_keep_reads != view_reads_before && expr->type &&
+                    expr->type->kind != IRON_TYPE_VIEW &&
+                    (expr->kind == IRON_HIR_EXPR_FIELD_ACCESS || expr->kind == IRON_HIR_EXPR_INDEX ||
+                     expr->kind == IRON_HIR_EXPR_CALL || expr->kind == IRON_HIR_EXPR_METHOD_CALL);
+        if (reads) ctx->view_keep_reads++;
+        if (reads || part) view_keep_offer(ctx, expr->span, true);
+    }
     if (part_read) result = own_part_read(ctx, result, expr->type, expr->span);
     if (recv_handle.at) place_temp_done(ctx, recv_handle, expr->span);
     if (part_read) return result;
@@ -10473,6 +10845,14 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     if (ctx->current_block && !block_is_terminated(ctx->current_block))
     switch (stmt->kind) {
     case IRON_HIR_STMT_LET: {
+        /* A binding that views the variable of a round, or a part of it,
+         * belongs to that round (view_keep_note, #2505). */
+        if ((stmt->let.type_view || stmt->let.borrows ||
+             (stmt->let.init && stmt->let.init->type &&
+              stmt->let.init->type->kind == IRON_TYPE_VIEW)) && stmt->let.init) {
+            struct ViewRound *vk = view_keep_round_of(ctx, stmt->let.init);
+            if (vk) hmput(ctx->view_keep_rounds, stmt->let.var_id, (int)(vk - ctx->view_rounds) + 1);
+        }
         if (stmt->let.type_view) {
             lower_type_view(ctx, stmt);
             break;
@@ -10886,6 +11266,18 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     }
 
     case IRON_HIR_STMT_ASSIGN: {
+        /* A view variable that is given a view of a part of the variable
+         * of a round belongs to that round from here on, as a binding
+         * does (`w = x.names.view()`, then `w[0].bytes()`). */
+        if (ctx->view_rounds_open > 0 && stmt->assign.target && stmt->assign.value &&
+            stmt->assign.target->kind == IRON_HIR_EXPR_IDENT &&
+            stmt->assign.target->ident.var_id != IRON_HIR_VAR_INVALID &&
+            stmt->assign.value->type && stmt->assign.value->type->kind == IRON_TYPE_VIEW) {
+            struct ViewRound *vk = view_keep_round_of(ctx, stmt->assign.value);
+            if (vk)
+                hmput(ctx->view_keep_rounds, stmt->assign.target->ident.var_id,
+                      (int)(vk - ctx->view_rounds) + 1);
+        }
         /* Evaluate RHS value */
         IronLIR_ValueId val = lower_expr(ctx, stmt->assign.value);
         if (!ctx->current_block || block_is_terminated(ctx->current_block)) break;
@@ -11693,6 +12085,38 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             }
         }
         push_defer_scope(ctx);
+        /* The views the round makes of parts of its variable keep what
+         * they point into until the round ends (view_keep_note, #2505).
+         * The end is on every way out of the round, first on the round's
+         * scope, so last. Nothing is written until the round makes such
+         * a view. */
+        int view_round = 0;
+        if (!blocks && elem_type && elem_type->kind == IRON_TYPE_INTERFACE &&
+            var_alloca != IRON_LIR_VALUE_INVALID && ctx->current_block &&
+            !block_is_terminated(ctx->current_block)) {
+            struct ViewRound vr = { IRON_LIR_VALUE_INVALID, ctx->current_func, 0, true, false, NULL };
+            arrput(ctx->view_rounds, vr);
+            view_round = (int)arrlen(ctx->view_rounds);
+            ctx->view_rounds_open++;
+            IronLIR_DropEntry ke = {0};
+            ke.alloca_id = IRON_LIR_VALUE_INVALID;
+            ke.scope_leave = DROP_ENTRY_VIEW_UNKEEP;
+            ke.round_id = view_round;
+            arrput(ctx->drop_stacks[ctx->defer_depth - 1], ke);
+            hmput(ctx->view_keep_rounds, stmt->for_loop.var_id, view_round);
+        }
+        /* The variable of a loop over a part of the variable of such a
+         * round, or over a view made of one, is a part of that variable:
+         * a view made of it is kept by that round (`for k in x.kids`,
+         * `for s in x.pair`, `for q in v`). */
+        bool view_round_part = false;
+        if (view_round == 0 && iterable && ctx->view_rounds_open > 0) {
+            struct ViewRound *outer = view_keep_round_of(ctx, iterable);
+            if (outer) {
+                hmput(ctx->view_keep_rounds, stmt->for_loop.var_id, (int)(outer - ctx->view_rounds) + 1);
+                view_round_part = true;
+            }
+        }
         /* The pins the loop's copy has on what the element of this round
          * owns are let go when the round ends (LOOP_COPY_PINS), on every way
          * out of it: first on the round's scope, so last. */
@@ -11798,7 +12222,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             if (round_body->stmt_count > 0) round_offer_end(ctx, round_body->stmts[0]->span);
             for (int i = 0; i < round_body->stmt_count; i++) {
                 if (!ctx->current_block) break; /* dead code after return */
-                lower_stmt(ctx, round_body->stmts[i]);
+                lower_stmt_offering(ctx, round_body->stmts[i]);
                 /* After the last statement the round ends anyway. */
                 if (i + 1 < round_body->stmt_count) round_offer_end(ctx, round_body->stmts[i]->span);
             }
@@ -11808,6 +12232,15 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         }
         arrpop(ctx->loops);
         if (ctx->for_elements) (void)hmdel(ctx->for_elements, stmt->for_loop.var_id);
+        if (view_round > 0) {
+            struct ViewRound *vr = &ctx->view_rounds[view_round - 1];
+            vr->open = false;
+            arrfree(vr->pending);
+            vr->pending = NULL;
+            ctx->view_rounds_open--;
+            (void)hmdel(ctx->view_keep_rounds, stmt->for_loop.var_id);
+        }
+        if (view_round_part) (void)hmdel(ctx->view_keep_rounds, stmt->for_loop.var_id);
         if (ctx->for_var_elements) (void)hmdel(ctx->for_var_elements, stmt->for_loop.var_id);
         if (ctx->for_vars_unkept) (void)hmdel(ctx->for_vars_unkept, stmt->for_loop.var_id);
         if (ctx->for_vars_kept) (void)hmdel(ctx->for_vars_kept, stmt->for_loop.var_id);
@@ -12741,9 +13174,13 @@ static void lower_block_stmts(HIR_to_LIR_Ctx *ctx, IronHIR_Block *block) {
     bool offers = round_offers_here(ctx);
     Iron_Span none = {0};
     if (offers) round_offer_end(ctx, block->stmt_count > 0 ? block->stmts[0]->span : none);
+    /* So may the keeps of the views of a round: a branch that reads no
+     * view any more starts with none kept (view_keep_offer). */
+    if (ctx->view_rounds_open > 0 && block->stmt_count > 0 && ctx->current_block)
+        view_keep_offer(ctx, block->stmts[0]->span, false);
     for (int i = 0; i < block->stmt_count; i++) {
         if (!ctx->current_block) break; /* dead code after return */
-        lower_stmt(ctx, block->stmts[i]);
+        lower_stmt_offering(ctx, block->stmts[i]);
         if (offers) round_offer_end(ctx, block->stmts[i]->span);
     }
 }
@@ -13995,6 +14432,8 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     iron_lir_hold_lent_params(lir_module);
     /* The holds of `for` rounds that no round needs (#2218). */
     iron_lir_prune_round_holds(lir_module);
+    /* The view keeps of rounds that need none (#2505). */
+    iron_lir_prune_view_keeps(lir_module);
     /* The keeps of `for` variables that no round needs (keep_for_round). */
     iron_lir_prune_round_keeps(lir_module);
 
@@ -14017,6 +14456,9 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     hmfree(ctx.view_subject_places);
     hmfree(ctx.lambda_lent_params);
     hmfree(ctx.for_vars_kept);
+    hmfree(ctx.view_keep_rounds);
+    for (ptrdiff_t i = 0; i < arrlen(ctx.view_rounds); i++) arrfree(ctx.view_rounds[i].pending);
+    arrfree(ctx.view_rounds);
     hmfree(ctx.type_views);
     hmfree(ctx.unkept_params);
     hmfree(ctx.value_params);

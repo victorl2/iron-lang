@@ -1,0 +1,68 @@
+// A loop over an array of fixed size of interface values, over a view of
+// it made in the loop header and over a view bound before the loop, where
+// one implementor owns memory and lies behind a pointer: the variable
+// reads the element where it lies, and a view of its String is read after
+// the String was replaced twice.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func retag(n: Int)
+}
+object Slab impl Shape {
+    var tag: String
+    var pts: [Int]
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    init(s: Int) {
+        self.tag = name(s)
+        self.pts = [s, s + 1]
+        self.a = 0
+        self.b = 0
+        self.c = 0
+        self.d = 0
+        self.e = 0
+        self.f = 0
+    }
+    readonly func label() -> String { return self.tag }
+    func retag(n: Int) { self.tag = name(n) }
+}
+object Sq impl Shape {
+    var n: Int
+    init(s: Int) { self.n = s }
+    readonly func label() -> String { return "sq" }
+    func retag(n: Int) { self.n += n }
+}
+var fa: [Shape; 2] = [Slab(1), Sq(2)]
+func touch(n: Int) { fa[0].retag(n) }
+func main() {
+    for x in fa {
+        if x is Slab {
+            touch(10)
+            val v = x.tag.bytes()
+            touch(11)
+            println(v.to_string())
+        }
+    }
+    for x in fa.view() {
+        if x is Slab {
+            touch(20)
+            val v = x.tag.bytes()
+            touch(21)
+            println(v.to_string())
+        }
+    }
+    val w = fa.view()
+    for x in w {
+        if x is Slab {
+            touch(30)
+            val v = x.tag.bytes()
+            touch(31)
+            println(v.to_string())
+        }
+    }
+    println(fa[0].label())
+}

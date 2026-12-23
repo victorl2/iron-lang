@@ -581,6 +581,59 @@ void iron_list_handout_slow(const void *buf, const void *place, size_t size, con
 /* A for loop over a list pins its buffer while it runs (#734). */
 void iron_list_iter_pin(const void *buf) { if (buf) addr_pin(buf, 0); }
 void iron_list_iter_unpin(const void *buf) { if (buf) addr_unpin(buf, 0); }
+/* The keeps of the views a round made of parts of its variable (#2505):
+ * a list of what was retained and pinned, from the slot of the round. A
+ * String or buffer that is among the last 32 kept is not kept again (a
+ * view made over and over of the same text adds nothing); the search stops
+ * there, so that a round which keeps many different texts while one view
+ * stays alive pays the same for each. A retain and a pin both count, and
+ * the end gives back each one. */
+#define IRON_VIEW_KEEP_NEAR 32
+typedef struct IronViewKeep {
+    struct IronViewKeep *next;
+    const void *buf;            /* a pinned buffer, or NULL for a String */
+    Iron_String text;           /* the retained String, as it was read */
+} IronViewKeep;
+void iron_view_keep_string(int64_t *head, const void *string) {
+    Iron_String text;
+    if (!head || !string) return;
+    memcpy(&text, string, sizeof text);
+    int near = IRON_VIEW_KEEP_NEAR;
+    for (IronViewKeep *k = (IronViewKeep *)(intptr_t)*head; k && near-- > 0; k = k->next)
+        if (!k->buf && memcmp(&k->text, &text, sizeof text) == 0) return;
+    IronViewKeep *k = (IronViewKeep *)iron_mem_alloc(sizeof *k);
+    if (!k) iron_oom_abort("iron_heap_track.c:iron_view_keep_string");
+    k->buf = NULL;
+    k->text = text;
+    iron_string_retain(&k->text);
+    k->next = (IronViewKeep *)(intptr_t)*head;
+    *head = (int64_t)(intptr_t)k;
+}
+void iron_view_keep_list(int64_t *head, const void *buf) {
+    if (!head || !buf) return;
+    int near = IRON_VIEW_KEEP_NEAR;
+    for (IronViewKeep *k = (IronViewKeep *)(intptr_t)*head; k && near-- > 0; k = k->next)
+        if (k->buf == buf) return;
+    IronViewKeep *k = (IronViewKeep *)iron_mem_alloc(sizeof *k);
+    if (!k) iron_oom_abort("iron_heap_track.c:iron_view_keep_list");
+    k->buf = buf;
+    memset(&k->text, 0, sizeof k->text);
+    iron_list_iter_pin(buf);
+    k->next = (IronViewKeep *)(intptr_t)*head;
+    *head = (int64_t)(intptr_t)k;
+}
+void iron_view_keeps_end(int64_t *head) {
+    if (!head) return;
+    IronViewKeep *k = (IronViewKeep *)(intptr_t)*head;
+    *head = 0;
+    while (k) {
+        IronViewKeep *next = k->next;
+        if (k->buf) iron_list_iter_unpin(k->buf);
+        else iron_string_release(&k->text);
+        iron_mem_free(k);
+        k = next;
+    }
+}
 void iron_recv_pin(const void *addr) { if (addr) addr_pin(addr, 1); }
 void iron_recv_unpin(const void *addr) { if (addr) addr_unpin(addr, 1); }
 bool iron_recv_is_pinned(const void *addr) { return addr_is_pinned(addr, 1); }

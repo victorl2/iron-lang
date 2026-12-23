@@ -1,0 +1,48 @@
+// A view of a list that is read out of a view of a list of the variable
+// (a row of a grid, the list of an object in a list): the inner list is
+// replaced by a function, and the program stops at the pin of the keep.
+interface Shape {
+    readonly func label() -> String
+    func regrid(n: Int)
+}
+object Inner {
+    var pts: [Int]
+    init(s: Int) { self.pts = [s, s + 1] }
+}
+object Dot impl Shape {
+    var grid: [[Int]]
+    var kids: [Inner]
+    init(s: Int) {
+        self.grid = [[s, s + 1], [s + 2, s + 3]]
+        self.kids = [Inner(s + 1), Inner(s + 2)]
+    }
+    readonly func label() -> String { return "dot {self.grid[0].len()} {self.kids[0].pts.len()}" }
+    func regrid(n: Int) {
+        self.grid[0] = [n, n, n, n, n, n, n, n, n]
+        self.kids[0] = Inner(n)
+    }
+}
+object Sq impl Shape {
+    var n: Int
+    init(s: Int) { self.n = s }
+    readonly func label() -> String { return "sq" }
+    func regrid(n: Int) { self.n += n }
+}
+var xs: [Shape] = [Sq(1), Dot(2)]
+func touch(n: Int) {
+    for i in range(xs.len()) { xs[i].regrid(n + i) }
+}
+func main() {
+    for x in xs {
+        if x is Dot {
+            val kv = x.kids.view()
+            val p = kv[0].pts.view()
+            println("{p[0]}")
+            val g = x.grid.view()
+            val v = g[0].view()
+            touch(100)
+            println("{v[0]}")
+        }
+    }
+    println(xs[1].label())
+}

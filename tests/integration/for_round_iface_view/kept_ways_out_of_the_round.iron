@@ -1,0 +1,103 @@
+// The round is left by `continue`, by `break` and by `return` while a
+// view has its keep: the keep ends on every way out (nothing is leaked,
+// and the lists that were viewed can change afterwards).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func retag(n: Int)
+    func grow(n: Int)
+    func sweep()
+}
+// Lies in the interface value.
+object Dot impl Shape {
+    var tag: String
+    var names: [String]
+    var pts: [Int]
+    var pair: [String; 2]
+    init(s: Int) {
+        self.tag = name(s)
+        self.names = [name(s + 10), name(s + 20)]
+        self.pts = [s, s + 1]
+        self.pair = [name(s + 30), name(s + 40)]
+    }
+    readonly func label() -> String { return self.tag }
+    func retag(n: Int) {
+        self.tag = name(n)
+        self.names[0] = name(n + 1)
+        self.pair = [name(n + 2), name(n + 3)]
+    }
+    func grow(n: Int) {
+        self.names = [name(n), name(n + 1), name(n + 2)]
+        for k in range(40) { self.pts.push(n + k) }
+    }
+    func sweep() {
+    }
+}
+// Kept in the column of its implementor.
+object Slab impl Shape {
+    var tag: String
+    var names: [String]
+    var pts: [Int]
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    init(s: Int) {
+        self.tag = name(s)
+        self.names = [name(s + 10), name(s + 20)]
+        self.pts = [s, s + 1]
+        self.a = s
+        self.b = 0
+        self.c = 0
+        self.d = 0
+        self.e = 0
+        self.f = 0
+    }
+    readonly func label() -> String { return self.tag }
+    func retag(n: Int) {
+        self.tag = name(n)
+        self.names[0] = name(n + 1)
+    }
+    func grow(n: Int) {
+        self.names = [name(n), name(n + 1), name(n + 2)]
+        for k in range(40) { self.pts.push(n + k) }
+    }
+    func sweep() {
+    }
+}
+var xs: [Shape] = [Dot(1), Slab(2), Dot(3)]
+func touch(n: Int) {
+    for i in range(xs.len()) { xs[i].retag(n + i) }
+}
+func swell(n: Int) {
+    for i in range(xs.len()) { xs[i].grow(n + i) }
+}
+var fs: [func(Int) -> Void] = [touch, swell]
+func show() {
+    for i in range(xs.len()) { println(xs[i].label()) }
+}
+func scan(how: Int) -> Int {
+    var n = 0
+    for x in xs {
+        if x is Dot {
+            val b = x.tag.bytes()
+            val v = x.pts.view()
+            n += v[0]
+            touch(180 + how)
+            n += b.len()
+            if how == 0 { continue }
+            if how == 1 { break }
+            return n
+        }
+    }
+    return n
+}
+func main() {
+    println("{scan(0)}")
+    println("{scan(1)}")
+    println("{scan(2)}")
+    swell(300)
+    show()
+}
