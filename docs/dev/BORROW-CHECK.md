@@ -4677,7 +4677,7 @@ for the round:
 | a `String`, a function value, or an object, tuple, optional or enum made of these, of handles and of plain values | the copy a `val` binding makes, in a slot of the round (`$copy`, `$drop`): one count for each counted part | goes on; the variable reads the value it had |
 | an enum whose copy makes another value (a recursive payload), in a list | the same copy; the variable reads it | goes on |
 | an interface value or such an enum in an element that is held by its address | the hold of the place (`$match_hold`, the lists on the way pinned) | the release waits for the end of the round |
-| a handle; a list, a map, a set; a value that owns one; a value whose copy or drop would run a block; a value with a part that is never copied (a `Box`, a `nocopy` object, an interface value with such an implementor) and no lock, channel or file in its own bytes (#2360) | what it owns, from its bytes (`$lent_pin_round`, the walk of #2027): counts retained, buffers pinned | goes on when it only releases counts; stops with the pin's panic when it frees or moves a buffer, or frees the cell of a box, the variable may read |
+| a handle; a list, a map, a set; a value that owns one; a value whose copy or drop would run a block; a value with a part that is never copied (a `Box`, a `nocopy` object, a `StringBuilder`, an interface value with such an implementor) and no lock, channel or file in its own bytes (#2360) | what it owns, from its bytes (`$lent_pin_round`, the walk of #2027): counts retained, buffers pinned, that of a builder included (#2539) | goes on when it only releases counts; stops with the pin's panic when it frees or moves a buffer, or frees the cell of a box, the variable may read |
 
 The value that owns a list or a table is not cloned for the round, though
 decision A on #2136 names a copy "for the rest". A clone was built and
@@ -4818,7 +4818,7 @@ stops for the same programs. One more stops only under the view: a part
 changed in place and then replaced in the same round, which the typed
 comparison does not know for the value the round started with.
 
-Not covered: a builder in the element (#2539), and a round over bytes
+Not covered: a round over bytes
 whose element has left the container (a bounded vector popped under the
 loop, a list that grew): the keep reads those bytes, for every kind of
 element (#2772).
@@ -5073,6 +5073,118 @@ element, as it did, and the variable goes on reading the bytes, whose
 counted parts the round retained; that the block has run by then is
 #2382 (the round's side of #2320, whose decision is to stop the
 program).
+
+*A builder in the element (#2539).* A `StringBuilder` is a `nocopy`
+object of three numbers, the first of which is the address of its buffer
+(`string.iron`). The walk went through it as through any object and found
+nothing to keep, so the variable of a round went on with the address of a
+buffer that the builder had since moved (`iron_sb_grow_to` is a
+`realloc`), given to a String (`finish()`) or freed (its `drop` block).
+Where the checker follows the change this is E0377 (#2344); where it does
+not, the program was accepted and read freed memory: a default build
+(`for x in xs { xs[0].run() }` with `run` adding to its builder), a
+function value read out of a field behind `self` (#1740), the inner loop
+of a nest, an interface value whose method reaches itself through a
+global, a view of an array of fixed size behind `self`. 396 of the 1,512
+default builds of the builder cells of `for_view_route/matrix.py` did.
+
+`emit_lent_stmt` now pins the buffer of a builder
+(`iron_list_iter_pin` on `.data`; a builder without a buffer has nothing
+to read), and the three places of the runtime that move a buffer or give
+it away ask the pins first (`IRON_SB_PIN_CHECK` in `iron_string.c`:
+`iron_sb_grow_to`, `iron_sb_finish_with_slack`,
+`Iron_stringbuilder__release`) and stop the program with
+`iron_sb_pinned_panic`: "StringBuilder changed while a for loop is
+reading the element it is in". The check is one relaxed load of the pin
+count on paths that call the allocator anyway; `push_str` and its kin,
+which are inline and grow through `iron_sb_grow`, are untouched. Since
+the walk is the one every keep by what a value owns uses, the builder is
+pinned wherever it lies in the element (a field, an optional, a tuple, an
+array of fixed size or a bounded vector, an enum payload, an implementor
+of an interface value), under a view as under the list (`over_view`), and
+for the copy a loop over an array of fixed size or a bounded vector owns
+(`$loop_pin`: every element the loop has still to read, as for a list in
+the element). An operand with a builder in its own bytes has no keep
+(`hold_kind`: it is lent where it lies). A value that holds an interface
+value one of whose implementors holds a builder is kept for a call by
+this walk since #2431, so the builder is pinned for that call as well;
+a method that changes such an implementor under the call was stopped
+before it changes anything by the guard of #2391 ("an object that is in
+use was changed"), with the builder as without, so no program that ran
+stops for the pin (ten programs, the same outcome with the compiler
+before and after). A builder added to through its interface value by
+index, by a `var` parameter or by a method of its holder runs as it did
+(`for_round_builder.iron`).
+
+What goes on: `clear()`, `commit(n)` and whatever is added within the
+capacity, which move nothing; the builder of another element; the
+element's own after the round's last read of the variable
+(`iron_lir_settle_round_ends`), and in a round that changes nothing
+shared (`iron_lir_prune_round_keeps`). A builder that is replaced or
+dropped under the round was stopped before, by the guard of the round (a
+builder has a `drop` block, #2382), and still is, with that panic.
+
+What stops and did not read freed memory (a probing pass of about 1,250
+programs over the position of the builder, the container, the route, the
+change and the read, each built with the compiler before and after: no
+program reads freed memory any more, 317 did, and no pin outlives its
+loop on any way out). Both families stop the same way on main when the
+element holds a list in the place of the builder, which is the rule a
+builder now follows:
+
+- under a loop over a list or a view, a round that uses its variable
+  after the change without reading the buffer it had: it reads another
+  part (`r.n`), or gives the variable or the builder to a function
+  (`hook(); show(r)`, `add(r.sb, grow_one())`), which is lent the element
+  where it lies and read the builder as it is now;
+- under a loop over an array of fixed size or a bounded vector, whose
+  copy is pinned whole when the loop starts and let go element by
+  element at the end of each round (`$loop_pin`): the builder of the
+  round's element changed after the last read, the builder of an element
+  still to be read changed at all, also in a loop that never reads its
+  variable. An element the loop has finished with changes freely. The
+  same pins make a pass over N elements cost N squared steps in the pin
+  table when the body changes shared state (200 passes over a bounded
+  vector of 1,000 rows whose body calls a function that adds to a global
+  builder: 11.7 million instructions before, 876 million after; with a
+  list in the place of the builder 877 million before and after, #2854).
+
+What it costs (callgrind, `--release`, the compiler before this change
+and after): 200,000 rounds over a list behind `self` whose body calls a
+function value of a field and reads `r.sb.len()`, 134 instructions a
+round before and 222 after (the pin and its release); the same loop over
+a global with nothing shared changed in the body, 5,307,205 instructions
+before and 5,307,133 after (the keep is pruned); 2.2 million `push_str`
+on one builder with a `finish()`, 58,498,120 before and 58,498,275 after.
+
+The checker is unchanged: the programs it accepted are accepted, and the
+ones this issue named now stop where they read freed memory. They are
+still to be rejected where the rule for the loop variable can name the
+element (the inner loop of a nest in `note_loop`; a function value behind
+`self` is #1740): `borrow_for_element_gaps/inner_loop_holds_builder`,
+`function_value_holds_builder` and
+`view_fixed_function_value_holds_builder` stay there, listed as
+`builder_gaps` (stopped at the pin of the builder), and #2856 holds the
+three routes: none is special to a builder, the same programs with a
+list in the element are accepted and stop at its pin.
+
+Tests: `tests/integration/for_round/matrix.py` has the kinds `builder`
+(grown, finished, given room, replaced), `optbuilder`, `builders` (two in
+an array of fixed size) and `sink` (an implementor added to through the
+interface) over the six places, three routes, both targets and four
+exits: 960 programs, of which 480 read what the model says, 352 stop at
+the pin of the builder and 128 at the guard of the round; with the
+compiler from before the change 300 of them made a memory error or read
+another value; `for_view_route/matrix.py` holds every `objbuilder` cell whose
+builder is added to before the round reads to a stop with this panic
+(`builder_stops`), in the checked and the default build, and has no known
+gap left; `borrow_for_element_stops/builder_through_interface_self`,
+`builder_method_on_subscript` (default build only) and
+`builder_finished`; `borrow_accept/for_round_builder.iron` for what goes
+on; and the twenty fixtures of #2344 and #2414 whose element holds a
+builder (`for_element_*builder*`, `for_element_by_interface_view_slice_inner`),
+which `borrow_for_element_memcheck.sh` listed as reading freed memory
+when built without the rule and now holds to the stop.
 
 `tests/integration/for_round/matrix.py` has the kinds `boxed`, `token`,
 `named`, `res`, `ifbox`, `boxshape` and `slot` for it: 1928 programs, of
@@ -9555,9 +9667,9 @@ the list. The loop over the list is covered by what the round keeps; the
 round over a view of an array of fixed size keeps a String, a list and an
 object with a `drop` block (it stops), an interface value (#2759:
 `borrow_for_element_gaps/view_fixed_function_value_holds_interface` is
-accepted and runs clean), and nothing of a builder:
-`view_fixed_function_value_holds_builder` (#2539), accepted
-and reading freed memory. A view of a bounded vector or of a list bound
+accepted and runs clean), and the buffer of a builder by a pin (#2539:
+`view_fixed_function_value_holds_builder` is accepted and stops where
+the builder would move it). A view of a bounded vector or of a list bound
 to a `val` in that position is E0377 by the hold of the view, at the call
 that names the receiver.
 
@@ -10495,17 +10607,17 @@ Not closed:
   without a body that states nothing;
 - a function value read out of a field that changes the builder of an
   element of a list behind `self`, a `var` parameter, a pointer or a
-  handle (#1740). For every other element the generated code keeps the
-  element for the round; of a builder it keeps nothing, so that program
-  is accepted and reads freed memory
-  (`borrow_for_element_gaps/function_value_holds_builder.iron`, #2360);
+  handle (#1740). The generated code keeps the element for the round,
+  and pins the buffer of a builder in it since #2539: that program is
+  accepted and stops where the builder would move its buffer
+  (`borrow_for_element_gaps/function_value_holds_builder.iron`);
 - a loop the rule for what a loop cannot read (#2135) does not hold,
   with the builder of an element changed by a method called through an
   interface or a function value: a loop over a list of the variable of
   an outer loop (`for d in deep { for r in d.items`,
   `inner_loop_holds_builder.iron`). With a String in the element it runs
-  clean, because the round keeps it; of a builder it keeps nothing. It
-  is accepted and reads freed memory, as before. (The second such loop,
+  clean, because the round keeps it; the buffer of a builder is pinned
+  (#2539), so it is accepted and stops. (The second such loop,
   over a view of the list made in the header, `for r in rows.view()`, is
   the loop over the list since #2376 and is rejected:
   `for_element_by_builder_interface_header_view.iron`);

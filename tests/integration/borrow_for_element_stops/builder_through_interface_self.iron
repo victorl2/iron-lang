@@ -1,0 +1,46 @@
+-- #2539: a method of an interface value loops over a list behind `self`,
+-- and a function it calls runs another method of the same interface value
+-- through the global that holds it, which adds to the builder of an
+-- element. `self` inside the implementor is not tied to the global, so
+-- the checker accepts the program in every mode. A builder is never
+-- copied: the variable of the loop has the address of the buffer the
+-- builder had when the round started, the round pins that buffer, and the
+-- builder that would move it stops the program instead of leaving the
+-- variable with freed memory.
+-- Panic: StringBuilder changed while a for loop is reading the element it is in
+object Row {
+    var sb: StringBuilder
+    init(i: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+    }
+}
+interface Shown {
+    func show()
+    func grow()
+}
+object Imp impl Shown {
+    var rows: [Row]
+    init() { self.rows = [Row(1), Row(2)] }
+    func show() {
+        for r in self.rows {
+            touch()
+            val b = r.sb.bytes()
+            println("{b[0]}")
+        }
+    }
+    func grow() { for i in range(400) { self.rows[0].sb.push_str("more text for the builder") } }
+}
+object Other impl Shown {
+    var k: Int
+    init() { self.k = 0 }
+    func show() {}
+    func grow() {}
+}
+var g: Shown = Imp()
+var h: Shown = Other()
+func touch() { g.grow() }
+func main() {
+    h.show()
+    g.show()
+}

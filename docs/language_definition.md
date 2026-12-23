@@ -6089,6 +6089,24 @@ compiled code", below):
   part, and a `Box` like a list. The box is pinned for the round and read
   where it is, and replacing the element that holds it, or freeing the
   box, stops the program with the same panic.
+- A `StringBuilder` is never copied, and the loop variable has the
+  address of the buffer the builder had when the round started. The
+  buffer of a builder that is the element, or that the element holds by
+  value (in a field, in an optional, in an array of fixed size, in an
+  implementor of an interface value), is pinned for the round. What would
+  move it or give it away (adding to the builder past its capacity,
+  `reserve`, `spare`, `finish()`) stops the program with
+  `StringBuilder changed while a for loop is reading the element it is
+  in`; replacing or dropping the builder stops as described next, a
+  builder having a `drop` block. `clear()`, `commit(n)` and what is
+  added within the capacity move nothing. The builder of another element
+  may change, and so may the element's own once the round no longer
+  uses its variable (reading another field of it, or giving it to a
+  function, is a use). A loop over an array of fixed size or a bounded
+  vector reads out of its own copy of the array: it pins the builder of
+  every element it has still to read, each until its round ends. To
+  change the builder of the element under its loop, loop over the
+  indices and name the element (`xs[i]`).
 - An object with a `drop` block that is the element, or that the element
   holds by value (in a field, in an optional, in an array of fixed size
   or a bounded vector), has one owner, and its `drop` block does not run

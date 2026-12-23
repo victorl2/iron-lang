@@ -2722,6 +2722,17 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
          * operation and the close go by the stamp, which a file that has
          * been closed no longer answers to (iron_filehandle_close). */
         if (od->name && strcmp(od->name, "FileHandle") == 0) return;
+        /* A builder is the address of its buffer and two numbers, and it
+         * is never copied: the bytes the keep was made from go on naming
+         * the buffer the builder had. That buffer is pinned, and what
+         * moves it or gives it away (adding past the capacity, finish(),
+         * the release of a builder that is replaced or dropped) stops the
+         * program (IRON_SB_PIN_CHECK, #2539). A builder that owns no
+         * buffer yet has nothing to read. */
+        if (od->name && strcmp(od->name, "StringBuilder") == 0 && od->is_nocopy) {
+            iron_strbuf_appendf(sb, "        %s((const void *)(uintptr_t)%s.data);\n", pinf, lv);
+            return;
+        }
         emit_lent_fields(ctx, sb, od, lv, pin, take, depth + 1);
     }
 }

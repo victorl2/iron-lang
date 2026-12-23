@@ -81,12 +81,16 @@
 #     loop, a function, a method, a closure, a `drop` block, a method
 #     called through an interface or a function value, or by a function
 #     the list was lent to under another name. A builder is three
-#     numbers: the round keeps nothing of it, and the variable goes on
-#     with the address of the buffer the builder left.
-#     Built without the rule, eighteen read freed memory (one of them
-#     over a view made in the header of the loop, #2376); the three
-#     whose builder is given another value are stopped by the guard of
-#     the round, a builder having a `drop` block (#2382).
+#     numbers and is never copied: the variable goes on with the address
+#     of the buffer the builder had, so the round pins that buffer, and
+#     what moves it or gives it away stops the program (#2539).
+#     Built without the rule, eighteen stop at that pin with
+#     `StringBuilder changed while a for loop is reading the element it
+#     is in` (one of them over a view made in the header of the loop,
+#     #2376; _drop_block as the panic of a `drop` block, which is where
+#     its builder grows); the three whose builder is given another value
+#     are stopped by the guard of the round, a builder having a `drop`
+#     block (#2382). Until #2539 the eighteen read freed memory.
 #     for_element_by_method_loop_handed_*, _method_relay_*,
 #     _method_view_param_loop, _function_relay_method_view,
 #     _static_method_relay_view, _interface_view_param_loop*,
@@ -115,8 +119,9 @@
 #     _view_val_list, _view_call_result, _view_val_of_loop_variable) run
 #     clean: the round of a loop over a view keeps what the element owns
 #     and holds the places of its interface values where the view has
-#     them (#2759). _view_slice_inner (the variable is a view of a list of
-#     the element, not kept) and the builder (#2539) read freed memory.
+#     them (#2759). _view_slice_inner (a slice of a view of a bounded
+#     vector in an element, whose rows hold a builder) and the builder
+#     stop at the pin of the builder's buffer (#2539).
 #     for_element_by_callee_loop_immediate_lambda (#2658): the function
 #     value is called inside a lambda that is called where it is written,
 #     in a loop over a view parameter. Built without the rule it reads
@@ -191,6 +196,11 @@
 #       the keep ends after the last statement that can read the variable,
 #       so they run as they did (a pin held to the end of the round would
 #       stop them).
+#   borrow_accept/for_round_builder.iron   what goes on running with a
+#       builder in the element (#2539): another element's builder grows,
+#       the element's own after the last read, a round left early, a
+#       builder behind a list of the element, an implementor added to
+#       through its interface, an array of fixed size and views.
 #   borrow_accept/for_round_held_parts.iron   the same for an element that
 #       holds an interface value (also an optional one, and in a vector)
 #       or an enum whose copy makes another value, and for an element that
@@ -220,9 +230,11 @@
 #   borrow_for_element_stops/*.iron   the same where the element is or owns a
 #       list and the variable, a view bound from it or a pointer into it
 #       is read after the change, or the element is or owns a box
-#       (#2360): accepted in the three modes (in the default mode only
-#       where the fixture says so), and stopped by the pin's panic with
-#       no invalid read.
+#       (#2360), or holds a StringBuilder that grows, is finished or is
+#       replaced (#2539, with the panic the fixture names in a
+#       `-- Panic:` line): accepted in the three modes (in the default
+#       mode only where the fixture says so), and stopped by the pin's
+#       panic with no invalid read.
 #   borrow_for_element_drops/*.iron   the same where the element is, or
 #       holds in its own bytes, an object with a `drop` block (#2382): the
 #       round guards the element, and the change that would run the block
@@ -249,8 +261,9 @@
 #       view kept in a `var`, a view bound to a `val` or a slice, an
 #       element that holds an interface value or is an enum whose
 #       payload has a `drop` block, #2326; an element that holds a
-#       StringBuilder changed by a function value read out of a field,
-#       #2344; an element that holds a lock, #2381; callee_loop_under_view_element:
+#       StringBuilder changed by a function value read out of a field
+#       or under the inner loop of a nest, #2344, #2539; an element that
+#       holds a lock, #2381; callee_loop_under_view_element:
 #       a loop under an element of a view parameter, #2607;
 #       view_fixed_function_value_holds_interface, _holds_builder: a view
 #       of an array of fixed size behind `self`, #2289, #2539; the first
@@ -259,7 +272,9 @@
 #       accepted with strict. Those named in `kept_gaps` run clean,
 #       because the round keeps the element; those named in
 #       `guarded_gaps` are stopped by the guard of the round before the
-#       `drop` block runs (#2382); the others read freed memory. When
+#       `drop` block runs (#2382); those named in `builder_gaps` are
+#       stopped by the pin of the builder's buffer (#2539); the others
+#       read freed memory. When
 #       one comes to be rejected this fails: move the fixture to
 #       compile_fail/borrow.
 # Usage: borrow_for_element_memcheck.sh IRONC_BIN TESTS_DIR
@@ -277,6 +292,8 @@ kept=0
 stopped=0
 unkept=0
 guarded=0
+builder=0
+builder_panic='StringBuilder changed while a for loop is reading the element it is in'
 for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     name="$(basename "${f}" .iron)"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -321,12 +338,15 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         # view parameter of #2726 run clean since #2759: the round of a
         # loop over a view keeps an interface value.)
         for_element_fixed_array_replaced|\
-        for_element_builder*|for_element_by_builder_*|\
         for_element_by_interface_view_param_loop_pop|\
-        for_element_by_interface_view_slice_inner|\
-        for_element_by_function_value_view_fixed_builder|\
         for_element_by_callee_loop_immediate_lambda)
             expect=fails ;;
+        # A builder in the element that grows or is finished under the
+        # round that reads it: the round has pinned its buffer (#2539).
+        for_element_builder*|for_element_by_builder_*|\
+        for_element_by_interface_view_slice_inner|\
+        for_element_by_function_value_view_fixed_builder)
+            expect=builder ;;
         # (for_element_by_bounded_callee: the loop reads the copy it owns,
         # and the second round pops from the vector the first one emptied.)
         for_element_by_method_grows|for_element_by_view_inner_list|for_element_field|\
@@ -360,6 +380,11 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
                 grep -q 'an element that a for loop is reading was released' "${work}/${name}.vg" ||
                 { cat "${work}/${name}.vg"; fail "expected the guard of the round to stop it with no invalid read (exit ${rc}): ${f}"; }
             guarded=$((guarded + 1)) ;;
+        builder)
+            [ "${invalid}" -eq 0 ] && [ "${rc}" -eq 134 ] &&
+                grep -q "${builder_panic}" "${work}/${name}.vg" ||
+                { cat "${work}/${name}.vg"; fail "expected the pin of the builder's buffer to stop it with no invalid read (exit ${rc}): ${f}"; }
+            builder=$((builder + 1)) ;;
         fails)
             [ "${invalid}" -eq 1 ] ||
                 { cat "${work}/${name}.vg"; fail "listed as not kept, and no invalid read (exit ${rc}): take it off the list: ${f}"; }
@@ -380,14 +405,15 @@ done
 [ "${called}" -ge 119 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -ge 88 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
 [ "${stopped}" -eq 15 ] || fail "${stopped} fixtures stopped at the pin, expected 15"
-[ "${unkept}" -eq 23 ] || fail "${unkept} fixtures not kept, expected 23"
+[ "${unkept}" -eq 3 ] || fail "${unkept} fixtures not kept, expected 3"
+[ "${builder}" -eq 20 ] || fail "${builder} fixtures stopped at the pin of a builder, expected 20"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_route_callee_near_misses for_fixed_callee_loop_near_misses \
             for_optional_array_param_near_misses \
             for_unpinned_near_misses for_view_route_near_misses for_round_keep function_value_field_list \
-            for_round_ends_early builder_near_misses builder_lent_near_misses \
+            for_round_ends_early builder_near_misses builder_lent_near_misses for_round_builder \
             for_round_held_parts for_round_nocopy_parts for_round_locks \
             for_callee_chain_near_misses for_array_copy for_array_pins for_array_holds for_view_holds \
             view_mut_given_near_misses \
@@ -417,6 +443,8 @@ stops=0
 for f in "${TESTS}"/integration/borrow_for_element_stops/*.iron; do
     [ -e "${f}" ] || continue
     name="stop_$(basename "${f}" .iron)"
+    message="$(sed -n 's/^-- Panic: //p' "${f}")"
+    [ -n "${message}" ] || message='list changed while a pointer to one of its elements is in use'
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
         # A fixture that says so is for the default build: the checker has
         # a rule for it.
@@ -429,7 +457,7 @@ for f in "${TESTS}"/integration/borrow_for_element_stops/*.iron; do
         valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
         rc=$?
         [ "${rc}" -eq 134 ] && ! grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
-            grep -q 'list changed while a pointer to one of its elements is in use' "${work}/${name}.vg" ||
+            grep -qF "${message}" "${work}/${name}.vg" ||
             { cat "${work}/${name}.vg"; fail "expected the pin's panic and no invalid read (${flavor:-default}, exit ${rc}): ${f}"; }
     done
     stops=$((stops + 1))
@@ -468,6 +496,9 @@ done
 kept_gaps=" callee_loop_under_view_element function_value_enum_block_payload function_value_holds_interface function_value_holds_lock view_fixed_function_value_holds_interface view_holds_interface view_var "
 # Those the guard of the round stops (#2382).
 guarded_gaps=" "
+# Those the pin of the builder's buffer stops (#2539).
+builder_gaps=" function_value_holds_builder inner_loop_holds_builder view_fixed_function_value_holds_builder "
+gaps_builder=0
 gaps_guarded=0
 gaps=0
 gaps_kept=0
@@ -494,6 +525,13 @@ for f in "${TESTS}"/integration/borrow_for_element_gaps/*.iron; do
             ! grep -q '^drop' "${work}/${name}.out" ||
             { cat "${work}/${name}.vg"; fail "the guard of the round stops this gap before a drop block runs, and it did not (exit ${rc}): ${f}"; }
         gaps_guarded=$((gaps_guarded + 1))
+    elif [[ "${builder_gaps}" == *" ${base} "* ]]; then
+        valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+        rc=$?
+        [ "${rc}" -eq 134 ] && ! grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
+            grep -q "${builder_panic}" "${work}/${name}.vg" ||
+            { cat "${work}/${name}.vg"; fail "the pin of the builder's buffer stops this gap, and it did not (exit ${rc}): ${f}"; }
+        gaps_builder=$((gaps_builder + 1))
     else
         valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
         grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
@@ -502,4 +540,4 @@ for f in "${TESTS}"/integration/borrow_for_element_gaps/*.iron; do
     gaps=$((gaps + 1))
 done
 
-echo "borrow_for_element_memcheck OK (${always} errors on every build, ${called} with the checker; ${kept} kept for the round, ${stopped} stopped at the pin, ${guarded} by the guard of a round, ${unkept} not kept; near misses and the kept loops clean, ${stops} stopped by a pin, ${drops} by the guard of a round, ${gaps} known gaps of which ${gaps_kept} kept and ${gaps_guarded} stopped by the guard)"
+echo "borrow_for_element_memcheck OK (${always} errors on every build, ${called} with the checker; ${kept} kept for the round, ${stopped} stopped at the pin, ${builder} at the pin of a builder, ${guarded} by the guard of a round, ${unkept} not kept; near misses and the kept loops clean, ${stops} stopped by a pin, ${drops} by the guard of a round, ${gaps} known gaps of which ${gaps_kept} kept, ${gaps_guarded} stopped by the guard and ${gaps_builder} by the pin of a builder)"

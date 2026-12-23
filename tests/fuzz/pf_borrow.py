@@ -130,7 +130,10 @@ PANICS = ('dangling stack pointer to frame', 'stale pointer dereference',
           'of an element that is in use',
           # an object with a `drop` block in the element a round of a `for`
           # loop reads, released under the round (#2382)
-          'an element that a for loop is reading was released')
+          'an element that a for loop is reading was released',
+          # a builder in the element a round reads, whose buffer would
+          # move or be given away under the round (#2539)
+          'StringBuilder changed while a for loop is reading')
 
 
 class Body:

@@ -4264,8 +4264,9 @@ def area_builder(g):
     global's name: the call that lends it is the one rejected.
 
     `g.expect` as in area_elemwrite: `always`, `checker` (accepted by a
-    default build, E0377 with the checker, and a read of freed memory at run
-    time), `safe` for a near miss: the builder of the twin is changed
+    default build, E0377 with the checker, and at run time a read of freed
+    memory under a view and a stop at the pin of the builder under a loop,
+    `g.builder_stops`, #2539), `safe` for a near miss: the builder of the twin is changed
     (`other`), the loop is over indices and reads the element where it is
     (`index`), the builder lies behind a list stored in the element
     (`behind`), the view is read before the call only (`before`) or taken
@@ -4490,6 +4491,13 @@ def area_builder(g):
     # the guard sees.
     g.guard_stops = (shape == 'loop' and place in ('list', 'nested', 'builders') and
                      change in ('assign', 'elem') and via != 'stmt' and not g.safe)
+    # The round pins the buffer of a builder its variable has (#2539): a
+    # builder that is added to past its capacity, given room, finished or
+    # released under the round stops the program before the variable reads
+    # the buffer it left. The break is rejected with the checker all the
+    # same.
+    g.builder_stops = (shape == 'loop' and via != 'stmt' and not g.safe and
+                       not g.stale_only and not g.guard_stops)
     return b
 
 
@@ -10892,6 +10900,15 @@ def settle(g, res):
             # `nocopy` object), its bytes are guarded for the call, and
             # replacing the part there stops the program (#2390)
             st = res['status'] = 'agree'
+        elif getattr(g, 'builder_stops', False):
+            # the round pins the buffer of the builder (area_builder): a run
+            # that reads freed memory, or that ends without the stop, is a
+            # miss
+            if saw or 'StringBuilder changed while a for loop is reading' not in str(res.get('panic') or ''):
+                res['detail'] = f'the pin of the builder did not stop the program before a read of freed memory ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+                st = res['status'] = 'missed'
+            else:
+                st = res['status'] = 'agree'
         elif os.environ.get('PF_BORROW_MEMCHECK') and not saw and not getattr(g, 'stale_only', False):
             res['detail'] = f'built to read freed memory, and valgrind saw none ({",".join(g.tags)}): {st}'
             st = res['status'] = 'over_reject'

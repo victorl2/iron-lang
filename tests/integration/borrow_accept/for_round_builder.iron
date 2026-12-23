@@ -1,0 +1,243 @@
+-- #2539: the round of a `for` loop pins the buffer of a builder that the
+-- variable has in its bytes, and a builder that would move or give away a
+-- pinned buffer stops the program. What goes on running, each with a
+-- function value read out of a field making the change (the checker does
+-- not follow it to a list behind `self`, so every mode accepts these):
+-- the builder of another element or of another list grows; the builder
+-- of the element grows after the round's last read of the variable; it
+-- is emptied, which moves nothing; a builder that owned no buffer when
+-- the round started gets one; a round is left early, and the builders
+-- are free to grow after the loop; a builder behind a list of the
+-- element (not in the bytes of the variable) grows; an implementor of an
+-- interface value that holds a builder is added to through the
+-- interface, by index and under a loop over other elements; under a
+-- loop over an array of fixed size, which reads out of its own copy of
+-- the array, the builder of an element the loop has finished with grows;
+-- under a loop over a view, that of any other element.
+func text(i: Int) -> String { return "text number {i} long enough for the heap" }
+func bread(b: StringBuilder) -> Int {
+    if b.len() == 0 { return 0 }
+    return Int(b.bytes()[0]) + b.len() * 1000
+}
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+        self.n = n
+    }
+}
+object Late {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.new()
+        self.n = n
+    }
+}
+object Shelf {
+    var rows: [Row]
+    var n: Int
+    init(n: Int) {
+        self.rows = [Row(n), Row(n + 1)]
+        self.n = n
+    }
+}
+interface Sink {
+    func write(s: String)
+    readonly func size() -> Int
+}
+object Buf impl Sink {
+    var sb: StringBuilder
+    init() { self.sb = StringBuilder.with_capacity(8) }
+    func write(s: String) { self.sb.push_str(s) }
+    readonly func size() -> Int { return self.sb.len() }
+}
+object Count impl Sink {
+    var k: Int
+    init() { self.k = 0 }
+    func write(s: String) { self.k += 1 }
+    readonly func size() -> Int { return self.k }
+}
+object Out {
+    var s: Sink
+    var n: Int
+    init(n: Int) {
+        if n % 2 == 1 { self.s = Buf() } else { self.s = Count() }
+        self.n = n
+    }
+}
+object Store {
+    var rows: [Row]
+    var other: [Row]
+    var late: [Late]
+    var shelves: [Shelf]
+    var outs: [Out]
+    var fixed: [Row; 3]
+    var hook: func(Int) -> Void
+    init() {
+        self.rows = [Row(1), Row(2), Row(3)]
+        self.other = [Row(4), Row(5)]
+        self.late = [Late(1), Late(2)]
+        self.shelves = [Shelf(1), Shelf(3)]
+        self.outs = [Out(1), Out(2), Out(3)]
+        self.fixed = [Row(6), Row(7), Row(8)]
+        self.hook = func(i: Int) {}
+    }
+    -- The change is made before the variable is read.
+    func before() {
+        var i = 0
+        for r in self.rows {
+            self.hook(i)
+            println("  {bread(r.sb)} {r.n}")
+            i += 1
+        }
+    }
+    -- The change is made after the round's last read of the variable.
+    func after() {
+        var i = 0
+        for r in self.rows {
+            println("  {bread(r.sb)} {r.n}")
+            self.hook(i)
+            i += 1
+        }
+    }
+    func early(stop: Int) -> Int {
+        var i = 0
+        for r in self.rows {
+            self.hook(i + 1)
+            if r.n == 1 { continue }
+            if r.n == stop { return bread(r.sb) }
+            i += 1
+        }
+        return 0
+    }
+    func left() {
+        for r in self.rows {
+            self.hook(1)
+            if r.n == 2 { break }
+            println("  {bread(r.sb)}")
+        }
+    }
+    func empty() {
+        var i = 0
+        for l in self.late {
+            self.hook(i)
+            println("  {bread(l.sb)} {l.n}")
+            i += 1
+        }
+    }
+    func behind() {
+        var i = 0
+        for s in self.shelves {
+            self.hook(i)
+            println("  {bread(s.rows[0].sb)} {bread(s.rows[1].sb)} {s.n}")
+            i += 1
+        }
+    }
+    func sinks() {
+        var i = 0
+        for o in self.outs {
+            self.hook(i)
+            println("  {o.s.size()} {o.n}")
+            i += 1
+        }
+    }
+    func array() {
+        var i = 0
+        for r in self.fixed {
+            self.hook(i)
+            println("  {bread(r.sb)} {r.n}")
+            i += 1
+        }
+    }
+    func viewed() {
+        var i = 0
+        val v = self.fixed.view()
+        for r in v {
+            self.hook(i)
+            println("  {bread(r.sb)} {r.n}")
+            i += 1
+        }
+        i = 0
+        for r in self.rows.view() {
+            self.hook(i)
+            println("  {bread(r.sb)} {r.n}")
+            i += 1
+        }
+    }
+}
+var store = Store()
+func grow(i: Int, n: Int) { for k in range(n) { store.rows[i].sb.push_str(text(k)) } }
+func next_grows(i: Int) { grow((i + 1) % 3, 20) }
+func last_grows(i: Int) { grow((i + 2) % 3, 20) }
+func same_grows(i: Int) { grow(i, 20) }
+func other_grows(i: Int) { for k in range(20) { store.other[i % 2].sb.push_str(text(k)) } }
+func same_cleared(i: Int) { store.rows[i].sb.clear() }
+func late_filled(i: Int) { for k in range(20) { store.late[i].sb.push_str(text(k)) } }
+func shelf_grows(i: Int) { for k in range(20) { store.shelves[i].rows[1].sb.push_str(text(k)) } }
+func shelf_gains(i: Int) { store.shelves[i].rows.push(Row(9)) }
+func next_written(i: Int) { for k in range(20) { store.outs[(i + 1) % 3].s.write(text(k)) } }
+func fixed_done_grows(i: Int) {
+    if i > 0 { for k in range(20) { store.fixed[i - 1].sb.push_str(text(k)) } }
+}
+func fixed_next_grows(i: Int) { for k in range(20) { store.fixed[(i + 1) % 3].sb.push_str(text(k)) } }
+func total() -> Int {
+    var t = 0
+    for i in range(3) { t += store.rows[i].sb.len() + store.fixed[i].sb.len() + store.outs[i].s.size() }
+    for i in range(2) { t += store.other[i].sb.len() + store.late[i].sb.len() }
+    return t
+}
+func main() {
+    println("next element grows")
+    store.hook = next_grows
+    store.before()
+    println("earlier element grows")
+    store.hook = last_grows
+    store.before()
+    println("another list grows")
+    store.hook = other_grows
+    store.before()
+    println("grows after the last read")
+    store.hook = same_grows
+    store.after()
+    println("emptied")
+    store.hook = same_cleared
+    store.before()
+    println("left early")
+    store.hook = next_grows
+    println("  {store.early(2)}")
+    println("  {store.early(9)}")
+    store.left()
+    println("no buffer yet")
+    store.hook = late_filled
+    store.empty()
+    println("behind a list of the element")
+    store.hook = shelf_grows
+    store.behind()
+    store.hook = shelf_gains
+    store.behind()
+    println("through an interface")
+    for i in range(3) { for k in range(30) { store.outs[i].s.write(text(k)) } }
+    store.hook = next_written
+    store.sinks()
+    println("an array of fixed size")
+    store.hook = fixed_done_grows
+    store.array()
+    store.hook = other_grows
+    store.array()
+    println("views")
+    store.hook = fixed_next_grows
+    store.viewed()
+    println("after the loops")
+    for i in range(3) {
+        grow(i, 30)
+        for k in range(30) { store.fixed[i].sb.push_str(text(k)) }
+        for k in range(30) { store.outs[i].s.write(text(k)) }
+    }
+    val done = store.rows[0].sb.finish()
+    store.rows[1] = Row(11)
+    store.fixed[2] = Row(12)
+    println("  {done.len()} {total()}")
+}

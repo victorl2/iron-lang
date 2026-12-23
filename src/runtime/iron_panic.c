@@ -1251,6 +1251,29 @@ void iron_glue_changed_panic(void) {
     abort();
 }
 
+/* A StringBuilder in the element of a `for` loop moved or gave away its
+ * buffer while the round that reads the element was running (#2539). */
+void iron_sb_pinned_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("StringBuilder changed while a for loop is reading the element it is in", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"builder_held\"}\n", stderr);
+    } else {
+        fputs("iron: StringBuilder changed while a for loop is reading the element it is in\n", stderr);
+        fputs("  the variable of the loop reads the builder as it was when its round started;\n"
+              "  the builder cannot grow, be finished, be replaced or be dropped until the\n"
+              "  round is done with the variable (loop over the indices and name the\n"
+              "  element, `xs[i]`, to change the builder under the loop)\n", stderr);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A list whose element is borrowed by a call in progress was grown past its
  * capacity, shrunk or freed (#543). */
 void iron_list_pinned_panic(const void *buf) {
