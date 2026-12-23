@@ -956,7 +956,9 @@ SUITE = {'stmt': range(1, 9), 'coll': range(1, 9), 'obj': range(1, 9), 'closure'
          'typetest': range(1, 49),
          'soa': range(1, 25),
          'fusible': range(1, 13),
-         'ptrlife': range(1, 41), 'ptrlife_opts': range(1001, 1013),
+         # (60 and 186 keep an element lent to a `?*T` parameter and read
+         # it after the list moved, #2766)
+         'ptrlife': list(range(1, 41)) + [60, 186], 'ptrlife_opts': range(1001, 1013),
          # pointers into the payload of an interface value (#2105): every
          # seed of the first 400 that reads a pointer after its place was
          # replaced read the new value as the old type before the fix

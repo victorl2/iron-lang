@@ -15,7 +15,8 @@ point at comes and goes:
   - pointers to fields (`x.v`), derived from another pointer (`q.v`) or
     taken by a method from its receiver (`self.v`, #542)
   - list element pointers handed to a call that keeps them (stale after the
-    call) or that grows the list during the call (#543)
+    call) or that grows the list during the call (#543), through a `*T`
+    parameter or a `?*T` one (#2766)
   - pointers handed on through a `?*T` parameter, made from a place
     reached through a block's own pointer (`p.v`), or taken by a method
     called through a pointer parameter, each of which must end with the
@@ -35,6 +36,8 @@ dereference", "stale pointer dereference (arena)", "list changed while a
 pointer to one of its elements is in use", "arena restored to a stale save
 point"); every other dereference prints the value the storage holds.
 """
+import random
+
 from pf_lang import Block, Stmt, Expected, Bail
 
 NC = 4          # *Cell slots in the hub
@@ -589,13 +592,14 @@ class ArenaReset(Stmt):
 
 class ElemStash(Stmt):
     """stash(xs[j], h): the callee keeps the element pointer, which is
-    only valid during the call (#543)."""
+    only valid during the call (#543). `opt`: the parameter is `?*Cell`,
+    and the element is lent to it in the same way (#2766)."""
 
-    def __init__(self, j, slot):
-        self.j, self.slot = j, slot
+    def __init__(self, j, slot, opt=False):
+        self.j, self.slot, self.opt = j, slot, opt
 
     def lines(self, ind):
-        return [f'{ind}stash{self.slot}(xs[{self.j}], h)']
+        return [f'{ind}{"stashn" if self.opt else "stash"}{self.slot}(xs[{self.j}], h)']
 
     def run(self, m, sc):
         sid = m.new('elem', m.xs[self.j])
@@ -617,13 +621,14 @@ class ElemWrite(Stmt):
 class ElemGrow(Stmt):
     """grow(xs[j], g): a closure the callee runs grows the list the
     pointer points into while the call runs: the borrow panics at the growth
-    (#543). (`grow(xs[j], xs)` with a `var` list parameter is E0330.)"""
+    (#543). (`grow(xs[j], xs)` with a `var` list parameter is E0330.)
+    `opt`: the parameter is `?*Cell` (#2766)."""
 
-    def __init__(self, j):
-        self.j = j
+    def __init__(self, j, opt=False):
+        self.j, self.opt = j, opt
 
     def lines(self, ind):
-        return [f'{ind}grow(xs[{self.j}], func() {{',
+        return [f'{ind}{"grown" if self.opt else "grow"}(xs[{self.j}], func() {{',
                 f'{ind}    for k in range(1000) {{',
                 f'{ind}        xs.push(Cell(k))',
                 f'{ind}    }}',
@@ -800,6 +805,13 @@ func grow(p: *Cell, g: func() -> Void) {
     println("grown {p.v}")
 }
 
+func grown(p: ?*Cell, g: func() -> Void) {
+    g()
+    if p != null {
+        println("grown {p.v}")
+    }
+}
+
 func deep(h: shared Hub, d: Int, at: Int, rd: Int, tag: String) {
     var c = Cell(d)
     if d == at {
@@ -833,6 +845,14 @@ class PtrLifeGen:
     def fresh(self, p):
         self.n += 1
         return f'{p}{self.n}'
+
+    def side_opt(self):
+        """Whether an element is lent to a `?*Cell` parameter (#2766). Drawn
+        from a copy of the stream, so the other draws of a seed are the
+        ones they were before."""
+        side = random.Random()
+        side.setstate(self.r.getstate())
+        return side.random() < 0.5
 
     # --------------------------------------------------------- generation
     def block(self, ctx, depth, budget):
@@ -942,7 +962,7 @@ class PtrLifeGen:
             elif x < 0.95:
                 out.append(ArenaReset())
             elif x < 0.965 and ctx['fidx'] is None and depth == 0:
-                out.append(ElemStash(r.randrange(len(self.xs_init)), r.randrange(NC)))
+                out.append(ElemStash(r.randrange(len(self.xs_init)), r.randrange(NC), self.side_opt()))
             elif x < 0.975 and ctx['fidx'] is None and depth == 0:
                 out.append(ElemWrite(r.randrange(len(self.xs_init)), r.randint(1, 999)))
             elif x < 0.985:
@@ -956,7 +976,7 @@ class PtrLifeGen:
                 out.append(WithReset(r.choice(vis)[0]))
             elif x < 0.99 and ctx['fidx'] is None and depth == 0 and self.panic_budget:
                 self.panic_budget -= 1
-                out.append(ElemGrow(r.randrange(len(self.xs_init))))
+                out.append(ElemGrow(r.randrange(len(self.xs_init)), self.side_opt()))
             elif ctx['fidx'] is None and depth == 0:
                 n = r.choice([3, 20, 1030, 1100])
                 at = r.randint(0, n)
@@ -1000,6 +1020,7 @@ class PtrLifeGen:
         for k in range(NC):
             lines += [f'func stash{k}(p: *Cell, h: shared Hub) {{', f'    h.c{k} = p', '}', '']
             lines += [f'func keepn{k}(h: shared Hub, p: ?*Cell) {{', f'    h.c{k} = p', '}', '']
+            lines += [f'func stashn{k}(p: ?*Cell, h: shared Hub) {{', f'    h.c{k} = p', '}', '']
         for (fn,) in self.funcs:
             lines += fn.lines() + ['']
         xs = ', '.join(f'Cell({v})' for v in self.xs_init)
