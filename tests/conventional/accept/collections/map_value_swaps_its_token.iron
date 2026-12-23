@@ -1,0 +1,23 @@
+// A method that replaces a `nocopy` part of a value a map lends runs on the
+// value in the table (#2410, #1832): the old token is dropped once, at the
+// call, the map keeps the new one, and the new one is dropped when the map
+// goes. On a copy of the bytes the old token was dropped twice and the new
+// one never.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+
+object Holder {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    func swap(i: Int) { self.tok = Token(i) }
+}
+
+func main() {
+    var m: Map[Int, Holder] = Map()
+    m.put(0, Holder(10))
+    m.get(0).swap(100)
+    println("after {m.get(0).tok.n}")
+}

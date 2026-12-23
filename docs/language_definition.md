@@ -960,7 +960,11 @@ a function value that returns a view of it: give it a copy in a local.
 The variable of a `for` loop is the element as the round read it, and a
 view of it is a view of the variable.<!-- /unreleased --> While a view is live, its source cannot be reassigned,
 resized, taken, passed to a `var` parameter or mutated directly (`E0370`);
-writes go through `ViewMut`. A view borrows its source until its last use
+writes go through `ViewMut`. <!-- unreleased -->A method that changes an element of the source
+changes the source, whichever element the view is of: `xs[i].run()`,
+and `xs.get(i).run()` or `xs.get_unchecked(i).run()` on a value `get`
+lends, which is that element (`val v = ts[1].s.bytes()` then
+`ts.get_unchecked(0).run()` is `E0370`).<!-- /unreleased --> A view borrows its source until its last use
 in execution order. A change is allowed on a branch that never reaches a
 use of the old view, including a path that returns or takes a fresh view
 before the next read. A copy of the old view still borrows its source if

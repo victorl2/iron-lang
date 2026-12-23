@@ -1,0 +1,28 @@
+// A method on an interface value a map lends changes the value the map
+// keeps (#2410, #1832). Run on a copy of its bytes, `close()` released the
+// string the table still held and stored the new one in the copy: the
+// change was lost, the next read was of freed memory and the new string
+// leaked.
+nocopy object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+}
+
+interface Link {
+    readonly func state() -> String
+    func close()
+}
+
+object Tcp impl Link {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+    readonly func state() -> String { return self.c.name }
+    func close() { self.c.name = "closed {self.c.name}" }
+}
+
+func main() {
+    var m = Map[String, Link]()
+    m.put("a", Tcp(1))
+    m.get("a").close()
+    println("after {m.get("a").state()}")
+}
