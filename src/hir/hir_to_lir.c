@@ -10490,7 +10490,12 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
              * the store, an index or a call inside it ran twice
              * (`xs[next()].name = s`). */
             IronLIR_ValueId fobj = IRON_LIR_VALUE_INVALID;
-            if (!ctx->cur_is_init && (fld_rc || fld_drop)) {
+            if ((!ctx->cur_is_init ||
+                 !(target->field_access.object &&
+                   target->field_access.object->kind == IRON_HIR_EXPR_IDENT &&
+                   target->field_access.object->ident.name &&
+                   strcmp(target->field_access.object->ident.name, "self") == 0)) &&
+                (fld_rc || fld_drop)) {
                 fobj = lower_expr(ctx, target->field_access.object);
                 IronLIR_Instr *gf = iron_lir_get_field(ctx->current_func,
                     ctx->current_block, fobj, target->field_access.field, fld_t, span);
