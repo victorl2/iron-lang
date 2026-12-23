@@ -1,0 +1,25 @@
+big 22 big10
+dot 73
+small 30
+drop 1 (30)
+back 0
+drop 2 (70)
+big 24 big11
+dot 73
+small 31
+drop 3 (31)
+back 1
+drop 4 (70)
+big 26 big12
+dot 73
+small 32
+drop 5 (32)
+back 2
+drop 6 (70)
+big 28 big13
+dot 73
+small 33
+drop 7 (33)
+back 3
+drop 8 (70)
+made 8

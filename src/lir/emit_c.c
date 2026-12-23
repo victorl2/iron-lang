@@ -7871,6 +7871,29 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, ", (const void *)");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(gt, ctx));
+                /* A value that is given as its bytes (it holds no `nocopy`
+                 * object, lock, channel or file of its own, which would
+                 * make it one that is borrowed) and holds an interface
+                 * value that can be or hold an object declared `nocopy`:
+                 * the operation reads a second set of bytes of that
+                 * object, which is not changed where it lies while the
+                 * operation runs (#2431, #2391). */
+                if (!iron_type_lent_part(gt) && emit_type_lent_single(ctx, gt)) {
+                    Iron_StrBuf walk = iron_strbuf_create(256);
+                    emit_copy_guard_value(ctx, &walk, gt, "(*_gp)", "_gk");
+                    if (walk.len > 0) {
+                        const char *gtc = emit_type_to_c(gt, ctx);
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "{ const void *_gk = (const void *)");
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, "; %s *_gp = (%s *)", gtc, gtc);
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ";\n%s", iron_strbuf_get(&walk));
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "}\n");
+                    }
+                    iron_strbuf_free(&walk);
+                }
                 break;
             }
             if (gname && strcmp(gname, "$lent_unguard") == 0 && instr->call.arg_count == 1) {

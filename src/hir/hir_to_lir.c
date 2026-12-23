@@ -1373,11 +1373,19 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
  *     no block of the program runs. A change that only releases counted
  *     parts goes on; one that frees or moves a buffer the operation may
  *     read stops the program with the pin's panic, as for a list.
- * A value with a part that is never copied (iron_type_nocopy_part,
- * iron_type_lent_part: a `Box`, a `nocopy` object, a lock, a channel, a
- * file) is not kept: it is lent where it lies. The variable of a `for`
- * loop is the bytes of such a value and is kept for the round all the
- * same (round_keeps_nocopy).
+ * A value with a part that is never copied in its own bytes
+ * (iron_type_lent_part: a `Box`, a `nocopy` object, a lock, a channel, a
+ * file) is not kept: its parameter borrows it and it is lent where it
+ * lies. The variable of a `for` loop is the bytes of such a value and is
+ * kept for the round all the same (round_keeps_nocopy).
+ * A value whose only such part is an interface value with an implementor
+ * that is or holds a `nocopy` object (iron_type_nocopy_part counts the
+ * interface, iron_type_lent_part does not) is given as its bytes, and is
+ * kept like any other value that holds an interface value (#2431): an
+ * enum by the hold of its place, anything else by what it owns, with the
+ * bytes it was read from guarded for the part the keep does not answer
+ * for (#2390) and the implementors in them recorded for a method that
+ * changes a `nocopy` object where it lies (#2391, emit_copy_guard_value).
  *
  * When it is not needed, each a fact of the source alone:
  *   - no later operand runs code (operand_scan: no call, no construction,
@@ -1430,10 +1438,13 @@ static HoldKind hold_kind(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
     /* An enum whose copy makes another value (a recursive payload lives in
      * cells, a list payload is cloned): its release goes by the address of
      * the place and parks the value for a hold, as for the subject of a
-     * match (#1994), which costs no clone. */
+     * match (#1994), which costs no clone. So does one whose payload is or
+     * holds an interface value with an implementor that is or holds a
+     * `nocopy` object (#2431): a payload is changed only by giving the
+     * place another value (E0235), which parks this one, as for the
+     * interface value itself. */
     if (t->kind == IRON_TYPE_ENUM && type_needs_drop(t, ctx->program) &&
-        !iron_type_lent_part(t) && !iron_type_nocopy_part(t) &&
-        !iron_lir_copy_is_retain(ctx->lir_module, t))
+        !iron_type_lent_part(t) && !iron_lir_copy_is_retain(ctx->lir_module, t))
         return HOLD_PLACE;
     if (!v || v->kind == IRON_TYPE_INTERFACE || v->kind == IRON_TYPE_PTR ||
         v->kind == IRON_TYPE_VIEW)
@@ -1442,12 +1453,35 @@ static HoldKind hold_kind(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
      * nothing else the keep does not answer for: what it owns is kept and
      * the operation is given the kept bytes (#2319). */
     if (iron_lir_lent_by_copy(ctx->lir_module, t)) return HOLD_LENT;
-    if (iron_type_lent_part(t) || iron_type_nocopy_part(t)) return HOLD_NONE;
+    /* A value that holds a `nocopy` object, a lock, a channel or a file in
+     * its own bytes is borrowed: the operation is given the address of the
+     * place and reads the value where it lies. */
+    if (iron_type_lent_part(t)) return HOLD_NONE;
+    /* (A value whose only part that is never copied is an interface value
+     * with an implementor that is or holds a `nocopy` object is given as
+     * its bytes like any other value that holds an interface value, and
+     * what it owns is kept below (#2431). The bytes it was read from are
+     * guarded beside the keep for the part the keep does not answer for,
+     * operand_lent_guarded.) */
     /* A value that is not copied for a call: a copy would clone a list or
      * a table, and an interface value is never copied implicitly. What it
      * owns is kept instead (#2027). */
     if (type_is_lent_kind(t)) return type_needs_drop(t, ctx->program) ? HOLD_LENT : HOLD_NONE;
     return type_needs_copy_fixup(t, ctx->program) ? HOLD_COPY : HOLD_NONE;
+}
+
+/* A value that is kept by what it owns although a part of it is never
+ * copied: the part is an interface value with an implementor that is or
+ * holds a `nocopy` object, and the value holds no such object, lock,
+ * channel or file in its own bytes (#2431). An operand of this kind is
+ * given as its bytes and is kept and guarded; the stage of a list goes on
+ * keeping its element for the round as before (#2623). */
+static bool hold_nocopy_behind_interface(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
+    const Iron_Type *v = t && t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t;
+    if (!v || v->kind == IRON_TYPE_INTERFACE || iron_type_lent_part(t) || !iron_type_nocopy_part(t))
+        return false;
+    HoldKind k = hold_kind(ctx, t);
+    return k == HOLD_LENT || (k == HOLD_PLACE && t->kind == IRON_TYPE_ENUM);
 }
 
 /* A value read without running code of the program: a number, a Bool, a
@@ -2253,6 +2287,12 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
      * code: the bytes it lies in are guarded for the operation (#2390). */
     bool guarded = kind == HOLD_NONE && operand_lent_guarded(ctx, e) != 0;
     if (kind == HOLD_NONE && !guarded) return HOLD_NO;
+    /* A value that is kept by what it owns and guarded beside it (it holds
+     * an interface value with an implementor that is or holds a `nocopy`
+     * object, #2431): the guard is taken wherever it was before the value
+     * had a keep. */
+    bool lent_guarded = kind == HOLD_LENT && iron_type_nocopy_part(e->type) &&
+                        operand_lent_guarded(ctx, e) != 0;
     /* A pin stops a program whose callee changes the list after it is done
      * reading it, which runs today: an operand given by address beside it
      * is no reason for one. */
@@ -2312,8 +2352,8 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
         /* An operand the callee is given the address of and may assign:
          * that frees the held one when the place owns memory and one of
          * the two may lie inside the other. */
-        if (by_addr && by_addr[j] && !pins && type_needs_drop(ops[j]->type, ctx->program) &&
-            places_may_overlap(ctx, e, ops[j]))
+        if (by_addr && by_addr[j] && (!pins || lent_guarded) &&
+            type_needs_drop(ops[j]->type, ctx->program) && places_may_overlap(ctx, e, ops[j]))
             return HOLD_YES;
         /* The callee may write a number through that address, and would
          * read it back through the pointer it has to the same place. */
@@ -5534,8 +5574,7 @@ static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, Iron
  * its own bytes stays with the emitter's loop, which lends it by
  * address: its function reads the element as it is. */
 static bool stage_element_kept_for_round(HIR_to_LIR_Ctx *ctx, Iron_Type *et) {
-    return et && hold_kind(ctx, et) == HOLD_NONE && !iron_type_lent_part(et) &&
-           round_keeps_nocopy(ctx, et);
+    return et && hold_nocopy_behind_interface(ctx, et) && round_keeps_nocopy(ctx, et);
 }
 
 /* A fixed array or a bounded vector that no operand keep answers for
@@ -5549,7 +5588,8 @@ static bool stage_element_kept_for_round(HIR_to_LIR_Ctx *ctx, Iron_Type *et) {
  * what they own, for as long as it runs, and loops over them (#2623). */
 static bool stage_array_kept_whole(HIR_to_LIR_Ctx *ctx, Iron_Type *lt) {
     return lt && lt->kind == IRON_TYPE_ARRAY && (lt->array.size >= 0 || lt->array.is_bounded) &&
-           hold_kind(ctx, lt) == HOLD_NONE && round_keeps_nocopy(ctx, lt);
+           (hold_kind(ctx, lt) == HOLD_NONE || hold_nocopy_behind_interface(ctx, lt)) &&
+           round_keeps_nocopy(ctx, lt);
 }
 
 static bool stage_element_is_kept_by_caller(HIR_to_LIR_Ctx *ctx, Iron_Type *et) {
@@ -5557,7 +5597,7 @@ static bool stage_element_is_kept_by_caller(HIR_to_LIR_Ctx *ctx, Iron_Type *et) 
     /* An element nothing is kept of that holds a part whose release runs
      * code is guarded for each call where it lies (#2390); one whose only
      * such part is an interface value is kept for the round (#2623). */
-    if (k == HOLD_NONE)
+    if (k == HOLD_NONE || hold_nocopy_behind_interface(ctx, et))
         return type_lent_unkept(ctx, et, 0) == 2 || stage_element_kept_for_round(ctx, et);
     if (k == HOLD_RC) return false;
     if (k == HOLD_COPY) return !iron_lir_copy_is_retain(ctx->lir_module, et);

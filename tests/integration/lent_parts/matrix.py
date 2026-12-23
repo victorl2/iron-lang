@@ -42,7 +42,14 @@ builds each in the default mode and runs it under valgrind. A program
     block but that of the value that is replaced (beside a later operand
     that runs code, or a function value, the keep of #1522 is the copy of
     a `val` binding, as before);
-  - as a near miss ends normally, with the value, and loses no memory.
+  - as a near miss ends normally, with the value, and loses no memory;
+  - for a value that holds an interface value with a `nocopy` implementor
+    (the `nocopy_impl_*` kinds, #2431): makes no memory error either; is
+    stopped ("an object that is in use was changed") where a method
+    changes the `nocopy` object in the place while the operation reads its
+    copy, and in no other combination; may be stopped by the guard of the
+    place where the place, its list or a part is replaced, and never as a
+    near miss.
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
             [--expect-unkept]
@@ -71,6 +78,32 @@ def released_allowed(name):
 
 
 GUARD = 'an element that a for loop is reading was released'
+CHANGED = 'an object that is in use was changed'
+
+
+def nocopy_kind(name):
+    """A value that holds an interface value with a `nocopy` implementor
+    (#2431)."""
+    return name.startswith('nocopy_impl_')
+
+
+def nocopy_released_allowed(name):
+    """Such a value has a part the keep does not answer for, and the bytes
+    it was read from are guarded (#2390): a change of the place, of the
+    list it is an element of or of the value where it is may stop the
+    program before a part is released. Replacing another place never
+    does."""
+    return nocopy_kind(name) and not name.endswith('-other')
+
+
+def changed_expected(name):
+    """A method that changes a `nocopy` object where the caller keeps it,
+    while the operation reads a copy of its bytes, stops the program
+    (#2391): `renew` on the implementor that holds the token."""
+    kind, _, _, change = name.split('-')
+    return ((kind in ('nocopy_impl_object_sealed', 'nocopy_impl_object_dropped')
+             and change == 'inplace3') or
+            (kind == 'nocopy_impl_fixed' and change == 'inplace2'))
 
 
 def guarded(name):
@@ -258,13 +291,168 @@ func bag_len(b: Bag) -> Int {
                     'p[0][0].upper().len() + p[1].len()', ['@P@[0] = [name(9)]']),
 }
 
+# A value whose only part that is never copied is an interface value with
+# an implementor that is or holds a `nocopy` object (#2431). It is given as
+# its bytes like any value that holds an interface value, and before the
+# change nothing kept what it owns. `Sealed` holds the `nocopy` object,
+# `Loose` owns a String and a list and may be copied, `Wide` is kept behind
+# a pointer. Every implementor is built somewhere in each program, so the
+# generated code counts all of them.
+def nocopy_decls(drop):
+    return '''nocopy object Token {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    func rename(i: Int) { self.label = name(i) }
+''' + ('    drop { drops += 1 }\n' if drop else '') + '''}
+interface Part {
+    readonly func weight() -> Int
+    func renew(i: Int)
+}
+object Sealed impl Part {
+    var tok: Token
+    var n: Int
+    init(i: Int) {
+        self.tok = Token(i)
+        self.n = i
+    }
+    readonly func weight() -> Int { return self.tok.label.upper().len() + self.n }
+    func renew(i: Int) { self.tok.rename(i) }
+}
+object Loose impl Part {
+    var t: String
+    var marks: [Int]
+    init(i: Int) {
+        self.t = name(i)
+        self.marks = [i, i + 1]
+    }
+    readonly func weight() -> Int { return self.t.upper().len() + self.marks[0] }
+    func renew(i: Int) { self.t = name(i) }
+}
+object Wide impl Part {
+    var t: String
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var i: Int
+    var j: Int
+    var k: Int
+    init(n: Int) {
+        self.t = name(n)
+        self.a = n
+        self.b = n
+        self.c = n
+        self.d = n
+        self.e = n
+        self.f = n
+        self.g = n
+        self.h = n
+        self.i = n
+        self.j = n
+        self.k = n
+    }
+    readonly func weight() -> Int { return self.t.upper().len() + self.a + self.k }
+    func renew(i: Int) { self.t = name(i) }
+}
+func part(k: Int, i: Int) -> Part {
+    if k == 0 { return Sealed(i) }
+    if k == 1 { return Loose(i) }
+    return Wide(i)
+}
+var parts_built = part(0, 0).weight() + part(1, 0).weight() + part(2, 0).weight()
+'''
+
+
+def nocopy_frame(k):
+    return '''object Frame2 {
+    var s: Part
+    var tag: String
+    init(i: Int) {
+        self.s = part(''' + str(k) + ''', i)
+        self.tag = name(i + 1)
+    }
+@METHOD@}
+'''
+
+
+FRAME2_CHANGES = ['@P@.tag = name(9)', '@P@.s = part(1, 9)', '@P@.s = part(0, 9)', '@P@.s.renew(9)',
+                  '@P@.s = part(2, 9)']
+# (Kept apart from KINDS: stage_keep/matrix.py takes that table for its own
+# programs, and has kinds of its own for this, #2623.)
+NOCOPY_KINDS = {}
+NOCOPY_KINDS.update({
+    'nocopy_impl_object_loose': (nocopy_decls(False) + nocopy_frame(1), 'Frame2', 'return Frame2(i)',
+                                 'p.s.weight() + p.tag.upper().len()', FRAME2_CHANGES),
+    'nocopy_impl_object_sealed': (nocopy_decls(False) + nocopy_frame(0), 'Frame2', 'return Frame2(i)',
+                                  'p.s.weight() + p.tag.upper().len()', FRAME2_CHANGES),
+    'nocopy_impl_object_wide': (nocopy_decls(False) + nocopy_frame(2), 'Frame2', 'return Frame2(i)',
+                                'p.s.weight() + p.tag.upper().len()', FRAME2_CHANGES),
+    'nocopy_impl_object_dropped': (nocopy_decls(True) + nocopy_frame(0), 'Frame2', 'return Frame2(i)',
+                                   'p.s.weight() + p.tag.upper().len()', FRAME2_CHANGES),
+    'nocopy_impl_nested': (nocopy_decls(False) + nocopy_frame(1).replace('@METHOD@', '') + '''object Outer2 {
+    var inner: Frame2
+    var other: Part?
+    init(i: Int) {
+        self.inner = Frame2(i)
+        self.other = part(0, i)
+    }
+@METHOD@}
+func other_weight(o: Part?) -> Int {
+    if o != null { return o.weight() }
+    return 0
+}
+''', 'Outer2', 'return Outer2(i)', 'p.inner.s.weight() + other_weight(p.other)',
+                           ['@P@.inner = Frame2(9)', '@P@.inner.s = part(0, 9)', '@P@.other = null',
+                            '@P@.inner.s.renew(9)', '@P@.other = part(1, 9)']),
+    'nocopy_impl_optional': (nocopy_decls(False) + nocopy_frame(1).replace('@METHOD@', '') + '''func frame_weight(c: Frame2?) -> Int {
+    if c != null { return c.s.weight() + c.tag.upper().len() }
+    return 0
+}
+''', 'Frame2?', 'return Frame2(i)', 'frame_weight(p)', ['@P@ = null']),
+    'nocopy_impl_enum_loose': (nocopy_decls(False) + '''enum Held2 { One(Part), Text(String) }
+func held2_weight(e: Held2) -> Int {
+    match e {
+        Held2.One(s) -> { return s.weight() }
+        Held2.Text(s) -> { return s.upper().len() }
+    }
+    return 0
+}
+''', 'Held2', 'return Held2.One(part(1, i))', 'held2_weight(p)', ['@P@ = Held2.Text(name(9))']),
+    'nocopy_impl_enum_dropped': (nocopy_decls(True) + '''enum Held2 { One(Part), Text(String) }
+func held2_weight(e: Held2) -> Int {
+    match e {
+        Held2.One(s) -> { return s.weight() }
+        Held2.Text(s) -> { return s.upper().len() }
+    }
+    return 0
+}
+''', 'Held2', 'return Held2.One(part(0, i))', 'held2_weight(p)', ['@P@ = Held2.Text(name(9))']),
+    'nocopy_impl_enum_object': (nocopy_decls(False) + nocopy_frame(2).replace('@METHOD@', '') + '''enum Slot2 { Full(Frame2), Empty }
+func slot2_weight(e: Slot2) -> Int {
+    match e {
+        Slot2.Full(f) -> { return f.s.weight() + f.tag.upper().len() }
+        Slot2.Empty -> { return 0 }
+    }
+    return 0
+}
+''', 'Slot2', 'return Slot2.Full(Frame2(i))', 'slot2_weight(p)', ['@P@ = Slot2.Empty']),
+    'nocopy_impl_fixed': (nocopy_decls(False), '[Part; 2]', 'return [part(1, i), part(0, i + 1)]',
+                          'p[0].weight() + p[1].weight()',
+                          ['@P@[0] = part(1, 3)', '@P@[1] = part(0, 3)', '@P@[1].renew(9)',
+                           '@P@[0].renew(9)']),
+})
+
 PLACES = ['global', 'field', 'element', 'for', 'handle']
 ROUTES = ['callee', 'inner', 'forward', 'carried', 'later', 'function', 'method']
 
 
 def program(kind, place, route, change):
     """The text of one program, or None when the combination is not one."""
-    decls, typ, mk, read, inplace = KINDS[kind]
+    decls, typ, mk, read, inplace = (KINDS.get(kind) or NOCOPY_KINDS[kind])
     if route == 'method' and '@METHOD@' not in decls:
         return None
     if place == 'for' and route == 'method':
@@ -360,7 +548,7 @@ def program(kind, place, route, change):
 
 def cases():
     changes = ['replace', 'other', 'list_replace', 'list_grow'] + [f'inplace{n}' for n in range(5)]
-    for kind in KINDS:
+    for kind in list(KINDS) + list(NOCOPY_KINDS):
         for place in PLACES:
             for route in ROUTES:
                 for change in changes:
@@ -395,6 +583,10 @@ def run_one(ironc, work, name, text, valgrind):
     memory = any(line.startswith('==') for line in r.stderr.splitlines())
     if memory:
         return name, 'memory', r.stderr[-3000:]
+    if r.returncode in (134, -6) and CHANGED in r.stderr:
+        return name, 'changed' if changed_expected(name) else 'changed-wrongly', r.stderr[-500:]
+    if changed_expected(name) and r.returncode == 0:
+        return name, 'unchanged', f'exit {r.returncode}\n{r.stdout[-500:]}{r.stderr[-1500:]}'
     if r.returncode in (134, -6) and GUARD in r.stderr:
         return name, 'guarded' if guarded(name) else 'failed', r.stderr[-500:]
     if r.returncode in (134, -6) and RELEASED in r.stderr and guarded(name):
@@ -406,7 +598,8 @@ def run_one(ironc, work, name, text, valgrind):
     if r.returncode in (134, -6) and PIN in r.stderr:
         return name, 'near-miss-stopped' if near else 'stopped', r.stderr[-500:]
     if r.returncode in (134, -6) and RELEASED in r.stderr:
-        return name, 'released' if released_allowed(name) else 'released-wrongly', r.stderr[-500:]
+        return name, ('released' if released_allowed(name) or nocopy_released_allowed(name)
+                      else 'released-wrongly'), r.stderr[-500:]
     if r.returncode != 0:
         return name, 'failed', f'exit {r.returncode}\n{r.stdout[-500:]}{r.stderr[-1500:]}'
     last = r.stdout.strip().splitlines()[-1:] or ['']
@@ -455,8 +648,8 @@ def main():
     bad = 0
     for name, verdict, detail in results:
         counts[verdict] = counts.get(verdict, 0) + 1
-        ok = (verdict in ('clean', 'stopped', 'released', 'guarded') or
-              (expect_unkept and verdict in ('memory', 'unguarded')))
+        ok = (verdict in ('clean', 'stopped', 'released', 'guarded', 'changed') or
+              (expect_unkept and verdict in ('memory', 'unguarded', 'unchanged')))
         if not ok:
             bad += 1
             print(f'FAIL {name}: {verdict}\n{detail}')

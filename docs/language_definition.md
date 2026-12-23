@@ -6829,6 +6829,21 @@ keeps an operand that is in use by value, in every mode:
   itself (a field of it is guarded), an element read through a view, and
   an element of a list of the function's own that a view of the list
   changes.
+- A value of these types whose only such part lies in an interface value
+  it holds (it holds no object with a `drop` block, `nocopy` object, lock
+  or channel in its own bytes) is given to the operation as its bytes, and
+  what it owns is kept for the operation as for a value that holds any
+  other interface value: a `String`, a handle and a function value are
+  kept, and a list, a map, a set, a `Box` and a large value of the
+  interface are pinned, so a change that would free one stops the program
+  with `list changed while a pointer to one of its elements is in use`.
+  An enum of this kind that is read from a variable, a field or an element
+  of an array of fixed size is kept like the interface value itself:
+  assigning the whole enum while it is lent is not stopped, the value it
+  replaces is kept for the operation, and its parts are dropped when the
+  operation is done. A method that changes a `nocopy` object in an
+  interface value that such a value holds stops the program as the next
+  paragraph describes for the interface value lent on its own.
 - Nor can an object declared `nocopy` be changed where it is while the
   operation reads the value it is in. The operation reads a copy of the
   bytes of the lent interface value, and for an object declared `nocopy`

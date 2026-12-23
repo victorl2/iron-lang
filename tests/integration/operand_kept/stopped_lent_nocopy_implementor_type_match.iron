@@ -1,0 +1,55 @@
+// An object that holds a value of the interface is given to a function by
+// value from a global, and the function replaces the global while a type
+// match reads a part of the parameter (#2431). The caller keeps what the
+// object owns for the call, as for an object whose interface has no
+// `nocopy` implementor: the replacement would free the list of the `Big`
+// the arm reads, and stops at its pin. (An enum given the same way has its
+// place held and goes on: type_match_lent/default_enum_param.iron.)
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) {
+        self.xs = [i, i + 1, i + 2]
+        self.name = "big{i}"
+    }
+    readonly func area() -> Int { return self.xs[0] + self.xs.len() }
+}
+func make(k: Int, i: Int) -> Shape {
+    if k == 0 { return Small(i) }
+    return Big(i)
+}
+object Holder {
+    var sh: Shape
+    init(k: Int, i: Int) { self.sh = make(k, i) }
+}
+var gh: Holder = Holder(0, 0)
+func set_holder(k: Int) { gh = Holder(k, 80 + k) }
+func read_holder(h: Holder, k: Int) {
+    match h.sh {
+        Small(sm) -> { println("small {sm.tok.read()}") }
+        Big(b) -> {
+            println("before")
+            set_holder(k)
+            println("big {b.xs[0] + b.xs[2]} {b.name}")
+        }
+    }
+}
+func main() {
+    read_holder(gh, 1)
+    gh = Holder(1, 20)
+    read_holder(gh, 1)
+    println("end")
+}

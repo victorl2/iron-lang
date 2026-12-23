@@ -1,0 +1,131 @@
+// What goes on running when a value that holds an interface value with a
+// `nocopy` implementor is lent by value (#2431), and what it prints:
+//   - an enum is held by its place: the value the callee replaces is
+//     parked until the call returns, the callee reads what it was given,
+//     and the token of the value is dropped once, after the call (the
+//     first two programs of the issue);
+//   - an object whose `nocopy` object has no `drop` block and is replaced
+//     as a whole: the callee reads the String it was given, kept by a
+//     count (#2576);
+//   - near misses that must not stop: another variable of the type is
+//     changed, the value is changed after the call, an implementor without
+//     a `nocopy` object is changed where it is, a plain field of the
+//     object is assigned, the value is a temporary.
+var made: Int = 0
+nocopy object Token {
+    var n: Int
+    var id: Int
+    init(n: Int) {
+        made = made + 1
+        self.n = n
+        self.id = made
+    }
+    drop { println("drop {self.id} ({self.n})") }
+}
+nocopy object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+}
+interface Shape {
+    readonly func area() -> Int
+    readonly func label() -> String
+    func renew(i: Int)
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.n }
+    readonly func label() -> String { return "small {self.tok.n}" }
+    func renew(i: Int) { self.tok.n = i }
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) {
+        self.xs = [i, i + 1, i + 2]
+        self.name = "big number {i} long enough for the heap"
+    }
+    readonly func area() -> Int { return self.xs[0] + self.xs[2] }
+    readonly func label() -> String { return self.name }
+    func renew(i: Int) { self.name = "big renewed {i} long enough for the heap" }
+}
+object Tcp impl Shape {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+    readonly func area() -> Int { return self.c.name.len() }
+    readonly func label() -> String { return self.c.name }
+    func renew(i: Int) { self.c.name = "renewed {i} {self.c.name}" }
+}
+func make(k: Int, i: Int) -> Shape {
+    if k == 0 { return Small(i) }
+    if k == 1 { return Big(i) }
+    return Tcp(i)
+}
+object Holder {
+    var sh: Shape
+    var n: Int
+    init(k: Int, i: Int) {
+        self.sh = make(k, i)
+        self.n = i
+    }
+}
+enum Slot { Empty, Full(Holder) }
+enum Held { One(Shape), None }
+
+var gs: Slot = Slot.Empty
+func clear() { gs = Slot.Empty }
+func read(s: Slot) {
+    match s {
+        Slot.Full(h) -> {
+            clear()
+            println("slot {h.sh.area()} {h.sh.label()}")
+        }
+        Slot.Empty -> { println("slot empty") }
+    }
+}
+func show(h: Held, f: func() -> Void) {
+    match h {
+        Held.One(l) -> {
+            f()
+            println("one {l.label()}")
+        }
+        Held.None -> {
+            f()
+            println("none")
+        }
+    }
+}
+func look(h: Holder, f: func() -> Void) -> String {
+    f()
+    return "{h.sh.label()} {h.n}"
+}
+func main() {
+    // an enum from a global, replaced by a function the callee calls
+    gs = Slot.Full(Holder(1, 1))
+    read(gs)
+    gs = Slot.Full(Holder(0, 2))
+    read(gs)
+    println("after read")
+    // an enum in a local, replaced by a function value the callee runs
+    var h = Held.One(Tcp(3))
+    show(h, func() { h = Held.None })
+    var t = Held.One(Small(4))
+    show(t, func() { t = Held.None })
+    println("after show")
+    // an object replaced as a whole: its nocopy object has no drop block
+    var o = Holder(2, 5)
+    println(look(o, func() { o = Holder(2, 6) }))
+    println("now {o.sh.label()}")
+    // near misses
+    var a = Holder(2, 7)
+    var b = Holder(2, 8)
+    println(look(a, func() { b.sh.renew(1) }))
+    a.sh.renew(2)
+    println("{a.sh.label()} | {b.sh.label()}")
+    var c = Holder(1, 9)
+    println(look(c, func() { c.sh.renew(3) }))
+    println(look(c, func() { c.n = 10 }))
+    println("{c.sh.label()} {c.n}")
+    println(look(Holder(0, 11), func() { a.sh.renew(4) }))
+    println("made {made}")
+}

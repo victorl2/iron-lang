@@ -1,0 +1,40 @@
+// An object that holds an interface value one of whose implementors holds
+// a `nocopy` object is given to a function by value from a global, and
+// the function replaces the global (#2431, the program of the issue).
+// Such an object is given as its bytes, and nothing kept what it owns:
+// the callee read the list of the `Big` the assignment had freed. It is
+// kept by what it owns like an object that holds any other interface
+// value (#2027), so the assignment stops at the pin of the list.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.n }
+}
+object Big impl Shape {
+    var xs: [Int]
+    init(i: Int) { self.xs = [i, i + 1, i + 2] }
+    readonly func area() -> Int { return self.xs[0] + self.xs[2] }
+}
+object Holder {
+    var sh: Shape
+    init(i: Int) { self.sh = Big(i) }
+}
+var gh: Holder = Holder(5)
+func replace() { gh = Holder(6) }
+func show(h: Holder) {
+    println("before")
+    replace()
+    println("area {h.sh.area()}")
+}
+func main() {
+    show(gh)
+    println("end")
+}

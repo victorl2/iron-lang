@@ -5795,6 +5795,61 @@ the emitter's loop (every other element kind, a private list), read from
 a place the function assigns (#2377: the loop here retains it, the
 emitter's does not).
 
+**A value with an interface value that has a nocopy implementor, lent
+by value (#2431, #2576).** `hold_kind` gave no keep to any value with a
+part that is never copied. For a value that holds a `Box`, a lock, a
+channel, a file or a `nocopy` object in its own bytes that is right: its
+parameter is a pointer to the caller's place. A value whose only such
+part is an interface value one of whose declared implementors is or holds
+a `nocopy` object is given as its bytes (the case #2623 met in a stage),
+so the callee read a copy of bytes whose list, String or cell the callee
+itself, a function it called or a function value it ran had freed: a read
+of freed memory in a default build of a program `ironc check` accepts
+(`--borrow-check=on` rejects the call, E0377). The guard of #2390 was all
+such an operand had, and the emitter takes it out when no implementor
+with such a part is built.
+
+- *An object, a tuple, an optional, a fixed array or a bounded vector* of
+  this kind is kept by what it owns (`HOLD_LENT`, `$lent_pin`), exactly as
+  one whose interface has no such implementor (#2027): counts retained,
+  buffers and cells pinned, so a change that frees one stops at the pin.
+  The guard of #2390 stays beside the keep (`operand_needs_hold_for`
+  takes it wherever it did before, also beside an operand given by
+  address): a part with a `drop` block, a lock or a channel released in
+  the place stops the program before the block runs. The emitter records,
+  under the key of that guard, the implementor each interface value in
+  the place keeps inline (`emit_copy_guard_value`, the walk of
+  `emit_lent_stmt` over the place; `iron_lent_copy_guard`), so a method
+  that changes its receiver, of a type that is or holds a `nocopy` object,
+  stops the program when the receiver lies there
+  (`IRON_LENT_CHANGE_CHECK`, #2391): the callee reads a second set of
+  bytes of that object and would read it as it was. An implementor kept
+  behind a pointer is outside the bytes recorded, and one without a
+  `nocopy` object has no check in its methods.
+- *An enum* of this kind read from a place with one address is held by
+  its place (`HOLD_PLACE`) like any enum whose copy makes another value
+  (#2050): a payload is changed only by giving the place another value
+  (E0235), which parks the old one until the call returns. Its `drop`
+  blocks run then, as for an interface value assigned as a whole under a
+  call. Its parameter is the callee's own for the call, so a type match
+  on a part of it is lent the value and a `nocopy` object in it is
+  dropped once (the enum case of #2433). An enum read from an element of
+  a list is kept by what it owns, as before for one that owns a list.
+- The stage of a list goes on keeping such an element for the round
+  (#2623 above; `hold_nocopy_behind_interface` asks what `hold_kind ==
+  HOLD_NONE` asked there).
+- A parameter of this kind is one the caller keeps
+  (`place_is_kept_parameter`): handed on to another function it takes no
+  second keep. The parameter of a function value is not.
+
+What a program pays: one that replaces such an object while a call reads
+it, and whose callee read nothing of the old value afterwards, ran before
+and now stops at the pin, as the same program without the `nocopy`
+implementor does (`stopped_lent_nocopy_implementor_type_match.iron`, which
+was half of a fixture that ran). Fixtures:
+`operand_kept/{stopped,changed,released,kept}_lent_nocopy_implementor*`,
+the `nocopy_impl_*` kinds of `lent_parts/matrix.py`.
+
 **A value that owns a `Box` (#2319, triage of 2026-12-18).** A `Box` is
 `nocopy`, so a value that owns one is not copied for a call and its
 parameter takes a pointer (`iron_type_lent_part`, `const T *` in the C).
@@ -6868,9 +6923,12 @@ the rest, which is then lowered as the copy it was:
   - a part of the binding of an arm of a type match on a local that owns
     its value (`type_view_owner`, 1): the local is held.
 - *Copied and dropped, as before the change* (#2433): a part of a narrowed
-  optional (`o.h.shape` with `o.h` optional); a part of a parameter nobody
-  keeps for the call (`unkept_params`: an object or an enum with a `nocopy`
-  part given by value, #2431, and every parameter of a function value); a
+  optional (`o.h.shape` with `o.h` optional); a part of a parameter whose
+  place nobody holds for the call (`unkept_params`: an object with a
+  `nocopy` part given by value, which the caller keeps by what it owns
+  since #2431 but does not park, and every parameter of a function value;
+  an enum with such a part is held by its place since #2431 and its match
+  is lent, `type_match_lent/default_enum_param.iron`); a
   part of the binding of a pattern whose enum match keeps nothing for the
   arm (`match_arm_kept`, `view_vars` value 4) or of a view that is no
   pattern's; an enum subject that is private and cannot be read twice

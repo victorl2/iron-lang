@@ -1,0 +1,43 @@
+// An object that holds an interface value whose implementor holds a
+// `nocopy` object with a `drop` block is given by value from a global,
+// and the function replaces the global (#2431). What the object owns is
+// kept for the call, and the token is not: there is one of it, so its
+// `drop` block does not run under the callee, which reads a copy of its
+// bytes. The program stops before the block runs (#2390).
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.n }
+}
+object Big impl Shape {
+    var xs: [Int]
+    init(i: Int) { self.xs = [i, i + 1, i + 2] }
+    readonly func area() -> Int { return self.xs[0] + self.xs[2] }
+}
+object Holder {
+    var sh: Shape
+    var tag: String
+    init(i: Int) {
+        if i > 100 { self.sh = Big(i) } else { self.sh = Small(i) }
+        self.tag = "holder number {i} long enough for the heap"
+    }
+}
+var gh: Holder = Holder(5)
+func replace() { gh = Holder(6) }
+func show(h: Holder) {
+    println("before")
+    replace()
+    println("area {h.sh.area()} {h.tag}")
+}
+func main() {
+    show(gh)
+    println("end")
+}
