@@ -678,6 +678,33 @@ cpu)
             fi
         done
     fi
+    # The allocator's counters (#2498): a tensor made and dropped, the
+    # peaks, the cache given back, and a training loop that holds the same
+    # memory at step 100 and at step 10,000.
+    if build gpu_memory "$HERE/gpu/gpu_memory.iron"; then
+        (cd / && "$WORK/elsewhere/gpu_memory") >"$WORK/gpu_memory.actual" 2>"$WORK/gpu_memory.stderr"
+        rc=$?
+        if [ $rc -eq 0 ] && diff -u "$HERE/gpu/gpu_memory.out" "$WORK/gpu_memory.actual"; then
+            echo "ok gpu_memory"
+        else
+            echo "FAIL gpu_memory: exit $rc"
+            cat "$WORK/gpu_memory.stderr"
+            fails=$((fails + 1))
+        fi
+    fi
+    # The same counters read on one thread while tasks allocate, the first
+    # CUDA tensor of the process among them.
+    if build gpu_memory_threads "$HERE/gpu/gpu_memory_threads.iron"; then
+        (cd / && "$WORK/elsewhere/gpu_memory_threads") >"$WORK/gpu_memory_threads.actual" 2>"$WORK/gpu_memory_threads.stderr"
+        rc=$?
+        if [ $rc -eq 0 ] && diff -u "$HERE/gpu/gpu_memory_threads.out" "$WORK/gpu_memory_threads.actual"; then
+            echo "ok gpu_memory_threads"
+        else
+            echo "FAIL gpu_memory_threads: exit $rc"
+            cat "$WORK/gpu_memory_threads.stderr"
+            fails=$((fails + 1))
+        fi
+    fi
     # Which CUDA operations raise or repeat under deterministic
     # algorithms, the table docs/ml.md gives; each one, and every entry
     # point that would pick cuDNN by its own switch, runs on cuda:0.

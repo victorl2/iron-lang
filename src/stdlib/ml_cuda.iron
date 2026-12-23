@@ -1,0 +1,67 @@
+// ml_cuda.iron -- what a program asks of a CUDA device beyond running
+// tensors on it (#2498): the counters of LibTorch's caching allocator,
+// after upstream's torch.cuda. Prepended with ml.iron and pruned like
+// ml_ops.iron, so a program that names none of these does not check them.
+// See docs/ml.md#devices-element-types-and-options.
+
+patch object Ml {
+    // The bytes the tensors on a CUDA device hold now (upstream
+    // torch.cuda.memory_allocated). 0 before the first CUDA allocation.
+    // DeviceUnavailable with the CPU package, with no visible GPU or for
+    // an index past the last device; InvalidArgument for the CPU device.
+    static func cuda_memory_allocated(device: MlDevice) -> MlResult[Int] {
+        val (bytes, code, message) = MlNative.cuda_memory_stat(MlSupport.device_type(device), device.index, 0)
+        return MlSupport.int_result(bytes, code, message, "Ml.cuda_memory_allocated")
+    }
+
+    // The bytes LibTorch's allocator holds from the driver on a CUDA
+    // device now: what tensors hold plus the freed blocks it keeps for the
+    // next allocation (upstream torch.cuda.memory_reserved).
+    static func cuda_memory_reserved(device: MlDevice) -> MlResult[Int] {
+        val (bytes, code, message) = MlNative.cuda_memory_stat(MlSupport.device_type(device), device.index, 1)
+        return MlSupport.int_result(bytes, code, message, "Ml.cuda_memory_reserved")
+    }
+
+    // The largest cuda_memory_allocated since the process started or the
+    // last cuda_reset_peak_memory_stats (upstream
+    // torch.cuda.max_memory_allocated).
+    static func cuda_max_memory_allocated(device: MlDevice) -> MlResult[Int] {
+        val (bytes, code, message) = MlNative.cuda_memory_stat(MlSupport.device_type(device), device.index, 2)
+        return MlSupport.int_result(bytes, code, message, "Ml.cuda_max_memory_allocated")
+    }
+
+    // The same for cuda_memory_reserved (upstream
+    // torch.cuda.max_memory_reserved).
+    static func cuda_max_memory_reserved(device: MlDevice) -> MlResult[Int] {
+        val (bytes, code, message) = MlNative.cuda_memory_stat(MlSupport.device_type(device), device.index, 3)
+        return MlSupport.int_result(bytes, code, message, "Ml.cuda_max_memory_reserved")
+    }
+
+    // Both peaks of the device start again from the current values
+    // (upstream torch.cuda.reset_peak_memory_stats). Null on success.
+    static func cuda_reset_peak_memory_stats(device: MlDevice) -> MlError? {
+        val (code, message) = MlNative.cuda_reset_peak_memory_stats(MlSupport.device_type(device), device.index)
+        if code != 0 {
+            return MlSupport.error(code, "Ml.cuda_reset_peak_memory_stats", message)
+        }
+        return null
+    }
+
+    // Give the cached blocks that no tensor holds back to the driver, on
+    // every CUDA device (upstream torch.cuda.empty_cache): reserved falls
+    // to what is allocated, rounded up to the allocator's blocks. Null on
+    // success; DeviceUnavailable with the CPU package or no visible GPU.
+    static func cuda_empty_cache() -> MlError? {
+        val (code, message) = MlNative.cuda_empty_cache()
+        if code != 0 {
+            return MlSupport.error(code, "Ml.cuda_empty_cache", message)
+        }
+        return null
+    }
+}
+
+patch object MlNative {
+    static func cuda_memory_stat(device_type: Int, device_index: Int, stat: Int) -> (Int, Int, String) {}
+    static func cuda_reset_peak_memory_stats(device_type: Int, device_index: Int) -> (Int, String) {}
+    static func cuda_empty_cache() -> (Int, String) {}
+}

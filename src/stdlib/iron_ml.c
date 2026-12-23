@@ -349,6 +349,29 @@ Iron_MlStatusResult Iron_mlnative_synchronize(int64_t device_type, int64_t devic
     return status_result(st, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_cuda_memory_stat(int64_t device_type, int64_t device_index,
+                                                   int64_t stat) {
+    char *message = NULL;
+    int64_t bytes = 0;
+    IronMlStatus st = ABI_GATED(iron_ml_cuda_memory_stat((int32_t)device_type, device_index,
+                                                         (int32_t)stat, &bytes, &message));
+    return int_result(st, bytes, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_cuda_reset_peak_memory_stats(int64_t device_type,
+                                                               int64_t device_index) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_cuda_reset_peak_memory_stats((int32_t)device_type,
+                                                                     device_index, &message));
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_cuda_empty_cache(void) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_cuda_empty_cache(&message));
+    return status_result(st, message);
+}
+
 void Iron_mlnative_manual_seed(int64_t seed) { iron_ml_manual_seed((uint64_t)seed); }
 
 bool Iron_mlnative_cuda_work_started(void) { return iron_ml_cuda_work_started() != 0; }

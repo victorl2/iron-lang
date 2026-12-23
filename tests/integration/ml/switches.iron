@@ -178,10 +178,55 @@ func cuda_autocast() {
     }
 }
 
+// The CUDA memory counters as the installed package reports them (#2498):
+// DeviceUnavailable on the cpu package (or a cuda package with no device),
+// a number on a cuda package with a device; InvalidArgument for the CPU
+// device and DeviceUnavailable for a device past the last one with every
+// package. One line either way. The numbers are checked in
+// gpu/gpu_memory.iron.
+func counter(r: MlResult[Int]) -> String {
+    match r {
+        MlResult.Ok(v) -> return "Ok"
+        MlResult.Err(e) -> return "{e.kind}"
+    }
+    return "?"
+}
+
+func outcome(e: MlError?) -> String {
+    if e != null {
+        return "{e.kind}"
+    }
+    return "Ok"
+}
+
+func cuda_memory() {
+    val cuda = MlDevice.cuda(0)
+    val far = MlDevice.cuda(Ml.cuda_device_count())
+    val cpu = MlDevice.cpu()
+    val usable = Ml.backend_kind() == "cuda" and Ml.cuda_is_available()
+    val got = "{counter(Ml.cuda_memory_allocated(cuda))} {counter(Ml.cuda_memory_reserved(cuda))} {counter(Ml.cuda_max_memory_allocated(cuda))} {counter(Ml.cuda_max_memory_reserved(cuda))} {outcome(Ml.cuda_reset_peak_memory_stats(cuda))} {outcome(Ml.cuda_empty_cache())}"
+    var want = "DeviceUnavailable DeviceUnavailable DeviceUnavailable DeviceUnavailable DeviceUnavailable DeviceUnavailable"
+    if usable {
+        want = "Ok Ok Ok Ok Ok Ok"
+    }
+    if got == want {
+        println("cuda memory counters: as the installed package reports")
+    } else {
+        println("cuda memory counters on the {Ml.backend_kind()} package, cuda available {Ml.cuda_is_available()}: got {got}, want {want}")
+    }
+    println("counters of the cpu device: {counter(Ml.cuda_memory_allocated(cpu))} {counter(Ml.cuda_memory_reserved(cpu))} {counter(Ml.cuda_max_memory_allocated(cpu))} {counter(Ml.cuda_max_memory_reserved(cpu))} {outcome(Ml.cuda_reset_peak_memory_stats(cpu))}")
+    println("counters of a device past the last: {counter(Ml.cuda_memory_allocated(far))} {counter(Ml.cuda_memory_reserved(far))} {counter(Ml.cuda_max_memory_allocated(far))} {counter(Ml.cuda_max_memory_reserved(far))} {outcome(Ml.cuda_reset_peak_memory_stats(far))}")
+    match Ml.cuda_memory_allocated(far) {
+        MlResult.Ok(v) -> println("FAIL: {v} bytes on a device that does not exist")
+        MlResult.Err(e) -> println("the error names the function: {e.op}")
+    }
+}
+
 func main() {
     switches()
     threads()
     cublas()
     autocast()
+    cuda_memory()
     println("live tensors: {Ml.live_tensors()}")
 }

@@ -1,0 +1,78 @@
+// The counters of gpu_memory.iron read while other threads allocate
+// (#2498), run by run_ml_tests.sh --gpu: the first CUDA tensor of the
+// process is made in a task while this thread already reads the counters,
+// which is when LibTorch builds the allocator's per-device tables; then two
+// tasks make and drop tensors on cuda:0 while this thread reads, resets the
+// peaks and empties the cache. Every reading is a count of bytes, a task
+// always sees its own live tensor counted, and nothing is held at the end.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func churn(n: Int) -> Int {
+    var bad = 0
+    for i in range(n) {
+        val t = must(Ml.zeros_with([256, 256], MlTensorOptions(null, null, MlDevice.cuda(0), null)))
+        val a = must(Ml.cuda_memory_allocated(MlDevice.cuda(0)))
+        if a < 262144 {
+            bad += 1
+        }
+    }
+    return bad
+}
+
+func main() {
+    if not Ml.cuda_is_available() {
+        println("SKIP: no CUDA device")
+        return
+    }
+    val gpu = MlDevice.cuda(0)
+    val a = spawn("churn-a") {
+        return churn(3000)
+    }
+    val b = spawn("churn-b") {
+        return churn(3000)
+    }
+    var bad = 0
+    for i in range(3000) {
+        val al = must(Ml.cuda_memory_allocated(gpu))
+        val re = must(Ml.cuda_memory_reserved(gpu))
+        val ma = must(Ml.cuda_max_memory_allocated(gpu))
+        if al < 0 or re < 0 or ma < 0 {
+            bad += 1
+        }
+        if i % 7 == 0 {
+            val e = Ml.cuda_empty_cache()
+            if e != null {
+                bad += 1
+            }
+        }
+        if i % 11 == 0 {
+            val e = Ml.cuda_reset_peak_memory_stats(gpu)
+            if e != null {
+                bad += 1
+            }
+        }
+    }
+    val ra = await a
+    val rb = await b
+    println("readings that were not a count of bytes: {bad}")
+    println("tasks that did not see their own tensor counted: {ra + rb}")
+    println("allocated at the end: {must(Ml.cuda_memory_allocated(gpu))}")
+    val last = Ml.cuda_empty_cache()
+    if last != null {
+        println("FAIL {last.to_string()}")
+    }
+    println("reserved at the end: {must(Ml.cuda_memory_reserved(gpu))}")
+    println("live tensors: {Ml.live_tensors()}")
+}

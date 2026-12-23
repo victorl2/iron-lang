@@ -119,6 +119,7 @@ OPTIONAL_MODULES = {
     "ml_optim": "ml: optimizers and learning-rate schedulers",
     "ml_data": "ml: datasets, samplers, transforms and the data loader",
     "ml_serialize": "ml: archives and checkpoints in LibTorch's format",
+    "ml_cuda": "ml: the memory counters of a CUDA device",
     "time_zones": "time: the generated table of the zones Zone.named knows (no declarations to call)",
 }
 
