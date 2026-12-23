@@ -28,6 +28,14 @@
 #       enum_private.iron and type_view_local.iron are matches on a part
 #       of the binding of an arm around them, kept by a hold of the subject
 #       of that arm.
+#       param_object.iron, param_lambda.iron, enum_temporary.iron,
+#       enum_forvar.iron, enum_index.iron and enum_type_view.iron are the
+#       subjects #2397 left as a copy that was dropped (#2433): a part of
+#       a parameter of object type that the caller keeps, of a named
+#       function and of a lambda; a part of the binding of an arm of an
+#       enum match on a temporary, on the variable of a loop, on an
+#       element at a computed index, and on a field of a local read as one
+#       of its implementors.
 #   type_match_lent/default_*.iron  accepted in the default mode only (the
 #       borrow checker rejects the call, E0377): a part of an enum
 #       parameter whose place the caller holds for the call (#2431). What
@@ -104,7 +112,7 @@ for f in "${TESTS}"/integration/type_match_lent/*.iron; do
     *) lent=$((lent + 1)) ;;
     esac
 done
-[ "${lent}" -ge 39 ] || fail "only ${lent} fixtures found"
+[ "${lent}" -ge 45 ] || fail "only ${lent} fixtures found"
 [ "${stops}" -ge 2 ] || fail "no fixture that stops found"
 
 quiet="${TESTS}/integration/type_match_lent_quiet.iron"

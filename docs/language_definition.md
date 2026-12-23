@@ -7237,12 +7237,27 @@ A subject that is a part of the binding of an arm of a `match` around it
 -> match w.shape { ... } }`) is lent in the same way, with the subject of
 the match around it kept for the inner match.
 
-Not every such subject is lent yet. A part of an optional narrowed by a
+<!-- unreleased -->A part of an object that the function was given by value, also where
+the function is a lambda (`func(o: Holder) { match o.shape { ... } }`), is
+lent where it lies in the parameter: the caller keeps what its argument
+owns for the call, as described above, so a function that replaces the
+caller's place while the match runs stops the program there. A part of the
+binding of an arm of an enum `match` is lent as well when the subject of
+that match is a value the function was given by value, a temporary
+(`match make() { ... }`), the variable of a `for` loop, an element at an
+index that is computed (`match ss[at(k)] { ... }`) or a field of a local
+read as one of its implementors.
+
+Not every such subject is lent yet. A part of a parameter of a lambda that
+is not an object given by value (a list, or an interface value read
+through the arm of a `match` on it) is still read into a copy of the bytes
+that is dropped when the match ends: a `nocopy` object in such a value is
+dropped a second time.<!-- /unreleased --><!-- released: Not every such subject is lent yet. A part of an optional narrowed by a
 null check (`o.h.shape` with `o.h` optional), a part of an object or an
 enum that the function was given by value and a part of a parameter of a
 function value are still read into a copy of the bytes that is dropped
 when the match ends: a `nocopy` object in such a value is dropped a second
-time.
+time. -->
 <!-- unreleased -->
 
 When every value of the interface can be copied, a subject that is a

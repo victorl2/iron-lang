@@ -1,0 +1,48 @@
+small 10
+small 20
+small 30
+small 30
+small 30
+small 30
+small 40
+small 50
+drop 5 (50)
+small goes on
+early 10 -1
+drop 3 (30)
+drop 1 (10)
+big 24 big11
+drop 2 (20)
+big 44 big21
+big 64 big31
+big 64 big31
+big 64 big31
+big 64 big31
+big 84 big41
+big 104 big51
+early 12 12
+wide 24
+wide 44
+wide 64
+wide 64
+wide 64
+wide 64
+wide 84
+wide 104
+drop 10 (52)
+early 112 112
+drop 8 (32)
+drop 6 (12)
+dot 13
+drop 7 (22)
+dot 23
+dot 33
+dot 33
+dot 33
+dot 33
+dot 43
+dot 53
+early -1 -1
+made 10
+drop 4 (40)
+drop 9 (42)
