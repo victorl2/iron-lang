@@ -2557,7 +2557,15 @@ if(NOT WIN32)
     add_test(NAME test_ml_gpu
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/run_ml_tests.sh
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu)
-    set_tests_properties(test_ml_backend test_ml_backend_asan test_ml_backend_tsan test_ml_gpu PROPERTIES
+    # The GPU programs under AddressSanitizer and ThreadSanitizer (#2451).
+    add_test(NAME test_ml_gpu_asan
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/run_ml_tests.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu --asan)
+    add_test(NAME test_ml_gpu_tsan
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/run_ml_tests.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu --tsan)
+    set_tests_properties(test_ml_backend test_ml_backend_asan test_ml_backend_tsan test_ml_gpu
+                         test_ml_gpu_asan test_ml_gpu_tsan PROPERTIES
         LABELS "integration;ml" SKIP_RETURN_CODE 77 TIMEOUT 3600 PROCESSORS 2)
     # The same on a CUDA device with "the GPU is faster than the CPU"
     # required: a time, so by hand (#1825).
@@ -2571,7 +2579,7 @@ if(NOT WIN32)
     # The generated operators (src/ml/gen): regenerating gives no diff, and
     # the inventory lists exactly the pinned LibTorch's overloads; the
     # parity cases compare generated operators with native C++ on the CPU,
-    # under ASan and on a CUDA device.
+    # under ASan, on a CUDA device, and on a CUDA device under ASan.
     add_test(NAME test_ml_ops_generated
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_inventory.sh ${CMAKE_SOURCE_DIR})
     add_test(NAME test_ml_inventory_pin
@@ -2596,7 +2604,10 @@ if(NOT WIN32)
     add_test(NAME test_ml_parity_gpu
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/parity/run_parity.sh
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu)
-    set_tests_properties(test_ml_parity test_ml_parity_asan test_ml_parity_gpu PROPERTIES
+    add_test(NAME test_ml_parity_gpu_asan
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/parity/run_parity.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu --asan)
+    set_tests_properties(test_ml_parity test_ml_parity_asan test_ml_parity_gpu test_ml_parity_gpu_asan PROPERTIES
         LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "parity OK" TIMEOUT 14400 PROCESSORS 4)
     # The C++ frontend adapters (milestone 3): each program in
     # tests/integration/ml/frontend against its native C++ twin, and

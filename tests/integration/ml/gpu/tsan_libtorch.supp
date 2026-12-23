@@ -1,0 +1,28 @@
+# ThreadSanitizer suppressions of run_ml_tests.sh --gpu --tsan (#2451).
+#
+# LibTorch is not built with ThreadSanitizer, so the reference counts of its
+# objects (atomics inside libtorch_cpu.so) are invisible to it. On a CUDA
+# device the autograd engine runs backward on its device thread, and the
+# calling thread and that thread share a GraphTask, its ready queue and its
+# Future through counted pointers: whichever drops the last one destroys
+# the object, after the other used it. ThreadSanitizer sees the use and the
+# destruction (through pthread_cond_signal, pthread_cond_destroy,
+# pthread_mutex_lock and free, which it intercepts) and not the count that
+# orders them, and reports a race between them. Which of the shapes below
+# a run reports depends on timing (the calling thread's queue, for one, is
+# freed when that thread ends, by its thread-local destructors). Every
+# report of the GPU programs on main at 3b6d9fe9 was one of them, with both
+# sides inside libtorch_cpu.so or the C library.
+#
+# A suppression applies to a report with a matching frame on either side.
+# Nothing compiled from Iron matches these names, so a race in Iron code is
+# still reported, also in a hook on the device thread; a race that is
+# reached only through the release of a counted pointer inside an
+# uninstrumented library is not.
+race:std::_Sp_counted_ptr_inplace<torch::autograd::GraphTask
+race:std::_Sp_counted_ptr_inplace<torch::autograd::ReadyQueue
+race:torch::autograd::ReadyQueue::push
+race:torch::autograd::ReadyQueue::pop
+race:c10::intrusive_ptr<c10::ivalue::Future
+race:c10::ivalue::Future::markCompleted
+race:std::_Sp_counted_base

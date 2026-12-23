@@ -87,7 +87,7 @@ It is published from a `main` SHA where Full CI is green
 
 Checklist; each line is a step below.
 
-- [ ] the local checks pass (1)
+- [ ] the local checks pass, and the GPU run passes on a machine with a GPU and is recorded (1)
 - [ ] `VERSION`, the CMake version, `CHANGELOG.md` and the release notes are merged (2 to 4)
 - [ ] Full CI is green on the commit to release, its tag is pushed and the release is published, not yet latest (5 to 6)
 - [ ] the site flip pull request is opened at once after the tag is pushed (10)
@@ -115,6 +115,18 @@ bash tests/lsp/invariant/test_phase7_audit.sh
 All must pass. `IRON_TEST_NO_RESULT_CACHE=1` stays set for every test run
 of the release: no test is skipped because it passed before with the same
 inputs.
+
+Then the GPU run, on a machine with an NVIDIA GPU: no CI runner has one, so
+nothing in step 5 touches CUDA.
+
+```
+iron ml install cu132                # the package of this commit's bridge ABI
+scripts/ml/gpu_run.sh build
+```
+
+Every step must pass; a skipped step fails the run. Add the record it
+prints to [ml-gpu-run.md](ml-gpu-run.md) in the version-bump pull request
+(step 4). A red step stops the release like a red Full CI run.
 
 ### 2. Set the archive fallback
 

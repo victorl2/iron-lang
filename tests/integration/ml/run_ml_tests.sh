@@ -6,6 +6,10 @@
 #   run_ml_tests.sh IRON SRC_DIR --tsan     the data loader's workers under
 #                                           ThreadSanitizer
 #   run_ml_tests.sh IRON SRC_DIR --gpu      GPU acceptance (CUDA package)
+#   run_ml_tests.sh IRON SRC_DIR --gpu --asan   the GPU programs under
+#                                           AddressSanitizer
+#   run_ml_tests.sh IRON SRC_DIR --gpu --tsan   the GPU programs under
+#                                           ThreadSanitizer
 #
 # Each program in tests/integration/ml is built with `iron build`, the
 # binary is copied to another directory, the build output is deleted, and
@@ -18,6 +22,12 @@ set -u
 IRON=$1
 SRC=$2
 MODE=${3:-cpu}
+# The sanitizer of a GPU pass: --asan, --tsan or none.
+GPU_SAN=${4:-}
+if [ -n "$GPU_SAN" ] && { [ "$MODE" != "--gpu" ] || { [ "$GPU_SAN" != "--asan" ] && [ "$GPU_SAN" != "--tsan" ]; }; }; then
+    echo "usage: run_ml_tests.sh IRON SRC_DIR [--asan|--tsan|--gpu [--asan|--tsan]]" >&2
+    exit 2
+fi
 HERE="$SRC/tests/integration/ml"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/iron-ml-XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
@@ -47,6 +57,14 @@ fi
 IRON_OFFLINE=1
 IRON_ML_BACKEND=${IRON_ML_BACKEND:-cpu}
 export IRON_OFFLINE IRON_ML_BACKEND
+# LibTorch keeps the kernels it compiles on a CUDA device (prod, det,
+# lgamma and about forty more operators) in ~/.cache/torch/kernels and does
+# not compile one it finds there. A test reads no such history: with an
+# empty cache of its own, an operator that cannot be compiled on this
+# machine fails here as it does for a user on a new machine (#2451).
+PYTORCH_KERNEL_CACHE_PATH="$WORK/kernels"
+export PYTORCH_KERNEL_CACHE_PATH
+mkdir -p "$PYTORCH_KERNEL_CACHE_PATH"
 
 # build NAME SOURCE: binary in $WORK/elsewhere/NAME, build output removed.
 build() {
@@ -368,7 +386,12 @@ cpu)
     IRON_CFLAGS="-fsanitize=address -fno-omit-frame-pointer -g"
     export IRON_CFLAGS
     # With leak checking: every program frees every handle and payload.
-    RUN_ASAN_OPTIONS=detect_leaks=1
+    # protect_shadow_gap=0: with a CUDA package (IRON_ML_BACKEND names
+    # one) the driver maps memory where AddressSanitizer would reserve its
+    # shadow gap, CUDA's start fails, and LibTorch's warning about it lands
+    # in the output of checkpoint_errors (#2451). It changes nothing with a
+    # CPU package.
+    RUN_ASAN_OPTIONS=detect_leaks=1:protect_shadow_gap=0
     for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
                 hooks hook_threads; do
         build "$name" "$HERE/$name.iron" && check "$name"
@@ -394,6 +417,28 @@ cpu)
     done
     ;;
 --gpu)
+    case "$GPU_SAN" in
+    --asan)
+        # Every program of the GPU pass under AddressSanitizer with leak
+        # checking (#2451). protect_shadow_gap=0 as above: without it CUDA
+        # does not start under AddressSanitizer.
+        IRON_CFLAGS="-fsanitize=address -fno-omit-frame-pointer -g"
+        RUN_ASAN_OPTIONS=detect_leaks=1:protect_shadow_gap=0
+        ASAN_OPTIONS=$RUN_ASAN_OPTIONS
+        LSAN_OPTIONS="suppressions=$HERE/gpu/lsan_libtorch.supp:print_suppressions=0"
+        export IRON_CFLAGS ASAN_OPTIONS LSAN_OPTIONS
+        ;;
+    --tsan)
+        # And under ThreadSanitizer (#2451): the Iron side is instrumented,
+        # LibTorch is not. On a CUDA device LibTorch's autograd engine runs
+        # backward on its own device thread, which is where hooks, custom
+        # functions and the loss closures of the programs run. A report
+        # makes a program exit with 66, which fails its check.
+        IRON_CFLAGS="-fsanitize=thread -g"
+        TSAN_OPTIONS="suppressions=$HERE/gpu/tsan_libtorch.supp:print_suppressions=0"
+        export IRON_CFLAGS TSAN_OPTIONS
+        ;;
+    esac
     build gpu "$HERE/gpu/gpu.iron" || exit 1
     (cd / && "$WORK/elsewhere/gpu") >"$WORK/gpu.actual" 2>"$WORK/gpu.stderr"
     rc=$?
@@ -454,7 +499,15 @@ cpu)
     fi
     # Checkpoints of a model on the GPU that cannot be written or were
     # damaged.
-    checkpoint_checks cuda
+    if [ "$GPU_SAN" = "--tsan" ]; then
+        # One of its runs is under a file size limit of 64 blocks, and no
+        # program built with ThreadSanitizer starts under one (its runtime
+        # stops with a bus error before main). The plain pass and the
+        # AddressSanitizer pass run it.
+        echo "ok checkpoint_errors cuda (not run under ThreadSanitizer: its runtime does not start under a file size limit)"
+    else
+        checkpoint_checks cuda
+    fi
     param_groups cuda
     # Hooks and custom functions on LibTorch's device thread, which the
     # Iron runtime did not start.
@@ -540,7 +593,7 @@ cpu)
     fi
     ;;
 *)
-    echo "usage: run_ml_tests.sh IRON SRC_DIR [--asan|--tsan|--gpu]" >&2
+    echo "usage: run_ml_tests.sh IRON SRC_DIR [--asan|--tsan|--gpu [--asan|--tsan]]" >&2
     exit 2
     ;;
 esac
@@ -549,4 +602,4 @@ if [ $fails -ne 0 ]; then
     echo "ml FAIL: $fails"
     exit 1
 fi
-echo "ml OK ($MODE)"
+echo "ml OK ($MODE${GPU_SAN:+ $GPU_SAN})"
