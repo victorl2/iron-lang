@@ -1,0 +1,43 @@
+-- #2751: a pointer into a list inside an element reached through a `var` view pins every list the view may be of.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    var items: [String]
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+var zs: [Holder] = [Holder(5), Holder(6)]
+func chg() {
+    xs[0] = Holder(8)
+    xs[1] = Holder(9)
+}
+func clr() { xs.clear() }
+func setv(m: ViewMut[Holder]) {
+    m[0] = Holder(8)
+    m[1] = Holder(9)
+}
+interface Wr { func put(m: ViewMut[Holder]) -> Void }
+object W impl Wr {
+    val k: Int
+    func put(m: ViewMut[Holder]) -> Void { setv(m) }
+}
+func use(p: *String) {
+    xs[0] = Holder(77)
+    println(p.upper())
+}
+//iron:borrow
+func main() {
+    var v = zs.view()
+    if xs.len() > 1 { v = xs.view() }
+    use(v[0].items[0])
+}

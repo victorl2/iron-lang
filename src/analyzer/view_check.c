@@ -1798,10 +1798,21 @@ static void view_outs(Iron_Flow *flow, Fact **state, Iron_Node *n, Fact **all) {
     arrfree(all);
 }
 
+/* For the other reader: the values the view binding named at `name` may
+ * hold here (each value is in the set as it was made). */
+static void tell_named(FnCtx *f, Fact **state, Iron_Node *name) {
+    const Iron_ViewLive *live = f->ctx->live;
+    if (!live || !live->named || !name || name->kind != IRON_NODE_IDENT) return;
+    Fact **value = slot(f, state, iron_flow_ident_binding(name).decl);
+    for (Fact *p = value ? *value : NULL; p; p = p->next)
+        if (!p->change) live->named(live->ctx, name, p->origin);
+}
+
 static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
     FnCtx *f = iron_flow_ctx(flow);
     Fact **state = s, **out = slot(f, state, n);
     Fact *result = NULL;
+    if (out && n->kind == IRON_NODE_IDENT) tell_named(f, state, n);
     if (out) {
         Iron_Node *parent = place_parent(n);
         Iron_Node *src = parent ? parent : view_source(f->ctx, n);
@@ -2112,8 +2123,10 @@ static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
         var_param_assign(flow, s, a);
         bind_view(flow, s, iron_flow_ident_binding(a->target).decl, a->value);
     }
-    if (a->target && a->target->kind == IRON_NODE_INDEX)
+    if (a->target && a->target->kind == IRON_NODE_INDEX) {
+        tell_named(iron_flow_ctx(flow), s, ((Iron_IndexExpr *)a->target)->object);
         consume(flow, s, n, ((Iron_IndexExpr *)a->target)->object);
+    }
     /* A target deeper under a view (`m[0].f = e`, `m[0].items[0] = e`) is
      * stored where the view points, after `e` was evaluated: the view is
      * read here, as it is for `m[0] = e` (#2747). */
@@ -2126,6 +2139,7 @@ static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
         through = place_through_view(a->target, &steps);
     if (through) {
         bool named = through->kind == IRON_NODE_IDENT;
+        tell_named(iron_flow_ctx(flow), s, through);
         Fact **value = slot(iron_flow_ctx(flow), s,
                             named ? iron_flow_ident_binding(through).decl : through);
         if (value) {

@@ -1,6 +1,4 @@
--- B3 (#2204), not followed: a loop over a view kept in a `var`, which is
--- given one of two views: the rule names a view by one list. Accepted, and
--- the loop variable is read after its string was freed.
+-- #2204, #2427: a loop over a view kept in a `var` that is given one of two views; the gap of borrow_for_element_gaps/view_var.iron, closed.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var xs: [String] = [name(1), name(2)]
 var ys: [String] = [name(3), name(4)]
@@ -8,6 +6,7 @@ func chg() {
     xs[0] = name(8)
     xs[1] = name(9)
 }
+//iron:borrow
 func pick(first: Bool) {
     var v = ys.view()
     if first { v = xs.view() }

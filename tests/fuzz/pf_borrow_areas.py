@@ -207,6 +207,11 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            callee changes what the view is a view of (#2747). See
            area_viewcall.
 
+  viewnames a view of a part of an element read after a function gave the
+           element another value, through a view that has no one list to
+           name it by (#2427): a `var` view that is assigned, the value of
+           a `match`, a copy of a view parameter. See area_viewnames.
+
   builder  a StringBuilder changed under a copy of its bytes or a view of
            its buffer (#2344): in an element of a list, an array of fixed
            size or a bounded vector under the loop that reads the element,
@@ -10750,6 +10755,191 @@ def area_viewcall(g):
     return b
 
 
+def area_viewnames(g):
+    """A view that has no one list to name it by (#2427), in one of three
+    uses: a view of a part of its element is read after a function gave
+    the element another value (`live`), a `loop` over it runs a function
+    that changes the list, a function `write`s through it under a loop
+    over the list. The rules name a view by one list; a `var` view that is given
+    another view, the value of a `match`, a copy of a view parameter were
+    named by none, and nothing was held.
+
+    `src` is what the view is of: `list` (a global list of objects),
+    `field` (a list in a global object), `inner` (a list in an element of a
+    global list). `vk` is how the view comes to have no one name: a `var`
+    that is `assigned`, assigned on a `branch`, the value of a `match`, such
+    a `var` given a `slice` of itself, a `val` copy of it (`valof`), a `var` copy of
+    a view parameter that is sliced again (`param`), a `var` view
+    parameter the function assigns (`self`), a `var` given to a callee
+    that assigns it (`pick`), a `var` assigned the result of a function
+    that returns a view of the list it is given (`result`). `via` is who
+    makes the change: a function (`callee`), a function it calls
+    (`callee2`), a method called through an interface (`iface`).
+    `change`: the element is given another value (`assign`), the list is
+    `clear`ed or `replace`d.
+
+    `g.expect`: `checker` for a break, which a default build accepts, the
+    checker rejects (E0377) and which reads freed memory when it runs
+    (PF_BORROW_MEMCHECK); `safe` for a near miss, accepted in every mode
+    and clean: `other` (a third list is changed), `last` (the
+    view is given a view of the twin after the one of the source, and
+    before the part is taken), `after` (the change is made when the part
+    was read)."""
+    g.family = 'elemwrite'
+    src = g.pick('list', 'list', 'field', 'inner')
+    vk = g.pick('assigned', 'branch', 'match', 'slice', 'valof', 'param', 'self', 'pick', 'result')
+    via = g.pick('callee', 'callee', 'callee2', 'iface')
+    near = g.pick(None, None, None, None, 'other', 'last', 'after')
+    use_kind = g.pick('live', 'loop', 'loop', 'write', 'write')
+    if use_kind == 'write' and vk in ('self', 'pick', 'result'):
+        use_kind = 'loop'
+    writes = use_kind == 'write'
+    if near == 'last' and vk in ('match', 'param'):
+        near = 'other'
+    if near == 'after' and vk == 'self':
+        # the caller's variable holds the view when the function returns
+        near = 'other'
+
+    top(g, 'func vnname(i: Int) -> String {\n'
+           '    return "name number {i} long enough for the heap"\n}')
+    top(g, 'func vnflag() -> Bool {\n    return true\n}')
+    top(g, 'func vncount() -> Int {\n    return 2\n}')
+    top(g, 'object VNItem {\n    var tag: String\n    var note: String\n    init(i: Int) {\n'
+           '        self.tag = vnname(i)\n        self.note = vnname(i + 10)\n    }\n}')
+    if src == 'list':
+        decl, of = 'var {R}: [VNItem] = [VNItem(1), VNItem(2)]', '{R}'
+        changes = {'assign': '{R}[0] = VNItem(7)', 'clear': '{R}.clear()',
+                   'replace': '{R} = [VNItem(7)]'}
+    elif src == 'field':
+        decl, of = 'var {R}: VNBook = VNBook(1)', '{R}.rows'
+        changes = {'assign': '{R}.rows[0] = VNItem(7)', 'clear': '{R}.rows.clear()',
+                   'replace': '{R}.rows = [VNItem(7)]'}
+        top(g, 'object VNBook {\n    var rows: [VNItem]\n    init(i: Int) {\n'
+               '        self.rows = [VNItem(i), VNItem(i + 1)]\n    }\n}')
+    else:
+        decl, of = 'var {R}: [VNRow] = [VNRow(1), VNRow(4)]', '{R}[0].items'
+        changes = {'assign': '{R}[0].items[0] = VNItem(7)', 'clear': '{R}[0].items.clear()',
+                   'replace': '{R}[0] = VNRow(9)'}
+        top(g, 'object VNRow {\n    var items: [VNItem]\n    init(i: Int) {\n'
+               '        self.items = [VNItem(i), VNItem(i + 1)]\n    }\n}')
+    change = g.pick(*sorted(changes))
+    work = changes[change].replace('{R}', 'vnthird' if near == 'other' else 'vnsrc')
+    if writes:
+        # the change is a write through the view, by a function that is
+        # given it, under a loop over the list
+        change = 'through'
+        top(g, 'func vnset(m: ViewMut[VNItem]) {\n    m[0] = VNItem(5)\n}')
+    top(g, decl.replace('{R}', 'vnsrc'))
+    top(g, decl.replace('{R}', 'vntwin'))
+    top(g, decl.replace('{R}', 'vnthird'))
+    top(g, 'func vnwork() {\n    ' + ind(work) + '\n}')
+    if via == 'callee':
+        run = 'vnwork()'
+    elif via == 'callee2':
+        top(g, 'func vnwork2() {\n    vnwork()\n}')
+        run = 'vnwork2()'
+    else:
+        top(g, 'interface VNStep {\n    func run() -> Void\n}\n'
+               'object VNSwap impl VNStep {\n    var n: Int\n    init() {\n        self.n = 1\n'
+               '    }\n    func run() -> Void {\n        self.n += 1\n        vnwork()\n    }\n}')
+        top(g, 'var vnstep: VNStep = VNSwap()')
+        run = 'vnstep.run()'
+
+    vt = 'ViewMut[VNItem]' if writes else 'View[VNItem]'
+    view = 'view_mut' if writes else 'view'
+    take = of.replace('{R}', 'vnsrc') + f'.{view}()'
+    twin = of.replace('{R}', 'vntwin') + f'.{view}()'
+    g.tag('viewnames', use_kind, src, vk, via, change, near or 'breaks')
+
+    def use(b, v):
+        if use_kind == 'write':
+            over = of.replace('{R}', 'vnthird' if near == 'other' else 'vnsrc')
+            b.open(f'for it in {over}')
+            if near != 'after':
+                b.line(f'vnset({v})')
+            b.line('println(it.tag.upper())')
+            b.close()
+            if near == 'after':
+                b.line(f'vnset({v})')
+        elif use_kind == 'loop':
+            b.open(f'for it in {v}')
+            if near != 'after':
+                b.line(run)
+            b.line('println(it.tag.upper())')
+            b.close()
+            if near == 'after':
+                b.line(run)
+        else:
+            b.line(f'val part = {v}[0].tag.bytes()')
+            if near == 'after':
+                b.line('println("{part[0]}")')
+                b.line(run)
+            else:
+                b.line(run)
+                b.line('println("{part[0]}")')
+
+    b = Body()
+    if vk in ('param', 'self'):
+        # the use is in a function that is given the view, or the list
+        f = Body()
+        if vk == 'param':
+            f.line('var vw = p')
+            f.line('vw = vw.slice(0, 1)')
+            head = f'func vnwalk(p: {vt})'
+            call = f'vnwalk({take})'
+        else:
+            lt = {'list': '[VNItem]', 'field': '[VNItem]', 'inner': '[VNItem]'}[src]
+            f.line('vw = l.view()')
+            if near == 'last':
+                f.line('vw = m.view()')
+            head = f'func vnwalk(var vw: {vt}, var l: {lt}, var m: {lt})'
+            b.line('var spare: [VNItem] = [VNItem(3)]')
+            b.line('var first = spare.view()')
+            call = ('vnwalk(first, ' + of.replace('{R}', 'vnsrc') + ', '
+                    + of.replace('{R}', 'vntwin') + ')')
+        use(f, 'vw')
+        top(g, head + ' {\n' + '\n'.join(f.lines) + '\n}')
+        b.line(call)
+    else:
+        v = 'vw'
+        if vk == 'match':
+            b.line(f'val vw = match vncount() {{\n    2 -> {take}\n    else -> {twin}\n}}')
+        elif vk == 'pick':
+            top(g, f'func vnpick(var o: {vt}, l: [VNItem]) {{\n    o = l.view()\n}}')
+            b.line(f'var vw = {twin}')
+            b.line('vnpick(vw, ' + of.replace('{R}', 'vnsrc') + ')')
+        elif vk == 'result':
+            top(g, f'func vnhead(l: [VNItem]) -> {vt} {{\n    return l.view()\n}}')
+            b.line('var vw = vnhead(' + of.replace('{R}', 'vntwin') + ')')
+            b.line('vw = vnhead(' + of.replace('{R}', 'vnsrc') + ')')
+        elif vk == 'assigned':
+            b.line(f'var vw = {twin}')
+            b.line(f'vw = {take}')
+        else:
+            b.line(f'var vw = {twin}')
+            b.open('if vnflag()')
+            b.line(f'vw = {take}')
+            b.close()
+        if near == 'last':
+            b.line(f'vw = {twin}')
+        if vk == 'slice':
+            b.line('vw = vw.slice(0, 1)')
+        elif vk == 'valof':
+            b.line('val vv = vw.slice(0, 1)')
+            v = 'vv'
+        use(b, v)
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    # A view of a part reads freed memory. Under a loop the variable is
+    # kept for the round or the run stops at a pin: a default build is not
+    # held to a read of freed memory there.
+    g.stale_only = use_kind != 'live' and not g.safe
+    return b
+
+
 OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 # Areas drawn only when PF_BORROW_AREAS names them, so that the programs of
 # the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
@@ -10784,6 +10974,7 @@ OWN['viewblock'] = area_viewblock
 OWN['viewcall'] = area_viewcall
 OWN['viewparam'] = area_viewparam
 OWN['fixedview'] = area_fixedview
+OWN['viewnames'] = area_viewnames
 
 
 def choose(g):

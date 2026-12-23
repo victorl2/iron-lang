@@ -1,0 +1,27 @@
+-- #2426: an element that owns a list is lent to the call, and a later
+-- operand replaces it through a writable view of the list (a `var` view
+-- that a branch gives another view: read as each view it may be, #2427).
+-- Built with the checker off, the pin of what the element owns stops it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+func showi(g: In, t: String) { println("{g.label} {g.items[0]} {t}") }
+func repl(m: ViewMut[In]) -> String {
+    m[0] = In(7)
+    return name(8)
+}
+var others: [In] = [In(5), In(6)]
+
+//iron:borrow
+func main() {
+    var gs = [In(1), In(2)]
+    var m = others.view_mut()
+    if gs.len() > 1 { m = gs.view_mut() }
+    showi(gs[0], repl(m))
+}

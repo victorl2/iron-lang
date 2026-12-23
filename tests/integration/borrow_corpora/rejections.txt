@@ -237,6 +237,7 @@ tests/integration/operand_kept/kept_stage_elements.iron | E0377 | correct-reject
 tests/integration/operand_kept/kept_stage_function.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_stage_nocopy_implementor.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_string_argument.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_view_later_operand.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_drop_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_interface_fixed_array.iron | E0377 | correct-rejection

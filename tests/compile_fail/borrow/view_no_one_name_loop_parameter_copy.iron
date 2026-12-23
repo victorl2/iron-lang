@@ -1,0 +1,44 @@
+-- #2733: a `var` copy of a view parameter that is sliced again is the list the caller gave.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    var items: [String]
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+var zs: [Holder] = [Holder(5), Holder(6)]
+func chg() {
+    xs[0] = Holder(8)
+    xs[1] = Holder(9)
+}
+func clr() { xs.clear() }
+func setv(m: ViewMut[Holder]) {
+    m[0] = Holder(8)
+    m[1] = Holder(9)
+}
+interface Wr { func put(m: ViewMut[Holder]) -> Void }
+object W impl Wr {
+    val k: Int
+    func put(m: ViewMut[Holder]) -> Void { setv(m) }
+}
+//iron:borrow
+func walk(v: View[Holder]) {
+    var w = v
+    w = w.slice(0, 2)
+    for s in w {
+        chg()
+        println("{s.shape.label().upper()} {s.note}")
+    }
+}
+//iron:borrow
+func main() { walk(xs.view()) }

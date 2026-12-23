@@ -292,6 +292,11 @@ uint64_t iron_borrow_param_loops_hash(const struct Iron_BorrowSummaries *table,
  * borrow_structural.c): an expression that is not a view, a parameter of
  * a view type, or NULL when the source is not followed. */
 const Iron_Node *iron_borrow_view_origin(const Iron_Node *e);
+/* A site of `decl` read once for each view a name in it may be, and the
+ * view a name stands for in such a reading (borrow_structural.c, #2427). */
+void iron_borrow_read_site(const Iron_Node *decl, void (*run)(void *ctx, Iron_Node *n), void *ctx,
+                           Iron_Node *n);
+const Iron_Node *iron_borrow_view_origin_read(const Iron_Node *e);
 void iron_borrow_structural_begin(const struct Iron_BorrowSummaries *summaries);
 /* Frees that table and the method index the rule built, once the rules of
  * a check have run: nothing of one check is held until the thread's next. */

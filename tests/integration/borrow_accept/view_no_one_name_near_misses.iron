@@ -1,0 +1,109 @@
+-- #2427: a view that has no one name (a `var` view given another view, a
+-- view chosen by a `match`, a `var` copy of a view parameter) is read as
+-- each view it may be where it is used, and as no other: these are correct.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+func chg(var gs: [In]) {
+    gs[0] = In(8)
+    gs[1] = In(9)
+}
+func setv(m: ViewMut[In]) {
+    m[0] = In(6)
+    m[1] = In(7)
+}
+-- The view was a view of the looped list, and is another list's by the loop.
+//iron:borrow
+func given_again() {
+    var gs = [In(1), In(2)]
+    var hs = [In(3), In(4)]
+    var m = gs.view_mut()
+    m = hs.view_mut()
+    for g in gs {
+        m[0] = In(5)
+        setv(m)
+        println(g.label)
+    }
+    println(hs[0].label)
+}
+-- The view becomes a view of the looped list after the loop.
+//iron:borrow
+func given_after() {
+    var gs = [In(1), In(2)]
+    var hs = [In(3), In(4)]
+    var m = hs.view_mut()
+    for g in gs {
+        m[0] = In(5)
+        println(g.label)
+    }
+    m = gs.view_mut()
+    m[0] = In(6)
+    println(gs[0].label)
+}
+-- No arm gives a view of the looped list.
+//iron:borrow
+func chosen(n: Int) {
+    var gs = [In(1), In(2)]
+    var hs = [In(3), In(4)]
+    var ks = [In(5), In(6)]
+    val m = match n { 2 -> hs.view_mut()
+          else -> ks.view_mut() }
+    for g in gs {
+        m[0] = In(7)
+        println(g.label)
+    }
+    println("{hs[0].label} {ks[0].label}")
+}
+-- The loop is over the view, and another list changes.
+//iron:borrow
+func looped(first: Bool) {
+    var gs = [In(1), In(2)]
+    var hs = [In(3), In(4)]
+    var ks = [In(5), In(6)]
+    var v = hs.view()
+    if first { v = ks.view() }
+    for s in v {
+        chg(gs)
+        println(s.label)
+    }
+    println(gs[0].label)
+}
+-- A view parameter that is advanced beside another view of the same list:
+-- giving a view variable another view changes no list.
+func advance(var cur: View[String], other: View[String]) {
+    cur = cur.slice(1, cur.len())
+    println("{other[0]} {cur[0]}")
+}
+//iron:borrow
+func advanced() {
+    var xs = [name(1), name(2), name(3)]
+    var c = xs.view()
+    advance(c, xs.view())
+    println(c[0])
+}
+-- A copy of a view parameter, sliced again, while another list changes.
+//iron:borrow
+func walk(v: View[In], var other: [In]) {
+    var w = v
+    w = w.slice(0, 2)
+    for s in w {
+        chg(other)
+        println(s.label)
+    }
+}
+//iron:borrow
+func main() {
+    given_again()
+    given_after()
+    chosen(2)
+    chosen(3)
+    looped(true)
+    looped(false)
+    advanced()
+    var gs = [In(1), In(2)]
+    var hs = [In(3), In(4)]
+    walk(gs.view(), hs)
+    println(hs[0].label)
+}

@@ -1,0 +1,43 @@
+-- #2426: an operand read from an element of a list, beside a later operand
+-- that replaces the element through a writable view of the list. The
+-- operand is kept for the call: the value read before the later operand
+-- ran is printed. Also beside a callee that is given the view itself: a
+-- String is held by the callee, an interface value by its place.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func title() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func title() -> String { return self.tag }
+}
+object In {
+    var label: String
+    var shape: Shape
+    init(i: Int) {
+        self.label = name(i)
+        self.shape = Circle(name(i + 40))
+    }
+}
+func show(s: String, t: String) { println("{s} {t}") }
+func repl(m: ViewMut[In]) -> String {
+    m[0] = In(7)
+    return name(8)
+}
+func after(s: String, m: ViewMut[In]) {
+    m[0] = In(3)
+    println(s)
+}
+func early(s: Shape, m: ViewMut[In]) {
+    println(s.title())
+    m[0] = In(4)
+}
+func main() {
+    var gs = [In(1), In(2)]
+    val m = gs.view_mut()
+    show(gs[0].label, repl(m))
+    println("{gs[0].label} {repl(m)}")
+    println(gs[0].label + " {repl(m)}")
+    show(m[0].label, repl(m))
+    after(gs[0].label, m)
+    early(gs[0].shape, m)
+    println(gs[0].label)
+}

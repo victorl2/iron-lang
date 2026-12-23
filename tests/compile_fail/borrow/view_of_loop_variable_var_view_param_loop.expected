@@ -1,1 +1,1 @@
-error[E0377]: cannot call `work` here: it adds to or removes from `gs[..].items` while a view of it that it holds is in use
+error[E0377]: cannot call `work` here: it adds to or removes from a list inside an element of list `gs` while its own `for` loop over it is running
