@@ -2601,6 +2601,16 @@ if(NOT WIN32)
         set_tests_properties(test_fixed_array_turn_matrix PROPERTIES
             LABELS "integration;codegen;tsan" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "fixed_array_turn_matrix (OK|SKIPPED)")
+        # An element of a captured array of fixed size or bounded vector,
+        # or of one given as a parameter, read where the array lies (#1768,
+        # #2295, #2330, #2428): every program of the issues builds, prints
+        # what it should and runs clean under valgrind.
+        add_test(NAME test_fixed_array_captured_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/fixed_array_captured_memcheck.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests)
+        set_tests_properties(test_fixed_array_captured_memcheck PROPERTIES
+            LABELS "integration;codegen" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "fixed_array_captured_memcheck (OK|SKIPPED)")
         # What a `threadsafe func` does (#2175): the reject fixtures in the
         # three modes, and each one a second thread runs races under the
         # thread sanitizer when the rule is off.

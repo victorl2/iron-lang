@@ -1,0 +1,21 @@
+// A closure calls a method that changes its receiver on an element of a
+// captured array of fixed size of interface values (#1768).
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+
+object Other impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+    func renew(i: Int) { self.n = i }
+}
+
+func run(f: func() -> Void) { f() }
+
+func main() {
+    var arr: [Shape; 2] = [Other(11), Other(12)]
+    run(func() { arr[0].renew(13) })
+    println("{arr[0].area()} {arr[1].area()}")
+}

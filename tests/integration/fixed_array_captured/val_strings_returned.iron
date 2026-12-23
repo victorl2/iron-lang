@@ -1,0 +1,27 @@
+// A closure that outlives the function it was made in reads a `val` array
+// of fixed size of strings it captured (#1768): the closure's environment
+// owns its own copy of the elements, which the function releases at its end.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+func maker(i: Int) -> func() -> Int {
+    val a: [String; 2] = ["a-{i}", name(i)]
+    return func() -> Int {
+        return a[0].len() + a[1].len()
+    }
+}
+
+func maker_bounded(i: Int) -> func() -> String {
+    val a: [String; <=3] = [name(i), "b-{i}"]
+    return func() -> String {
+        return a[1] + " " + a[0]
+    }
+}
+
+func main() {
+    val f = maker(3)
+    val g = maker(12)
+    println("{f()} {g()} {f()}")
+    val h = maker_bounded(5)
+    println(h())
+    println(h())
+}
