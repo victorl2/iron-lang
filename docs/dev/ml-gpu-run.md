@@ -11,9 +11,9 @@ scripts/ml/gpu_run.sh BUILD_DIR [OUT_DIR]
 
 It needs `BUILD_DIR/iron`, the CUDA package and the CPU package of the
 tree's bridge ABI in `~/.iron/ml` (`iron ml install cu132`, `iron ml
-install cpu`), and a visible device. It takes about 25 minutes on an
-RTX 4080 once the native side of the parity test is built (20 to 40 minutes
-more per package the first time).
+install cpu`), and a visible device. It took 28 minutes on an RTX 4080 with
+the native side of the parity test already built (20 to 40 minutes more
+per package the first time).
 
 ## When
 
@@ -78,6 +78,30 @@ way for the kernels a probe had compiled).
 
 ## Records
 
-### 2026-12-23, 3b6d9fe9 (the first run with every step)
+### 2026-12-23, main at 23c35224 with the change of #2451 (the first run with every step)
 
-To be replaced by the record of the run (see the pull request).
+- compiler: ironc 9.0.0-alpha.dev.56+gc8b6af8c (c8b6af8c 2026-12-23)
+- package: libtorch-2.15.0-cu132-abi11 (bridge ABI 11, LibTorch 2.15.0+cu132 CUDA 13.2 toolkit 13.0.88)
+- device: NVIDIA GeForce RTX 4080, 580.105.08
+
+| step | result | seconds | |
+|---|---|---|---|
+| gpu | pass | 66 | ml OK (--gpu) |
+| gpu-asan | pass | 446 | ml OK (--gpu --asan) |
+| gpu-tsan | pass | 132 | ml OK (--gpu --tsan) |
+| backend-asan | pass | 53 | ml OK (--asan) |
+| backend-tsan | pass | 8 | ml OK (--tsan) |
+| parity-cpu | pass | 153 | parity OK: 2215 cases on cpu agree (2301 tensors compared, 717 expected errors) |
+| parity-gpu | pass | 460 | parity OK: 2215 cases on cuda agree (2033 tensors compared, 894 expected errors) |
+| parity-gpu-asan | pass | 360 | parity OK: 2215 cases on cuda agree (2033 tensors compared, 894 expected errors) |
+| cuda-gaps | pass | 1 | cuda_gaps OK: 189 of 2215 cases give a value on the CPU and an error on cuda:0, all listed (3 cpu-generator, 8 no-cuda-kernel, 178 nvrtc-builtins) |
+
+Before this change, on main at 3b6d9fe9: `gpu` and `parity-gpu` passed as
+they were; the GPU programs had never run under a sanitizer. What the run
+found: #2835 (178 cases raise on `cuda:0` for want of
+`libnvrtc-builtins.so.13.2`; the parity test passed because native C++
+raises the same), and the four needs of the sanitizer steps above. No
+memory error, leak or race was reported in the bridge or in Iron code.
+
+The run before it: 2026-12-12, bridge ABI 10 (#1518), `test_ml_gpu` and
+`test_ml_parity_gpu` only.
