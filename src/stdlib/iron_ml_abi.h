@@ -43,7 +43,9 @@
  * tensors (#2450, #2497), and a program built for it must not get a
  * bridge that loads a file of other sizes. 15 adds iron_ml_layer_call
  * and the layer kinds from IRON_ML_LAYER_MULTIHEAD_ATTENTION on (#2813);
- * 13 and 14 were used by packages built from branches. */
+ * 13 and 14 were used by packages built from branches. 17 adds the
+ * CUDA memory counters (#2498); 16 was used by packages built from its
+ * branch. */
 
 #include <stdint.h>
 
@@ -51,7 +53,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 15
+#define IRON_ML_ABI_VERSION 17
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -167,6 +169,29 @@ IRON_ML_API int64_t      iron_ml_cuda_device_count(void);
 /* The driver's name of CUDA device `index` ("NVIDIA GeForce RTX 4080"),
  * owned by the caller (iron_ml_string_free). */
 IRON_ML_API IronMlStatus iron_ml_cuda_device_name(int64_t index, char **name, char **message);
+/* The bytes LibTorch's caching allocator counts on a CUDA device (upstream
+ * torch.cuda.memory_allocated, memory_reserved, max_memory_allocated,
+ * max_memory_reserved): what tensors hold now, what the allocator holds
+ * from the driver now (tensors plus cached blocks), and the peaks of both
+ * since the process started or the last reset. All 0 before the first
+ * CUDA allocation of the process. IRON_ML_ERR_DEVICE without CUDA or for
+ * an index past the last device, IRON_ML_ERR_ARGUMENT for the CPU device. */
+enum {
+    IRON_ML_CUDA_MEMORY_ALLOCATED     = 0,
+    IRON_ML_CUDA_MEMORY_RESERVED      = 1,
+    IRON_ML_CUDA_MEMORY_MAX_ALLOCATED = 2,
+    IRON_ML_CUDA_MEMORY_MAX_RESERVED  = 3
+};
+IRON_ML_API IronMlStatus iron_ml_cuda_memory_stat(int32_t device_type, int64_t device_index,
+                                                  int32_t stat, int64_t *bytes, char **message);
+/* Upstream torch.cuda.reset_peak_memory_stats: both peaks of the device
+ * become the current values. */
+IRON_ML_API IronMlStatus iron_ml_cuda_reset_peak_memory_stats(int32_t device_type,
+                                                              int64_t device_index,
+                                                              char **message);
+/* Upstream torch.cuda.empty_cache: the cached blocks no tensor holds go
+ * back to the driver, on every device. IRON_ML_ERR_DEVICE without CUDA. */
+IRON_ML_API IronMlStatus iron_ml_cuda_empty_cache(char **message);
 /* Wait for the work queued on a device (a no-op on the CPU). */
 IRON_ML_API IronMlStatus iron_ml_synchronize(int32_t device_type, int64_t device_index,
                                              char **message);

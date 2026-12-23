@@ -49,12 +49,12 @@ downloads it, and later builds use it.
 
 <!-- unreleased -->
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 12); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 17); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi12 (prebuilt bridge)
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi17 (prebuilt bridge)
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -142,7 +142,7 @@ command to run:
 
 <!-- unreleased -->
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 12, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi12; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 17, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi17; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
@@ -242,6 +242,62 @@ What happens on a GPU, checked on an RTX 4080 with the `cu132` package:
   do it; `is_pinned()` tells. `to_device_with` with `non_blocking` set
   starts the copy of a pinned tensor to the GPU without waiting for it. A
   dataset may return pinned tensors from its worker tasks.
+
+<!-- unreleased -->
+**GPU memory.** LibTorch takes memory from the CUDA driver in blocks and
+keeps a block when its tensor is dropped, for the next allocation, so
+`nvidia-smi` shows more than the tensors hold. A program reads both
+numbers, in bytes, for a CUDA device:
+
+| Iron | Upstream | |
+|---|---|---|
+| `Ml.cuda_memory_allocated(device)` | `torch.cuda.memory_allocated` | what the tensors on the device hold now |
+| `Ml.cuda_memory_reserved(device)` | `torch.cuda.memory_reserved` | what the allocator holds from the driver now: the tensors and the blocks it keeps |
+| `Ml.cuda_max_memory_allocated(device)`, `Ml.cuda_max_memory_reserved(device)` | `torch.cuda.max_memory_allocated`, `max_memory_reserved` | the largest value of each since the process started or the last reset |
+| `Ml.cuda_reset_peak_memory_stats(device)` | `torch.cuda.reset_peak_memory_stats` | both peaks start again from the current values |
+| `Ml.cuda_empty_cache()` | `torch.cuda.empty_cache` | the blocks no tensor holds go back to the driver, on every device |
+
+The four counters return `MlResult[Int]`, the other two an `MlError?` that
+is null on success. All of them fail with `DeviceUnavailable` with a CPU
+package, with no visible GPU or for an index past the last device, and the
+five that take a device with `InvalidArgument` for `MlDevice.cpu()`. Before
+the first CUDA tensor of the process the counters are 0, and reading them
+starts no CUDA work. They count LibTorch's allocator only: the CUDA
+context and the libraries' own workspaces (several hundred MiB in
+`nvidia-smi`) are not in them.
+Any thread may call them while other threads make and drop tensors, the
+first CUDA tensor of the process included.
+
+A 1024 by 1024 `Float32` tensor adds 4194304 bytes to the allocated
+counter and gives them back when it is dropped; the reserved counter stays
+until `Ml.cuda_empty_cache()`. A training loop that leaks nothing holds
+the same allocated and reserved bytes at step 100 and at step 10,000, so a
+long-running program can log `Ml.cuda_memory_allocated` from time to time
+and see a leak long before the device is full. Emptying the cache makes
+room for another process; it does not make this one faster, since the next
+allocation asks the driver again.
+
+<!-- doctest-skip: building installs the ml backend (LibTorch) -->
+```iron
+import ml
+
+func main() {
+    val gpu = MlDevice.cuda(0)
+    match Ml.cuda_memory_allocated(gpu) {
+        MlResult.Ok(bytes) -> println("allocated: {bytes} bytes")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    match Ml.cuda_memory_reserved(gpu) {
+        MlResult.Ok(bytes) -> println("reserved: {bytes} bytes")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    val err = Ml.cuda_empty_cache()
+    if err != null {
+        println(err.to_string())
+    }
+}
+```
+<!-- /unreleased -->
 
 `MlDtype` lists LibTorch's element types (`Float32`, `Float64`, `Float16`,
 `BFloat16`, `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`, `Bool`,
@@ -1243,7 +1299,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->15<!-- /unreleased --><!-- released: 11 -->) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->17<!-- /unreleased --><!-- released: 11 -->) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned

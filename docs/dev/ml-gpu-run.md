@@ -78,6 +78,31 @@ way for the kernels a probe had compiled).
 
 ## Records
 
+### 2026-12-23, the CUDA memory counters of #2498 (bridge ABI 17)
+
+- compiler: ironc 9.0.0-alpha.dev.70+g2d8ac989 (2d8ac989 2026-12-23)
+- package: libtorch-2.15.0-cu132-abi17 (bridge ABI 17, LibTorch 2.15.0+cu132 CUDA 13.2 toolkit none)
+- device: NVIDIA GeForce RTX 4080, 580.105.08
+
+| step | result | seconds | |
+|---|---|---|---|
+| gpu | pass | 79 | ml OK (--gpu) |
+| gpu-asan | pass | 172 | ml OK (--gpu --asan) |
+| gpu-tsan | pass | 168 | ml OK (--gpu --tsan) |
+| backend-asan | pass | 63 | ml OK (--asan) |
+| backend-tsan | pass | 7 | ml OK (--tsan) |
+| parity-cpu | pass | 1933 | parity OK: 2215 cases on cpu agree (2301 tensors compared, 717 expected errors) |
+| parity-gpu | pass | 2165 | parity OK: 2215 cases on cuda agree (2033 tensors compared, 894 expected errors) |
+| parity-gpu-asan | pass | 257 | parity OK: 2215 cases on cuda agree (2033 tensors compared, 894 expected errors) |
+| cuda-gaps | pass | 1 | cuda_gaps OK: 189 of 2215 cases give a value on the CPU and an error on cuda:0, all listed (3 cpu-generator, 8 no-cuda-kernel, 178 nvrtc-builtins) |
+
+The first run with `gpu_memory` and `gpu_memory_threads`, in the `gpu`,
+`gpu-asan` and `gpu-tsan` steps. The package was built by hand from the
+tree, without the CUDA toolkit. `parity-cpu` and `parity-gpu` include the
+compilation of the native side (about 30 minutes each on a shared
+machine). The thread program gave one ThreadSanitizer report before its
+lines in `tsan_libtorch.supp`, which state why it is not a race.
+
 ### 2026-12-23, main at 23c35224 with the change of #2451 (the first run with every step)
 
 - compiler: ironc 9.0.0-alpha.dev.56+gc8b6af8c (c8b6af8c 2026-12-23)

@@ -254,6 +254,8 @@ device	torch::cuda::device_count	Ml.cuda_device_count	verified	test_ml_gpu gpu/g
 device	torch::cuda::synchronize	Ml.synchronize	verified	test_ml_gpu gpu/gpu		
 device	torch::cuda::manual_seed / manual_seed_all	Ml.manual_seed	verified	test_ml_gpu gpu/gpu		torch::manual_seed seeds every CUDA device; no per-device seed
 device	torch::cuda::cudnn_is_available	Ml.cudnn_is_available	verified	test_ml_backend switches		false with the published packages, which ship without the cuDNN engines (cuDNN is off and LibTorch uses its own CUDA kernels); also false on cuda:0 in gpu/switches_gpu
+device	c10::cuda::CUDACachingAllocator: memory_allocated, memory_reserved, max_memory_allocated, max_memory_reserved	Ml.cuda_memory_allocated, Ml.cuda_memory_reserved, Ml.cuda_max_memory_allocated, Ml.cuda_max_memory_reserved	verified	test_ml_gpu gpu/gpu_memory		through c10::DeviceAllocator::getDeviceStats (no CUDA toolkit headers); 0 before the first CUDA allocation; DeviceUnavailable without CUDA, checked with the CPU package in test_ml_backend switches
+device	c10::cuda::CUDACachingAllocator: resetPeakStats, emptyCache	Ml.cuda_reset_peak_memory_stats, Ml.cuda_empty_cache	verified	test_ml_gpu gpu/gpu_memory		flat between step 100 and step 10,000 of a training loop, 0 after the model is dropped; read, reset and emptied on one thread while tasks allocate in gpu/gpu_memory_threads
 device	c10::cuda::CUDAStream, CUDAGuard, events		missing			every operation runs on the current device's default stream
 device	torch::mps::*		unavailable			no MPS backend package (macOS packages are CPU only)
 device	torch::xpu::*		unavailable			no XPU backend package

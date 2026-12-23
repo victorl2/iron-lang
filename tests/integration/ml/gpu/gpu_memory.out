@@ -1,0 +1,29 @@
+before the first tensor: true
+reading the counters starts no CUDA work: true
+emptying and resetting before the first tensor: true
+a 4 MiB tensor adds 4194304 bytes: true
+reserved covers allocated: true
+the peak follows: true
+a dropped tensor is not allocated: true
+its block stays reserved: true
+the peak remembers it: true
+reserved after cuda_empty_cache: 0
+the peaks outlive the cache: true
+peaks after cuda_reset_peak_memory_stats: 0 0
+two tensors: true
+allocated back to one tensor: true
+the peak is two tensors: true
+the reset peak is the current value: true
+the cache of a dropped tensor is given back: true
+the live tensor keeps its block: true
+and its values: true
+the model and its optimizer hold memory: true
+allocated at step 100 = at step 10000: true
+reserved at step 100 = at step 10000: true
+peak at step 100 = at step 10000: true
+allocated after the model is dropped: 0
+reserved after the model is dropped and the cache emptied: 0
+counters of the CPU device: InvalidArgument InvalidArgument InvalidArgument InvalidArgument InvalidArgument
+counters of a missing device: DeviceUnavailable DeviceUnavailable DeviceUnavailable DeviceUnavailable DeviceUnavailable
+counters of a negative index: DeviceUnavailable
+live tensors at exit: 0

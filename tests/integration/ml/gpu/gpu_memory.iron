@@ -1,0 +1,196 @@
+// The memory counters of LibTorch's CUDA allocator (#2498), run by
+// run_ml_tests.sh --gpu: what the tensors on cuda:0 hold, what the
+// allocator holds from the driver, their peaks, and giving the cached
+// blocks back. Each check prints `true`; anything unexpected prints FAIL.
+// The program makes no CUDA tensor before its first reads, which must be 0.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("FAIL {e.to_string()}")
+        OS.exit(1)
+    }
+}
+
+func gpu() -> MlDevice {
+    return MlDevice.cuda(0)
+}
+
+func allocated() -> Int {
+    return must(Ml.cuda_memory_allocated(gpu()))
+}
+
+func reserved() -> Int {
+    return must(Ml.cuda_memory_reserved(gpu()))
+}
+
+func max_allocated() -> Int {
+    return must(Ml.cuda_max_memory_allocated(gpu()))
+}
+
+func max_reserved() -> Int {
+    return must(Ml.cuda_max_memory_reserved(gpu()))
+}
+
+// The kind of the error of a result, or "Ok".
+func kind_of(r: MlResult[Int]) -> String {
+    match r {
+        MlResult.Ok(v) -> return "Ok"
+        MlResult.Err(e) -> return "{e.kind}"
+    }
+    return "?"
+}
+
+func error_kind(e: MlError?) -> String {
+    if e != null {
+        return "{e.kind}"
+    }
+    return "Ok"
+}
+
+// 1024 x 1024 Float32 values: 4 MiB, a size the allocator does not round.
+func four_mib() -> Tensor {
+    return must(Ml.zeros_with([1024, 1024], MlTensorOptions(null, null, gpu(), null)))
+}
+
+// A tensor that is made counts, and stops counting when it is dropped.
+func one_tensor() {
+    val before = allocated()
+    val t = four_mib()
+    println("a 4 MiB tensor adds 4194304 bytes: {allocated() - before == 4194304}")
+    println("reserved covers allocated: {reserved() >= allocated()}")
+    println("the peak follows: {max_allocated() == allocated() and max_reserved() == reserved()}")
+}
+
+// Two tensors held, then one: the peak stays at two.
+func peak() {
+    val a = four_mib()
+    hold_second()
+    println("allocated back to one tensor: {allocated() == 4194304}")
+    println("the peak is two tensors: {max_allocated() == 8388608}")
+    expect_ok(Ml.cuda_reset_peak_memory_stats(gpu()))
+    println("the reset peak is the current value: {max_allocated() == 4194304 and max_reserved() == reserved()}")
+}
+
+func hold_second() {
+    val b = four_mib()
+    println("two tensors: {allocated() == 8388608}")
+}
+
+// The cache is emptied under a live tensor: its block stays, the tensor
+// keeps its values.
+func empty_under_a_tensor() {
+    val t = must(Ml.from_floats([1.5, 2.5, 3.5], [3], gpu()))
+    release_big()
+    val with_cache = reserved()
+    expect_ok(Ml.cuda_empty_cache())
+    println("the cache of a dropped tensor is given back: {reserved() < with_cache}")
+    println("the live tensor keeps its block: {reserved() >= allocated() and allocated() > 0}")
+    val total = must(must(t.sum()).item()).to_float()
+    println("and its values: {total == 7.5}")
+}
+
+func release_big() {
+    val big = four_mib()
+}
+
+func model() -> MlSequential {
+    var seq = MlSequential.new()
+    expect_ok(seq.push(must(MlLinear.new(3, 4))))
+    expect_ok(seq.push(must(MlTanh.new())))
+    expect_ok(seq.push(must(MlLinear.new(4, 1))))
+    return seq
+}
+
+func step(net: MlSequential, opt: MlOptimizer, x: Tensor, y: Tensor) {
+    expect_ok(opt.zero_grad())
+    val loss = must(Ml.mse_loss(must(net.forward(x)), y))
+    expect_ok(loss.backward())
+    expect_ok(opt.step())
+}
+
+// A training loop holds the same memory at step 100 and at the last step,
+// and never more in between.
+func training(steps: Int) {
+    Ml.manual_seed(7)
+    val net = model()
+    expect_ok(net.to(gpu()))
+    val opt = must(MlOptimizer.adam(net.parameters(), MlAdamOptions.defaults()))
+    val x = must(Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(2.0), Float32(1.5), Float32(0.25), Float32(-0.5)], [2, 3], gpu()))
+    val y = must(Ml.from_float32s([Float32(1.0), Float32(-0.5)], [2, 1], gpu()))
+    var at_100 = 0
+    var reserved_at_100 = 0
+    var peak_at_100 = 0
+    for i in range(steps) {
+        step(net, opt, x, y)
+        if i == 99 {
+            at_100 = allocated()
+            reserved_at_100 = reserved()
+            peak_at_100 = max_allocated()
+        }
+    }
+    println("the model and its optimizer hold memory: {at_100 > 0}")
+    println("allocated at step 100 = at step {steps}: {allocated() == at_100}")
+    println("reserved at step 100 = at step {steps}: {reserved() == reserved_at_100}")
+    println("peak at step 100 = at step {steps}: {max_allocated() == peak_at_100}")
+}
+
+func main(args: [String]) {
+    if not Ml.cuda_is_available() {
+        println("SKIP: no CUDA device")
+        return
+    }
+    var steps = 10000
+    if args.len() > 0 {
+        match args[0].to_int() {
+            Result.Ok(n) -> { steps = n }
+            Result.Err(_) -> {
+                println("STEPS is not a whole number: {args[0]}")
+                OS.exit(2)
+            }
+        }
+    }
+    println("before the first tensor: {allocated() == 0 and reserved() == 0 and max_allocated() == 0 and max_reserved() == 0}")
+    println("reading the counters starts no CUDA work: {not Ml.cuda_work_started()}")
+    expect_ok(Ml.cuda_empty_cache())
+    expect_ok(Ml.cuda_reset_peak_memory_stats(gpu()))
+    println("emptying and resetting before the first tensor: {allocated() == 0 and not Ml.cuda_work_started()}")
+
+    one_tensor()
+    println("a dropped tensor is not allocated: {allocated() == 0}")
+    println("its block stays reserved: {reserved() >= 4194304}")
+    println("the peak remembers it: {max_allocated() == 4194304}")
+    expect_ok(Ml.cuda_empty_cache())
+    println("reserved after cuda_empty_cache: {reserved()}")
+    println("the peaks outlive the cache: {max_allocated() == 4194304 and max_reserved() >= 4194304}")
+    expect_ok(Ml.cuda_reset_peak_memory_stats(gpu()))
+    println("peaks after cuda_reset_peak_memory_stats: {max_allocated()} {max_reserved()}")
+
+    peak()
+    empty_under_a_tensor()
+    expect_ok(Ml.cuda_empty_cache())
+    expect_ok(Ml.cuda_reset_peak_memory_stats(gpu()))
+
+    training(steps)
+    println("allocated after the model is dropped: {allocated()}")
+    expect_ok(Ml.cuda_empty_cache())
+    println("reserved after the model is dropped and the cache emptied: {reserved()}")
+
+    println("counters of the CPU device: {kind_of(Ml.cuda_memory_allocated(MlDevice.cpu()))} {kind_of(Ml.cuda_memory_reserved(MlDevice.cpu()))} {kind_of(Ml.cuda_max_memory_allocated(MlDevice.cpu()))} {kind_of(Ml.cuda_max_memory_reserved(MlDevice.cpu()))} {error_kind(Ml.cuda_reset_peak_memory_stats(MlDevice.cpu()))}")
+    val far = MlDevice.cuda(Ml.cuda_device_count())
+    println("counters of a missing device: {kind_of(Ml.cuda_memory_allocated(far))} {kind_of(Ml.cuda_memory_reserved(far))} {kind_of(Ml.cuda_max_memory_allocated(far))} {kind_of(Ml.cuda_max_memory_reserved(far))} {error_kind(Ml.cuda_reset_peak_memory_stats(far))}")
+    println("counters of a negative index: {kind_of(Ml.cuda_memory_allocated(MlDevice.cuda(-1)))}")
+    println("live tensors at exit: {Ml.live_tensors()}")
+}

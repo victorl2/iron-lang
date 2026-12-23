@@ -178,6 +178,76 @@ IronMlStatus iron_ml_cuda_device_name(int64_t index, char **name, char **message
     return st;
 }
 
+namespace {
+
+// The caching allocator of CUDA devices, reached through the allocator
+// interface every accelerator shares (c10/core/CachingDeviceAllocator.h):
+// c10/cuda/CUDACachingAllocator.h needs the CUDA toolkit's headers, which
+// the bridge is built without. Called after device_of has accepted a CUDA
+// device, so libtorch_cuda is loaded and has registered it.
+//
+// The allocator gets its per-device tables in LibTorch's lazy initialization
+// of CUDA, which the first CUDA tensor of the process runs, on whichever
+// thread makes it. DeviceAllocator::initialized() reads those tables without
+// a lock, so asking it here would race with a first tensor made on another
+// thread. Running the same initialization (once per process, under
+// LibTorch's own once flag) is the synchronized way to find the tables
+// complete: it counts the devices and builds the tables, and creates no
+// CUDA context and allocates nothing on a device.
+c10::DeviceAllocator *cuda_allocator() {
+    auto *a = dynamic_cast<c10::DeviceAllocator *>(c10::GetAllocator(c10::DeviceType::CUDA));
+    if (!a) throw DeviceError{"LibTorch has no caching allocator for CUDA devices"};
+    at::globalContext().lazyInitDevice(c10::DeviceType::CUDA);
+    return a;
+}
+
+c10::Device cuda_device_of(int32_t device_type, int64_t device_index) {
+    if (device_type != IRON_ML_DEVICE_CUDA)
+        throw ArgumentError{"the memory of the CPU device is not counted: give a CUDA device"};
+    return device_of(device_type, device_index);
+}
+
+}  // namespace
+
+IronMlStatus iron_ml_cuda_memory_stat(int32_t device_type, int64_t device_index, int32_t stat,
+                                      int64_t *bytes, char **message) {
+    if (bytes) *bytes = 0;
+    return checked(message, [&] {
+        if (stat < IRON_ML_CUDA_MEMORY_ALLOCATED || stat > IRON_ML_CUDA_MEMORY_MAX_RESERVED)
+            throw ArgumentError{"unknown memory statistic " + std::to_string(stat)};
+        c10::Device d = cuda_device_of(device_type, device_index);
+        c10::DeviceAllocator *a = cuda_allocator();
+        auto stats = a->getDeviceStats(d.index());
+        const auto all = static_cast<size_t>(c10::CachingAllocator::StatType::AGGREGATE);
+        const c10::CachingAllocator::Stat &s =
+            stat == IRON_ML_CUDA_MEMORY_ALLOCATED || stat == IRON_ML_CUDA_MEMORY_MAX_ALLOCATED
+                ? stats.allocated_bytes[all]
+                : stats.reserved_bytes[all];
+        int64_t v = stat == IRON_ML_CUDA_MEMORY_ALLOCATED || stat == IRON_ML_CUDA_MEMORY_RESERVED
+                        ? s.current
+                        : s.peak;
+        if (bytes) *bytes = v;
+    });
+}
+
+IronMlStatus iron_ml_cuda_reset_peak_memory_stats(int32_t device_type, int64_t device_index,
+                                                  char **message) {
+    return checked(message, [&] {
+        c10::Device d = cuda_device_of(device_type, device_index);
+        c10::DeviceAllocator *a = cuda_allocator();
+        a->resetPeakStats(d.index());
+    });
+}
+
+IronMlStatus iron_ml_cuda_empty_cache(char **message) {
+    return checked(message, [&] {
+        // Any device will do: the check is for a CUDA backend with a device.
+        device_of(IRON_ML_DEVICE_CUDA, 0);
+        c10::DeviceAllocator *a = cuda_allocator();
+        a->emptyCache();
+    });
+}
+
 IronMlStatus iron_ml_synchronize(int32_t device_type, int64_t device_index, char **message) {
     return checked(message, [&] {
         c10::Device d = device_of(device_type, device_index);

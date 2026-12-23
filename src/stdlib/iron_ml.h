@@ -90,6 +90,11 @@ bool                  Iron_mlnative_cuda_is_available(void);
 int64_t               Iron_mlnative_cuda_device_count(void);
 Iron_MlStringResult   Iron_mlnative_cuda_device_name(int64_t index);
 Iron_MlStatusResult   Iron_mlnative_synchronize(int64_t device_type, int64_t device_index);
+Iron_MlHandleResult   Iron_mlnative_cuda_memory_stat(int64_t device_type, int64_t device_index,
+                                                     int64_t stat);
+Iron_MlStatusResult   Iron_mlnative_cuda_reset_peak_memory_stats(int64_t device_type,
+                                                                 int64_t device_index);
+Iron_MlStatusResult   Iron_mlnative_cuda_empty_cache(void);
 void                  Iron_mlnative_manual_seed(int64_t seed);
 Iron_String           Iron_mlnative_backend_kind(void);
 Iron_String           Iron_mlnative_backend_version(void);

@@ -26,3 +26,19 @@ race:torch::autograd::ReadyQueue::pop
 race:c10::intrusive_ptr<c10::ivalue::Future
 race:c10::ivalue::Future::markCompleted
 race:std::_Sp_counted_base
+
+# The CUDA memory counters (#2498). LibTorch builds its allocator's
+# per-device tables once per process, in the lazy initialization of CUDA
+# that the first CUDA tensor runs, under c10::once_flag: a mutex for the
+# thread that initializes and an atomic flag for every later one. The
+# bridge runs that same initialization before it asks the allocator
+# anything (cuda_allocator in iron_ml_bridge.cpp), so a thread that reads
+# a counter after another thread made the first tensor is ordered after
+# the tables by the flag, which ThreadSanitizer does not see (the load is
+# in code it did not instrument). It sees the allocation of a device's
+# table on the first thread and the lock of the mutex inside it on the
+# second, and reports them. gpu_memory_threads.iron gives this report in
+# most runs, and no other.
+race:c10::cuda::CUDACachingAllocator::Native::NativeCachingAllocator::getDeviceStats
+race:c10::cuda::CUDACachingAllocator::Native::NativeCachingAllocator::resetPeakStats
+race:c10::cuda::CUDACachingAllocator::Native::NativeCachingAllocator::emptyCache

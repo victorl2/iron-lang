@@ -481,6 +481,7 @@ const char *const IRON_ML_PRUNED_FILES[IRON_ML_PRUNED_FILE_COUNT] = {
     "stdlib/ml_nn.iron",
     "stdlib/ml_optim.iron",
     "stdlib/ml_data.iron",
+    "stdlib/ml_cuda.iron",
 };
 
 int iron_ml_pruned_file_rank(const char *path) {
