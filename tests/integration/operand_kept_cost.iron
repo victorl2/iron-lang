@@ -389,6 +389,31 @@ func total_parts(var ps: [Part]) -> Int {
     return 1
 }
 
+-- #2791, #2767: an element given to a `*T` parameter is given by its
+-- address too. The list is pinned before the call only while a later
+-- argument, or the expression that gives the function called, runs code
+-- that can reach it; the pin of the call itself is not counted here.
+func part_width(p: *Part, n: Int) -> Int { return p.nm.len() + n }
+func pointer_last(n: Int, p: *Part) -> Int { return p.nm.len() + n }
+func quiet_address_pointer_no_later_code(n: Int) -> Int {
+    return part_width(gparts[0], n) + part_width(gparts[0], n * 2)
+}
+func quiet_address_pointer_private(n: Int) -> Int {
+    var ps = [Part(name(n)), Part(name(n + 1))]
+    return part_width(ps[0], key_of(n))
+}
+func quiet_address_pointer_last(n: Int) -> Int { return pointer_last(regrow(), gparts[0]) }
+func kept_address_pointer_argument() -> Int { return part_width(gparts[0], regrow()) }
+func pick_width(n: Int) -> func(*Part, Int) -> Int {
+    if n > 0 { gparts = [Part(name(5))] }
+    return part_width
+}
+func kept_address_pointer_callee(n: Int) -> Int { return pick_width(n)(gparts[0], 1) }
+func kept_address_pointer_private_named(n: Int) -> Int {
+    var ps = [Part(name(n)), Part(name(n + 1))]
+    return part_width(ps[0], total_parts(ps))
+}
+
 -- A value that is not copied for a call (#2027): an object that owns a
 -- list, a set, an optional list, an object with a `drop` block, and the
 -- receiver of a `readonly` method. What it owns is kept (a retain for a
@@ -759,7 +784,11 @@ func main() {
     println("{f}")
     val a = quiet_address_no_later_code(1) + quiet_address_private(1) + kept_address_private_named(1) +
             quiet_address_handle_local(1) +
-            kept_address_receiver() + kept_address_var_argument()
+            kept_address_receiver() + kept_address_var_argument() +
+            quiet_address_pointer_no_later_code(1) + quiet_address_pointer_private(1) +
+            quiet_address_pointer_last(1) + kept_address_pointer_argument() +
+            kept_address_pointer_callee(0) +
+            kept_address_pointer_private_named(1)
     println("{a}")
     val d = shared Depot()
     val l = quiet_lent_object_to_reader(d) + kept_lent_object_to_writer(d) + quiet_lent_set_to_reader(d) +

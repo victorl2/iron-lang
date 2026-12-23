@@ -1,0 +1,40 @@
+-- #2767: the function called is the result of a method that grows the list.
+-- The pointer is made where the argument is written; the list is pinned from
+-- there until the call. A callee that is an expression is evaluated after
+-- the arguments: what it runs stops the program as a later argument does.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Tag {
+    var text: String
+    init(i: Int) { self.text = name(i + 100) }
+}
+object Holder {
+    var note: String
+    var tag: Tag
+    var subs: [Tag]
+    init(i: Int) {
+        self.note = name(i + 10)
+        self.tag = Tag(i)
+        self.subs = [Tag(i), Tag(i + 1)]
+    }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+func grown() -> Int {
+    for i in range(40) { xs.push(Holder(i)) }
+    return 1
+}
+func two(p: *Holder, n: Int) -> Int { return p.note.upper().len() + n }
+func tag_of(p: *Tag, n: Int) -> Int { return p.text.upper().len() + n }
+object Picker {
+    var k: Int
+    init() { self.k = 1 }
+    func pick() -> func(*Holder, Int) -> Int {
+        for i in range(40) { xs.push(Holder(i + self.k)) }
+        return two
+    }
+}
+func main() {
+    println("before")
+    var pk = Picker()
+    println("{pk.pick()(xs[0], 1)}")
+    println("not reached")
+}

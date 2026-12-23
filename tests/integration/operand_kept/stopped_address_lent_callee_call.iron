@@ -1,0 +1,20 @@
+-- #2767: a value that may not be copied is lent by address, and the function
+-- called is the result of a call that grows the list. That expression is
+-- evaluated after the arguments: what it runs stops the program as a later
+-- argument does.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Ticket {
+    var nm: String
+    init(k: Int) { self.nm = name(k) }
+}
+var ts: [Ticket] = [Ticket(1), Ticket(2)]
+func width(t: Ticket, n: Int) -> Int { return t.nm.upper().len() + n }
+func pick() -> func(Ticket, Int) -> Int {
+    for i in range(40) { ts.push(Ticket(i)) }
+    return width
+}
+func main() {
+    println("before")
+    println("{pick()(ts[0], 1)}")
+    println("not reached")
+}

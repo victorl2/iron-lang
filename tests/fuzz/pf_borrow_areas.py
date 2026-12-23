@@ -1787,6 +1787,8 @@ OPERAND_DECLS = {
     'oname': 'func oname(i: Int) -> String {\n    return "name number {i} long enough for the heap"\n}',
     'owidth': 'func owidth(k: String, n: Int) -> Int {\n    return k.upper().len() + n\n}',
     'owidth2': 'func owidth2(n: Int, k: String) -> Int {\n    return k.upper().len() + n\n}',
+    'owptr': 'func owptr(k: *String, n: Int) -> Int {\n    return k.upper().len() + n\n}',
+    'owptr2': 'func owptr2(n: Int, k: *String) -> Int {\n    return k.upper().len() + n\n}',
     'ototal': 'func ototal(k: [String], n: Int) -> Int {\n    return k[0].upper().len() + n\n}',
     'ototal2': 'func ototal2(n: Int, k: [String]) -> Int {\n    return k[0].upper().len() + n\n}',
     'oid': 'func oid(n: Int) -> Int {\n    return n\n}',
@@ -2173,8 +2175,24 @@ def area_operand(g):
             form = g.pick('call', 'call', 'init', 'concat', 'compare', 'interp', 'method', 'get_or')
             if what == 'elem' and form == 'call' and near is None and g.chance(0.25):
                 form = 'getter'
+        # The element is given to a `*String` parameter (#2767): the pointer
+        # is made where the argument is written, and the later argument
+        # that frees the buffer runs before the call. Drawn from a copy of
+        # the stream, so the programs of the seeds are the ones they were
+        # before it was drawn.
+        side = random.Random()
+        side.setstate(g.rng.getstate())
+        pointer = what == 'elem' and form == 'call' and near in (None, 'other', 'first', 'bound') \
+            and side.choice((False, True))
+        if pointer:
+            form = 'pointer'
         g.tag(form)
-        if near == 'first':
+        if pointer:
+            fn = 'owptr2' if near == 'first' else 'owptr'
+            odecl(g, fn)
+            args = f'{later}, {earlier}' if near == 'first' else f'{earlier}, {later}'
+            b.line(f'println("{{{fn}({args})}}")')
+        elif near == 'first':
             odecl(g, 'owidth2')
             b.line(f'println("{{owidth2({later}, {earlier})}}")')
         elif form == 'call':
@@ -2239,6 +2257,13 @@ def area_operand(g):
             b.line(f'println("{{p.w({later})}}")')
     g.safe = near is not None
     g.must = near is None
+    if what == 'elem' and form == 'pointer' and ch == 'elem' and near is None:
+        # The element is replaced where it lies and the buffer stays: the
+        # callee reads the new element through the pointer, which is what
+        # a pointer to the place means. Accepted, and runs clean.
+        g.must = False
+        g.safe = True
+        g.tag('in_place')
     if what == 'list' and ch == 'clear' and near is None:
         # clear() empties the slots and keeps the buffer: the list read
         # before it still has its old length and reads empty elements, not
