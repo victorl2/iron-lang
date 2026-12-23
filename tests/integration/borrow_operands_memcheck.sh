@@ -121,6 +121,14 @@
 #       value assigned and then changed, the list growing).
 #       kept_interface_nocopy_match_subject: an arm of a type match
 #       that changes its subject where it is kept.
+#   operand_kept/stopped_lent_beside_receiver.iron,
+#   stopped_lent_map_value_beside_receiver.iron, kept_lent_get_argument.iron,
+#   kept_lent_columns_element.iron      a value lent beside the place it
+#       lies in, which is given by address (#2542): `xs[0].absorb(xs[0])`
+#       on a list that is a local, `m.get(k).eat(m.get(k))`, what `get` of
+#       a list lends as an argument (the element where the list keeps it),
+#       an element of a list laid out in columns. The whole of it is
+#       operand_beside_address/matrix.py.
 #   operand_kept_cost.iron              where nothing can free the operand
 #       the generated C has no retain and no pin (functions quiet_*), and
 #       where something can it has one (functions kept_*).

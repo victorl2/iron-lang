@@ -7074,7 +7074,18 @@ a Bool for result (`m.get(k)`, `m.has(k)`), or
 when the operand is a part of a variable of the function itself that owns
 its value, is reached through no handle or pointer, is shared with no
 closure and is not named by the later operand that runs code: nothing else
-can change it.
+can change it.<!-- unreleased --> Such a part is kept all the same when the call gives the
+callee the address of the variable, or of a part of it that the operand
+lies in or holds (a `var` argument, the receiver of a method that changes
+it): the callee reaches it through that address. `xs[0].absorb(xs[0])`
+keeps what the element owns, so a method that replaces a `String` of its
+receiver reads the one it was given, and a method that grows a list of
+its receiver stops the program, as it does when `xs` is a global. What
+`get` of a list lends is the element where the list keeps it wherever it
+is an argument, as `xs[i]` is: `xs[0].absorb(xs.get(0))` is the call
+above. What `get` of a map lends, and an element of a list laid out in
+columns, is given as a copy of its bytes, and what that copy owns is kept
+for the call.<!-- /unreleased -->
 
 Not kept, and so not protected where the checker does not run: an operand
 in use by address (a `var` argument, the receiver of a method that changes

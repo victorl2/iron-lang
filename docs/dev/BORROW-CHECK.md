@@ -5545,9 +5545,8 @@ program replaces the value. What follows for a program:
 When (`operand_needs_hold_for`): the conditions of a held place. A later
 operand that runs code, a function value among the operands, a callee
 that is one, and a callee that is code of the program; never for a
-private place unless a later operand names it; not because of an operand
-given by address (a pin would stop the callee's own change of the list,
-as for a list). A value that may be copied implicitly and whose copy or
+private place unless a later operand names it or the callee is given the
+address of a place it may lie in (#2542, below). A value that may be copied implicitly and whose copy or
 drop runs a block of the program is kept this way only for the callee's
 sake (`HOLD_PARTS`): beside a later operand that runs code or a function
 value it is still kept by the copy of a `val` binding (#1522), which runs
@@ -5637,11 +5636,101 @@ run and print what the callee was lent, 1,362 are stopped by a pin).
 The suite runs one program in seven (`test_lent_parts_matrix`).
 
 Not covered: an operand
-given by address and a collection changed by the block of its elements
-(the lines left in `borrow_operands_unkept.txt`); a value of this kind
-read from a local of the caller and lent beside the object it lies in,
-given by address (`operand_lent_beside_owner_by_address`: no pin is
-taken because of an operand given by address, as for a list).
+given by address and a collection changed by the block of its elements.
+`borrow_operands_unkept.txt` has one line left, the value lent beside a
+writable view of the list it is an element of (#2426).
+
+**A value lent beside the place it lies in, given by address (#2542).**
+`xs[0].absorb(xs[0])`, `own.e.absorb(own.e.items)`, `cl(o.c, o)` with a
+`var` parameter: one operand is given by address and another is the same
+place, a part of it or what it lies in, lent by value. The callee changes
+the place through the address and then reads what it was lent. Three
+things let a default build read freed memory there; each is one question
+`operand_needs_hold_for` and `note_operand` asked wrongly.
+
+- *A private place is not private to a callee that is given its
+  address.* A value kept by a pin (a list, a map, what a value owns:
+  `HOLD_PIN`, `HOLD_MAP`, `HOLD_LENT`) read from a part of a local of the
+  function was not kept for the callee's sake, since no callee reaches a
+  local, and the rule for an operand given by address left the pins out
+  (a pin stops the callee's own change of the list). The same call on a
+  global was pinned and stopped. Now an operand given by address that may
+  overlap (`places_may_overlap`) makes the place count as reached
+  (`reached`): it is kept exactly as it is when it is read from a global,
+  and `prune_iter_pins` takes the keep out where the callee is quiet. A
+  callee that replaces a counted part goes on and reads the part it was
+  given; one that grows, replaces or clears a buffer the value owns stops
+  at the pin. A parameter the caller keeps, handed on
+  (`place_is_kept_parameter`), is not asked again: the caller's keep now
+  covers this case too, which the rule assumed. This closes
+  `operand_lent_beside_owner_by_address` of
+  `borrow_operands_unkept.txt`.
+- *What `get` of a list lends is the element.* `xs.get(i)` and
+  `xs.get_unchecked(i)` of a list whose elements lend (an interface value
+  or a `nocopy` part in them, manual 6.8) is a method call in the HIR, and
+  the questions above are asked of places: `xs[0].swap(xs.get(0).h)` held
+  nothing because an interface value in what a getter lends "has no
+  address", and `places_may_overlap` took `xs.get(0)` for a place that is
+  not private beside the private `xs[0]`. Where the element has a `nocopy`
+  part and no interface value the argument was worse: `Iron_List_<T>_get`
+  returns the bytes, and a parameter that borrows was given the address
+  of that second set of bytes. `argument_lent_place` rewrites each such
+  `get` on the way to an argument of a call or of a method call into the
+  element `xs[i]` (`IronHIR_Expr.index.unchecked` keeps the bounds check
+  of the method that was written; the index is evaluated once), so the
+  argument is kept, held, pinned and lent as the element is. Only where
+  the list is read from a place: an element of a temporary list is kept
+  by the getter. The receiver of a method is rewritten where that changes
+  nothing in the generated C (the element holds an interface value, or
+  the method is `get_unchecked`); a receiver that is `get` of an element
+  with a `nocopy` part and no interface value is still handed to a
+  method that changes it as a copy of the bytes (#1832), and for the
+  comparison with the other operands it is taken as the element it
+  stands for, since the copy names the same buffers.
+- *A value read as a copy that has no address.* What `get` of a map
+  lends is copied out of the table (`__hash.lend`; the table is pinned
+  for the statement), and the address of an element of a list laid out
+  in columns is that of a copy of its row. A value with a `nocopy` part
+  and an interface value in such a copy had no keep (`hold_kind` says
+  "lent where it lies", `operand_hold_kind` "no address to hold").
+  `operand_keep_kind` keeps such an operand by what the copy owns
+  (`HOLD_LENT`, `operand_read_as_copy`: the value or a part in its
+  bytes), for operands only: the round of a loop and the subject of a
+  match ask `operand_hold_kind` as before. So `m.get(k).eat(m.get(k))`,
+  the program of the issue, stops where `eat` grows the list, and
+  `ss[0].absorb(ss[0])` on a `layout: soa` list reads the `String` it
+  was given. Once the receiver is the value in the table (#1832) the
+  argument can be lent there as well; until then a callee reads a
+  `String` the method replaced as it was at the call.
+
+`tests/integration/operand_beside_address/matrix.py` writes the kinds of
+value (12: with a `nocopy` part, owning a list, a list of interface
+values, Strings, a map, with a `drop` block, and the parts of the object
+given by address: a list, a String, an object, an interface value, a
+map) by the places and the two ways each operand reaches it (13: a local,
+a global, a field, behind a handle, an element by subscript and by `get`
+in the four pairs, an element of a global list, a value of a map, an
+element of a list in columns by subscript and by `get`, a value bound
+with `heap`) by the callee (a method, a function with a `var` parameter)
+by the change: 851 programs, each built in the default mode and run under
+valgrind. Built by main (2d856f45) 170 read freed memory; with this
+change 20 do, and `held()` in the script names the open issue of each
+and fails when one ends another way: 10 with a receiver that is `get` of
+an element with a `nocopy` part and no interface value (#1832; with this
+change on the branch of #1832, a38bf798, none of them reads freed
+memory), 10 with a value bound with `heap` (#2580: the binding is its
+handle and nothing is kept for it). 12 more do not compile (#2358, an
+interface field in a list in columns). No program that ran to its end
+built by main is stopped: 108 of the 150 now stop at the pin and 42 run.
+The suite runs one program in nine
+(`test_operand_beside_address_matrix`). Fixtures:
+`compile_fail/borrow/operand_{map_value,get,element}_beside_receiver`
+(the three programs of the issue, `E0377` in the three modes),
+`operand_kept/stopped_lent_beside_receiver`,
+`stopped_lent_map_value_beside_receiver` and `kept_lent_get_argument`.
+What `get` lends at a computed index, given as an argument, is the
+element too, so the guard of #2390 names it: the program that made #2580
+`P0` stops ("a part of a value that is in use was released").
 
 **A stage of a list pipeline (#2266).** `xs.forEach(f)`, `xs.map(f)`,
 `xs.filter(f)` and `xs.reduce(init, f)` reach the emitter as one call

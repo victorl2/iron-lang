@@ -1,0 +1,35 @@
+-- #2542: an element of a list laid out in columns with a `nocopy` part is
+-- the receiver of a method that replaces its String and an argument of
+-- the same call. The address of such an element is that of a copy of its
+-- row, and nothing kept what the copy names: the method read the String
+-- it had released. What the copy owns is kept for the call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Tok {
+    var n: Int
+    init() { self.n = 0 }
+}
+object E {
+    var tag: String
+    var tok: Tok
+    init(i: Int) {
+        self.tag = name(i)
+        self.tok = Tok()
+    }
+    func absorb(o: E) -> Int {
+        self.tag = name(9)
+        return o.tag.upper().len()
+    }
+}
+func both(var a: E, o: E) -> Int {
+    a.tag = name(100)
+    return o.tag.upper().len()
+}
+func main() {
+    var ss: [E, layout: soa] = []
+    ss.push(E(1))
+    ss.push(E(2))
+    println("{ss[0].absorb(ss[0])} {ss[0].tag}")
+    println("{ss[1].absorb(ss.get(1))} {ss[1].tag}")
+    println("{both(ss[0], ss[0])} {ss[0].tag}")
+    println("end")
+}

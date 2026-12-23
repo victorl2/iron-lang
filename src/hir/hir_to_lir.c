@@ -2275,6 +2275,31 @@ static int operand_lent_guarded(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     return unkept && lent_guard_place(ctx, (IronHIR_Expr *)e, &again) ? unkept : 0;
 }
 
+/* Whether operand `e` is read as a copy of bytes that have no address the
+ * operation could be lent: the value `get` of a map lends, or an element
+ * of a list laid out in columns (the address of such an element is that
+ * of a copy of its row), or a part of either that lies in those bytes
+ * (reached through fields and through elements of arrays of fixed size). */
+static bool operand_read_as_copy(const IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 256; guard++) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            const IronHIR_Expr *base = e->field_access.object;
+            if (!base || !base->type ||
+                (base->type->kind != IRON_TYPE_OBJECT && base->type->kind != IRON_TYPE_TUPLE))
+                return false;
+            e = base;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
+            if (!at || at->kind != IRON_TYPE_ARRAY) return false;
+            if (at->array.size < 0 && !at->array.is_bounded) return at->array.layout_hint == 1;
+            e = e->index.array;
+        } else {
+            return iron_hir_map_get_lends(e);
+        }
+    }
+    return false;
+}
+
 /* How operand `e` is kept: by its type, and for a held place only where
  * the place has one address. An enum may be copied implicitly where an
  * interface value may not: one read from a place without one address, or
@@ -2296,6 +2321,23 @@ static HoldKind operand_hold_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
      * either: what it owns is kept (#2027). */
     if (type_is_lent_kind(t)) return HOLD_LENT;
     return type_needs_copy_fixup(t, ctx->program) ? HOLD_COPY : HOLD_NONE;
+}
+
+/* How an operand of an operation is kept: operand_hold_kind, and for what
+ * `get` of a map lends and for an element of a list laid out in columns,
+ * or a part of one, by what it owns where it had no keep (#2542). The
+ * operation is given a copy of the bytes in the table or of the row, which
+ * has no address to lend or to hold: a value with a `nocopy` part, which
+ * is lent where it lies everywhere else, and an interface value, whose
+ * place is held, were not kept at all, and a method that changed the value
+ * where the collection keeps it freed what the copy names. Not the round
+ * of a loop and not the subject of a match, which ask operand_hold_kind. */
+static HoldKind operand_keep_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    HoldKind kind = operand_hold_kind(ctx, e);
+    Iron_Type *t = e ? e->type : NULL;
+    if (kind == HOLD_NONE && t && operand_read_as_copy(e) && type_needs_drop(t, ctx->program))
+        return HOLD_LENT;
+    return kind;
 }
 
 /* The place operand `e` is kept as: the element a `for` variable copied
@@ -2326,6 +2368,66 @@ static bool value_reads_split_element(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v) {
     return at && at->kind == IRON_TYPE_ARRAY && at->array.size < 0 && !at->array.is_bounded &&
            at->array.elem && at->array.elem->kind == IRON_TYPE_INTERFACE &&
            at->array.elem->interface.decl;
+}
+
+/* An argument that is what `get` or `get_unchecked` of a list lends, or a
+ * part of it, as the place it is (#2542). Such a `get` lends the element
+ * where the list keeps it (a value with an interface value or a `nocopy`
+ * part in it, manual 6.8), and the questions an operand is kept by are
+ * asked of places: whether it has one address, whether it is private,
+ * whether it may lie in an operand given by address. Asked of the call,
+ * `xs[0].absorb(xs.get(0).h)` held nothing, and where the element has a
+ * `nocopy` part and no interface value the argument was a second set of
+ * its bytes (`Iron_List_<T>_get`), which a parameter that borrows was
+ * given the address of: the callee read parts the method had released
+ * through the receiver. The argument is lowered as the element `xs[i]`,
+ * once, with the bounds check of the method that was written, and is kept
+ * and lent as that element is. The receiver of a method is such an
+ * operand too (`receiver`): `xs.get(0).absorb(xs[0])` gives the method the
+ * address of the element, and the argument was not seen to lie in it.
+ *
+ * Only where the list is itself read from a place: an element of a
+ * temporary list is kept by the getter (keep_getter_temps). Not an element
+ * of a list of interface values, which is lowered to the element already
+ * and is held by its entry (operand_split_element). */
+static IronHIR_Expr *argument_lent_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool receiver, int depth) {
+    if (!e || depth > 32) return e;
+    if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+        IronHIR_Expr *inner = argument_lent_place(ctx, e->field_access.object, receiver, depth + 1);
+        if (inner == e->field_access.object) return e;
+        IronHIR_Expr *copy = iron_hir_expr_field_access(ctx->hir, inner, e->field_access.field,
+                                                        e->type, e->span);
+        *copy = *e;
+        copy->field_access.object = inner;
+        return copy;
+    }
+    if (e->kind == IRON_HIR_EXPR_INDEX) {
+        IronHIR_Expr *inner = argument_lent_place(ctx, e->index.array, receiver, depth + 1);
+        if (inner == e->index.array) return e;
+        IronHIR_Expr *copy = iron_hir_expr_index(ctx->hir, inner, e->index.index, e->type, e->span);
+        *copy = *e;
+        copy->index.array = inner;
+        return copy;
+    }
+    if (e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.method || !e->method_call.object ||
+        e->method_call.arg_count != 1 || !e->method_call.args[0] || iron_hir_map_get_lends(e))
+        return e;
+    bool unchecked = strcmp(e->method_call.method, "get_unchecked") == 0;
+    if (!unchecked && strcmp(e->method_call.method, "get") != 0) return e;
+    const Iron_Type *lt = e->method_call.object->type;
+    if (!lt || lt->kind != IRON_TYPE_ARRAY || !lt->array.elem ||
+        lt->array.elem->kind == IRON_TYPE_INTERFACE || !iron_type_map_value_lends(lt->array.elem))
+        return e;
+    /* The receiver of a method is written as the place only where the
+     * element is lowered in place as it is: `get` of an element with a
+     * `nocopy` part and no interface value hands a method that changes its
+     * receiver a copy of the bytes (#1832). */
+    if (receiver && !unchecked && !iron_type_holds_interface(e->type)) return e;
+    IronHIR_Expr *list = argument_lent_place(ctx, e->method_call.object, receiver, depth + 1);
+    if (!iron_hir_expr_is_place(list) || iron_hir_expr_is_owned_temporary(list)) return e;
+    IronHIR_Expr *at = iron_hir_expr_index(ctx->hir, list, e->method_call.args[0], e->type, e->span);
+    at->index.unchecked = unchecked;
+    return at;
 }
 
 /* Why an operand is kept. HOLD_FOR_CALLEE: only because the function the
@@ -2368,7 +2470,7 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     /* A `for` variable is kept as the element it copied (#2136). */
     IronHIR_Expr *given = e;
     e = operand_keep_place(ctx, e);
-    HoldKind kind = operand_hold_kind(ctx, e);
+    HoldKind kind = operand_keep_kind(ctx, e);
     /* A value that nothing is kept of, with a part whose release runs
      * code: the bytes it lies in are guarded for the operation (#2390). */
     bool guarded = kind == HOLD_NONE && operand_lent_guarded(ctx, e) != 0;
@@ -2389,6 +2491,11 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     bool by_copy = kind == HOLD_LENT && iron_lir_lent_by_copy(ctx->lir_module, e->type);
     IronHIR_VarId root = IRON_HIR_VAR_INVALID;
     bool is_private = place_is_private(ctx, e, &root);
+    /* A place of this function's own, which a callee that is given the
+     * address of it reaches all the same (below). Not a parameter the
+     * caller keeps: that keep lasts for the call whatever this function
+     * hands on, and to whom. */
+    bool own_place = is_private;
     /* A parameter the caller keeps by what it owns, handed on (#2027). */
     if (!is_private && kind == HOLD_LENT && e == given && place_is_kept_parameter(ctx, e, &root))
         is_private = true;
@@ -2413,6 +2520,23 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     if (own_element) {
         is_private = false;
         root = IRON_HIR_VAR_INVALID;
+    }
+    /* The callee is given the address of a place this one may lie in, or
+     * that may lie in this one (#2542): it reaches the place through that
+     * address, so the place is not this function's own for the call. A
+     * value that is kept by a pin (a list, a map, what a value owns) is
+     * then kept as it is when it is read from a global: the callee that
+     * frees or moves the buffer through the address stops at the pin, where
+     * it went on to read the buffer it had freed. */
+    bool reached = false;
+    if (pins && callee_runs && by_addr && own_place) {
+        for (int j = 0; j < n && !reached; j++)
+            reached = j != i && ops[j] && by_addr[j] &&
+                      places_may_overlap(ctx, e, argument_lent_place(ctx, ops[j], false, 0));
+        if (reached) {
+            is_private = own_element = false;
+            root = IRON_HIR_VAR_INVALID;
+        }
     }
     if (!is_private) {
         /* The element a list stage hands to its function (#2266). The
@@ -2450,12 +2574,17 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
         /* An operand the callee is given the address of and may assign:
          * that frees the held one when the place owns memory and one of
          * the two may lie inside the other. */
-        if (by_addr && by_addr[j] && (!pins || lent_guarded) &&
-            type_needs_drop(ops[j]->type, ctx->program) && places_may_overlap(ctx, e, ops[j]))
+        /* (A receiver that is what `get` of a list lends is compared as
+         * the element it is, also where the method is still handed a copy
+         * of its bytes, #1832: the copy names the same buffers.) */
+        const IronHIR_Expr *given_addr = by_addr && by_addr[j]
+                                         ? argument_lent_place(ctx, ops[j], false, 0) : NULL;
+        if (given_addr && (!pins || lent_guarded) && type_needs_drop(ops[j]->type, ctx->program) &&
+            places_may_overlap(ctx, e, given_addr))
             return HOLD_YES;
         /* The callee may write a number through that address, and would
          * read it back through the pointer it has to the same place. */
-        if (by_addr && by_addr[j] && by_copy && places_may_overlap(ctx, e, ops[j]))
+        if (given_addr && by_copy && places_may_overlap(ctx, e, given_addr))
             return HOLD_YES;
         if (j < i) continue;
         OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx, true, by_copy };
@@ -2471,7 +2600,7 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     /* (The hold of the place a view was read out of parks what is released
      * there; it does not keep the callee from reading a number written
      * there.) */
-    if (!by_copy && !beside_view && !match_subject_needs_hold(ctx, e)) return HOLD_NO;
+    if (!by_copy && !beside_view && !reached && !match_subject_needs_hold(ctx, e)) return HOLD_NO;
     if (kind == HOLD_PLACE || kind == HOLD_LENT || guarded) return HOLD_YES;
     /* A value the callee holds itself needs nothing here. One it does not
      * hold (its copy is not a retain) is copied, unless the copy would run
@@ -2556,7 +2685,7 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
     bool of_element = ae != given;
     HoldKind kind = hold != HOLD_NO && ae && av != IRON_LIR_VALUE_INVALID && ctx->current_block &&
                     !block_is_terminated(ctx->current_block)
-                    ? operand_hold_kind(ctx, ae) : HOLD_NONE;
+                    ? operand_keep_kind(ctx, ae) : HOLD_NONE;
     if (hold == HOLD_PARTS && kind == HOLD_COPY) kind = HOLD_LENT;
     /* The function this copy is made for, when it is the only reason. */
     const char *for_callee = hold == HOLD_FOR_CALLEE && kind == HOLD_COPY ? ctx->hold_callee : NULL;
@@ -6398,6 +6527,9 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * `fs[next()](x)`) is evaluated after the arguments: it is the last
          * operand, and what it runs can free what an argument was read
          * from as a later argument can (#2767). */
+        /* What `get` of a list lends is the element where it lies (#2542). */
+        for (int i = 0; i < expr->call.arg_count; i++)
+            expr->call.args[i] = argument_lent_place(ctx, expr->call.args[i], false, 0);
         int op_count = expr->call.arg_count + 2;
         IronHIR_Expr **ops = NULL;
         arrsetlen(ops, op_count);
@@ -7803,6 +7935,13 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         /* The operands in the order they are evaluated, and which of them
          * the callee is given the address of, for the ones to keep for the
          * call (#1522). */
+        /* What `get` of a list lends is the element where it lies (#2542).
+         * Not the receiver written as the first argument of
+         * `Type.method(x)`. */
+        for (int i = ufcs_static ? 1 : 0; i < expr->method_call.arg_count; i++)
+            expr->method_call.args[i] = argument_lent_place(ctx, expr->method_call.args[i], false, 0);
+        if (!is_static_call)
+            expr->method_call.object = argument_lent_place(ctx, expr->method_call.object, true, 0);
         int mop_count = expr->method_call.arg_count + 1;
         /* A method of the program or of a library, or one reached through
          * an interface: it may change what it was lent (#2007). */
@@ -8205,8 +8344,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             IronLIR_ValueId args[] = {arr, idx};
             return intr_call(ctx, "iron_simd_lane", NULL, args, 2, type, false, span);
         }
-        IronLIR_ValueId ev = iron_lir_get_index(ctx->current_func, ctx->current_block,
-                                                arr, idx, type, span)->id;
+        IronLIR_Instr *elem = iron_lir_get_index(ctx->current_func, ctx->current_block,
+                                                 arr, idx, type, span);
+        if (expr->index.unchecked) elem->index.bounds_unchecked = true;
+        IronLIR_ValueId ev = elem->id;
         if (hold_list) emit_hold_pin(ctx, "$hold_unpin", arr, span);
         return take_from_owned_temp(ctx, &temps, ev, type, NULL, span);
     }

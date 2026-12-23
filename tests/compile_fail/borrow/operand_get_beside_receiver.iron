@@ -1,0 +1,26 @@
+-- #2542: an element is the receiver of a method that replaces its String,
+-- and what `get` lends of the same element is the argument. Built with
+-- the checker off, the argument is the element where the list keeps it,
+-- as `ts[0]` is, and the method reads the String it has just stored (it
+-- read the one it had released).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Token {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = name(n)
+    }
+    func absorb(o: Token) -> Int {
+        self.n += 10
+        self.s = name(self.n)
+        return o.s.upper().len() + o.n
+    }
+}
+//iron:borrow
+func main() {
+    var ts: [Token] = []
+    ts.push(Token(0))
+    val n = ts[0].absorb(ts.get(0))
+    println("{n} {ts.get(0).n}")
+}

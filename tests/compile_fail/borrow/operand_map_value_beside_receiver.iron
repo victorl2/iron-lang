@@ -1,0 +1,26 @@
+-- #2542, the program of the issue: a value a map lends is the receiver of
+-- a method that grows a list of it and an argument of the same call. The
+-- argument has the bytes of the value as they were before the call. Built
+-- with the checker off, what those bytes own is kept for the call and the
+-- growth stops the program (it read freed memory).
+nocopy object Tok {
+    var n: Int
+    init() { self.n = 0 }
+}
+object WA {
+    var tok: Tok
+    var log: [String]
+    init() { self.tok = Tok()
+        self.log = ["first-entry-long-enough-to-be-on-the-heap"] }
+    func eat(o: WA) -> Int {
+        for i in range(40) { self.log.push("pushed-entry-long-enough-for-the-heap-{i}") }
+        return o.log.len() + o.log[0].len()
+    }
+}
+//iron:borrow
+func main() {
+    var m = Map[String, WA]()
+    m.put("a", WA())
+    val x = m.get("a").eat(m.get("a"))
+    println("{x} {m.get("a").log.len()}")
+}

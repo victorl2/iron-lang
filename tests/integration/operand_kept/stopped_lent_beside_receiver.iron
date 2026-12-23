@@ -1,0 +1,38 @@
+-- #2542: an element that owns lists is the receiver of a method that
+-- changes it and an argument of the same call. The method is given the
+-- address of the element and the bytes of the same element; the list is a
+-- local of the caller, which no callee reaches by itself, so nothing was
+-- kept, and the method read the buffer it had grown out of. The call that
+-- is given the address reaches the place: what the argument owns is
+-- pinned as it is for a global. A method that only replaces a String goes
+-- on and reads the String it was given; growing a list stops the program.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Bag {
+    var notes: [String]
+    var tag: String
+    var n: Int
+    init(i: Int) {
+        self.notes = [name(i)]
+        self.tag = name(i + 1)
+        self.n = 0
+    }
+    func retag(o: Bag) -> Int {
+        self.n += 1
+        self.tag = name(self.n + 20)
+        return o.tag.upper().len() + o.notes[0].upper().len()
+    }
+    func absorb(o: Bag) -> Int {
+        val r = o.notes.len()
+        for k in range(40) { self.notes.push(name(k)) }
+        return r + o.notes[0].upper().len()
+    }
+}
+func main() {
+    var xs: [Bag] = []
+    xs.push(Bag(0))
+    xs.push(Bag(1))
+    println("{xs[0].retag(xs[0])} {xs[0].tag}")
+    println("before")
+    println("{xs[0].absorb(xs[0])}")
+    println("not reached")
+}
