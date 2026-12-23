@@ -4661,6 +4661,21 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "optional_ptr_lent_matrix (OK|SKIPPED)")
     endif()
+    # An element lent to a pointer parameter is held while the later
+    # arguments run (#2791): what is lent by who takes the pointer and what
+    # the argument after it does, with `*T` and with `?*T`, built in the
+    # default mode and run under valgrind. An argument that changes the
+    # list stops the program at the pin; a near miss runs to its end. One
+    # program pair in eleven here; the whole matrix (matrix.py without
+    # --stride) when the hold of an operand changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_pointer_operand_held_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/pointer_operand_held/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/pointer_operand_held_matrix -j 4 --stride 11)
+        set_tests_properties(test_pointer_operand_held_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "pointer_operand_held_matrix (OK|SKIPPED)")
+    endif()
     # The copy a loop over an array of fixed size or a bounded vector reads
     # owns what it copied (#2136): every kind of element such a copy is
     # made for, by container, where the array is, the route of the change,

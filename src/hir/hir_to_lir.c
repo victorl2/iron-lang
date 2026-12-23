@@ -3310,10 +3310,9 @@ static bool later_operand_frees(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n, 
     return false;
 }
 
-static void hold_address_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwned **pins,
-                                 IronHIR_Expr **ops, int n, int i, IronLIR_ValueId place,
-                                 Iron_Span span) {
-    IronHIR_Expr *e = i >= 0 && i < n ? ops[i] : NULL;
+static void hold_address_place(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwned **pins,
+                               IronHIR_Expr **ops, int n, int i, IronHIR_Expr *e,
+                               IronLIR_ValueId place, Iron_Span span) {
     if (!e || place == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
         block_is_terminated(ctx->current_block))
         return;
@@ -3364,6 +3363,34 @@ static void hold_address_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwn
         }
         v = below;
     }
+}
+
+static void hold_address_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwned **pins,
+                                 IronHIR_Expr **ops, int n, int i, IronLIR_ValueId place,
+                                 Iron_Span span) {
+    hold_address_place(ctx, temps, pins, ops, n, i, i >= 0 && i < n ? ops[i] : NULL, place, span);
+}
+
+/* An argument that supplies the address of a place to a `*T` or `?*T`
+ * parameter (manual 6.4) is given by address as well: the pointer is made
+ * when the operand is evaluated, out of the header of each list the place
+ * lies in, and the call pins the list only when it is made (emit_c.c, "List
+ * element borrows"). A later operand that grows the list left the pointer
+ * in the buffer the list had moved out of, and the callee read freed memory
+ * (#2791). The place is kept as the place of a `var` argument is: its lists
+ * are pinned until the later operands have run, and a later operand that
+ * changes one stops the program. */
+static void hold_pointer_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwned **pins,
+                                 IronHIR_Expr **ops, int n, int i, IronLIR_ValueId pointer,
+                                 Iron_Span span) {
+    IronHIR_Expr *e = i >= 0 && i < n ? ops[i] : NULL;
+    IronLIR_Func *fn = ctx->current_func;
+    if (!e || e->kind != IRON_HIR_EXPR_ADDR_OF || !e->addr_of.target ||
+        pointer == IRON_LIR_VALUE_INVALID || pointer >= (IronLIR_ValueId)arrlen(fn->value_table))
+        return;
+    IronLIR_Instr *d = fn->value_table[pointer];
+    if (!d || d->kind != IRON_LIR_ADDR_OF) return;
+    hold_address_place(ctx, temps, pins, ops, n, i, e->addr_of.target, d->addr_of.target, span);
 }
 
 /* A field or element read off an owned temporary (`make_probe().name`,
@@ -6076,6 +6103,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             IronLIR_ValueId slot = av;
             /* A parameter that is lent its argument takes the address too. */
             if (lent) hold_address_operand(ctx, &temps, &addr_pins, ops, op_count, i + 1, av, span);
+            hold_pointer_operand(ctx, &temps, &addr_pins, ops, op_count, i + 1, av, span);
             av = note_operand(ctx, &temps, expr->call.args[i], av,
                               operand_needs_hold_for(ctx, ops, op_count, i + 1, callee_is_value, op_by_addr,
                                                      func_runs_program_code(callee_hf),
@@ -7605,6 +7633,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 iface_sig && pi > 0 && pi <= iface_sig->param_count &&
                 iron_type_lent_part(((Iron_Param *)iface_sig->params[pi - 1])->resolved_type))
                 hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, i + 1, av, span);
+            hold_pointer_operand(ctx, &temps, &addr_pins, mops, mop_count, i + 1, av, span);
             av = note_operand(ctx, &temps, ae, av,
                               operand_needs_hold_for(ctx, mops, mop_count, i + 1, false, mop_by_addr,
                                                      method_runs,
