@@ -5465,6 +5465,22 @@ def area_viewwrite(g):
     again after the write (`retake`), the view is of a part of an element
     of the `twin` list, the view that is read is of the `whole` list.
 
+    `via` (#2436): the write is a statement (`stmt`) or is made by what is
+    `given` the writable view: a function with a name (`func`), a lambda
+    bound to a `val` (`lambda`), a method (`method`), a function held as a
+    value (`value`). A writable view given for a `ViewMut` parameter is a
+    write of an element whatever the function does, on every build, so the
+    near misses `other` and `scalar` are not near misses of `given`; its
+    own is `lent`, the view given to a function that takes a read-only
+    `View`. The writer `result` gives the view to the function it is the
+    result of, so with it `other` and `scalar` are breaks too
+    (`resultgiven`) and `lent` is not drawn.
+
+    `helper` (#2436): the view of the `items` is the result of a function
+    that is given a view of the whole list. The caller holds it as a view
+    of something under the list, which a write of any part of an element
+    ends: `other` and `scalar` are not its near misses.
+
     `ro`: a write through a read-only `View` (held by a `val`, a `var`, a
     parameter, made in the statement, the read-only form of a writable
     one): a field, a number, a list of the element added to, an element of
@@ -5547,7 +5563,29 @@ def area_viewwrite(g):
         write = 'part'
     if near in ('before', 'retake'):
         shape = 'after'
-    g.tag('viewwrite', where, writer, part, taken, write, shape, near or 'breaks')
+    # Who writes (#2436). Drawn from a copy of the stream, so the other
+    # draws of a seed are the ones they were before.
+    side = random.Random()
+    side.setstate(g.rng.getstate())
+    via = 'given' if side.random() < 0.35 else 'stmt'
+    how = side.choice(('func', 'func', 'lambda', 'method', 'value'))
+    if via == 'given' and near in ('other', 'scalar'):
+        near = 'lent' if writer != 'result' else 'before'
+        shape = 'after' if near == 'before' else shape
+    if via == 'given' and near == 'retake' and writer == 'param':
+        # with the checker on, a view of a part of a view parameter that is
+        # taken again after the call is the clash of the caller (#2736)
+        near = 'before'
+    helper = part == 'items' and near != 'whole' and side.random() < 0.2
+    if helper and near in ('other', 'scalar'):
+        near = 'before'
+        shape = 'after'
+    resultgiven = via == 'stmt' and writer == 'result' and near in ('other', 'scalar')
+    g.tag('viewwrite', where, writer, part, taken, write, shape,
+          'resultgiven' if resultgiven else near or 'breaks')
+    g.tag(via, *((how,) if via == 'given' and near != 'lent' else ()))
+    if helper:
+        g.tag('helper')
 
     stmts = []
     if writer in ('val', 'var'):
@@ -5576,6 +5614,11 @@ def area_viewwrite(g):
         take = f'{L}.view()' if writer in ('stmt', 'param') and taken == 'list' and writer == 'stmt' else \
                (f'{base}.as_view()' if taken == 'writer' else f'{L}.view()')
         read = 'println("{v[0].n} {v.len()}")'
+    elif helper:
+        top(g, 'func vwitems(w: View[VWIn]) -> View[String] {\n    return w[0].items.view()\n}')
+        take = f'vwitems({base}.as_view())' if taken == 'writer' and near != 'twin' else \
+               f'vwitems({base}.view())'
+        read = 'println(v[0])'
     elif part == 'items':
         take = f'{base}[0].items.view()'
         read = 'println(v[0])'
@@ -5595,6 +5638,24 @@ def area_viewwrite(g):
         change = f'{W}[0].items = [vwname(5)]'
     else:
         change = f'{W}[0].label = vwname(5)'
+    if via == 'given' and near == 'lent':
+        top(g, 'func vwlook(w: View[VWIn]) -> Int {\n    return w[0].n + w.len()\n}')
+        change = f'println("{{vwlook({W})}}")'
+    elif via == 'given':
+        body = change.replace(W + '[0]', 'w[0]')
+        if how == 'lambda':
+            stmts.insert(0, 'val vwput = func(w: ViewMut[VWIn]) {\n    ' + body + '\n}')
+            change = f'vwput({W})'
+        elif how == 'method':
+            top(g, 'object VWTool {\n    val k: Int\n    func put(w: ViewMut[VWIn]) {\n        '
+                   + body + '\n    }\n}')
+            stmts.insert(0, 'var vwtool = VWTool(1)')
+            change = f'vwtool.put({W})'
+        else:
+            top(g, 'func vwput(w: ViewMut[VWIn]) {\n    ' + body + '\n}')
+            if how == 'value':
+                stmts.insert(0, 'val vwputv = vwput')
+            change = f'vwputv({W})' if how == 'value' else f'vwput({W})'
     if shape == 'loop':
         stmts.append('for i in range(2) {\n    ' + read + '\n    ' + change + '\n}')
     elif near == 'before':
@@ -5614,7 +5675,7 @@ def area_viewwrite(g):
             b.line(x)
     b.line(f'println("{{{L}[0].label}} {{{L}[0].items[0]}} {{{L}[0].n}}")')
     b.line(f'println("{{{T}.len()}}")')
-    g.safe = near is not None
+    g.safe = near is not None and not resultgiven
     g.must = False
     g.expect = 'safe' if g.safe else 'always'
     g.code = 'E0370'

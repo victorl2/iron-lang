@@ -1,0 +1,23 @@
+-- A view of a part of an element is read after the writable view of the
+-- list was given to a function (#2436): E0370 on every build, whatever the
+-- function does, as when the list is given to a `var` parameter. Before, a
+-- default build accepted it and the read was of freed memory.
+-- Here it is given to a lambda bound to a `val`, in a loop.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+    }
+}
+func main() {
+    var gs = [In(1), In(2)]
+    val put = func(w: ViewMut[In]) { w[0] = In(7) }
+    val v = gs[0].label.bytes()
+    for i in range(2) {
+        println("{v[0]}")
+        put(gs.view_mut())
+    }
+}

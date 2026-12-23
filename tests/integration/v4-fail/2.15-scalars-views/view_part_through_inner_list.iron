@@ -1,0 +1,19 @@
+-- A view that a function returned for a view of the list is read after an
+-- element of a list inside an element was assigned through a writable
+-- view taken through a view variable (`m[0].items.view_mut()[0] = x`):
+-- E0370 on every build (#2436). The view the function returned may be a
+-- view of something under any element. Before, it was accepted in every
+-- mode and the read was of freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var items: [String]
+    init(i: Int) { self.items = [name(i)] }
+}
+func deep(g: View[In]) -> Bytes { return g[0].items[0].bytes() }
+func main() {
+    var gs = [In(1), In(2)]
+    var m = gs.view_mut()
+    val v = deep(m.as_view())
+    m[0].items.view_mut()[0] = name(3)
+    println("{v[0]}")
+}

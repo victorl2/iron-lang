@@ -3423,6 +3423,21 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_change_matrix (OK|SKIPPED)")
 
+    # The matrix of #2436: a writable view given to a function is a write
+    # of an element whatever the function does. How the view is held by
+    # what it is given to (a function, a generic one, a lambda, a function
+    # value, a method, an interface, an init, ...), under a view of a part
+    # of an element that is read afterwards: E0370 in every mode. The near
+    # misses (the view read before, the read-only twin of the callee, a
+    # view of the whole list) are accepted and run clean under valgrind.
+    add_test(NAME test_view_given_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/view_given_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_view_given_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "view_given_matrix (OK|SKIPPED)")
+
     # The result cache against the same files (#959): a check without the
     # cache, a cold one and a warm one show the same thing.
     add_test(NAME test_borrow_cache_whole_corpus
@@ -4388,7 +4403,9 @@ if(Python3_EXECUTABLE)
     # another part written, the view taken again, the twin list, a view of
     # the whole list, the writable twin of the read-only write) are
     # accepted in every mode and run clean under valgrind. Seeds of their
-    # own.
+    # own. The write is a statement or is made by what is given the
+    # writable view (#2436: a function, a lambda, a method, a function
+    # value), whose near miss is the view lent to a `View` parameter.
     if(IRON_MATCHHELD_VALGRIND)
         add_test(NAME prog_fuzz_borrow_viewwrite
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
