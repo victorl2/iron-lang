@@ -541,6 +541,50 @@ func rda(v: [Shape; 2], f: func() -> Void) -> Int {
         k += 1
     })
 """),
+    # A place that `is` narrowed to the implementor is assigned by name,
+    # outside every method of the implementor: a field of the receiver of
+    # another object's method, and a local given to a `var` parameter by a
+    # later argument of the call that reads it.
+    "narrowed_field": (2876, "small", """object World {
+    var shape: Shape
+    init() { self.shape = Circle(3) }
+    func poke() {
+        if self.shape is Circle {
+            self.shape.r += 100
+            self.shape.xs[0] = 70
+        }
+    }
+}
+var w = World()
+""", """    println("direct {w.shape.total()}")
+    println("callee {through(w.shape, func() { w.poke() })}")
+"""),
+    "narrowed_field_large": (2876, "large", """object World {
+    var shape: Shape
+    init() { self.shape = Circle(3) }
+    func poke() {
+        if self.shape is Circle {
+            self.shape.r += 100
+            self.shape.xs[0] = 70
+        }
+    }
+}
+var w = World()
+""", """    println("direct {w.shape.total()}")
+    println("callee {through(w.shape, func() { w.poke() })}")
+"""),
+    "narrowed_local_var_parameter": (2876, "small", """func two(s: Shape, n: Int) -> Int { return s.total() }
+func poke(var c: Circle) -> Int {
+    c.r += 100
+    c.xs[0] = 70
+    return 0
+}
+""", """    var s: Shape = Circle(3)
+    println("direct {s.total()}")
+    if s is Circle {
+        println("callee {two(s, poke(s))}")
+    }
+"""),
     "for_array": (2398, "small", "var arr: [Shape; 2] = [Circle(3), Dot(4)]\n", """    var k = 0
     for x in arr {
         if k == 0 {

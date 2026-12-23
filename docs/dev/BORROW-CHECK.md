@@ -8343,9 +8343,15 @@ it was and the row as it is now: `73` for a value that was `6` and is
 - **Why the method and not the store.** The table of the issue has writes
   of a number into a list of numbers. A check at every element store of
   every program is what option B of the issue costs; the fields of an
-  implementor are reached only through its methods when the value is in a
+  implementor are reached through its methods when the value is in a
   place of the interface type (the binding of a type match is not
-  assignable), so the methods are where every such write goes through.
+  assignable), so the methods are where such a write goes through. One
+  way round them is left, found by the fifth probing pass: a field of a
+  receiver or a local that `is` narrowed to the implementor is assigned
+  by name (`if self.shape is Circle { self.shape.xs[0] = 70 }` in a method
+  of the object that holds the value; a narrowed local given to a `var`
+  parameter of the implementor's type). A global is not narrowed (E0348).
+  It is listed below.
 - **What it does not reach**, each a cell of the matrix that is held to
   the mix it reads today (`GAPS`, `gap_<name>_issue_<n>`), on the issue
   that holds it: a plain object lent by value, whose fields are assigned
@@ -8358,7 +8364,8 @@ it was and the row as it is now: `73` for a value that was `6` and is
   pointer `unwrap()` gave before the value was lent, a readonly method
   that writes the cell of a `Box` and is called directly on the lent
   value (it is given its receiver by value and has no address to ask
-  about) (#2876); the variable of a loop over an
+  about), a place narrowed by `is` that is written by name outside the
+  implementor's methods (#2876); the variable of a loop over an
   array of fixed size or a bounded vector (#2398); what `Map.get` hands
   out (#1832); a concrete object converted at the call (#2572). Some
   statements ask where they need not (#2878): a part that holds a list
@@ -8366,18 +8373,23 @@ it was and the row as it is now: `73` for a value that was `6` and is
   in it, a copy of an object that owns a list which a reader returned
   and the method then changes (`get` on a list of lists does share the
   inner list, #1982), a method of an interface value in the receiver
-  whose list-owning implementor is large.
+  whose list-owning implementor is large, a list a stage, a slice,
+  `keys()` or `values()` made that is then changed, a stage that reads
+  over a list of lists or of objects that own one, a number, an enum or a
+  tuple that is optional or a field of the receiver given to a `var`
+  parameter, `push` on a bounded vector of parts that own a list, a
+  read-only view of a list of the receiver.
 - **The gate.** `tests/integration/lent_list_changed/matrix.py`
   (`test_lent_list_changed_matrix` runs one program in thirteen of the
   first group and all of the others): size of the implementor by what it
   owns by where the value is kept by the route of the change by the
   change (2,808 programs); the ways a method reaches the write or only
   reads, for a global and an element of a list (`WAYS`, 188); a method
-  that starts the lend itself (`SELF_LENDS`, 10); the known gaps (12).
+  that starts the lend itself (`SELF_LENDS`, 10); the known gaps (15).
   Each prints a direct read before the call and what the callee read: 622
   must stop with the message, 54 stop at the pin of a `Box` as before,
-  2,330 run and the callee reads what the direct read gave, 12 are held
-  to the other value they read today (3,018 programs). With main's compiler 432 of the 540
+  2,330 run and the callee reads what the direct read gave, 15 are held
+  to the other value they read today (3,021 programs). With main's compiler 432 of the 540
   must-stop programs of the first group read a mix. Run the whole matrix
   after a change to the hold of an interface value, to
   `emit_fn_change_scan` or to the record. The generator knows the stop
