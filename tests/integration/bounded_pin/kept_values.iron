@@ -1,0 +1,89 @@
+-- #2483: what goes on running. The element given by address stays in its
+-- vector, with the value it had or with another one: the call reads what
+-- is in the slot.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object El {
+    var n: Int
+    var note: String
+    var xs: [Int]
+    init(k: Int) { self.n = k  self.note = name(k)  self.xs = [k, k, k] }
+    func go(c: Int) -> Int {
+        change(c)
+        self.n += 1
+        return self.n + self.xs.sum() + self.note.len()
+    }
+    -- a call under a call on the same vector
+    func twice() -> Int {
+        self.n += 1
+        return self.n + gv[0].go(0)
+    }
+    -- leaves early, under a call that is pinned
+    func early(c: Int) -> Int {
+        if c > 0 { return -1 }
+        self.n += 1
+        return self.n
+    }
+    func deep(d: Int) -> Int {
+        self.n += 1
+        if d == 0 { return self.n }
+        return gv[d % 2].deep(d - 1)
+    }
+}
+var gv: [El; <=4] = [El(1), El(2), El(3)]
+var gw: [El; <=4] = [El(7)]
+func change(c: Int) {
+    if c == 1 { gv.pop() }                       -- a later element
+    if c == 2 { gv.remove(0) }                   -- the one before: the next takes the slot
+    if c == 3 { gv.insert(0, El(9)) }            -- the one before takes the slot
+    if c == 4 { gv.reverse() }
+    if c == 5 { gv[1] = El(10) }                 -- another value in the slot
+    if c == 6 { gv.push(El(6)) }
+    if c == 7 { gw.clear() }                     -- another vector
+    if c == 8 { gv = [El(20), El(21)] }          -- as long as the element needs
+}
+func bump(var e: El, c: Int) -> Int {
+    change(c)
+    e.n += 1
+    return e.n + e.xs.sum()
+}
+func peek(p: *El, c: Int) -> Int {
+    change(c)
+    return p.n + p.xs.sum()
+}
+func both(a: *El, b: *El) -> Int { return a.n + b.n }
+func later(p: *El, c: Int) -> Int { return p.n + p.xs.sum() }
+func changed(c: Int) -> Int {
+    change(c)
+    return c
+}
+func reset() { gv = [El(1), El(2), El(3)] }
+func main() {
+    var c = 0
+    while c <= 8 {
+        reset()
+        println("recv {c}: {gv[1].go(c)} len {gv.len()}")
+        reset()
+        println("var {c}: {bump(gv[1], c)} len {gv.len()}")
+        reset()
+        println("ptr {c}: {peek(gv[1], c)} len {gv.len()}")
+        reset()
+        println("later {c}: {later(gv[1], changed(c))} len {gv.len()}")
+        c += 1
+    }
+    reset()
+    println("nested: {gv[1].twice()}")
+    println("two: {both(gv[0], gv[2])}")
+    println("early: {gv[2].early(1)} {gv[2].early(0)}")
+    -- more calls on the way than the table of pins holds in place
+    println("deep: {gv[0].deep(80)}")
+    -- every pin was let go: the vector is emptied without a stop
+    var i = 0
+    var total = 0
+    while i < 200 {
+        total += gv[i % 3].go(0)
+        i += 1
+    }
+    gv.clear()
+    gw.clear()
+    println("total {total} len {gv.len()}")
+}

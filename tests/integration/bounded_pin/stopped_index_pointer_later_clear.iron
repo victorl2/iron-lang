@@ -1,0 +1,21 @@
+-- #2483: the same with clear(), and with the vector in an element of a
+-- list: the callee printed an empty line.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i) }
+}
+object Row {
+    var v: [Holder; <=4]
+    init() { self.v = [Holder(1), Holder(2)] }
+}
+var rows: [Row] = [Row(), Row()]
+func two(p: *Holder, n: Int) { println(p.note.upper()) }
+func wipe() -> Int {
+    rows[0].v.clear()
+    return 1
+}
+func main() {
+    println("before")
+    two(rows[0].v[0], wipe())
+}

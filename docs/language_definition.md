@@ -4072,6 +4072,28 @@ such a list: its address is allowed only directly as a call argument too
 (`E0330`), and the pointer lives for that call.
 <!-- /unreleased -->
 
+<!-- unreleased -->
+**Elements of a bounded vector.** A bounded vector keeps its elements
+inline, so nothing moves when it changes, and a method that changes its
+receiver, a `var` parameter and a `*T` or `?*T` parameter are given the
+address of the element where it lies (`v[i].fill(q)`, `bump(v[i])`,
+`show(v[i])`, and the same for a place inside the element). The element
+has to stay in the vector for as long as the call runs. Code the call
+runs may reach the vector under another name; when it leaves the vector
+with no element at that index (`pop()`, `remove(i)`, `clear()`, a shorter
+vector assigned to it, or the object, the optional or the outer vector it
+lies in replaced by one whose vector is shorter), the program stops with
+`an element left its bounded vector while a call that uses it is running`:
+the call would go on with the bytes of no element. A later argument of
+the same call that does it stops the program when the call is made
+(`index out of bounds`). A change that leaves an element at that index
+does not stop, and the call sees the value that is there: an element
+before it removed or inserted, the vector reversed, the element assigned,
+a vector at least as long assigned. With the borrow checker on, a change
+of the vector the checker can see under the call is `E0377` (section
+6.9.7).
+<!-- /unreleased -->
+
 **Receivers.** A method called on a `shared` object read out of a field,
 a list or a global keeps the object alive until the method returns, even
 if the method drops the last other handle.

@@ -476,8 +476,11 @@ struct IronLIR_Instr {
              * place that other code can reach, and the callee may leave a
              * place null: the optional is pinned for the call, and a write
              * that leaves it null stops the program
-             * (iron_lir_optional_place_below, IRON_OPT_PIN_CHECK_IN). An
-             * argument past the 64th is not marked and is pinned always. */
+             * (iron_lir_pinned_place_below, IRON_OPT_PIN_CHECK). The same
+             * for an address in an element of a bounded vector, also when
+             * the argument is a pointer made from the place, and a callee
+             * that may shorten a vector (#2483). An argument past the 64th
+             * is not marked and is pinned always. */
             uint64_t        pin_opt_mask;
             /* 2026-07 remediation (ARENA-10 arena-OOM panic name): when the
              * call is an Arena ctor stub (arena_new / arena_new_threadsafe /
@@ -1238,17 +1241,23 @@ void iron_lir_module_add_extern(IronLIR_Module *mod,
                                 Iron_Type **param_types, int param_count,
                                 Iron_Type *return_type);
 
-/* The optional place a by-address operand reaches its storage through
- * (#2336): `v` names a place (the receiver of a method that changes it, a
- * `var` argument), and going down from it through fields of objects and
- * tuples held by value and elements of fixed and bounded arrays the next
- * step is the value of an optional (`T?` read as `T` where a null check
- * narrowed it). Returns the value that names the optional, and
+/* The next place on the way of a by-address operand to its storage whose
+ * value may cease to be there while the operand is in use (#2336, #2483):
+ * `v` names a place (the receiver of a method that changes it, a `var`
+ * argument, the place a pointer argument was made from), and going down
+ * from it through fields of objects and tuples held by value and elements
+ * of fixed arrays the next step is
+ *   - the value of an optional (`T?` read as `T` where a null check
+ *     narrowed it): returns the value that names the optional, with
+ *     `*element` IRON_LIR_VALUE_INVALID;
+ *   - an element of a bounded vector: returns the value that names the
+ *     vector, with `*element` the GET_INDEX that reads the element.
  * IRON_LIR_VALUE_INVALID when there is none on the way: the walk ends at
  * a handle, a pointer, an element of a list that grows, an interface
  * value read as its implementor, and at anything that is not a place.
- * Call it again with the result for an optional the first one lies in. */
-IronLIR_ValueId iron_lir_optional_place_below(IronLIR_Func *fn, IronLIR_ValueId v);
+ * Call it again with the result for the next one the first lies in. */
+IronLIR_ValueId iron_lir_pinned_place_below(IronLIR_Func *fn, IronLIR_ValueId v,
+                                            IronLIR_ValueId *element);
 /* Whether `in` writes a value whose bytes may hold the flag of an
  * optional (iron_type_stores_optional) to a place a call could have
  * pinned: not a field of the object an `init` is making, and not a local

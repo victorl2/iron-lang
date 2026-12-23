@@ -1,0 +1,16 @@
+-- #2483: the element is given to a pointer parameter and the callee pops
+-- it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i) }
+}
+var bv: [Holder; <=4] = [Holder(1), Holder(2)]
+func show(p: *Holder) -> String {
+    bv.pop()
+    return p.note.upper()
+}
+func main() {
+    println("before")
+    println(show(bv[1]))
+}

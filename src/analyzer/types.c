@@ -1189,6 +1189,9 @@ static bool stores_optional(const Iron_Type *t, const Iron_Type **path, int dept
             return true;
         case IRON_TYPE_ARRAY:
             if (t->array.size < 0 && !t->array.is_bounded) return false;
+            /* The length of a bounded vector says which of its elements
+             * are there, as the flag of an optional does (#2483). */
+            if (t->array.is_bounded) return true;
             return stores_optional(t->array.elem, path, depth + 1);
         case IRON_TYPE_TUPLE:
             if (!t->tuple.elem_types) return true;

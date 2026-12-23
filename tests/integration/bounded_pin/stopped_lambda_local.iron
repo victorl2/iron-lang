@@ -1,0 +1,16 @@
+-- #2483: a local vector that a lambda shares; the method runs the lambda.
+object El {
+    var n: Int
+    var xs: [Int]
+    init(k: Int) { self.n = k  self.xs = [k, k, k] }
+    func go(f: func() -> Void) -> Int {
+        f()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+}
+func main() {
+    var v: [El; <=4] = [El(1), El(2)]
+    println("before")
+    println("{v[1].go(func() { v.pop() })}")
+}

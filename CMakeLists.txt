@@ -2151,6 +2151,31 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "optional_pin_matrix (OK|SKIPPED)")
     endif()
+    # An element that leaves its bounded vector under a call that was given
+    # its address (#2483): the program stops, under valgrind.
+    if(NOT WIN32)
+        add_test(
+            NAME test_bounded_pin_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/bounded_pin_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_bounded_pin_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "bounded_pin_memcheck (OK|SKIPPED)")
+    endif()
+    # The same, generated (#2483): where the vector is, how the call is
+    # given the element, what is done to the vector, what the element
+    # owns. A stop exactly where the element is no longer in the vector
+    # under the call, the computed output everywhere else.
+    if(NOT WIN32)
+        add_test(
+            NAME test_bounded_pin_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/bounded_pin_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_bounded_pin_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 3000
+            PASS_REGULAR_EXPRESSION "bounded_pin_matrix (OK|SKIPPED)")
+    endif()
     # Elements of a bounded vector shifted or handed out under a reader
     # that holds one by its address (#2045): every sequence of one or two
     # operations against each kind of reader, the output a model predicts

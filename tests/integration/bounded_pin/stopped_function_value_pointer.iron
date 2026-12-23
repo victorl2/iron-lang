@@ -1,0 +1,17 @@
+-- #2483: the element is given to a pointer parameter of a function that
+-- is called as a value.
+object El {
+    var n: Int
+    var xs: [Int]
+    init(k: Int) { self.n = k  self.xs = [k, k, k] }
+}
+var gv: [El; <=4] = [El(1), El(2)]
+func peek(e: *El) -> Int {
+    gv.clear()
+    return e.n + e.xs.sum()
+}
+func main() {
+    val f = peek
+    println("before")
+    println("{f(gv[1])}")
+}

@@ -1,0 +1,12 @@
+-- #2483: an element that is a number: no memory is released, and the
+-- callee would count on in a slot that holds no element.
+var nums: [Int; <=4] = [1, 2]
+func inc(var x: Int) -> Int {
+    nums.clear()
+    x += 1
+    return x
+}
+func main() {
+    println("before")
+    println("{inc(nums[1])}")
+}

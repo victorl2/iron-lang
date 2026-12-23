@@ -275,22 +275,23 @@ static bool addr_is_pinned(const void *buf, int kind) {
  * given another value). The first pins are kept in place; a deeper nest
  * of calls moves to the heap and gives the memory back when the nest is
  * that shallow again. */
-#define IRON_OPT_PINS_INLINE 32
+/* (`need` of an entry: iron_runtime.h.) */
 _Thread_local uint32_t iron_opt_pin_count;
-static _Thread_local const void *s_opt_first[IRON_OPT_PINS_INLINE];
-static _Thread_local const void **s_opt_more;
+_Thread_local IronOptPin iron_opt_pins_first[IRON_OPT_PINS_INLINE];
+static _Thread_local IronOptPin *s_opt_more;
 static _Thread_local uint32_t s_opt_more_cap;
+static _Thread_local bool s_opt_hit_element;
 
-static const void **opt_pin_slot(uint32_t i) {
-    return i < IRON_OPT_PINS_INLINE ? &s_opt_first[i] : &s_opt_more[i - IRON_OPT_PINS_INLINE];
+static IronOptPin *opt_pin_slot(uint32_t i) {
+    return i < IRON_OPT_PINS_INLINE ? &iron_opt_pins_first[i] : &s_opt_more[i - IRON_OPT_PINS_INLINE];
 }
 
-void iron_opt_pin(const void *flag) {
-    if (!flag) return;
-    /* The place holds no value already: an operand that ran after the
-     * place was read left it null, and the call would start on the bytes
-     * of no value. */
-    if (!*(const volatile unsigned char *)flag) iron_opt_pinned_panic();
+static bool opt_pin_gone(const IronOptPin *p) {
+    if (p->need) return *(const volatile uint32_t *)p->flag < p->need;
+    return !*(const volatile unsigned char *)p->flag;
+}
+
+void iron_opt_pin_slow(const void *flag, uint32_t need) {
     uint32_t n = iron_opt_pin_count;
     if (n >= IRON_OPT_PINS_INLINE && n - IRON_OPT_PINS_INLINE == s_opt_more_cap) {
         uint32_t cap = s_opt_more_cap ? s_opt_more_cap * 2 : 64;
@@ -299,15 +300,31 @@ void iron_opt_pin(const void *flag) {
         s_opt_more = m;
         s_opt_more_cap = cap;
     }
-    *opt_pin_slot(n) = flag;
+    IronOptPin *p = opt_pin_slot(n);
+    p->flag = flag;
+    p->need = need;
     iron_opt_pin_count = n + 1;
 }
 
-void iron_opt_unpin(const void *flag) {
+void iron_opt_pin(const void *flag) {
+    if (!flag) return;
+    /* The place holds no value already: an operand that ran after the
+     * place was read left it null, and the call would start on the bytes
+     * of no value. */
+    if (!*(const volatile unsigned char *)flag) {
+        s_opt_hit_element = false;
+        iron_opt_pinned_panic();
+    }
+    iron_opt_pin_slow(flag, 0);
+}
+
+/* The entry is not the last one, or the nest of calls is deeper than the
+ * entries kept in place. */
+void iron_opt_unpin_slow(const void *flag) {
     if (!flag) return;
     uint32_t n = iron_opt_pin_count;
     for (uint32_t i = n; i > 0; i--) {
-        if (*opt_pin_slot(i - 1) != flag) continue;
+        if (opt_pin_slot(i - 1)->flag != flag) continue;
         for (uint32_t k = i; k < n; k++) *opt_pin_slot(k - 1) = *opt_pin_slot(k);
         iron_opt_pin_count = --n;
         break;
@@ -319,13 +336,26 @@ void iron_opt_unpin(const void *flag) {
     }
 }
 
-/* Is an optional this thread has pinned null now? Asked after a write
- * that may have cleared its flag. */
+/* Is an optional this thread has pinned null now, or an element it has
+ * pinned no longer in its vector? Asked after a write that may have
+ * cleared the flag or lowered the length. */
 bool iron_opt_pinned_null(void) {
-    uint32_t n = iron_opt_pin_count;
-    for (uint32_t i = 0; i < n; i++)
-        if (!*(const volatile unsigned char *)*opt_pin_slot(i)) return true;
+    /* The newest first: a call pins what its operand lies in from the
+     * operand outwards, so of an element and the optional its vector is
+     * in, both gone with one write, the optional is the one named. */
+    for (uint32_t i = iron_opt_pin_count; i > 0; i--) {
+        const IronOptPin *p = opt_pin_slot(i - 1);
+        if (!opt_pin_gone(p)) continue;
+        s_opt_hit_element = p->need != 0;
+        return true;
+    }
     return false;
+}
+
+/* Whether what the last check of this thread found gone was an element of
+ * a bounded vector (for the text of the panic). */
+bool iron_opt_pinned_was_element(void) {
+    return s_opt_hit_element;
 }
 
 static IronRowRef *s_rows;

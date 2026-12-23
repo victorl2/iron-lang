@@ -1188,6 +1188,27 @@ void iron_recv_pinned_panic(void) {
 void iron_opt_pinned_panic(void) {
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    /* An element left its bounded vector while a call given its address
+     * was running (#2483): `pop()`, `remove(i)`, `clear()`, or a shorter
+     * vector written over the vector or over what it lies in. */
+    if (iron_opt_pinned_was_element()) {
+        if (iron_in_destructor) {
+            iron_destructor_panic_rule("an element left its bounded vector while a call that uses it is running", NULL, 0, "B3");
+        }
+        if (s_iron_panic_format == 1) {
+            fputs("{\"panic\":\"element_left_vector\"}\n", stderr);
+        } else {
+            fputs("iron: an element left its bounded vector while a call that uses it is running\n", stderr);
+            fputs("  a method called on the element, or a call given it as a `var` or a pointer\n"
+                  "  argument, is still running; the vector must keep the element until the\n"
+                  "  call returns (bind the value first: `val v = vector[i]`, or shorten the\n"
+                  "  vector afterwards)\n", stderr);
+        }
+        iron_borrow_audit_note(NULL, 0, "B3");
+        fflush(stdout);
+        fflush(stderr);
+        abort();
+    }
     if (iron_in_destructor) {
         iron_destructor_panic_rule("a value was set to null while a call that changes it is running", NULL, 0, "B3");
     }

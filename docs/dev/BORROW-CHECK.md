@@ -4189,8 +4189,10 @@ before the pointer is made and again after the call, a private list.
 As for a receiver, every list on the way is pinned, so a later argument
 that grows the outer list of `xss[0][1]` stops as well although the inner
 buffer stays where it is, and an element of a list of interface values is
-held the same way. Not held: an element of a bounded vector, which does
-not move and whose `pop()` and `clear()` look for no hold (#2483), the
+held the same way. An element of a bounded vector does not move and has
+no such hold: its index is checked again when the call is made, and the
+call pins it ("An element of a bounded vector given by address", #2483).
+Not held: the
 value of a null-checked optional place given to a pointer parameter
 (#2806), and an element reached through a view, which carries no list to
 pin (#2821). `prog_fuzz.py borrow` with `PF_BORROW_AREAS=operand` draws
@@ -4306,6 +4308,128 @@ outside its own locals
 (`pinned_*`: the flag's address pushed on the thread's list of pins
 and popped, no lock); one load of the thread's pin count after each
 store of such a value.
+
+**An element of a bounded vector given by address (#2483).** A bounded
+vector keeps its elements inline (`{ uint32_t len; T data[N]; }`), so a
+method that changes its receiver, a `var` parameter and a pointer
+parameter given `v[i]`, or a place inside it, work at an address in the
+vector. Nothing moves there, which is why neither the pin of a list
+(#543) nor the hold of an operand given by address (#2008, #2767) looked
+at a bounded vector. But an element can cease to be one: `pop()` and
+`remove(i)` hand it to a new owner, which releases it, `clear()` and a
+vector assigned over it release it where it is, and the length then says
+the slot holds nothing. A callee that reached the vector under another
+name and did so went on with those bytes (measured on main at 23c35224
+with valgrind: reads of freed memory for an element that owns a list or
+a String, the bytes of no element for numbers; accepted by `check` in the
+default mode, `E0377` where the checker runs). An interface value as the
+element was stopped already, by the pin of the receiver (#650).
+
+The state "is there" of an element is the length of its vector, as the
+flag is for the value of an optional, so the element takes the pin of
+#2336 with one more kind of entry:
+
+- `iron_lir_pinned_place_below` (`lir.c`, the walk of #2336 with a second
+  result) goes down from the operand through fields of objects and tuples
+  held by value and elements of fixed arrays, and stops at the value of
+  an optional or at an element of a bounded vector; it is called again
+  for what that one lies in. `mark_optional_pins` sets `call.pin_opt_mask`
+  for an operand given by address with either on its way, and for an
+  argument that is a pointer made from a place (`*T`, `?*T`:
+  `opt_pointer_arg_place`) with an element of a bounded vector on its
+  way, under the conditions of #2336: not for a private local, not where
+  the callee leaves no place null and shortens no vector. A callee without
+  a body counts as one that may, except a method of a growable list whose
+  elements and arguments are released and copied without running code of
+  the program (`iron_lir_list_call_runs_no_code`:
+  `book.levels[i].orders.push(o)` writes that list alone).
+- `iron_type_stores_optional` says yes for a bounded vector: the table
+  of `iron_lir_null_change_compute` then counts a store of a value that
+  holds one outside the function's own locals, and `pop`, `remove` and
+  `clear` are calls of functions without a body, a change in that table
+  already.
+- `emit_c.c` writes `iron_bvec_pin(&vector.len, iron_bounds_idx(i, len))`
+  before the call and `iron_opt_unpin(&vector.len)` after it, for each
+  bounded vector on the way, beside the pins of the optionals on the way
+  (`iron_heap_track.c`: an entry is the address and `need`, 0 for a flag
+  and index + 1 for a length, and is gone when the length is below
+  `need`; a call lets go what it pinned in the reverse order, so the
+  newest entry with the address is its own).
+- `IRON_OPT_PIN_CHECK()` follows what can lower a length
+  (`emit_may_null_optional`): `pop()`, `remove(i)` and `clear()` of a
+  bounded vector, which `emit_bvec_method` writes out where they are
+  called; `insert`, `reverse()` and `sort` of one whose elements hold an
+  optional or a bounded vector (the flags and lengths in them move); and,
+  through the type, every store and every call of a function without a
+  body that #2336 lists. The check names the newest entry that is gone:
+  of an element and the optional its vector lies in, both gone with one
+  write, the optional.
+- **A later operand.** The receiver and a `var` argument are addressed
+  where the call is written out, after every operand has run, with the
+  check of the index: an operand that shortened the vector stops there
+  (`index out of bounds`). A pointer argument is made where the argument
+  is written. The call emission checks its indexes again
+  (`iron_bounds_idx`, inside `iron_bvec_pin` or alone when nothing is
+  pinned), which gives the pointer argument the stop of the other two. A
+  call with such an argument is not inlined (`inline_loses_bounded_pin`):
+  with the body in the caller there is no call to check or pin at
+  (`bounded_pin/stopped_index_number_inlined` read the bytes of no
+  element).
+
+What stops and what goes on is decided by the slot alone: the program
+stops if and only if the vector has no element at the pinned index while
+the call runs. `remove` and `insert` before the element, `reverse()`, a
+vector at least as long assigned, the element assigned: the slot holds
+an element, the callee reads the value now there, and nothing it reads
+was released (the same answer as for a place that is not optional under
+#2336). No program that ran without reading the bytes of no element is
+stopped.
+
+Tests: `tests/integration/bounded_pin_matrix.py`
+(`test_bounded_pin_matrix`): where the vector is (a global, a field of a
+global, a field of `self`, of an element of a list, of an element of
+another bounded vector, of the value of an optional field), how the
+element is given (receiver, `var`, a part as the receiver, `*T`, `?*T`,
+a pointer or a receiver with a later argument that makes the change),
+21 changes and two kinds of element: 1,516 programs, 550 that must stop
+after "before" and 966 that must print what the script computes, under
+valgrind. Main's compiler stops 66 of the 550 (the later argument of a
+receiver, and the optional left null); every one of the 966 prints the
+same with main's compiler. `bounded_pin_memcheck.sh`
+(`test_bounded_pin_memcheck`): `bounded_pin/stopped_*` (13 programs: the
+three of the issue, a String and a number as the element, a lambda over
+a local vector, a function value, a `drop` block run by `clear()` of a
+list in the element, an array of vectors, an inlined callee), in the
+default build, the release build and with `--borrow-check=strict` (11
+are `E0377` there); `kept_values` (36 calls that go on, a call under a
+call, an early return, 80 calls deep, 200 calls and then the vector
+emptied: every pin was let go); `cost.iron` (`quiet_*`: a callee that
+writes numbers, a push to a list of plain values in the element, a
+local, a pointer argument of a callee that reads; `pinned_*`).
+
+Not covered, each the same before the fix: what #2336 lists (an `init`
+called by name, a write through an unchecked pointer); the value of an
+optional given to a pointer parameter (#2806: a pointer argument pins the
+vectors on its way and not the optionals); a vector in an implementor
+reached through an interface field that `is` narrowed, when the field is
+given another implementor (#2849: the bytes the pin reads are then those
+of the other implementor, and the same call on a plain field of the
+implementor reads them as its own type); a pointer to an element kept in
+a binding and read when no call is running (#2848); an element reached
+through a view (#2821); a task that shortens a vector a call of another
+task is using is seen by the task that pinned after an `await` or a
+`parallel` loop, as for an optional (`borrow_accept/thread_bounded_pins`:
+two tasks that each pin elements of a vector of their own, no report
+under ThreadSanitizer).
+
+A method of a bounded vector that is itself an element of another one
+(`vv[1].push(mk())`) took the address of its receiver without the check
+of the index (`emit_bvec_method` and the `push` it writes inline): an
+argument that popped the outer vector left the method writing a slot
+that held no vector, and what it pushed was never released. The address
+is made with the check now (`place_addr_checked`), as the address of a
+receiver of any other method is
+(`bounded_pin/stopped_index_inner_vector_push`).
 
 **An interface value in a null-checked field (#2336).** `self.t.peek()`
 with `t: Tag?` and `peek` `readonly` gives the callee the bytes of the

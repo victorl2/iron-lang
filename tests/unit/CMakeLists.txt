@@ -1675,6 +1675,15 @@ target_link_libraries(test_runtime_grow_pin iron_runtime unity)
 add_test(NAME test_runtime_grow_pin COMMAND test_runtime_grow_pin)
 set_tests_properties(test_runtime_grow_pin PROPERTIES LABELS "unit" TIMEOUT 60)
 
+# The pins of a thread on the flag of an optional (#2336) and on an element
+# of a bounded vector (#2483): when an entry is gone, which one the check
+# names, the order pins are let go in, a nest deeper than the entries kept
+# in place.
+add_executable(test_runtime_opt_pin test_runtime_opt_pin.c)
+target_link_libraries(test_runtime_opt_pin iron_runtime unity)
+add_test(NAME test_runtime_opt_pin COMMAND test_runtime_opt_pin)
+set_tests_properties(test_runtime_opt_pin PROPERTIES LABELS "unit" TIMEOUT 60)
+
 # iron_thread_adopt: a foreign thread gives its stack scope number back at
 # exit (#1100). Uses pthreads directly, as a native library's thread would.
 if(NOT WIN32)

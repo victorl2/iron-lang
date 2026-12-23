@@ -1,0 +1,46 @@
+-- #2483: where the pin of an element of a bounded vector is taken and
+-- where it is not. bounded_pin_memcheck.sh reads the generated C: a
+-- function named quiet_* has no iron_bvec_pin, a function named pinned_*
+-- has one.
+object Order { var id: Int  var qty: Int  init(id: Int, qty: Int) { self.id = id  self.qty = qty } }
+object Level {
+    var px: Float
+    var qty: Int
+    var orders: [Order]
+    var tags: [String]
+    init(px: Float) { self.px = px  self.qty = 0  self.orders = []  self.tags = [] }
+    -- writes numbers only: shortens no vector
+    func add(n: Int) { self.qty += n }
+    -- stores a value that owns memory in a place that is not its own
+    func tag(t: String) { self.tags.push(t) }
+}
+object Book {
+    var levels: [Level; <=8]
+    init() { self.levels = [Level(1.0), Level(2.0)] }
+    func quiet_numbers(i: Int, n: Int) { self.levels[i].add(n) }
+    func quiet_push_plain(i: Int, o: Order) { self.levels[i].orders.push(o) }
+    func quiet_len(i: Int) -> Int { return self.levels[i].orders.len() }
+    func pinned_tag(i: Int, t: String) { self.levels[i].tag(t) }
+}
+func scale(var l: Level, k: Int) { l.qty *= k }
+func rename(var l: Level, t: String) { l.tags = [t] }
+func weigh(l: *Level) -> Int { return l.qty }
+func relabel(l: *Level, t: String) -> Int { gb.levels[0].tags = [t]  return l.qty }
+var gb: Book = Book()
+func quiet_var_argument(k: Int) { scale(gb.levels[0], k) }
+func pinned_var_argument(t: String) { rename(gb.levels[0], t) }
+func quiet_pointer() -> Int { return weigh(gb.levels[1]) }
+func pinned_pointer(t: String) -> Int { return relabel(gb.levels[1], t) }
+func quiet_local(n: Int) -> Int {
+    var ls: [Level; <=4] = [Level(1.0)]
+    ls[0].tag("local")
+    return ls[0].tags.len() + n
+}
+func main() {
+    gb.quiet_numbers(0, 2)
+    gb.quiet_push_plain(0, Order(1, 2))
+    gb.pinned_tag(1, "a")
+    quiet_var_argument(3)
+    pinned_var_argument("b")
+    println("{gb.quiet_len(0)} {quiet_pointer()} {pinned_pointer("c")} {quiet_local(1)}")
+}

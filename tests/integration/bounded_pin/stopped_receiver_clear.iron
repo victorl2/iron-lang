@@ -1,0 +1,18 @@
+-- #2483: the same with clear(): the method read the bytes of an element
+-- that was no longer in the vector.
+object El {
+    var n: Int
+    var xs: [Int]
+    init(k: Int) { self.n = k  self.xs = [k, k, k] }
+    func go() -> Int {
+        empty()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+}
+var ga: [El; <=4] = [El(1), El(2)]
+func empty() { ga.clear() }
+func main() {
+    println("before")
+    println("{ga[0].go()}")
+}

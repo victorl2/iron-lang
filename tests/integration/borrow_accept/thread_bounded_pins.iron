@@ -1,0 +1,45 @@
+-- #2483: two tasks each run calls that pin an element of a bounded vector
+-- of their own (the element is the receiver of a method that changes it
+-- and pops from a vector of its own, which looks at the pins). The pins
+-- are those of the thread: the check after a pop in one task reads no
+-- length the other task is writing.
+object Leg {
+    var n: Int
+    var name: String
+    init(n: Int) { self.n = n  self.name = "name number {n}, long enough for the heap" }
+    func turn(i: Int) -> Int {
+        var own: [Int; <=4] = [i, i]
+        own.pop()
+        self.name = "name number {i}, long enough for the heap"
+        self.n += own.len()
+        return self.n + self.name.len()
+    }
+}
+object Book {
+    var legs: [Leg; <=4]
+    init(k: Int) { self.legs = [Leg(k), Leg(k + 1), Leg(k + 2)] }
+}
+func work(var b: Book, n: Int) -> Int {
+    var k = 0
+    for i in range(n) {
+        k += b.legs[i % 3].turn(i)
+        if i % 5 == 0 {
+            b.legs.pop()
+            b.legs.push(Leg(i))
+        }
+    }
+    return k
+}
+func main() {
+    val a = spawn("a") {
+        var d = Book(3)
+        if work(d, 20000) < 0 { println("never") }
+    }
+    val b = spawn("b") {
+        var d = Book(4)
+        if work(d, 20000) < 0 { println("never") }
+    }
+    await a
+    await b
+    println("done")
+}
