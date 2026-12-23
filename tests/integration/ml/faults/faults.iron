@@ -1,0 +1,129 @@
+// faults.iron -- what a program sees when the ml backend fails underneath
+// it (issue #1925), run by run_ml_tests.sh with one fault of
+// faults/fault_inject.c loaded and the name of what to do first:
+//
+//   faults zeros|arange|linear|archive|synchronize|seed_then_zeros
+//       under another bridge ABI or operator table: the first ml call of
+//       the program, whatever it is, is an error that names both ABIs.
+//   faults guard
+//       under another bridge ABI, or a bridge that cannot make a guard:
+//       a panic, since a guard that does nothing would leave gradients on.
+//   faults hook|function
+//       under a thread the runtime cannot register: the hook or the custom
+//       function does not run and backward or apply reports why.
+import ml
+import os
+
+threadsafe object Twice impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        match inputs[0].mul_scalar(MlScalar.int(2)) {
+            MlResult.Ok(y) -> {
+                val ok: MlResult[[Tensor]] = MlResult.Ok([y])
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[[Tensor]] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val ok: MlResult[[Tensor?]] = MlResult.Ok([grads[0]])
+        return ok
+    }
+}
+
+func ok(r: MlResult[Tensor]) -> Tensor {
+    match r {
+        MlResult.Ok(t) -> return t
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return ok(r)
+}
+
+func report(label: String, r: MlResult[Tensor]) {
+    match r {
+        MlResult.Ok(t) -> println("{label}: made a tensor of {t.numel()} elements")
+        MlResult.Err(e) -> println("{label}: {e.to_string()}")
+    }
+}
+
+func status(label: String, e: MlError?) {
+    if e == null {
+        println("{label}: no error")
+    } else {
+        println("{label}: {e.to_string()}")
+    }
+}
+
+func main(args: [String]) {
+    var what = "zeros"
+    for a in args {
+        what = a
+    }
+    if what == "zeros" {
+        report("zeros", Ml.zeros([2, 3]))
+    } elif what == "arange" {
+        report("arange", Ml.arange(MlScalar.int(4)))
+    } elif what == "linear" {
+        match MlLinear.new(2, 3) {
+            MlResult.Ok(l) -> println("linear: made a layer")
+            MlResult.Err(e) -> println("linear: {e.to_string()}")
+        }
+    } elif what == "archive" {
+        val a = MlOutputArchive.new()
+        println("archive: made an archive")
+    } elif what == "synchronize" {
+        status("synchronize", Ml.synchronize(MlDevice.cpu()))
+    } elif what == "seed_then_zeros" {
+        Ml.manual_seed(7)
+        Ml.set_grad_enabled(false)
+        report("zeros after a seed", Ml.zeros([2]))
+    } elif what == "guard" {
+        println("gradients before the guard: {Ml.is_grad_enabled()}")
+        val g = MlNoGradGuard.new()
+        println("gradients under the guard: {Ml.is_grad_enabled()}")
+    } elif what == "hook" {
+        val x = ok(ok(Ml.from_floats([1.0, 2.0], [2], MlDevice.cpu())).requires_grad_())
+        val y = ok(x.mul_scalar(MlScalar.int(3)))
+        val hook = func(g: Tensor) -> MlResult[Tensor?] {
+            println("hook ran")
+            match g.mul_scalar(MlScalar.int(2)) {
+                MlResult.Ok(d) -> {
+                    // Converted by hand: MlResult.Ok(d) does not build (#2827).
+                    val doubled: Tensor? = d
+                    val r: MlResult[Tensor?] = MlResult.Ok(doubled)
+                    return r
+                }
+                MlResult.Err(e) -> {
+                    val err: MlResult[Tensor?] = MlResult.Err(e)
+                    return err
+                }
+            }
+        }
+        match y.register_hook(hook) {
+            MlResult.Ok(id) -> {}
+            MlResult.Err(e) -> println("register_hook: {e.to_string()}")
+        }
+        status("backward", ok(y.sum()).backward())
+        val g = x.grad()
+        if g != null {
+            match g.to_floats() {
+                MlResult.Ok(vs) -> println("gradient of x: {vs[0]} {vs[1]}")
+                MlResult.Err(e) -> println("gradient of x: {e.to_string()}")
+            }
+        } else {
+            println("gradient of x: none")
+        }
+    } elif what == "function" {
+        val x = ok(ok(Ml.from_floats([1.0, 2.0], [2], MlDevice.cpu())).requires_grad_())
+        match Ml.apply(Twice(), [x]) {
+            MlResult.Ok(ys) -> status("backward", ok(ys[0].sum()).backward())
+            MlResult.Err(e) -> println("apply: {e.to_string()}")
+        }
+    }
+}

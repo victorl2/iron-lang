@@ -2586,6 +2586,12 @@ if(NOT WIN32)
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_inventory.sh ${CMAKE_SOURCE_DIR} --pin)
     set_tests_properties(test_ml_ops_generated test_ml_inventory_pin PROPERTIES
         LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "ml_ops check OK" TIMEOUT 300)
+    # Every bridge call of the shim that reports a status asks the ABI gate
+    # first (#1925); needs no backend package.
+    add_test(NAME test_ml_abi_gate
+             COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_abi_gate.py ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_ml_abi_gate PROPERTIES
+        LABELS "integration;ml" PASS_REGULAR_EXPRESSION "bridge calls go through the ABI gate" TIMEOUT 60)
     # The C++ frontend inventory (src/ml/frontend_inventory.tsv): its names
     # are declared, its verified rows name tests that use them, and with a
     # backend package its module and optimizer lists match the headers.

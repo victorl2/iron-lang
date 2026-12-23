@@ -444,6 +444,13 @@ modes belong to a thread, as upstream's do, so a guard has to be dropped on
 the thread that made it. Dropped on another thread it restores nothing (that
 thread's modes are not the ones it changed) and is only freed.
 
+<!-- unreleased -->
+`new()` of the four mode guards returns the guard and has no error to
+return. A guard the backend could not make (it is out of memory, or its
+bridge is of another ABI) would leave gradients as they were with nothing
+to show for it, so it is a panic.
+<!-- /unreleased -->
+
 ### Hooks and custom functions
 
 | Iron | Upstream |
@@ -522,6 +529,13 @@ callback has returned before the bridge throws, so no C++ exception crosses
 Iron frames. A panic in a hook or in `backward`, a failed run-time check
 included, stops the program as any panic does (section 7.5), on whatever
 thread it runs.
+
+<!-- unreleased -->
+A hook or a custom function that cannot run at all, because the runtime
+could not register the thread LibTorch calls it on, is an error of the same
+kind: `backward()`, `Ml.grad` or `Ml.apply` returns a `Backend` error, and
+no gradient is passed on as if the hook had kept it.
+<!-- /unreleased -->
 
 **Re-entrancy.**
 - A hook may remove itself: the running call finishes, and the hook is not
@@ -990,8 +1004,12 @@ fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
 message to the caller (`iron_ml_string_free`) and leaves its output slots
 empty on failure. `src/stdlib/iron_ml.c` adapts the ABI to Iron's runtime
-types and checks the bridge's ABI version and operator digest before the
-first tensor is made.
+types and checks the bridge's ABI version and operator digest <!-- unreleased -->before
+every call that reports a status, once per process: under a bridge of
+another ABI or operator table the first such call of the program, whatever
+it is, and every later one returns a `Backend` error and the bridge is not
+called.<!-- /unreleased --><!-- released: before the
+first tensor is made. -->
 
 ## Building the bridge
 

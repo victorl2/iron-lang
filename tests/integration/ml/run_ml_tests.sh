@@ -247,6 +247,81 @@ param_groups() {
     fi
 }
 
+# fault LIB ARGS RC WANT...: the faults program, run with ARGS under the
+# fault LIB of faults/fault_inject.c (NONE: as built), exits RC and prints every WANT (on
+# standard output or standard error); a line "NOT text" is text that must
+# not be printed.
+fault() {
+    lib=$1
+    args=$2
+    want_rc=$3
+    shift 3
+    pre="$WORK/fault_$lib.so"
+    [ "$lib" = NONE ] && pre=
+    (cd / && LD_PRELOAD="$pre" "$WORK/elsewhere/faults" $args) \
+        >"$WORK/faults.actual" 2>&1
+    rc=$?
+    bad=
+    [ $rc -eq "$want_rc" ] || bad="exit $rc, not $want_rc"
+    for want in "$@"; do
+        case "$want" in
+            "NOT "*) grep -qF -- "${want#NOT }" "$WORK/faults.actual" && bad="$bad; printed '${want#NOT }'" ;;
+            *) grep -qF -- "$want" "$WORK/faults.actual" || bad="$bad; no '$want'" ;;
+        esac
+    done
+    if [ -z "$bad" ]; then
+        echo "ok faults $lib $args"
+    else
+        echo "FAIL faults $lib $args: $bad"
+        cat "$WORK/faults.actual"
+        fails=$((fails + 1))
+    fi
+}
+
+# fault_checks: a backend that fails underneath the program (#1925). A
+# bridge of another ABI version or operator table is refused by the first
+# ml call of the program, whatever that call is, and by none of them
+# silently; a mode guard that was not made stops the program; a hook or a
+# custom function on a thread the runtime cannot register does not run,
+# and backward or apply says so. The faults are put in with LD_PRELOAD, so
+# this runs where the dynamic loader has it (Linux) and a C compiler is
+# installed.
+fault_checks() {
+    if [ "$(uname -s)" != Linux ] || ! command -v "${CC:-cc}" >/dev/null 2>&1; then
+        echo "ok faults (skipped: needs Linux and a C compiler)"
+        return
+    fi
+    for f in ABI OPS GUARD ADOPT; do
+        if ! "${CC:-cc}" -shared -fPIC -O1 -DFAULT_$f -o "$WORK/fault_$f.so" \
+            "$HERE/faults/fault_inject.c" -ldl 2>"$WORK/fault_$f.log"; then
+            echo "FAIL faults: building fault_$f.so"
+            cat "$WORK/fault_$f.log"
+            fails=$((fails + 1))
+            return
+        fi
+    done
+    build faults "$HERE/faults/faults.iron" || return
+    # Without a fault the program does what it says.
+    fault NONE zeros 0 "zeros: made a tensor of 6 elements"
+    fault NONE guard 0 "gradients under the guard: false"
+    fault NONE hook 0 "hook ran" "backward: no error" "gradient of x: 6 6"
+    fault NONE function 0 "backward: no error"
+    needs="this program needs $ABI (operators"
+    for first in zeros arange linear synchronize seed_then_zeros; do
+        fault ABI $first 0 "the ml backend implements bridge ABI 999" "$needs" "NOT made a" "NOT no error"
+    done
+    fault ABI archive 134 "MlOutputArchive.new: the ml backend implements bridge ABI 999" "NOT made an archive"
+    fault ABI guard 134 "the mode guard could not be made: the ml backend implements bridge ABI 999" \
+        "NOT gradients under the guard"
+    fault OPS zeros 0 "the ml backend implements bridge ABI $ABI (operators another-table)" "$needs" "NOT made a"
+    fault OPS linear 0 "(operators another-table)" "NOT made a"
+    fault GUARD guard 134 "gradients before the guard: true" \
+        "the mode guard could not be made: the ml backend is out of memory" "NOT gradients under the guard"
+    fault ADOPT hook 0 "backward: Tensor.backward: could not register callback thread cleanup" \
+        "NOT hook ran" "NOT backward: no error"
+    fault ADOPT function 0 "apply: Ml.apply: could not register callback thread cleanup"
+}
+
 case "$MODE" in
 cpu)
     for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
@@ -268,6 +343,7 @@ cpu)
     fi
     checkpoint_checks cpu
     param_groups cpu
+    fault_checks
     # Switches round-trip and fail where LibTorch fails.
     build switches "$HERE/switches.iron" && check switches
     # Reproducible training and inference (#1449).

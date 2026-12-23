@@ -34,7 +34,7 @@
  * IRON_ML_ABI_VERSION changes whenever a declaration below changes in a
  * way an existing caller or bridge would misread: the compiler refuses a
  * backend package built for another version, and the shim checks the
- * loaded bridge again before the first tensor is made. It also changes
+ * loaded bridge again before every call that reports a status. It also changes
  * when a bridge must not be replaced by an older one of the same
  * declarations: 11 writes archive files itself and checks their
  * checksums (#1780), and a program built for it must not get a bridge
