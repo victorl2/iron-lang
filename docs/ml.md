@@ -47,6 +47,17 @@ against a pinned LibTorch, with LibTorch itself. It is installed on first
 use: the first `iron build`, `iron run` or `iron test` of such a program
 downloads it, and later builds use it.
 
+<!-- unreleased -->
+```text
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 12); it is not installed, so it is installed now
+iron: ml backend cpu (auto: no NVIDIA driver found)
+iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
+iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
+iron: unpacking LibTorch 2.15.0 cpu ...
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi12 (prebuilt bridge)
+```
+<!-- /unreleased -->
+<!-- released:
 ```text
 iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 11); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
@@ -55,6 +66,7 @@ iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
 iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi11 (prebuilt bridge)
 ```
+-->
 
 Each `downloading` line is followed by the URL and a progress bar.
 
@@ -128,12 +140,22 @@ iron ml remove                  # remove every package in ~/.iron/ml
 runtime bundles as well. A missing package is then an error that names the
 command to run:
 
+<!-- unreleased -->
+```text
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 12, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi12; downloads are off (--offline or IRON_OFFLINE)
+  install it with: iron ml install cpu
+    (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
+  `iron check` and the editor work without the backend.
+```
+<!-- /unreleased -->
+<!-- released:
 ```text
 error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 11, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi11; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
 ```
+-->
 
 ### Development builds
 
@@ -613,14 +635,61 @@ C++ after `torch::manual_seed(s)`, and its archive has the same layout.
 | `save(archive)`, `load(archive)`, `save_to(path)`, `load_from(path)` | `save`, `load`, `torch::save` / `torch::load` of a module |
 | `to_string()` | `operator<<` |
 
-`load` and `load_from` do what LibTorch's C++ modules do: each parameter
+<!-- unreleased -->
+`load` and `load_from` compare the archive with the module before they
+change anything, and then copy the archive's values into the module's own
+parameters and buffers. The module keeps its tensors, so an optimizer made
+before the load steps the loaded values, and it keeps its device and its
+element types wherever the file was saved. The archive must hold exactly
+what `save` writes for this module:
+
+- every parameter, buffer and submodule of the module, under its name;
+- no other tensor and no other nested archive: a file with one more
+  layer is refused. A number, a Bool or a string beside the module's keys
+  (an epoch count, the `training` flag of a scripted module) is not part
+  of a module's state and is passed over;
+- each tensor with the size and the element type of the module's. A
+  `Double` file does not load into a `Float` module, nor the other way
+  round: convert the module with `to_dtype` first.
+
+A tensor of the module that cannot be written where it is (an expanded
+one, or one made in an inference mode region and loaded outside it) is
+refused too. Tensors of the module that share memory (one tensor
+registered under two names, views of one tensor) load a file whose values
+they can all hold, as the file the module itself saved, and are refused,
+unchanged, when they cannot. Every tensor is read back after the load;
+tensors over the same bytes that do not show it before they are written
+(two maps of one file) are found only then, and the error says that the
+module holds a part of the archive.
+
+Anything else is an `InvalidArgument` error that names every key that
+differs (the first twelve, and the count of the rest) by its dotted name,
+with both sizes and element types, and the module is as it was before the
+call:
+
+```text
+MlModule.load: the archive does not match the module: 'body.0.weight' is [6, 4] Float in the archive and [5, 4] Float in the module; 'head.bias' (parameter [3] Float) is missing from the archive; 'extra' is a submodule of the archive and not in the module
+```
+
+LibTorch's C++ `Module::load` checks none of this but the missing key: it
+makes each parameter the tensor of the file, whatever its size, reads the
+bytes of another element type as the module's, passes over keys the module
+does not have, moves the module to the file's device, and leaves two
+modules loaded from one archive sharing their tensors. To keep tensors
+beside a model in one file, give the model its own nested archive
+(`write_archive("model", a)` and `load(archive.read_archive("model"))`);
+the same call loads one submodule from the file of a larger model. A
+buffer and a parameter are not told apart when an archive is read. A
+parameter that is a view of another tensor is written through the view.
+<!-- /unreleased -->
+<!-- released: `load` and `load_from` do what LibTorch's C++ modules do: each parameter
 and buffer becomes the tensor of the file. The model does not check the
 file against itself: a file saved from a layer of other sizes loads
 without an error and the layer then has those sizes, and a file saved on
 another device leaves the model on that device. To place a file's tensors,
 load it with `module().load(MlInputArchive.load_from_to(path, device))`.
 Whether `load` should instead copy into the model's own parameters and
-refuse other sizes is open (#2497).
+refuse other sizes is open (#2497). -->
 
 A model is an object that implements `MlLayer`: it holds an `MlModule`,
 registers its layers as submodules, and calls their `forward` from its own.
@@ -731,6 +800,39 @@ A parameter belongs to one group. `add_param_group` and its variants
 return an `InvalidArgument` error for a tensor that is already in a group
 of the optimizer, as PyTorch's `add_param_group` does; LibTorch's C++
 optimizers would step it once for each group.
+
+<!-- unreleased -->
+`load` and `load_from` compare the archive with the optimizer before they
+change it. The archive must hold the state of an optimizer of the same
+kind, with the same number of groups and of parameters in each, and every
+tensor of the state (the momentum buffer of SGD, the moments of Adam and
+AdamW, the sums of Adagrad and RMSprop, the vectors of LBFGS) must have
+the size and the element type of its parameter. Anything else is an
+`InvalidArgument` error and the optimizer keeps its state and options:
+
+```text
+MlOptimizer.load: the archive does not match the optimizer: exp_avg of parameter 0 of group 0 is [2, 5] Float in the archive, and the parameter is [3, 4] Float
+MlOptimizer.load: the archive holds the state of an Adam optimizer, and this optimizer is an AdamW
+```
+
+LibTorch compares only the two counts, so the state of a model of other
+sizes loaded and the next step failed or, where the sizes broadcast, went
+on with it. After a load the optimizer is the saved one: a parameter the
+file has no state for has none (LibTorch leaves it the state it had). A
+loaded state is a copy on the device of its parameter, so two optimizers
+loaded from one archive do not step each other's moments. `save` writes
+the kind of the optimizer under the key `iron_ml_optimizer`, which
+LibTorch's own `load` passes over. A file written by C++ has no such key:
+its kind is known only as far as its keys tell, and those of Adam and
+AdamW are the same. The format LibTorch wrote before version 1.5 (a file
+without the key `pytorch_version`) is refused: LibTorch's reader of it
+reads past the parameters when the file holds more buffers than the
+optimizer has parameters. LBFGS keeps vectors as long as all its
+parameters together, so its state is compared by that length only. An
+optimizer that holds one tensor twice (the `parameters()` of a module that
+registers a tensor under two names) cannot load a state: LibTorch gives
+the state to one of the two and the next step would read an empty one.
+<!-- /unreleased -->
 
 `step_with` takes a loss closure, `func() -> MlResult[Tensor]`: it zeroes
 the gradients, runs the model, calls `backward` and returns the loss.
@@ -998,7 +1100,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 11) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->12<!-- /unreleased --><!-- released: 11 -->) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
@@ -1080,7 +1182,13 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   intact) and loads a model file with one changed byte (refused);
   `param_groups.iron` steps two parameter groups at their own rates,
   changes one rate, refuses a parameter in two groups, turns anomaly mode
-  on and off, and continues a sampler loaded from an archive;
+  on and off, and continues a sampler loaded from an archive;<!-- unreleased -->
+  `checkpoint_match.iron` loads files that differ from the module or the
+  optimizer in every way of its matrix (a key missing or not in the
+  module, another size, another element type, a value of another kind,
+  a tensor that cannot be written in place, the state of another
+  optimizer), each refused with nothing changed, and
+  an Adam state written by C++ (`fixtures/optimizer_2_15.pt`);<!-- /unreleased -->
 - `test_ml_backend_asan`: the same programs under AddressSanitizer, with
   leak checking on;
 - `test_ml_backend_tsan`: `data_workers.iron` and `hook_threads.iron` under

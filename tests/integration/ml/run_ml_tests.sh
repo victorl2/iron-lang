@@ -322,6 +322,37 @@ fault_checks() {
     fault ADOPT function 0 "apply: Ml.apply: could not register callback thread cleanup"
 }
 
+# checkpoint_match DEVICE: files that differ from the module or the
+# optimizer that loads them are refused and change nothing (#2450), on
+# DEVICE; and an Adam state native C++ wrote loads.
+checkpoint_match() {
+    build checkpoint_match "$HERE/checkpoint_match.iron" || return
+    d="$WORK/match-$1"
+    out="$WORK/checkpoint_match.actual"
+    mkdir -p "$d"
+    bin="$WORK/elsewhere/checkpoint_match"
+    match_rc=0
+    (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$bin" "$d" "$1") >"$out" 2>"$WORK/checkpoint_match.stderr" || match_rc=$?
+    if grep -q "^SKIP" "$out"; then
+        echo "ok checkpoint_match $1 (skipped: no device)"
+        return
+    fi
+    (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$bin" "$d" "$1" fixture "$HERE/fixtures/optimizer_2_15.pt") >>"$out" 2>>"$WORK/checkpoint_match.stderr" || match_rc=$?
+    expected="$HERE/checkpoint_match.out"
+    [ "$1" = cuda ] && expected="$HERE/gpu/checkpoint_match_cuda.out"
+    if [ $match_rc -ne 0 ]; then
+        echo "FAIL checkpoint_match $1: exit $match_rc"
+        cat "$out" "$WORK/checkpoint_match.stderr"
+        fails=$((fails + 1))
+    elif ! diff -u "$expected" "$out"; then
+        echo "FAIL checkpoint_match $1: output differs"
+        cat "$WORK/checkpoint_match.stderr"
+        fails=$((fails + 1))
+    else
+        echo "ok checkpoint_match $1"
+    fi
+}
+
 case "$MODE" in
 cpu)
     for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
@@ -342,6 +373,7 @@ cpu)
         fi
     fi
     checkpoint_checks cpu
+    checkpoint_match cpu
     param_groups cpu
     fault_checks
     # Switches round-trip and fail where LibTorch fails.
@@ -473,6 +505,7 @@ cpu)
         build "$name" "$HERE/$name.iron" && check "$name"
     done
     checkpoint_checks cpu
+    checkpoint_match cpu
     param_groups cpu
     ;;
 --tsan)
@@ -584,6 +617,7 @@ cpu)
     else
         checkpoint_checks cuda
     fi
+    checkpoint_match cuda
     param_groups cuda
     # Hooks and custom functions on LibTorch's device thread, which the
     # Iron runtime did not start.
