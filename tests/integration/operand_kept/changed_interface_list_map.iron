@@ -1,0 +1,39 @@
+-- #2384: the value owns a map and a set, and the method writes in the map.
+func text(i: Int) -> String { return "text number {i} long enough for the heap" }
+interface Shape {
+    readonly func first() -> Int
+    func change()
+}
+object Circle impl Shape {
+    var r: Int
+    var m: Map[Int, Int]
+    var seen: Set[Int]
+    init(r: Int) {
+        self.r = r
+        self.m = Map[Int, Int]()
+        self.m.put(0, r)
+        self.seen = Set[Int]()
+        self.seen.add(r)
+    }
+    readonly func first() -> Int { return self.m.get(0) + self.seen.len() + self.r }
+    func change() {
+        self.r += 100
+        if self.r > 150 { self.seen.add(self.r) } else { self.m.put(0, 70) }
+    }
+}
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func first() -> Int { return self.n }
+    func change() {}
+}
+func through(s: Shape, f: func() -> Void) -> Int {
+    f()
+    return s.first()
+}
+func main() {
+    var c: Shape = Circle(3)
+    println("before")
+    println("{through(c, func() { c.change() })}")
+    println("not reached")
+}

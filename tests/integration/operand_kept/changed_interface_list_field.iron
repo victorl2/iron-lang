@@ -1,0 +1,70 @@
+-- #2384: the value is a field of an object, and of an object that is an
+-- element of a list.
+func text(i: Int) -> String { return "text number {i} long enough for the heap" }
+interface Shape {
+    readonly func first() -> Int
+    readonly func count() -> Int
+    func replace_row()
+    func set_number()
+    func push_number()
+    func set_name()
+    func step() -> Int
+}
+-- Small enough to lie in the interface value.
+object Grid impl Shape {
+    var r: Int
+    var rows: [[Int]]
+    var names: [String]
+    init(r: Int) {
+        self.r = r
+        self.rows = [[r, r + 1, r + 2]]
+        self.names = [text(r)]
+    }
+    readonly func first() -> Int { return self.rows[0][0] + self.r }
+    readonly func count() -> Int { return self.rows[0].len() + self.names[0].len() + self.r }
+    func replace_row() {
+        self.r += 100
+        self.rows[0] = [70, 71, 72, 73, 74, 75, 76, 77, 78]
+    }
+    func set_number() {
+        self.r += 100
+        self.rows[0][0] = 50
+    }
+    func push_number() {
+        self.r += 100
+        self.rows[0].push(9)
+    }
+    func set_name() {
+        self.r += 100
+        self.names[0] = text(self.r)
+    }
+    func step() -> Int {
+        self.set_number()
+        return 1
+    }
+}
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func first() -> Int { return self.n }
+    readonly func count() -> Int { return self.n }
+    func replace_row() {}
+    func set_number() {}
+    func push_number() {}
+    func set_name() {}
+    func step() -> Int { return 1 }
+}
+object Holder {
+    var s: Shape
+    init() { self.s = Grid(3) }
+}
+var hs: [Holder] = [Holder(), Holder()]
+func through(s: Shape, f: func() -> Void) -> Int {
+    f()
+    return s.first()
+}
+func main() {
+    println("before")
+    println("{through(hs[1].s, func() { hs[1].s.set_number() })}")
+    println("not reached")
+}

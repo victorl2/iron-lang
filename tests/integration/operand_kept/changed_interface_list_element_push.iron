@@ -1,0 +1,67 @@
+-- #2384: a push to the list of an element while a call reads the element,
+-- where the buffer has room (the pin of the list does not stop it).
+func text(i: Int) -> String { return "text number {i} long enough for the heap" }
+interface Shape {
+    readonly func first() -> Int
+    readonly func count() -> Int
+    func replace_row()
+    func set_number()
+    func push_number()
+    func set_name()
+    func step() -> Int
+}
+-- Small enough to lie in the interface value.
+object Grid impl Shape {
+    var r: Int
+    var rows: [[Int]]
+    var names: [String]
+    init(r: Int) {
+        self.r = r
+        self.rows = [[r, r + 1, r + 2]]
+        self.names = [text(r)]
+    }
+    readonly func first() -> Int { return self.rows[0][0] + self.r }
+    readonly func count() -> Int { return self.rows[0].len() + self.names[0].len() + self.r }
+    func replace_row() {
+        self.r += 100
+        self.rows[0] = [70, 71, 72, 73, 74, 75, 76, 77, 78]
+    }
+    func set_number() {
+        self.r += 100
+        self.rows[0][0] = 50
+    }
+    func push_number() {
+        self.r += 100
+        self.rows[0].push(9)
+    }
+    func set_name() {
+        self.r += 100
+        self.names[0] = text(self.r)
+    }
+    func step() -> Int {
+        self.set_number()
+        return 1
+    }
+}
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func first() -> Int { return self.n }
+    readonly func count() -> Int { return self.n }
+    func replace_row() {}
+    func set_number() {}
+    func push_number() {}
+    func set_name() {}
+    func step() -> Int { return 1 }
+}
+var xs: [Shape] = [Grid(3), Dot(4)]
+func through(s: Shape, f: func() -> Void) -> Int {
+    f()
+    return s.count()
+}
+func main() {
+    xs[0].push_number()
+    println("before")
+    println("{through(xs[0], func() { xs[0].push_number() })}")
+    println("not reached")
+}

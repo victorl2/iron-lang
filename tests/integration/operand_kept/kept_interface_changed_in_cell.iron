@@ -69,7 +69,8 @@ object Circle impl Shape {
         self.owner = shared Tag(i + 6)
         self.count = func() -> Int { return i }
         self.names[0] = text(i + 7)
-        self.marks[0] = i
+        -- (A write inside the list `marks` would stop the program while
+        -- the callee reads the value: #2384, changed_interface_list_*.)
     }
 }
 object Square impl Shape {

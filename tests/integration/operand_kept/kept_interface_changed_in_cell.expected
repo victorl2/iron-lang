@@ -8,7 +8,7 @@ the callee read
   text number 16 long enough for the heap
   10
   text number 17 long enough for the heap text number 18 long enough for the heap
-  36 10
+  6 10
 the place holds
   text number 31 long enough for the heap
   text number 32 long enough for the heap
@@ -19,7 +19,7 @@ the place holds
   text number 37 long enough for the heap
   31
   text number 38 long enough for the heap text number 18 long enough for the heap
-  36 10
+  6 10
 the callee read
   text number 31 long enough for the heap
   text number 32 long enough for the heap
@@ -30,7 +30,7 @@ the callee read
   text number 37 long enough for the heap
   31
   text number 38 long enough for the heap text number 18 long enough for the heap
-  45 10
+  6 10
 the place holds square 7 a
 the callee read
   text number 50 long enough for the heap

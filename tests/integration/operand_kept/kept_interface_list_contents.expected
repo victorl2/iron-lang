@@ -1,10 +1,27 @@
-row replaced: 73 then 173
-number set: 53 then 153
-number pushed: 7 then 107
-name set: text number 103 long enough for the heap 3 then text number 103 long enough for the heap 103
-function value: 73 then 173
-wide set: 73 then 173
-wide pushed: 106 then 207
-crate: 73 then 173
-for variable: 73
-for variable: 4
+number: 3 3 text number 3 long enough for the heap none 3 text number 3 long enough for the heap 3
+name: 3 103 text number 3 long enough for the heap none 3 text number 3 long enough for the heap 3
+enum: 3 103 text number 104 long enough for the heap none 3 text number 3 long enough for the heap 3
+object held by value: 3 103 text number 104 long enough for the heap text number 105 long enough for the heap 3 text number 3 long enough for the heap 3
+interface value held by value: 3 103 text number 104 long enough for the heap text number 105 long enough for the heap 113 text number 3 long enough for the heap 3
+array of fixed size: 3 103 text number 104 long enough for the heap text number 105 long enough for the heap 113 text number 106 long enough for the heap 3
+now: 3 103 text number 104 long enough for the heap text number 105 long enough for the heap 113 text number 106 long enough for the heap 43
+all, by name: 3 3 text number 3 long enough for the heap none 3 text number 3 long enough for the heap 3
+all, later argument: 3 3 text number 3 long enough for the heap none 3 text number 3 long enough for the heap 3 0
+large: 3 3 text number 3 long enough for the heap
+now: 3 103 text number 104 long enough for the heap
+no list: dot 3
+now: dot 103
+3 3 text number 3 long enough for the heap none 3 text number 3 long enough for the heap 3
+not changing: 3 3 text number 3 long enough for the heap none 3 text number 3 long enough for the heap 3
+before the call: 50 103 text number 3 long enough for the heap none 3 text number 3 long enough for the heap 3
+another value: 50 103 text number 3 long enough for the heap none 3 text number 3 long enough for the heap 3
+assigned, then changed: 50 103 text number 3 long enough for the heap none 3 text number 3 long enough for the heap 3
+now: 50 109 text number 9 long enough for the heap none 9 text number 9 long enough for the heap 9
+element: 3 3 text number 3 long enough for the heap none 3 text number 3 long enough for the heap 3
+another element: 3 3 text number 3 long enough for the heap
+for variable: 50 203 text number 104 long enough for the heap text number 105 long enough for the heap 113 text number 106 long enough for the heap 43
+for variable: 3 3 text number 3 long enough for the heap
+for variable: dot 4
+after the call: 50 203 text number 104 long enough for the heap
+plain object: 73 then 173
+list held whole: 70

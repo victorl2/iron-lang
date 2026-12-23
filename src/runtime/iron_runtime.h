@@ -539,6 +539,40 @@ void   iron_lent_changed_panic(void);
             iron_lent_copy_holds((const void *)(place), (size)))                    \
             iron_lent_changed_panic();                                              \
     } while (0)
+/* The same for a value that is or holds a list, a map, a set or a `Box`
+ * (#2384). The bytes an operation is given a copy of do not copy those:
+ * the operation reads the plain fields as they were at the call and what
+ * the list holds as it is when it reads, two answers in one value once a
+ * method has changed the value where it is kept. The bytes the copy was
+ * made from are recorded as above (also the cell of a large implementor
+ * that is copied for the operation), and a method that changes its
+ * receiver, of an implementor of an interface or of an object one holds
+ * by value that is or holds such a part, asks before each statement that
+ * may write inside one (emit_fn_change_sites in emit_c.c), or at its head
+ * where that statement cannot be told. A method that only replaces parts
+ * of its receiver is not asked: what it releases is kept for the
+ * operation, which goes on reading the whole value as it was (#2088). */
+IRON_NORETURN void iron_lent_list_changed_panic(void);
+#define IRON_LENT_LIST_CHANGE_CHECK(place, size)                                    \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+            iron_lent_copy_holds((const void *)(place), (size)))                    \
+            iron_lent_list_changed_panic();                                         \
+    } while (0)
+/* The same question asked once, at the head of a method, for the
+ * statements of the method that may write inside such a part (#2384):
+ * each of them tests the answer. Whatever is lent while a statement of
+ * the method runs was lent when the method was entered, since a call that
+ * was lent the value after that has returned before the method goes on;
+ * and the value is not assigned whole while a method runs on it (the pin
+ * of its receiver). */
+#define IRON_LENT_HIT(place, size)                                                  \
+    (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) != 0 &&     \
+     iron_lent_copy_holds((const void *)(place), (size)))
+#define IRON_LENT_LIST_CHANGE_AT(hit)                                               \
+    do {                                                                            \
+        if (__builtin_expect((hit), 0)) iron_lent_list_changed_panic();             \
+    } while (0)
 /* The guard for the element the variable of a `for` loop is the bytes of,
  * while the round keeps it (#2382): an object with a `drop` block that
  * lies in the element is not released there under the round, which would

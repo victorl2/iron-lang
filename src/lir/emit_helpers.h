@@ -88,6 +88,22 @@ typedef struct {
                                          * "<Iface>:take" for _lent_take / _lent_untake (#2088) */
     struct { char *key; int value; } *lent_takes;  /* emit_iface_lent_takes, by interface:
                                                     * 0 no, 1 yes, 2 being looked at */
+    struct { void *key; bool value; } *lent_part_decls;  /* emit_type_lent_change_listed: the object
+                                                          * types a copy of an interface value
+                                                          * holds the bytes of (#2384) */
+    bool          lent_parts_walked;
+    /* The statements of the method being written that may write inside a
+     * list, a map, a set or a `Box` of its receiver, and whether each was
+     * written with its question (#2384, emit_fn_change_sites); where the
+     * head of the method is in its buffer; whether the method read once,
+     * at its head, that something is lent. */
+    struct { struct IronLIR_Instr *key; bool value; } *lent_change_sites;
+    size_t        lent_change_head_pos;
+    bool          lent_change_cached;
+    /* emit_param_writes: per function and parameter, 0 while it is being
+     * looked at, 1 "writes nothing through it", 2 "may", 3 "nothing, as
+     * long as the functions that were being looked at write nothing". */
+    struct { uintptr_t key; int value; } *lent_param_scans;
     char        **emitted_adopt;        /* <T>_adopt already emitted (#2315) */
     bool          lent_storage;         /* emit_lent_value pins a map or a set by its storage alone (#2287) */
     bool          parts_hold_view;      /* emit_parts_holds writes the holds of a round over a view (#2759) */
@@ -471,6 +487,27 @@ bool emit_type_lent_single(EmitCtx *ctx, const Iron_Type *t);
 void emit_copy_guard_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
                            const char *key);
 bool emit_impl_lent_single(EmitCtx *ctx, const Iron_IfaceImpl *im);
+/* Whether a value of the type is, or holds by value, a list, a map, a set
+ * or a `Box` (#2384). The bytes an operation is given a copy of do not
+ * copy those: the operation would read the plain fields as they were and
+ * what such a part holds as it is now, so the value is not changed where
+ * it is kept while the operation runs. An interface whose values cross a
+ * library boundary counts: its implementors are not all known here.
+ * emit_impl_lent_listed: the same for one implementor of an interface.
+ * emit_type_lent_change_listed: for the receiver of a method, an object
+ * type of that kind that is an implementor of an interface or is held by
+ * value by one: the types the recorded bytes can be of.
+ * emit_ensure_iface_lent_cells: see emit_helpers.c. */
+bool emit_type_lent_listed(EmitCtx *ctx, const Iron_Type *t);
+/* May a value of type `t` reach the cell of a `Box` (emit_helpers.c)? */
+bool emit_type_reaches_box(EmitCtx *ctx, const Iron_Type *t);
+/* The same, a pointer held in the value counting too. */
+bool emit_type_holds_pointer(EmitCtx *ctx, const Iron_Type *t);
+/* Does a value of type `t` share nothing with what it was read from? */
+bool emit_type_shares_nothing(const Iron_Type *t);
+bool emit_impl_lent_listed(EmitCtx *ctx, const Iron_IfaceImpl *im);
+bool emit_type_lent_change_listed(EmitCtx *ctx, const Iron_Type *t);
+bool emit_ensure_iface_lent_cells(EmitCtx *ctx, const Iron_Type *it);
 /* The same walk for a value of any type lent to an operation (#2027):
  * appends to `sb` the statements that retain and pin (`pin`), or let go,
  * every part the value at the C lvalue `lv` owns. Nothing is appended for

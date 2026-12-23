@@ -2,8 +2,7 @@
 -- changed where it is, through a method of the interface that a function
 -- value calls on the element. What the element owns is kept with the hold,
 -- from the bytes the call was given: a `String` is retained, so the callee
--- reads the name it was lent, and a list is pinned, so a push that stays
--- within its capacity goes on. A large implementor (`Poly`) is given to
+-- reads the name it was lent, and a list is pinned. A large implementor (`Poly`) is given to
 -- the call as a copy, so the callee reads what it was lent like any other.
 -- After the call the variable of a loop names the element where the list
 -- keeps it, as before.
@@ -108,12 +107,12 @@ func main() {
         xs[3] = Poly(9)
     })
     for s in xs { println("{s.area()}") }
-    -- Room for one more mark: the push does not move the buffer.
+    -- (A push to the list of the element while the callee reads it stops
+    -- the program, also where the buffer has room: #2384,
+    -- changed_interface_list_element_push.)
     refill()
     xs[0].grow(1)
     xs[1].grow(1)
-    go(xs[0], func() { xs[0].grow(1) })
-    go(xs[1], func() { xs[1].grow(1) })
     -- The loop variable after the call that was given it.
     for s in xs {
         go(s, quiet)

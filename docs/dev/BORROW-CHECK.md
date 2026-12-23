@@ -8247,6 +8247,148 @@ after "before", in four builds) and
 `kept_interface_nocopy_changed_elsewhere` and
 `kept_interface_nocopy_match_subject` for what goes on running.
 
+**A write inside a list of a lent interface value (#2384, operator
+decision of 2026-12-22).** The same copy of the bytes has a second way to
+go wrong. A list, a map, a set and a `Box` the value owns are not copied
+for the call (a list is never copied implicitly): they are pinned, and the
+pin stops what would move or free the buffer. A write that leaves the
+buffer where it is went on, so after `g.grow()` under `f(g)`, where `grow`
+adds 100 to a number and assigns `rows[0]`, the callee read the number as
+it was and the row as it is now: `73` for a value that was `6` and is
+`173`. The decision is the stop, with the guard of #2391.
+
+- **What is recorded.** `iron_lent_copy_guard` at the hold of the place,
+  for an interface one of whose implementors is or holds by value a list,
+  a map, a set or a `Box` (`emit_type_lent_listed`; an interface whose
+  values cross a library boundary counts): the implementor where the value
+  keeps it inline, the element in the array of its implementor for a list
+  of interface values (`emit_lent_guard_element`), and the cell of a large
+  implementor where the hold copies it for the call
+  (`<Iface>_lent_cells`, written before `_lent_take`). The record is the
+  one of #2391: it ends with the guards of its key and counts while the
+  hold is armed, so a value assigned whole under the call (parked) is not
+  watched any more.
+- **Who asks.** A method that changes its receiver, of an object type
+  that is an implementor of an interface or is held by value by one
+  (`emit_type_lent_change_listed`) and is or holds such a part. Not at its
+  head: before each statement that may write inside such a part
+  (`emit_fn_change_sites`, `IRON_LENT_LIST_CHANGE_AT`). The released
+  manual says a method that changes the value under the call is read as it
+  was (#2088), and the fixtures of #2032 change a String, an enum, a
+  handle beside a list: asking at the head stopped them, and stopped a
+  method on a path that writes nothing (`grow(0)`). `emit_fn_change_sites`
+  says "no" only for uses of the receiver it knows to be harmless (the
+  list is in its comment): reads, stores into the method's own variables,
+  assignments of fields of the receiver and of objects it holds by value
+  (what is replaced is kept for the call or stopped by the pin, #2032),
+  elements of an array of fixed size or a bounded vector on that path,
+  `$drop` of what is replaced, a method of a list, a map or a set that
+  only reads it (`emit_name_reads_collection`), a method of an object on
+  the path that holds such a part (which asks for
+  itself: its receiver lies in the recorded bytes), a method of an
+  interface value on the path whose implementors with such a part all lie
+  in its bytes, a readonly method of an interface value (every
+  implementor's is looked at, `emit_iface_method_writes`; also for a
+  value given by value to a method of another interface value), the
+  method's own pins and holds, a type test, a stage over a list of
+  values that share nothing, a number of an optional part once a null
+  test narrowed it (the optional lies in the bytes of its owner), and a
+  call given a part on the path that owns no such collection and holds
+  no pointer. Every other use of a value derived from the receiver is a
+  statement that asks, and so is a call that gives a number read from a
+  list of the receiver to a `var` parameter (the number is written back
+  where the list keeps it).
+  A value given **by value** to a function of the program, or the
+  receiver of a readonly method, cannot be assigned there, but it is not
+  harmless as it stands: `unwrap()` of a `Box` in it and `Ptr.of` hand
+  out a pointer that can be written through, or the value is such a
+  pointer. So the callee is scanned the same way with that parameter as
+  the root (`emit_param_writes`), and the call asks when the scan finds
+  a write, a store into a global, or anything it does not know. The
+  answer is kept per function and parameter. A function that is being
+  scanned (it calls itself, or two call each other) is taken to write
+  nothing, since it writes only where one of its statements does and
+  those are seen by the scan that is running; what was concluded on that
+  assumption is kept only if the outermost scan finds no write (then the
+  assumption held for every function on the way), and dropped
+  otherwise.
+  A derived value whose type shares nothing with what it was read from
+  (`emit_type_shares_nothing`: a number, a `String`, an enum, an
+  optional, an array of fixed size or an object made of those) is two
+  things: a place when it is written through (`self.pts[0].a = 70`
+  writes inside the list) and a plain copy when it is given away
+  (`self.pt = self.pts[0]`, `val l = [self.pt]`, a by-value argument),
+  which is no use of the receiver. The result of `copy()` is not derived
+  for a list, a map or a set of numbers, Bools, Strings or lists of them
+  (one of objects or pointers is: a pointer in it names the same cell).
+  A statement that is not written out as one in C (a block nothing
+  reaches, an expression kind this does not name) makes the method ask
+  at its head.
+  The method asks once, at its head, whether its receiver lies in
+  recorded bytes (`IRON_LENT_HIT`), and each statement tests the answer:
+  what is lent while one of its own statements runs was lent when it was
+  entered, because a call that was lent the value later has returned
+  before the method goes on, and the value is not assigned whole while a
+  method runs on it (the pin of the receiver). So a loop that assigns
+  elements tests a local `bool`. Two kinds of method ask anew at each
+  statement instead: one that awaits or spawns, and one that lends
+  something itself (any `$` hold: `with_number(g, poke(self))` in a
+  method of `g` starts the lend after the head was passed; found by the
+  probing pass, cells `selflend_*` of the matrix). Where such a method
+  would ask at its head, its head and every statement of it ask. The
+  answer of the head is that of one task: a second task that starts to
+  read the value between the head and the write is not seen, and asking
+  at the write would only narrow that window. Such a program is a race
+  that the thread rule accepts today (#2445).
+- **Why the method and not the store.** The table of the issue has writes
+  of a number into a list of numbers. A check at every element store of
+  every program is what option B of the issue costs; the fields of an
+  implementor are reached only through its methods when the value is in a
+  place of the interface type (the binding of a type match is not
+  assignable), so the methods are where every such write goes through.
+- **What it does not reach**, each a cell of the matrix that is held to
+  the mix it reads today (`GAPS`, `gap_<name>_issue_<n>`), on the issue
+  that holds it: a plain object lent by value, whose fields are assigned
+  by name; a reference into the list that was handed out before the value
+  was lent (a method gives its list to a function with a `var` parameter,
+  which lends the owner and writes through a lambda); a value lent from a
+  copy of where it is kept, which shares the list (a field of a readonly
+  receiver, of a by-value parameter, an element of an array given by
+  value, a stage over an array), a function value that captured the
+  pointer `unwrap()` gave before the value was lent, a readonly method
+  that writes the cell of a `Box` and is called directly on the lent
+  value (it is given its receiver by value and has no address to ask
+  about) (#2876); the variable of a loop over an
+  array of fixed size or a bounded vector (#2398); what `Map.get` hands
+  out (#1832); a concrete object converted at the call (#2572). Some
+  statements ask where they need not (#2878): a part that holds a list
+  given to a `var` parameter of a function that only replaces a number
+  in it, a copy of an object that owns a list which a reader returned
+  and the method then changes (`get` on a list of lists does share the
+  inner list, #1982), a method of an interface value in the receiver
+  whose list-owning implementor is large.
+- **The gate.** `tests/integration/lent_list_changed/matrix.py`
+  (`test_lent_list_changed_matrix` runs one program in thirteen of the
+  first group and all of the others): size of the implementor by what it
+  owns by where the value is kept by the route of the change by the
+  change (2,808 programs); the ways a method reaches the write or only
+  reads, for a global and an element of a list (`WAYS`, 188); a method
+  that starts the lend itself (`SELF_LENDS`, 10); the known gaps (12).
+  Each prints a direct read before the call and what the callee read: 622
+  must stop with the message, 54 stop at the pin of a `Box` as before,
+  2,330 run and the callee reads what the direct read gave, 12 are held
+  to the other value they read today (3,018 programs). With main's compiler 432 of the 540
+  must-stop programs of the first group read a mix. Run the whole matrix
+  after a change to the hold of an interface value, to
+  `emit_fn_change_scan` or to the record. The generator knows the stop
+  too (`prog_fuzz_borrow_ifaceowned`: a method that grows a list, a map
+  or a set of the value, or writes an element, under a call that reads a
+  copy).
+  `operand_kept/changed_interface_list_*` (15) and
+  `kept_interface_list_contents` run in four builds under valgrind in
+  `test_borrow_operands_memcheck`.
+
+
 **The element of a round (#2382).** The variable of a `for` loop is the
 bytes of the element, and the keep of the round (`keep_for_round`)
 retains and pins what the element owns. An object with a `drop` block

@@ -1,0 +1,48 @@
+-- #2384: the list is owned by an object the implementor holds by value, in
+-- a field or in an array of fixed size.
+func text(i: Int) -> String { return "text number {i} long enough for the heap" }
+interface Shape {
+    readonly func first() -> Int
+    func change()
+}
+object Part {
+    var xs: [Int]
+    init(r: Int) { self.xs = [r, r + 1, r + 2] }
+    func set() { self.xs[0] = 70 }
+}
+-- The method of the implementor only calls the method of the object it
+-- holds by value, which is the one that writes inside the list and the one
+-- that is stopped.
+object Circle impl Shape {
+    var r: Int
+    var p: Part
+    var ps: [Part; 2]
+    init(r: Int) {
+        self.r = r
+        self.p = Part(r)
+        self.ps = [Part(r), Part(r)]
+    }
+    readonly func first() -> Int { return self.p.xs[0] + self.ps[1].xs[0] + self.r }
+    func change() {
+        self.r += 100
+        if self.r > 150 { self.ps[1].set() } else { self.p.set() }
+    }
+}
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func first() -> Int { return self.n }
+    func change() {}
+}
+func through(s: Shape, f: func() -> Void) -> Int {
+    f()
+    return s.first()
+}
+func main() {
+    var d: Shape = Dot(1)
+    var c: Shape = Circle(3)
+    println("{through(d, func() { d.change() })}")
+    println("before")
+    println("{through(c, func() { c.change() })}")
+    println("not reached")
+}
