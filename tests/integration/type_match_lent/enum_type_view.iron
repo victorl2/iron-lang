@@ -1,0 +1,210 @@
+// The subject of a type match is read from a place and cannot be copied:
+// one implementor of the interface holds a nocopy object (#2397).
+// Interface, enum, interface on a local (#2433): a part of the payload an
+// arm of an enum match views, where the subject of the enum match is a
+// field of a local read as one of its implementors by the arm of a type
+// match around it. The place cannot be written a second time, so the inner
+// type match holds it where the enum match read it. The second loop
+// assigns the local in the inner arm.
+// Each arm reads the value it matched, and every Token is dropped once.
+var made: Int = 0
+
+nocopy object Token {
+    var n: Int
+    var id: Int
+    init(n: Int) {
+        made = made + 1
+        self.n = n
+        self.id = made
+    }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.id} ({self.n})") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) {
+        self.xs = [i, i + 1, i + 2]
+        self.name = "big{i}"
+    }
+    readonly func area() -> Int { return self.xs[0] + self.xs.len() }
+}
+object Wide impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var tok: Token
+    init(i: Int) {
+        self.a = i
+        self.b = i
+        self.c = i
+        self.d = i
+        self.e = i
+        self.f = i
+        self.tok = Token(i)
+    }
+    readonly func area() -> Int { return self.a + self.tok.read() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func make(k: Int, i: Int) -> Shape {
+    if k == 0 { return Small(i) }
+    if k == 1 { return Big(i) }
+    if k == 2 { return Wide(i) }
+    return Dot(i)
+}
+func show(s: Shape) -> Int {
+    match s {
+        Small(sm) -> { return sm.tok.read() }
+        Big(b) -> { return b.xs[0] + b.xs[2] + b.name.len() }
+        Wide(w) -> { return w.a + w.tok.read() }
+        Dot(d) -> { return d.n }
+    }
+}
+object Holder {
+    var sh: Shape
+    init(k: Int, i: Int) { self.sh = make(k, i) }
+    func swap(k: Int, i: Int) { self.sh = make(k, i) }
+}
+enum Slot { Empty, Full(Holder) }
+interface Outer {
+    readonly func rank() -> Int
+}
+object WS impl Outer {
+    var s: Slot
+    init(k: Int, i: Int) { self.s = Slot.Full(Holder(k, i)) }
+    readonly func rank() -> Int { return 1 }
+}
+object WW impl Outer {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var s: Slot
+    init(k: Int, i: Int) {
+        self.a = i
+        self.b = i
+        self.c = i
+        self.d = i
+        self.e = i
+        self.f = i
+        self.s = Slot.Full(Holder(k, i))
+    }
+    readonly func rank() -> Int { return 2 }
+}
+object Nil impl Outer {
+    readonly func rank() -> Int { return 0 }
+}
+func main() {
+    for k in range(4) {
+        val o: Outer = WS(k, 10 + k)
+        match o {
+            WS(ws) -> {
+                match ws.s {
+                    Slot.Full(h) -> {
+                        match h.sh {
+                            Small(sm) -> {
+                                println("small {sm.tok.read()}")
+                            }
+                            Big(b) -> {
+                                println("big {b.xs[0] + b.xs[2]} {b.name}")
+                            }
+                            Wide(w) -> {
+                                println("wide {w.a + w.tok.read()}")
+                            }
+                            Dot(d) -> {
+                                println("dot {d.n}")
+                            }
+                        }
+                    }
+                    Slot.Empty -> { }
+                }
+            }
+            WW(ww) -> { }
+            Nil(n) -> { }
+        }
+    }
+    for k in range(4) {
+        var o: Outer = WS(k, 20 + k)
+        match o {
+            WS(ws) -> {
+                match ws.s {
+                    Slot.Full(h) -> {
+                        match h.sh {
+                            Small(sm) -> {
+                                o = Nil()
+                                println("small {sm.tok.read()}")
+                            }
+                            Big(b) -> {
+                                o = Nil()
+                                println("big {b.xs[0] + b.xs[2]} {b.name}")
+                            }
+                            Wide(w) -> {
+                                o = Nil()
+                                println("wide {w.a + w.tok.read()}")
+                            }
+                            Dot(d) -> {
+                                o = Nil()
+                                println("dot {d.n}")
+                            }
+                        }
+                    }
+                    Slot.Empty -> { }
+                }
+            }
+            WW(ww) -> { }
+            Nil(n) -> { }
+        }
+        println("rank {o.rank()}")
+    }
+    for k in range(4) {
+        var o: Outer = WW(k, 30 + k)
+        match o {
+            WS(ws) -> { }
+            WW(ww) -> {
+                match ww.s {
+                    Slot.Full(h) -> {
+                        match h.sh {
+                            Small(sm) -> {
+                                o = Nil()
+                                println("small {sm.tok.read()}")
+                            }
+                            Big(b) -> {
+                                o = Nil()
+                                println("big {b.xs[0] + b.xs[2]} {b.name}")
+                            }
+                            Wide(w) -> {
+                                o = Nil()
+                                println("wide {w.a + w.tok.read()}")
+                            }
+                            Dot(d) -> {
+                                o = Nil()
+                                println("dot {d.n}")
+                            }
+                        }
+                    }
+                    Slot.Empty -> { }
+                }
+            }
+            Nil(n) -> { }
+        }
+        println("rank {o.rank()}")
+    }
+    println("made {made}")
+}

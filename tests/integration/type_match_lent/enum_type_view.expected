@@ -1,0 +1,27 @@
+small 10
+drop 1 (10)
+big 24 big11
+wide 24
+drop 2 (12)
+dot 13
+small 20
+drop 3 (20)
+rank 0
+big 44 big21
+rank 0
+wide 44
+drop 4 (22)
+rank 0
+dot 23
+rank 0
+small 30
+drop 5 (30)
+rank 0
+big 64 big31
+rank 0
+wide 64
+drop 6 (32)
+rank 0
+dot 33
+rank 0
+made 6

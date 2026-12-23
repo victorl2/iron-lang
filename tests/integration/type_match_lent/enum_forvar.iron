@@ -1,0 +1,200 @@
+// The subject of a type match is read from a place and cannot be copied:
+// one implementor of the interface holds a nocopy object (#2397).
+// A part of the payload an arm of an enum match views, where the subject
+// of the enum match is the variable of a `for` loop (#2433): over a list
+// that is a `var` of the function, a `val`, a global, a temporary, and over
+// an array of fixed size. The loop keeps its variable for the round, reads
+// a copy or a temporary it owns, or reads a list nothing can change.
+// An arm leaves the round early. Each arm reads the value it matched, and
+// every Token is dropped once.
+var made: Int = 0
+
+nocopy object Token {
+    var n: Int
+    var id: Int
+    init(n: Int) {
+        made = made + 1
+        self.n = n
+        self.id = made
+    }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.id} ({self.n})") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) {
+        self.xs = [i, i + 1, i + 2]
+        self.name = "big{i}"
+    }
+    readonly func area() -> Int { return self.xs[0] + self.xs.len() }
+}
+object Wide impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var tok: Token
+    init(i: Int) {
+        self.a = i
+        self.b = i
+        self.c = i
+        self.d = i
+        self.e = i
+        self.f = i
+        self.tok = Token(i)
+    }
+    readonly func area() -> Int { return self.a + self.tok.read() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func make(k: Int, i: Int) -> Shape {
+    if k == 0 { return Small(i) }
+    if k == 1 { return Big(i) }
+    if k == 2 { return Wide(i) }
+    return Dot(i)
+}
+func show(s: Shape) -> Int {
+    match s {
+        Small(sm) -> { return sm.tok.read() }
+        Big(b) -> { return b.xs[0] + b.xs[2] + b.name.len() }
+        Wide(w) -> { return w.a + w.tok.read() }
+        Dot(d) -> { return d.n }
+    }
+}
+object Holder {
+    var sh: Shape
+    init(k: Int, i: Int) { self.sh = make(k, i) }
+    func swap(k: Int, i: Int) { self.sh = make(k, i) }
+}
+enum Slot { Empty, Full(Holder) }
+var gs: [Slot] = []
+func mk(i: Int) -> [Slot] {
+    var ss: [Slot] = []
+    for k in range(4) { ss.push(Slot.Full(Holder(k, i + k))) }
+    ss.push(Slot.Empty)
+    return ss.take()
+}
+func main() {
+    var vs: [Slot] = []
+    for k in range(4) { vs.push(Slot.Full(Holder(k, 10 + k))) }
+    for s in vs {
+        match s {
+            Slot.Full(h) -> {
+                match h.sh {
+                    Small(sm) -> {
+                        println("small {sm.tok.read()}")
+                    }
+                    Big(b) -> {
+                        println("big {b.xs[0] + b.xs[2]} {b.name}")
+                    }
+                    Wide(w) -> {
+                        println("wide {w.a + w.tok.read()}")
+                    }
+                    Dot(d) -> {
+                        println("dot {d.n}")
+                    }
+                }
+            }
+            Slot.Empty -> { }
+        }
+    }
+    val ls = mk(20)
+    for s in ls {
+        match s {
+            Slot.Full(h) -> {
+                match h.sh {
+                    Small(sm) -> {
+                        println("small {sm.tok.read()}")
+                    }
+                    Big(b) -> {
+                        println("big {b.xs[0] + b.xs[2]} {b.name}")
+                    }
+                    Wide(w) -> {
+                        println("wide {w.a + w.tok.read()}")
+                    }
+                    Dot(d) -> {
+                        println("dot {d.n}")
+                    }
+                }
+            }
+            Slot.Empty -> { println("empty") }
+        }
+    }
+    gs = mk(30)
+    for s in gs {
+        match s {
+            Slot.Full(h) -> {
+                match h.sh {
+                    Small(sm) -> {
+                        println("small {sm.tok.read()}")
+                    }
+                    Big(b) -> {
+                        println("big {b.xs[0] + b.xs[2]} {b.name}")
+                    }
+                    Wide(w) -> {
+                        println("wide {w.a + w.tok.read()}")
+                    }
+                    Dot(d) -> {
+                        println("dot {d.n}")
+                    }
+                }
+            }
+            Slot.Empty -> { }
+        }
+    }
+    for s in mk(40) {
+        match s {
+            Slot.Full(h) -> {
+                match h.sh {
+                    Small(sm) -> { println("small {sm.tok.read()}") }
+                    Big(b) -> { continue }
+                    Wide(w) -> {
+                        println("wide {w.a + w.tok.read()}")
+                        break
+                    }
+                    Dot(d) -> { println("dot {d.n}") }
+                }
+            }
+            Slot.Empty -> { }
+        }
+    }
+    val fa: [Slot; 3] = [Slot.Full(Holder(0, 50)), Slot.Full(Holder(1, 51)), Slot.Full(Holder(2, 52))]
+    for s in fa {
+        match s {
+            Slot.Full(h) -> {
+                match h.sh {
+                    Small(sm) -> {
+                        println("small {sm.tok.read()}")
+                    }
+                    Big(b) -> {
+                        println("big {b.xs[0] + b.xs[2]} {b.name}")
+                    }
+                    Wide(w) -> {
+                        println("wide {w.a + w.tok.read()}")
+                    }
+                    Dot(d) -> {
+                        println("dot {d.n}")
+                    }
+                }
+            }
+            Slot.Empty -> { }
+        }
+    }
+    vs.clear()
+    gs.clear()
+    println("made {made}")
+}

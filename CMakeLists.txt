@@ -4625,6 +4625,23 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "glue_walk_matrix (OK|SKIPPED)")
     endif()
+    # A type match on a part of a value that is kept is lent the value
+    # (#2433): every way of reaching such a subject (a part of a parameter
+    # of a named function or of a lambda, of the binding of an arm of an
+    # enum match on a parameter, a temporary, a loop variable, a computed
+    # index, a field of a local read as an implementor) by every kind of
+    # implementor and what the arm does first, built in the default mode
+    # and run under valgrind: no drop block runs twice. One program in
+    # four here; the whole matrix (matrix.py without --stride) when the
+    # lending changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_type_match_lent_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/type_match_lent/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/type_match_lent_matrix -j 4 --stride 4)
+        set_tests_properties(test_type_match_lent_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "type_match_lent_matrix (OK|SKIPPED)")
+    endif()
     # The element a list stage (`forEach`, `map`, `filter`, `reduce`) hands
     # to its function is kept for the call (#2266): every kind of element
     # by every stage, form of the function, place of the list and change

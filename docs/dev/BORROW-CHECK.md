@@ -7086,7 +7086,25 @@ the rest, which is then lowered as the copy it was:
     (`type_view_owner`, 2);
   - a part of the binding of an arm of a type match on a parameter of
     interface type given by value: the function cannot assign it, and
-    every caller lends an interface value from a place it holds.
+    every caller lends an interface value from a place it holds;
+  - a part, reached through fields, of a parameter of object or tuple
+    type given by value that the caller keeps by what it owns (#2433,
+    `subject_in_kept_parameter`): of a named function
+    (`place_is_kept_parameter`, which #2431 made true of a value whose
+    only part that is never copied lies behind an interface value) and of
+    a lambda (`lambda_lent_params`). The function has the bytes of the
+    caller's place and cannot assign them, so a hold in it would catch
+    nothing; the caller pins or counts what they own and guards a part
+    whose release runs a block, wherever the call may change a place that
+    is not the function's own. What runs a lambda is a call of the program
+    through a function value, which keeps its operands as any call does,
+    or a stage of a list, which keeps the element for the round wherever
+    something else can reach the list (`lower_list_stage_loop`, #2623). A
+    program that replaces the caller's place while the call runs stops at
+    that keep, with the match or without it. Not a parameter that a lambda
+    inside the function has captured (`place_in_unkept_param`): the lambda
+    may run after the call. (A capture by value of such a parameter is
+    E0286 today; the test is for a capture that is not a copy.)
 - *Lent with another place held in its stead* (`hold_cover_place`), where
   the subject is read through a binding that has no address the hold can
   be given and the place that binding views is one only a statement naming
@@ -7094,21 +7112,46 @@ the rest, which is then lowered as the copy it was:
   around and not the binding of a type match on a part of one, so the
   inner match holds the outer subject for its own block:
   - a part of the binding of a pattern of an enum match on a private place
-    (`view_of_private_subject`, `view_vars` value 2): the enum is held;
+    (`view_of_private_subject`, `view_vars` value 2): the enum is held.
+    A place that cannot be written a second time (an element at a
+    computed index, `ss[at(k)]`; a field of a local read as one of its
+    implementors by the arm of a type match around, `match o { WS(ws) ->
+    match ws.s { Slot.Full(h) -> match h.sh`) is held where the enum
+    match read it (`view_subject_places`, the value `match_scrut_place`
+    of the function that evaluated it, #2433): `E0377` lets no statement
+    between the two matches replace it while the binding is read, and the
+    lists it lies in are pinned for the arm;
   - a part of the binding of an arm of a type match on a local that owns
     its value (`type_view_owner`, 1): the local is held.
-- *Copied and dropped, as before the change* (#2433): a part of a narrowed
-  optional (`o.h.shape` with `o.h` optional); a part of a parameter whose
-  place nobody holds for the call (`unkept_params`: an object with a
-  `nocopy` part given by value, which the caller keeps by what it owns
-  since #2431 but does not park, and every parameter of a function value;
-  an enum with such a part is held by its place since #2431 and its match
-  is lent, `type_match_lent/default_enum_param.iron`); a
-  part of the binding of a pattern whose enum match keeps nothing for the
-  arm (`match_arm_kept`, `view_vars` value 4) or of a view that is no
-  pattern's; an enum subject that is private and cannot be read twice
-  without running code. A value of a `nocopy` implementor is still dropped
-  twice in these.
+- *Copied and dropped, as before the change:* a part of a parameter of a
+  lambda that is not an object or a tuple given by value (an interface
+  value read through the arm of a type match on it, an enum, a value that
+  is lent by address) or of another function the compiler makes (the body
+  of a `spawn` or of a parallel `for`); a part of the binding of a pattern
+  whose enum match keeps nothing for the arm (`match_arm_kept`, `view_vars` value 4:
+  the variable of a loop that nothing keeps for its round, a subject read
+  out of such a parameter) or of a view that is no pattern's; a part of
+  what a `get` at an index that cannot be written twice hands out. A
+  value of a `nocopy` implementor is still dropped twice in these.
+
+**The binding of an enum arm that is kept without a hold (#2433).** The
+arm of an enum match views a value that is kept (`view_vars` value 1)
+when the match holds its subject, and also (`match_subject_kept_binding`)
+when the subject is
+
+- the binding the match owns a temporary in (`match make() { ...`,
+  `__match_subj`): no statement can name it and it is dropped when the
+  match is left;
+- the variable of a `for` loop of the function, or a part of it reached
+  through fields and elements of arrays of fixed size, whose bytes stay
+  good for the round (`for_vars_kept`): the round keeps the element
+  (`keep_for_round`), the loop reads a copy it owns (`loop_copy_kind`) or
+  a temporary list or array it owns, or the list is a part of a `val` of
+  the function, which nothing can change.
+
+A type match on a part of such a binding takes the hold of #2397 at the
+arm's own bytes and the pin of what the value owns, as under an enum match
+that holds its subject.
 
 A hold of a part of the binding of an enum arm (`h.shape` under `match
 self.slot { Slot.Full(h) -> ...`) is taken at the arm's own bytes and

@@ -1,0 +1,158 @@
+// The subject of a type match is read from a place and cannot be copied:
+// one implementor of the interface holds a nocopy object (#2397).
+// A part of a parameter of object type given by value (#2433). The caller
+// keeps such an argument by what it owns for the call (#2431), so the match
+// is lent the value where it lies in the parameter: read through one field
+// and through two, from a local, a global, a field, an element of a list
+// and a temporary, and handed down a second call.
+// Each arm reads the value it matched, and every Token is dropped once.
+var made: Int = 0
+
+nocopy object Token {
+    var n: Int
+    var id: Int
+    init(n: Int) {
+        made = made + 1
+        self.n = n
+        self.id = made
+    }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.id} ({self.n})") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) {
+        self.xs = [i, i + 1, i + 2]
+        self.name = "big{i}"
+    }
+    readonly func area() -> Int { return self.xs[0] + self.xs.len() }
+}
+object Wide impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var tok: Token
+    init(i: Int) {
+        self.a = i
+        self.b = i
+        self.c = i
+        self.d = i
+        self.e = i
+        self.f = i
+        self.tok = Token(i)
+    }
+    readonly func area() -> Int { return self.a + self.tok.read() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func make(k: Int, i: Int) -> Shape {
+    if k == 0 { return Small(i) }
+    if k == 1 { return Big(i) }
+    if k == 2 { return Wide(i) }
+    return Dot(i)
+}
+func show(s: Shape) -> Int {
+    match s {
+        Small(sm) -> { return sm.tok.read() }
+        Big(b) -> { return b.xs[0] + b.xs[2] + b.name.len() }
+        Wide(w) -> { return w.a + w.tok.read() }
+        Dot(d) -> { return d.n }
+    }
+}
+object Holder {
+    var sh: Shape
+    init(k: Int, i: Int) { self.sh = make(k, i) }
+    func swap(k: Int, i: Int) { self.sh = make(k, i) }
+}
+enum Slot { Empty, Full(Holder) }
+object Outer {
+    var h: Holder
+    var n: Int
+    init(k: Int, i: Int) {
+        self.h = Holder(k, i)
+        self.n = i
+    }
+}
+var gh: Holder = Holder(3, 0)
+func look(h: Holder) {
+    match h.sh {
+        Small(sm) -> {
+            println("small {sm.tok.read()}")
+        }
+        Big(b) -> {
+            println("big {b.xs[0] + b.xs[2]} {b.name}")
+        }
+        Wide(w) -> {
+            println("wide {w.a + w.tok.read()}")
+        }
+        Dot(d) -> {
+            println("dot {d.n}")
+        }
+    }
+}
+func deep(o: Outer) {
+    match o.h.sh {
+        Small(sm) -> {
+            println("small {sm.tok.read()}")
+        }
+        Big(b) -> {
+            println("big {b.xs[0] + b.xs[2]} {b.name}")
+        }
+        Wide(w) -> {
+            println("wide {w.a + w.tok.read()}")
+        }
+        Dot(d) -> {
+            println("dot {d.n}")
+        }
+    }
+}
+func down(o: Outer) {
+    look(o.h)
+    deep(o)
+}
+func early(h: Holder, stop: Bool) -> Int {
+    match h.sh {
+        Small(sm) -> {
+            if stop { return sm.tok.read() }
+            println("small goes on")
+        }
+        Big(b) -> { return b.xs[1] }
+        Wide(w) -> { return w.tok.read() + 100 }
+        Dot(d) -> { }
+    }
+    return 0 - 1
+}
+func main() {
+    var hs: [Holder] = []
+    for k in range(4) {
+        val h = Holder(k, 10 + k)
+        look(h)
+        gh = Holder(k, 20 + k)
+        look(gh)
+        val o = Outer(k, 30 + k)
+        look(o.h)
+        deep(o)
+        down(o)
+        hs.push(Holder(k, 40 + k))
+        look(hs[k])
+        look(Holder(k, 50 + k))
+        println("early {early(h, k == 0)} {early(h, false)}")
+    }
+    gh = Holder(3, 0)
+    println("made {made}")
+}
