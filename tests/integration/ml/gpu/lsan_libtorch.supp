@@ -1,0 +1,11 @@
+# LeakSanitizer suppressions of run_ml_tests.sh --gpu --asan (#2451).
+#
+# The thread-local blocks glibc allocates in pthread_setspecific for
+# LibTorch's OpenMP runtime (libgomp) and for MKL's per-thread record
+# (mm_set_tinfo in libtorch_cpu.so). They belong to LibTorch's worker
+# threads, which are still running when the program exits; when the leak
+# check runs while one of them is going away its block is reported.
+# Seen once in about 35 runs of gpu/determinism.iron (512 bytes each), never
+# from memory the bridge or the Iron side allocated.
+leak:libgomp.so
+leak:mm_set_tinfo

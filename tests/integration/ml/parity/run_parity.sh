@@ -55,6 +55,14 @@ fi
 IRON_OFFLINE=1
 IRON_ML_BACKEND=${IRON_ML_BACKEND:-cpu}
 export IRON_OFFLINE IRON_ML_BACKEND
+# LibTorch keeps the kernels it compiles on a CUDA device (prod, det,
+# lgamma and about forty more operators) in ~/.cache/torch/kernels and does
+# not compile one it finds there. A test reads no such history: with an
+# empty cache of its own, an operator that cannot be compiled on this
+# machine fails here as it does for a user on a new machine (#2451).
+PYTORCH_KERNEL_CACHE_PATH="$WORK/kernels"
+export PYTORCH_KERNEL_CACHE_PATH
+mkdir -p "$PYTORCH_KERNEL_CACHE_PATH"
 if ! command -v "${CXX:-c++}" >/dev/null 2>&1; then
     echo "parity SKIP: needs a C++ compiler for the native side"
     exit 77
@@ -144,7 +152,15 @@ export IRON_ML_PARITY_DEVICE
 # would otherwise reserve its shadow gap, so with a cuda package CUDA
 # itself fails ("out of memory" from cudaGetDeviceCount) and the cases
 # that reach it (pin_memory) differ from the uninstrumented C++ side.
-(cd / && ASAN_OPTIONS=detect_leaks=1:protect_shadow_gap=0 "$WORK/parity") >"$WORK/iron.out" 2>"$WORK/iron.err"
+# Under AddressSanitizer the package's LibTorch directory is also on the
+# library path: libtorch_cuda.so loads libtorch_cuda_linalg.so at the first
+# linalg call by name, found through its own run path, and
+# AddressSanitizer's dlopen makes the search start from the program, whose
+# run path names the bridge only. Without this the 76 linalg cases fail on
+# cuda:0 with "Error in dlopen: libtorch_cuda_linalg.so" (#2451).
+iron_libs=${LD_LIBRARY_PATH:-}
+[ $ASAN = 1 ] && iron_libs="$L/lib${iron_libs:+:$iron_libs}"
+(cd / && LD_LIBRARY_PATH="$iron_libs" ASAN_OPTIONS=detect_leaks=1:protect_shadow_gap=0 "$WORK/parity") >"$WORK/iron.out" 2>"$WORK/iron.err"
 irc=$?
 (cd / && "$WORK/parity_ref") >"$WORK/ref.out" 2>"$WORK/ref.err"
 rrc=$?

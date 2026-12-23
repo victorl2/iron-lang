@@ -1017,6 +1017,26 @@ compiler downloads bridges from, for testing with a local mirror
 `tests/integration/ml` holds the acceptance programs, run by ctest with the
 label `ml`:
 
+<!-- unreleased -->
+The tests that need a CUDA device are skipped where there is none, which
+is every CI runner. They are run together, by hand, on a machine with a
+GPU: `scripts/ml/gpu_run.sh BUILD_DIR` runs each of them, counts a skipped
+one as failed, and also checks that no parity case gives a value on the
+CPU and an error on `cuda:0` except those listed with their cause in
+`tests/integration/ml/gpu/cuda_gaps.txt`. It is a step of every release
+(`docs/dev/ml-gpu-run.md`).
+
+Operators that raise on CUDA today: LibTorch compiles the kernels of
+`prod`, `det`, `logdet`, `slogdet`, `lgamma`, `mvlgamma`, `digamma`,
+`polygamma`, `erfc`, `erfinv`, `exp2`, `sinc`, `i0`, `kaiser_window` and
+the `special_` functions on the device at first use, and the `cu132`
+package lacks the library that compilation loads
+(`libnvrtc-builtins.so.13.2`), so on a CUDA tensor they return an `Err`
+whose message ends with `failed to open libnvrtc-builtins.so.13.2`. They
+work on the CPU. A program built with AddressSanitizer for a CUDA device
+needs `ASAN_OPTIONS=protect_shadow_gap=0`.
+<!-- /unreleased -->
+
 - `test_ml_check_without_backend`: `iron check` of every program and of a
   project with no package, and the diagnostic of `iron build` against a
   package directory without a package;
@@ -1062,6 +1082,14 @@ label `ml`:
   before and after the first CUDA work, the CUDA generator, autocast) and
   `gpu/determinism.iron` (the table above). Set `IRON_ML_EXPECT_GPU` to
   require a device name;
+<!-- unreleased -->
+- `test_ml_gpu_asan`, `test_ml_gpu_tsan`: the programs of `test_ml_gpu`
+  under AddressSanitizer with leak checking, and under ThreadSanitizer
+  (the Iron side is instrumented, LibTorch is not; on a CUDA device hooks,
+  custom functions and loss closures run on LibTorch's device thread);
+- `test_ml_parity_gpu_asan`: the parity cases on `cuda:0` with the Iron
+  side under AddressSanitizer;
+<!-- /unreleased -->
 - `test_ml_prune_parity`: every `import ml` program in the repository
   gives the same diagnostics and the same C (but for the unused
   declarations of left-out operators) with the generated operators it
