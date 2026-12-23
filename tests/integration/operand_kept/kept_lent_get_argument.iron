@@ -1,0 +1,76 @@
+-- #2542: what `get` of a list lends, given as an argument, is the element
+-- where the list keeps it, as `xs[i]` is. An element with a `nocopy` part
+-- was handed to a parameter that borrows as a second set of its bytes, so
+-- a method that changed the element through the receiver left the
+-- parameter with the parts it had released; an interface value in what
+-- `get` lends had no place to hold. Each call below read freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Handler {
+    func run() -> Int
+    readonly func seen() -> Int
+}
+object Adder impl Handler {
+    var total: Int
+    var note: String
+    init(i: Int) {
+        self.total = i
+        self.note = name(i)
+    }
+    func run() -> Int {
+        self.total += 1
+        self.note = name(self.total)
+        return self.total
+    }
+    readonly func seen() -> Int { return self.total * 100 + self.note.upper().len() }
+}
+nocopy object Token {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = name(n)
+    }
+    func absorb(o: Token) -> Int {
+        self.n += 10
+        self.s = name(self.n)
+        return o.s.upper().len() + o.n
+    }
+}
+object Slot {
+    var h: Handler
+    var n: Int
+    init(i: Int) {
+        self.h = Adder(i)
+        self.n = i
+    }
+    func swap(o: Handler) -> Int {
+        val r = o.seen()
+        self.h = Adder(self.n + 5)
+        return r * 1000 + o.seen()
+    }
+}
+func both(var a: Token, o: Token) -> Int {
+    a.n += 100
+    a.s = name(a.n)
+    return o.s.upper().len() + o.n
+}
+func at(i: Int) -> Int {
+    println("index {i}")
+    return i
+}
+func main() {
+    var ts: [Token] = []
+    ts.push(Token(0))
+    ts.push(Token(1))
+    println("{ts[0].absorb(ts.get(0))} {ts.get(0).n}")
+    println("{ts[0].absorb(ts.get_unchecked(0))} {ts.get(0).n}")
+    println("{both(ts[1], ts.get(1))} {ts[1].n}")
+    println("{ts[0].absorb(ts.get(at(1)))} {ts.get(0).n}")
+    var ss: [Slot] = []
+    ss.push(Slot(1))
+    ss.push(Slot(2))
+    println("{ss[0].swap(ss.get(0).h)} {ss[0].h.seen()}")
+    println("{ss.get(1).swap(ss.get(1).h)} {ss[1].h.seen()}")
+    println("{ss.get(1).swap(ss[1].h)} {ss[1].h.seen()}")
+    println("end")
+}

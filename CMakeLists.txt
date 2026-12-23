@@ -4856,6 +4856,13 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_pointer_operand_held_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "pointer_operand_held_matrix (OK|SKIPPED)")
+        # A value lent beside the place it lies in, given by address (#2542).
+        add_test(NAME test_operand_beside_address_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/operand_beside_address/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/operand_beside_address_matrix -j 4 --stride 9)
+        set_tests_properties(test_operand_beside_address_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "operand_beside_address_matrix (OK|SKIPPED)")
     endif()
     # The copy a loop over an array of fixed size or a bounded vector reads
     # owns what it copied (#2136): every kind of element such a copy is

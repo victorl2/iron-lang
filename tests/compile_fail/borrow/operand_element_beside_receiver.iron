@@ -1,0 +1,29 @@
+-- #2542: an element that owns lists is the receiver of a method that
+-- grows them and the argument of the same call; the list is a local.
+-- Built with the checker off, what the argument owns is pinned, as it is
+-- when the list is a global, and the growth stops the program (it read
+-- freed memory).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Bag {
+    var notes: [String]
+    var n: Int
+    init(i: Int) {
+        self.notes = [name(i)]
+        self.n = 0
+    }
+    func absorb(o: Bag) -> Int {
+        val r = o.notes.len()
+        self.n += 1
+        for k in range(40) { self.notes.push(name(k)) }
+        return r + o.notes[0].upper().len()
+    }
+}
+
+//iron:borrow
+func main() {
+    var xs: [Bag] = []
+    xs.push(Bag(0))
+    xs.push(Bag(1))
+    val n = xs[0].absorb(xs[0])
+    println("{n} {xs[0].n}")
+}

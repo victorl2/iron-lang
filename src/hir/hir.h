@@ -465,6 +465,7 @@ struct IronHIR_Expr {
         struct {
             IronHIR_Expr *array;
             IronHIR_Expr *index;
+            bool unchecked;   /* stands for a get_unchecked */
         } index;
 
         /* IRON_HIR_EXPR_SLICE */

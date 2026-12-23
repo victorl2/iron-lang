@@ -1,9 +1,10 @@
--- #2027, not kept: an object that owns a list, read from a local of the
+-- #2027, #2542: an object that owns a list, read from a local of the
 -- caller and lent by value beside the object it lies in, which is given by
--- address. The callee replaces it through that address. What a value
--- owns is pinned, and a pin is never taken because of an operand given by
--- address (it would stop the callee's own change of the list), as for a
--- list lent by itself: listed in borrow_operands_unkept.txt.
+-- address. The callee replaces it through that address. Built with the
+-- checker off, the callee reaches the local through the address it is
+-- given, so what the value owns is pinned as it is for a global, and the
+-- replacement stops the program (before #2542 nothing was kept and the
+-- callee read freed memory).
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Crate {
     var items: [String]

@@ -8,10 +8,8 @@
 # only shrinks.
 #
 # A value that is kept by what it owns (#2027: it owns a list or a table)
-# lent by value beside the object it lies in, which is given by address:
-# a pin is never taken because of an operand given by address, which would
-# stop the callee's own change of the list, as for a list lent by itself.
-operand_lent_beside_owner_by_address address
+# lent by value beside the object it lies in, which is given by address,
+# is kept since #2542 (the callee stops at the pin).
 # The same beside a writable view of the list the value is an element of,
 # through which the callee replaces the element (#2426).
 operand_view_lent_beside_view view

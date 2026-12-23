@@ -1,0 +1,31 @@
+-- #2542, the program of the issue: a value a map lends is the receiver of
+-- a method that grows a list of it and the argument of the same call. The
+-- argument is a copy of the bytes in the table, which has no address to
+-- lend: nothing kept what the copy names, and the method read the list
+-- buffer the receiver had reallocated. What the copy owns is kept for the
+-- call, so the growth stops the program.
+nocopy object Tok {
+    var n: Int
+    init() { self.n = 0 }
+}
+object WA {
+    var tok: Tok
+    var log: [String]
+    init() {
+        self.tok = Tok()
+        self.log = ["first-entry-long-enough-to-be-on-the-heap"]
+    }
+    func eat(o: WA) -> Int {
+        for i in range(40) { self.log.push("pushed-entry-long-enough-for-the-heap-{i}") }
+        return o.log.len() + o.log[0].len()
+    }
+    readonly func look(o: WA) -> Int { return o.log.len() + o.log[0].len() + self.log.len() }
+}
+func main() {
+    var m = Map[String, WA]()
+    m.put("a", WA())
+    println("{m.get("a").look(m.get("a"))}")
+    println("before")
+    val x = m.get("a").eat(m.get("a"))
+    println("not reached {x}")
+}
