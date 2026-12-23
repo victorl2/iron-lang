@@ -1,0 +1,63 @@
+// An object that holds a large interface value (kept behind a pointer) is
+// lent to a by-value parameter, and a function value the callee runs
+// assigns the object (#2576, closed into #2431). Another implementor of
+// the interface holds a `nocopy` object, so the cell is not copied for the
+// callee (#2088 leaves such an interface out) and nothing kept it: the
+// callee read the freed cell. The keep of the object pins the cell, and
+// the assignment stops.
+interface Link {
+    readonly func id() -> Int
+}
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func id() -> Int { return 0 }
+}
+object Dot impl Link {
+    var n: Int
+    val p1: Int
+    val p2: Int
+    val p3: Int
+    val p4: Int
+    val p5: Int
+    val p6: Int
+    val p7: Int
+    val p8: Int
+    val p9: Int
+    val p10: Int
+    val p11: Int
+    init(i: Int) {
+        self.n = i
+        self.p1 = 0
+        self.p2 = 0
+        self.p3 = 0
+        self.p4 = 0
+        self.p5 = 0
+        self.p6 = 0
+        self.p7 = 0
+        self.p8 = 0
+        self.p9 = 0
+        self.p10 = 0
+        self.p11 = 0
+    }
+    readonly func id() -> Int { return self.n }
+}
+object Slot {
+    var l: Link
+    init(i: Int) { self.l = Dot(i) }
+}
+func uses(s: Slot, f: func() -> Void) -> Int {
+    println("before")
+    f()
+    return s.l.id()
+}
+func main() {
+    var t: Link = Tcp()
+    var s = Slot(1)
+    println("callee read {uses(s, func() { s = Slot(5) })}")
+    println("now {s.l.id()} {t.id()}")
+}

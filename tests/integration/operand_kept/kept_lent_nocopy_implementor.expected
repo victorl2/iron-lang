@@ -1,0 +1,18 @@
+slot 4 big number 1 long enough for the heap
+slot 2 small 2
+drop 1 (2)
+after read
+one connection number 3 long enough for the heap
+one small 4
+drop 2 (4)
+after show
+connection number 5 long enough for the heap 5
+now connection number 6 long enough for the heap
+connection number 7 long enough for the heap 7
+renewed 2 connection number 7 long enough for the heap | renewed 1 connection number 8 long enough for the heap
+big number 9 long enough for the heap 9
+big renewed 3 long enough for the heap 9
+big renewed 3 long enough for the heap 10
+drop 3 (11)
+small 11 11
+made 3

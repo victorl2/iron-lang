@@ -1,0 +1,37 @@
+// An object that holds an interface value whose implementor holds a
+// `nocopy` object is lent to a by-value parameter, and a function value
+// the callee runs changes the `nocopy` object where the caller keeps it
+// (#2576, closed into #2431). Nothing is replaced: the callee reads a copy
+// of the bytes, with the old String in them, which the assignment in
+// close() released (a read of freed memory, before). The copy is a second
+// set of bytes of an object there is one of, so the method stops the
+// program before it changes anything, as for the interface value lent on
+// its own (#2391).
+nocopy object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+}
+interface Link {
+    readonly func state() -> String
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+    readonly func state() -> String { return self.c.name }
+    func close() { self.c.name = "closed {self.c.name}" }
+}
+object H {
+    var l: Link
+    init(i: Int) { self.l = Tcp(i) }
+}
+func look(h: H, f: func() -> Void) -> String {
+    println("before")
+    f()
+    return h.l.state()
+}
+func main() {
+    var h = H(1)
+    println(look(h, func() { h.l.close() }))
+    println("after {h.l.state()}")
+}

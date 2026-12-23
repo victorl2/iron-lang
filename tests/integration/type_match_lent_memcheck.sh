@@ -29,9 +29,12 @@
 #       of the binding of an arm around them, kept by a hold of the subject
 #       of that arm.
 #   type_match_lent/default_*.iron  accepted in the default mode only (the
-#       borrow checker rejects the call, E0377): a part of a parameter the
-#       caller does not keep (#2431) is not lent, and the program goes on
-#       reading the copy it matched, as before the change.
+#       borrow checker rejects the call, E0377): a part of an enum
+#       parameter whose place the caller holds for the call (#2431). What
+#       the callee replaces there is parked until the call returns, the
+#       match is lent the value, and each token is dropped once (the
+#       compiler before #2431 kept nothing for such a parameter, matched
+#       a copy and dropped the token twice, or stopped).
 #   type_match_lent/stops_*.iron    the arm removes the element its subject
 #       is, or clears the list an element of which holds its subject, after
 #       growing the list, or calls a function that replaces in place the

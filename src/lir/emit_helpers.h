@@ -463,6 +463,13 @@ bool emit_impl_lent_unkept(EmitCtx *ctx, const Iron_IfaceImpl *im);
  * where it is kept (#2391). emit_impl_lent_single: the same for one
  * implementor of an interface. */
 bool emit_type_lent_single(EmitCtx *ctx, const Iron_Type *t);
+/* The statements that record, under the guard `key` (a C expression), the
+ * implementor each interface value in the place `lv` keeps inline when it
+ * can be or hold an object declared `nocopy`: the bytes an operation that
+ * was lent the value of the place reads a copy of (#2431). Nothing for a
+ * type emit_type_lent_single is false for. */
+void emit_copy_guard_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
+                           const char *key);
 bool emit_impl_lent_single(EmitCtx *ctx, const Iron_IfaceImpl *im);
 /* The same walk for a value of any type lent to an operation (#2027):
  * appends to `sb` the statements that retain and pin (`pin`), or let go,

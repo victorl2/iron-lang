@@ -181,6 +181,20 @@
 #       method that does not change it), and the cell of the Box is
 #       pinned. kept_lent_box_beside_nocopy records what is lent where the
 #       caller keeps it as before.
+#   operand_kept/*_lent_nocopy_implementor*.iron   a value that holds an
+#       interface value one of whose implementors is or holds a `nocopy`
+#       object, and no such part in its own bytes (#2431, #2576): it is
+#       given as its bytes and nothing kept what it owns, so the callee
+#       read freed memory. stopped_*: an object replaced under the call
+#       stops at the pin of its list or of the cell of a large
+#       implementor, like an object whose interface has no such
+#       implementor. changed_*: a method that changes the `nocopy` object
+#       where the caller keeps it stops the program (#2391). released_*:
+#       a part with a `drop` block is not released under the call (as
+#       before). kept_lent_nocopy_implementor: an enum is held by its
+#       place and the replaced value parked, an object whose `nocopy`
+#       object has no `drop` block is read from kept memory, and the near
+#       misses run.
 # Usage: borrow_operands_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -381,6 +395,9 @@ for f in "${TESTS}"/integration/operand_kept/released_*.iron; do
     # value it is in is entered (#2391).
     case "${name}" in
     released_interface_nocopy_part|released_interface_take) message='an object that is in use was changed' ;;
+    # So is one in an interface value an object holds, since the object
+    # is given as its bytes and its implementors are recorded (#2431).
+    released_lent_interface_in_object) message='an object that is in use was changed' ;;
     *_take*) message='take() of a value that is in use' ;;
     esac
     for flag in "" "--release"; do

@@ -3481,6 +3481,103 @@ void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const ch
     emit_lent_stmt(ctx, sb, t, lv, pin, take, 0);
 }
 
+/* ── The copy an operation reads of an object declared `nocopy` (#2431) ──
+ * A value that holds an interface value is lent as its bytes, and what it
+ * owns is kept from them (`$lent_pin`). Where an implementor of that
+ * interface is or holds an object declared `nocopy`, the bytes are a
+ * second set of an object there is one of, as for an interface value lent
+ * on its own (#2391): the implementor where each interface value in the
+ * place keeps it inline is recorded for the operation (iron_lent_copy_guard
+ * under the key of the guard), and a method that changes its receiver
+ * there stops the program (IRON_LENT_CHANGE_CHECK). The walk is that of
+ * emit_lent_stmt, over the place: `lv` names it, `key` the guard. An
+ * implementor kept behind a pointer lies outside the bytes that are
+ * recorded and is read where it is. */
+static void emit_copy_guard_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
+                                 const char *key, int depth) {
+    if (!t || depth > 24 || !emit_type_lent_single(ctx, t)) return;
+    size_t cap = strlen(lv) + 352;
+    char *plv = (char *)malloc(cap);
+    if (!plv) iron_oom_abort("emit_helpers.c:emit_copy_guard_stmt");
+    if (emit_type_is_bvec(t)) {
+        Iron_StrBuf body = iron_strbuf_create(64);
+        snprintf(plv, cap, "%s.data[_g%d]", lv, depth);
+        emit_copy_guard_stmt(ctx, &body, t->array.elem, plv, key, depth + 1);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        for (int64_t _g%d = 0; _g%d < %s.len; _g%d++) {\n%s        }\n",
+                                depth, depth, lv, depth, iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    } else if (t->kind == IRON_TYPE_NULLABLE) {
+        Iron_StrBuf body = iron_strbuf_create(64);
+        snprintf(plv, cap, "%s.value", lv);
+        emit_copy_guard_stmt(ctx, &body, t->nullable.inner, plv, key, depth + 1);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        if (%s.has_value) {\n%s        }\n", lv,
+                                iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            snprintf(plv, cap, "%s.v%d", lv, i);
+            emit_copy_guard_stmt(ctx, sb, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, plv,
+                                 key, depth + 1);
+        }
+    } else if (t->kind == IRON_TYPE_ENUM) {
+        Iron_EnumDecl *ed = t->enu.decl;
+        if (ed && ed->has_payloads) {
+            const char *mangled = emit_type_to_c((Iron_Type *)t, ctx);
+            Iron_StrBuf arms = iron_strbuf_create(128);
+            for (int j = 0; j < ed->variant_count; j++) {
+                Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+                const char *variant_c = emit_c_user_identifier(ev->name, ctx->arena);
+                Iron_StrBuf arm = iron_strbuf_create(64);
+                for (int k = 0; k < ev->payload_count; k++) {
+                    /* (what lies behind the cell of a boxed payload is
+                     * read where it is) */
+                    if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] &&
+                        t->enu.payload_is_boxed[j][k])
+                        continue;
+                    Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
+                                    ? t->enu.variant_payload_types[j][k] : NULL;
+                    if (!pt || pt->kind == IRON_TYPE_VOID) continue;
+                    snprintf(plv, cap, "%s.data.%s._%d", lv, variant_c, k);
+                    emit_copy_guard_stmt(ctx, &arm, pt, plv, key, depth + 1);
+                }
+                if (arm.len > 0)
+                    iron_strbuf_appendf(&arms, "        case %s_TAG_%s:\n%s            break;\n",
+                                        mangled, variant_c, iron_strbuf_get(&arm));
+                iron_strbuf_free(&arm);
+            }
+            if (arms.len > 0)
+                iron_strbuf_appendf(sb, "        switch (%s.tag) {\n%s        default: break;\n        }\n",
+                                    lv, iron_strbuf_get(&arms));
+            iron_strbuf_free(&arms);
+        }
+    } else if (t->kind == IRON_TYPE_INTERFACE) {
+        iron_strbuf_appendf(sb, "        iron_lent_copy_guard(%s, (const void *)&%s.data, sizeof(%s.data));\n",
+                            key, lv, lv);
+    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
+        struct Iron_ObjectDecl *od = t->object.decl;
+        if (od->is_nocopy) {
+            iron_strbuf_appendf(sb, "        iron_lent_copy_guard(%s, (const void *)&%s, sizeof(%s));\n",
+                                key, lv, lv);
+        } else {
+            for (int i = 0; i < od->field_count; i++) {
+                Iron_Field *f = (Iron_Field *)od->fields[i];
+                Iron_Type *ft = emit_field_type(f);
+                if (!ft || !f->name) continue;
+                snprintf(plv, cap, "%s.%s", lv, emit_c_user_identifier(f->name, ctx->arena));
+                emit_copy_guard_stmt(ctx, sb, ft, plv, key, depth + 1);
+            }
+        }
+    }
+    free(plv);
+}
+
+void emit_copy_guard_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
+                           const char *key) {
+    emit_copy_guard_stmt(ctx, sb, t, lv, key, 0);
+}
+
 /* `elem`: the glue of an element of a list of interface values lent to an
  * operation (#2033), `<Iface>_lent_pin_elem` / `_lent_unpin_elem`. The
  * operation is given a copy of a large implementor that the caller keeps
