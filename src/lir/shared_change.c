@@ -480,6 +480,13 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
              * a note of an address, taken back. */
             if (strcmp(name, "$round_guard") == 0 || strcmp(name, "$round_unguard") == 0)
                 return false;
+            /* The keep of what a view of a part of a `for` variable points
+             * into, and its end (#2505): a count and a pin, given back. A
+             * String is freed at the end only when the element let its own
+             * count go while the keep lasted, and that release is an
+             * instruction of this function or of what it calls. */
+            if (strcmp(name, "$view_keep") == 0 || strcmp(name, "$view_unkeep") == 0)
+                return false;
             /* A view that holds nothing, and its end (prune_match_views). */
             if (strcmp(name, "$match_alias") == 0 || strcmp(name, "$match_unalias") == 0)
                 return false;

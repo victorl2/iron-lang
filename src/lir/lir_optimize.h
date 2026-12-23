@@ -174,6 +174,8 @@ void iron_lir_prune_stack_scopes(IronLIR_Module *module);
  * runs may change a place that is not a local of the function (#2218).
  * Runs once, before SSA construction. */
 void iron_lir_prune_round_holds(IronLIR_Module *module);
+/* The view keeps of rounds that need none (#2505). */
+void iron_lir_prune_view_keeps(IronLIR_Module *module);
 
 /* Leaves one end of each keep of a `for` variable on every way through
  * the round (hir_to_lir.c, keep_for_round): the first of the ends offered

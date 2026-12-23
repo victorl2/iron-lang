@@ -2385,6 +2385,35 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_iface_under_method_memcheck (OK|SKIPPED)")
     endif()
+    # A view of a part of the variable of a `for` loop over interface
+    # values keeps what it points into until the round ends (#2505): the
+    # variable reads its element where the element lies once a method has
+    # changed it, so a view of a String or of a list in it pointed into
+    # what the next change in place released, and a default build read
+    # freed memory. The programs of tests/integration/for_round_iface_view
+    # run clean in four builds (the view reads the text it was made of, a
+    # list changed after the last read of its view is no stop, a round
+    # that changes nothing keeps nothing); those of
+    # for_round_iface_view_stops stop at the pin of the keep.
+    if(NOT WIN32)
+        add_test(
+            NAME test_for_round_iface_view_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/for_round_iface_view_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_for_round_iface_view_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_round_iface_view_memcheck (OK|SKIPPED)")
+        # The matrix of the same: the layout of the implementor by the part
+        # that is viewed, who changes the element, how the variable is
+        # narrowed, the change, and whether the view is read after it (288
+        # programs, 144 of which read freed memory before the keep).
+        add_test(NAME test_for_round_iface_view_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/for_round_iface_view/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_iface_view_matrix -j 4)
+        set_tests_properties(test_for_round_iface_view_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_round_iface_view_matrix (OK|SKIPPED)")
+    endif()
     # A `for` loop over a view of a list made in the loop header is the
     # loop over the list (#2357): the same generated C with the view taken
     # out of the header, the accepted programs run clean, and a list that

@@ -1,0 +1,29 @@
+// #2505 as it was filed: a view of the String of the `for` variable, taken
+// in a round that runs inside a method of its own element, is read after
+// the method replaced the String through `self`. The view keeps the text it
+// was made of until the round ends.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func sweep()
+}
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func sweep() {
+        for x in xs {
+            if x is Dot {
+                val b = x.tag.bytes()
+                self.tag = name(100)
+                println(b.to_string())
+            }
+        }
+    }
+}
+var xs: [Shape] = [Dot(1), Dot(2)]
+func main() {
+    xs[0].sweep()
+    println(xs[0].label())
+    println(xs[1].label())
+}

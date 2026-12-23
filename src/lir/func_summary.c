@@ -322,6 +322,12 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                     if (callee && (strcmp(callee, "$round_guard") == 0 ||
                                    strcmp(callee, "$round_unguard") == 0))
                         continue;
+                    /* The keep of what a view of a part of a `for`
+                     * variable points into, and its end (#2505): as the
+                     * keep of what a lent value owns, above. */
+                    if (callee && (strcmp(callee, "$view_keep") == 0 ||
+                                   strcmp(callee, "$view_unkeep") == 0))
+                        continue;
                     if (!callee) {
                         /* extern / indirect-unresolved → fully pessimistic. */
                         summary_or_into(&cur, iron_lir_func_summary_pessimistic());

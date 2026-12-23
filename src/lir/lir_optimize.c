@@ -8078,6 +8078,11 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
         if (cname && !in->call.func_decl &&
             (strcmp(cname, "$round_guard") == 0 || strcmp(cname, "$round_unguard") == 0))
             return false;
+        /* The keep of what a view of a part of a `for` variable points
+         * into, and its end (#2505): a count and a pin, given back. */
+        if (cname && !in->call.func_decl &&
+            (strcmp(cname, "$view_keep") == 0 || strcmp(cname, "$view_unkeep") == 0))
+            return false;
         IronLIR_Func *cf = gencheck_find_func(module, cname);
         if (!cf || cf->is_extern || cf->block_count == 0) {
             /* Printing changes no list; every other runtime function, glue
@@ -9519,6 +9524,402 @@ static RoundLentIface *round_lent_ifaces(IronLIR_Module *module) {
         }
     }
     return lent;
+}
+
+/* ── The view keeps of rounds that need none (#2505) ─────────────────────
+ * A round of a `for` loop over interface values that makes a view of a
+ * part of its variable has a slot for what such views keep (view_keep_note
+ * in hir_to_lir.c): `store slot, 0` when the function is entered,
+ * `$view_keep(slot, value)` before each call that makes such a view,
+ * `$view_unkeep(slot)` on every way out of the round. The slot and all of
+ * these are taken out where nothing between a keep and an end of its
+ * round may change a place that is not a local of the function, by the
+ * question the hold of the round is asked (iron_lir_prune_round_holds):
+ * what a view points into is then released by nothing the round runs. A
+ * keep that could not be placed (one operand) stays, and the emitter
+ * fails the build there. */
+static const char *view_keep_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl) return NULL;
+    const char *n = call_callee_name(fn, in);
+    if (n && strcmp(n, "$view_keep") == 0 && (in->call.arg_count == 2 || in->call.arg_count == 1))
+        return n;
+    if (n && strcmp(n, "$view_unkeep") == 0 && in->call.arg_count >= 1 && in->call.arg_count <= 3)
+        return n;
+    return NULL;
+}
+
+/* ── Where the keeps of a round may end early ────────────────────────────
+ * `$view_unkeep(slot, slot)` is an end that was offered after a statement
+ * of the round (view_keep_offer in hir_to_lir.c). It stays where no view
+ * made under a keep of the round may be read any more, and is taken out
+ * otherwise: the keeps then last until a later offer or the end of the
+ * round. A view is a value of the function or the value of a slot of
+ * view type and of nothing else (E0369: no field, element, payload,
+ * optional or closure holds one, and none is read after the round of the
+ * variable it is a view of), so what may be read is found from the
+ * instructions:
+ *   - the result of the call a keep was written for;
+ *   - a slot such a value is stored in, and what is loaded from it;
+ *   - the result, of view type, of an instruction that is given one of
+ *     these (a slice, a function that returns a view of its argument).
+ * An offer is under such a value when a use of it can be reached from the
+ * offer without passing the instruction that makes it, or, for a slot, a
+ * load without passing a store. A view stored anywhere else, or a slot
+ * whose address is given away, takes every offer of the round out. */
+typedef struct { IronLIR_ValueId key; bool value; } ViewTaint;
+
+static bool view_slot(IronLIR_Func *fn, IronLIR_ValueId v) {
+    IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
+                       ? fn->value_table[v] : NULL;
+    return d && d->kind == IRON_LIR_ALLOCA;
+}
+
+/* Whether a use of `v` (a slot when `slot`) is reached from the
+ * instruction after `at` in `blk`. `budget` counts the instructions
+ * looked at; when it runs out the answer is yes. */
+static bool view_read_after(IronLIR_Func *fn, IronLIR_Block *blk, int at, IronLIR_ValueId v,
+                            bool slot, IronLIR_ValueId round_slot, long *budget) {
+    struct { IronLIR_BlockId key; bool value; } *seen = NULL;
+    struct { IronLIR_Block *blk; int from; } *work = NULL, item = { blk, at + 1 };
+    arrput(work, item);
+    bool read = false;
+    while (arrlen(work) > 0 && !read) {
+        item = arrpop(work);
+        bool ended = false;
+        for (int ii = item.from; ii < item.blk->instr_count; ii++) {
+            IronLIR_Instr *in = item.blk->instrs[ii];
+            if (--*budget < 0) { read = true; break; }
+            /* The end of the round: no view made in it is read after it. */
+            const char *g = view_keep_glue(fn, in);
+            if (g && g[6] == 'u' && in->call.arg_count == 1 && in->call.args[0] == round_slot) {
+                ended = true;
+                break;
+            }
+            if (slot) {
+                if (in->kind == IRON_LIR_STORE && in->store.ptr == v && in->store.value != v) {
+                    ended = true;       /* another value from here on */
+                    break;
+                }
+                if (iron_lir_instr_uses_value(in, v)) { read = true; break; }
+            } else {
+                if (in->id == v) { ended = true; break; }
+                if (iron_lir_instr_uses_value(in, v)) { read = true; break; }
+            }
+            if (in->kind == IRON_LIR_JUMP || in->kind == IRON_LIR_BRANCH) {
+                IronLIR_BlockId succ[2];
+                int ns = 0;
+                if (in->kind == IRON_LIR_JUMP) succ[ns++] = in->jump.target;
+                else {
+                    succ[ns++] = in->branch.then_block;
+                    succ[ns++] = in->branch.else_block;
+                }
+                for (int k = 0; k < ns; k++) {
+                    if (hmgeti(seen, succ[k]) >= 0) continue;
+                    hmput(seen, succ[k], true);
+                    IronLIR_Block *nb = find_block(fn, succ[k]);
+                    if (!nb) { read = true; break; }
+                    item.blk = nb;
+                    item.from = 0;
+                    arrput(work, item);
+                }
+                ended = true;
+                break;
+            }
+            if (in->kind == IRON_LIR_RETURN) { ended = true; break; }
+            if (iron_lir_is_terminator(in->kind)) { read = true; break; }   /* not followed */
+        }
+        if (!ended) read = true;
+    }
+    arrfree(work);
+    hmfree(seen);
+    return read;
+}
+
+/* Of `offers` (the offered ends of the round of `slot`), those under
+ * which a view of the round may be read: a stb_ds array the caller frees. */
+static IronLIR_Instr **view_keeps_settle(IronLIR_Func *fn, IronLIR_ValueId slot,
+                                         IronLIR_Instr **keeps, IronLIR_Instr **offers) {
+    IronLIR_Instr **under_list = NULL;
+    ViewTaint *taint = NULL;
+    bool escapes = false;
+    /* The call each keep was written for: the next instruction of its
+     * block that is given the kept value. */
+    for (ptrdiff_t k = 0; k < arrlen(keeps) && !escapes; k++) {
+        bool found = false;
+        for (int bi = 0; bi < fn->block_count && !found; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count && !found; ii++) {
+                if (blk->instrs[ii] != keeps[k]) continue;
+                for (int jj = ii + 1; jj < blk->instr_count; jj++) {
+                    IronLIR_Instr *c = blk->instrs[jj];
+                    if (c->kind != IRON_LIR_CALL || c == keeps[k] ||
+                        !iron_lir_instr_uses_value(c, keeps[k]->call.args[1]))
+                        continue;
+                    if (c->id != IRON_LIR_VALUE_INVALID) hmput(taint, c->id, true);
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found) escapes = true;
+    }
+    for (bool changed = true; changed && !escapes;) {
+        changed = false;
+        for (int bi = 0; bi < fn->block_count && !escapes; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count && !escapes; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->kind == IRON_LIR_STORE) {
+                    if (hmgeti(taint, in->store.value) < 0) continue;
+                    if (!view_slot(fn, in->store.ptr)) { escapes = true; break; }
+                    if (hmgeti(taint, in->store.ptr) < 0) {
+                        hmput(taint, in->store.ptr, true);
+                        changed = true;
+                    }
+                    continue;
+                }
+                bool given = false;
+                for (ptrdiff_t t = 0; t < hmlen(taint) && !given; t++)
+                    given = iron_lir_instr_uses_value(in, taint[t].key);
+                if (!given) continue;
+                if (in->kind != IRON_LIR_LOAD) {
+                    /* The address of a slot that holds a view, given to
+                     * anything but a load. */
+                    for (ptrdiff_t t = 0; t < hmlen(taint) && !escapes; t++)
+                        escapes = view_slot(fn, taint[t].key) &&
+                                  iron_lir_instr_uses_value(in, taint[t].key);
+                    if (escapes) break;
+                }
+                if (in->id == IRON_LIR_VALUE_INVALID || hmgeti(taint, in->id) >= 0) continue;
+                if (in->type && in->type->kind == IRON_TYPE_VIEW) {
+                    hmput(taint, in->id, true);
+                    changed = true;
+                }
+            }
+        }
+    }
+    /* An end offered inside an expression (three operands) is held to
+     * more: what an instruction that is no call of a function of the
+     * program gives when it is given a view, or such a value, and is no
+     * number or a String (an element read out of the view, a part of
+     * one, the slot it waits in) may be an operand that waits for its
+     * operation and reads what the view points into. A String that waits
+     * is its own owner, as one read out of a list is; a function of the
+     * program returns what it owns, a view excepted, and a view is in
+     * `taint` already. */
+    ViewTaint *wide = NULL;
+    for (ptrdiff_t t = 0; t < hmlen(taint); t++) hmput(wide, taint[t].key, true);
+    for (bool changed = true; changed && !escapes;) {
+        changed = false;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (view_keep_glue(fn, in)) continue;
+                if (in->kind == IRON_LIR_STORE) {
+                    if (hmgeti(wide, in->store.value) < 0 || !view_slot(fn, in->store.ptr) ||
+                        hmgeti(wide, in->store.ptr) >= 0)
+                        continue;
+                    hmput(wide, in->store.ptr, true);
+                    changed = true;
+                    continue;
+                }
+                if (in->id == IRON_LIR_VALUE_INVALID || hmgeti(wide, in->id) >= 0) continue;
+                if (in->kind == IRON_LIR_CALL && in->call.func_decl) continue;
+                if (!in->type || in->type->kind == IRON_TYPE_BOOL || in->type->kind == IRON_TYPE_VOID ||
+                    in->type->kind == IRON_TYPE_STRING || iron_type_is_numeric(in->type))
+                    continue;
+                bool given = false;
+                for (ptrdiff_t t = 0; t < hmlen(wide) && !given; t++)
+                    given = iron_lir_instr_uses_value(in, wide[t].key);
+                if (!given) continue;
+                hmput(wide, in->id, true);
+                changed = true;
+            }
+        }
+    }
+    long budget = 2000000;
+    for (ptrdiff_t o = 0; o < arrlen(offers); o++) {
+        bool under = escapes;
+        if (offers[o]->call.arg_count == 3) {
+            IronLIR_Block *eb = NULL;
+            int ei = -1;
+            for (int bi = 0; bi < fn->block_count && !eb; bi++)
+                for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++)
+                    if (fn->blocks[bi]->instrs[ii] == offers[o]) { eb = fn->blocks[bi]; ei = ii; break; }
+            if (!eb) under = true;
+            for (ptrdiff_t t = 0; t < hmlen(wide) && !under; t++)
+                under = view_read_after(fn, eb, ei, wide[t].key, view_slot(fn, wide[t].key), slot,
+                                        &budget);
+            if (under) arrput(under_list, offers[o]);
+            continue;
+        }
+        IronLIR_Block *ob = NULL;
+        int oi = -1;
+        for (int bi = 0; bi < fn->block_count && !ob; bi++)
+            for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++)
+                if (fn->blocks[bi]->instrs[ii] == offers[o]) { ob = fn->blocks[bi]; oi = ii; break; }
+        if (!ob) under = true;
+        for (ptrdiff_t t = 0; t < hmlen(taint) && !under; t++)
+            under = view_read_after(fn, ob, oi, taint[t].key, view_slot(fn, taint[t].key), slot,
+                                    &budget);
+        if (under) arrput(under_list, offers[o]);
+    }
+    hmfree(taint);
+    hmfree(wide);
+    return under_list;
+}
+
+void iron_lir_prune_view_keeps(IronLIR_Module *module) {
+    if (!module) return;
+    IronLIR_SharedChangeEntry *shared = NULL;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0) continue;
+        struct { IronLIR_Instr *key; bool value; } *dead = NULL;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *pb = fn->blocks[bi];
+            for (int pi = 0; pi < pb->instr_count; pi++) {
+                /* A slot, by the store that empties it. */
+                IronLIR_Instr *start = pb->instrs[pi];
+                if (start->kind != IRON_LIR_STORE) continue;
+                IronLIR_ValueId slot = start->store.ptr;
+                IronLIR_Instr *sl = slot != IRON_LIR_VALUE_INVALID &&
+                                    slot < (IronLIR_ValueId)arrlen(fn->value_table)
+                                    ? fn->value_table[slot] : NULL;
+                if (!sl || sl->kind != IRON_LIR_ALLOCA || !sl->alloca.name_hint ||
+                    strcmp(sl->alloca.name_hint, "__view_keeps") != 0)
+                    continue;
+                IronLIR_Instr **keeps = NULL, **ends = NULL, **offers = NULL;
+                struct { IronLIR_Block *blk; int from; } *work = NULL, item = { pb, pi + 1 };
+                bool unplaced = false;
+                for (int ub = 0; ub < fn->block_count; ub++)
+                    for (int ui = 0; ui < fn->blocks[ub]->instr_count; ui++) {
+                        IronLIR_Instr *u = fn->blocks[ub]->instrs[ui];
+                        const char *g = view_keep_glue(fn, u);
+                        if (!g) continue;
+                        if (u->call.args[0] != slot) continue;
+                        if (g[6] == 'u') {
+                            if (u->call.arg_count == 1) arrput(ends, u);
+                            else arrput(offers, u);
+                        } else {
+                            arrput(keeps, u);
+                            if (u->call.arg_count != 2) unplaced = true;
+                            /* What a keep holds can only be released
+                             * between the keep and an end of its round. */
+                            item.blk = fn->blocks[ub];
+                            item.from = ui + 1;
+                            arrput(work, item);
+                        }
+                    }
+                bool may = unplaced;
+                if (!may && arrlen(keeps) > 0) {
+                    if (!shared) shared = iron_lir_shared_change_compute(module);
+                    /* The region: everything reachable from a keep up to
+                     * an end of its round. A way out of the function that
+                     * passes no end, or a branch that is not followed,
+                     * keeps the keeps. */
+                    struct { IronLIR_BlockId key; bool value; } *seen = NULL;
+                    while (arrlen(work) > 0 && !may) {
+                        item = arrpop(work);
+                        bool ended = false;
+                        for (int ii = item.from; ii < item.blk->instr_count && !may; ii++) {
+                            IronLIR_Instr *in = item.blk->instrs[ii];
+                            const char *g = view_keep_glue(fn, in);
+                            if (g && g[6] == 'u' && in->call.arg_count == 1 &&
+                                in->call.args[0] == slot) {
+                                ended = true;
+                                break;
+                            }
+                            if (g) continue;
+                            if (round_hold_glue(fn, in)) continue;
+                            /* Making the view of a list writes nothing. */
+                            if (in->kind == IRON_LIR_CALL && !in->call.func_decl) {
+                                const char *cn = call_callee_name(fn, in);
+                                if (cn && strcmp(cn, "iron_t_list_view") == 0) continue;
+                            }
+                            const char *mg = match_hold_glue(fn, in);
+                            if (mg && ((strcmp(mg, "$match_view") == 0 && in->call.arg_count == 2) ||
+                                       strcmp(mg, "$match_unview") == 0))
+                                continue;
+                            if (iron_lir_instr_changes_shared(module, fn, in, shared, false)) {
+                                may = true;
+                                break;
+                            }
+                            if (in->kind == IRON_LIR_JUMP || in->kind == IRON_LIR_BRANCH) {
+                                IronLIR_BlockId succ[2];
+                                int ns = 0;
+                                if (in->kind == IRON_LIR_JUMP) succ[ns++] = in->jump.target;
+                                else {
+                                    succ[ns++] = in->branch.then_block;
+                                    succ[ns++] = in->branch.else_block;
+                                }
+                                for (int k = 0; k < ns; k++) {
+                                    if (hmgeti(seen, succ[k]) >= 0) continue;
+                                    hmput(seen, succ[k], true);
+                                    IronLIR_Block *nb = find_block(fn, succ[k]);
+                                    if (!nb) { may = true; break; }
+                                    item.blk = nb;
+                                    item.from = 0;
+                                    arrput(work, item);
+                                }
+                                ended = true;
+                                break;
+                            }
+                            if (iron_lir_is_terminator(in->kind)) {
+                                may = true;         /* a switch, a return: not followed */
+                                break;
+                            }
+                        }
+                        if (!ended) may = true;
+                    }
+                    hmfree(seen);
+                }
+                arrfree(work);
+                if (!may) {
+                    hmput(dead, start, true);
+                    for (ptrdiff_t k = 0; k < arrlen(keeps); k++) hmput(dead, keeps[k], true);
+                    for (ptrdiff_t k = 0; k < arrlen(ends); k++) hmput(dead, ends[k], true);
+                    for (ptrdiff_t k = 0; k < arrlen(offers); k++) hmput(dead, offers[k], true);
+                    bool used = false;
+                    for (int ub = 0; ub < fn->block_count && !used; ub++)
+                        for (int ui = 0; ui < fn->blocks[ub]->instr_count && !used; ui++) {
+                            IronLIR_Instr *u = fn->blocks[ub]->instrs[ui];
+                            used = u != sl && hmgeti(dead, u) < 0 && iron_lir_instr_uses_value(u, slot);
+                        }
+                    if (!used) {
+                        hmput(dead, sl, true);
+                        fn->value_table[slot] = NULL;
+                    }
+                }
+                else if (!unplaced && arrlen(offers) > 0) {
+                    /* The round keeps its keeps: where they may end early. */
+                    IronLIR_Instr **under = view_keeps_settle(fn, slot, keeps, offers);
+                    for (ptrdiff_t k = 0; k < arrlen(under); k++) hmput(dead, under[k], true);
+                    arrfree(under);
+                }
+                arrfree(keeps);
+                arrfree(ends);
+                arrfree(offers);
+            }
+        }
+        if (hmlen(dead) > 0) {
+            for (int bi = 0; bi < fn->block_count; bi++) {
+                IronLIR_Block *blk = fn->blocks[bi];
+                int n = 0;
+                for (int ii = 0; ii < blk->instr_count; ii++) {
+                    if (hmgeti(dead, blk->instrs[ii]) >= 0) continue;
+                    blk->instrs[n++] = blk->instrs[ii];
+                }
+                if (n != blk->instr_count) {
+                    arrsetlen(blk->instrs, n);
+                    blk->instr_count = n;
+                }
+            }
+        }
+        hmfree(dead);
+    }
+    if (shared) iron_lir_shared_change_free(shared);
 }
 
 void iron_lir_prune_round_holds(IronLIR_Module *module) {
