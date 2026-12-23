@@ -7960,6 +7960,14 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, 1, lowered_self, span);
             } else if (is_nocopy_object(recv->type)) {
                 self_val = note_owned_temp(ctx, &temps, recv, self_val, span);
+            } else if (callee_tf && callee_tf->is_lent_receiver_method &&
+                       self_val != IRON_LIR_VALUE_INVALID && !iron_hir_expr_is_place(recv)) {
+                /* A temporary: dropped after the call from the slot the
+                 * method is given the address of, as in `make().m()`
+                 * (it was never dropped, #2870). */
+                IronLIR_ValueId given_at = self_val;
+                note_operand(ctx, &temps, recv, self_val, HOLD_NO, &given_at, span);
+                self_val = given_at;
             } else if (!callee_is_mut_receiver && self_val != IRON_LIR_VALUE_INVALID) {
                 /* A receiver the method is lent by value is an operand of
                  * the call as the receiver of `x.m()` is: kept, and

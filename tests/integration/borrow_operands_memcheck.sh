@@ -190,6 +190,8 @@
 #       pointer, a `heap` or an arena binding (as an argument too), or
 #       the first argument of `T.m(x)`: each kind of value that owns a
 #       Box by each way of reaching the receiver.
+#       kept_lent_box_type_method_temporary.iron (#2870): `T.m(make())`
+#       drops its temporary after the call.
 #   operand_kept/*_lent_nocopy_implementor*.iron   a value that holds an
 #       interface value one of whose implementors is or holds a `nocopy`
 #       object, and no such part in its own bytes (#2431, #2576): it is

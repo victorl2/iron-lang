@@ -6134,7 +6134,9 @@ gives the place.
   owns no `Box`, which is copied for the call.
 - A `heap` or an arena binding of such a value is read through its handle
   in `note_operand` and kept in the same way.
-- `T.m(x)` keeps `x` as `x.m()` does.
+- `T.m(x)` keeps `x` as `x.m()` does, and a temporary there is dropped
+  after the call from the slot the method is given (it was never dropped:
+  #2870, `kept_lent_box_type_method_temporary`).
 - Where the keep is removed (`prune_iter_pins`: nothing between the keep
   and its end writes a place that is not the function's own; a read
   through a handle has no slot to compare with, so every store counts,
