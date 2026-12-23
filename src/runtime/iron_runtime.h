@@ -133,6 +133,7 @@ void     iron_list_unpin(const void *buf, uint64_t gen);
 void     iron_list_iter_pin(const void *buf);     /* a for loop over the list (#734) */
 void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
+void     iron_sb_pinned_panic(void);              /* a builder in the element of a for loop (#2539) */
 bool     iron_list_is_pinned(const void *buf);
 /* The pin of a list while one of its elements, or an interface value in
  * one, is lent by value to an operation (#2310, iron_heap_track.c): the

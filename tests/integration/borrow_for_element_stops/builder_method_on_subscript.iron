@@ -1,0 +1,36 @@
+-- #2539: a plain loop over a list whose body calls a method on a
+-- subscript of the same list, and the method adds to the builder of its
+-- receiver until the buffer moves. The checker rejects it (E0377); a
+-- default build, which checks nothing here, read freed memory through the
+-- variable. The round pins the buffer of the builder the variable has in
+-- its bytes, so the program stops where the buffer would move.
+-- Default build only.
+-- Panic: StringBuilder changed while a for loop is reading the element it is in
+object Doc {
+    var text: StringBuilder
+    var n: Int
+    init(i: Int) {
+        self.text = StringBuilder.new()
+        self.text.push_str("doc {i}")
+        self.n = i
+    }
+    func run() -> Int {
+        for k in range(40) { self.text.push_str("0123456789abcdef0123456789abcdef") }
+        self.n += 1
+        return self.text.len()
+    }
+}
+func mk(i: Int) -> Doc { return Doc(i) }
+
+func main() {
+    var n = 0
+    var xs: [Doc] = []
+    xs.push(mk(0))
+    xs.push(mk(1))
+    for x in xs {
+        n += xs[0].run()
+        n += (x.n * 1000 + x.text.len() + Int(x.text.bytes()[0]))
+        n += xs[1].run()
+    }
+    println("n {n} {xs.len()}")
+}

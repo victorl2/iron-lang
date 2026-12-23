@@ -1,0 +1,42 @@
+-- #2539: a function value read out of a field finishes the builder of the
+-- element the round is reading, which gives the buffer to the String it
+-- returns; the String ends with the function and frees it. The checker
+-- does not follow the function value to a list behind `self` (#1740), so
+-- the program is accepted in every mode. The round has pinned the buffer:
+-- finish() stops the program.
+-- Panic: StringBuilder changed while a for loop is reading the element it is in
+object Row {
+    var sb: StringBuilder
+    var n: Int
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(64)
+        self.sb.push_str("a line that is long enough to be kept on the heap")
+        self.n = n
+    }
+}
+object Store {
+    var rows: [Row]
+    var hook: func(Int) -> Void
+    init() {
+        self.rows = [Row(1), Row(2)]
+        self.hook = func(i: Int) {}
+    }
+    func show() {
+        var i = 0
+        for r in self.rows {
+            self.hook(i)
+            val b = r.sb.bytes()
+            println("{b[0]} {r.n}")
+            i += 1
+        }
+    }
+}
+var store = Store()
+func done(i: Int) {
+    val s = store.rows[i].sb.finish()
+    println("{s.len()}")
+}
+func main() {
+    store.hook = done
+    store.show()
+}

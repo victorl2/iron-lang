@@ -1,0 +1,52 @@
+next element grows
+  2097 1
+  772097 2
+  772097 3
+earlier element grows
+  772097 1
+  772097 2
+  1542097 3
+another list grows
+  1542097 1
+  1542097 2
+  1542097 3
+grows after the last read
+  1542097 1
+  1542097 2
+  1542097 3
+emptied
+  0 1
+  0 2
+  0 3
+left early
+  0
+  0
+  770116
+no buffer yet
+  770116 1
+  770116 2
+behind a list of the element
+  2097 772097 1
+  2097 772097 3
+  2097 772097 1
+  2097 772097 3
+through an interface
+  1160 1
+  50 2
+  1930 3
+an array of fixed size
+  2097 6
+  2097 7
+  2097 8
+  772097 6
+  772097 7
+  2097 8
+views
+  772097 6
+  1542097 7
+  772097 8
+  770116 1
+  0 2
+  4620116 3
+after the loops
+  1930 25152

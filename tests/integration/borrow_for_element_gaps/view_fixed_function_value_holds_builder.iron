@@ -1,8 +1,9 @@
 -- B3 (#2539, #2414), not followed: a function value read out of a field,
 -- which the rule does not follow to an array behind `self` (#2289), adds
 -- to the builder of each element under a loop over a view of the array.
--- The round keeps nothing of a builder: the variable goes on with the
--- buffer the builder left.
+-- Accepted with the checker (#2856). The round pins the buffer of the
+-- builder its variable has, so the program stops where the builder would
+-- move it; before, the variable went on with the buffer the builder left.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Row {
     var sb: StringBuilder

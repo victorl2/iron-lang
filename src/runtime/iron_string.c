@@ -1540,6 +1540,21 @@ Iron_String iron_bytes_to_string(Iron_View_uint8_t b) {
     return s;
 }
 
+/* The variable of a `for` loop is the bytes of its element, and a builder
+ * in them is the address of its buffer. The round pins that buffer where
+ * the element may be changed under it (emit_lent_stmt, #2539), and what
+ * moves the buffer or gives it away stops the program here: growing the
+ * builder, finish(), and the release of a builder that is replaced or
+ * dropped. The fast path is one relaxed load of the pin count, on paths
+ * that call the allocator anyway. */
+#define IRON_SB_PIN_CHECK(data)                                                     \
+    do {                                                                            \
+        const void *_pc = (const void *)(uintptr_t)(data);                          \
+        if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
+            iron_list_is_pinned_hard(_pc))                                          \
+            iron_sb_pinned_panic();                                                 \
+    } while (0)
+
 /* StringBuilder storage is a heap string block (IronStrHdr, bytes, one
  * spare byte for the NUL) so finish() can hand it to a String as is. */
 void iron_sb_grow_to(Iron_SBRT *sb, int64_t cap) {
@@ -1547,6 +1562,7 @@ void iron_sb_grow_to(Iron_SBRT *sb, int64_t cap) {
         (uint64_t)cap > SIZE_MAX - sizeof(IronStrHdr) - 1)
         iron_oom_abort("StringBuilder: a string is at most 4 GiB");
     IronStrHdr *old = sb->data ? ((IronStrHdr *)(uintptr_t)sb->data) - 1 : NULL;
+    IRON_SB_PIN_CHECK(sb->data);
     IronStrHdr *h = (IronStrHdr *)realloc(old, sizeof(IronStrHdr) + (size_t)cap + 1);
     if (!h) iron_oom_abort("StringBuilder");
     if (!old) { atomic_init(&h->rc, 1); h->capacity = 0; }
@@ -1572,6 +1588,7 @@ Iron_String iron_sb_finish_with_slack(Iron_SBRT *sb, int64_t allowed_slack) {
     memset(&s, 0, sizeof s);
     char *data = (char *)(uintptr_t)sb->data;
     size_t len = (size_t)sb->length;
+    IRON_SB_PIN_CHECK(sb->data);
     if (!data || len <= IRON_STRING_SSO_MAX) {
         s = iron_string_from_cstr(data ? data : "", len);
         if (data) free(((IronStrHdr *)data) - 1);
@@ -1599,6 +1616,7 @@ Iron_String iron_sb_finish(Iron_SBRT *sb) {
 }
 
 void Iron_stringbuilder__release(int64_t data) {
+    IRON_SB_PIN_CHECK(data);
     if (data) free(((IronStrHdr *)(uintptr_t)data) - 1);
 }
 

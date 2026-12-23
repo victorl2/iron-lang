@@ -44,6 +44,11 @@ builds each in the default mode and runs it under valgrind. A program
     list, a map or a set and is replaced, or its map is grown; or by
     "take() of a value that is in use" where the change moves a part the
     round holds by its place out of the element (#2326), or
+  - is stopped by the pin of a builder's buffer ("StringBuilder changed
+    while a for loop is reading the element it is in", #2539) where the
+    change moves or gives away the buffer of a builder the variable of the
+    round under way has in its bytes: the builder is added to past its
+    capacity, given room, or finished, or
   - is stopped by the guard of the round ("an element that a for loop is
     reading was released", #2382) where the change would run the `drop`
     block of an object the variable is reading: the element of the round
@@ -67,6 +72,8 @@ PIN = 'list changed while a pointer to one of its elements is in use'
 # A part the round holds by its place cannot be moved out of it (#2326).
 TAKEN = 'take() of a value that is in use'
 GUARD = 'an element that a for loop is reading was released'
+# The buffer of a builder in the element is pinned for the round (#2539).
+BUILDER = 'StringBuilder changed while a for loop is reading the element it is in'
 
 
 def name_len(i):
@@ -85,6 +92,8 @@ def name_len(i):
 # element becomes id v (and one `drop` block runs) when it is another;
 # 'tok' the same for a part: the read of another element becomes that of
 # its new token and its old number.
+# 'bstop' the pin of a builder's buffer stops the program when the element
+# is that of the round under way, and is 'part' when it is another.
 # The reads of the kinds of #2326 go through the bytes of each String
 # (`upper()`), so a String that was freed is a memory error under valgrind
 # and not only a wrong value: `len()` reads the value alone.
@@ -140,6 +149,13 @@ func tl(t: Tree) -> Int {
     }
 }
 func pair(i: Int) -> Tree { return Tree.Fork(Tree.Leaf(name(i)), Tree.Leaf(name(i * 100))) }
+'''
+
+# A read of a builder through its bytes (each builder holds `name(i)`).
+BUILDERS = '''func bread(b: StringBuilder) -> Int {
+    if b.len() == 0 { return 0 }
+    return (Int(b.bytes()[0]) - 110 + Int(b.bytes()[b.len() - 1]) - 112) + b.len() * 1000
+}
 '''
 
 LOCKS = '''func mset(m: Mutex[Int], v: Int) {
@@ -660,6 +676,97 @@ func toklen(t: Tok?) -> Int {
 ''', 'Slot', 'Slot({i})', 'toklen(x.tok) * 1000 + x.n', lambda i: name_len(i) * 1000 + i,
                {'elem': ('{at} = Slot({v})', 'guard'),
                 'null': ('{at}.tok = null', 'tok')}),
+    # A builder in the element (#2539): three numbers that are never
+    # copied, so the variable has the address of the buffer the builder
+    # had when the round started. The round pins that buffer: adding past
+    # its capacity and finish() stop the program, and so does the guard of
+    # the round when the element is replaced (a builder has a `drop`
+    # block). The read goes through the bytes of the buffer.
+    'builder': (BUILDERS + '''object Line {
+    var sb: StringBuilder
+    var n: Int
+    init(i: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str(name(i))
+        self.n = i
+    }
+}
+''', 'Line', 'Line({i})', 'bread(x.sb) + x.n', lambda i: name_len(i) * 1000 + i,
+                {'elem': ('{at} = Line({v})', 'guard'),
+                 'grow': ('for k in range(40) {{ {at}.sb.push_str(name({v})) }}', 'bstop'),
+                 'finish': ('val gone = {at}.sb.finish()', 'bstop'),
+                 'reserve': ('{at}.sb.reserve(4000)', 'bstop')}),
+    # An optional builder, and two in an array of fixed size.
+    'optbuilder': (BUILDERS + '''object Draft {
+    var sb: StringBuilder?
+    var n: Int
+    init(i: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.n = i
+        self.add(i, 1)
+    }
+    func add(v: Int, times: Int) {
+        var k = 0
+        while k < times {
+            val s = name(v)
+            if self.sb != null { self.sb.push_str(s) }
+            k += 1
+        }
+    }
+}
+func oread(sb: StringBuilder?) -> Int {
+    if sb != null { return bread(sb) }
+    return 0
+}
+''', 'Draft', 'Draft({i})', 'oread(x.sb) + x.n', lambda i: name_len(i) * 1000 + i,
+                   {'elem': ('{at} = Draft({v})', 'guard'),
+                    'grow': ('{at}.add({v}, 40)', 'bstop')}),
+    'builders': (BUILDERS + '''object Pair {
+    var two: [StringBuilder; 2]
+    var n: Int
+    init(i: Int) {
+        self.two = [StringBuilder.with_capacity(8), StringBuilder.with_capacity(8)]
+        self.two[0].push_str(name(i))
+        self.two[1].push_str(name(i + 1))
+        self.n = i
+    }
+}
+''', 'Pair', 'Pair({i})', 'bread(x.two[0]) + bread(x.two[1]) + x.n',
+                 lambda i: (name_len(i) + name_len(i + 1)) * 1000 + i,
+                 {'elem': ('{at} = Pair({v})', 'guard'),
+                  'grow': ('for k in range(40) {{ {at}.two[1].push_str(name({v})) }}', 'bstop')}),
+    # An interface value in the element whose implementor holds a builder,
+    # added to through the interface.
+    'sink': (BUILDERS + '''interface Sink {
+    func write(s: String)
+    readonly func size() -> Int
+}
+object Buf impl Sink {
+    var sb: StringBuilder
+    init(i: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str(name(i))
+    }
+    func write(s: String) { self.sb.push_str(s) }
+    readonly func size() -> Int { return bread(self.sb) }
+}
+object Count impl Sink {
+    var k: Int
+    init() { self.k = 0 }
+    func write(s: String) { self.k = self.k + 1 }
+    readonly func size() -> Int { return self.k }
+}
+object Out {
+    var s: Sink
+    var n: Int
+    init(i: Int) {
+        self.s = Buf(i)
+        self.n = i
+    }
+}
+var spare_sink: Sink = Count()
+''', 'Out', 'Out({i})', 'x.s.size() + x.n', lambda i: name_len(i) * 1000 + i,
+             {'grow': ('for k in range(40) {{ {at}.s.write(name({v})) }}', 'bstop')}),
 }
 # The kinds whose `drop` blocks count in `drops`.
 COUNTED = ('tagged', 'res', 'holds', 'optres')
@@ -694,6 +801,12 @@ PARTS = {
     ('vault', 'slot'): lambda v, base: name_len(base + 1) * 1000 + (base + v) // 2,
     ('gated', 'gate'): lambda v, base: (name_len(v + 1) * 1000 + v) * 100 + base,
     ('filed', 'close'): lambda v, base: name_len(base + 1) * 1001,
+    ('builder', 'grow'): lambda v, base: (name_len(base) + 40 * name_len(v)) * 1000 + base,
+    ('builder', 'finish'): lambda v, base: base,
+    ('builder', 'reserve'): lambda v, base: name_len(base) * 1000 + base,
+    ('optbuilder', 'grow'): lambda v, base: (name_len(base) + 40 * name_len(v)) * 1000 + base,
+    ('builders', 'grow'): lambda v, base: (name_len(base) + name_len(base + 1) + 40 * name_len(v)) * 1000 + base,
+    ('sink', 'grow'): lambda v, base: (name_len(base) + 40 * name_len(v)) * 1000 + base,
 }
 
 # A lock kept in an optional, in the payload of an enum or in a vector is
@@ -798,6 +911,11 @@ def expected(kind, change, target, exit_, place='self'):
         if target == 'own':
             return GUARD
         effect = 'new' if effect == 'guard' else 'tok'
+    if effect == 'bstop':
+        # the pin is on the buffer the variable of the round under way reads
+        if target == 'own':
+            return BUILDER
+        effect = 'part'
     if effect == 'stop':
         # the pin is on what the variable of the round under way reads
         if target == 'own':
@@ -916,6 +1034,9 @@ def run_one(ironc, work, case, expect_unkept):
     elif want is None:
         if not (p.returncode in (134, -6) and (TAKEN if change == 'take' else PIN) in p.stderr):
             bad = f'expected the pin to stop it (exit {p.returncode}):\n{p.stdout[-300:]}{p.stderr[:600]}'
+    elif want == BUILDER:
+        if not (p.returncode in (134, -6) and BUILDER in p.stderr):
+            bad = f'expected the pin of the builder to stop it (exit {p.returncode}):\n{p.stdout[-300:]}{p.stderr[:600]}'
     elif want == GUARD:
         # stopped before the `drop` block ran: nothing was printed after it
         if not (p.returncode in (134, -6) and GUARD in p.stderr and 'drops' not in p.stdout):
@@ -925,7 +1046,7 @@ def run_one(ironc, work, case, expect_unkept):
     elif p.stdout.split('\n')[:-1] != want:
         bad = f'printed {p.stdout.splitlines()} expected {want}'
     if bad is None:
-        return tag, 'stop' if want is None else 'guard' if want == GUARD else 'ok', ''
+        return tag, 'stop' if want is None or want == BUILDER else 'guard' if want == GUARD else 'ok', ''
     return (tag, 'unkept', bad) if expect_unkept else (tag, 'fail', bad)
 
 

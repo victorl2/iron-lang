@@ -41,9 +41,12 @@ and holds each program to this:
   - a program that `check --borrow-check=strict` accepts is accepted in
     the default mode too, builds, and under valgrind makes no memory
     error: it runs to its end or is stopped by a panic;
-  - but for the cells of KNOWN_GAPS, each with the open issue that holds
+  - an accepted program that adds to a builder of the element before the
+    round reads its variable is stopped by the pin of the builder's
+    buffer, with its own panic (builder_stops, #2539);
+  - but for the cells of known_gap, each with the open issue that holds
     it, which are accepted and read freed memory. When one of them stops
-    doing so this fails: take it out of the list.
+    doing so this fails: take it out. There is none at present.
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
             [--with-plain] [--report FILE] [--default-build] [--elems A,B]
@@ -52,8 +55,9 @@ and holds each program to this:
 that nothing is checked, for the cells whose change leaves the view a view
 of its elements (the elements, a part of each, the array or the object
 around it replaced where it lies: view_stays). A default build of each may
-make no memory error: it runs to its end or is stopped by a panic. The
-cells of default_gap, each with the open issue that holds it, may. --elems
+make no memory error: it runs to its end or is stopped by a panic (the
+cells of builder_stops by that of the builder). The cells of default_gap,
+each with the open issue that holds it, may; there is none. --elems
 keeps the programs of those kinds of element.
 
 --stride N takes every Nth program. The plain loops are written for
@@ -239,22 +243,23 @@ def must_reject(c):
 
 
 def known_gap(c):
-    """The open issue that holds this cell, or None."""
-    kind, where, form, route, change, time, elem = c
-    if where != "self" or route != "fnfield" or time != "before":
-        return None
-    # The rule does not follow a function value to a list behind `self`
-    # (#2289); the round keeps the variable instead (an interface value
-    # under a view as well, #2759), and keeps nothing of a builder
-    # (#2539).
-    if form != "plain" and kind == "fixed":
-        if elem == "objbuilder" and change == "part":
-            return 2539
-    # `xs.view()` of a list in the header, and a slice of it there, is
-    # the loop over the list.
-    if kind == "growable" and form in ("header", "mut", "slice", "plain") and elem == "objbuilder" and change == "part":
-        return 2539
+    """The open issue that holds this cell, or None. None is open: the
+    rule does not follow a function value to a list behind `self`
+    (#2289), and the round keeps the variable instead (an interface value
+    under a view as well, #2759; the buffer of a builder is pinned,
+    #2539, see builder_stops)."""
     return None
+
+
+def builder_stops(c):
+    """A builder of the element that is added to under the round that
+    reads it: the round has pinned its buffer, and a program the checker
+    accepts stops there (#2539)."""
+    kind, where, form, route, change, time, elem = c
+    return elem == "objbuilder" and change == "part" and time == "before"
+
+
+BUILDER_PANIC = "StringBuilder changed while a for loop is reading the element it is in"
 
 
 def view_stays(c):
@@ -273,10 +278,6 @@ def view_stays(c):
 
 def default_gap(c):
     """The open issue that holds this cell in a default build, or None."""
-    kind, where, form, route, change, time, elem = c
-    # The round keeps nothing of a builder (#2539).
-    if elem == "objbuilder":
-        return 2539
     return None
 
 
@@ -308,6 +309,10 @@ def run_default(ironc, work, c):
         return tag, "gap", "ok", f"#{gap}"
     if bad or rc == 124:
         return tag, "fail", "ok", f"memory error or timeout: {bad.group(0) if bad else 'timeout'}"
+    if builder_stops(c):
+        if rc in (-6, 134) and BUILDER_PANIC in out:
+            return tag, "stop", "ok", ""
+        return tag, "fail", "ok", f"a builder added to under its round, and no stop at its pin: rc={rc} {out[-200:]}"
     if rc == 0:
         return tag, "clean", "ok", ""
     if "panic" in out.lower() or rc in (-6, 134):
@@ -366,6 +371,10 @@ def run_one(ironc, work, c):
         return tag, "fail", "ok", f"a known gap (#{gap}) runs without a memory error now: take it out of KNOWN_GAPS"
     if bad or rc == 124:
         return tag, "fail", "ok", f"memory error or timeout: {bad.group(0) if bad else 'timeout'}"
+    if builder_stops(c):
+        if rc in (-6, 134) and BUILDER_PANIC in out:
+            return tag, "stop", "ok", ""
+        return tag, "fail", "ok", f"a builder added to under its round, and no stop at its pin: rc={rc} {out[-200:]}"
     if rc == 0:
         return tag, "clean", "ok", ""
     if "panic" in out.lower() or rc in (-6, 134):
