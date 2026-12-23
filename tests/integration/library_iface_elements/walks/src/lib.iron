@@ -1,0 +1,82 @@
+-- A library that reads the elements of the lists it is given while it runs a
+-- function of the program, and changes none of them (#2546).
+pub func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+pub interface Order {
+    readonly func label() -> String
+    func grow(n: Int)
+}
+-- Lies in the interface value.
+pub object Limit impl Order {
+    pub var tag: String
+    pub init(tag: String) { self.tag = tag }
+    pub readonly func label() -> String { return "L:" + self.tag }
+    pub func grow(n: Int) { self.tag = name(n) }
+}
+-- Kept in its column.
+pub object Market impl Order {
+    pub var tag: String
+    pub var a: Int
+    pub var b: Int
+    pub var c: Int
+    pub var d: Int
+    pub var pts: [Int]
+    pub init(tag: String) {
+        self.tag = tag
+        self.a = 1
+        self.b = 2
+        self.c = 3
+        self.d = 4
+        self.pts = [5, 6, 7]
+    }
+    pub readonly func label() -> String {
+        return "M:" + self.tag + " {self.a + self.b + self.c + self.d} {self.pts.len()}"
+    }
+    pub func grow(n: Int) {
+        self.tag = name(n)
+        self.pts.push(n)
+        self.a += n
+    }
+}
+pub func each(xs: [Order], f: func(Int) -> Void) {
+    var i = 0
+    for x in xs {
+        f(i)
+        println(x.label())
+        i += 1
+    }
+}
+pub func each_match(xs: [Order], f: func(Int) -> Void) {
+    var i = 0
+    for x in xs {
+        match x {
+            Limit(l) -> {
+                f(i)
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                f(i)
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+        println(x.label())
+        i += 1
+    }
+}
+pub func show(o: Order, f: func() -> Void) {
+    f()
+    println(o.label())
+}
+pub func relay(xs: [Order], f: func() -> Void) { show(xs[0], f) }
+pub func relay_match(xs: [Order], f: func() -> Void) { show_match(xs[0], f) }
+func show_match(o: Order, f: func() -> Void) {
+    match o {
+        Limit(l) -> {
+            f()
+            println("limit {l.tag}")
+        }
+        Market(m) -> {
+            f()
+            println("market {m.tag} {m.pts.len()} {m.a}")
+        }
+    }
+}

@@ -316,6 +316,17 @@ bool iron_lir_archive_abi(void) {
     return g_archive_abi;
 }
 
+/* Whether lists of the interface `decl` cross between a library and the
+ * program that links it (#2546): every interface of a library archive,
+ * and in a program every interface a library's stub declares. The two are
+ * separate builds, and what one does with an element of such a list (it
+ * assigns it, lends it by address, holds it for a round of a loop or for
+ * an arm of a type match) says nothing about the other. Each build
+ * therefore treats such an interface as if the other did all of it. */
+bool iron_lir_iface_crosses_library(const Iron_InterfaceDecl *decl) {
+    return decl && (g_archive_abi || iron_origin_is_library_stub(decl->span.filename));
+}
+
 /* Analyze all functions and determine which array parameters can be passed
  * as pointer+length instead of Iron_List_T.
  *
@@ -10033,8 +10044,11 @@ void iron_lir_prune_round_holds(IronLIR_Module *module) {
                                         ? fn->value_table[key] : NULL;
                     Iron_Type *kt = ks && ks->kind == IRON_LIR_ALLOCA ? ks->alloca.alloc_type : NULL;
                     if (!lent) lent = round_lent_ifaces(module);
+                    /* (A library, or the program that links it, may lend an
+                     * element of a list both know: #2546.) */
                     if (kt && kt->kind == IRON_TYPE_INTERFACE && kt->interface.decl &&
-                        hmgeti(lent, (const void *)kt->interface.decl) < 0)
+                        hmgeti(lent, (const void *)kt->interface.decl) < 0 &&
+                        !iron_lir_iface_crosses_library(kt->interface.decl))
                         hold->call.arg_count = 2;
                 }
                 arrfree(ends);

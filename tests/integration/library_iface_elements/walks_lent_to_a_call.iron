@@ -1,0 +1,32 @@
+var os: [Order] = []
+func grown(var o: Order, i: Int) { o.grow(60 + i) }
+func change0() { os[0].grow(40 + 0) }
+func change1() { os[0] = Market(name(700 + 0)) }
+func change2() { os[0] = Limit(name(800 + 0)) }
+func change3() { grown(os[0], 0) }
+func main() {
+    println("-- method")
+    os = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+    show(os[0], change0)
+    relay(os, change0)
+    relay_match(os, change0)
+    for x in os { println(x.label()) }
+    println("-- other implementor")
+    os = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+    show(os[0], change1)
+    relay(os, change1)
+    relay_match(os, change1)
+    for x in os { println(x.label()) }
+    println("-- same implementor")
+    os = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+    show(os[0], change2)
+    relay(os, change2)
+    relay_match(os, change2)
+    for x in os { println(x.label()) }
+    println("-- var parameter changed")
+    os = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+    show(os[0], change3)
+    relay(os, change3)
+    relay_match(os, change3)
+    for x in os { println(x.label()) }
+}

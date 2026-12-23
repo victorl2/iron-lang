@@ -1,0 +1,40 @@
+-- method
+limit name number 40 long enough for the heap
+market name number 41 long enough for the heap 4 42
+limit name number 42 long enough for the heap
+market name number 43 long enough for the heap 4 44
+-- other implementor
+limit name number 1 long enough for the heap
+market name number 2 long enough for the heap 3 1
+limit name number 3 long enough for the heap
+market name number 4 long enough for the heap 3 1
+-- same implementor
+limit name number 1 long enough for the heap
+market name number 2 long enough for the heap 3 1
+limit name number 3 long enough for the heap
+market name number 4 long enough for the heap 3 1
+-- var parameter changed
+limit name number 50 long enough for the heap
+market name number 50 long enough for the heap 4 51
+limit name number 50 long enough for the heap
+market name number 50 long enough for the heap 4 51
+-- var parameter replaced
+limit name number 1 long enough for the heap
+market name number 2 long enough for the heap 3 1
+limit name number 3 long enough for the heap
+market name number 4 long enough for the heap 3 1
+-- method, another element
+limit name number 1 long enough for the heap
+market name number 2 long enough for the heap 3 1
+limit name number 42 long enough for the heap
+market name number 43 long enough for the heap 4 44
+-- other implementor, another element
+limit name number 1 long enough for the heap
+market name number 2 long enough for the heap 3 1
+market name number 702 long enough for the heap 3 1
+market name number 703 long enough for the heap 3 1
+-- same implementor, another element
+limit name number 1 long enough for the heap
+market name number 2 long enough for the heap 3 1
+limit name number 802 long enough for the heap
+limit name number 803 long enough for the heap

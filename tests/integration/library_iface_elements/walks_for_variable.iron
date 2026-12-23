@@ -1,0 +1,39 @@
+var os: [Order] = []
+func grown(var o: Order, i: Int) { o.grow(60 + i) }
+func change0(i: Int) { os[i].grow(40 + i) }
+func change1(i: Int) { os[i] = Market(name(700 + i)) }
+func change2(i: Int) { os[i] = Limit(name(800 + i)) }
+func change3(i: Int) { grown(os[i], i) }
+func change4(i: Int) { os[3 - i].grow(40 + i) }
+func change5(i: Int) { os[3 - i] = Market(name(700 + i)) }
+func change6(i: Int) { os[3 - i] = Limit(name(800 + i)) }
+func main() {
+    println("-- method")
+    os = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+    each(os, change0)
+    for x in os { println(x.label()) }
+    println("-- other implementor")
+    os = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+    each(os, change1)
+    for x in os { println(x.label()) }
+    println("-- same implementor")
+    os = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+    each(os, change2)
+    for x in os { println(x.label()) }
+    println("-- var parameter changed")
+    os = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+    each(os, change3)
+    for x in os { println(x.label()) }
+    println("-- method, another element")
+    os = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+    each(os, change4)
+    for x in os { println(x.label()) }
+    println("-- other implementor, another element")
+    os = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+    each(os, change5)
+    for x in os { println(x.label()) }
+    println("-- same implementor, another element")
+    os = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+    each(os, change6)
+    for x in os { println(x.label()) }
+}

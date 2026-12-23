@@ -1,0 +1,42 @@
+func main() {
+    println("-- method")
+    if true {
+        var os: [Order; 2] = [Limit(name(1)), Market(name(2))]
+        var i = 0
+        for x in os {
+        match x {
+            Limit(l) -> {
+                fbump(os, i)
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                fbump(os, i)
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- replaced")
+    if true {
+        var os: [Order; 2] = [Limit(name(1)), Market(name(2))]
+        var i = 0
+        for x in os {
+        match x {
+            Limit(l) -> {
+                fcancel(os, i)
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                fcancel(os, i)
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+}

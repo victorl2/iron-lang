@@ -1,0 +1,53 @@
+func main() {
+    println("-- method")
+    if true {
+        var os: [Solo] = [Only(name(1)), Only(name(2)), Only(name(3)), Only(name(4))]
+        var i = 0
+        for x in os {
+            match x {
+                Only(o) -> {
+                    sbump(os, i)
+                    println("only {o.tag}")
+                }
+            }
+            sbump(os, i)
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- replaced")
+    if true {
+        var os: [Solo] = [Only(name(1)), Only(name(2)), Only(name(3)), Only(name(4))]
+        var i = 0
+        for x in os {
+            match x {
+                Only(o) -> {
+                    srenew(os, i)
+                    println("only {o.tag}")
+                }
+            }
+            srenew(os, i)
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- var parameter changed")
+    if true {
+        var os: [Solo] = [Only(name(1)), Only(name(2)), Only(name(3)), Only(name(4))]
+        var i = 0
+        for x in os {
+            match x {
+                Only(o) -> {
+                    stweak(os[i])
+                    println("only {o.tag}")
+                }
+            }
+            stweak(os[i])
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+}

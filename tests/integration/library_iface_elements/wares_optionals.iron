@@ -1,0 +1,40 @@
+func main() {
+    println("-- replaced")
+    if true {
+        var os: [Order?] = [Limit(name(1)), null, Market(name(3))]
+        var i = 0
+        for x in os {
+            match x {
+                Limit(l) -> {
+                    ocancel(os, i)
+                    println("limit {l.tag}")
+                }
+                Market(m) -> {
+                    ocancel(os, i)
+                    println("market {m.tag} {m.pts.len()}")
+                }
+                else -> println("none")
+            }
+            i += 1
+        }
+    }
+    println("-- null")
+    if true {
+        var os: [Order?] = [Limit(name(1)), null, Market(name(3))]
+        var i = 0
+        for x in os {
+            match x {
+                Limit(l) -> {
+                    onull(os, i)
+                    println("limit {l.tag}")
+                }
+                Market(m) -> {
+                    onull(os, i)
+                    println("market {m.tag} {m.pts.len()}")
+                }
+                else -> println("none")
+            }
+            i += 1
+        }
+    }
+}

@@ -9831,7 +9831,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     if (strcmp(coll_method, "push") != 0 && strcmp(coll_method, "len") != 0 &&
                         strcmp(coll_method, "clear") != 0)
                         emit_split_note_order_use(ctx, sp_iface);
-                    if (shgeti(ctx->iface_elem_lent, sp_iface) >= 0 &&
+                    /* (Asked of this build's own code: an interface that
+                     * only a library may lend elements of has the stop
+                     * where the library's code is, #2546.) */
+                    if (shgeti(ctx->iface_elem_lent_here, sp_iface) >= 0 &&
                         (strcmp(coll_method, "push") == 0 || strcmp(coll_method, "pop") == 0 ||
                          strcmp(coll_method, "insert") == 0 || strcmp(coll_method, "remove") == 0 ||
                          strcmp(coll_method, "clear") == 0 || strcmp(coll_method, "reverse") == 0)) {

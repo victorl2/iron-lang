@@ -1,0 +1,96 @@
+-- A library that changes and replaces elements of the lists it is given and
+-- reads none of them: no loop, no type match, nothing lent by value (#2546).
+pub func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+pub interface Order {
+    readonly func label() -> String
+    func grow(n: Int)
+}
+-- Lies in the interface value.
+pub object Limit impl Order {
+    pub var tag: String
+    pub init(tag: String) { self.tag = tag }
+    pub readonly func label() -> String { return "L:" + self.tag }
+    pub func grow(n: Int) { self.tag = name(n) }
+}
+-- Kept in its column.
+pub object Market impl Order {
+    pub var tag: String
+    pub var a: Int
+    pub var b: Int
+    pub var c: Int
+    pub var d: Int
+    pub var pts: [Int]
+    pub init(tag: String) {
+        self.tag = tag
+        self.a = 1
+        self.b = 2
+        self.c = 3
+        self.d = 4
+        self.pts = [5, 6, 7]
+    }
+    pub readonly func label() -> String {
+        return "M:" + self.tag + " {self.a + self.b + self.c + self.d} {self.pts.len()}"
+    }
+    pub func grow(n: Int) {
+        self.tag = name(n)
+        self.pts.push(n)
+        self.a += n
+    }
+}
+pub interface Solo {
+    readonly func label() -> String
+    func grow(n: Int)
+}
+pub object Only impl Solo {
+    pub var tag: String
+    pub init(tag: String) { self.tag = tag }
+    pub readonly func label() -> String { return "O:" + self.tag }
+    pub func grow(n: Int) { self.tag = name(n) }
+}
+pub interface Num {
+    readonly func total() -> Int
+    func add(n: Int)
+}
+pub object One impl Num {
+    pub var v: Int
+    pub init(v: Int) { self.v = v }
+    pub readonly func total() -> Int { return self.v }
+    pub func add(n: Int) { self.v += n }
+}
+pub object Six impl Num {
+    pub var a: Int
+    pub var b: Int
+    pub var c: Int
+    pub var d: Int
+    pub var e: Int
+    pub var f: Int
+    pub init(v: Int) {
+        self.a = v
+        self.b = v
+        self.c = v
+        self.d = v
+        self.e = v
+        self.f = v
+    }
+    pub readonly func total() -> Int { return self.a + self.b + self.c + self.d + self.e + self.f }
+    pub func add(n: Int) {
+        self.a += n
+        self.f += n
+    }
+}
+pub func bump(var xs: [Order], i: Int) { xs[i].grow(40 + i) }
+pub func cancel(var xs: [Order], i: Int) { xs[i] = Market(name(700 + i)) }
+pub func renew(var xs: [Order], i: Int) { xs[i] = Limit(name(800 + i)) }
+pub func tweak(var o: Order) { o.grow(50) }
+pub func put(var o: Order) { o = Limit(name(60)) }
+pub func sbump(var xs: [Solo], i: Int) { xs[i].grow(40 + i) }
+pub func srenew(var xs: [Solo], i: Int) { xs[i] = Only(name(800 + i)) }
+pub func stweak(var o: Solo) { o.grow(50) }
+pub func nadd(var xs: [Num], i: Int) { xs[i].add(100) }
+pub func none(var xs: [Num], i: Int) { xs[i] = One(1000 + i) }
+pub func nsix(var xs: [Num], i: Int) { xs[i] = Six(2000 + i) }
+pub func ocancel(var xs: [Order?], i: Int) { xs[i] = Market(name(700 + i)) }
+pub func onull(var xs: [Order?], i: Int) { xs[i] = null }
+pub func fcancel(var xs: [Order; 2], i: Int) { xs[i] = Market(name(700 + i)) }
+pub func fbump(var xs: [Order; 2], i: Int) { xs[i].grow(40 + i) }
+pub func drop_last(var xs: [Order]) { xs.pop() }

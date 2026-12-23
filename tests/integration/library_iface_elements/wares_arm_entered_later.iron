@@ -1,0 +1,138 @@
+func main() {
+    println("-- method")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            bump(os, i)
+        match x {
+            Limit(l) -> {
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            i += 1
+        }
+    }
+    println("-- other implementor")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            cancel(os, i)
+        match x {
+            Limit(l) -> {
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            i += 1
+        }
+    }
+    println("-- same implementor")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            renew(os, i)
+        match x {
+            Limit(l) -> {
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            i += 1
+        }
+    }
+    println("-- var parameter changed")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            tweak(os[i])
+        match x {
+            Limit(l) -> {
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            i += 1
+        }
+    }
+    println("-- var parameter replaced")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            put(os[i])
+        match x {
+            Limit(l) -> {
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            i += 1
+        }
+    }
+    println("-- method, another element")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            bump(os, 3 - i)
+        match x {
+            Limit(l) -> {
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            i += 1
+        }
+    }
+    println("-- other implementor, another element")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            cancel(os, 3 - i)
+        match x {
+            Limit(l) -> {
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            i += 1
+        }
+    }
+    println("-- same implementor, another element")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            renew(os, 3 - i)
+        match x {
+            Limit(l) -> {
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            i += 1
+        }
+    }
+}

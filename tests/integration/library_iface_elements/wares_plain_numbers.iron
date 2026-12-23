@@ -1,0 +1,122 @@
+func main() {
+    println("-- method")
+    if true {
+        var os: [Num] = [One(1), Six(2), One(3), Six(4)]
+        var i = 0
+        for x in os {
+            match x {
+                One(o) -> {
+                    nadd(os, i)
+                    println("one {o.v}")
+                }
+                Six(s) -> {
+                    nadd(os, i)
+                    println("six {s.a} {s.f}")
+                }
+            }
+            nadd(os, i)
+            println("{x.total()}")
+            i += 1
+        }
+    }
+    println("-- small implementor")
+    if true {
+        var os: [Num] = [One(1), Six(2), One(3), Six(4)]
+        var i = 0
+        for x in os {
+            match x {
+                One(o) -> {
+                    none(os, i)
+                    println("one {o.v}")
+                }
+                Six(s) -> {
+                    none(os, i)
+                    println("six {s.a} {s.f}")
+                }
+            }
+            none(os, i)
+            println("{x.total()}")
+            i += 1
+        }
+    }
+    println("-- large implementor")
+    if true {
+        var os: [Num] = [One(1), Six(2), One(3), Six(4)]
+        var i = 0
+        for x in os {
+            match x {
+                One(o) -> {
+                    nsix(os, i)
+                    println("one {o.v}")
+                }
+                Six(s) -> {
+                    nsix(os, i)
+                    println("six {s.a} {s.f}")
+                }
+            }
+            nsix(os, i)
+            println("{x.total()}")
+            i += 1
+        }
+    }
+    println("-- method, another element")
+    if true {
+        var os: [Num] = [One(1), Six(2), One(3), Six(4)]
+        var i = 0
+        for x in os {
+            match x {
+                One(o) -> {
+                    nadd(os, 3 - i)
+                    println("one {o.v}")
+                }
+                Six(s) -> {
+                    nadd(os, 3 - i)
+                    println("six {s.a} {s.f}")
+                }
+            }
+            nadd(os, 3 - i)
+            println("{x.total()}")
+            i += 1
+        }
+    }
+    println("-- small implementor, another element")
+    if true {
+        var os: [Num] = [One(1), Six(2), One(3), Six(4)]
+        var i = 0
+        for x in os {
+            match x {
+                One(o) -> {
+                    none(os, 3 - i)
+                    println("one {o.v}")
+                }
+                Six(s) -> {
+                    none(os, 3 - i)
+                    println("six {s.a} {s.f}")
+                }
+            }
+            none(os, 3 - i)
+            println("{x.total()}")
+            i += 1
+        }
+    }
+    println("-- large implementor, another element")
+    if true {
+        var os: [Num] = [One(1), Six(2), One(3), Six(4)]
+        var i = 0
+        for x in os {
+            match x {
+                One(o) -> {
+                    nsix(os, 3 - i)
+                    println("one {o.v}")
+                }
+                Six(s) -> {
+                    nsix(os, 3 - i)
+                    println("six {s.a} {s.f}")
+                }
+            }
+            nsix(os, 3 - i)
+            println("{x.total()}")
+            i += 1
+        }
+    }
+}

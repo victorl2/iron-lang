@@ -1,0 +1,4 @@
+[package]
+name = "walks"
+version = "0.1.0"
+type = "lib"

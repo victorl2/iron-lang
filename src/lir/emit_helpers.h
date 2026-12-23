@@ -288,6 +288,12 @@ typedef struct {
      * so a set can move any element between the per-type arrays. */
     struct { char *key; bool value; } *iface_elem_assigned;
     struct { char *key; bool value; } *iface_elem_lent;
+    /* The interfaces an element of whose lists code of this build lends by
+     * address. `iface_elem_lent` also has the interfaces a library and
+     * its program both know, whose elements the other build may lend
+     * (#2546); this one decides what only a lend of this build's own code
+     * asks for: the stop of a push or a reverse of a pinned list. */
+    struct { char *key; bool value; } *iface_elem_lent_here;
     /* interfaces with a list element some `for` variable's view is held at (#2192) */
     struct { char *key; bool value; } *iface_elem_viewed;
     /* interfaces with a list element that is held while it is lent by

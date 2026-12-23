@@ -6472,10 +6472,10 @@ Not covered:
 - an element of a list of interface values that a built-in walks
   (`xs.map`, `xs.forEach`, `xs.filter` with a function value that assigns
   an element): the built-in reads the columns itself;
-- a library that assigns an element of a list of interface values while
-  the program holds it: the two are separate builds, and the library's
-  `Iron_SplitList_<I>_set` has the parking text only when the library
-  itself holds or views such an element (as for a view, above).
+
+Covered since #2546 (it was on this list): a library that assigns an
+element of a list of interface values while the program holds it, and the
+reverse. See "Across a library boundary" below.
 
 Covered since #2050 (both were on this list): the function value that
 replaces the place reaches the callee inside an object or a list given
@@ -7622,19 +7622,18 @@ forms, by whether the element has an address:
   the one the hold of the round has, and a round that keeps its variable
   makes the arm's hold unnecessary.
 
-  Where no code of the build assigns such an element the round holds
-  nothing (there is no `Iron_SplitList_<I>_set` to hold against), and
-  only a library can replace the element. There the arm keeps the hold
-  by the entry it had: the library's `_set` parks for it, hands the
-  element over as an interface value that owns it, and the pointer of
-  the arm follows it there (`iface_elem_viewed`, `note_viewed_element`
-  in `emit_split.c`; the order index is kept for it). An entry of the
-  order does not move while the loop's pin is held, which is what makes
-  following sound. The library case of `type_match_view_for_memcheck.sh`
-  holds both: a program that assigns nothing runs clean with the hold by
-  the entry, and one that assigns too is left to its round (before, it
-  read the element the library put there as the matched type and ended
-  with a segmentation fault).
+  Where no code of the program assigns such an element the round holds
+  nothing (there is no `Iron_SplitList_<I>_set` to hold against). The
+  arm then keeps the hold by the entry it had (`iface_elem_viewed`,
+  `note_viewed_element` in `emit_split.c`); nothing can replace the
+  element there, since an interface a library knows counts as assigned
+  in the program too (#2546, "Across a library boundary" below), so its
+  round keeps the variable. The library case of
+  `type_match_view_for_memcheck.sh`
+  holds both: a program that assigns nothing and one that assigns too
+  are left to their rounds (before #2493 the second read the element the
+  library put there as the matched type and ended with a segmentation
+  fault).
 
 The read of the element that names the place is not emitted
 (`emit_note_view_places`): it would copy the element, and for an array of
@@ -7669,11 +7668,10 @@ What this does not reach, each accepted by a default build as before:
   array owns");
 - a method of the element that replaces a part of it in place, called
   through the interface by a function the arm calls (#2135);
-- a library that assigns an element of a list of interface values the
-  program views: the two are separate builds and the library's
-  `Iron_SplitList_<I>_set` has no parking text unless the library itself
-  views, holds or lends such an element (read from the generator; the
-  library of the test has a loop of its own that does).
+
+(A library that assigns an element of a list of interface values the
+program views was on this list until #2546: "Across a library boundary"
+below.)
 
 A pointer made from the binding follows the rule of the next paragraph
 where the view moves (the hold by the entry, in a build that assigns no
@@ -7870,15 +7868,82 @@ assigns (`iface_elem_assigned`: no `_set` helper exists, and what takes
 an element out or moves one stops at the loop's pin). A loop over a
 temporary and over an unordered list keeps nothing.
 
-Not reached:
+**Across a library boundary (#2546).** A library and the program that
+links it are two builds, and each emits the struct and the helpers of a
+list that crosses between them. Everything above is decided per build
+from facts about its own code (`emit_prescan_split_collections`): whether
+some code assigns an element (`iface_elem_assigned`: the `_set` helper,
+the round's copy and hold), lends one by address (`iface_elem_lent`: the
+element given by its position, the receiver pin, and the third operand of
+the round's hold, `iron_lir_prune_round_holds`), or holds one for a round
+(`iface_elem_round`: the parking text of `_set`, `IRON_ROUND_REFRESH`
+after a method that changed an element where it is). What one build does
+says nothing about the other, so:
 
-- a library that assigns an element of a list of interface values the
-  program loops over: the two are separate builds, the program takes its
-  copy only when its own code assigns such an element, and the library's
-  `Iron_SplitList_<I>_set` parks nothing for a round it does not see
-  (the same limit as for the arm). A library function that changes the
-  element in place does not give the round its element again either;
-  both read freed memory, #2546.
+- a library that changed an element in place (`xs[i].grow()`, the
+  element given to a `var` parameter) under the program's loop never gave
+  the round its element again, and the program, which lent no element
+  itself, had taken no copy to give it to: the loop variable read the
+  String the method released (the program of the issue);
+- a library that replaced an element parked nothing for a round or an arm
+  it did not see, and a program that assigned no element had no round
+  hold at all: the variable and the binding of an arm read freed memory,
+  or the new element as the type the arm matched;
+- the same with the sides exchanged: a loop or an arm of the library that
+  runs a function of the program which changes the element.
+
+An interface both builds know (`iron_lir_iface_crosses_library`: every
+interface of a library archive, and in a program every interface that a
+library's stub declares; the same test as `Iron_IfaceEntry.library_abi`,
+which already fixes the layout of its lists and gives it the glue a
+parked value needs) now has the three facts in both builds whatever each
+build's own code does, and the prune pass keeps the third operand of a
+round hold for it.
+
+One thing is still asked of the build's own code alone
+(`iface_elem_lent_here`): the stop of a `push` or a `reverse` of a pinned
+list, which a build has where its own code lends an element by position
+(`IRON_LIST_GROW_CHECK` before the call, `emit_c.c`). A program that lends
+no element may push within the capacity of a list and reverse it under a
+loop over it, and the checker accepts the reverse; a first version of
+this change gave the program the stop because the library might lend, and
+stopped such programs (found by probing: 14 shapes, among them the split
+of `for_round_iface/reverse_then_assign.iron`). The library's own code has
+the stop where it lends. What this leaves as it was before: an element
+that the library lends by position to a `var` parameter of its own while
+a function of the program reverses the list is not stopped, and the
+parameter then names the element that came to that position (the
+one-source build stops; no memory error, #2885; the one-source form of
+the question is #2884).
+
+Nothing else changes: the round hold is still taken
+out where nothing the round runs may change a place that is not a local
+of the function (a call of a library function is such a change), and an
+interface declared by the program is generated as before, with or
+without a library linked.
+
+Cost: a program that loops over a list of a library's interface, and
+calls something in the round, now takes the round's copy and hold where
+it took none; a library pins the receiver of every changing method called
+on an element by position and refreshes afterwards. A program without a
+library, and its interfaces of its own, generate the same C as before
+(corpus comparison in the pull request).
+
+Evidence: `library_iface_elements_model.py`
+(`test_library_iface_elements_model`) generates programs in which the
+library changes and replaces elements and the program reverses the list
+under its loop, and compares what each prints with a model of the rule
+(the variable of a round is the element the round started with): seeds
+1 to 120, 91 run to the end and 29, which lend an element themselves, are
+stopped at a reverse as in one build; main's compiler fails at seed 4.
+`tests/integration/library_iface_elements/` (16 programs
+written by `generate.py`, which states the matrix: kinds of list by
+readers by changes, against a library that only changes elements and one
+that only reads them) in four builds under valgrind with leak checking,
+by `library_iface_elements_memcheck.sh`; the expected output of each is
+what the library's source and the program print as one program. Main's
+compiler fails 12 of the 15 that run to the end: 10 read freed memory,
+one prints the numbers the round started with, one is stopped.
 
 Evidence: `tests/integration/for_round_iface/` (25 programs) in four
 builds under valgrind with leak checking, by

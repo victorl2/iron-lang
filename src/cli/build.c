@@ -2842,6 +2842,8 @@ int iron_build(const char *source_path, const char *output_path,
      * here on a fixed-size array is its bounded-vector representation. */
     iron_type_fixed_arrays_as_bounded();
     iron_hir_lower_set_archive(opts.emit_archive);
+    /* (read by the lowering already: iron_lir_prune_round_holds) */
+    iron_lir_set_archive_abi(opts.emit_archive);
     IronHIR_Module *hir_module = iron_hir_lower((Iron_Program *)ast,
                                                analysis.global_scope,
                                                NULL, &diags);

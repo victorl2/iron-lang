@@ -28,12 +28,13 @@
 #       of its own: the program assigns an element, so the round keeps the
 #       variable.
 #   a library assigns the element (the library and the program are two
-#       builds): a program that assigns no element of such a list has no
-#       round that holds, and its arm keeps the hold by the element's
-#       entry, which the library parks for; a program that assigns one too
-#       is left to its round, also when the library replaced the element
-#       before the match started (before, that one ended with a
-#       segmentation fault).
+#       builds): an interface both know is treated by each as if the
+#       other assigned and lent its elements (#2546), so the round of the
+#       program keeps its variable and the library parks for it, whether
+#       or not the program assigns an element itself, and also when the
+#       library replaced the element before the match started (before,
+#       that one ended with a segmentation fault). The matrix of such
+#       programs is library_iface_elements_memcheck.sh.
 #   type_match_view_for_quiet.iron    arms that release nothing, a loop
 #       over a temporary and one over an unordered list: every mode accepts
 #       the file and its generated code holds no view.
@@ -143,7 +144,7 @@ LIB
     { cat "${work}/lib/build.log"; fail "the library does not build"; }
 stub="${work}/lib/target/wares.iron-stub"
 [ -f "${stub}" ] || fail "the library wrote no stub"
-# The program assigns no element: the arm holds the element by its entry.
+# The program assigns no element: its round keeps the variable all the same.
 cat > "${work}/reads.iron" <<'APP'
 func main() {
     var os: [Order] = [Limit(name(1), [1, 2, 3]), Market(name(2)), Limit(name(3), [4, 5, 6])]
@@ -211,9 +212,11 @@ for app in reads assigns; do
     (cd "${work}" && "${IRONC}" build --emit-c --packed-source "${app}_package.iron" > "${app}.log" 2>&1) ||
         { cat "${work}/${app}.log"; fail "does not build: ${app}"; }
 done
-grep -qE 'iron_match_hold_view\(.*_order\[' "${work}/.iron-build/reads_package.c" ||
-    fail "the arm of a program that assigns no element does not hold the element a library can replace"
-grep -qE 'iron_match_hold_view\(.*_order\[' "${work}/.iron-build/assigns_package.c" &&
-    fail "an arm holds an element of a list of interface values by its entry where the round keeps the variable"
+for app in reads assigns; do
+    grep -qE 'iron_round_hold\(' "${work}/.iron-build/${app}_package.c" ||
+        fail "the round of a program does not hold the element a library can replace (${app})"
+    grep -qE 'iron_match_hold_view\(.*_order\[' "${work}/.iron-build/${app}_package.c" &&
+        fail "an arm holds an element of a list of interface values by its entry where the round keeps the variable (${app})"
+done
 
-echo "type_match_view_for_memcheck OK (${viewed} loops whose arm's element is replaced run clean in four builds, the arms that release nothing hold no view, a library's assignment is held against by the arm or by the round)"
+echo "type_match_view_for_memcheck OK (${viewed} loops whose arm's element is replaced run clean in four builds, the arms that release nothing hold no view, a library's assignment is held against by the round)"
