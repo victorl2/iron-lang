@@ -297,6 +297,10 @@ typedef struct {
     bool ended;
     /* `return x`: only a view that can be written through is held to it */
     bool writable_only;
+    /* The view `through` is given to a function that may write through
+     * it: any element may be replaced (#2436). `call` is the call. */
+    bool given;
+    const Iron_Node *call;
 } Change;
 
 typedef struct Fact {
@@ -313,6 +317,8 @@ typedef struct Fact {
      * for each origin. */
     const Iron_FlowPlace *written;
 } Fact;
+
+typedef struct { const Iron_Node *origin, *call; Iron_Span at; } ThroughTold;
 
 typedef struct {
     ViewCtx *ctx;
@@ -376,6 +382,9 @@ typedef struct {
     struct { const Iron_Node *key; bool value; } *kept;
     /* The call whose borrowed element is being read (view_expr). */
     const Iron_Node *holder;
+    /* The views a change through a view was reported for, with the line
+     * of the change (read_view). */
+    ThroughTold *through_told;
 } FnCtx;
 
 /* The view a place is reached through: the object of the index step
@@ -625,10 +634,86 @@ static int callees_of(ViewCtx *ctx, Iron_Node *n, Callee *out, int max, Iron_Nod
     return 0;
 }
 
+/* A writable view given to a function, which may assign an element or a
+ * part of one through it, as a list given to a `var` parameter may be
+ * changed: the views of an element or of a part of one end at the call
+ * (#2436). What the function does is not looked at, as for a `var`
+ * parameter; a view of the list itself (the view given, a slice of it)
+ * stays good, as it does under a write that is a statement. */
+static void add_view_given(FnCtx *f, Iron_Node *call, Iron_Node *view) {
+    if (f->ctx->live) return;
+    Change change = { .site = view, .through = view, .given = true, .call = call };
+    change.under[0] = IRON_FLOW_ELEMENTS;
+    change.under_depth = 1;
+    Iron_Node *src = view;
+    while (src && !iron_flow_place_of(src, &change.place)) src = view_source(f->ctx, src);
+    change.what = "give";
+    Change *changes = hmget(f->changes, call);
+    arrput(changes, change);
+    hmput(f->changes, call, changes);
+}
+
+/* The type of the field of function type that `o.f(...)` calls, when the
+ * object is reached as a method's receiver is (method_of). */
+static const Iron_Type *field_function(const Iron_MethodCallExpr *mc) {
+    const Iron_Type *t = mc->object ? expr_type(mc->object) : NULL;
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+    if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    for (int i = 0; od && i < od->field_count; i++) {
+        const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+        if (fd && fd->kind == IRON_NODE_FIELD && fd->name && fd->resolved_type &&
+            fd->resolved_type->kind == IRON_TYPE_FUNC && strcmp(fd->name, mc->method) == 0)
+            return fd->resolved_type;
+    }
+    return NULL;
+}
+
+/* The arguments of a call that are writable views given as such. A `View`
+ * parameter is lent the read-only form, which nothing is written through;
+ * the parameter is read from the declarations the call may run, or from
+ * the type of the function value called. When neither is known (a
+ * function kept in a field and called as a method) the view is given. */
+static void view_mut_arguments(FnCtx *f, Iron_Node *n, const Callee *cs, int k, Iron_Node **args,
+                               int argc) {
+    const Iron_Type *ft = NULL;
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+        if (ce->is_primitive_cast) return;
+        ft = ce->callee ? expr_type(ce->callee) : NULL;
+        if (ft && ft->kind != IRON_TYPE_FUNC) ft = NULL;
+    } else if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        /* The methods of the language that take a view read it. */
+        if (mc->intrinsic) return;
+        /* `o.f(m)` with `f` a field of function type: the field is called. */
+        if (k == 0 && mc->method && !method_of(f->ctx, mc)) ft = field_function(mc);
+    }
+    for (int i = 0; i < argc; i++) {
+        const Iron_Type *at = args[i] ? expr_type(args[i]) : NULL;
+        if (!is_view(at) || !at->view.is_mut) continue;
+        bool read_only = k > 0 || ft;
+        for (int c = 0; c < k && read_only; c++) {
+            const Iron_Param *p = cs[c].first + i < cs[c].count
+                ? (const Iron_Param *)cs[c].params[cs[c].first + i] : NULL;
+            const Iron_Type *pt = p && p->kind == IRON_NODE_PARAM ? p->resolved_type : NULL;
+            read_only = is_view(pt) && !pt->view.is_mut;
+        }
+        if (k == 0 && ft) {
+            const Iron_Type *pt = i < ft->func.param_count ? ft->func.param_types[i] : NULL;
+            read_only = is_view(pt) && !pt->view.is_mut;
+        }
+        if (!read_only) add_view_given(f, n, args[i]);
+    }
+}
+
 static void call_var_arguments(FnCtx *f, Iron_Node *n) {
     Callee cs[8];
     Iron_Node **args;
     int argc, k = callees_of(f->ctx, n, cs, 8, &args, &argc);
+    view_mut_arguments(f, n, cs, k, args, argc);
     for (int i = 0; i < k; i++)
         var_arguments(f, n, cs[i].decl, cs[i].params, cs[i].count, cs[i].first, args, argc);
     if (k) check_out_sources(f, n);
@@ -1353,6 +1438,11 @@ static bool view_join(Iron_Flow *flow, void *dst, const void *src) {
     return changed;
 }
 
+static bool span_within(Iron_Span in, Iron_Span out) {
+    if (in.line < out.line || (in.line == out.line && in.col < out.col)) return false;
+    return in.end_line < out.end_line || (in.end_line == out.end_line && in.end_col <= out.end_col);
+}
+
 static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
     if (!value || !iron_flow_final(flow)) return;
     FnCtx *f = iron_flow_ctx(flow);
@@ -1406,7 +1496,30 @@ static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
             c->reported = true;
             continue;
         }
-        if (c->through)
+        /* One error for a statement that ends a view twice through a
+         * view: `tail(m)[0] = x` gives `m` and assigns through the
+         * result, `two(m, m)` gives it twice (the one change is written
+         * inside the other). */
+        if (c->through) {
+            bool told = false;
+            for (ptrdiff_t k = 0; k < arrlen(f->through_told) && !told; k++)
+                told = f->through_told[k].origin == p->origin &&
+                       ((c->call && c->call == f->through_told[k].call) ||
+                        span_within(c->site->span, f->through_told[k].at) ||
+                        span_within(f->through_told[k].at, c->site->span));
+            if (told) {
+                c->reported = true;
+                continue;
+            }
+            ThroughTold one = { p->origin, c->call, c->site->span };
+            arrput(f->through_told, one);
+        }
+        if (c->given)
+            snprintf(msg, sizeof(msg),
+                     "cannot give a writable view of '%s' to a function while a view of a part "
+                     "of an element is in use (view taken at line %u)",
+                     c->place.root.name ? c->place.root.name : "?", p->origin->span.line);
+        else if (c->through)
             snprintf(msg, sizeof(msg),
                      "cannot %s a part of '%s' while a view of that part is in use "
                      "(view taken at line %u)",
@@ -1421,6 +1534,11 @@ static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
                c->writable_only
                    ? "a deferred statement runs after the return has read its value: write "
                      "through the view before the return"
+                   : c->given
+                   ? "the function may replace any element through the view: finish using the "
+                     "view of the part first or take it again after the call, or give a "
+                     "read-only view (`as_view()`, a `View` parameter) when the function only "
+                     "reads"
                    : "finish using the view first, or take it again after this change");
         c->reported = true;
     }
@@ -1471,6 +1589,24 @@ static Iron_FlowPlace *through_sources(FnCtx *f, Fact **state, Iron_Node *view, 
         Iron_Node *src = view_source(f->ctx, view);
         if (!src) return out;
         if (!is_view(expr_type(src))) {
+            /* `m[0].items.view_mut()` with `m` a view: a place under what
+             * `m` is a view of here, and no place of the binding `m`
+             * (#2436). */
+            Change steps = { 0 };
+            Iron_Node *inner = place_through_view(src, &steps);
+            if (inner) {
+                Iron_FlowPlace *under = through_sources(f, state, inner, NULL);
+                for (ptrdiff_t k = 0; k < arrlen(under); k++) {
+                    for (int d = 0; d < steps.under_depth; d++) {
+                        if (under[k].depth == IRON_FLOW_PLACE_MAX) { under[k].truncated = true; break; }
+                        under[k].path[under[k].depth++] = steps.under[d];
+                    }
+                    if (steps.under_truncated) under[k].truncated = true;
+                    arrput(out, under[k]);
+                }
+                arrfree(under);
+                return out;
+            }
             Iron_FlowPlace place;
             if (iron_flow_place_of(src, &place)) arrput(out, place);
             return out;
@@ -1494,13 +1630,26 @@ static void change_through_view(Iron_Flow *flow, Fact **state, Change *c) {
         }
         if (c->under_truncated) changed[k].truncated = true;
     }
+    /* The values of the view the change goes through: that view stays
+     * good, also when it came out of a call (`set(back(m))`). */
+    const Iron_Node *own_at = c->through->kind == IRON_NODE_IDENT
+        ? iron_flow_ident_binding(c->through).decl : c->through;
+    Fact **own = slot(f, state, own_at);
     for (size_t i = 0; i < slot_count(flow) && arrlen(changed); i++) {
         for (Fact *p = state[i]; p; p = p->next) {
             if (p->change) continue;
             bool hit = false;
+            /* A view that came out of a call that was given the list (or
+             * a view of it) may be a view of something stored under any
+             * element: `first_items(gs)` (#2436; Fact.part). */
             for (ptrdiff_t k = 0; k < arrlen(changed) && !hit; k++)
-                hit = iron_flow_place_is_prefix(&changed[k], &p->source);
+                hit = iron_flow_place_is_prefix(&changed[k], &p->source) ||
+                      (p->part && iron_flow_place_is_prefix(&p->source, &changed[k]));
             if (!hit) continue;
+            bool is_own = false;
+            for (Fact *o = p->part && own ? *own : NULL; o && !is_own; o = o->next)
+                is_own = !o->change && same_fact(o, p);
+            if (is_own) continue;
             Fact marked = *p;
             marked.change = c;
             insert_fact(flow, &state[i], &marked);
@@ -2244,6 +2393,7 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
     hmfree(f->slots);
     hmfree(f->kept);
     arrfree(f->closures);
+    arrfree(f->through_told);
 }
 
 static bool has_type_param(const Iron_Type *t, int depth) {

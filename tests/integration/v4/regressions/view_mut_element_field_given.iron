@@ -1,0 +1,60 @@
+-- A writable view given to a function is a write of an element (#2436).
+-- What stays accepted, in every mode, and reads no freed memory: the view
+-- of a part read before the call only, taken again after it, the writable
+-- view lent to a function that declares a read-only `View`, and a view of
+-- the whole list (or a slice of the writable view) read after the call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+        self.n = i
+    }
+}
+-- An element that holds an interface value: a view of such elements that
+-- a function returns may, by its type, be a view of something under an
+-- element. The view that is given stays good under its own give.
+interface Shape {
+    readonly func label() -> String
+}
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    init(i: Int) { self.shape = Circle(name(i)) }
+}
+func set_first(m: ViewMut[Holder]) { m[0] = Holder(8) }
+func back(m: ViewMut[Holder]) -> ViewMut[Holder] { return m }
+func clobber(m: ViewMut[In]) { m[0].items = [name(5)] }
+func look(m: View[In]) -> Int { return m[0].n + m.len() }
+func tail(m: ViewMut[In]) -> ViewMut[In] { return m.slice(1, 2) }
+func main() {
+    var gs = [In(1), In(2)]
+    val m = gs.view_mut()
+    var v = m[0].items.view()
+    println(v[0])
+    clobber(m)
+    v = m[0].items.view()
+    println(v[0])
+    println("{look(m)} {v[0]}")
+    println("{look(m.as_view())} {v[0]}")
+    val whole = gs.view()
+    val part = m.slice(0, 1)
+    clobber(m)
+    tail(m)[0].label = name(6)
+    println("{whole[1].label} {part[0].items[0]} {whole.len()}")
+    val b = gs[1].label.bytes()
+    println("{b.len()}")
+    var hs = [Holder(1), Holder(3)]
+    set_first(back(hs.view_mut()))
+    val r = back(hs.view_mut())
+    println("{r[0].shape.label()} {r[1].shape.label()} {r.len()}")
+    val put = func(w: ViewMut[In]) { w[0].n = 9 }
+    put(gs.view_mut())
+    println("{gs[0].n}")
+}

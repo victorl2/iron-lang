@@ -1014,7 +1014,44 @@ part of it (`m[i].items.view()`, the bytes of `m[i].name`), is a view of a
 source that changed, and reading it afterwards is `E0370`, as when the same
 write names the list. Nothing is written through a read-only `View`: not an
 element (`v[i] = x`), nor a field of one, a list inside one or a method
-that changes one (`E0235`), whatever binding holds the view.
+that changes one (`E0235`), whatever binding holds the view.<!-- unreleased --> A `ViewMut`
+given to a function for a `ViewMut` parameter is such a write of an
+element, whatever the function does with it, as a list given to a `var`
+parameter is a change of the list: a view of an element or of a part of
+one that is read after the call is `E0370`, on every build. This is read
+from the call and the signature alone: a named function, a method, an
+`init`, a lambda and a function held as a value are judged alike. The view
+that is given, a slice of it and a view of the whole list stay good. A
+view that a function returned when it was given the list, or a view of it,
+may be a view of a part of any element (`first_tags(rows)`), so it ends
+with a write through a `ViewMut` of that list, a statement or a call, as
+it ends when the write names the list. Take
+the view of the part again after the call, or give the read-only form
+(`m.as_view()`, or a function that declares a `View` parameter, which is
+lent that form) when the function only reads.
+
+```iron
+object Row {
+    var name: String
+    var tags: [String]
+    init(name: String) {
+        self.name = name
+        self.tags = [name]
+    }
+}
+func rename(rows: ViewMut[Row]) { rows[0].name = "renamed" }
+func count(rows: View[Row]) -> Int { return rows.len() }
+func main() {
+    var rows = [Row("first"), Row("second")]
+    val m = rows.view_mut()
+    var tags = m[0].tags.view()
+    println("{count(m)} {tags[0]}")   -- a `View` parameter: no write
+    rename(m)                         -- the view of the part is not read again
+    tags = m[0].tags.view()           -- taken again after the call
+    println("{m[0].name} {tags[0]}")
+}
+```
+<!-- /unreleased -->
 
 ### 2.4 Tuples
 

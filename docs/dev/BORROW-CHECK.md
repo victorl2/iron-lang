@@ -922,14 +922,76 @@ rooted at the binding `m`, which no view of a part is rooted at; with `m` a
 parameter, whose source is the parameter itself, it ended `m` (#2405). As
 for a change that names the list, the index is not told apart (a view of a
 part of `m[0]` minds a write to the same part of `m[1]`) and an array of
-fixed size replaced where it sits ends a view of it. Not followed, as for
-any change a callee makes (the `view_callee` row): a writable view given to
-a function that writes through it while the caller reads a view of a part
-afterwards, and two view parameters that the caller gives one list (a view
-of a part taken through one, the write through the other). With the
-checker on those calls are the clash of "A view is held until it is last
-read"; a default build accepts them. `prog_fuzz_borrow_viewwrite`
-(`area_viewwrite`) writes the breaks and the near misses.
+fixed size replaced where it sits ends a view of it.
+
+A writable view given to a function is such a change too (#2436, the
+choice of 2026-12-18): a `ViewMut` argument given for a `ViewMut`
+parameter is a write of an element of what the view is a view of, whatever
+the function does, as a list given to a `var` parameter is a change of the
+list. `view_mut_arguments` reads the call and the signature only: the
+parameter of every declaration the call may run (`callees_of`: a named
+function, a method, the inits of a type, the signature of an interface
+method), else the parameter type of the function value that is called; a
+`View` parameter is lent the read-only form and is no write; with no
+signature to read (a function kept in a field and called as a method) the
+view is given. The change is one element step under the sources the view
+has in the flow at the call (`add_view_given`, then `change_through_view`
+as for a statement), so it ends the views of an element or of a part of
+one and no view of the list around it. The methods of the language that
+take a view (`copy_from`, `equals`, ...) read it. What this costs is the
+function that is given a writable view and replaces nothing under a view
+of a part that is read afterwards (`pass(m)[0].n = 5`, a function that
+writes a number): the caller takes the view of the part again after the
+call. The summary of the callee is not asked: it is a "may" fact and the
+verdict of an error of every build would depend on the body of another
+function. `test_view_given_matrix` (`tests/integration/
+view_given_matrix.py`) holds the shapes: eleven ways to hold the writable
+view by fourteen things it is given to by three views of a part, 462
+breaks (main at 23c35224 accepted them all in a default build, and 429
+read freed memory there; the other 33 are the `returns` column, which
+writes a number) and 1,353 near misses. `prog_fuzz_borrow_viewwrite`
+(`area_viewwrite`) writes the breaks and the near misses of both, the
+statement and the call (`via`).
+
+A view that came out of a call that was given the list or a view of it
+(`Fact.part`: `first_items(gs)`, a `var` view parameter the callee
+assigned) has the list as its source and may be a view of something under
+any element. A change through a view, a statement or a call, ends it when
+its source is the place changed or lies around it; before, only a change
+that names the list did (`gs[0].items = ...` overlaps `gs`), and the same
+write through `m` read freed memory (the `helper` part of the matrix and
+of `area_viewwrite`). The values of the view the change goes through are
+left alone, also when that view came out of a call (`set(back(m))`: the
+view that is given stays good under its own give). Whether a result is
+such a view is asked of the types (`iron_borrow_part_yields`), which says
+yes for a function that returns a slice of its parameter when the element
+type holds an interface value or reaches itself: #2851. With the checker
+on, a change made by a callee under such a view is #2547.
+
+A writable view of a part that is taken through a view variable
+(`m[0].items.view_mut()`, written through in the statement or given to a
+function) is a view of a place under what `m` is a view of:
+`through_sources` follows the place to the view it goes through
+(`place_through_view`) and adds the steps to each source that view has in
+the flow. Before, the place was rooted at the binding `m`, which no view
+of a part is rooted at, so `m[0].items.view_mut()[0] = x` and
+`set(m[0].items.view_mut())` ended nothing (the rows `inner` and
+`inner_var` of the matrix).
+
+One error is reported for a view and a statement: `tail(m)[0] = x` gives
+`m` and assigns through the result, `two(m, m)` gives it twice
+(`through_told`).
+
+Still not followed by the always-on check, as for any change a callee
+makes (the `view_callee` row): two view parameters that the caller gives
+one list (a view of a part taken through one, the write through the
+other), and a method of an element that is given the view of its list
+(`m[0].work(m)`: inside `work`, a view of a part of `self` and a write
+through the parameter). With the checker on
+those calls are the clash of "A view is held until it is last read"; a
+default build accepts them. An operand that is no view (a String, a list
+or an element given by value) and a later operand that writes through a
+writable view is #2426.
 
 The type checker does not let a write through a read-only `View` pass
 (#2404): `arg_source_is_mutable` answers no for a path through an element

@@ -1,0 +1,23 @@
+-- A view that a function returned when it was given a view of the list is
+-- read after a part of an element was assigned through a writable view of
+-- that list: E0370 on every build, as when the write names the list
+-- (#2436). The caller holds the result as a view of something under the
+-- list. Before, a default build accepted it and the read was of freed
+-- memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+    }
+}
+func first_items(gs: View[In]) -> View[String] { return gs[0].items.view() }
+func main() {
+    var gs = [In(1), In(2)]
+    val m = gs.view_mut()
+    val v = first_items(m.as_view())
+    m[0].items = [name(5)]
+    println(v[0])
+}

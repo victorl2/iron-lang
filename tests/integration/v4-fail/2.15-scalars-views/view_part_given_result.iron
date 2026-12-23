@@ -1,0 +1,31 @@
+-- A view of a part of an element is read after the writable view of the
+-- list was given to a function (#2436): E0370 on every build, whatever the
+-- function does, as when the list is given to a `var` parameter. Before, a
+-- default build accepted it and the read was of freed memory.
+-- Here the function only gives a view back, and a number is written through
+-- it: what the function does is not read.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+    }
+}
+object Count {
+    var n: Int
+    var items: [String]
+    init(i: Int) {
+        self.n = i
+        self.items = [name(i)]
+    }
+}
+func rest(m: ViewMut[Count]) -> ViewMut[Count] { return m.slice(1, 2) }
+func main() {
+    var cs = [Count(1), Count(2)]
+    val m = cs.view_mut()
+    val v = m[0].items.view()
+    rest(m)[0].n = 5
+    println(v[0])
+}
