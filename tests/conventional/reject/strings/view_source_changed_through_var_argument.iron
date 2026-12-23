@@ -1,0 +1,20 @@
+// expect: E0377 every build
+// The second argument hands the local String to a `var` parameter, which
+// replaces it; the function returns a view of the first argument, the
+// same local (#2781).
+func replace(var t: String) -> Int {
+    t = "another line, long enough to be kept on the heap"
+    return 1
+}
+
+func from(s: String, n: Int) -> Bytes {
+    var i = 0
+    while i < n { i += 1 }
+    return s.bytes().slice(i, s.len())
+}
+
+func main() {
+    var line = "   a line long enough to be kept on the heap {1 + 1}"
+    val b = from(line, replace(line))
+    println(b.to_string())
+}

@@ -105,6 +105,16 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_literal_bytes_static PROPERTIES LABELS "integration" TIMEOUT 300)
+    # A view of a String, fixed array or bounded vector parameter is a view
+    # of the caller's argument (#2781): the generated C, and the fixture
+    # under AddressSanitizer with its check of the stack after a return.
+    add_test(
+        NAME test_view_of_parameter_place
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/view_of_parameter_place.sh
+                ${CMAKE_BINARY_DIR}/ironc ${CMAKE_SOURCE_DIR}
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_view_of_parameter_place PROPERTIES LABELS "integration" TIMEOUT 600)
     add_test(
         NAME test_dead_functions_smoke
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/dead_functions_smoke.sh

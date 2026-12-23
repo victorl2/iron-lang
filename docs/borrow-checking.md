@@ -291,6 +291,18 @@ func main() {
 parts of a string interpolation and a receiver against its arguments
 (manual section 6.9.7).
 
+<!-- unreleased -->
+One case of this rule is an error in every build, with or without the
+checker: a String, an array of fixed size or a bounded vector given to a
+function that returns a view (or assigns one to a `var` view parameter).
+The view is of the caller's argument (manual section 2.3.1), so the
+argument cannot be changed while the call runs, by a later argument, by
+the function or by a function it runs. Copy the argument into a `val`
+first when the call has to change the place it was read from. A function
+value may run any function, so a global given to one that returns a view
+of it is this error too, whatever the function does.
+<!-- /unreleased -->
+
 **A match arm that replaces its subject (`E0377`).** An arm that binds a
 payload holding a list, an interface value or a `nocopy` object reads it
 inside the subject, without a copy. Replace the subject after the last use

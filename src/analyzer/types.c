@@ -1323,6 +1323,19 @@ const Iron_Type *iron_type_lent_part(const Iron_Type *t) {
     return nocopy_part(t, path, 0, true, 0);
 }
 
+bool iron_type_keeps_bytes_inline(const Iron_Type *t) {
+    if (!t) return false;
+    if (t->kind != IRON_TYPE_STRING && !(t->kind == IRON_TYPE_ARRAY && t->array.size >= 0))
+        return false;
+    return iron_type_lent_part(t) == NULL;
+}
+
+bool iron_func_type_lends_source(const Iron_Type *ft, int i) {
+    if (!ft || ft->kind != IRON_TYPE_FUNC || i < 0 || i >= ft->func.param_count) return false;
+    if (!ft->func.return_type || ft->func.return_type->kind != IRON_TYPE_VIEW) return false;
+    return iron_type_keeps_bytes_inline(ft->func.param_types[i]);
+}
+
 bool iron_type_is_void_pointer(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_PTR && t->ptr.is_unchecked &&
            t->ptr.pointee && t->ptr.pointee->kind == IRON_TYPE_VOID;

@@ -338,6 +338,20 @@ Iron_Param *iron_lent_parameter(Iron_Node *value) {
     return !p->is_var && !p->is_mut_receiver && iron_type_lent_part(p->resolved_type) ? p : NULL;
 }
 
+bool iron_params_lend_source(Iron_Node **params, int count, const Iron_Type *result, int i) {
+    if (!params || i < 0 || i >= count || !params[i] || params[i]->kind != IRON_NODE_PARAM) return false;
+    const Iron_Param *p = (const Iron_Param *)params[i];
+    if (p->is_var || p->is_mut_receiver || !iron_type_keeps_bytes_inline(p->resolved_type)) return false;
+    if (result && result->kind == IRON_TYPE_VIEW) return true;
+    for (int j = 0; j < count; j++) {
+        const Iron_Param *q = (const Iron_Param *)params[j];
+        if (q && ((const Iron_Node *)q)->kind == IRON_NODE_PARAM && q->is_var && q->resolved_type &&
+            q->resolved_type->kind == IRON_TYPE_VIEW)
+            return true;
+    }
+    return false;
+}
+
 bool iron_report_lent_use(Iron_Arena *arena, Iron_DiagList *diags, Iron_Node *value,
                           const char *operation, const char *effect) {
     Iron_Param *p = iron_lent_parameter(value);

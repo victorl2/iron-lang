@@ -718,6 +718,7 @@ static bool km_param_candidate(Km *c, const IronLIR_Func *fn, int k) {
     if (strncmp(fn->name, "__", 2) == 0 || km_is_owning_form(c, fn->name)) return false;
     if (fn->param_is_var && fn->param_is_var[k]) return false;
     if (fn->param_is_lent && fn->param_is_lent[k]) return false;
+    if (fn->param_lends_source && fn->param_lends_source[k]) return false;
     if (fn->param_hold && fn->param_hold[k]) return false;
     if (k == 0 && (fn->is_mut_receiver_method || fn->is_init)) return false;
     const char *pn = fn->params[k].name;

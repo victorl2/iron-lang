@@ -1,0 +1,19 @@
+// expect: E0377 every build
+// A closure shares a local String and replaces it; the function that is
+// given both the String and the closure returns a view of the String
+// taken before it ran the closure (#2781).
+func rest(s: String, between: func() -> Int) -> Bytes {
+    val b = s.bytes()
+    val k = between()
+    return b.slice(k, b.len())
+}
+
+func main() {
+    var line = "   a line long enough to be kept on the heap {1 + 1}"
+    val swap = func() -> Int {
+        line = "another line, long enough to be kept on the heap"
+        return 1
+    }
+    val b = rest(line, swap)
+    println(b.to_string())
+}

@@ -354,6 +354,19 @@ bool iron_type_enum_has_boxed_payload(const Iron_Type *t);
  * (iron_type_enum_has_boxed_payload). */
 bool iron_type_pattern_views_payload(const Iron_Type *t);
 const Iron_Type *iron_type_lent_part(const Iron_Type *t);
+/* A value whose bytes, or whose elements, lie in the value itself: a
+ * String (23 bytes or less are kept in it), an array of fixed size and a
+ * bounded vector. A view of a parameter of such a type taken in the
+ * callee's own copy would end with the call (#2781). False for a type
+ * that is lent by its kind already (iron_type_lent_part). */
+bool iron_type_keeps_bytes_inline(const Iron_Type *t);
+/* Whether parameter `i` of a function of type `ft` is given the address of
+ * the caller's place beside its value (#2781): the function returns a
+ * view, which comes from its one view, String or list parameter (manual
+ * 2.3.1), and the parameter keeps its bytes inline. The answer follows
+ * from the signature alone, so that a function, a lambda and a function
+ * value agree with every caller. */
+bool iron_func_type_lends_source(const Iron_Type *ft, int i);
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t);
 /* The same, also through the elements of dynamic lists, maps and sets: a
  * value a container read cannot copy (a copy of the list or table would

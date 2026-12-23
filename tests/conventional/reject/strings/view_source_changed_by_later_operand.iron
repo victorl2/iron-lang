@@ -1,0 +1,21 @@
+// expect: E0377 every build
+// The second argument of the call replaces the String the first one
+// names, and the function returns a view of the first (#2781).
+var g_line = ""
+
+func refill() -> Int {
+    g_line = "another line, long enough to be kept on the heap"
+    return 1
+}
+
+func from(s: String, n: Int) -> Bytes {
+    var i = 0
+    while i < n { i += 1 }
+    return s.bytes().slice(i, s.len())
+}
+
+func main() {
+    g_line = "   a line long enough to be kept on the heap {1 + 1}"
+    val b = from(g_line, refill())
+    println(b.to_string())
+}

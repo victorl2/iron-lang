@@ -70,6 +70,7 @@
 #include "util/strbuf.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
+#include "analyzer/list_ownership.h"
 #include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
 
@@ -3348,11 +3349,110 @@ static void report_lent(Operands *c, const Hold *h, const Change *ch, const char
                                   ch->at->span, msg, label, h->expr->span, note, help);
 }
 
+/* Whether the call `op` hands out a view: its result is one, or it is
+ * given one that a `var` parameter may assign. */
+static bool hands_out_view(const Iron_Node *op) {
+    if (!op || (op->kind != IRON_NODE_CALL && op->kind != IRON_NODE_METHOD_CALL)) return false;
+    const Iron_Type *result = expr_type(op);
+    if (result && result->kind == IRON_TYPE_VIEW) return true;
+    const Iron_Node *receiver;
+    Iron_Node **args;
+    int argc;
+    call_parts(op, &receiver, &args, &argc);
+    for (int i = 0; i < argc; i++) {
+        const Iron_Type *t = args[i] && is_expression(args[i]) ? expr_type(args[i]) : NULL;
+        if (t && t->kind == IRON_TYPE_VIEW) return true;
+    }
+    return false;
+}
+
+/* The same, asked of every call the rule looks at, so by what it has at
+ * hand: a view a `var` parameter may assign is an operand taken by its
+ * address. */
+static bool may_hand_out_view(const Iron_Node *op, const bool *address, int count) {
+    if (!op || (op->kind != IRON_NODE_CALL && op->kind != IRON_NODE_METHOD_CALL)) return false;
+    const Iron_Type *result = expr_type(op);
+    if (result && result->kind == IRON_TYPE_VIEW) return true;
+    for (int i = 0; address && i < count; i++)
+        if (address[i]) return hands_out_view(op);
+    return false;
+}
+
+/* Whether operand `arg` of the call `op` is given to a parameter that
+ * hands the caller's place to the callee beside its value (#2781,
+ * iron_params_lend_source): a String, an array of fixed size or a bounded
+ * vector given to a function that returns a view. The view is of the
+ * caller's place, in every build: a change of that place while the call
+ * holds it leaves the view on bytes that are gone or are another value,
+ * and no run-time check stands in the way. */
+static bool operand_lends_source(Operands *c, const Iron_Node *op, const Iron_Node *arg) {
+    if (!op || !arg || (op->kind != IRON_NODE_CALL && op->kind != IRON_NODE_METHOD_CALL)) return false;
+    /* The cheap question first: the call hands out a view (its result,
+     * or a view it is given to assign). */
+    if (!hands_out_view(op)) return false;
+    const Iron_Node *receiver;
+    Iron_Node **args;
+    int argc;
+    call_parts(op, &receiver, &args, &argc);
+    int at = -1;
+    for (int i = 0; i < argc; i++)
+        if (args[i] == arg) at = i;
+    if (at < 0) return false;
+    const Iron_Node *callee = iron_borrow_call_target(c->summaries, (Iron_Node *)op);
+    if (callee) {
+        Iron_Node **params = NULL;
+        int pcount = 0, recv = 0;
+        decl_params(callee, &params, &pcount, &recv);
+        if (pcount - recv != argc) return false;
+        return iron_params_lend_source(params, pcount, expr_type(op), recv + at);
+    }
+    if (op->kind != IRON_NODE_CALL) {
+        /* A function value read out of a field (`h.f(g)`): by what the
+         * call is given and what it returns. */
+        const Iron_Type *rt = expr_type(op);
+        const Iron_Type *at_type = is_expression(arg) ? expr_type(arg) : NULL;
+        /* A narrowed optional is still typed `T?` where it is named. */
+        if (at_type && at_type->kind == IRON_TYPE_NULLABLE) at_type = at_type->nullable.inner;
+        return receiver && rt && rt->kind == IRON_TYPE_VIEW && iron_type_keeps_bytes_inline(at_type);
+    }
+    const Iron_CallExpr *ce = (const Iron_CallExpr *)op;
+    return ce->callee && iron_func_type_lends_source(expr_type(ce->callee), at);
+}
+
+/* Whether the call `op` gives some operand to such a parameter. */
+static bool lends_some_source(Operands *c, const Iron_Node *op) {
+    if (!op || (op->kind != IRON_NODE_CALL && op->kind != IRON_NODE_METHOD_CALL)) return false;
+    const Iron_Node *receiver;
+    Iron_Node **args;
+    int argc;
+    call_parts(op, &receiver, &args, &argc);
+    for (int i = 0; i < argc; i++)
+        if (operand_lends_source(c, op, args[i])) return true;
+    return false;
+}
+
+/* Whether `op` has its error. One that is an error of every build is not
+ * hidden behind one that is not: a call that gives an operand to such a
+ * parameter is looked at until that operand has its own, or is clear. */
+static bool settled(Operands *c, const Iron_Node *op) {
+    ptrdiff_t at = hmgeti(c->reported, op);
+    if (at < 0) return false;
+    return c->reported[at].value >= 2 || !lends_some_source(c, op);
+}
+/* Asked of every call: nothing was reported for most. */
+#define SETTLED(c, op) (hmlen((c)->reported) > 0 && settled((c), (op)))
+
 static void report(Operands *c, const Iron_Node *op, const Hold *h, const Change *ch, bool own) {
-    if (hmgeti(c->reported, op) >= 0) return;
-    hmput(c->reported, op, 1);
-    /* The older part of B3 reports a change under a pinned element there. */
-    if (iron_borrow_violation_at(c->fn, IRON_ERR_BORROW_STRUCTURAL, ch->at->span)) return;
+    bool every_build = operand_lends_source(c, op, h->expr);
+    ptrdiff_t seen = hmgeti(c->reported, op);
+    if (seen >= 0 && (c->reported[seen].value >= 2 || !every_build)) return;
+    hmput(c->reported, op, every_build ? 2 : 1);
+    /* The older part of B3 reports a change under a pinned element there:
+     * for an operand the callee takes a view of in its place, that error
+     * is one of every build. */
+    if (every_build ? iron_borrow_violation_promote(c->fn, IRON_ERR_BORROW_STRUCTURAL, ch->at->span)
+                    : iron_borrow_violation_at(c->fn, IRON_ERR_BORROW_STRUCTURAL, ch->at->span))
+        return;
     char held[160], what[160], who[160], msg[520], label[520], where[320];
     path_text(&h->path, held, sizeof(held));
     if (h->lender) {
@@ -3394,7 +3494,7 @@ static void report(Operands *c, const Iron_Node *op, const Hold *h, const Change
         snprintf(msg, sizeof(msg),
                  "`%s` is read for this %s and changed by a later operand before the %s uses it",
                  held, word, word);
-    iron_borrow_violation_labeled(
+    (every_build ? iron_borrow_violation_always : iron_borrow_violation_labeled)(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, ch->at->span, msg, label,
         h->expr->span,
         own ? "lent here until the call returns"
@@ -3467,7 +3567,7 @@ static void later_sink(void *ctx, const Change *ch) {
         /* Through the parameter it was lent to: the callee's own affair. */
         if (l->own && ch->through == l->holds[i].expr) continue;
         report(l->c, l->op, &l->holds[i], ch, l->own);
-        l->done = true;
+        l->done = settled(l->c, l->op);
     }
 }
 
@@ -3537,6 +3637,18 @@ static bool trivial(const Iron_Node *e) {
     }
 }
 
+static bool operand_lends_source(Operands *c, const Iron_Node *op, const Iron_Node *arg);
+
+/* An operand the callee may take a view of in the caller's place (#2781)
+ * is held as a value that owns memory is, whatever its type: the view is
+ * of the bytes of the place, so a change of an array of numbers counts as
+ * the change of a String does. */
+static void hold_source(Operands *c, const Iron_Node *op, Hold *h) {
+    if (h->how != HELD_NOT || !h->expr || !operand_lends_source(c, op, h->expr)) return;
+    if (!h->path.root && !h->path.self && h->path.depth == 0) return;
+    h->how = HELD_VALUE;
+}
+
 /* The operands of `op` in program order, `address[i]` when operand i is
  * taken by address: each is held while those after it are evaluated. */
 static void check_operands(Operands *c, const Iron_Node *op, Iron_Node **operands,
@@ -3545,16 +3657,18 @@ static void check_operands(Operands *c, const Iron_Node *op, Iron_Node **operand
     Hold *holds = count > OPERANDS_FEW ? (Hold *)malloc(sizeof(Hold) * (size_t)count) : few;
     int held = 0, n = 0;
     if (!holds) { c->fn->incomplete = true; return; }
+    bool view_call = may_hand_out_view(op, address, count);
     for (int i = 0; i < count; i++) {
         Iron_Node *e = operands[i];
         if (!e) continue;
-        if (held > 0 && (!trivial(e) || runs_blocks(e)) && hmgeti(c->reported, op) < 0) {
+        if (held > 0 && (!trivial(e) || runs_blocks(e)) && !SETTLED(c, op)) {
             Later l = { c, op, holds, n, false, false };
             Iron_Visitor v = { &l, later_visit, NULL };
             iron_ast_walk(e, &v);
         }
         holds[n] = stored && stored[i] ? (Hold){ .how = HELD_NOT, .expr = e }
                                        : hold_of(c, c->summaries, e, address && address[i], false);
+        if (view_call && !(stored && stored[i])) hold_source(c, op, &holds[n]);
         if (holds[n].how != HELD_NOT) held++;
         n++;
     }
@@ -4189,13 +4303,20 @@ static void check_call_in(Operands *c, Iron_Node *n, CallScratch *x) {
     const Iron_Node *callee;
     int count = call_operands(c->summaries, n, x, &base, &kept, &callee);
     if (count >= 2) check_operands(c, n, operands, address, stored, count);
-    if (count < 1 || hmgeti(c->reported, n) >= 0) return;
+    if (count < 1 || SETTLED(c, n)) return;
     /* What the call itself changes, against what it is lent by value: the
      * callee's own changes, and those of a lambda written as an argument
      * that the callee runs before it is done with the other argument. */
     Hold *holds = x->holds;
     int held = call_holds(c, c->summaries, x, count, base, kept);
-    if (iron_borrow_violation_at(c->fn, IRON_ERR_BORROW_STRUCTURAL, n->span)) return;
+    bool view_call = may_hand_out_view(n, address, count);
+    for (int i = base; view_call && i < count; i++) {
+        if (holds[i].how != HELD_NOT || stored[i]) continue;
+        hold_source(c, n, &holds[i]);
+        if (holds[i].how != HELD_NOT) held++;
+    }
+    if (iron_borrow_violation_at(c->fn, IRON_ERR_BORROW_STRUCTURAL, n->span) && !lends_some_source(c, n))
+        return;
     if (held && !already_ownership_error(c, operands, count)) check_call_own(c, n, callee, holds, count, args, argc);
     /* What the callee lends to a call of its own while it runs a function
      * this call gives it. After the call's own operands: a place that is

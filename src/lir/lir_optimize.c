@@ -367,7 +367,8 @@ static void analyze_array_param_modes(IronLIR_Module *module,
                  * signature slot is owned by the by-ref convention, never by
                  * pointer+length array mode. */
                 if ((fn->param_is_var && fn->param_is_var[pi]) ||
-                    (fn->param_is_lent && fn->param_is_lent[pi])) continue;
+                    (fn->param_is_lent && fn->param_is_lent[pi]) ||
+                    (fn->param_lends_source && fn->param_lends_source[pi])) continue;
 
                 /* Skip if already resolved */
                 ArrayParamMode existing = iron_lir_get_array_param_mode(info, fn->name, pi, arena);
@@ -1931,7 +1932,7 @@ static IronLIR_EscapeEntry *compute_escape_set(IronLIR_Func *fn) {
                 /* A global slot aliases the module static, which any
                  * callee may write: it is escaped from the start. */
                 hmput(escaped, in->id, in->alloca.global_name || in->alloca.reference_param ||
-                                       in->alloca.align != 0);
+                                       in->alloca.source_lent || in->alloca.align != 0);
             }
         }
     }
@@ -2979,6 +2980,33 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                 if (ptr_instr && ptr_instr->type &&
                     ptr_instr->type->kind == IRON_TYPE_INTERFACE) {
                     hmput(excluded, in->id, true);
+                }
+            }
+
+            /* An argument the callee may take a view of (#2781) is given
+             * by the address of the place it was read from. Where that is
+             * no place (a value built for the call, the object a field is
+             * read out of) the address is of the variable that holds the
+             * value, which lives as long as this function runs: written
+             * out where it is used it would be a temporary of the call. */
+            if (in->kind == IRON_LIR_CALL && in->call.lends_source && in->call.args_by_addr) {
+                for (int ai = 0; ai < in->call.arg_count; ai++) {
+                    if (!in->call.args_by_addr[ai]) continue;
+                    IronLIR_ValueId v = in->call.args[ai];
+                    for (int depth = 0; depth < 256; depth++) {
+                        IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID &&
+                                           v < (IronLIR_ValueId)arrlen(fn->value_table)
+                                           ? fn->value_table[v] : NULL;
+                        if (!d) break;
+                        if (d->kind == IRON_LIR_GET_FIELD) v = d->field.object;
+                        else if (d->kind == IRON_LIR_GET_INDEX) v = d->index.array;
+                        else if (d->kind == IRON_LIR_CAST) v = d->cast.value;
+                        else {
+                            if (d->kind != IRON_LIR_LOAD && d->kind != IRON_LIR_ALLOCA)
+                                hmput(excluded, v, true);
+                            break;
+                        }
+                    }
                 }
             }
 
@@ -7016,6 +7044,9 @@ static void run_function_inlining(IronLIR_Module *module,
          * parameter identity. Substituting the caller's global slot for
          * self turns a field read into dot access on a C pointer. */
         if (fn->is_mut_receiver_method || fn->param_is_lent) continue;
+        /* A parameter that is given the caller's place (#2781) reads it
+         * through a slot keyed to this function's parameter. */
+        if (fn->param_lends_source) continue;
         /* PARM-02: skip var-param callees — their by-ref ABI (caller passes
          * &binding, callee derefs through the synthetic param id) relies on
          * emit-side special cases keyed to THIS function's param ids; the

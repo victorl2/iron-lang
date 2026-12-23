@@ -28,6 +28,7 @@
 #include "parser/ast.h"
 #include "analyzer/types.h"
 #include "analyzer/iface_collect.h"
+#include "analyzer/list_ownership.h"
 #include "diagnostics/diagnostics.h"
 #include "vendor/stb_ds.h"
 
@@ -2099,6 +2100,13 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
         return;
     }
     IronLIR_Instr *in = emit_def_instr(fn, vid);
+    if (in && in->kind == IRON_LIR_ALLOCA && in->alloca.source_param) {
+        /* (Not const here: the runtime's view makers take a plain pointer,
+         * and a view of a parameter that is not `var` is read-only.) */
+        iron_strbuf_appendf(sb, "((%s *)_iron_src_%u)", emit_type_to_c(in->alloca.alloc_type, ctx),
+                            (unsigned)in->alloca.reference_param);
+        return;
+    }
     if (in && in->kind == IRON_LIR_ALLOCA && in->alloca.reference_param) {
         emit_val(sb, in->alloca.reference_param);
         return;
@@ -6148,6 +6156,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                     emit_mangle_name(im->type_name, ctx->arena),
                                     (unsigned)instr->id, im->tag);
             }
+        }
+        if (instr->alloca.source_param) {
+            /* The caller's place of a parameter (#2781): read where it is. */
+            iron_strbuf_appendf(sb, "#define %s (*(%s *)_iron_src_%u)\n", emit_vname(instr->id),
+                                emit_type_to_c(type, ctx), (unsigned)instr->alloca.reference_param);
+            arrput(ctx->boxed_vids, instr->id);
+            break;
         }
         if (instr->alloca.reference_param) {
             const char *row = column_object(ctx, type);
@@ -10301,7 +10316,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         for (int pi = 0; pi < cft->func.param_count; pi++) {
                             Iron_Type *pt = cft->func.param_types[pi];
                             iron_strbuf_appendf(sb, ", %s%s", pt ? emit_type_to_c(pt, ctx) : "void*",
-                                                iron_type_lent_part(pt) ? " const *" : "");
+                                                iron_type_lent_part(pt) ||
+                                                iron_func_type_lends_source(cft, pi) ? " const *" : "");
                         }
                     } else {
                         iron_strbuf_appendf(sb, ", ...");
@@ -13637,7 +13653,10 @@ enum { SIMD_TARGET_COUNT = sizeof(simd_targets) / sizeof(simd_targets[0]) };
  * a real local stack slot in the debugging build. */
 static bool debug_parameter_home(EmitCtx *ctx, IronLIR_Func *fn, int i) {
     Iron_Type *pt = fn->params[i].type;
+    /* (A parameter that is given the caller's place has its value in a
+     * variable of the function already.) */
     if (!pt || (fn->param_is_var && fn->param_is_var[i]) ||
+        (fn->param_lends_source && fn->param_lends_source[i]) ||
         (fn->is_mut_receiver_method && i == 0)) return false;
     if (pt->kind == IRON_TYPE_PTR) return !pt->ptr.is_unchecked && pt->ptr.pointee;
     return pt->kind == IRON_TYPE_ARRAY && emit_get_array_param_mode(ctx, fn->name, i) == ARRAY_PARAM_LIST;
@@ -13689,6 +13708,10 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
              * slot is a pointer to the caller's binding. Checked before the
              * ARRAY pointer-mode branch (the analysis skips var params, but
              * keep the precedence explicit). */
+            if (fn->param_lends_source && fn->param_lends_source[i]) {
+                iron_strbuf_appendf(sb, "%s const *_iron_src_%d", emit_type_to_c(pt, ctx), i + 1);
+                continue;
+            }
             if (fn->param_is_lent && fn->param_is_lent[i]) {
                 iron_strbuf_appendf(sb, "%s const *%s", emit_type_to_c(pt, ctx), arg);
                 continue;
@@ -13750,6 +13773,10 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
          * is a pointer to the caller's binding. Checked before the ARRAY
          * pointer-mode branch (the analysis skips var params, but keep the
          * precedence explicit). */
+        if (fn->param_lends_source && fn->param_lends_source[i]) {
+            iron_strbuf_appendf(sb, "%s const *_iron_src_%d", emit_type_to_c(pt, ctx), i + 1);
+            continue;
+        }
         if (fn->param_is_lent && fn->param_is_lent[i]) {
             iron_strbuf_appendf(sb, "%s const *%s", emit_type_to_c(pt, ctx), arg);
             continue;
@@ -15958,6 +15985,14 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
 
     ctx->indent = 1;
     emit_set_lent_parameters(fn);
+    /* A parameter that is given the address of the caller's place (#2781):
+     * its value is the copy made here, as a parameter passed by value is
+     * a copy. A view is taken at the address (IronLIR alloca source_param). */
+    for (int i = 0; fn->param_lends_source && i < fn->param_count; i++) {
+        if (!fn->param_lends_source[i]) continue;
+        iron_strbuf_appendf(sb, "    %s %s = *_iron_src_%d;\n", emit_type_to_c(fn->params[i].type, ctx),
+                            emit_vname(i + 1), i + 1);
+    }
 
     /* ── A method that changes its receiver, on an object declared nocopy
      * (#2391). An operation that was lent an interface value reads a copy
@@ -17033,7 +17068,10 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                         pt = emit_annotation_to_c(ta->name, ctx);
                     }
                     iron_strbuf_appendf(&param_buf, ", %s %s%s", pt,
-                                        p->is_var ? "*" : iron_type_lent_part(p->resolved_type) ? "const *" : "",
+                                        p->is_var ? "*" :
+                                        iron_type_lent_part(p->resolved_type) ||
+                                        iron_params_lend_source(sig->params, sig->param_count,
+                                                                sig->resolved_return_type, pi) ? "const *" : "",
                                         emit_c_user_identifier(p->name, ctx->arena));
                 }
                 const char *params = iron_arena_strdup(ctx->arena,

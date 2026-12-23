@@ -172,7 +172,7 @@ const char *iron_lir_fusion_unsafe_reason(IronLIR_FusionSafety *s, IronLIR_Func 
         fs_set(s, fn, FS_UNSAFE, "is implemented outside Iron, so its effects are unknown");
         return s->funcs[hmgeti(s->funcs, fn)].reason;
     }
-    if (fn->param_is_lent) {
+    if (fn->param_is_lent || fn->param_lends_source) {
         fs_set(s, fn, FS_UNSAFE, "borrows its argument in place");
         return s->funcs[hmgeti(s->funcs, fn)].reason;
     }

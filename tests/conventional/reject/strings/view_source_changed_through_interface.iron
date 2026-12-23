@@ -1,0 +1,30 @@
+// expect: E0377 every build
+// A method reached through an interface returns a view of its String
+// parameter and replaces the global the argument was read from (#2781).
+var g_line = ""
+
+func refill() -> Int {
+    g_line = "another line, long enough to be kept on the heap"
+    return 1
+}
+
+interface Window {
+    readonly func of(s: String) -> Bytes
+}
+
+object Rest impl Window {
+    val n: Int
+    readonly func of(s: String) -> Bytes {
+        val k = refill()
+        return s.bytes().slice(k + self.n, s.len())
+    }
+}
+
+func main() {
+    g_line = "   a line long enough to be kept on the heap {1 + 1}"
+    val windows: [Window] = [Rest(2)]
+    for w in windows {
+        val b = w.of(g_line)
+        println(b.to_string())
+    }
+}

@@ -1,0 +1,19 @@
+// expect: E0377 every build
+// A function returns a view of its bounded vector parameter and clears
+// the global vector that was given (#2781).
+var g_cells: [Int; <=4] = [1, 2, 3, 4]
+
+func empty() -> Int {
+    g_cells.clear()
+    return 1
+}
+
+func first_two(a: [Int; <=4]) -> View[Int] {
+    val k = empty()
+    return a.view().slice(k - 1, 2)
+}
+
+func main() {
+    val v = first_two(g_cells)
+    println("{v[0]} {v[1]}")
+}
