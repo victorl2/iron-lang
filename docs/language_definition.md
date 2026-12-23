@@ -6072,7 +6072,15 @@ compiled code", below):
   block) in an element that is not copied for the round, and an enum
   that is the element when a copy of it would run a `copy` or a `drop`
   block: replaced in the round, it is released, and its `drop` blocks
-  run, when the round ends.<!-- /unreleased -->
+  run, when the round ends. A method that changes an interface value
+  where the element keeps it, run under the round, is not seen by the
+  loop variable either: the variable reads the value the round started
+  with, whatever the size of the implementor and whichever other
+  implementors the program constructs. A loop over an array of fixed
+  size or a bounded vector reads the value each element had when the
+  loop started. (An interface with an implementor that has a `drop`
+  block or holds a lock, a channel or a file is not yet read this way:
+  a large implementor of it is read as it is now.)<!-- /unreleased -->
 - A list, a map and a set are never copied implicitly. One that is the
   element, or that the element owns, is pinned for the round, and the
   loop variable goes on reading it where it is: an element of that list

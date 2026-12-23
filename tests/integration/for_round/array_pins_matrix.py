@@ -70,7 +70,7 @@ LIST_KINDS['iwide'] = (SHAPES + 'var spare: Shape = Circle(name(0))\n', 'Shape',
                        'x.size()', name_len,
                        {'elem': ('{at} = Wide(name({v}))', 'new'),
                         'other': ('{at} = Circle(name({v}))', 'new'),
-                        'inside': ('{at}.rename(name({v}))', 'behind')})
+                        'inside': ('{at}.rename(name({v}))', 'part')})
 LIST_KINDS['ioptshape'] = (SHAPES + '''func osz(s: Shape?) -> Int {
     if s != null { return s.size() }
     return 0
@@ -112,11 +112,14 @@ EFFECTS = {
     # an enum whose copy makes another value (HELD below): the loop holds
     # the place of that part where the array keeps it, so a value that is
     # replaced there (the part, or the element around it) is parked and
-    # the variable reads what the element had. What lies behind the cell
-    # of a large implementor or a list is read as it is now, and a list or
-    # a box beside the part is pinned as for the kinds above.
+    # the variable reads what the element had. A large implementor kept
+    # behind a pointer is read out of a copy of its cell the loop took
+    # when it started (#2359), so a change of the value where it is
+    # ('inside') is not seen, as for one that lies in the element's bytes.
+    # What lies behind a list is read as it is now, and a list or a box
+    # beside the part is pinned as for the kinds above.
     'holder': ('keep', {'elem': 'drop', 'shape': 'keep', 'other': 'keep', 'inside': 'keep'}),
-    'wide': ('keep', {'elem': 'drop', 'shape': 'keep', 'other': 'keep', 'inside': 'behind'}),
+    'wide': ('keep', {'elem': 'drop', 'shape': 'keep', 'other': 'keep', 'inside': 'keep'}),
     'optshape': ('keep', {'elem': 'drop', 'shape': 'keep', 'null': 'keep', 'take': 'taken'}),
     'vecshape': ('keep', {'elem': 'drop', 'slot': 'keep'}),
     'shapes': ('stop', {'elem': 'drop'}),
@@ -128,7 +131,7 @@ EFFECTS = {
     'lockslot': ('keep', {'elem': 'drop', 'free': 'keep'}),
     'gated': ('keep', {'elem': 'drop', 'gate': 'keep'}),
     'ishape': ('keep', {'elem': 'drop', 'inside': 'keep'}),
-    'iwide': ('keep', {'elem': 'drop', 'other': 'drop', 'inside': 'behind'}),
+    'iwide': ('keep', {'elem': 'drop', 'other': 'drop', 'inside': 'keep'}),
     'ioptshape': ('keep', {'elem': 'drop', 'null': 'keep'}),
 }
 # The kinds whose loop holds places in the array: `pop()` hands the last

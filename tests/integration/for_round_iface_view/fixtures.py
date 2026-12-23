@@ -564,9 +564,11 @@ func main() {
 
 open(os.path.join(root, K, 'kept_fixed_array_one_owner.iron'), 'w').write('''// A loop over an array of fixed size of interface values, over a view of
 // it made in the loop header and over a view bound before the loop, where
-// one implementor owns memory and lies behind a pointer: the variable
-// reads the element where it lies, and a view of its String is read after
-// the String was replaced twice.
+// one implementor owns memory and lies behind a pointer: the loop over the
+// array reads the copy it took of the cell when it started and a round of
+// a loop over a view the copy it took when the round started (#2359), and
+// a view of the String of the variable is read after the String of the
+// element was replaced twice.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape {
     readonly func label() -> String

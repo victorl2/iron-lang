@@ -1227,6 +1227,32 @@ static bool lir_set_index_writes_slot(IronLIR_Func *fn, IronLIR_ValueId vid) {
            t->array.elem && t->array.elem->kind == IRON_TYPE_INTERFACE;
 }
 
+/* The store of what the keep of a round yields into the loop variable
+ * (`store var, $lent_pin_round(slot, value)`, keep_for_round, #2359), where
+ * the variable was stored `value` earlier in the same block and is not
+ * read in between: the two stores are one for every read that follows, so
+ * the variable is forwarded as it is with the one store it had. `first` is
+ * the value of the only store counted so far. */
+static bool round_yield_restores(IronLIR_Func *fn, IronLIR_Block *blk, int at, IronLIR_ValueId first) {
+    IronLIR_Instr *st = blk->instrs[at];
+    IronLIR_ValueId rv = st->store.value;
+    IronLIR_Instr *pin = rv != IRON_LIR_VALUE_INVALID && (ptrdiff_t)rv < arrlen(fn->value_table)
+                         ? fn->value_table[rv] : NULL;
+    if (!pin || pin->kind != IRON_LIR_CALL || pin->call.arg_count != 2 ||
+        !iron_lir_hold_yields(fn, pin) || pin->call.args[1] != first ||
+        at < 1 || blk->instrs[at - 1] != pin)
+        return false;
+    const char *n = fn->value_table[pin->call.func_ptr]->func_ref.func_name;
+    if (strcmp(n, "$lent_pin_round") != 0) return false;
+    for (int ii = at - 2; ii >= 0; ii--) {
+        IronLIR_Instr *in = blk->instrs[ii];
+        if (in->kind == IRON_LIR_STORE && in->store.ptr == st->store.ptr)
+            return in->store.value == first;
+        if (in->kind == IRON_LIR_LOAD && in->load.ptr == st->store.ptr) return false;
+    }
+    return false;
+}
+
 /* Copy Propagation: eliminate LOAD of single-store allocas.
  * For each alloca stored exactly once, replace all LOADs of that alloca
  * with the stored value, then rewrite all operands referencing the LOAD result. */
@@ -1481,6 +1507,12 @@ static bool run_copy_propagation(IronLIR_Module *module) {
                             sv.count = 1;
                             sv.val   = in->store.value;
                             hmput(store_info, ptr, sv);
+                        } else if (store_info[idx].value.count == 1 &&
+                                   round_yield_restores(fn, blk, ii, store_info[idx].value.val)) {
+                            /* The variable of a `for` loop given the bytes
+                             * its round keeps (#2359): one value for every
+                             * read of the round. */
+                            store_info[idx].value.val = in->store.value;
                         } else {
                             store_info[idx].value.count++;
                         }
@@ -8344,7 +8376,10 @@ bool iron_lir_hold_yields(const IronLIR_Func *fn, const IronLIR_Instr *hold) {
         return false;
     const char *n = fn->value_table[fptr]->func_ref.func_name;
     if (!n) return false;
-    return hold->call.arg_count == 3 ? strcmp(n, "$match_hold") == 0 : strcmp(n, "$lent_pin") == 0;
+    /* (`$lent_pin_round(slot, value)`: the keep of the round of a `for`
+     * loop, whose result is what the variable reads, #2359.) */
+    return hold->call.arg_count == 3 ? strcmp(n, "$match_hold") == 0
+                                     : strcmp(n, "$lent_pin") == 0 || strcmp(n, "$lent_pin_round") == 0;
 }
 
 IronLIR_ValueId iron_lir_hold_yield_key(const IronLIR_Func *fn, const IronLIR_Instr *hold) {
@@ -8354,6 +8389,27 @@ IronLIR_ValueId iron_lir_hold_yield_key(const IronLIR_Func *fn, const IronLIR_In
 
 void iron_lir_hold_yield_place(IronLIR_Func *fn, IronLIR_Instr *hold) {
     if (!iron_lir_hold_yields(fn, hold)) return;
+    /* The keep of a round is followed by the store of its result into the
+     * loop variable (keep_for_round, #2359). The variable holds `value`
+     * already, stored before the keep: the second store goes with the
+     * result, so a loop whose keep yields nothing is the code it was. */
+    if (hold->call.arg_count == 2 && strcmp(call_callee_name(fn, hold), "$lent_pin_round") == 0) {
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii + 1 < blk->instr_count; ii++) {
+                if (blk->instrs[ii] != hold) continue;
+                IronLIR_Instr *st = blk->instrs[ii + 1];
+                if (st->kind == IRON_LIR_STORE && st->store.value == hold->id) {
+                    for (int jj = ii + 1; jj + 1 < blk->instr_count; jj++)
+                        blk->instrs[jj] = blk->instrs[jj + 1];
+                    blk->instr_count--;
+                    arrsetlen(blk->instrs, blk->instr_count);
+                }
+                bi = fn->block_count;
+                break;
+            }
+        }
+    }
     ValueReplEntry *repl = NULL;
     hmput(repl, hold->id, hold->call.args[hold->call.arg_count - 1]);
     for (int bi = 0; bi < fn->block_count; bi++) {
