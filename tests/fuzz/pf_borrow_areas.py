@@ -8697,7 +8697,26 @@ def area_boxheld(g):
     return area_partsheld(g, boxed=True)
 
 
-def area_partsheld(g, boxed=False):
+def area_boxbehind(g):
+    """The programs of area_boxheld whose receiver is not a place of the
+    caller but the object behind a `shared` handle or a pointer, or a
+    `heap` binding (#2419). The method borrows the receiver through a
+    pointer, and given the address the handle holds it read what the later
+    operand or the function value left there. The object is read where the
+    receiver is evaluated and kept like any other operand.
+
+    `route`: a `shared` handle in a variable (`handle`), in a field of an
+    object behind a handle (`handlefield`), a `*T` parameter that points
+    at a global (`pointer`), a `heap` binding (`heap`), which is also
+    given as an argument. The other routes are receivers only: a handle
+    and a pointer are no argument for a parameter that takes the object.
+    The change is made by a closure. `whole` through a handle puts
+    another handle in the variable: the object that was named is kept
+    until the call returns and the next round reads the new one."""
+    return area_partsheld(g, boxed=True, behind=True)
+
+
+def area_partsheld(g, boxed=False, behind=False):
     """An operand that may not be copied implicitly, given by value while
     a later operand of the same operation, or a function value given
     beside it, changes it (#2165). The operation is given the bytes of the
@@ -8748,6 +8767,18 @@ def area_partsheld(g, boxed=False):
         change = g.pick(change, change, 'number', 'number', 'box')
         if kind == 'optobj' and change in ('number', 'box'):
             change = 'whole'
+    if behind:
+        # (drawn after every choice above)
+        route = g.pick('handle', 'handle', 'handlefield', 'pointer', 'pointer', 'heap', 'heap')
+        if kind == 'optobj':
+            kind = g.pick('objlist', 'objmap', 'objset', 'nested')
+        via = 'closure'
+        if route != 'heap':
+            site = {'arg': 'recv', 'given': 'recvgiven'}[site] if site in ('arg', 'given') else site
+        if route == 'heap' and change in ('whole', 'other'):
+            change = g.pick('number', 'box', 'counted')
+        if change == 'reads':
+            via = 'closure'
     is_obj = kind in OBJ
     if not is_obj:
         site = {'recv': 'arg', 'recvgiven': 'given'}.get(site, site)
@@ -8759,6 +8790,8 @@ def area_partsheld(g, boxed=False):
             change = 'whole'    # an optional is replaced whole
     if change == 'within' and kind not in ('objlist', 'nested'):
         change = 'other'
+    if behind and route == 'heap' and change in ('whole', 'other'):
+        change = 'reads'    # a `heap` binding is not assigned
     if site in ('given', 'recvgiven') or change == 'reads':
         via = 'closure'
 
@@ -8868,19 +8901,50 @@ def area_partsheld(g, boxed=False):
         b.line(f'gpl.push({make(1)})')
         b.line(f'gpl.push({make(2)})')
         place, twin = 'gpl[0]', 'gpl[1]'
+    elif route == 'handle':
+        # (`var` only for the handle that is replaced: a field written
+        # through a captured `var` handle is another matter)
+        L.line(f'{"var" if change == "whole" else "val"} ms = shared {make(1)}')
+        L.line(f'{"var" if change == "other" else "val"} mo = shared {make(2)}')
+        place, twin = 'ms', 'mo'
+    elif route == 'handlefield':
+        g.tops.append(f'object PHold {{\n    var s: shared {T}\n    var o: shared {T}\n    init() {{\n'
+                      f'        self.s = shared {make(1)}\n        self.o = shared {make(2)}\n    }}\n}}')
+        params, call = 'a: shared PHold', 'pscene(ph)'
+        b.line('val ph = shared PHold()')
+        place, twin = 'a.s', 'a.o'
+    elif route == 'pointer':
+        g.tops.append(f'var gps: {T} = {make(1)}')
+        g.tops.append(f'var gpo: {T} = {make(2)}')
+        params, call = f'p: *{T}, q: *{T}', 'pscene(gps, gpo)'
+        place, twin = 'p', 'q'
+    elif route == 'heap':
+        L.line(f'var ms = heap {make(1)}')
+        L.line(f'var mo = heap {make(2)}')
+        place, twin = 'ms', 'mo'
     else:
         g.tops.append(f'var gpf: [{T}; 2] = [{make(1)}, {make(2)}]')
         place, twin = 'gpf[0]', 'gpf[1]'
     target = twin if change == 'other' else place
+    if route == 'pointer':
+        # the change names the global the pointer leads to
+        target = {'p': 'gps', 'q': 'gpo'}[target]
     X = 'a' if via == 'varparam' else target
+    if route in ('handle', 'handlefield'):
+        whole = lambda X: f'{X} = shared PBag(50)'
     stmt = {'buffer': lambda: grow(X), 'whole': lambda: whole(X), 'other': lambda: whole(X),
             'counted': lambda: counted(X), 'within': lambda: within(X),
             'number': lambda: f'{X}.count = {X}.count + 1',
             'box': lambda: f'{X}.cell = Box[Int](5)',
-            'reads': lambda: f'pseen = pseen + pread({X}, 0)'}[change]()
+            'reads': lambda: f'pseen = pseen + {X}.first()' if behind
+                             else f'pseen = pseen + pread({X}, 0)'}[change]()
     stops = change in ('buffer', 'whole', 'box')
+    if route in ('handle', 'handlefield') and change == 'whole':
+        stops = False       # the handle is replaced, the object is kept
     if boxed:
         g.tag('boxed')
+    if behind:
+        g.tag('behind')
     g.tag(kind, site, via, route, change, rounds, 'breaks' if stops else 'runs')
     mf = None
     if via == 'varparam':
@@ -8902,10 +8966,15 @@ def area_partsheld(g, boxed=False):
             L.line('mwant = 1050')
         if change == 'number':
             L.line('mwant = mwant + 7')
+        if change == 'whole' and not stops:
+            L.line('mwant = 50050')     # the object the new handle names
         L.line('mi += 1')
         L.close()
     else:
         L.line(f'pbeat({use}, mwant)')
+    if route == 'heap':
+        L.line('free ms')
+        L.line('free mo')
     L.line('return 0')
     body = '\n'.join(L.lines)
     g.tops.append(f'func pscene({params}) -> Int {{\n{body}\n}}')
@@ -10953,6 +11022,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
 OWN['partsheld'] = area_partsheld
 OWN['matchslice'] = area_matchslice
 OWN['boxheld'] = area_boxheld
+OWN['boxbehind'] = area_boxbehind
 OWN['elemroute'] = area_elemroute
 OWN['elemunpinned'] = area_elemunpinned
 OWN['lentresult'] = area_lentresult

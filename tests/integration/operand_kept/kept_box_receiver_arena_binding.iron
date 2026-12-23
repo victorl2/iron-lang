@@ -1,0 +1,31 @@
+-- #2419: the receiver of a method that does not change it owns a Box and
+-- is an arena binding. Like a `heap` binding (kept_lent_box_receiver_routes)
+-- it is a handle in the generated code: the object is read through it and
+-- the method is given the kept bytes. (An arena runs no drop, so the Box
+-- is not freed: this fixture is not one of those checked for leaks.)
+object Boxed {
+    var n: Int
+    var b: Box[Int]
+    init(n: Int) {
+        self.n = n
+        self.b = Box[Int](n)
+    }
+    func set(i: Int) { self.n = i }
+    readonly func read(f: func() -> Void) -> Int {
+        f()
+        return self.n
+    }
+}
+func by_value(x: Boxed, f: func() -> Void) -> Int {
+    f()
+    return x.n
+}
+func main() {
+    val arena = Arena(4096)
+    var a = heap(in: arena, allow_drop_skip: true) Boxed(1)
+    println("arena binding: {a.read(func() { a.set(2) })} {a.n}")
+    a.set(1)
+    println("arena binding, argument: {by_value(a, func() { a.set(2) })} {a.n}")
+    a.set(1)
+    println("arena binding, type method: {Boxed.read(a, func() { a.set(2) })} {a.n}")
+}

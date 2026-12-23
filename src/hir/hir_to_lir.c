@@ -422,6 +422,10 @@ typedef struct {
     bool            guard;  /* the key of a guard on the bytes the value lies in (#2390): it ends */
 } TempOwned;
 
+/* `for_callee` of a handle that is no slot: the handle of a receiver whose
+ * object is kept for the call (#2419), retained until the keep has ended. */
+static const char KEPT_RECEIVER_HANDLE[] = "$kept_receiver";
+
 typedef struct {
     IronLIR_ValueId slot;
     Iron_Type *type;
@@ -1347,6 +1351,12 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
         else if ((*temps)[ti].is_slot) {
             IronLIR_Instr *drop = emit_drop_glue_call(ctx, (*temps)[ti].value, span);
             if (drop) drop->call.hold_for = (*temps)[ti].for_callee;
+        } else if ((*temps)[ti].for_callee == KEPT_RECEIVER_HANDLE) {
+            if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
+                IronLIR_Instr *rel = iron_lir_rc_release(ctx->current_func, ctx->current_block,
+                                                         (*temps)[ti].value, span);
+                if (rel) rel->rc_release.for_kept_receiver = true;
+            }
         } else
             emit_rc_release_for_type(ctx, (*temps)[ti].type, (*temps)[ti].value, span);
     }
@@ -2512,8 +2522,20 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
     IronLIR_GenSource gen_source = IRON_LIR_GEN_HEAP;
     bool fat = false;
     if (kind != HOLD_NONE && kind != HOLD_RC && fat_handle_value_source(ctx, av, &gen_source)) {
-        kind = HOLD_NONE;
-        fat = true;
+        if (kind == HOLD_LENT && iron_lir_lent_by_copy(ctx->lir_module, ae->type)) {
+            /* A value that owns a `Box` (#2319) in a `heap` or arena
+             * binding: the operation would be given the address the
+             * handle holds, and read what a function value it runs leaves
+             * there. The value is read through the handle, with its
+             * check, and those bytes are kept like any other (#2419). */
+            IronLIR_Instr *whole = iron_lir_ptr_load(ctx->current_func, ctx->current_block, av,
+                                                     gen_source, ae->type, span);
+            whole->ptr_load.lent_whole = true;
+            av = whole->id;
+        } else {
+            kind = HOLD_NONE;
+            fat = true;
+        }
     }
     /* A part of the value that nothing keeps is not released where the
      * value lies while the operation runs (#2390). */
@@ -5251,6 +5273,53 @@ static bool lent_parameter(const IronHIR_Func *f, int i) {
            iron_type_lent_part(f->params[i].type);
 }
 
+/* The type of the object behind the receiver `recv` of a call of `callee`,
+ * when the receiver is a `shared` handle or a pointer, the method does not
+ * change its receiver and borrows it through a pointer because the object
+ * owns a `Box`, and the keep of a lent value answers for every part of the
+ * object (iron_lir_lent_by_copy): NULL otherwise (#2419). */
+static Iron_Type *receiver_behind_handle(HIR_to_LIR_Ctx *ctx, const IronHIR_Func *callee,
+                                         const IronHIR_Expr *recv) {
+    if (!callee || !callee->is_lent_receiver_method || !recv || !recv->type) return NULL;
+    Iron_Type *t = recv->type;
+    Iron_Type *behind = t->kind == IRON_TYPE_RC ? t->rc.inner
+                      : t->kind == IRON_TYPE_PTR ? t->ptr.pointee : NULL;
+    if (!behind || behind->kind != IRON_TYPE_OBJECT ||
+        !iron_lir_lent_by_copy(ctx->lir_module, behind))
+        return NULL;
+    return behind;
+}
+
+/* Whether the `shared` handle `v` was read from a place the callee can
+ * reach and replace: a field, an element, a global or a variable a closure
+ * shares. The generated code retains such a handle around a call that is
+ * given it as the address of its receiver (emit_rc_receiver_needs_pin in
+ * emit_c.c, which this follows); a call that is given the kept bytes of
+ * the object instead has to say so itself (#2419). */
+static bool handle_read_from_shared_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v, int depth) {
+    IronLIR_Func *fn = ctx->current_func;
+    if (depth > 16 || v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(fn->value_table))
+        return false;
+    IronLIR_Instr *d = fn->value_table[v];
+    if (!d) return false;                                  /* a parameter */
+    switch ((int)d->kind) {
+    case IRON_LIR_GET_FIELD:
+    case IRON_LIR_GET_INDEX:
+        return true;
+    case IRON_LIR_LOAD: {
+        IronLIR_Instr *a = d->load.ptr != IRON_LIR_VALUE_INVALID &&
+                           d->load.ptr < (IronLIR_ValueId)arrlen(fn->value_table)
+                           ? fn->value_table[d->load.ptr] : NULL;
+        if (!a || a->kind != IRON_LIR_ALLOCA) return true;
+        return a->alloca.global_name != NULL || a->alloca.is_boxed;
+    }
+    case IRON_LIR_CAST:
+        return handle_read_from_shared_place(ctx, d->cast.value, depth + 1);
+    default:
+        return false;
+    }
+}
+
 /* A parameter that keeps its bytes inline (a String, an array of fixed
  * size, a bounded vector) in a function that hands out a view, as its
  * result or through a `var` view parameter (#2781). A view of a parameter
@@ -7779,6 +7848,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                  * place is kept for the call where a later operand could
                  * free it (#1522): a handle whatever the method, a value
                  * when the method is given the value and not its place. */
+                ptrdiff_t handle_temps = arrlen(temps);
                 int hold_recv =
                     !pointer_receiver_callee ||
                     hold_kind(ctx, expr->method_call.object->type) == HOLD_RC
@@ -7790,6 +7860,64 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 self_val = pointer_receiver_callee ? slot : held;
                 if (pointer_receiver_callee || lent_parameter(callee_tf, 0))
                     hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, 0, lowered_self, span);
+                /* A method that does not change its receiver, which owns a
+                 * `Box`, called through a `shared` handle or a pointer
+                 * (#2419): the method would be given the address the
+                 * handle or the pointer holds. The object behind it is
+                 * read here, after the handle is kept as above, and is an
+                 * operand like the receiver of #2319: where it is kept,
+                 * the method is given the address of the kept bytes. */
+                Iron_Type *behind = receiver_behind_handle(ctx, callee_tf, expr->method_call.object);
+                if (behind && self_val != IRON_LIR_VALUE_INVALID && ctx->current_block &&
+                    !block_is_terminated(ctx->current_block)) {
+                    IronHIR_Expr *whole = iron_hir_expr_deref(ctx->hir, expr->method_call.object,
+                                                              IRON_HIR_GEN_STACK, behind, span);
+                    mops[0] = whole;
+                    int hold_whole = operand_needs_hold(ctx, mops, mop_count, 0, false, mop_by_addr,
+                                                        method_runs);
+                    if (hold_whole != HOLD_NO) {
+                        mop_by_addr[0] = false;   /* the method cannot write the object */
+                        IronLIR_Instr *whole_read = iron_lir_ptr_load(ctx->current_func,
+                                                                      ctx->current_block, self_val,
+                                                                      IRON_LIR_GEN_STACK, behind, span);
+                        whole_read->ptr_load.lent_whole = true;
+                        IronLIR_ValueId read = whole_read->id;
+                        IronLIR_ValueId kept_at = read;
+                        ptrdiff_t whole_temps = arrlen(temps);
+                        note_operand(ctx, &temps, whole, read, hold_whole, &kept_at, span);
+                        self_val = kept_at;
+                        /* What keeps the handle is let go after the keep of
+                         * the object: the last release of the handle frees
+                         * the cell of the `Box`, which is pinned until
+                         * then. (The temporaries end in the order they are
+                         * noted, release_owned_temps.) */
+                        ptrdiff_t end = arrlen(temps);
+                        for (ptrdiff_t k = handle_temps; k < whole_temps && whole_temps < end; k++) {
+                            TempOwned moved = temps[handle_temps];
+                            arrdel(temps, handle_temps);
+                            arrput(temps, moved);
+                        }
+                        /* A handle that only the method itself could
+                         * replace is not kept above: the generated code
+                         * retains it around a call that is given it, and
+                         * this call is given the kept bytes. It is
+                         * retained here until the keep has ended. */
+                        Iron_Type *ht = expr->method_call.object->type;
+                        if (hold_recv == HOLD_NO && whole_temps < end && ht->kind == IRON_TYPE_RC &&
+                            handle_read_from_shared_place(ctx, lowered_self, 0) &&
+                            ctx->current_block && !block_is_terminated(ctx->current_block)) {
+                            IronLIR_Instr *ret = iron_lir_rc_retain(ctx->current_func,
+                                                                    ctx->current_block, lowered_self, span);
+                            if (ret) {
+                                ret->rc_retain.for_kept_receiver = true;
+                                TempOwned to = { lowered_self, ht, false, false, false, false,
+                                                 KEPT_RECEIVER_HANDLE, false, false, false };
+                                arrput(temps, to);
+                            }
+                        }
+                    }
+                    mops[0] = expr->method_call.object;
+                }
                 /* A String or number method called through a pointer takes
                  * the pointee: a checked load through the pointer (#575). */
                 Iron_Type *rt = expr->method_call.object->type;
@@ -7811,7 +7939,26 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
              * let the loop below start at i=1. */
             IronHIR_Expr *recv = expr->method_call.args[0];
             IronLIR_ValueId self_val = lower_expr(ctx, recv);
-            if (is_nocopy_object(recv->type)) {
+            /* A method that borrows its receiver through a pointer because
+             * the receiver owns a `Box`, written `T.m(x)`: the receiver is
+             * kept as the receiver of `x.m()` is, and the method is given
+             * the address of the kept bytes (#2319, #2419). */
+            int hold_lent_recv = HOLD_NO;
+            if (callee_tf && callee_tf->is_lent_receiver_method && recv->type &&
+                self_val != IRON_LIR_VALUE_INVALID &&
+                iron_lir_lent_by_copy(ctx->lir_module, recv->type)) {
+                mop_by_addr[1] = false;
+                hold_lent_recv = operand_needs_hold(ctx, mops, mop_count, 1, false, mop_by_addr,
+                                                    method_runs);
+                if (hold_lent_recv == HOLD_NO) mop_by_addr[1] = true;
+            }
+            if (hold_lent_recv != HOLD_NO) {
+                IronLIR_ValueId lowered_self = self_val;
+                IronLIR_ValueId kept_at = self_val;
+                note_operand(ctx, &temps, recv, self_val, hold_lent_recv, &kept_at, span);
+                self_val = kept_at;
+                hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, 1, lowered_self, span);
+            } else if (is_nocopy_object(recv->type)) {
                 self_val = note_owned_temp(ctx, &temps, recv, self_val, span);
             } else if (!callee_is_mut_receiver && self_val != IRON_LIR_VALUE_INVALID) {
                 /* A receiver the method is lent by value is an operand of

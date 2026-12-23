@@ -4551,6 +4551,8 @@ static bool gencheck_deref_needs_check(IronLIR_Func *fn, IronLIR_Instr *in,
         IronLIR_ValueId fp = in->kind == IRON_LIR_PTR_LOAD ? in->ptr_load.fp : in->ptr_store.fp;
         Iron_Type *ft = gencheck_value_type(fn, fp);
         if (ft && ft->kind == IRON_TYPE_PTR && ft->ptr.is_unchecked) return false;
+        /* The object behind a `shared` handle (#2419): the count keeps it. */
+        if (ft && ft->kind == IRON_TYPE_RC) return false;
         *out_ptr = fp;
         *out_gen = gencheck_source_of(fn, fp);
         if (*out_gen == IRON_LIR_GEN_ANY) {
@@ -7993,6 +7995,9 @@ static IronLIR_ValueId lent_place_root(IronLIR_Func *fn, IronLIR_ValueId v) {
         if (d->kind == IRON_LIR_LOAD) v = d->load.ptr;
         else if (d->kind == IRON_LIR_GET_FIELD) v = d->field.object;
         else if (d->kind == IRON_LIR_GET_INDEX) v = d->index.array;
+        /* Read through a handle or a pointer (#2419): the object is no
+         * slot of this function, and any store may be a write of it. */
+        else if (d->kind == IRON_LIR_PTR_LOAD) return IRON_LIR_VALUE_INVALID;
         else return v;
     }
     return IRON_LIR_VALUE_INVALID;
@@ -8236,6 +8241,49 @@ static void prune_iter_pins(IronLIR_Module *module) {
         if (hmlen(dead) > 0) {
             /* A keep that yields the value the operation is given (#2088)
              * is removed with its uses: they read the value again. */
+            /* The keep of the object behind a handle or a pointer
+             * (#2419): the operation is given the handle or the pointer
+             * again, as it was before the object was read, and the read
+             * goes with the keep when nothing else uses it. */
+            for (ptrdiff_t di = 0, nd = hmlen(dead); di < nd; di++) {
+                IronLIR_Instr *pin = dead[di].key;
+                if (!iron_lir_hold_yields(fn, pin) || pin->call.arg_count != 2) continue;
+                IronLIR_ValueId rv = pin->call.args[1];
+                IronLIR_Instr *read = rv != IRON_LIR_VALUE_INVALID &&
+                                      rv < (IronLIR_ValueId)arrlen(fn->value_table)
+                                      ? fn->value_table[rv] : NULL;
+                if (!read || read->kind != IRON_LIR_PTR_LOAD || !read->ptr_load.lent_whole) continue;
+                IronLIR_Instr *stored = NULL;
+                bool used = false;
+                for (int bi = 0; bi < fn->block_count && !used; bi++)
+                    for (int ii = 0; ii < fn->blocks[bi]->instr_count && !used; ii++) {
+                        IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                        if (!in || in == pin || in == read || !instr_uses_value(in, rv)) continue;
+                        if (!stored && in->kind == IRON_LIR_STORE && in->store.value == rv &&
+                            in->store.ptr == pin->call.args[0])
+                            stored = in;
+                        else
+                            used = true;
+                    }
+                if (used) continue;
+                IronLIR_ValueId handle = read->ptr_load.fp;
+                pin->call.args[1] = handle;
+                hmput(dead, read, true);
+                if (stored) hmput(dead, stored, true);
+                /* The handle was retained until the keep ended: the call
+                 * is given the handle again, and the generated code
+                 * retains it around the call as before. */
+                for (int bi = 0; bi < fn->block_count; bi++)
+                    for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                        IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                        if (!in) continue;
+                        if ((in->kind == IRON_LIR_RC_RETAIN && in->rc_retain.for_kept_receiver &&
+                             in->rc_retain.target == handle) ||
+                            (in->kind == IRON_LIR_RC_RELEASE && in->rc_release.for_kept_receiver &&
+                             in->rc_release.target == handle))
+                            hmput(dead, in, true);
+                    }
+            }
             for (ptrdiff_t di = 0; di < hmlen(dead); di++)
                 iron_lir_hold_yield_place(fn, dead[di].key);
             for (int bi = 0; bi < fn->block_count; bi++) {

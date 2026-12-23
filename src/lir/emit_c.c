@@ -13520,9 +13520,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             (instr->ptr_load.fp < (IronLIR_ValueId)arrlen(fn->value_table))
                 ? fn->value_table[instr->ptr_load.fp] : NULL;
         Iron_Type *fp_type = (fp_instr) ? fp_instr->type : NULL;
+        /* (a parameter has no instruction) */
+        if (!fp_instr && instr->ptr_load.fp >= 1 &&
+            instr->ptr_load.fp <= (IronLIR_ValueId)fn->param_count)
+            fp_type = fn->params[instr->ptr_load.fp - 1].type;
         bool is_unchecked_load = (fp_type &&
                                   fp_type->kind == IRON_TYPE_PTR &&
                                   fp_type->ptr.is_unchecked);
+        /* The object behind a `shared` handle, read whole (#2419): the
+         * handle is the address of the object. */
+        if (fp_type && fp_type->kind == IRON_TYPE_RC) is_unchecked_load = true;
 
         if (is_unchecked_load) {
             /* Phase 25 UNCK-03: bare C dereference — no gen check.
