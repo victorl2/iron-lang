@@ -948,6 +948,19 @@ Iron_MlHandlesResult Iron_mlnative_layer_forward(int64_t m, Iron_List_int64_t in
     return r;
 }
 
+Iron_MlHandlesResult Iron_mlnative_layer_call(int64_t m, int64_t method, Iron_List_int64_t inputs,
+                                             Iron_List_int64_t ints) {
+    char *message = NULL;
+    IronMlTensor **items = NULL;
+    int64_t n = 0;
+    IronMlStatus st = ABI_GATED(iron_ml_layer_call(AS_MODULE(m), (int32_t)method,
+                                                   (IronMlTensor *const *)inputs.items, inputs.count,
+                                                   ints.items, ints.count, &items, &n, &message));
+    Iron_MlHandlesResult r = handles_result(st, items, n, message);
+    if (items) iron_ml_handles_free(items);
+    return r;
+}
+
 Iron_MlFloatResult Iron_mlnative_init_calculate_gain(int64_t nonlinearity, double param) {
     char *message = NULL;
     double v = 0;

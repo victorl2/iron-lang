@@ -41,7 +41,9 @@
  * that ends the process on a full disk; 12 compares an archive with the
  * module or the optimizer that loads it and copies into the module's own
  * tensors (#2450, #2497), and a program built for it must not get a
- * bridge that loads a file of other sizes. */
+ * bridge that loads a file of other sizes. 15 adds iron_ml_layer_call
+ * and the layer kinds from IRON_ML_LAYER_MULTIHEAD_ATTENTION on (#2813);
+ * 13 and 14 were used by packages built from branches. */
 
 #include <stdint.h>
 
@@ -49,7 +51,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 12
+#define IRON_ML_ABI_VERSION 15
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -594,9 +596,10 @@ IRON_ML_API IronMlStatus iron_ml_vector_to_parameters(const IronMlTensor *vec, I
 
 /* Built-in layers: upstream's Impl classes. The options are packed as
  * integers and floats in the order stdlib/ml_nn.iron writes them (a list
- * is its length, then its items); forward takes the layer's tensors (one,
- * or input and target for a loss, or input and states for a recurrent
- * layer) and returns its results. */
+ * is its length, then its items; a list of floats has its length among
+ * the integers; an optional value is a flag, then the value); forward
+ * takes the layer's tensors (one, or input and target for a loss, or input
+ * and states for a recurrent layer) and returns its results. */
 enum {
     IRON_ML_LAYER_LINEAR = 0,
     IRON_ML_LAYER_CONV1D = 1,
@@ -627,7 +630,107 @@ enum {
     IRON_ML_LAYER_L1_LOSS = 26,
     IRON_ML_LAYER_CROSS_ENTROPY_LOSS = 27,
     IRON_ML_LAYER_NLL_LOSS = 28,
-    IRON_ML_LAYER_BCE_WITH_LOGITS_LOSS = 29
+    IRON_ML_LAYER_BCE_WITH_LOGITS_LOSS = 29,
+    IRON_ML_LAYER_MULTIHEAD_ATTENTION = 30,
+    IRON_ML_LAYER_TRANSFORMER_ENCODER_LAYER = 31,
+    IRON_ML_LAYER_TRANSFORMER_DECODER_LAYER = 32,
+    IRON_ML_LAYER_TRANSFORMER_ENCODER = 33,
+    IRON_ML_LAYER_TRANSFORMER_DECODER = 34,
+    IRON_ML_LAYER_TRANSFORMER = 35,
+    IRON_ML_LAYER_RNN = 36,
+    IRON_ML_LAYER_RNN_CELL = 37,
+    IRON_ML_LAYER_LSTM_CELL = 38,
+    IRON_ML_LAYER_GRU_CELL = 39,
+    IRON_ML_LAYER_CONV_TRANSPOSE1D = 40,
+    IRON_ML_LAYER_CONV_TRANSPOSE2D = 41,
+    IRON_ML_LAYER_CONV_TRANSPOSE3D = 42,
+    IRON_ML_LAYER_FOLD = 43,
+    IRON_ML_LAYER_UNFOLD = 44,
+    IRON_ML_LAYER_UPSAMPLE = 45,
+    IRON_ML_LAYER_PIXEL_SHUFFLE = 46,
+    IRON_ML_LAYER_PIXEL_UNSHUFFLE = 47,
+    IRON_ML_LAYER_UNFLATTEN = 48,
+    IRON_ML_LAYER_ADAPTIVE_AVG_POOL1D = 49,
+    IRON_ML_LAYER_ADAPTIVE_AVG_POOL2D = 50,
+    IRON_ML_LAYER_ADAPTIVE_AVG_POOL3D = 51,
+    IRON_ML_LAYER_ADAPTIVE_MAX_POOL1D = 52,
+    IRON_ML_LAYER_ADAPTIVE_MAX_POOL2D = 53,
+    IRON_ML_LAYER_ADAPTIVE_MAX_POOL3D = 54,
+    IRON_ML_LAYER_AVG_POOL1D = 55,
+    IRON_ML_LAYER_AVG_POOL3D = 56,
+    IRON_ML_LAYER_MAX_POOL1D = 57,
+    IRON_ML_LAYER_MAX_POOL3D = 58,
+    IRON_ML_LAYER_MAX_UNPOOL1D = 59,
+    IRON_ML_LAYER_MAX_UNPOOL2D = 60,
+    IRON_ML_LAYER_MAX_UNPOOL3D = 61,
+    IRON_ML_LAYER_LP_POOL1D = 62,
+    IRON_ML_LAYER_LP_POOL2D = 63,
+    IRON_ML_LAYER_LP_POOL3D = 64,
+    IRON_ML_LAYER_FRACTIONAL_MAX_POOL2D = 65,
+    IRON_ML_LAYER_FRACTIONAL_MAX_POOL3D = 66,
+    IRON_ML_LAYER_REFLECTION_PAD1D = 67,
+    IRON_ML_LAYER_REFLECTION_PAD2D = 68,
+    IRON_ML_LAYER_REFLECTION_PAD3D = 69,
+    IRON_ML_LAYER_REPLICATION_PAD1D = 70,
+    IRON_ML_LAYER_REPLICATION_PAD2D = 71,
+    IRON_ML_LAYER_REPLICATION_PAD3D = 72,
+    IRON_ML_LAYER_ZERO_PAD1D = 73,
+    IRON_ML_LAYER_ZERO_PAD2D = 74,
+    IRON_ML_LAYER_ZERO_PAD3D = 75,
+    IRON_ML_LAYER_CONSTANT_PAD1D = 76,
+    IRON_ML_LAYER_CONSTANT_PAD2D = 77,
+    IRON_ML_LAYER_CONSTANT_PAD3D = 78,
+    IRON_ML_LAYER_INSTANCE_NORM1D = 79,
+    IRON_ML_LAYER_INSTANCE_NORM2D = 80,
+    IRON_ML_LAYER_INSTANCE_NORM3D = 81,
+    IRON_ML_LAYER_LOCAL_RESPONSE_NORM = 82,
+    IRON_ML_LAYER_CROSS_MAP_LRN2D = 83,
+    IRON_ML_LAYER_ALPHA_DROPOUT = 84,
+    IRON_ML_LAYER_FEATURE_ALPHA_DROPOUT = 85,
+    IRON_ML_LAYER_DROPOUT3D = 86,
+    IRON_ML_LAYER_EMBEDDING_BAG = 87,
+    IRON_ML_LAYER_BILINEAR = 88,
+    IRON_ML_LAYER_COSINE_SIMILARITY = 89,
+    IRON_ML_LAYER_PAIRWISE_DISTANCE = 90,
+    IRON_ML_LAYER_BCE_LOSS = 91,
+    IRON_ML_LAYER_HUBER_LOSS = 92,
+    IRON_ML_LAYER_SMOOTH_L1_LOSS = 93,
+    IRON_ML_LAYER_KL_DIV_LOSS = 94,
+    IRON_ML_LAYER_CTC_LOSS = 95,
+    IRON_ML_LAYER_POISSON_NLL_LOSS = 96,
+    IRON_ML_LAYER_COSINE_EMBEDDING_LOSS = 97,
+    IRON_ML_LAYER_HINGE_EMBEDDING_LOSS = 98,
+    IRON_ML_LAYER_MARGIN_RANKING_LOSS = 99,
+    IRON_ML_LAYER_MULTI_MARGIN_LOSS = 100,
+    IRON_ML_LAYER_MULTI_LABEL_MARGIN_LOSS = 101,
+    IRON_ML_LAYER_MULTI_LABEL_SOFT_MARGIN_LOSS = 102,
+    IRON_ML_LAYER_SOFT_MARGIN_LOSS = 103,
+    IRON_ML_LAYER_TRIPLET_MARGIN_LOSS = 104,
+    IRON_ML_LAYER_ADAPTIVE_LOG_SOFTMAX_WITH_LOSS = 105,
+    IRON_ML_LAYER_ELU = 106,
+    IRON_ML_LAYER_CELU = 107,
+    IRON_ML_LAYER_SELU = 108,
+    IRON_ML_LAYER_SILU = 109,
+    IRON_ML_LAYER_MISH = 110,
+    IRON_ML_LAYER_GLU = 111,
+    IRON_ML_LAYER_PRELU = 112,
+    IRON_ML_LAYER_RRELU = 113,
+    IRON_ML_LAYER_RELU6 = 114,
+    IRON_ML_LAYER_SOFTPLUS = 115,
+    IRON_ML_LAYER_SOFTSIGN = 116,
+    IRON_ML_LAYER_SOFTMIN = 117,
+    IRON_ML_LAYER_SOFTMAX2D = 118,
+    IRON_ML_LAYER_SOFTSHRINK = 119,
+    IRON_ML_LAYER_HARDSHRINK = 120,
+    IRON_ML_LAYER_HARDTANH = 121,
+    IRON_ML_LAYER_TANHSHRINK = 122,
+    IRON_ML_LAYER_LOG_SIGMOID = 123,
+    IRON_ML_LAYER_THRESHOLD = 124,
+    IRON_ML_LAYER_TRIPLET_MARGIN_WITH_DISTANCE_LOSS = 125,
+    /* torch::nn::Functional around the identity. The function is Iron's
+     * and is called there; the module is upstream's so that it is skipped
+     * by save and load as upstream's is (is_serializable() is false). */
+    IRON_ML_LAYER_FUNCTIONAL = 126
 };
 IRON_ML_API IronMlStatus iron_ml_layer_new(int32_t kind, const int64_t *ints, int64_t n_ints,
                                            const double *floats, int64_t n_floats,
@@ -635,6 +738,24 @@ IRON_ML_API IronMlStatus iron_ml_layer_new(int32_t kind, const int64_t *ints, in
                                            IronMlModule **out, char **message);
 IRON_ML_API IronMlStatus iron_ml_layer_forward(IronMlModule *m, IronMlTensor *const *inputs, int64_t n,
                                                IronMlTensor ***out, int64_t *count, char **message);
+
+/* A call of a layer with more than its tensors: a forward whose optional
+ * tensors may be absent (NULL items of inputs) or that takes plain
+ * arguments (ints, in the order stdlib/ml_nn.iron writes them), and the
+ * other methods of a layer. The methods below IRON_ML_CALL_SQUARE_SUBSEQUENT_MASK
+ * need a layer; from it on they are upstream's static functions and m is
+ * NULL. */
+enum {
+    IRON_ML_CALL_FORWARD = 0,
+    IRON_ML_CALL_FORWARD_WITH_INDICES = 1,
+    IRON_ML_CALL_LOG_PROB = 2,
+    IRON_ML_CALL_PREDICT = 3,
+    IRON_ML_CALL_SQUARE_SUBSEQUENT_MASK = 4
+};
+IRON_ML_API IronMlStatus iron_ml_layer_call(IronMlModule *m, int32_t method,
+                                            IronMlTensor *const *inputs, int64_t n,
+                                            const int64_t *ints, int64_t n_ints,
+                                            IronMlTensor ***out, int64_t *count, char **message);
 
 /* ── Optimizers (stdlib/ml_optim.iron) ───────────────────────────────────────
  * upstream's torch::optim classes. The options are packed as numbers and

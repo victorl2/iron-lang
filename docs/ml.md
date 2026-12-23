@@ -724,6 +724,142 @@ object Net impl MlLayer {
 `MlSequential` runs any `MlLayer`s in order, registered as `"0"`, `"1"`,
 ... as upstream's `Sequential` names them.
 
+<!-- unreleased -->
+Every public module of the pinned `torch::nn` is bound, each with
+`new(required...)` and `new_with(MlXOptions)` whose `of(...)` /
+`defaults()` are upstream's defaults, `forward` with upstream's arguments
+and results, and `module()`.
+
+Objects that implement `MlLayer` themselves: `MlLinear`, `MlConv1d/2d/3d`,
+`MlBatchNorm1d/2d/3d`, `MlLayerNorm`, `MlGroupNorm`, `MlDropout`,
+`MlDropout2d`, `MlEmbedding`, `MlReLU`, `MlLeakyReLU`, `MlGELU`, `MlTanh`,
+`MlSigmoid`, `MlSoftmax`, `MlLogSoftmax`, `MlIdentity`, `MlFlatten`,
+`MlMaxPool2d`, `MlAvgPool2d`, `MlSequential` and `MlFunctional`.
+
+The other modules whose `forward` takes one tensor and returns one are
+plain objects with a `layer()` method, which gives the module as an
+`MlLayer` (an `MlBuiltinLayer` on the same upstream module: same
+parameters, same mode). Use it where an `MlLayer` is wanted, such as
+`MlSequential.push`:
+
+| Family | Objects with `layer()` |
+| --- | --- |
+| Activations | `MlELU`, `MlCELU`, `MlSELU`, `MlSiLU`, `MlMish`, `MlGLU`, `MlPReLU`, `MlRReLU`, `MlReLU6`, `MlSoftplus`, `MlSoftsign`, `MlSoftmin`, `MlSoftmax2d`, `MlSoftshrink`, `MlHardshrink`, `MlHardtanh`, `MlTanhshrink`, `MlLogSigmoid`, `MlThreshold` |
+| Convolution and shape | `MlConvTranspose1d/2d/3d`, `MlFold`, `MlUnfold`, `MlUpsample`, `MlPixelShuffle`, `MlPixelUnshuffle`, `MlUnflatten` |
+| Pooling | `MlAvgPool1d/3d`, `MlMaxPool1d/3d`, `MlAdaptiveAvgPool1d/2d/3d`, `MlAdaptiveMaxPool1d/2d/3d`, `MlLPPool1d/2d/3d`, `MlFractionalMaxPool2d/3d` |
+| Padding | `MlReflectionPad1d/2d/3d`, `MlReplicationPad1d/2d/3d`, `MlZeroPad1d/2d/3d`, `MlConstantPad1d/2d/3d` |
+| Normalization and dropout | `MlInstanceNorm1d/2d/3d`, `MlLocalResponseNorm`, `MlCrossMapLRN2d`, `MlAlphaDropout`, `MlFeatureAlphaDropout`, `MlDropout3d` |
+| Others | `MlTransformerEncoderLayer`, `MlTransformerEncoder`, `MlEmbeddingBag` |
+
+They are not `MlLayer` implementors themselves because of what an
+implementor costs: the compiler checks every implementor of an interface
+a program uses, so each one adds about four million instructions to the
+check of every program with a layer (#2138).
+
+Modules with other arguments or results:
+- **Attention:** `MlMultiheadAttention.forward(query, key, value)` returns
+  an `MlAttentionOutput` (`output`, and `weights` unless `need_weights` is
+  off). `forward_with` takes an `MlMultiheadAttentionForwardOptions`
+  (`key_padding_mask`, `need_weights`, `attn_mask`,
+  `average_attn_weights`). The function `scaled_dot_product_attention` is
+  the operator `Ml.scaled_dot_product_attention`.
+- **Transformers:** `MlTransformerEncoderLayer`, `MlTransformerDecoderLayer`,
+  `MlTransformerEncoder`, `MlTransformerDecoder` and `MlTransformer`. The
+  decoders and the transformer take `(tgt, memory)` and `(src, tgt)`;
+  `forward_with` takes the masks in an `MlTransformerEncoderMasks`,
+  `MlTransformerDecoderMasks` or `MlTransformerMasks`, each `null` by
+  default. `MlTransformer.generate_square_subsequent_mask(n)` is
+  upstream's. The encoder and decoder take the options of their layer and
+  an optional final `MlLayerNormOptions`. As in upstream's C++ frontend,
+  the input is `(sequence, batch, feature)`: there is no `batch_first`,
+  and the transformer has no custom encoder or decoder.
+- **Recurrent:** `MlRNN` (as `MlLSTM` and `MlGRU`: `forward` returns the
+  output and the final state, `forward_from` takes the initial one) and
+  the cells `MlRNNCell`, `MlGRUCell` (`forward(x)`, `forward_from(x, h)`)
+  and `MlLSTMCell` (an `MlLSTMCellOutput` of `h` and `c`).
+- **Pooling with indices:** `forward_with_indices` on the max pools
+  (`MlMaxPool1d/2d/3d`, `MlAdaptiveMaxPool1d/2d/3d`,
+  `MlFractionalMaxPool2d/3d`) returns an `MlPoolOutput` (`output`,
+  `indices`), and `MlMaxUnpool1d/2d/3d.forward(x, indices)` takes them.
+  `MlMaxUnpool.forward_with(x, indices, output_size)` takes the whole
+  size, batch and channels included, as upstream's C++ does.
+- **Transposed convolution:** `forward_with(x, output_size)`.
+- **Embedding bag:** `forward(input)` for a 2-D input,
+  `forward_with(input, offsets, per_sample_weights)`.
+- **Two inputs:** `MlBilinear`, `MlCosineSimilarity`, `MlPairwiseDistance`.
+- **Losses:** `MlMSELoss`, `MlL1Loss`, `MlCrossEntropyLoss`, `MlNLLLoss`,
+  `MlBCEWithLogitsLoss`, `MlBCELoss`, `MlHuberLoss`, `MlSmoothL1Loss`,
+  `MlKLDivLoss`, `MlPoissonNLLLoss`, `MlHingeEmbeddingLoss`,
+  `MlMultiMarginLoss`, `MlMultiLabelMarginLoss`,
+  `MlMultiLabelSoftMarginLoss`, `MlSoftMarginLoss` (input and target);
+  `MlCosineEmbeddingLoss`, `MlMarginRankingLoss` (two inputs and a
+  target); `MlTripletMarginLoss` and `MlTripletMarginWithDistanceLoss`
+  (anchor, positive, negative; the second has
+  `forward_with(anchor, positive, negative, distance)` for a distance
+  function of your own); `MlCTCLoss` (log probabilities, targets, input
+  lengths, target lengths); `MlAdaptiveLogSoftmaxWithLoss`, whose
+  `forward` returns an `MlAdaptiveSoftmaxOutput` (`output`, `loss`) and
+  which has `log_prob` and `predict`.
+- **Containers:** `MlModuleList` (`push`, `extend`, `get`, `len`; iterate
+  its `layers` field from a `readonly` method), `MlModuleDict` (`insert`,
+  `get`, `contains`, `keys`), `MlParameterList` (`append`, `get`) and
+  `MlParameterDict` (`insert`, `get`, `keys`, `values`). Each registers
+  what it is given under upstream's names, so the archive of a model that
+  holds one is upstream's.
+- **`MlFunctional.new(f)`** makes a function a layer. As upstream's, it
+  has no parameters and is skipped by `save` and `load`.
+
+```iron
+import ml
+
+// An encoder of two layers over (sequence, batch, 16) with a padding
+// mask, and a head built from modules that are not MlLayer objects
+// themselves.
+func encode(x: Tensor, padding: Tensor) -> MlResult[Tensor] {
+    val layer = MlTransformerEncoderLayerOptions.of(16, 4)
+    match MlTransformerEncoder.new(layer, 2) {
+        MlResult.Ok(encoder) -> return encoder.forward_with(x, MlTransformerEncoderMasks(null, padding))
+        MlResult.Err(e) -> {
+            val err: MlResult[Tensor] = MlResult.Err(e)
+            return err
+        }
+    }
+}
+
+func head() -> MlResult[MlSequential] {
+    var seq = MlSequential.new()
+    match MlSiLU.new() {
+        MlResult.Ok(act) -> {
+            val failed = seq.push(act.layer())
+            if failed != null {
+                val err: MlResult[MlSequential] = MlResult.Err(failed)
+                return err
+            }
+        }
+        MlResult.Err(e) -> {
+            val err: MlResult[MlSequential] = MlResult.Err(e)
+            return err
+        }
+    }
+    match MlLinear.new(16, 2) {
+        MlResult.Ok(fc) -> {
+            val failed = seq.push(fc)
+            if failed != null {
+                val err: MlResult[MlSequential] = MlResult.Err(failed)
+                return err
+            }
+        }
+        MlResult.Err(e) -> {
+            val err: MlResult[MlSequential] = MlResult.Err(e)
+            return err
+        }
+    }
+    val ok: MlResult[MlSequential] = MlResult.Ok(seq)
+    return ok
+}
+```
+<!-- /unreleased -->
+<!-- released:
 Built-in layers, each with `new(required...)` and
 `new_with(MlXOptions)` whose `of(...)` / `defaults()` are upstream's
 defaults: `MlLinear`, `MlConv1d/2d/3d`, `MlBatchNorm1d/2d/3d`,
@@ -736,6 +872,7 @@ final states (`forward_from` takes initial ones); and the losses
 `MlBCEWithLogitsLoss`, whose `forward` takes the input and the target.
 The other upstream modules are listed as missing in the frontend
 inventory; their functional forms are operators.
+-->
 
 The loss weights are optional fields of the options, `null` by default
 as upstream. The module keeps them as buffers, so `to` moves them with it.
@@ -764,10 +901,16 @@ func imbalanced_loss() -> MlResult[MlBCEWithLogitsLoss] {
 }
 ```
 
+<!-- unreleased -->
+`MlBCELossOptions.weight`, `MlMultiMarginLossOptions.weight` and
+`MlMultiLabelSoftMarginLossOptions.weight` are the same kind of field.
+<!-- /unreleased -->
+<!-- released:
 Three other upstream losses take a weight, and none of them has a module here:
 - `BCELoss` and `MultiMarginLoss`: their operators take it in their
   options (`Ml.binary_cross_entropy_with`, `Ml.multi_margin_loss_with`).
 - `MultiLabelSoftMarginLoss`: it has no single operator.
+-->
 
 `MlInit` has upstream's `torch::nn::init` functions (`xavier_uniform`,
 `kaiming_normal`, ..., `calculate_gain`), which fill a tensor in place
@@ -956,7 +1099,7 @@ With a backend package, `test_ml_frontend_inventory_pin` also checks that the mo
 
 | Surface | verified | implemented | missing | other |
 | --- | --- | --- | --- | --- |
-| `nn.module` (133 modules) | 32 | | 101 | |
+| `nn.module` (133 modules) | <!-- unreleased -->133<!-- /unreleased --><!-- released: 32 --> | | <!-- released: 101 --> | |
 | `nn.init`, `nn.utils` | 18 | | | |
 | `serialize` | 6 | | | |
 | `data` | 15 |  | 9 | |
@@ -966,7 +1109,7 @@ With a backend package, `test_ml_frontend_inventory_pin` also checks that the mo
 | `runtime` | 16 | | 1 | |
 | `other` | | | 5 | 2 operators, 2 outside |
 
-For most missing modules, the functional form is a generated operator (`avg_pool1d`, `elu`, `huber_loss`), and an `MlLayer` object whose `forward` calls it stands in for the module. The composite ones have no single operator; their rows say what they are built from. These include the transformer modules, `MultiheadAttention` and `AdaptiveLogSoftmaxWithLoss`.
+<!-- unreleased -->Every module row is verified by a program of `tests/integration/ml/frontend` and its C++ twin: output, input and parameter gradients, buffers, training and evaluation mode, save and load in both directions, compared as bits. A row's note says what the C++ frontend itself lacks beside Python (`batch_first` of the transformer modules, for example).<!-- /unreleased --><!-- released: For most missing modules, the functional form is a generated operator (`avg_pool1d`, `elu`, `huber_loss`), and an `MlLayer` object whose `forward` calls it stands in for the module. The composite ones have no single operator; their rows say what they are built from. These include the transformer modules, `MultiheadAttention` and `AdaptiveLogSoftmaxWithLoss`. -->
 
 ### Reproducibility
 
@@ -1100,7 +1243,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->12<!-- /unreleased --><!-- released: 11 -->) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->15<!-- /unreleased --><!-- released: 11 -->) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned

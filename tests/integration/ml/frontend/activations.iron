@@ -1,0 +1,600 @@
+// activations.iron -- the activation modules against native C++ (#2813).
+//
+// activations_ref.cpp does the same with LibTorch's C++ API: each module is
+// made right after a fixed seed and each input is drawn right after
+// another, so both sides draw the same numbers, and run_frontend.sh checks
+// that the two print the same lines. Every value is printed as its bits:
+// both sides run the same LibTorch kernels on one thread, so any
+// difference is a binding error.
+//
+// For each module: the output, the gradient of every input and of every
+// parameter after backward of the output's sum, and the buffers, in
+// training mode; then the output in evaluation mode.
+//
+// Usage: activations write PATH [DEVICE] | read PATH [DEVICE]. `write` saves
+// each module, right after it is made, to PATH.<case>; `read` makes each
+// module from other seeds and loads that file before running, so the
+// lines of a reading are those of the writing only if save and load carry
+// every parameter and buffer: reading prints what writing prints, which
+// run_frontend.sh checks. DEVICE is cpu (the default) or cuda:N.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> {
+            // A sparse gradient (EmbeddingBag with sparse) has no flat
+            // storage: print it as the dense tensor it stands for.
+            match t.to_dense() {
+                MlResult.Ok(d) -> {
+                    match d.to_floats() {
+                        MlResult.Ok(vs) -> {
+                            for v in vs {
+                                bits.push("{v.to_bits()}")
+                            }
+                        }
+                        MlResult.Err(e2) -> bits.push("error")
+                    }
+                }
+                MlResult.Err(e2) -> bits.push("error")
+            }
+        }
+    }
+    var g = 0
+    if t.requires_grad() {
+        g = 1
+    }
+    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+}
+
+func f32() -> MlTensorOptions {
+    return MlTensorOptions.of(MlDtype.Float32, MlDevice.cpu())
+}
+
+// The seed of a module: another one when reading, so that what is printed
+// comes from the file.
+func made(read: Bool, seed: Int) {
+    if read {
+        Ml.manual_seed(seed + 1000)
+    } else {
+        Ml.manual_seed(seed)
+    }
+}
+
+// A normal input drawn right after seed, with a gradient.
+func input(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.randn_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, with a gradient.
+func unit(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.rand_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, without a gradient.
+func plain(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(Ml.rand_with(sizes, f32())).to(dev))
+}
+
+func ints(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(Ml.from_ints(values, sizes, dev))
+}
+
+func floats(values: [Float], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_floats(values, sizes, dev)).to_device(dev, MlDtype.Float32))
+}
+
+func bools(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_ints(values, sizes, dev)).to_device(dev, MlDtype.Bool))
+}
+
+// Move the module to dev, then save it (write) or load it (read).
+func ready(m: MlModule, name: String, read: Bool, path: String, dev: MlDevice) {
+    expect_ok(m.to(dev))
+    if read {
+        expect_ok(m.load_from("{path}.{name}"))
+    } else {
+        expect_ok(m.save_to("{path}.{name}"))
+    }
+}
+
+// The outputs, then backward of the first one's sum: the gradient of each
+// input and of each parameter, and the buffers.
+func check(label: String, m: MlModule, xs: [Tensor], outs: [Tensor]) {
+    var i = 0
+    for out in outs {
+        show("{label} out{i}", out)
+        i += 1
+    }
+    if outs[0].requires_grad() {
+        expect_ok(must(outs[0].sum()).backward())
+    }
+    i = 0
+    for x in xs {
+        val g = x.grad()
+        if g != null {
+            show("{label} input{i} grad", g)
+        }
+        i += 1
+    }
+    for p in m.named_parameters() {
+        val g = p.tensor.grad()
+        if g != null {
+            show("{label} {p.name} grad", g)
+        }
+    }
+    for b in m.named_buffers() {
+        show("{label} buffer {b.name}", b.tensor)
+    }
+}
+
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func case_elu(read: Bool, path: String, dev: MlDevice) {
+    made(read, 100)
+    val m = must(MlELU.new())
+    ready(m.module(), "elu", read, path, dev)
+    val a = input(110, [3, 4], dev)
+    Ml.manual_seed(119)
+    check("elu", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(120, [3, 4], dev)
+    Ml.manual_seed(129)
+    show("elu eval out0", must(m.forward(a2)))
+}
+
+func case_elu_alpha(read: Bool, path: String, dev: MlDevice) {
+    made(read, 200)
+    val m = must(MlELU.new_with(MlELUOptions(0.7)))
+    ready(m.module(), "elu_alpha", read, path, dev)
+    val a = input(210, [3, 4], dev)
+    Ml.manual_seed(219)
+    check("elu alpha", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(220, [3, 4], dev)
+    Ml.manual_seed(229)
+    show("elu alpha eval out0", must(m.forward(a2)))
+}
+
+func case_celu(read: Bool, path: String, dev: MlDevice) {
+    made(read, 300)
+    val m = must(MlCELU.new())
+    ready(m.module(), "celu", read, path, dev)
+    val a = input(310, [3, 4], dev)
+    Ml.manual_seed(319)
+    check("celu", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(320, [3, 4], dev)
+    Ml.manual_seed(329)
+    show("celu eval out0", must(m.forward(a2)))
+}
+
+func case_celu_alpha(read: Bool, path: String, dev: MlDevice) {
+    made(read, 400)
+    val m = must(MlCELU.new_with(MlCELUOptions(1.5)))
+    ready(m.module(), "celu_alpha", read, path, dev)
+    val a = input(410, [3, 4], dev)
+    Ml.manual_seed(419)
+    check("celu alpha", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(420, [3, 4], dev)
+    Ml.manual_seed(429)
+    show("celu alpha eval out0", must(m.forward(a2)))
+}
+
+func case_selu(read: Bool, path: String, dev: MlDevice) {
+    made(read, 500)
+    val m = must(MlSELU.new())
+    ready(m.module(), "selu", read, path, dev)
+    val a = input(510, [3, 4], dev)
+    Ml.manual_seed(519)
+    check("selu", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(520, [3, 4], dev)
+    Ml.manual_seed(529)
+    show("selu eval out0", must(m.forward(a2)))
+}
+
+func case_silu(read: Bool, path: String, dev: MlDevice) {
+    made(read, 600)
+    val m = must(MlSiLU.new())
+    ready(m.module(), "silu", read, path, dev)
+    val a = input(610, [3, 4], dev)
+    Ml.manual_seed(619)
+    check("silu", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(620, [3, 4], dev)
+    Ml.manual_seed(629)
+    show("silu eval out0", must(m.forward(a2)))
+}
+
+func case_mish(read: Bool, path: String, dev: MlDevice) {
+    made(read, 700)
+    val m = must(MlMish.new())
+    ready(m.module(), "mish", read, path, dev)
+    val a = input(710, [3, 4], dev)
+    Ml.manual_seed(719)
+    check("mish", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(720, [3, 4], dev)
+    Ml.manual_seed(729)
+    show("mish eval out0", must(m.forward(a2)))
+}
+
+func case_glu(read: Bool, path: String, dev: MlDevice) {
+    made(read, 800)
+    val m = must(MlGLU.new())
+    ready(m.module(), "glu", read, path, dev)
+    val a = input(810, [3, 4], dev)
+    Ml.manual_seed(819)
+    check("glu", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(820, [3, 4], dev)
+    Ml.manual_seed(829)
+    show("glu eval out0", must(m.forward(a2)))
+}
+
+func case_glu_dim(read: Bool, path: String, dev: MlDevice) {
+    made(read, 900)
+    val m = must(MlGLU.new_with(MlGLUOptions(0)))
+    ready(m.module(), "glu_dim", read, path, dev)
+    val a = input(910, [4, 3], dev)
+    Ml.manual_seed(919)
+    check("glu dim", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(920, [4, 3], dev)
+    Ml.manual_seed(929)
+    show("glu dim eval out0", must(m.forward(a2)))
+}
+
+func case_prelu(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1000)
+    val m = must(MlPReLU.new())
+    ready(m.module(), "prelu", read, path, dev)
+    val a = input(1010, [3, 4], dev)
+    Ml.manual_seed(1019)
+    check("prelu", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1020, [3, 4], dev)
+    Ml.manual_seed(1029)
+    show("prelu eval out0", must(m.forward(a2)))
+}
+
+func case_prelu_channels(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1100)
+    val m = must(MlPReLU.new_with(MlPReLUOptions(4, 0.1)))
+    ready(m.module(), "prelu_channels", read, path, dev)
+    val a = input(1110, [3, 4], dev)
+    Ml.manual_seed(1119)
+    check("prelu channels", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1120, [3, 4], dev)
+    Ml.manual_seed(1129)
+    show("prelu channels eval out0", must(m.forward(a2)))
+}
+
+func case_rrelu(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1200)
+    val m = must(MlRReLU.new())
+    ready(m.module(), "rrelu", read, path, dev)
+    val a = input(1210, [3, 4], dev)
+    Ml.manual_seed(1219)
+    check("rrelu", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1220, [3, 4], dev)
+    Ml.manual_seed(1229)
+    show("rrelu eval out0", must(m.forward(a2)))
+}
+
+func case_rrelu_bounds(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1300)
+    val m = must(MlRReLU.new_with(MlRReLUOptions(0.2, 0.4)))
+    ready(m.module(), "rrelu_bounds", read, path, dev)
+    val a = input(1310, [3, 4], dev)
+    Ml.manual_seed(1319)
+    check("rrelu bounds", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1320, [3, 4], dev)
+    Ml.manual_seed(1329)
+    show("rrelu bounds eval out0", must(m.forward(a2)))
+}
+
+func case_relu6(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1400)
+    val m = must(MlReLU6.new())
+    ready(m.module(), "relu6", read, path, dev)
+    val a = floats([-1.0, 0.5, 3.0, 5.5, 6.0, 7.25, -0.0, 6.0], [2, 4], dev)
+    Ml.manual_seed(1419)
+    check("relu6", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = floats([-1.0, 0.5, 3.0, 5.5, 6.0, 7.25, -0.0, 6.0], [2, 4], dev)
+    Ml.manual_seed(1429)
+    show("relu6 eval out0", must(m.forward(a2)))
+}
+
+func case_softplus(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1500)
+    val m = must(MlSoftplus.new())
+    ready(m.module(), "softplus", read, path, dev)
+    val a = input(1510, [3, 4], dev)
+    Ml.manual_seed(1519)
+    check("softplus", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1520, [3, 4], dev)
+    Ml.manual_seed(1529)
+    show("softplus eval out0", must(m.forward(a2)))
+}
+
+func case_softplus_beta(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1600)
+    val m = must(MlSoftplus.new_with(MlSoftplusOptions(2.0, 1.0)))
+    ready(m.module(), "softplus_beta", read, path, dev)
+    val a = input(1610, [3, 4], dev)
+    Ml.manual_seed(1619)
+    check("softplus beta", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1620, [3, 4], dev)
+    Ml.manual_seed(1629)
+    show("softplus beta eval out0", must(m.forward(a2)))
+}
+
+func case_softsign(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1700)
+    val m = must(MlSoftsign.new())
+    ready(m.module(), "softsign", read, path, dev)
+    val a = input(1710, [3, 4], dev)
+    Ml.manual_seed(1719)
+    check("softsign", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1720, [3, 4], dev)
+    Ml.manual_seed(1729)
+    show("softsign eval out0", must(m.forward(a2)))
+}
+
+func case_softmin(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1800)
+    val m = must(MlSoftmin.new(1))
+    ready(m.module(), "softmin", read, path, dev)
+    val a = input(1810, [3, 4], dev)
+    Ml.manual_seed(1819)
+    check("softmin", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1820, [3, 4], dev)
+    Ml.manual_seed(1829)
+    show("softmin eval out0", must(m.forward(a2)))
+}
+
+func case_softmin_dim(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1900)
+    val m = must(MlSoftmin.new_with(MlSoftminOptions(0)))
+    ready(m.module(), "softmin_dim", read, path, dev)
+    val a = input(1910, [3, 4], dev)
+    Ml.manual_seed(1919)
+    check("softmin dim", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1920, [3, 4], dev)
+    Ml.manual_seed(1929)
+    show("softmin dim eval out0", must(m.forward(a2)))
+}
+
+func case_softmax2d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2000)
+    val m = must(MlSoftmax2d.new())
+    ready(m.module(), "softmax2d", read, path, dev)
+    val a = input(2010, [2, 3, 2, 2], dev)
+    Ml.manual_seed(2019)
+    check("softmax2d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2020, [2, 3, 2, 2], dev)
+    Ml.manual_seed(2029)
+    show("softmax2d eval out0", must(m.forward(a2)))
+}
+
+func case_softshrink(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2100)
+    val m = must(MlSoftshrink.new())
+    ready(m.module(), "softshrink", read, path, dev)
+    val a = input(2110, [3, 4], dev)
+    Ml.manual_seed(2119)
+    check("softshrink", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2120, [3, 4], dev)
+    Ml.manual_seed(2129)
+    show("softshrink eval out0", must(m.forward(a2)))
+}
+
+func case_softshrink_lambda(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2200)
+    val m = must(MlSoftshrink.new_with(MlSoftshrinkOptions(1.0)))
+    ready(m.module(), "softshrink_lambda", read, path, dev)
+    val a = input(2210, [3, 4], dev)
+    Ml.manual_seed(2219)
+    check("softshrink lambda", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2220, [3, 4], dev)
+    Ml.manual_seed(2229)
+    show("softshrink lambda eval out0", must(m.forward(a2)))
+}
+
+func case_hardshrink(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2300)
+    val m = must(MlHardshrink.new())
+    ready(m.module(), "hardshrink", read, path, dev)
+    val a = input(2310, [3, 4], dev)
+    Ml.manual_seed(2319)
+    check("hardshrink", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2320, [3, 4], dev)
+    Ml.manual_seed(2329)
+    show("hardshrink eval out0", must(m.forward(a2)))
+}
+
+func case_hardshrink_lambda(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2400)
+    val m = must(MlHardshrink.new_with(MlHardshrinkOptions(1.0)))
+    ready(m.module(), "hardshrink_lambda", read, path, dev)
+    val a = input(2410, [3, 4], dev)
+    Ml.manual_seed(2419)
+    check("hardshrink lambda", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2420, [3, 4], dev)
+    Ml.manual_seed(2429)
+    show("hardshrink lambda eval out0", must(m.forward(a2)))
+}
+
+func case_hardtanh(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2500)
+    val m = must(MlHardtanh.new())
+    ready(m.module(), "hardtanh", read, path, dev)
+    val a = input(2510, [3, 4], dev)
+    Ml.manual_seed(2519)
+    check("hardtanh", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2520, [3, 4], dev)
+    Ml.manual_seed(2529)
+    show("hardtanh eval out0", must(m.forward(a2)))
+}
+
+func case_hardtanh_bounds(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2600)
+    val m = must(MlHardtanh.new_with(MlHardtanhOptions(-0.25, 0.5)))
+    ready(m.module(), "hardtanh_bounds", read, path, dev)
+    val a = input(2610, [3, 4], dev)
+    Ml.manual_seed(2619)
+    check("hardtanh bounds", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2620, [3, 4], dev)
+    Ml.manual_seed(2629)
+    show("hardtanh bounds eval out0", must(m.forward(a2)))
+}
+
+func case_tanhshrink(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2700)
+    val m = must(MlTanhshrink.new())
+    ready(m.module(), "tanhshrink", read, path, dev)
+    val a = input(2710, [3, 4], dev)
+    Ml.manual_seed(2719)
+    check("tanhshrink", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2720, [3, 4], dev)
+    Ml.manual_seed(2729)
+    show("tanhshrink eval out0", must(m.forward(a2)))
+}
+
+func case_logsigmoid(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2800)
+    val m = must(MlLogSigmoid.new())
+    ready(m.module(), "logsigmoid", read, path, dev)
+    val a = input(2810, [3, 4], dev)
+    Ml.manual_seed(2819)
+    check("logsigmoid", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2820, [3, 4], dev)
+    Ml.manual_seed(2829)
+    show("logsigmoid eval out0", must(m.forward(a2)))
+}
+
+func case_threshold(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2900)
+    val m = must(MlThreshold.new(0.1, 20.0))
+    ready(m.module(), "threshold", read, path, dev)
+    val a = input(2910, [3, 4], dev)
+    Ml.manual_seed(2919)
+    check("threshold", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2920, [3, 4], dev)
+    Ml.manual_seed(2929)
+    show("threshold eval out0", must(m.forward(a2)))
+}
+
+func case_threshold_options(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3000)
+    val m = must(MlThreshold.new_with(MlThresholdOptions(-0.5, -3.0)))
+    ready(m.module(), "threshold_options", read, path, dev)
+    val a = input(3010, [3, 4], dev)
+    Ml.manual_seed(3019)
+    check("threshold options", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3020, [3, 4], dev)
+    Ml.manual_seed(3029)
+    show("threshold options eval out0", must(m.forward(a2)))
+}
+
+func main(args: [String]) {
+    if args.len() < 2 {
+        println("usage: activations write PATH [DEVICE] | read PATH [DEVICE]")
+        OS.exit(2)
+    }
+    val read = args[0] == "read"
+    val dev = device_of(args)
+    case_elu(read, args[1], dev)
+    case_elu_alpha(read, args[1], dev)
+    case_celu(read, args[1], dev)
+    case_celu_alpha(read, args[1], dev)
+    case_selu(read, args[1], dev)
+    case_silu(read, args[1], dev)
+    case_mish(read, args[1], dev)
+    case_glu(read, args[1], dev)
+    case_glu_dim(read, args[1], dev)
+    case_prelu(read, args[1], dev)
+    case_prelu_channels(read, args[1], dev)
+    case_rrelu(read, args[1], dev)
+    case_rrelu_bounds(read, args[1], dev)
+    case_relu6(read, args[1], dev)
+    case_softplus(read, args[1], dev)
+    case_softplus_beta(read, args[1], dev)
+    case_softsign(read, args[1], dev)
+    case_softmin(read, args[1], dev)
+    case_softmin_dim(read, args[1], dev)
+    case_softmax2d(read, args[1], dev)
+    case_softshrink(read, args[1], dev)
+    case_softshrink_lambda(read, args[1], dev)
+    case_hardshrink(read, args[1], dev)
+    case_hardshrink_lambda(read, args[1], dev)
+    case_hardtanh(read, args[1], dev)
+    case_hardtanh_bounds(read, args[1], dev)
+    case_tanhshrink(read, args[1], dev)
+    case_logsigmoid(read, args[1], dev)
+    case_threshold(read, args[1], dev)
+    case_threshold_options(read, args[1], dev)
+    println("live tensors: {Ml.live_tensors()}")
+}
