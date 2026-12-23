@@ -16,7 +16,7 @@ A type tag's value (`#define IRON_TAG_T n`) is its place among the
 program's types, which moves with the types before it; it is compared
 without the number (the C uses the macro). A string literal's id
 (`_iron_lit_n`) is likewise its place among the literals; it is replaced
-by one derived from the literal's text. Block labels carry a counter
+by one derived from the body of the literal's getter. Block labels carry a counter
 that runs over the whole program; they are numbered within each
 declaration.
 
@@ -37,7 +37,9 @@ TYPE_HELPER = re.compile(r"^(?:static )?(?:inline )?[\w ]+?\*? ?(Iron_(?:Optiona
 TAG = re.compile(r"^(#define IRON_TAG_\w+) \d+$", re.M)
 
 
-LIT_DEF = re.compile(r'_iron_lit_(\d+)_get\(void\) \{.*?iron_string_from_literal\(("(?:[^"\\]|\\.)*"), (\d+)\)', re.S)
+# A literal's getter, whatever it returns: static bytes since #2820, a
+# call of iron_string_from_literal before.
+LIT_DEF = re.compile(r"_iron_lit_(\d+)_get\(void\) \{\n(.*?)\n\}", re.S)
 LIT_USE = re.compile(r"\b_iron_lit_(\d+)(?![0-9])")
 
 
@@ -46,7 +48,8 @@ def canon_literals(text):
     name each by its content instead."""
     names = {}
     for m in LIT_DEF.finditer(text):
-        names[m.group(1)] = "L" + hashlib.sha1((m.group(2) + m.group(3)).encode()).hexdigest()[:12]
+        body = LIT_USE.sub("_iron_lit_N", m.group(2))
+        names[m.group(1)] = "L" + hashlib.sha1(body.encode()).hexdigest()[:12]
     return LIT_USE.sub(lambda m: "_iron_lit_" + names.get(m.group(1), m.group(1)), text)
 
 

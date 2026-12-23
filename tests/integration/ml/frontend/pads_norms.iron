@@ -1,0 +1,824 @@
+// pads_norms.iron -- the padding, normalization and dropout modules against native C++ (#2813).
+//
+// pads_norms_ref.cpp does the same with LibTorch's C++ API: each module is
+// made right after a fixed seed and each input is drawn right after
+// another, so both sides draw the same numbers, and run_frontend.sh checks
+// that the two print the same lines. Every value is printed as its bits:
+// both sides run the same LibTorch kernels on one thread, so any
+// difference is a binding error.
+//
+// For each module: the output, the gradient of every input and of every
+// parameter after backward of the output's sum, and the buffers, in
+// training mode; then the output in evaluation mode.
+//
+// Usage: pads_norms write PATH [DEVICE] | read PATH [DEVICE]. `write` saves
+// each module, right after it is made, to PATH.<case>; `read` makes each
+// module from other seeds and loads that file before running, so the
+// lines of a reading are those of the writing only if save and load carry
+// every parameter and buffer: reading prints what writing prints, which
+// run_frontend.sh checks. DEVICE is cpu (the default) or cuda:N.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> {
+            // A sparse gradient (EmbeddingBag with sparse) has no flat
+            // storage: print it as the dense tensor it stands for.
+            match t.to_dense() {
+                MlResult.Ok(d) -> {
+                    match d.to_floats() {
+                        MlResult.Ok(vs) -> {
+                            for v in vs {
+                                bits.push("{v.to_bits()}")
+                            }
+                        }
+                        MlResult.Err(e2) -> bits.push("error")
+                    }
+                }
+                MlResult.Err(e2) -> bits.push("error")
+            }
+        }
+    }
+    var g = 0
+    if t.requires_grad() {
+        g = 1
+    }
+    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+}
+
+func f32() -> MlTensorOptions {
+    return MlTensorOptions.of(MlDtype.Float32, MlDevice.cpu())
+}
+
+// The seed of a module: another one when reading, so that what is printed
+// comes from the file.
+func made(read: Bool, seed: Int) {
+    if read {
+        Ml.manual_seed(seed + 1000)
+    } else {
+        Ml.manual_seed(seed)
+    }
+}
+
+// A normal input drawn right after seed, with a gradient.
+func input(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.randn_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, with a gradient.
+func unit(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.rand_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, without a gradient.
+func plain(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(Ml.rand_with(sizes, f32())).to(dev))
+}
+
+func ints(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(Ml.from_ints(values, sizes, dev))
+}
+
+func floats(values: [Float], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_floats(values, sizes, dev)).to_device(dev, MlDtype.Float32))
+}
+
+func bools(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_ints(values, sizes, dev)).to_device(dev, MlDtype.Bool))
+}
+
+// Move the module to dev, then save it (write) or load it (read).
+func ready(m: MlModule, name: String, read: Bool, path: String, dev: MlDevice) {
+    expect_ok(m.to(dev))
+    if read {
+        expect_ok(m.load_from("{path}.{name}"))
+    } else {
+        expect_ok(m.save_to("{path}.{name}"))
+    }
+}
+
+// The outputs, then backward of the first one's sum: the gradient of each
+// input and of each parameter, and the buffers.
+func check(label: String, m: MlModule, xs: [Tensor], outs: [Tensor]) {
+    var i = 0
+    for out in outs {
+        show("{label} out{i}", out)
+        i += 1
+    }
+    if outs[0].requires_grad() {
+        expect_ok(must(outs[0].sum()).backward())
+    }
+    i = 0
+    for x in xs {
+        val g = x.grad()
+        if g != null {
+            show("{label} input{i} grad", g)
+        }
+        i += 1
+    }
+    for p in m.named_parameters() {
+        val g = p.tensor.grad()
+        if g != null {
+            show("{label} {p.name} grad", g)
+        }
+    }
+    for b in m.named_buffers() {
+        show("{label} buffer {b.name}", b.tensor)
+    }
+}
+
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func case_reflection_pad1d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 100)
+    val m = must(MlReflectionPad1d.new([2]))
+    ready(m.module(), "reflection_pad1d", read, path, dev)
+    val a = input(110, [2, 3, 6], dev)
+    Ml.manual_seed(119)
+    check("reflection pad1d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(120, [2, 3, 6], dev)
+    Ml.manual_seed(129)
+    show("reflection pad1d eval out0", must(m.forward(a2)))
+}
+
+func case_reflection_pad1d_sides(read: Bool, path: String, dev: MlDevice) {
+    made(read, 200)
+    val m = must(MlReflectionPad1d.new_with(MlReflectionPad1dOptions([1, 2])))
+    ready(m.module(), "reflection_pad1d_sides", read, path, dev)
+    val a = input(210, [2, 3, 6], dev)
+    Ml.manual_seed(219)
+    check("reflection pad1d sides", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(220, [2, 3, 6], dev)
+    Ml.manual_seed(229)
+    show("reflection pad1d sides eval out0", must(m.forward(a2)))
+}
+
+func case_reflection_pad2d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 300)
+    val m = must(MlReflectionPad2d.new([2]))
+    ready(m.module(), "reflection_pad2d", read, path, dev)
+    val a = input(310, [2, 3, 5, 6], dev)
+    Ml.manual_seed(319)
+    check("reflection pad2d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(320, [2, 3, 5, 6], dev)
+    Ml.manual_seed(329)
+    show("reflection pad2d eval out0", must(m.forward(a2)))
+}
+
+func case_reflection_pad2d_sides(read: Bool, path: String, dev: MlDevice) {
+    made(read, 400)
+    val m = must(MlReflectionPad2d.new_with(MlReflectionPad2dOptions([1, 2, 3, 1])))
+    ready(m.module(), "reflection_pad2d_sides", read, path, dev)
+    val a = input(410, [2, 3, 5, 6], dev)
+    Ml.manual_seed(419)
+    check("reflection pad2d sides", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(420, [2, 3, 5, 6], dev)
+    Ml.manual_seed(429)
+    show("reflection pad2d sides eval out0", must(m.forward(a2)))
+}
+
+func case_reflection_pad3d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 500)
+    val m = must(MlReflectionPad3d.new([2]))
+    ready(m.module(), "reflection_pad3d", read, path, dev)
+    val a = input(510, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(519)
+    check("reflection pad3d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(520, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(529)
+    show("reflection pad3d eval out0", must(m.forward(a2)))
+}
+
+func case_reflection_pad3d_sides(read: Bool, path: String, dev: MlDevice) {
+    made(read, 600)
+    val m = must(MlReflectionPad3d.new_with(MlReflectionPad3dOptions([1, 2, 3, 1, 2, 3])))
+    ready(m.module(), "reflection_pad3d_sides", read, path, dev)
+    val a = input(610, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(619)
+    check("reflection pad3d sides", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(620, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(629)
+    show("reflection pad3d sides eval out0", must(m.forward(a2)))
+}
+
+func case_replication_pad1d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 700)
+    val m = must(MlReplicationPad1d.new([2]))
+    ready(m.module(), "replication_pad1d", read, path, dev)
+    val a = input(710, [2, 3, 6], dev)
+    Ml.manual_seed(719)
+    check("replication pad1d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(720, [2, 3, 6], dev)
+    Ml.manual_seed(729)
+    show("replication pad1d eval out0", must(m.forward(a2)))
+}
+
+func case_replication_pad1d_sides(read: Bool, path: String, dev: MlDevice) {
+    made(read, 800)
+    val m = must(MlReplicationPad1d.new_with(MlReplicationPad1dOptions([1, 2])))
+    ready(m.module(), "replication_pad1d_sides", read, path, dev)
+    val a = input(810, [2, 3, 6], dev)
+    Ml.manual_seed(819)
+    check("replication pad1d sides", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(820, [2, 3, 6], dev)
+    Ml.manual_seed(829)
+    show("replication pad1d sides eval out0", must(m.forward(a2)))
+}
+
+func case_replication_pad2d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 900)
+    val m = must(MlReplicationPad2d.new([2]))
+    ready(m.module(), "replication_pad2d", read, path, dev)
+    val a = input(910, [2, 3, 5, 6], dev)
+    Ml.manual_seed(919)
+    check("replication pad2d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(920, [2, 3, 5, 6], dev)
+    Ml.manual_seed(929)
+    show("replication pad2d eval out0", must(m.forward(a2)))
+}
+
+func case_replication_pad2d_sides(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1000)
+    val m = must(MlReplicationPad2d.new_with(MlReplicationPad2dOptions([1, 2, 3, 1])))
+    ready(m.module(), "replication_pad2d_sides", read, path, dev)
+    val a = input(1010, [2, 3, 5, 6], dev)
+    Ml.manual_seed(1019)
+    check("replication pad2d sides", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1020, [2, 3, 5, 6], dev)
+    Ml.manual_seed(1029)
+    show("replication pad2d sides eval out0", must(m.forward(a2)))
+}
+
+func case_replication_pad3d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1100)
+    val m = must(MlReplicationPad3d.new([2]))
+    ready(m.module(), "replication_pad3d", read, path, dev)
+    val a = input(1110, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(1119)
+    check("replication pad3d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1120, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(1129)
+    show("replication pad3d eval out0", must(m.forward(a2)))
+}
+
+func case_replication_pad3d_sides(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1200)
+    val m = must(MlReplicationPad3d.new_with(MlReplicationPad3dOptions([1, 2, 3, 1, 2, 3])))
+    ready(m.module(), "replication_pad3d_sides", read, path, dev)
+    val a = input(1210, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(1219)
+    check("replication pad3d sides", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1220, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(1229)
+    show("replication pad3d sides eval out0", must(m.forward(a2)))
+}
+
+func case_zero_pad1d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1300)
+    val m = must(MlZeroPad1d.new([2]))
+    ready(m.module(), "zero_pad1d", read, path, dev)
+    val a = input(1310, [2, 3, 6], dev)
+    Ml.manual_seed(1319)
+    check("zero pad1d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1320, [2, 3, 6], dev)
+    Ml.manual_seed(1329)
+    show("zero pad1d eval out0", must(m.forward(a2)))
+}
+
+func case_zero_pad1d_sides(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1400)
+    val m = must(MlZeroPad1d.new_with(MlZeroPad1dOptions([1, 2])))
+    ready(m.module(), "zero_pad1d_sides", read, path, dev)
+    val a = input(1410, [2, 3, 6], dev)
+    Ml.manual_seed(1419)
+    check("zero pad1d sides", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1420, [2, 3, 6], dev)
+    Ml.manual_seed(1429)
+    show("zero pad1d sides eval out0", must(m.forward(a2)))
+}
+
+func case_zero_pad2d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1500)
+    val m = must(MlZeroPad2d.new([2]))
+    ready(m.module(), "zero_pad2d", read, path, dev)
+    val a = input(1510, [2, 3, 5, 6], dev)
+    Ml.manual_seed(1519)
+    check("zero pad2d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1520, [2, 3, 5, 6], dev)
+    Ml.manual_seed(1529)
+    show("zero pad2d eval out0", must(m.forward(a2)))
+}
+
+func case_zero_pad2d_sides(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1600)
+    val m = must(MlZeroPad2d.new_with(MlZeroPad2dOptions([1, 2, 3, 1])))
+    ready(m.module(), "zero_pad2d_sides", read, path, dev)
+    val a = input(1610, [2, 3, 5, 6], dev)
+    Ml.manual_seed(1619)
+    check("zero pad2d sides", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1620, [2, 3, 5, 6], dev)
+    Ml.manual_seed(1629)
+    show("zero pad2d sides eval out0", must(m.forward(a2)))
+}
+
+func case_zero_pad3d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1700)
+    val m = must(MlZeroPad3d.new([2]))
+    ready(m.module(), "zero_pad3d", read, path, dev)
+    val a = input(1710, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(1719)
+    check("zero pad3d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1720, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(1729)
+    show("zero pad3d eval out0", must(m.forward(a2)))
+}
+
+func case_zero_pad3d_sides(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1800)
+    val m = must(MlZeroPad3d.new_with(MlZeroPad3dOptions([1, 2, 3, 1, 2, 3])))
+    ready(m.module(), "zero_pad3d_sides", read, path, dev)
+    val a = input(1810, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(1819)
+    check("zero pad3d sides", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1820, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(1829)
+    show("zero pad3d sides eval out0", must(m.forward(a2)))
+}
+
+func case_constant_pad1d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1900)
+    val m = must(MlConstantPad1d.new([2], 1.5))
+    ready(m.module(), "constant_pad1d", read, path, dev)
+    val a = input(1910, [2, 3, 6], dev)
+    Ml.manual_seed(1919)
+    check("constant pad1d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1920, [2, 3, 6], dev)
+    Ml.manual_seed(1929)
+    show("constant pad1d eval out0", must(m.forward(a2)))
+}
+
+func case_constant_pad1d_sides(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2000)
+    val m = must(MlConstantPad1d.new_with(MlConstantPad1dOptions([1, 2], -0.5)))
+    ready(m.module(), "constant_pad1d_sides", read, path, dev)
+    val a = input(2010, [2, 3, 6], dev)
+    Ml.manual_seed(2019)
+    check("constant pad1d sides", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2020, [2, 3, 6], dev)
+    Ml.manual_seed(2029)
+    show("constant pad1d sides eval out0", must(m.forward(a2)))
+}
+
+func case_constant_pad2d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2100)
+    val m = must(MlConstantPad2d.new([2], 1.5))
+    ready(m.module(), "constant_pad2d", read, path, dev)
+    val a = input(2110, [2, 3, 5, 6], dev)
+    Ml.manual_seed(2119)
+    check("constant pad2d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2120, [2, 3, 5, 6], dev)
+    Ml.manual_seed(2129)
+    show("constant pad2d eval out0", must(m.forward(a2)))
+}
+
+func case_constant_pad2d_sides(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2200)
+    val m = must(MlConstantPad2d.new_with(MlConstantPad2dOptions([1, 2, 3, 1], -0.5)))
+    ready(m.module(), "constant_pad2d_sides", read, path, dev)
+    val a = input(2210, [2, 3, 5, 6], dev)
+    Ml.manual_seed(2219)
+    check("constant pad2d sides", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2220, [2, 3, 5, 6], dev)
+    Ml.manual_seed(2229)
+    show("constant pad2d sides eval out0", must(m.forward(a2)))
+}
+
+func case_constant_pad3d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2300)
+    val m = must(MlConstantPad3d.new([2], 1.5))
+    ready(m.module(), "constant_pad3d", read, path, dev)
+    val a = input(2310, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(2319)
+    check("constant pad3d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2320, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(2329)
+    show("constant pad3d eval out0", must(m.forward(a2)))
+}
+
+func case_constant_pad3d_sides(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2400)
+    val m = must(MlConstantPad3d.new_with(MlConstantPad3dOptions([1, 2, 3, 1, 2, 3], -0.5)))
+    ready(m.module(), "constant_pad3d_sides", read, path, dev)
+    val a = input(2410, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(2419)
+    check("constant pad3d sides", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2420, [1, 2, 4, 5, 6], dev)
+    Ml.manual_seed(2429)
+    show("constant pad3d sides eval out0", must(m.forward(a2)))
+}
+
+func case_instance_norm1d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2500)
+    val m = must(MlInstanceNorm1d.new(4))
+    ready(m.module(), "instance_norm1d", read, path, dev)
+    val a = input(2510, [3, 4, 5], dev)
+    Ml.manual_seed(2519)
+    check("instance norm1d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2520, [3, 4, 5], dev)
+    Ml.manual_seed(2529)
+    show("instance norm1d eval out0", must(m.forward(a2)))
+}
+
+func case_instance_norm1d_affine(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2600)
+    val m = must(MlInstanceNorm1d.new_with(MlInstanceNorm1dOptions(4, 0.001, 0.3, true, false)))
+    ready(m.module(), "instance_norm1d_affine", read, path, dev)
+    val a = input(2610, [3, 4, 5], dev)
+    Ml.manual_seed(2619)
+    check("instance norm1d affine", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2620, [3, 4, 5], dev)
+    Ml.manual_seed(2629)
+    show("instance norm1d affine eval out0", must(m.forward(a2)))
+}
+
+func case_instance_norm1d_track(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2700)
+    val m = must(MlInstanceNorm1d.new_with(MlInstanceNorm1dOptions(4, 0.00001, 0.1, false, true)))
+    ready(m.module(), "instance_norm1d_track", read, path, dev)
+    val a = input(2710, [3, 4, 5], dev)
+    Ml.manual_seed(2719)
+    check("instance norm1d track", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2720, [3, 4, 5], dev)
+    Ml.manual_seed(2729)
+    show("instance norm1d track eval out0", must(m.forward(a2)))
+}
+
+func case_instance_norm1d_stats(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2800)
+    val m = must(MlInstanceNorm1d.new_with(MlInstanceNorm1dOptions(4, 0.001, 0.3, true, true)))
+    ready(m.module(), "instance_norm1d_stats", read, path, dev)
+    val a = input(2810, [3, 4, 5], dev)
+    Ml.manual_seed(2819)
+    check("instance norm1d stats", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2820, [3, 4, 5], dev)
+    Ml.manual_seed(2829)
+    show("instance norm1d stats eval out0", must(m.forward(a2)))
+}
+
+func case_instance_norm2d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2900)
+    val m = must(MlInstanceNorm2d.new(4))
+    ready(m.module(), "instance_norm2d", read, path, dev)
+    val a = input(2910, [3, 4, 3, 3], dev)
+    Ml.manual_seed(2919)
+    check("instance norm2d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2920, [3, 4, 3, 3], dev)
+    Ml.manual_seed(2929)
+    show("instance norm2d eval out0", must(m.forward(a2)))
+}
+
+func case_instance_norm2d_affine(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3000)
+    val m = must(MlInstanceNorm2d.new_with(MlInstanceNorm2dOptions(4, 0.001, 0.3, true, false)))
+    ready(m.module(), "instance_norm2d_affine", read, path, dev)
+    val a = input(3010, [3, 4, 3, 3], dev)
+    Ml.manual_seed(3019)
+    check("instance norm2d affine", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3020, [3, 4, 3, 3], dev)
+    Ml.manual_seed(3029)
+    show("instance norm2d affine eval out0", must(m.forward(a2)))
+}
+
+func case_instance_norm2d_track(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3100)
+    val m = must(MlInstanceNorm2d.new_with(MlInstanceNorm2dOptions(4, 0.00001, 0.1, false, true)))
+    ready(m.module(), "instance_norm2d_track", read, path, dev)
+    val a = input(3110, [3, 4, 3, 3], dev)
+    Ml.manual_seed(3119)
+    check("instance norm2d track", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3120, [3, 4, 3, 3], dev)
+    Ml.manual_seed(3129)
+    show("instance norm2d track eval out0", must(m.forward(a2)))
+}
+
+func case_instance_norm2d_stats(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3200)
+    val m = must(MlInstanceNorm2d.new_with(MlInstanceNorm2dOptions(4, 0.001, 0.3, true, true)))
+    ready(m.module(), "instance_norm2d_stats", read, path, dev)
+    val a = input(3210, [3, 4, 3, 3], dev)
+    Ml.manual_seed(3219)
+    check("instance norm2d stats", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3220, [3, 4, 3, 3], dev)
+    Ml.manual_seed(3229)
+    show("instance norm2d stats eval out0", must(m.forward(a2)))
+}
+
+func case_instance_norm3d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3300)
+    val m = must(MlInstanceNorm3d.new(4))
+    ready(m.module(), "instance_norm3d", read, path, dev)
+    val a = input(3310, [2, 4, 2, 3, 3], dev)
+    Ml.manual_seed(3319)
+    check("instance norm3d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3320, [2, 4, 2, 3, 3], dev)
+    Ml.manual_seed(3329)
+    show("instance norm3d eval out0", must(m.forward(a2)))
+}
+
+func case_instance_norm3d_affine(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3400)
+    val m = must(MlInstanceNorm3d.new_with(MlInstanceNorm3dOptions(4, 0.001, 0.3, true, false)))
+    ready(m.module(), "instance_norm3d_affine", read, path, dev)
+    val a = input(3410, [2, 4, 2, 3, 3], dev)
+    Ml.manual_seed(3419)
+    check("instance norm3d affine", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3420, [2, 4, 2, 3, 3], dev)
+    Ml.manual_seed(3429)
+    show("instance norm3d affine eval out0", must(m.forward(a2)))
+}
+
+func case_instance_norm3d_track(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3500)
+    val m = must(MlInstanceNorm3d.new_with(MlInstanceNorm3dOptions(4, 0.00001, 0.1, false, true)))
+    ready(m.module(), "instance_norm3d_track", read, path, dev)
+    val a = input(3510, [2, 4, 2, 3, 3], dev)
+    Ml.manual_seed(3519)
+    check("instance norm3d track", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3520, [2, 4, 2, 3, 3], dev)
+    Ml.manual_seed(3529)
+    show("instance norm3d track eval out0", must(m.forward(a2)))
+}
+
+func case_instance_norm3d_stats(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3600)
+    val m = must(MlInstanceNorm3d.new_with(MlInstanceNorm3dOptions(4, 0.001, 0.3, true, true)))
+    ready(m.module(), "instance_norm3d_stats", read, path, dev)
+    val a = input(3610, [2, 4, 2, 3, 3], dev)
+    Ml.manual_seed(3619)
+    check("instance norm3d stats", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3620, [2, 4, 2, 3, 3], dev)
+    Ml.manual_seed(3629)
+    show("instance norm3d stats eval out0", must(m.forward(a2)))
+}
+
+func case_local_response_norm(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3700)
+    val m = must(MlLocalResponseNorm.new(3))
+    ready(m.module(), "local_response_norm", read, path, dev)
+    val a = input(3710, [2, 5, 3, 3], dev)
+    Ml.manual_seed(3719)
+    check("local response norm", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3720, [2, 5, 3, 3], dev)
+    Ml.manual_seed(3729)
+    show("local response norm eval out0", must(m.forward(a2)))
+}
+
+func case_local_response_norm_options(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3800)
+    val m = must(MlLocalResponseNorm.new_with(MlLocalResponseNormOptions(2, 0.01, 0.5, 2.0)))
+    ready(m.module(), "local_response_norm_options", read, path, dev)
+    val a = input(3810, [2, 5, 4], dev)
+    Ml.manual_seed(3819)
+    check("local response norm options", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3820, [2, 5, 4], dev)
+    Ml.manual_seed(3829)
+    show("local response norm options eval out0", must(m.forward(a2)))
+}
+
+func case_cross_map_lrn2d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3900)
+    val m = must(MlCrossMapLRN2d.new(3))
+    ready(m.module(), "cross_map_lrn2d", read, path, dev)
+    val a = input(3910, [2, 5, 3, 3], dev)
+    Ml.manual_seed(3919)
+    check("cross map lrn2d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3920, [2, 5, 3, 3], dev)
+    Ml.manual_seed(3929)
+    show("cross map lrn2d eval out0", must(m.forward(a2)))
+}
+
+func case_cross_map_lrn2d_options(read: Bool, path: String, dev: MlDevice) {
+    made(read, 4000)
+    val m = must(MlCrossMapLRN2d.new_with(MlCrossMapLRN2dOptions(4, 0.01, 0.5, 2)))
+    ready(m.module(), "cross_map_lrn2d_options", read, path, dev)
+    val a = input(4010, [2, 5, 3, 3], dev)
+    Ml.manual_seed(4019)
+    check("cross map lrn2d options", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(4020, [2, 5, 3, 3], dev)
+    Ml.manual_seed(4029)
+    show("cross map lrn2d options eval out0", must(m.forward(a2)))
+}
+
+func case_alpha_dropout(read: Bool, path: String, dev: MlDevice) {
+    made(read, 4100)
+    val m = must(MlAlphaDropout.new())
+    ready(m.module(), "alpha_dropout", read, path, dev)
+    val a = input(4110, [4, 6], dev)
+    Ml.manual_seed(4119)
+    check("alpha dropout", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(4120, [4, 6], dev)
+    Ml.manual_seed(4129)
+    show("alpha dropout eval out0", must(m.forward(a2)))
+}
+
+func case_alpha_dropout_p(read: Bool, path: String, dev: MlDevice) {
+    made(read, 4200)
+    val m = must(MlAlphaDropout.new_with(MlAlphaDropoutOptions(0.2)))
+    ready(m.module(), "alpha_dropout_p", read, path, dev)
+    val a = input(4210, [4, 6], dev)
+    Ml.manual_seed(4219)
+    check("alpha dropout p", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(4220, [4, 6], dev)
+    Ml.manual_seed(4229)
+    show("alpha dropout p eval out0", must(m.forward(a2)))
+}
+
+func case_feature_alpha_dropout(read: Bool, path: String, dev: MlDevice) {
+    made(read, 4300)
+    val m = must(MlFeatureAlphaDropout.new())
+    ready(m.module(), "feature_alpha_dropout", read, path, dev)
+    val a = input(4310, [2, 6, 3, 3], dev)
+    Ml.manual_seed(4319)
+    check("feature alpha dropout", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(4320, [2, 6, 3, 3], dev)
+    Ml.manual_seed(4329)
+    show("feature alpha dropout eval out0", must(m.forward(a2)))
+}
+
+func case_feature_alpha_dropout_p(read: Bool, path: String, dev: MlDevice) {
+    made(read, 4400)
+    val m = must(MlFeatureAlphaDropout.new_with(MlFeatureAlphaDropoutOptions(0.2)))
+    ready(m.module(), "feature_alpha_dropout_p", read, path, dev)
+    val a = input(4410, [2, 6, 3, 3], dev)
+    Ml.manual_seed(4419)
+    check("feature alpha dropout p", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(4420, [2, 6, 3, 3], dev)
+    Ml.manual_seed(4429)
+    show("feature alpha dropout p eval out0", must(m.forward(a2)))
+}
+
+func case_dropout3d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 4500)
+    val m = must(MlDropout3d.new())
+    ready(m.module(), "dropout3d", read, path, dev)
+    val a = input(4510, [2, 6, 2, 3, 3], dev)
+    Ml.manual_seed(4519)
+    check("dropout3d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(4520, [2, 6, 2, 3, 3], dev)
+    Ml.manual_seed(4529)
+    show("dropout3d eval out0", must(m.forward(a2)))
+}
+
+func case_dropout3d_p(read: Bool, path: String, dev: MlDevice) {
+    made(read, 4600)
+    val m = must(MlDropout3d.new_with(MlDropout3dOptions(0.2)))
+    ready(m.module(), "dropout3d_p", read, path, dev)
+    val a = input(4610, [2, 6, 2, 3, 3], dev)
+    Ml.manual_seed(4619)
+    check("dropout3d p", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(4620, [2, 6, 2, 3, 3], dev)
+    Ml.manual_seed(4629)
+    show("dropout3d p eval out0", must(m.forward(a2)))
+}
+
+func main(args: [String]) {
+    if args.len() < 2 {
+        println("usage: pads_norms write PATH [DEVICE] | read PATH [DEVICE]")
+        OS.exit(2)
+    }
+    val read = args[0] == "read"
+    val dev = device_of(args)
+    case_reflection_pad1d(read, args[1], dev)
+    case_reflection_pad1d_sides(read, args[1], dev)
+    case_reflection_pad2d(read, args[1], dev)
+    case_reflection_pad2d_sides(read, args[1], dev)
+    case_reflection_pad3d(read, args[1], dev)
+    case_reflection_pad3d_sides(read, args[1], dev)
+    case_replication_pad1d(read, args[1], dev)
+    case_replication_pad1d_sides(read, args[1], dev)
+    case_replication_pad2d(read, args[1], dev)
+    case_replication_pad2d_sides(read, args[1], dev)
+    case_replication_pad3d(read, args[1], dev)
+    case_replication_pad3d_sides(read, args[1], dev)
+    case_zero_pad1d(read, args[1], dev)
+    case_zero_pad1d_sides(read, args[1], dev)
+    case_zero_pad2d(read, args[1], dev)
+    case_zero_pad2d_sides(read, args[1], dev)
+    case_zero_pad3d(read, args[1], dev)
+    case_zero_pad3d_sides(read, args[1], dev)
+    case_constant_pad1d(read, args[1], dev)
+    case_constant_pad1d_sides(read, args[1], dev)
+    case_constant_pad2d(read, args[1], dev)
+    case_constant_pad2d_sides(read, args[1], dev)
+    case_constant_pad3d(read, args[1], dev)
+    case_constant_pad3d_sides(read, args[1], dev)
+    case_instance_norm1d(read, args[1], dev)
+    case_instance_norm1d_affine(read, args[1], dev)
+    case_instance_norm1d_track(read, args[1], dev)
+    case_instance_norm1d_stats(read, args[1], dev)
+    case_instance_norm2d(read, args[1], dev)
+    case_instance_norm2d_affine(read, args[1], dev)
+    case_instance_norm2d_track(read, args[1], dev)
+    case_instance_norm2d_stats(read, args[1], dev)
+    case_instance_norm3d(read, args[1], dev)
+    case_instance_norm3d_affine(read, args[1], dev)
+    case_instance_norm3d_track(read, args[1], dev)
+    case_instance_norm3d_stats(read, args[1], dev)
+    case_local_response_norm(read, args[1], dev)
+    case_local_response_norm_options(read, args[1], dev)
+    case_cross_map_lrn2d(read, args[1], dev)
+    case_cross_map_lrn2d_options(read, args[1], dev)
+    case_alpha_dropout(read, args[1], dev)
+    case_alpha_dropout_p(read, args[1], dev)
+    case_feature_alpha_dropout(read, args[1], dev)
+    case_feature_alpha_dropout_p(read, args[1], dev)
+    case_dropout3d(read, args[1], dev)
+    case_dropout3d_p(read, args[1], dev)
+    println("live tensors: {Ml.live_tensors()}")
+}

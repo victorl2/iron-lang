@@ -1,0 +1,601 @@
+// attention.iron -- MlMultiheadAttention, the transformer modules and scaled_dot_product_attention against native C++ (#2813).
+//
+// attention_ref.cpp does the same with LibTorch's C++ API: each module is
+// made right after a fixed seed and each input is drawn right after
+// another, so both sides draw the same numbers, and run_frontend.sh checks
+// that the two print the same lines. Every value is printed as its bits:
+// both sides run the same LibTorch kernels on one thread, so any
+// difference is a binding error.
+//
+// For each module: the output, the gradient of every input and of every
+// parameter after backward of the output's sum, and the buffers, in
+// training mode; then the output in evaluation mode.
+//
+// Usage: attention write PATH [DEVICE] | read PATH [DEVICE]. `write` saves
+// each module, right after it is made, to PATH.<case>; `read` makes each
+// module from other seeds and loads that file before running, so the
+// lines of a reading are those of the writing only if save and load carry
+// every parameter and buffer: reading prints what writing prints, which
+// run_frontend.sh checks. DEVICE is cpu (the default) or cuda:N.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> {
+            // A sparse gradient (EmbeddingBag with sparse) has no flat
+            // storage: print it as the dense tensor it stands for.
+            match t.to_dense() {
+                MlResult.Ok(d) -> {
+                    match d.to_floats() {
+                        MlResult.Ok(vs) -> {
+                            for v in vs {
+                                bits.push("{v.to_bits()}")
+                            }
+                        }
+                        MlResult.Err(e2) -> bits.push("error")
+                    }
+                }
+                MlResult.Err(e2) -> bits.push("error")
+            }
+        }
+    }
+    var g = 0
+    if t.requires_grad() {
+        g = 1
+    }
+    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+}
+
+func f32() -> MlTensorOptions {
+    return MlTensorOptions.of(MlDtype.Float32, MlDevice.cpu())
+}
+
+// The seed of a module: another one when reading, so that what is printed
+// comes from the file.
+func made(read: Bool, seed: Int) {
+    if read {
+        Ml.manual_seed(seed + 1000)
+    } else {
+        Ml.manual_seed(seed)
+    }
+}
+
+// A normal input drawn right after seed, with a gradient.
+func input(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.randn_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, with a gradient.
+func unit(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.rand_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, without a gradient.
+func plain(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(Ml.rand_with(sizes, f32())).to(dev))
+}
+
+func ints(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(Ml.from_ints(values, sizes, dev))
+}
+
+func floats(values: [Float], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_floats(values, sizes, dev)).to_device(dev, MlDtype.Float32))
+}
+
+func bools(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_ints(values, sizes, dev)).to_device(dev, MlDtype.Bool))
+}
+
+// Move the module to dev, then save it (write) or load it (read).
+func ready(m: MlModule, name: String, read: Bool, path: String, dev: MlDevice) {
+    expect_ok(m.to(dev))
+    if read {
+        expect_ok(m.load_from("{path}.{name}"))
+    } else {
+        expect_ok(m.save_to("{path}.{name}"))
+    }
+}
+
+// The outputs, then backward of the first one's sum: the gradient of each
+// input and of each parameter, and the buffers.
+func check(label: String, m: MlModule, xs: [Tensor], outs: [Tensor]) {
+    var i = 0
+    for out in outs {
+        show("{label} out{i}", out)
+        i += 1
+    }
+    if outs[0].requires_grad() {
+        expect_ok(must(outs[0].sum()).backward())
+    }
+    i = 0
+    for x in xs {
+        val g = x.grad()
+        if g != null {
+            show("{label} input{i} grad", g)
+        }
+        i += 1
+    }
+    for p in m.named_parameters() {
+        val g = p.tensor.grad()
+        if g != null {
+            show("{label} {p.name} grad", g)
+        }
+    }
+    for b in m.named_buffers() {
+        show("{label} buffer {b.name}", b.tensor)
+    }
+}
+
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func must_weights(w: Tensor?) -> Tensor {
+    if w != null {
+        return w
+    }
+    println("unexpected: no attention weights")
+    OS.exit(2)
+    return must_weights(w)
+}
+
+// One element saying whether the weights are absent.
+func absent(w: Tensor?, dev: MlDevice) -> Tensor {
+    if w != null {
+        return ints([0], [1], dev)
+    }
+    return ints([1], [1], dev)
+}
+
+func case_mha(read: Bool, path: String, dev: MlDevice) {
+    made(read, 100)
+    val m = must(MlMultiheadAttention.new(8, 2))
+    ready(m.module(), "mha", read, path, dev)
+    val a = input(110, [5, 3, 8], dev)
+    val b = input(111, [4, 3, 8], dev)
+    val c = input(112, [4, 3, 8], dev)
+    Ml.manual_seed(119)
+    val r = must(m.forward(a, b, c))
+    check("mha", m.module(), [a, b, c], [r.output, must_weights(r.weights)])
+    expect_ok(m.module().eval())
+    val a2 = input(120, [5, 3, 8], dev)
+    val b2 = input(121, [4, 3, 8], dev)
+    val c2 = input(122, [4, 3, 8], dev)
+    Ml.manual_seed(129)
+    val r2 = must(m.forward(a2, b2, c2))
+    show("mha eval out0", r2.output)
+    show("mha eval out1", must_weights(r2.weights))
+}
+
+func case_mha_masks(read: Bool, path: String, dev: MlDevice) {
+    made(read, 200)
+    val m = must(MlMultiheadAttention.new_with(MlMultiheadAttentionOptions(8, 4, 0.25, true, false, false, null, null)))
+    ready(m.module(), "mha_masks", read, path, dev)
+    val a = input(210, [5, 3, 8], dev)
+    val b = input(211, [4, 3, 8], dev)
+    val c = input(212, [4, 3, 8], dev)
+    val d = bools([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0], [3, 4], dev)
+    val e = floats([0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, -2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [5, 4], dev)
+    Ml.manual_seed(219)
+    val r = must(m.forward_with(a, b, c, MlMultiheadAttentionForwardOptions(d, true, e, false)))
+    check("mha masks", m.module(), [a, b, c, d, e], [r.output, must_weights(r.weights)])
+    expect_ok(m.module().eval())
+    val a2 = input(220, [5, 3, 8], dev)
+    val b2 = input(221, [4, 3, 8], dev)
+    val c2 = input(222, [4, 3, 8], dev)
+    val d2 = bools([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0], [3, 4], dev)
+    val e2 = floats([0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, -2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [5, 4], dev)
+    Ml.manual_seed(229)
+    val r2 = must(m.forward_with(a2, b2, c2, MlMultiheadAttentionForwardOptions(d2, true, e2, false)))
+    show("mha masks eval out0", r2.output)
+    show("mha masks eval out1", must_weights(r2.weights))
+}
+
+func case_mha_no_weights(read: Bool, path: String, dev: MlDevice) {
+    made(read, 300)
+    val m = must(MlMultiheadAttention.new_with(MlMultiheadAttentionOptions(8, 2, 0.0, false, true, true, 6, 6)))
+    ready(m.module(), "mha_no_weights", read, path, dev)
+    val a = input(310, [5, 3, 8], dev)
+    val b = input(311, [4, 3, 6], dev)
+    val c = input(312, [4, 3, 6], dev)
+    Ml.manual_seed(319)
+    val r = must(m.forward_with(a, b, c, MlMultiheadAttentionForwardOptions(null, false, null, true)))
+    check("mha no weights", m.module(), [a, b, c], [r.output, absent(r.weights, dev)])
+    expect_ok(m.module().eval())
+    val a2 = input(320, [5, 3, 8], dev)
+    val b2 = input(321, [4, 3, 6], dev)
+    val c2 = input(322, [4, 3, 6], dev)
+    Ml.manual_seed(329)
+    val r2 = must(m.forward_with(a2, b2, c2, MlMultiheadAttentionForwardOptions(null, false, null, true)))
+    show("mha no weights eval out0", r2.output)
+    show("mha no weights eval out1", absent(r2.weights, dev))
+}
+
+func case_encoder_layer(read: Bool, path: String, dev: MlDevice) {
+    made(read, 400)
+    val m = must(MlTransformerEncoderLayer.new(8, 2))
+    ready(m.module(), "encoder_layer", read, path, dev)
+    val a = input(410, [5, 3, 8], dev)
+    Ml.manual_seed(419)
+    check("encoder layer", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(420, [5, 3, 8], dev)
+    Ml.manual_seed(429)
+    show("encoder layer eval out0", must(m.forward(a2)))
+}
+
+func case_encoder_layer_masks(read: Bool, path: String, dev: MlDevice) {
+    made(read, 500)
+    val m = must(MlTransformerEncoderLayer.new_with(MlTransformerEncoderLayerOptions(8, 2, 16, 0.2, MlTransformerActivation.GELU)))
+    ready(m.module(), "encoder_layer_masks", read, path, dev)
+    val a = input(510, [5, 3, 8], dev)
+    val b = bools([0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0], [3, 5], dev)
+    Ml.manual_seed(519)
+    check("encoder layer masks", m.module(), [a, b], [must(m.forward_with(a, MlTransformerEncoderMasks(must(MlTransformer.generate_square_subsequent_mask(5)), b)))])
+    expect_ok(m.module().eval())
+    val a2 = input(520, [5, 3, 8], dev)
+    val b2 = bools([0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0], [3, 5], dev)
+    Ml.manual_seed(529)
+    show("encoder layer masks eval out0", must(m.forward_with(a2, MlTransformerEncoderMasks(must(MlTransformer.generate_square_subsequent_mask(5)), b2))))
+}
+
+func case_decoder_layer(read: Bool, path: String, dev: MlDevice) {
+    made(read, 600)
+    val m = must(MlTransformerDecoderLayer.new_with(MlTransformerDecoderLayerOptions(8, 2, 16, 0.1, MlTransformerActivation.ReLU)))
+    ready(m.module(), "decoder_layer", read, path, dev)
+    val a = input(610, [4, 3, 8], dev)
+    val b = input(611, [5, 3, 8], dev)
+    Ml.manual_seed(619)
+    check("decoder layer", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(620, [4, 3, 8], dev)
+    val b2 = input(621, [5, 3, 8], dev)
+    Ml.manual_seed(629)
+    show("decoder layer eval out0", must(m.forward(a2, b2)))
+}
+
+func case_decoder_layer_masks(read: Bool, path: String, dev: MlDevice) {
+    made(read, 700)
+    val m = must(MlTransformerDecoderLayer.new_with(MlTransformerDecoderLayerOptions(8, 2, 16, 0.1, MlTransformerActivation.GELU)))
+    ready(m.module(), "decoder_layer_masks", read, path, dev)
+    val a = input(710, [4, 3, 8], dev)
+    val b = input(711, [5, 3, 8], dev)
+    val c = bools([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1], [3, 4], dev)
+    val d = bools([0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1], [3, 5], dev)
+    Ml.manual_seed(719)
+    check("decoder layer masks", m.module(), [a, b, c, d], [must(m.forward_with(a, b, MlTransformerDecoderMasks(must(MlTransformer.generate_square_subsequent_mask(4)), null, c, d)))])
+    expect_ok(m.module().eval())
+    val a2 = input(720, [4, 3, 8], dev)
+    val b2 = input(721, [5, 3, 8], dev)
+    val c2 = bools([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1], [3, 4], dev)
+    val d2 = bools([0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1], [3, 5], dev)
+    Ml.manual_seed(729)
+    show("decoder layer masks eval out0", must(m.forward_with(a2, b2, MlTransformerDecoderMasks(must(MlTransformer.generate_square_subsequent_mask(4)), null, c2, d2))))
+}
+
+func case_encoder(read: Bool, path: String, dev: MlDevice) {
+    made(read, 800)
+    val m = must(MlTransformerEncoder.new_with(MlTransformerEncoderOptions(MlTransformerEncoderLayerOptions(8, 2, 16, 0.1, MlTransformerActivation.ReLU), 2, MlLayerNormOptions.of([8]))))
+    ready(m.module(), "encoder", read, path, dev)
+    val a = input(810, [5, 3, 8], dev)
+    val b = bools([0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0], [3, 5], dev)
+    Ml.manual_seed(819)
+    check("encoder", m.module(), [a, b], [must(m.forward_with(a, MlTransformerEncoderMasks(null, b)))])
+    expect_ok(m.module().eval())
+    val a2 = input(820, [5, 3, 8], dev)
+    val b2 = bools([0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0], [3, 5], dev)
+    Ml.manual_seed(829)
+    show("encoder eval out0", must(m.forward_with(a2, MlTransformerEncoderMasks(null, b2))))
+}
+
+func case_encoder_plain(read: Bool, path: String, dev: MlDevice) {
+    made(read, 900)
+    val m = must(MlTransformerEncoder.new(MlTransformerEncoderLayerOptions(8, 2, 16, 0.0, MlTransformerActivation.ReLU), 1))
+    ready(m.module(), "encoder_plain", read, path, dev)
+    val a = input(910, [5, 3, 8], dev)
+    Ml.manual_seed(919)
+    check("encoder plain", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(920, [5, 3, 8], dev)
+    Ml.manual_seed(929)
+    show("encoder plain eval out0", must(m.forward(a2)))
+}
+
+func case_decoder(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1000)
+    val m = must(MlTransformerDecoder.new_with(MlTransformerDecoderOptions(MlTransformerDecoderLayerOptions(8, 2, 16, 0.1, MlTransformerActivation.ReLU), 2, MlLayerNormOptions(([8]), 0.001, false))))
+    ready(m.module(), "decoder", read, path, dev)
+    val a = input(1010, [4, 3, 8], dev)
+    val b = input(1011, [5, 3, 8], dev)
+    Ml.manual_seed(1019)
+    check("decoder", m.module(), [a, b], [must(m.forward_with(a, b, MlTransformerDecoderMasks(must(MlTransformer.generate_square_subsequent_mask(4)), null, null, null)))])
+    expect_ok(m.module().eval())
+    val a2 = input(1020, [4, 3, 8], dev)
+    val b2 = input(1021, [5, 3, 8], dev)
+    Ml.manual_seed(1029)
+    show("decoder eval out0", must(m.forward_with(a2, b2, MlTransformerDecoderMasks(must(MlTransformer.generate_square_subsequent_mask(4)), null, null, null))))
+}
+
+func case_transformer(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1100)
+    val m = must(MlTransformer.new_with(MlTransformerOptions(8, 2, 2, 1, 16, 0.1, MlTransformerActivation.ReLU)))
+    ready(m.module(), "transformer", read, path, dev)
+    val a = input(1110, [5, 3, 8], dev)
+    val b = input(1111, [4, 3, 8], dev)
+    Ml.manual_seed(1119)
+    check("transformer", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(1120, [5, 3, 8], dev)
+    val b2 = input(1121, [4, 3, 8], dev)
+    Ml.manual_seed(1129)
+    show("transformer eval out0", must(m.forward(a2, b2)))
+}
+
+func case_transformer_masks(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1200)
+    val m = must(MlTransformer.new_with(MlTransformerOptions(8, 4, 1, 2, 12, 0.2, MlTransformerActivation.GELU)))
+    ready(m.module(), "transformer_masks", read, path, dev)
+    val a = input(1210, [5, 3, 8], dev)
+    val b = input(1211, [4, 3, 8], dev)
+    val c = bools([0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0], [3, 5], dev)
+    val d = bools([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1], [3, 4], dev)
+    Ml.manual_seed(1219)
+    check("transformer masks", m.module(), [a, b, c, d], [must(m.forward_with(a, b, MlTransformerMasks(null, must(MlTransformer.generate_square_subsequent_mask(4)), null, c, d, c)))])
+    expect_ok(m.module().eval())
+    val a2 = input(1220, [5, 3, 8], dev)
+    val b2 = input(1221, [4, 3, 8], dev)
+    val c2 = bools([0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0], [3, 5], dev)
+    val d2 = bools([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1], [3, 4], dev)
+    Ml.manual_seed(1229)
+    show("transformer masks eval out0", must(m.forward_with(a2, b2, MlTransformerMasks(null, must(MlTransformer.generate_square_subsequent_mask(4)), null, c2, d2, c2))))
+}
+
+func case_mha_bias_kv(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1300)
+    val m = must(MlMultiheadAttention.new_with(MlMultiheadAttentionOptions(8, 2, 0.0, true, true, false, null, null)))
+    ready(m.module(), "mha_bias_kv", read, path, dev)
+    val a = input(1310, [5, 3, 8], dev)
+    val b = input(1311, [4, 3, 8], dev)
+    val c = input(1312, [4, 3, 8], dev)
+    val d = bools([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0], [3, 4], dev)
+    Ml.manual_seed(1319)
+    val r = must(m.forward_with(a, b, c, MlMultiheadAttentionForwardOptions(d, true, null, true)))
+    check("mha bias kv", m.module(), [a, b, c, d], [r.output, must_weights(r.weights)])
+    expect_ok(m.module().eval())
+    val a2 = input(1320, [5, 3, 8], dev)
+    val b2 = input(1321, [4, 3, 8], dev)
+    val c2 = input(1322, [4, 3, 8], dev)
+    val d2 = bools([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0], [3, 4], dev)
+    Ml.manual_seed(1329)
+    val r2 = must(m.forward_with(a2, b2, c2, MlMultiheadAttentionForwardOptions(d2, true, null, true)))
+    show("mha bias kv eval out0", r2.output)
+    show("mha bias kv eval out1", must_weights(r2.weights))
+}
+
+func case_mha_zero_attn(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1400)
+    val m = must(MlMultiheadAttention.new_with(MlMultiheadAttentionOptions(8, 2, 0.0, true, false, true, null, null)))
+    ready(m.module(), "mha_zero_attn", read, path, dev)
+    val a = input(1410, [5, 3, 8], dev)
+    val b = input(1411, [4, 3, 8], dev)
+    val c = input(1412, [4, 3, 8], dev)
+    val d = floats([0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, -2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [5, 4], dev)
+    Ml.manual_seed(1419)
+    val r = must(m.forward_with(a, b, c, MlMultiheadAttentionForwardOptions(null, true, d, false)))
+    check("mha zero attn", m.module(), [a, b, c, d], [r.output, must_weights(r.weights)])
+    expect_ok(m.module().eval())
+    val a2 = input(1420, [5, 3, 8], dev)
+    val b2 = input(1421, [4, 3, 8], dev)
+    val c2 = input(1422, [4, 3, 8], dev)
+    val d2 = floats([0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, -2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [5, 4], dev)
+    Ml.manual_seed(1429)
+    val r2 = must(m.forward_with(a2, b2, c2, MlMultiheadAttentionForwardOptions(null, true, d2, false)))
+    show("mha zero attn eval out0", r2.output)
+    show("mha zero attn eval out1", must_weights(r2.weights))
+}
+
+func case_decoder_layer_memory_mask(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1500)
+    val m = must(MlTransformerDecoderLayer.new_with(MlTransformerDecoderLayerOptions(8, 2, 16, 0.3, MlTransformerActivation.ReLU)))
+    ready(m.module(), "decoder_layer_memory_mask", read, path, dev)
+    val a = input(1510, [4, 3, 8], dev)
+    val b = input(1511, [5, 3, 8], dev)
+    val c = floats([0.0, 0.5, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.25, 0.0, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [4, 5], dev)
+    Ml.manual_seed(1519)
+    check("decoder layer memory mask", m.module(), [a, b, c], [must(m.forward_with(a, b, MlTransformerDecoderMasks(null, c, null, null)))])
+    expect_ok(m.module().eval())
+    val a2 = input(1520, [4, 3, 8], dev)
+    val b2 = input(1521, [5, 3, 8], dev)
+    val c2 = floats([0.0, 0.5, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.25, 0.0, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [4, 5], dev)
+    Ml.manual_seed(1529)
+    show("decoder layer memory mask eval out0", must(m.forward_with(a2, b2, MlTransformerDecoderMasks(null, c2, null, null))))
+}
+
+func case_decoder_masks(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1600)
+    val m = must(MlTransformerDecoder.new(MlTransformerDecoderLayerOptions(8, 2, 16, 0.3, MlTransformerActivation.GELU), 1))
+    ready(m.module(), "decoder_masks", read, path, dev)
+    val a = input(1610, [4, 3, 8], dev)
+    val b = input(1611, [5, 3, 8], dev)
+    val c = floats([0.0, 0.5, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.25, 0.0, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [4, 5], dev)
+    val d = bools([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1], [3, 4], dev)
+    val e = bools([0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1], [3, 5], dev)
+    Ml.manual_seed(1619)
+    check("decoder masks", m.module(), [a, b, c, d, e], [must(m.forward_with(a, b, MlTransformerDecoderMasks(null, c, d, e)))])
+    expect_ok(m.module().eval())
+    val a2 = input(1620, [4, 3, 8], dev)
+    val b2 = input(1621, [5, 3, 8], dev)
+    val c2 = floats([0.0, 0.5, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.25, 0.0, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [4, 5], dev)
+    val d2 = bools([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1], [3, 4], dev)
+    val e2 = bools([0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1], [3, 5], dev)
+    Ml.manual_seed(1629)
+    show("decoder masks eval out0", must(m.forward_with(a2, b2, MlTransformerDecoderMasks(null, c2, d2, e2))))
+}
+
+func case_encoder_norm(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1700)
+    val m = must(MlTransformerEncoder.new_with(MlTransformerEncoderOptions(MlTransformerEncoderLayerOptions(8, 2, 16, 0.1, MlTransformerActivation.ReLU), 1, MlLayerNormOptions(([8]), 0.01, false))))
+    ready(m.module(), "encoder_norm", read, path, dev)
+    val a = input(1710, [5, 3, 8], dev)
+    val b = floats([0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, -2.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.75], [5, 5], dev)
+    Ml.manual_seed(1719)
+    check("encoder norm", m.module(), [a, b], [must(m.forward_with(a, MlTransformerEncoderMasks(b, null)))])
+    expect_ok(m.module().eval())
+    val a2 = input(1720, [5, 3, 8], dev)
+    val b2 = floats([0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, -2.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.75], [5, 5], dev)
+    Ml.manual_seed(1729)
+    show("encoder norm eval out0", must(m.forward_with(a2, MlTransformerEncoderMasks(b2, null))))
+}
+
+func case_transformer_all_masks(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1800)
+    val m = must(MlTransformer.new_with(MlTransformerOptions(8, 2, 1, 1, 16, 0.1, MlTransformerActivation.ReLU)))
+    ready(m.module(), "transformer_all_masks", read, path, dev)
+    val a = input(1810, [5, 3, 8], dev)
+    val b = input(1811, [4, 3, 8], dev)
+    val c = floats([0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, -2.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.75], [5, 5], dev)
+    val d = floats([0.0, 0.5, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.25, 0.0, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [4, 5], dev)
+    val e = bools([0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0], [3, 5], dev)
+    val f = bools([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1], [3, 4], dev)
+    val g = bools([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1], [3, 5], dev)
+    Ml.manual_seed(1819)
+    check("transformer all masks", m.module(), [a, b, c, d, e, f, g], [must(m.forward_with(a, b, MlTransformerMasks(c, null, d, e, f, g)))])
+    expect_ok(m.module().eval())
+    val a2 = input(1820, [5, 3, 8], dev)
+    val b2 = input(1821, [4, 3, 8], dev)
+    val c2 = floats([0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, -2.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.75], [5, 5], dev)
+    val d2 = floats([0.0, 0.5, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.25, 0.0, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [4, 5], dev)
+    val e2 = bools([0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0], [3, 5], dev)
+    val f2 = bools([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1], [3, 4], dev)
+    val g2 = bools([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1], [3, 5], dev)
+    Ml.manual_seed(1829)
+    show("transformer all masks eval out0", must(m.forward_with(a2, b2, MlTransformerMasks(c2, null, d2, e2, f2, g2))))
+}
+
+func square_mask(read: Bool, path: String, dev: MlDevice) {
+    show("square subsequent mask 0", must(MlTransformer.generate_square_subsequent_mask(0)))
+    show("square subsequent mask 3", must(MlTransformer.generate_square_subsequent_mask(3)))
+    match MlTransformer.generate_square_subsequent_mask(-1) {
+        MlResult.Ok(t) -> println("negative mask: ok")
+        MlResult.Err(e) -> println("negative mask: error")
+    }
+    // A layer that is not given its tensors answers with an error.
+    val m = must(MlMultiheadAttention.new(4, 2))
+    val q = input(1, [2, 1, 4], dev)
+    match MlNnSupport.forward([q], m.module(), "forward") {
+        MlResult.Ok(ts) -> println("short call: ok")
+        MlResult.Err(e) -> println("short call: error {e.kind == MlErrorKind.InvalidArgument}")
+    }
+    match m.forward(q, q, input(2, [2, 1, 3], dev)) {
+        MlResult.Ok(r) -> println("bad value: ok")
+        MlResult.Err(e) -> println("bad value: error")
+    }
+}
+
+// The scaled_dot_product_attention operator: plain, with a boolean and
+// with a float mask, causal, with a scale and with dropout. On a CUDA
+// device LibTorch's own call loads cuDNN, so the native side needs
+// cuDNN's libraries there (#2811).
+func sdpa_case(label: String, options: MlScaledDotProductAttentionOpOptions, seed: Int, dev: MlDevice) {
+    val q = input(seed, [2, 2, 4, 6], dev)
+    val k = input(seed + 1, [2, 2, 5, 6], dev)
+    val v = input(seed + 2, [2, 2, 5, 3], dev)
+    Ml.manual_seed(seed + 3)
+    val out = must(Ml.scaled_dot_product_attention_with(q, k, v, options))
+    show("sdpa {label} out", out)
+    expect_ok(must(out.sum()).backward())
+    for x in [q, k, v] {
+        val g = x.grad()
+        if g != null {
+            show("sdpa {label} grad", g)
+        }
+    }
+}
+
+func sdpa(read: Bool, path: String, dev: MlDevice) {
+    val q = input(7001, [3, 4, 6], dev)
+    val k = input(7002, [3, 5, 6], dev)
+    val v = input(7003, [3, 5, 2], dev)
+    show("sdpa defaults out", must(Ml.scaled_dot_product_attention(q, k, v)))
+    sdpa_case("plain", MlScaledDotProductAttentionOpOptions.defaults(), 7010, dev)
+    val keep = bools([1, 1, 0, 1, 1,  1, 0, 0, 1, 1,  1, 1, 1, 1, 0,  0, 1, 1, 1, 1], [4, 5], dev)
+    sdpa_case("bool mask", MlScaledDotProductAttentionOpOptions(keep, 0.0, false, null, false), 7020, dev)
+    val bias = floats([0.0, -1.0, 0.5, 0.0, 0.0,  0.0, 0.0, -2.0, 0.0, 1.0,  0.0, 0.0, 0.0, 0.0, 0.0,  -0.5, 0.0, 0.0, 0.25, 0.0], [4, 5], dev)
+    sdpa_case("float mask", MlScaledDotProductAttentionOpOptions(bias, 0.0, false, null, false), 7030, dev)
+    sdpa_case("causal", MlScaledDotProductAttentionOpOptions(null, 0.0, true, null, false), 7040, dev)
+    sdpa_case("scale", MlScaledDotProductAttentionOpOptions(null, 0.0, false, 0.3, false), 7050, dev)
+    sdpa_case("dropout", MlScaledDotProductAttentionOpOptions(null, 0.4, true, null, false), 7060, dev)
+    match Ml.scaled_dot_product_attention_with(q, k, v, MlScaledDotProductAttentionOpOptions(keep, 0.0, true, null, false)) {
+        MlResult.Ok(t) -> println("sdpa mask and causal: ok")
+        MlResult.Err(e) -> println("sdpa mask and causal: error")
+    }
+}
+
+func main(args: [String]) {
+    if args.len() < 2 {
+        println("usage: attention write PATH [DEVICE] | read PATH [DEVICE]")
+        OS.exit(2)
+    }
+    val read = args[0] == "read"
+    val dev = device_of(args)
+    case_mha(read, args[1], dev)
+    case_mha_masks(read, args[1], dev)
+    case_mha_no_weights(read, args[1], dev)
+    case_encoder_layer(read, args[1], dev)
+    case_encoder_layer_masks(read, args[1], dev)
+    case_decoder_layer(read, args[1], dev)
+    case_decoder_layer_masks(read, args[1], dev)
+    case_encoder(read, args[1], dev)
+    case_encoder_plain(read, args[1], dev)
+    case_decoder(read, args[1], dev)
+    case_transformer(read, args[1], dev)
+    case_transformer_masks(read, args[1], dev)
+    case_mha_bias_kv(read, args[1], dev)
+    case_mha_zero_attn(read, args[1], dev)
+    case_decoder_layer_memory_mask(read, args[1], dev)
+    case_decoder_masks(read, args[1], dev)
+    case_encoder_norm(read, args[1], dev)
+    case_transformer_all_masks(read, args[1], dev)
+    square_mask(read, args[1], dev)
+    sdpa(read, args[1], dev)
+    println("live tensors: {Ml.live_tensors()}")
+}

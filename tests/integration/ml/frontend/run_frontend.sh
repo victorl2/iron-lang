@@ -9,7 +9,9 @@
 # the same lines. A program taking `write PATH` / `read PATH` (serialize)
 # is run both ways: each side writes its file, and each side reads both
 # files, so an archive written by C++ reads in Iron and the other way
-# round; all four readings must agree. With --asan the Iron programs are
+# round; all four readings must agree. A program that says "reading prints
+# what writing prints" makes its modules from other seeds before loading,
+# and its reading must then equal its writing. With --asan the Iron programs are
 # built with AddressSanitizer and leak checking.
 # Exit 77 (skipped) without a backend package or a C++ compiler.
 set -u
@@ -117,6 +119,11 @@ for src in "$HERE"/*.iron; do
             same "$name.ref.read.$file" "$name.iron.read.$file"
         done
         same "$name.ref.read.ref" "$name.ref.read.iron"
+        # A program whose modules are made from other seeds when reading
+        # prints the writing's lines only if load restored every tensor.
+        if grep -q 'reading prints what writing prints' "$src"; then
+            same "$name.ref.write" "$name.ref.read.ref"
+        fi
     else
         run "$name.iron" "$WORK/$name"
         run "$name.ref" "$WORK/${name}_ref"

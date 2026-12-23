@@ -1,0 +1,855 @@
+// more_losses.iron -- the loss modules against native C++ (#2813).
+//
+// more_losses_ref.cpp does the same with LibTorch's C++ API: each module is
+// made right after a fixed seed and each input is drawn right after
+// another, so both sides draw the same numbers, and run_frontend.sh checks
+// that the two print the same lines. Every value is printed as its bits:
+// both sides run the same LibTorch kernels on one thread, so any
+// difference is a binding error.
+//
+// For each module: the output, the gradient of every input and of every
+// parameter after backward of the output's sum, and the buffers, in
+// training mode; then the output in evaluation mode.
+//
+// Usage: more_losses write PATH [DEVICE] | read PATH [DEVICE]. `write` saves
+// each module, right after it is made, to PATH.<case>; `read` makes each
+// module from other seeds and loads that file before running, so the
+// lines of a reading are those of the writing only if save and load carry
+// every parameter and buffer: reading prints what writing prints, which
+// run_frontend.sh checks. DEVICE is cpu (the default) or cuda:N.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> {
+            // A sparse gradient (EmbeddingBag with sparse) has no flat
+            // storage: print it as the dense tensor it stands for.
+            match t.to_dense() {
+                MlResult.Ok(d) -> {
+                    match d.to_floats() {
+                        MlResult.Ok(vs) -> {
+                            for v in vs {
+                                bits.push("{v.to_bits()}")
+                            }
+                        }
+                        MlResult.Err(e2) -> bits.push("error")
+                    }
+                }
+                MlResult.Err(e2) -> bits.push("error")
+            }
+        }
+    }
+    var g = 0
+    if t.requires_grad() {
+        g = 1
+    }
+    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+}
+
+func f32() -> MlTensorOptions {
+    return MlTensorOptions.of(MlDtype.Float32, MlDevice.cpu())
+}
+
+// The seed of a module: another one when reading, so that what is printed
+// comes from the file.
+func made(read: Bool, seed: Int) {
+    if read {
+        Ml.manual_seed(seed + 1000)
+    } else {
+        Ml.manual_seed(seed)
+    }
+}
+
+// A normal input drawn right after seed, with a gradient.
+func input(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.randn_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, with a gradient.
+func unit(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.rand_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, without a gradient.
+func plain(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(Ml.rand_with(sizes, f32())).to(dev))
+}
+
+func ints(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(Ml.from_ints(values, sizes, dev))
+}
+
+func floats(values: [Float], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_floats(values, sizes, dev)).to_device(dev, MlDtype.Float32))
+}
+
+func bools(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_ints(values, sizes, dev)).to_device(dev, MlDtype.Bool))
+}
+
+// Move the module to dev, then save it (write) or load it (read).
+func ready(m: MlModule, name: String, read: Bool, path: String, dev: MlDevice) {
+    expect_ok(m.to(dev))
+    if read {
+        expect_ok(m.load_from("{path}.{name}"))
+    } else {
+        expect_ok(m.save_to("{path}.{name}"))
+    }
+}
+
+// The outputs, then backward of the first one's sum: the gradient of each
+// input and of each parameter, and the buffers.
+func check(label: String, m: MlModule, xs: [Tensor], outs: [Tensor]) {
+    var i = 0
+    for out in outs {
+        show("{label} out{i}", out)
+        i += 1
+    }
+    if outs[0].requires_grad() {
+        expect_ok(must(outs[0].sum()).backward())
+    }
+    i = 0
+    for x in xs {
+        val g = x.grad()
+        if g != null {
+            show("{label} input{i} grad", g)
+        }
+        i += 1
+    }
+    for p in m.named_parameters() {
+        val g = p.tensor.grad()
+        if g != null {
+            show("{label} {p.name} grad", g)
+        }
+    }
+    for b in m.named_buffers() {
+        show("{label} buffer {b.name}", b.tensor)
+    }
+}
+
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func one_minus_cosine(x: Tensor, y: Tensor) -> MlResult[Tensor] {
+    match Ml.cosine_similarity(x, y) {
+        MlResult.Ok(c) -> return Ml.rsub_scalar(c, MlScalar.float(1.0))
+        MlResult.Err(e) -> {
+            val err: MlResult[Tensor] = MlResult.Err(e)
+            return err
+        }
+    }
+}
+
+func case_bce(read: Bool, path: String, dev: MlDevice) {
+    made(read, 100)
+    val m = must(MlBCELoss.new())
+    ready(m.module(), "bce", read, path, dev)
+    val a = unit(110, [4, 3], dev)
+    val b = plain(111, [4, 3], dev)
+    Ml.manual_seed(119)
+    check("bce", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = unit(120, [4, 3], dev)
+    val b2 = plain(121, [4, 3], dev)
+    Ml.manual_seed(129)
+    show("bce eval out0", must(m.forward(a2, b2)))
+}
+
+func case_bce_weight_sum(read: Bool, path: String, dev: MlDevice) {
+    made(read, 200)
+    val m = must(MlBCELoss.new_with(MlBCELossOptions(MlReduction.Sum, floats([0.5, 2.0, 1.0], [3], dev))))
+    ready(m.module(), "bce_weight_sum", read, path, dev)
+    val a = unit(210, [4, 3], dev)
+    val b = plain(211, [4, 3], dev)
+    Ml.manual_seed(219)
+    check("bce weight sum", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = unit(220, [4, 3], dev)
+    val b2 = plain(221, [4, 3], dev)
+    Ml.manual_seed(229)
+    show("bce weight sum eval out0", must(m.forward(a2, b2)))
+}
+
+func case_bce_none(read: Bool, path: String, dev: MlDevice) {
+    made(read, 300)
+    val m = must(MlBCELoss.new_with(MlBCELossOptions(MlReduction.None, null)))
+    ready(m.module(), "bce_none", read, path, dev)
+    val a = unit(310, [4, 3], dev)
+    val b = plain(311, [4, 3], dev)
+    Ml.manual_seed(319)
+    check("bce none", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = unit(320, [4, 3], dev)
+    val b2 = plain(321, [4, 3], dev)
+    Ml.manual_seed(329)
+    show("bce none eval out0", must(m.forward(a2, b2)))
+}
+
+func case_huber(read: Bool, path: String, dev: MlDevice) {
+    made(read, 400)
+    val m = must(MlHuberLoss.new())
+    ready(m.module(), "huber", read, path, dev)
+    val a = input(410, [4, 3], dev)
+    val b = plain(411, [4, 3], dev)
+    Ml.manual_seed(419)
+    check("huber", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(420, [4, 3], dev)
+    val b2 = plain(421, [4, 3], dev)
+    Ml.manual_seed(429)
+    show("huber eval out0", must(m.forward(a2, b2)))
+}
+
+func case_huber_delta(read: Bool, path: String, dev: MlDevice) {
+    made(read, 500)
+    val m = must(MlHuberLoss.new_with(MlHuberLossOptions(MlReduction.Sum, 0.3)))
+    ready(m.module(), "huber_delta", read, path, dev)
+    val a = input(510, [4, 3], dev)
+    val b = plain(511, [4, 3], dev)
+    Ml.manual_seed(519)
+    check("huber delta", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(520, [4, 3], dev)
+    val b2 = plain(521, [4, 3], dev)
+    Ml.manual_seed(529)
+    show("huber delta eval out0", must(m.forward(a2, b2)))
+}
+
+func case_smooth_l1(read: Bool, path: String, dev: MlDevice) {
+    made(read, 600)
+    val m = must(MlSmoothL1Loss.new())
+    ready(m.module(), "smooth_l1", read, path, dev)
+    val a = input(610, [4, 3], dev)
+    val b = plain(611, [4, 3], dev)
+    Ml.manual_seed(619)
+    check("smooth l1", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(620, [4, 3], dev)
+    val b2 = plain(621, [4, 3], dev)
+    Ml.manual_seed(629)
+    show("smooth l1 eval out0", must(m.forward(a2, b2)))
+}
+
+func case_smooth_l1_beta(read: Bool, path: String, dev: MlDevice) {
+    made(read, 700)
+    val m = must(MlSmoothL1Loss.new_with(MlSmoothL1LossOptions(MlReduction.None, 0.4)))
+    ready(m.module(), "smooth_l1_beta", read, path, dev)
+    val a = input(710, [4, 3], dev)
+    val b = plain(711, [4, 3], dev)
+    Ml.manual_seed(719)
+    check("smooth l1 beta", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(720, [4, 3], dev)
+    val b2 = plain(721, [4, 3], dev)
+    Ml.manual_seed(729)
+    show("smooth l1 beta eval out0", must(m.forward(a2, b2)))
+}
+
+func case_kl_div(read: Bool, path: String, dev: MlDevice) {
+    made(read, 800)
+    val m = must(MlKLDivLoss.new())
+    ready(m.module(), "kl_div", read, path, dev)
+    val a = input(810, [4, 3], dev)
+    val b = plain(811, [4, 3], dev)
+    Ml.manual_seed(819)
+    check("kl div", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(820, [4, 3], dev)
+    val b2 = plain(821, [4, 3], dev)
+    Ml.manual_seed(829)
+    show("kl div eval out0", must(m.forward(a2, b2)))
+}
+
+func case_kl_div_batchmean(read: Bool, path: String, dev: MlDevice) {
+    made(read, 900)
+    val m = must(MlKLDivLoss.new_with(MlKLDivLossOptions(MlKLDivReduction.BatchMean, true)))
+    ready(m.module(), "kl_div_batchmean", read, path, dev)
+    val a = input(910, [4, 3], dev)
+    val b = input(911, [4, 3], dev)
+    Ml.manual_seed(919)
+    check("kl div batchmean", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(920, [4, 3], dev)
+    val b2 = input(921, [4, 3], dev)
+    Ml.manual_seed(929)
+    show("kl div batchmean eval out0", must(m.forward(a2, b2)))
+}
+
+func case_kl_div_sum(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1000)
+    val m = must(MlKLDivLoss.new_with(MlKLDivLossOptions(MlKLDivReduction.Sum, false)))
+    ready(m.module(), "kl_div_sum", read, path, dev)
+    val a = input(1010, [4, 3], dev)
+    val b = plain(1011, [4, 3], dev)
+    Ml.manual_seed(1019)
+    check("kl div sum", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(1020, [4, 3], dev)
+    val b2 = plain(1021, [4, 3], dev)
+    Ml.manual_seed(1029)
+    show("kl div sum eval out0", must(m.forward(a2, b2)))
+}
+
+func case_kl_div_none(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1100)
+    val m = must(MlKLDivLoss.new_with(MlKLDivLossOptions(MlKLDivReduction.None, false)))
+    ready(m.module(), "kl_div_none", read, path, dev)
+    val a = input(1110, [4, 3], dev)
+    val b = plain(1111, [4, 3], dev)
+    Ml.manual_seed(1119)
+    check("kl div none", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(1120, [4, 3], dev)
+    val b2 = plain(1121, [4, 3], dev)
+    Ml.manual_seed(1129)
+    show("kl div none eval out0", must(m.forward(a2, b2)))
+}
+
+func case_ctc(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1200)
+    val m = must(MlCTCLoss.new())
+    ready(m.module(), "ctc", read, path, dev)
+    val a = input(1210, [6, 2, 4], dev)
+    val b = ints([1, 2, 1, 3, 3, 0], [2, 3], dev)
+    val c = ints([6, 5], [2], dev)
+    val d = ints([3, 2], [2], dev)
+    Ml.manual_seed(1219)
+    check("ctc", m.module(), [a, b, c, d], [must(m.forward(must(a.log_softmax_int(2)), b, c, d))])
+    expect_ok(m.module().eval())
+    val a2 = input(1220, [6, 2, 4], dev)
+    val b2 = ints([1, 2, 1, 3, 3, 0], [2, 3], dev)
+    val c2 = ints([6, 5], [2], dev)
+    val d2 = ints([3, 2], [2], dev)
+    Ml.manual_seed(1229)
+    show("ctc eval out0", must(m.forward(must(a2.log_softmax_int(2)), b2, c2, d2)))
+}
+
+func case_ctc_padding(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1300)
+    val m = must(MlCTCLoss.new())
+    ready(m.module(), "ctc_padding", read, path, dev)
+    val a = input(1310, [6, 2, 4], dev)
+    val b = ints([1, 2, 1, 3, 3, -9], [2, 3], dev)
+    val c = ints([6, 5], [2], dev)
+    val d = ints([3, 2], [2], dev)
+    Ml.manual_seed(1319)
+    check("ctc padding", m.module(), [a, b, c, d], [must(m.forward(must(a.log_softmax_int(2)), b, c, d))])
+    expect_ok(m.module().eval())
+    val a2 = input(1320, [6, 2, 4], dev)
+    val b2 = ints([1, 2, 1, 3, 3, -9], [2, 3], dev)
+    val c2 = ints([6, 5], [2], dev)
+    val d2 = ints([3, 2], [2], dev)
+    Ml.manual_seed(1329)
+    show("ctc padding eval out0", must(m.forward(must(a2.log_softmax_int(2)), b2, c2, d2)))
+}
+
+func case_ctc_options(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1400)
+    val m = must(MlCTCLoss.new_with(MlCTCLossOptions(MlReduction.Sum, 3, true)))
+    ready(m.module(), "ctc_options", read, path, dev)
+    val a = input(1410, [6, 2, 4], dev)
+    val b = ints([1, 2, 1, 0, 0, 2], [2, 3], dev)
+    val c = ints([6, 5], [2], dev)
+    val d = ints([3, 2], [2], dev)
+    Ml.manual_seed(1419)
+    check("ctc options", m.module(), [a, b, c, d], [must(m.forward(must(a.log_softmax_int(2)), b, c, d))])
+    expect_ok(m.module().eval())
+    val a2 = input(1420, [6, 2, 4], dev)
+    val b2 = ints([1, 2, 1, 0, 0, 2], [2, 3], dev)
+    val c2 = ints([6, 5], [2], dev)
+    val d2 = ints([3, 2], [2], dev)
+    Ml.manual_seed(1429)
+    show("ctc options eval out0", must(m.forward(must(a2.log_softmax_int(2)), b2, c2, d2)))
+}
+
+func case_poisson_nll(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1500)
+    val m = must(MlPoissonNLLLoss.new())
+    ready(m.module(), "poisson_nll", read, path, dev)
+    val a = input(1510, [4, 3], dev)
+    val b = plain(1511, [4, 3], dev)
+    Ml.manual_seed(1519)
+    check("poisson nll", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(1520, [4, 3], dev)
+    val b2 = plain(1521, [4, 3], dev)
+    Ml.manual_seed(1529)
+    show("poisson nll eval out0", must(m.forward(a2, b2)))
+}
+
+func case_poisson_nll_full(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1600)
+    val m = must(MlPoissonNLLLoss.new_with(MlPoissonNLLLossOptions(MlReduction.Sum, false, true, 0.001)))
+    ready(m.module(), "poisson_nll_full", read, path, dev)
+    val a = unit(1610, [4, 3], dev)
+    val b = floats([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 0.5, 1.5, 2.5, 7.0, 8.0, 9.0], [4, 3], dev)
+    Ml.manual_seed(1619)
+    check("poisson nll full", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = unit(1620, [4, 3], dev)
+    val b2 = floats([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 0.5, 1.5, 2.5, 7.0, 8.0, 9.0], [4, 3], dev)
+    Ml.manual_seed(1629)
+    show("poisson nll full eval out0", must(m.forward(a2, b2)))
+}
+
+func case_cosine_embedding(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1700)
+    val m = must(MlCosineEmbeddingLoss.new())
+    ready(m.module(), "cosine_embedding", read, path, dev)
+    val a = input(1710, [4, 3], dev)
+    val b = input(1711, [4, 3], dev)
+    val c = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(1719)
+    check("cosine embedding", m.module(), [a, b, c], [must(m.forward(a, b, c))])
+    expect_ok(m.module().eval())
+    val a2 = input(1720, [4, 3], dev)
+    val b2 = input(1721, [4, 3], dev)
+    val c2 = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(1729)
+    show("cosine embedding eval out0", must(m.forward(a2, b2, c2)))
+}
+
+func case_cosine_embedding_margin(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1800)
+    val m = must(MlCosineEmbeddingLoss.new_with(MlCosineEmbeddingLossOptions(MlReduction.None, 0.5)))
+    ready(m.module(), "cosine_embedding_margin", read, path, dev)
+    val a = input(1810, [4, 3], dev)
+    val b = input(1811, [4, 3], dev)
+    val c = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(1819)
+    check("cosine embedding margin", m.module(), [a, b, c], [must(m.forward(a, b, c))])
+    expect_ok(m.module().eval())
+    val a2 = input(1820, [4, 3], dev)
+    val b2 = input(1821, [4, 3], dev)
+    val c2 = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(1829)
+    show("cosine embedding margin eval out0", must(m.forward(a2, b2, c2)))
+}
+
+func case_hinge_embedding(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1900)
+    val m = must(MlHingeEmbeddingLoss.new())
+    ready(m.module(), "hinge_embedding", read, path, dev)
+    val a = input(1910, [4], dev)
+    val b = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(1919)
+    check("hinge embedding", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(1920, [4], dev)
+    val b2 = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(1929)
+    show("hinge embedding eval out0", must(m.forward(a2, b2)))
+}
+
+func case_hinge_embedding_margin(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2000)
+    val m = must(MlHingeEmbeddingLoss.new_with(MlHingeEmbeddingLossOptions(MlReduction.Sum, 0.25)))
+    ready(m.module(), "hinge_embedding_margin", read, path, dev)
+    val a = input(2010, [4], dev)
+    val b = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(2019)
+    check("hinge embedding margin", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(2020, [4], dev)
+    val b2 = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(2029)
+    show("hinge embedding margin eval out0", must(m.forward(a2, b2)))
+}
+
+func case_margin_ranking(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2100)
+    val m = must(MlMarginRankingLoss.new())
+    ready(m.module(), "margin_ranking", read, path, dev)
+    val a = input(2110, [4], dev)
+    val b = input(2111, [4], dev)
+    val c = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(2119)
+    check("margin ranking", m.module(), [a, b, c], [must(m.forward(a, b, c))])
+    expect_ok(m.module().eval())
+    val a2 = input(2120, [4], dev)
+    val b2 = input(2121, [4], dev)
+    val c2 = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(2129)
+    show("margin ranking eval out0", must(m.forward(a2, b2, c2)))
+}
+
+func case_margin_ranking_margin(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2200)
+    val m = must(MlMarginRankingLoss.new_with(MlMarginRankingLossOptions(MlReduction.None, 0.5)))
+    ready(m.module(), "margin_ranking_margin", read, path, dev)
+    val a = input(2210, [4], dev)
+    val b = input(2211, [4], dev)
+    val c = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(2219)
+    check("margin ranking margin", m.module(), [a, b, c], [must(m.forward(a, b, c))])
+    expect_ok(m.module().eval())
+    val a2 = input(2220, [4], dev)
+    val b2 = input(2221, [4], dev)
+    val c2 = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(2229)
+    show("margin ranking margin eval out0", must(m.forward(a2, b2, c2)))
+}
+
+func case_multi_margin(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2300)
+    val m = must(MlMultiMarginLoss.new())
+    ready(m.module(), "multi_margin", read, path, dev)
+    val a = input(2310, [4, 3], dev)
+    val b = ints([0, 2, 1, 2], [4], dev)
+    Ml.manual_seed(2319)
+    check("multi margin", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(2320, [4, 3], dev)
+    val b2 = ints([0, 2, 1, 2], [4], dev)
+    Ml.manual_seed(2329)
+    show("multi margin eval out0", must(m.forward(a2, b2)))
+}
+
+func case_multi_margin_weight(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2400)
+    val m = must(MlMultiMarginLoss.new_with(MlMultiMarginLossOptions(MlReduction.Sum, 2, 0.5, floats([0.5, 2.0, 1.0], [3], dev))))
+    ready(m.module(), "multi_margin_weight", read, path, dev)
+    val a = input(2410, [4, 3], dev)
+    val b = ints([0, 2, 1, 2], [4], dev)
+    Ml.manual_seed(2419)
+    check("multi margin weight", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(2420, [4, 3], dev)
+    val b2 = ints([0, 2, 1, 2], [4], dev)
+    Ml.manual_seed(2429)
+    show("multi margin weight eval out0", must(m.forward(a2, b2)))
+}
+
+func case_multilabel_margin(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2500)
+    val m = must(MlMultiLabelMarginLoss.new())
+    ready(m.module(), "multilabel_margin", read, path, dev)
+    val a = input(2510, [4, 4], dev)
+    val b = ints([2, 0, -1, 1, 1, -1, 0, 0, 0, 1, 2, 3, -1, 0, 0, 0], [4, 4], dev)
+    Ml.manual_seed(2519)
+    check("multilabel margin", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(2520, [4, 4], dev)
+    val b2 = ints([2, 0, -1, 1, 1, -1, 0, 0, 0, 1, 2, 3, -1, 0, 0, 0], [4, 4], dev)
+    Ml.manual_seed(2529)
+    show("multilabel margin eval out0", must(m.forward(a2, b2)))
+}
+
+func case_multilabel_margin_none(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2600)
+    val m = must(MlMultiLabelMarginLoss.new_with(MlMultiLabelMarginLossOptions(MlReduction.None)))
+    ready(m.module(), "multilabel_margin_none", read, path, dev)
+    val a = input(2610, [4, 4], dev)
+    val b = ints([2, 0, -1, 1, 1, -1, 0, 0, 0, 1, 2, 3, -1, 0, 0, 0], [4, 4], dev)
+    Ml.manual_seed(2619)
+    check("multilabel margin none", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(2620, [4, 4], dev)
+    val b2 = ints([2, 0, -1, 1, 1, -1, 0, 0, 0, 1, 2, 3, -1, 0, 0, 0], [4, 4], dev)
+    Ml.manual_seed(2629)
+    show("multilabel margin none eval out0", must(m.forward(a2, b2)))
+}
+
+func case_multilabel_soft_margin(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2700)
+    val m = must(MlMultiLabelSoftMarginLoss.new())
+    ready(m.module(), "multilabel_soft_margin", read, path, dev)
+    val a = input(2710, [4, 3], dev)
+    val b = floats([1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0], [4, 3], dev)
+    Ml.manual_seed(2719)
+    check("multilabel soft margin", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(2720, [4, 3], dev)
+    val b2 = floats([1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0], [4, 3], dev)
+    Ml.manual_seed(2729)
+    show("multilabel soft margin eval out0", must(m.forward(a2, b2)))
+}
+
+func case_multilabel_soft_margin_weight(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2800)
+    val m = must(MlMultiLabelSoftMarginLoss.new_with(MlMultiLabelSoftMarginLossOptions(MlReduction.None, floats([0.5, 2.0, 1.0], [3], dev))))
+    ready(m.module(), "multilabel_soft_margin_weight", read, path, dev)
+    val a = input(2810, [4, 3], dev)
+    val b = floats([1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0], [4, 3], dev)
+    Ml.manual_seed(2819)
+    check("multilabel soft margin weight", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(2820, [4, 3], dev)
+    val b2 = floats([1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0], [4, 3], dev)
+    Ml.manual_seed(2829)
+    show("multilabel soft margin weight eval out0", must(m.forward(a2, b2)))
+}
+
+func case_soft_margin(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2900)
+    val m = must(MlSoftMarginLoss.new())
+    ready(m.module(), "soft_margin", read, path, dev)
+    val a = input(2910, [4], dev)
+    val b = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(2919)
+    check("soft margin", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(2920, [4], dev)
+    val b2 = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(2929)
+    show("soft margin eval out0", must(m.forward(a2, b2)))
+}
+
+func case_soft_margin_sum(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3000)
+    val m = must(MlSoftMarginLoss.new_with(MlSoftMarginLossOptions(MlReduction.Sum)))
+    ready(m.module(), "soft_margin_sum", read, path, dev)
+    val a = input(3010, [4], dev)
+    val b = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(3019)
+    check("soft margin sum", m.module(), [a, b], [must(m.forward(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(3020, [4], dev)
+    val b2 = floats([1.0, -1.0, 1.0, -1.0], [4], dev)
+    Ml.manual_seed(3029)
+    show("soft margin sum eval out0", must(m.forward(a2, b2)))
+}
+
+func case_triplet_margin(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3100)
+    val m = must(MlTripletMarginLoss.new())
+    ready(m.module(), "triplet_margin", read, path, dev)
+    val a = input(3110, [4, 3], dev)
+    val b = input(3111, [4, 3], dev)
+    val c = input(3112, [4, 3], dev)
+    Ml.manual_seed(3119)
+    check("triplet margin", m.module(), [a, b, c], [must(m.forward(a, b, c))])
+    expect_ok(m.module().eval())
+    val a2 = input(3120, [4, 3], dev)
+    val b2 = input(3121, [4, 3], dev)
+    val c2 = input(3122, [4, 3], dev)
+    Ml.manual_seed(3129)
+    show("triplet margin eval out0", must(m.forward(a2, b2, c2)))
+}
+
+func case_triplet_margin_options(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3200)
+    val m = must(MlTripletMarginLoss.new_with(MlTripletMarginLossOptions(MlReduction.None, 0.5, 1.0, 0.001, true)))
+    ready(m.module(), "triplet_margin_options", read, path, dev)
+    val a = input(3210, [4, 3], dev)
+    val b = input(3211, [4, 3], dev)
+    val c = input(3212, [4, 3], dev)
+    Ml.manual_seed(3219)
+    check("triplet margin options", m.module(), [a, b, c], [must(m.forward(a, b, c))])
+    expect_ok(m.module().eval())
+    val a2 = input(3220, [4, 3], dev)
+    val b2 = input(3221, [4, 3], dev)
+    val c2 = input(3222, [4, 3], dev)
+    Ml.manual_seed(3229)
+    show("triplet margin options eval out0", must(m.forward(a2, b2, c2)))
+}
+
+func case_triplet_distance(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3300)
+    val m = must(MlTripletMarginWithDistanceLoss.new())
+    ready(m.module(), "triplet_distance", read, path, dev)
+    val a = input(3310, [4, 3], dev)
+    val b = input(3311, [4, 3], dev)
+    val c = input(3312, [4, 3], dev)
+    Ml.manual_seed(3319)
+    check("triplet distance", m.module(), [a, b, c], [must(m.forward(a, b, c))])
+    expect_ok(m.module().eval())
+    val a2 = input(3320, [4, 3], dev)
+    val b2 = input(3321, [4, 3], dev)
+    val c2 = input(3322, [4, 3], dev)
+    Ml.manual_seed(3329)
+    show("triplet distance eval out0", must(m.forward(a2, b2, c2)))
+}
+
+func case_triplet_distance_function(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3400)
+    val m = must(MlTripletMarginWithDistanceLoss.new_with(MlTripletMarginWithDistanceLossOptions(MlReduction.Sum, 0.5, true)))
+    ready(m.module(), "triplet_distance_function", read, path, dev)
+    val a = input(3410, [4, 3], dev)
+    val b = input(3411, [4, 3], dev)
+    val c = input(3412, [4, 3], dev)
+    Ml.manual_seed(3419)
+    check("triplet distance function", m.module(), [a, b, c], [must(m.forward_with(a, b, c, one_minus_cosine))])
+    expect_ok(m.module().eval())
+    val a2 = input(3420, [4, 3], dev)
+    val b2 = input(3421, [4, 3], dev)
+    val c2 = input(3422, [4, 3], dev)
+    Ml.manual_seed(3429)
+    show("triplet distance function eval out0", must(m.forward_with(a2, b2, c2, one_minus_cosine)))
+}
+
+func case_triplet_distance_function_none(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3500)
+    val m = must(MlTripletMarginWithDistanceLoss.new_with(MlTripletMarginWithDistanceLossOptions(MlReduction.None, 1.0, false)))
+    ready(m.module(), "triplet_distance_function_none", read, path, dev)
+    val a = input(3510, [4, 3], dev)
+    val b = input(3511, [4, 3], dev)
+    val c = input(3512, [4, 3], dev)
+    Ml.manual_seed(3519)
+    check("triplet distance function none", m.module(), [a, b, c], [must(m.forward_with(a, b, c, one_minus_cosine))])
+    expect_ok(m.module().eval())
+    val a2 = input(3520, [4, 3], dev)
+    val b2 = input(3521, [4, 3], dev)
+    val c2 = input(3522, [4, 3], dev)
+    Ml.manual_seed(3529)
+    show("triplet distance function none eval out0", must(m.forward_with(a2, b2, c2, one_minus_cosine)))
+}
+
+func case_adaptive_softmax(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3600)
+    val m = must(MlAdaptiveLogSoftmaxWithLoss.new(16, 10, [3, 6]))
+    ready(m.module(), "adaptive_softmax", read, path, dev)
+    val a = input(3610, [5, 16], dev)
+    val b = ints([0, 4, 9, 2, 7], [5], dev)
+    Ml.manual_seed(3619)
+    val r = must(m.forward(a, b))
+    check("adaptive softmax", m.module(), [a, b], [r.output, floats([r.loss], [1], dev)])
+    expect_ok(m.module().eval())
+    val a2 = input(3620, [5, 16], dev)
+    val b2 = ints([0, 4, 9, 2, 7], [5], dev)
+    Ml.manual_seed(3629)
+    val r2 = must(m.forward(a2, b2))
+    show("adaptive softmax eval out0", r2.output)
+    show("adaptive softmax eval out1", floats([r2.loss], [1], dev))
+}
+
+func case_adaptive_softmax_options(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3700)
+    val m = must(MlAdaptiveLogSoftmaxWithLoss.new_with(MlAdaptiveLogSoftmaxWithLossOptions(16, 10, [4, 8], 2.0, true)))
+    ready(m.module(), "adaptive_softmax_options", read, path, dev)
+    val a = input(3710, [5, 16], dev)
+    val b = ints([0, 4, 9, 2, 7], [5], dev)
+    Ml.manual_seed(3719)
+    val r = must(m.forward(a, b))
+    check("adaptive softmax options", m.module(), [a, b], [r.output, floats([r.loss], [1], dev)])
+    expect_ok(m.module().eval())
+    val a2 = input(3720, [5, 16], dev)
+    val b2 = ints([0, 4, 9, 2, 7], [5], dev)
+    Ml.manual_seed(3729)
+    val r2 = must(m.forward(a2, b2))
+    show("adaptive softmax options eval out0", r2.output)
+    show("adaptive softmax options eval out1", floats([r2.loss], [1], dev))
+}
+
+func case_adaptive_softmax_log_prob(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3800)
+    val m = must(MlAdaptiveLogSoftmaxWithLoss.new(16, 10, [3, 6]))
+    ready(m.module(), "adaptive_softmax_log_prob", read, path, dev)
+    val a = input(3810, [5, 16], dev)
+    Ml.manual_seed(3819)
+    val r = must(m.log_prob(a))
+    check("adaptive softmax log_prob", m.module(), [a], [r, must(m.predict(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3820, [5, 16], dev)
+    Ml.manual_seed(3829)
+    val r2 = must(m.log_prob(a2))
+    show("adaptive softmax log_prob eval out0", r2)
+    show("adaptive softmax log_prob eval out1", must(m.predict(a2)))
+}
+
+// Upstream reads log_probs at a target label without checking it; the
+// module refuses a label outside the classes instead.
+func ctc_bad_label(read: Bool, path: String, dev: MlDevice) {
+    val m = must(MlCTCLoss.new())
+    val lp = must(input(9001, [6, 2, 4], dev).log_softmax_int(2))
+    val lengths = ints([6, 5], [2], dev)
+    val counts = ints([3, 2], [2], dev)
+    for label in [4, -1, 400000000] {
+        match m.forward(lp, ints([1, 2, 1, 3, label, 0], [2, 3], dev), lengths, counts) {
+            MlResult.Ok(t) -> println("ctc label {label}: ok")
+            MlResult.Err(e) -> println("ctc label {label}: error {e.kind == MlErrorKind.InvalidArgument}")
+        }
+    }
+    match m.forward(lp, ints([1, 2, 1, 3, 4], [5], dev), lengths, counts) {
+        MlResult.Ok(t) -> println("ctc flat label: ok")
+        MlResult.Err(e) -> println("ctc flat label: error {e.kind == MlErrorKind.InvalidArgument}")
+    }
+}
+
+func main(args: [String]) {
+    if args.len() < 2 {
+        println("usage: more_losses write PATH [DEVICE] | read PATH [DEVICE]")
+        OS.exit(2)
+    }
+    val read = args[0] == "read"
+    val dev = device_of(args)
+    case_bce(read, args[1], dev)
+    case_bce_weight_sum(read, args[1], dev)
+    case_bce_none(read, args[1], dev)
+    case_huber(read, args[1], dev)
+    case_huber_delta(read, args[1], dev)
+    case_smooth_l1(read, args[1], dev)
+    case_smooth_l1_beta(read, args[1], dev)
+    case_kl_div(read, args[1], dev)
+    case_kl_div_batchmean(read, args[1], dev)
+    case_kl_div_sum(read, args[1], dev)
+    case_kl_div_none(read, args[1], dev)
+    case_ctc(read, args[1], dev)
+    case_ctc_padding(read, args[1], dev)
+    case_ctc_options(read, args[1], dev)
+    case_poisson_nll(read, args[1], dev)
+    case_poisson_nll_full(read, args[1], dev)
+    case_cosine_embedding(read, args[1], dev)
+    case_cosine_embedding_margin(read, args[1], dev)
+    case_hinge_embedding(read, args[1], dev)
+    case_hinge_embedding_margin(read, args[1], dev)
+    case_margin_ranking(read, args[1], dev)
+    case_margin_ranking_margin(read, args[1], dev)
+    case_multi_margin(read, args[1], dev)
+    case_multi_margin_weight(read, args[1], dev)
+    case_multilabel_margin(read, args[1], dev)
+    case_multilabel_margin_none(read, args[1], dev)
+    case_multilabel_soft_margin(read, args[1], dev)
+    case_multilabel_soft_margin_weight(read, args[1], dev)
+    case_soft_margin(read, args[1], dev)
+    case_soft_margin_sum(read, args[1], dev)
+    case_triplet_margin(read, args[1], dev)
+    case_triplet_margin_options(read, args[1], dev)
+    case_triplet_distance(read, args[1], dev)
+    case_triplet_distance_function(read, args[1], dev)
+    case_triplet_distance_function_none(read, args[1], dev)
+    case_adaptive_softmax(read, args[1], dev)
+    case_adaptive_softmax_options(read, args[1], dev)
+    case_adaptive_softmax_log_prob(read, args[1], dev)
+    ctc_bad_label(read, args[1], dev)
+    println("live tensors: {Ml.live_tensors()}")
+}

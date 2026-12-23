@@ -1,0 +1,744 @@
+// pools.iron -- the pooling modules against native C++ (#2813).
+//
+// pools_ref.cpp does the same with LibTorch's C++ API: each module is
+// made right after a fixed seed and each input is drawn right after
+// another, so both sides draw the same numbers, and run_frontend.sh checks
+// that the two print the same lines. Every value is printed as its bits:
+// both sides run the same LibTorch kernels on one thread, so any
+// difference is a binding error.
+//
+// For each module: the output, the gradient of every input and of every
+// parameter after backward of the output's sum, and the buffers, in
+// training mode; then the output in evaluation mode.
+//
+// Usage: pools write PATH [DEVICE] | read PATH [DEVICE]. `write` saves
+// each module, right after it is made, to PATH.<case>; `read` makes each
+// module from other seeds and loads that file before running, so the
+// lines of a reading are those of the writing only if save and load carry
+// every parameter and buffer: reading prints what writing prints, which
+// run_frontend.sh checks. DEVICE is cpu (the default) or cuda:N.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> {
+            // A sparse gradient (EmbeddingBag with sparse) has no flat
+            // storage: print it as the dense tensor it stands for.
+            match t.to_dense() {
+                MlResult.Ok(d) -> {
+                    match d.to_floats() {
+                        MlResult.Ok(vs) -> {
+                            for v in vs {
+                                bits.push("{v.to_bits()}")
+                            }
+                        }
+                        MlResult.Err(e2) -> bits.push("error")
+                    }
+                }
+                MlResult.Err(e2) -> bits.push("error")
+            }
+        }
+    }
+    var g = 0
+    if t.requires_grad() {
+        g = 1
+    }
+    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+}
+
+func f32() -> MlTensorOptions {
+    return MlTensorOptions.of(MlDtype.Float32, MlDevice.cpu())
+}
+
+// The seed of a module: another one when reading, so that what is printed
+// comes from the file.
+func made(read: Bool, seed: Int) {
+    if read {
+        Ml.manual_seed(seed + 1000)
+    } else {
+        Ml.manual_seed(seed)
+    }
+}
+
+// A normal input drawn right after seed, with a gradient.
+func input(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.randn_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, with a gradient.
+func unit(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.rand_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, without a gradient.
+func plain(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(Ml.rand_with(sizes, f32())).to(dev))
+}
+
+func ints(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(Ml.from_ints(values, sizes, dev))
+}
+
+func floats(values: [Float], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_floats(values, sizes, dev)).to_device(dev, MlDtype.Float32))
+}
+
+func bools(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_ints(values, sizes, dev)).to_device(dev, MlDtype.Bool))
+}
+
+// Move the module to dev, then save it (write) or load it (read).
+func ready(m: MlModule, name: String, read: Bool, path: String, dev: MlDevice) {
+    expect_ok(m.to(dev))
+    if read {
+        expect_ok(m.load_from("{path}.{name}"))
+    } else {
+        expect_ok(m.save_to("{path}.{name}"))
+    }
+}
+
+// The outputs, then backward of the first one's sum: the gradient of each
+// input and of each parameter, and the buffers.
+func check(label: String, m: MlModule, xs: [Tensor], outs: [Tensor]) {
+    var i = 0
+    for out in outs {
+        show("{label} out{i}", out)
+        i += 1
+    }
+    if outs[0].requires_grad() {
+        expect_ok(must(outs[0].sum()).backward())
+    }
+    i = 0
+    for x in xs {
+        val g = x.grad()
+        if g != null {
+            show("{label} input{i} grad", g)
+        }
+        i += 1
+    }
+    for p in m.named_parameters() {
+        val g = p.tensor.grad()
+        if g != null {
+            show("{label} {p.name} grad", g)
+        }
+    }
+    for b in m.named_buffers() {
+        show("{label} buffer {b.name}", b.tensor)
+    }
+}
+
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func case_adaptive_avg_pool1d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 100)
+    val m = must(MlAdaptiveAvgPool1d.new([4]))
+    ready(m.module(), "adaptive_avg_pool1d", read, path, dev)
+    val a = input(110, [2, 3, 9], dev)
+    Ml.manual_seed(119)
+    check("adaptive avg pool1d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(120, [2, 3, 9], dev)
+    Ml.manual_seed(129)
+    show("adaptive avg pool1d eval out0", must(m.forward(a2)))
+}
+
+func case_adaptive_avg_pool2d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 200)
+    val m = must(MlAdaptiveAvgPool2d.new([3]))
+    ready(m.module(), "adaptive_avg_pool2d", read, path, dev)
+    val a = input(210, [2, 3, 8, 9], dev)
+    Ml.manual_seed(219)
+    check("adaptive avg pool2d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(220, [2, 3, 8, 9], dev)
+    Ml.manual_seed(229)
+    show("adaptive avg pool2d eval out0", must(m.forward(a2)))
+}
+
+func case_adaptive_avg_pool2d_null(read: Bool, path: String, dev: MlDevice) {
+    made(read, 300)
+    val m = must(MlAdaptiveAvgPool2d.new([null, 4]))
+    ready(m.module(), "adaptive_avg_pool2d_null", read, path, dev)
+    val a = input(310, [2, 3, 8, 9], dev)
+    Ml.manual_seed(319)
+    check("adaptive avg pool2d null", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(320, [2, 3, 8, 9], dev)
+    Ml.manual_seed(329)
+    show("adaptive avg pool2d null eval out0", must(m.forward(a2)))
+}
+
+func case_adaptive_avg_pool3d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 400)
+    val m = must(MlAdaptiveAvgPool3d.new([2, null, 3]))
+    ready(m.module(), "adaptive_avg_pool3d", read, path, dev)
+    val a = input(410, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(419)
+    check("adaptive avg pool3d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(420, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(429)
+    show("adaptive avg pool3d eval out0", must(m.forward(a2)))
+}
+
+func case_adaptive_max_pool1d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 500)
+    val m = must(MlAdaptiveMaxPool1d.new([4]))
+    ready(m.module(), "adaptive_max_pool1d", read, path, dev)
+    val a = input(510, [2, 3, 9], dev)
+    Ml.manual_seed(519)
+    check("adaptive max pool1d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(520, [2, 3, 9], dev)
+    Ml.manual_seed(529)
+    show("adaptive max pool1d eval out0", must(m.forward(a2)))
+}
+
+func case_adaptive_max_pool1d_indices(read: Bool, path: String, dev: MlDevice) {
+    made(read, 600)
+    val m = must(MlAdaptiveMaxPool1d.new([4]))
+    ready(m.module(), "adaptive_max_pool1d_indices", read, path, dev)
+    val a = input(610, [2, 3, 9], dev)
+    Ml.manual_seed(619)
+    val r = must(m.forward_with_indices(a))
+    check("adaptive max pool1d indices", m.module(), [a], [r.output, r.indices])
+    expect_ok(m.module().eval())
+    val a2 = input(620, [2, 3, 9], dev)
+    Ml.manual_seed(629)
+    val r2 = must(m.forward_with_indices(a2))
+    show("adaptive max pool1d indices eval out0", r2.output)
+    show("adaptive max pool1d indices eval out1", r2.indices)
+}
+
+func case_adaptive_max_pool2d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 700)
+    val m = must(MlAdaptiveMaxPool2d.new([3, null]))
+    ready(m.module(), "adaptive_max_pool2d", read, path, dev)
+    val a = input(710, [2, 3, 8, 9], dev)
+    Ml.manual_seed(719)
+    check("adaptive max pool2d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(720, [2, 3, 8, 9], dev)
+    Ml.manual_seed(729)
+    show("adaptive max pool2d eval out0", must(m.forward(a2)))
+}
+
+func case_adaptive_max_pool2d_indices(read: Bool, path: String, dev: MlDevice) {
+    made(read, 800)
+    val m = must(MlAdaptiveMaxPool2d.new([3]))
+    ready(m.module(), "adaptive_max_pool2d_indices", read, path, dev)
+    val a = input(810, [2, 3, 8, 9], dev)
+    Ml.manual_seed(819)
+    val r = must(m.forward_with_indices(a))
+    check("adaptive max pool2d indices", m.module(), [a], [r.output, r.indices])
+    expect_ok(m.module().eval())
+    val a2 = input(820, [2, 3, 8, 9], dev)
+    Ml.manual_seed(829)
+    val r2 = must(m.forward_with_indices(a2))
+    show("adaptive max pool2d indices eval out0", r2.output)
+    show("adaptive max pool2d indices eval out1", r2.indices)
+}
+
+func case_adaptive_max_pool3d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 900)
+    val m = must(MlAdaptiveMaxPool3d.new([2]))
+    ready(m.module(), "adaptive_max_pool3d", read, path, dev)
+    val a = input(910, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(919)
+    check("adaptive max pool3d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(920, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(929)
+    show("adaptive max pool3d eval out0", must(m.forward(a2)))
+}
+
+func case_adaptive_max_pool3d_indices(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1000)
+    val m = must(MlAdaptiveMaxPool3d.new([2, 3, null]))
+    ready(m.module(), "adaptive_max_pool3d_indices", read, path, dev)
+    val a = input(1010, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(1019)
+    val r = must(m.forward_with_indices(a))
+    check("adaptive max pool3d indices", m.module(), [a], [r.output, r.indices])
+    expect_ok(m.module().eval())
+    val a2 = input(1020, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(1029)
+    val r2 = must(m.forward_with_indices(a2))
+    show("adaptive max pool3d indices eval out0", r2.output)
+    show("adaptive max pool3d indices eval out1", r2.indices)
+}
+
+func case_avg_pool1d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1100)
+    val m = must(MlAvgPool1d.new([3]))
+    ready(m.module(), "avg_pool1d", read, path, dev)
+    val a = input(1110, [2, 3, 9], dev)
+    Ml.manual_seed(1119)
+    check("avg pool1d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1120, [2, 3, 9], dev)
+    Ml.manual_seed(1129)
+    show("avg pool1d eval out0", must(m.forward(a2)))
+}
+
+func case_avg_pool1d_options(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1200)
+    val m = must(MlAvgPool1d.new_with(MlAvgPool1dOptions([3], [2], [1], true, false)))
+    ready(m.module(), "avg_pool1d_options", read, path, dev)
+    val a = input(1210, [2, 3, 9], dev)
+    Ml.manual_seed(1219)
+    check("avg pool1d options", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1220, [2, 3, 9], dev)
+    Ml.manual_seed(1229)
+    show("avg pool1d options eval out0", must(m.forward(a2)))
+}
+
+func case_avg_pool3d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1300)
+    val m = must(MlAvgPool3d.new([2]))
+    ready(m.module(), "avg_pool3d", read, path, dev)
+    val a = input(1310, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(1319)
+    check("avg pool3d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1320, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(1329)
+    show("avg pool3d eval out0", must(m.forward(a2)))
+}
+
+func case_avg_pool3d_options(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1400)
+    val m = must(MlAvgPool3d.new_with(MlAvgPool3dOptions([2, 3, 2], [1, 2, 2], [1, 1, 0], true, false, 5)))
+    ready(m.module(), "avg_pool3d_options", read, path, dev)
+    val a = input(1410, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(1419)
+    check("avg pool3d options", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1420, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(1429)
+    show("avg pool3d options eval out0", must(m.forward(a2)))
+}
+
+func case_max_pool1d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1500)
+    val m = must(MlMaxPool1d.new([3]))
+    ready(m.module(), "max_pool1d", read, path, dev)
+    val a = input(1510, [2, 3, 9], dev)
+    Ml.manual_seed(1519)
+    check("max pool1d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1520, [2, 3, 9], dev)
+    Ml.manual_seed(1529)
+    show("max pool1d eval out0", must(m.forward(a2)))
+}
+
+func case_max_pool1d_indices(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1600)
+    val m = must(MlMaxPool1d.new_with(MlMaxPool1dOptions([3], [2], [1], [2], true)))
+    ready(m.module(), "max_pool1d_indices", read, path, dev)
+    val a = input(1610, [2, 3, 9], dev)
+    Ml.manual_seed(1619)
+    val r = must(m.forward_with_indices(a))
+    check("max pool1d indices", m.module(), [a], [r.output, r.indices])
+    expect_ok(m.module().eval())
+    val a2 = input(1620, [2, 3, 9], dev)
+    Ml.manual_seed(1629)
+    val r2 = must(m.forward_with_indices(a2))
+    show("max pool1d indices eval out0", r2.output)
+    show("max pool1d indices eval out1", r2.indices)
+}
+
+func case_max_pool2d_indices(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1700)
+    val m = must(MlMaxPool2d.new_with(MlMaxPool2dOptions([2, 3], [2], [1], [1], false)))
+    ready(m.module(), "max_pool2d_indices", read, path, dev)
+    val a = input(1710, [2, 3, 8, 9], dev)
+    Ml.manual_seed(1719)
+    val r = must(m.forward_with_indices(a))
+    check("max pool2d indices", m.module(), [a], [r.output, r.indices])
+    expect_ok(m.module().eval())
+    val a2 = input(1720, [2, 3, 8, 9], dev)
+    Ml.manual_seed(1729)
+    val r2 = must(m.forward_with_indices(a2))
+    show("max pool2d indices eval out0", r2.output)
+    show("max pool2d indices eval out1", r2.indices)
+}
+
+func case_max_pool3d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1800)
+    val m = must(MlMaxPool3d.new([2]))
+    ready(m.module(), "max_pool3d", read, path, dev)
+    val a = input(1810, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(1819)
+    check("max pool3d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(1820, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(1829)
+    show("max pool3d eval out0", must(m.forward(a2)))
+}
+
+func case_max_pool3d_indices(read: Bool, path: String, dev: MlDevice) {
+    made(read, 1900)
+    val m = must(MlMaxPool3d.new_with(MlMaxPool3dOptions([2, 3, 2], [1, 2, 2], [1, 1, 0], [1], true)))
+    ready(m.module(), "max_pool3d_indices", read, path, dev)
+    val a = input(1910, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(1919)
+    val r = must(m.forward_with_indices(a))
+    check("max pool3d indices", m.module(), [a], [r.output, r.indices])
+    expect_ok(m.module().eval())
+    val a2 = input(1920, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(1929)
+    val r2 = must(m.forward_with_indices(a2))
+    show("max pool3d indices eval out0", r2.output)
+    show("max pool3d indices eval out1", r2.indices)
+}
+
+func case_max_unpool1d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2000)
+    val m = must(MlMaxUnpool1d.new([2]))
+    ready(m.module(), "max_unpool1d", read, path, dev)
+    val mp = must(MlMaxPool1d.new([2]))
+    val a = input(2010, [2, 3, 8], dev)
+    Ml.manual_seed(2019)
+    check("max unpool1d", m.module(), [a], [must(m.forward(must(mp.forward_with_indices(a)).output, must(mp.forward_with_indices(a)).indices))])
+    expect_ok(m.module().eval())
+    val a2 = input(2020, [2, 3, 8], dev)
+    Ml.manual_seed(2029)
+    show("max unpool1d eval out0", must(m.forward(must(mp.forward_with_indices(a2)).output, must(mp.forward_with_indices(a2)).indices)))
+}
+
+func case_max_unpool2d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2100)
+    val m = must(MlMaxUnpool2d.new([2]))
+    ready(m.module(), "max_unpool2d", read, path, dev)
+    val mp = must(MlMaxPool2d.new([2]))
+    val a = input(2110, [2, 3, 6, 8], dev)
+    Ml.manual_seed(2119)
+    check("max unpool2d", m.module(), [a], [must(m.forward(must(mp.forward_with_indices(a)).output, must(mp.forward_with_indices(a)).indices))])
+    expect_ok(m.module().eval())
+    val a2 = input(2120, [2, 3, 6, 8], dev)
+    Ml.manual_seed(2129)
+    show("max unpool2d eval out0", must(m.forward(must(mp.forward_with_indices(a2)).output, must(mp.forward_with_indices(a2)).indices)))
+}
+
+func case_max_unpool3d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2200)
+    val m = must(MlMaxUnpool3d.new([2]))
+    ready(m.module(), "max_unpool3d", read, path, dev)
+    val mp = must(MlMaxPool3d.new([2]))
+    val a = input(2210, [1, 2, 4, 6, 4], dev)
+    Ml.manual_seed(2219)
+    check("max unpool3d", m.module(), [a], [must(m.forward(must(mp.forward_with_indices(a)).output, must(mp.forward_with_indices(a)).indices))])
+    expect_ok(m.module().eval())
+    val a2 = input(2220, [1, 2, 4, 6, 4], dev)
+    Ml.manual_seed(2229)
+    show("max unpool3d eval out0", must(m.forward(must(mp.forward_with_indices(a2)).output, must(mp.forward_with_indices(a2)).indices)))
+}
+
+func case_max_pool3d_dilation(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2300)
+    val m = must(MlMaxPool3d.new_with(MlMaxPool3dOptions([2], [1], [0], [2, 1, 3], false)))
+    ready(m.module(), "max_pool3d_dilation", read, path, dev)
+    val a = input(2310, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(2319)
+    check("max pool3d dilation", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(2320, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(2329)
+    show("max pool3d dilation eval out0", must(m.forward(a2)))
+}
+
+func case_max_unpool1d_stride_padding(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2400)
+    val m = must(MlMaxUnpool1d.new_with(MlMaxUnpool1dOptions([3], [2], [1])))
+    ready(m.module(), "max_unpool1d_stride_padding", read, path, dev)
+    val mp = must(MlMaxPool1d.new_with(MlMaxPool1dOptions([3], [2], [1], [1], false)))
+    val a = input(2410, [2, 3, 9], dev)
+    Ml.manual_seed(2419)
+    check("max unpool1d stride padding", m.module(), [a], [must(m.forward(must(mp.forward_with_indices(a)).output, must(mp.forward_with_indices(a)).indices))])
+    expect_ok(m.module().eval())
+    val a2 = input(2420, [2, 3, 9], dev)
+    Ml.manual_seed(2429)
+    show("max unpool1d stride padding eval out0", must(m.forward(must(mp.forward_with_indices(a2)).output, must(mp.forward_with_indices(a2)).indices)))
+}
+
+func case_max_unpool3d_stride_padding(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2500)
+    val m = must(MlMaxUnpool3d.new_with(MlMaxUnpool3dOptions([3], [2], [1])))
+    ready(m.module(), "max_unpool3d_stride_padding", read, path, dev)
+    val mp = must(MlMaxPool3d.new_with(MlMaxPool3dOptions([3], [2], [1], [1], false)))
+    val a = input(2510, [1, 2, 5, 7, 5], dev)
+    Ml.manual_seed(2519)
+    check("max unpool3d stride padding", m.module(), [a], [must(m.forward(must(mp.forward_with_indices(a)).output, must(mp.forward_with_indices(a)).indices))])
+    expect_ok(m.module().eval())
+    val a2 = input(2520, [1, 2, 5, 7, 5], dev)
+    Ml.manual_seed(2529)
+    show("max unpool3d stride padding eval out0", must(m.forward(must(mp.forward_with_indices(a2)).output, must(mp.forward_with_indices(a2)).indices)))
+}
+
+func case_max_unpool1d_size(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2600)
+    val m = must(MlMaxUnpool1d.new_with(MlMaxUnpool1dOptions([2], [2], [0])))
+    ready(m.module(), "max_unpool1d_size", read, path, dev)
+    val mp = must(MlMaxPool1d.new([2]))
+    val a = input(2610, [2, 3, 9], dev)
+    Ml.manual_seed(2619)
+    check("max unpool1d size", m.module(), [a], [must(m.forward_with(must(mp.forward_with_indices(a)).output, must(mp.forward_with_indices(a)).indices, [2, 3, 9]))])
+    expect_ok(m.module().eval())
+    val a2 = input(2620, [2, 3, 9], dev)
+    Ml.manual_seed(2629)
+    show("max unpool1d size eval out0", must(m.forward_with(must(mp.forward_with_indices(a2)).output, must(mp.forward_with_indices(a2)).indices, [2, 3, 9])))
+}
+
+func case_max_unpool2d_size(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2700)
+    val m = must(MlMaxUnpool2d.new_with(MlMaxUnpool2dOptions([2], [2], [0])))
+    ready(m.module(), "max_unpool2d_size", read, path, dev)
+    val mp = must(MlMaxPool2d.new([2]))
+    val a = input(2710, [2, 3, 7, 9], dev)
+    Ml.manual_seed(2719)
+    check("max unpool2d size", m.module(), [a], [must(m.forward_with(must(mp.forward_with_indices(a)).output, must(mp.forward_with_indices(a)).indices, [2, 3, 7, 9]))])
+    expect_ok(m.module().eval())
+    val a2 = input(2720, [2, 3, 7, 9], dev)
+    Ml.manual_seed(2729)
+    show("max unpool2d size eval out0", must(m.forward_with(must(mp.forward_with_indices(a2)).output, must(mp.forward_with_indices(a2)).indices, [2, 3, 7, 9])))
+}
+
+func case_max_unpool3d_size(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2800)
+    val m = must(MlMaxUnpool3d.new_with(MlMaxUnpool3dOptions([2], [2], [0])))
+    ready(m.module(), "max_unpool3d_size", read, path, dev)
+    val mp = must(MlMaxPool3d.new([2]))
+    val a = input(2810, [1, 2, 5, 7, 5], dev)
+    Ml.manual_seed(2819)
+    check("max unpool3d size", m.module(), [a], [must(m.forward_with(must(mp.forward_with_indices(a)).output, must(mp.forward_with_indices(a)).indices, [1, 2, 5, 7, 5]))])
+    expect_ok(m.module().eval())
+    val a2 = input(2820, [1, 2, 5, 7, 5], dev)
+    Ml.manual_seed(2829)
+    show("max unpool3d size eval out0", must(m.forward_with(must(mp.forward_with_indices(a2)).output, must(mp.forward_with_indices(a2)).indices, [1, 2, 5, 7, 5])))
+}
+
+func case_lp_pool1d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 2900)
+    val m = must(MlLPPool1d.new(2.0, [2]))
+    ready(m.module(), "lp_pool1d", read, path, dev)
+    val a = unit(2910, [2, 3, 9], dev)
+    Ml.manual_seed(2919)
+    check("lp pool1d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = unit(2920, [2, 3, 9], dev)
+    Ml.manual_seed(2929)
+    show("lp pool1d eval out0", must(m.forward(a2)))
+}
+
+func case_lp_pool1d_options(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3000)
+    val m = must(MlLPPool1d.new_with(MlLPPool1dOptions(3.0, [3], [2], true)))
+    ready(m.module(), "lp_pool1d_options", read, path, dev)
+    val a = unit(3010, [2, 3, 9], dev)
+    Ml.manual_seed(3019)
+    check("lp pool1d options", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = unit(3020, [2, 3, 9], dev)
+    Ml.manual_seed(3029)
+    show("lp pool1d options eval out0", must(m.forward(a2)))
+}
+
+func case_lp_pool2d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3100)
+    val m = must(MlLPPool2d.new(2.0, [2]))
+    ready(m.module(), "lp_pool2d", read, path, dev)
+    val a = unit(3110, [2, 3, 8, 9], dev)
+    Ml.manual_seed(3119)
+    check("lp pool2d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = unit(3120, [2, 3, 8, 9], dev)
+    Ml.manual_seed(3129)
+    show("lp pool2d eval out0", must(m.forward(a2)))
+}
+
+func case_lp_pool2d_options(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3200)
+    val m = must(MlLPPool2d.new_with(MlLPPool2dOptions(3.0, [3], [2], true)))
+    ready(m.module(), "lp_pool2d_options", read, path, dev)
+    val a = unit(3210, [2, 3, 8, 9], dev)
+    Ml.manual_seed(3219)
+    check("lp pool2d options", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = unit(3220, [2, 3, 8, 9], dev)
+    Ml.manual_seed(3229)
+    show("lp pool2d options eval out0", must(m.forward(a2)))
+}
+
+func case_lp_pool3d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3300)
+    val m = must(MlLPPool3d.new(2.0, [2]))
+    ready(m.module(), "lp_pool3d", read, path, dev)
+    val a = unit(3310, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(3319)
+    check("lp pool3d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = unit(3320, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(3329)
+    show("lp pool3d eval out0", must(m.forward(a2)))
+}
+
+func case_lp_pool3d_options(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3400)
+    val m = must(MlLPPool3d.new_with(MlLPPool3dOptions(3.0, [3], [2], true)))
+    ready(m.module(), "lp_pool3d_options", read, path, dev)
+    val a = unit(3410, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(3419)
+    check("lp pool3d options", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = unit(3420, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(3429)
+    show("lp pool3d options eval out0", must(m.forward(a2)))
+}
+
+func case_fractional_max_pool2d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3500)
+    val m = must(MlFractionalMaxPool2d.new_with(MlFractionalMaxPool2dOptions([2], [4, 5], [])))
+    ready(m.module(), "fractional_max_pool2d", read, path, dev)
+    val a = input(3510, [2, 3, 8, 9], dev)
+    Ml.manual_seed(3519)
+    check("fractional max pool2d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3520, [2, 3, 8, 9], dev)
+    Ml.manual_seed(3529)
+    show("fractional max pool2d eval out0", must(m.forward(a2)))
+}
+
+func case_fractional_max_pool2d_ratio(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3600)
+    val m = must(MlFractionalMaxPool2d.new_with(MlFractionalMaxPool2dOptions([2, 3], [], [0.5])))
+    ready(m.module(), "fractional_max_pool2d_ratio", read, path, dev)
+    val a = input(3610, [2, 3, 8, 9], dev)
+    Ml.manual_seed(3619)
+    val r = must(m.forward_with_indices(a))
+    check("fractional max pool2d ratio", m.module(), [a], [r.output, r.indices])
+    expect_ok(m.module().eval())
+    val a2 = input(3620, [2, 3, 8, 9], dev)
+    Ml.manual_seed(3629)
+    val r2 = must(m.forward_with_indices(a2))
+    show("fractional max pool2d ratio eval out0", r2.output)
+    show("fractional max pool2d ratio eval out1", r2.indices)
+}
+
+func case_fractional_max_pool3d(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3700)
+    val m = must(MlFractionalMaxPool3d.new_with(MlFractionalMaxPool3dOptions([2], [3], [])))
+    ready(m.module(), "fractional_max_pool3d", read, path, dev)
+    val a = input(3710, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(3719)
+    check("fractional max pool3d", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(3720, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(3729)
+    show("fractional max pool3d eval out0", must(m.forward(a2)))
+}
+
+func case_fractional_max_pool3d_ratio(read: Bool, path: String, dev: MlDevice) {
+    made(read, 3800)
+    val m = must(MlFractionalMaxPool3d.new_with(MlFractionalMaxPool3dOptions([2], [], [0.5, 0.6, 0.7])))
+    ready(m.module(), "fractional_max_pool3d_ratio", read, path, dev)
+    val a = input(3810, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(3819)
+    val r = must(m.forward_with_indices(a))
+    check("fractional max pool3d ratio", m.module(), [a], [r.output, r.indices])
+    expect_ok(m.module().eval())
+    val a2 = input(3820, [1, 2, 6, 7, 8], dev)
+    Ml.manual_seed(3829)
+    val r2 = must(m.forward_with_indices(a2))
+    show("fractional max pool3d ratio eval out0", r2.output)
+    show("fractional max pool3d ratio eval out1", r2.indices)
+}
+
+func main(args: [String]) {
+    if args.len() < 2 {
+        println("usage: pools write PATH [DEVICE] | read PATH [DEVICE]")
+        OS.exit(2)
+    }
+    val read = args[0] == "read"
+    val dev = device_of(args)
+    case_adaptive_avg_pool1d(read, args[1], dev)
+    case_adaptive_avg_pool2d(read, args[1], dev)
+    case_adaptive_avg_pool2d_null(read, args[1], dev)
+    case_adaptive_avg_pool3d(read, args[1], dev)
+    case_adaptive_max_pool1d(read, args[1], dev)
+    case_adaptive_max_pool1d_indices(read, args[1], dev)
+    case_adaptive_max_pool2d(read, args[1], dev)
+    case_adaptive_max_pool2d_indices(read, args[1], dev)
+    case_adaptive_max_pool3d(read, args[1], dev)
+    case_adaptive_max_pool3d_indices(read, args[1], dev)
+    case_avg_pool1d(read, args[1], dev)
+    case_avg_pool1d_options(read, args[1], dev)
+    case_avg_pool3d(read, args[1], dev)
+    case_avg_pool3d_options(read, args[1], dev)
+    case_max_pool1d(read, args[1], dev)
+    case_max_pool1d_indices(read, args[1], dev)
+    case_max_pool2d_indices(read, args[1], dev)
+    case_max_pool3d(read, args[1], dev)
+    case_max_pool3d_indices(read, args[1], dev)
+    case_max_unpool1d(read, args[1], dev)
+    case_max_unpool2d(read, args[1], dev)
+    case_max_unpool3d(read, args[1], dev)
+    case_max_pool3d_dilation(read, args[1], dev)
+    case_max_unpool1d_stride_padding(read, args[1], dev)
+    case_max_unpool3d_stride_padding(read, args[1], dev)
+    case_max_unpool1d_size(read, args[1], dev)
+    case_max_unpool2d_size(read, args[1], dev)
+    case_max_unpool3d_size(read, args[1], dev)
+    case_lp_pool1d(read, args[1], dev)
+    case_lp_pool1d_options(read, args[1], dev)
+    case_lp_pool2d(read, args[1], dev)
+    case_lp_pool2d_options(read, args[1], dev)
+    case_lp_pool3d(read, args[1], dev)
+    case_lp_pool3d_options(read, args[1], dev)
+    case_fractional_max_pool2d(read, args[1], dev)
+    case_fractional_max_pool2d_ratio(read, args[1], dev)
+    case_fractional_max_pool3d(read, args[1], dev)
+    case_fractional_max_pool3d_ratio(read, args[1], dev)
+    println("live tensors: {Ml.live_tensors()}")
+}

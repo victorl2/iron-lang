@@ -1,0 +1,357 @@
+// containers.iron -- MlModuleList, MlModuleDict, MlParameterList, MlParameterDict, MlFunctional and layer() against native C++ (#2813).
+//
+// containers_ref.cpp does the same with LibTorch's C++ API: each module is
+// made right after a fixed seed and each input is drawn right after
+// another, so both sides draw the same numbers, and run_frontend.sh checks
+// that the two print the same lines. Every value is printed as its bits:
+// both sides run the same LibTorch kernels on one thread, so any
+// difference is a binding error.
+//
+// For each module: the output, the gradient of every input and of every
+// parameter after backward of the output's sum, and the buffers, in
+// training mode; then the output in evaluation mode.
+//
+// Usage: containers write PATH [DEVICE] | read PATH [DEVICE]. `write` saves
+// each module, right after it is made, to PATH.<case>; `read` makes each
+// module from other seeds and loads that file before running, so the
+// lines of a reading are those of the writing only if save and load carry
+// every parameter and buffer: reading prints what writing prints, which
+// run_frontend.sh checks. DEVICE is cpu (the default) or cuda:N.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> {
+            // A sparse gradient (EmbeddingBag with sparse) has no flat
+            // storage: print it as the dense tensor it stands for.
+            match t.to_dense() {
+                MlResult.Ok(d) -> {
+                    match d.to_floats() {
+                        MlResult.Ok(vs) -> {
+                            for v in vs {
+                                bits.push("{v.to_bits()}")
+                            }
+                        }
+                        MlResult.Err(e2) -> bits.push("error")
+                    }
+                }
+                MlResult.Err(e2) -> bits.push("error")
+            }
+        }
+    }
+    var g = 0
+    if t.requires_grad() {
+        g = 1
+    }
+    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+}
+
+func f32() -> MlTensorOptions {
+    return MlTensorOptions.of(MlDtype.Float32, MlDevice.cpu())
+}
+
+// The seed of a module: another one when reading, so that what is printed
+// comes from the file.
+func made(read: Bool, seed: Int) {
+    if read {
+        Ml.manual_seed(seed + 1000)
+    } else {
+        Ml.manual_seed(seed)
+    }
+}
+
+// A normal input drawn right after seed, with a gradient.
+func input(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.randn_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, with a gradient.
+func unit(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.rand_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, without a gradient.
+func plain(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(Ml.rand_with(sizes, f32())).to(dev))
+}
+
+func ints(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(Ml.from_ints(values, sizes, dev))
+}
+
+func floats(values: [Float], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_floats(values, sizes, dev)).to_device(dev, MlDtype.Float32))
+}
+
+func bools(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_ints(values, sizes, dev)).to_device(dev, MlDtype.Bool))
+}
+
+// Move the module to dev, then save it (write) or load it (read).
+func ready(m: MlModule, name: String, read: Bool, path: String, dev: MlDevice) {
+    expect_ok(m.to(dev))
+    if read {
+        expect_ok(m.load_from("{path}.{name}"))
+    } else {
+        expect_ok(m.save_to("{path}.{name}"))
+    }
+}
+
+// The outputs, then backward of the first one's sum: the gradient of each
+// input and of each parameter, and the buffers.
+func check(label: String, m: MlModule, xs: [Tensor], outs: [Tensor]) {
+    var i = 0
+    for out in outs {
+        show("{label} out{i}", out)
+        i += 1
+    }
+    if outs[0].requires_grad() {
+        expect_ok(must(outs[0].sum()).backward())
+    }
+    i = 0
+    for x in xs {
+        val g = x.grad()
+        if g != null {
+            show("{label} input{i} grad", g)
+        }
+        i += 1
+    }
+    for p in m.named_parameters() {
+        val g = p.tensor.grad()
+        if g != null {
+            show("{label} {p.name} grad", g)
+        }
+    }
+    for b in m.named_buffers() {
+        show("{label} buffer {b.name}", b.tensor)
+    }
+}
+
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func names(label: String, m: MlModule) {
+    var ps: [String] = []
+    for p in m.named_parameters() {
+        ps.push(p.name)
+    }
+    var cs: [String] = []
+    for c in m.named_children() {
+        cs.push(c.name)
+    }
+    println("{label}: parameters=[{",".join(ps)}] children=[{",".join(cs)}]")
+}
+
+// A model that keeps its layers in a list and calls them from a readonly
+// forward.
+object Stack impl MlLayer {
+    val core: MlModule
+    val blocks: MlModuleList
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        var y = x
+        for layer in self.blocks.layers {
+            match layer.forward(y) {
+                MlResult.Ok(t) -> {
+                    y = t
+                }
+                MlResult.Err(e) -> {
+                    val err: MlResult[Tensor] = MlResult.Err(e)
+                    return err
+                }
+            }
+        }
+        val ok: MlResult[Tensor] = MlResult.Ok(y)
+        return ok
+    }
+}
+
+func halve(x: Tensor) -> MlResult[Tensor] {
+    return x.mul_scalar(MlScalar.float(0.5))
+}
+
+func module_list(read: Bool, path: String, dev: MlDevice) {
+    made(read, 100)
+    var blocks = MlModuleList.new()
+    println("module list empty: {blocks.is_empty()} {blocks.len()}")
+    expect_ok(blocks.push(must(MlLinear.new(4, 3))))
+    val rest: [MlLayer] = [must(MlSiLU.new()).layer(), must(MlLinear.new(3, 2))]
+    expect_ok(blocks.extend(rest))
+    println("module list: {blocks.is_empty()} {blocks.len()} {blocks.get(1) != null} {blocks.get(3) != null}")
+    val core = MlModule.new("Stack")
+    expect_ok(core.register_module("blocks", blocks.module()))
+    val net = Stack(core, blocks.copy())
+    names("module list", net.module())
+    ready(net.module(), "module_list", read, path, dev)
+    val x = input(101, [5, 4], dev)
+    check("module list", net.module(), [x], [must(net.forward(x))])
+    val first = blocks.get(0)
+    if first != null {
+        show("module list first", must(first.forward(input(102, [1, 4], dev))))
+    }
+}
+
+func module_dict(read: Bool, path: String, dev: MlDevice) {
+    made(read, 200)
+    var heads = MlModuleDict.new()
+    expect_ok(heads.insert("up", must(MlLinear.new(3, 5))))
+    expect_ok(heads.insert("act", must(MlReLU6.new()).layer()))
+    expect_ok(heads.insert("down", must(MlLinear.new(5, 2))))
+    val again = heads.insert("up", must(MlLinear.new(3, 5)))
+    println("module dict: {heads.len()} {heads.is_empty()} {heads.contains("act")} {heads.contains("none")} {",".join(heads.keys())} {again != null}")
+    names("module dict", heads.module())
+    ready(heads.module(), "module_dict", read, path, dev)
+    val x = input(201, [4, 3], dev)
+    var y = x
+    for key in heads.keys() {
+        val layer = heads.get(key)
+        if layer != null {
+            y = must(layer.forward(y))
+        }
+    }
+    check("module dict", heads.module(), [x], [y])
+    val i = heads.index_of("down")
+    if i != null {
+        println("module dict index: {i} {heads.index_of("none") == null}")
+    }
+}
+
+func parameter_list(read: Bool, path: String, dev: MlDevice) {
+    made(read, 300)
+    var ps = MlParameterList.new()
+    println("parameter list empty: {ps.is_empty()} {ps.len()}")
+    val w = must(ps.append(must(must(Ml.randn_with([3, 2], f32())).requires_grad_())))
+    val frozen = must(ps.append(must(Ml.rand_with([2], f32()))))
+    println("parameter list: {ps.is_empty()} {ps.len()} {w.requires_grad()} {frozen.requires_grad()} {ps.get(2) == null}")
+    names("parameter list", ps.module())
+    ready(ps.module(), "parameter_list", read, path, dev)
+    val x = input(301, [4, 3], dev)
+    val p0 = ps.get(0)
+    val p1 = ps.get(1)
+    if p0 != null and p1 != null {
+        check("parameter list", ps.module(), [x], [must(must(x.matmul(p0)).add_tensor(p1))])
+        show("parameter list 0", p0)
+        show("parameter list 1", p1)
+    }
+}
+
+func parameter_dict(read: Bool, path: String, dev: MlDevice) {
+    made(read, 400)
+    val ps = MlParameterDict.new()
+    println("parameter dict empty: {ps.is_empty()} {ps.len()}")
+    val w = must(ps.insert("weight", must(must(Ml.randn_with([3, 2], f32())).requires_grad_())))
+    val b = must(ps.insert("bias", must(Ml.rand_with([2], f32()))))
+    var dup = false
+    match ps.insert("bias", must(Ml.rand_with([2], f32()))) {
+        MlResult.Ok(t) -> {
+        }
+        MlResult.Err(e) -> {
+            dup = true
+        }
+    }
+    println("parameter dict: {ps.is_empty()} {ps.len()} {ps.contains("weight")} {ps.contains("none")} {",".join(ps.keys())} {ps.values().len()} {dup}")
+    names("parameter dict", ps.module())
+    ready(ps.module(), "parameter_dict", read, path, dev)
+    val x = input(401, [4, 3], dev)
+    val p0 = ps.get("weight")
+    val p1 = ps.get("bias")
+    if p0 != null and p1 != null {
+        check("parameter dict", ps.module(), [x], [must(must(x.matmul(p0)).add_tensor(p1))])
+    }
+    println("parameter dict missing: {ps.get("none") == null}")
+}
+
+func functional(read: Bool, path: String, dev: MlDevice) {
+    val relu = must(MlFunctional.new(func(x: Tensor) -> MlResult[Tensor] {
+        return x.relu()
+    }))
+    val half = must(MlFunctional.new(halve))
+    names("functional", relu.module())
+    ready(relu.module(), "functional", read, path, dev)
+    val x = input(501, [3, 4], dev)
+    check("functional", relu.module(), [x], [must(half.forward(must(relu.forward(x))))])
+}
+
+// The modules that are not MlLayer objects themselves, in an MlSequential
+// through layer().
+func sequential(read: Bool, path: String, dev: MlDevice) {
+    made(read, 600)
+    var seq = MlSequential.new()
+    expect_ok(seq.push(must(MlConvTranspose1d.new(2, 3, [3])).layer()))
+    expect_ok(seq.push(must(MlELU.new()).layer()))
+    expect_ok(seq.push(must(MlInstanceNorm1d.new_with(MlInstanceNorm1dOptions(3, 0.00001, 0.1, true, true))).layer()))
+    expect_ok(seq.push(must(MlAdaptiveAvgPool1d.new([4])).layer()))
+    expect_ok(seq.push(must(MlFlatten.new())))
+    expect_ok(seq.push(must(MlFunctional.new(halve))))
+    expect_ok(seq.push(must(MlLinear.new(12, 2))))
+    names("sequential", seq.module())
+    ready(seq.module(), "sequential", read, path, dev)
+    val x = input(601, [2, 2, 5], dev)
+    check("sequential", seq.module(), [x], [must(seq.forward(x))])
+    expect_ok(seq.eval())
+    show("sequential eval", must(seq.forward(input(602, [2, 2, 5], dev))))
+    val act = must(MlELU.new())
+    val layer = act.layer()
+    println("layer shares the module: {layer.module().name() == act.module().name()} {layer.is_training()}")
+    expect_ok(layer.eval())
+    println("layer shares the mode: {act.module().is_training()}")
+}
+
+func main(args: [String]) {
+    if args.len() < 2 {
+        println("usage: containers write PATH [DEVICE] | read PATH [DEVICE]")
+        OS.exit(2)
+    }
+    val read = args[0] == "read"
+    val dev = device_of(args)
+    module_list(read, args[1], dev)
+    module_dict(read, args[1], dev)
+    parameter_list(read, args[1], dev)
+    parameter_dict(read, args[1], dev)
+    functional(read, args[1], dev)
+    sequential(read, args[1], dev)
+    println("live tensors: {Ml.live_tensors()}")
+}

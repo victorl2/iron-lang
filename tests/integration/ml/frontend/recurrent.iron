@@ -1,0 +1,353 @@
+// recurrent.iron -- MlRNN and the recurrent cells against native C++ (#2813).
+//
+// recurrent_ref.cpp does the same with LibTorch's C++ API: each module is
+// made right after a fixed seed and each input is drawn right after
+// another, so both sides draw the same numbers, and run_frontend.sh checks
+// that the two print the same lines. Every value is printed as its bits:
+// both sides run the same LibTorch kernels on one thread, so any
+// difference is a binding error.
+//
+// For each module: the output, the gradient of every input and of every
+// parameter after backward of the output's sum, and the buffers, in
+// training mode; then the output in evaluation mode.
+//
+// Usage: recurrent write PATH [DEVICE] | read PATH [DEVICE]. `write` saves
+// each module, right after it is made, to PATH.<case>; `read` makes each
+// module from other seeds and loads that file before running, so the
+// lines of a reading are those of the writing only if save and load carry
+// every parameter and buffer: reading prints what writing prints, which
+// run_frontend.sh checks. DEVICE is cpu (the default) or cuda:N.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> {
+            // A sparse gradient (EmbeddingBag with sparse) has no flat
+            // storage: print it as the dense tensor it stands for.
+            match t.to_dense() {
+                MlResult.Ok(d) -> {
+                    match d.to_floats() {
+                        MlResult.Ok(vs) -> {
+                            for v in vs {
+                                bits.push("{v.to_bits()}")
+                            }
+                        }
+                        MlResult.Err(e2) -> bits.push("error")
+                    }
+                }
+                MlResult.Err(e2) -> bits.push("error")
+            }
+        }
+    }
+    var g = 0
+    if t.requires_grad() {
+        g = 1
+    }
+    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+}
+
+func f32() -> MlTensorOptions {
+    return MlTensorOptions.of(MlDtype.Float32, MlDevice.cpu())
+}
+
+// The seed of a module: another one when reading, so that what is printed
+// comes from the file.
+func made(read: Bool, seed: Int) {
+    if read {
+        Ml.manual_seed(seed + 1000)
+    } else {
+        Ml.manual_seed(seed)
+    }
+}
+
+// A normal input drawn right after seed, with a gradient.
+func input(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.randn_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, with a gradient.
+func unit(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(must(Ml.rand_with(sizes, f32())).to(dev)).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, without a gradient.
+func plain(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(Ml.rand_with(sizes, f32())).to(dev))
+}
+
+func ints(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(Ml.from_ints(values, sizes, dev))
+}
+
+func floats(values: [Float], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_floats(values, sizes, dev)).to_device(dev, MlDtype.Float32))
+}
+
+func bools(values: [Int], sizes: [Int], dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_ints(values, sizes, dev)).to_device(dev, MlDtype.Bool))
+}
+
+// Move the module to dev, then save it (write) or load it (read).
+func ready(m: MlModule, name: String, read: Bool, path: String, dev: MlDevice) {
+    expect_ok(m.to(dev))
+    if read {
+        expect_ok(m.load_from("{path}.{name}"))
+    } else {
+        expect_ok(m.save_to("{path}.{name}"))
+    }
+}
+
+// The outputs, then backward of the first one's sum: the gradient of each
+// input and of each parameter, and the buffers.
+func check(label: String, m: MlModule, xs: [Tensor], outs: [Tensor]) {
+    var i = 0
+    for out in outs {
+        show("{label} out{i}", out)
+        i += 1
+    }
+    if outs[0].requires_grad() {
+        expect_ok(must(outs[0].sum()).backward())
+    }
+    i = 0
+    for x in xs {
+        val g = x.grad()
+        if g != null {
+            show("{label} input{i} grad", g)
+        }
+        i += 1
+    }
+    for p in m.named_parameters() {
+        val g = p.tensor.grad()
+        if g != null {
+            show("{label} {p.name} grad", g)
+        }
+    }
+    for b in m.named_buffers() {
+        show("{label} buffer {b.name}", b.tensor)
+    }
+}
+
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func case_rnn(read: Bool, path: String, dev: MlDevice) {
+    made(read, 100)
+    val m = must(MlRNN.new(4, 3))
+    ready(m.module(), "rnn", read, path, dev)
+    val a = input(110, [5, 2, 4], dev)
+    Ml.manual_seed(119)
+    val r = must(m.forward(a))
+    check("rnn", m.module(), [a], [r.output, r.h])
+    expect_ok(m.module().eval())
+    val a2 = input(120, [5, 2, 4], dev)
+    Ml.manual_seed(129)
+    val r2 = must(m.forward(a2))
+    show("rnn eval out0", r2.output)
+    show("rnn eval out1", r2.h)
+}
+
+func case_rnn_relu(read: Bool, path: String, dev: MlDevice) {
+    made(read, 200)
+    val m = must(MlRNN.new_with(MlRNNOptions(4, 3, 2, MlRNNNonlinearity.ReLU, true, true, 0.25, true)))
+    ready(m.module(), "rnn_relu", read, path, dev)
+    val a = input(210, [2, 5, 4], dev)
+    val b = input(211, [4, 2, 3], dev)
+    Ml.manual_seed(219)
+    val r = must(m.forward_from(a, b))
+    check("rnn relu", m.module(), [a, b], [r.output, r.h])
+    expect_ok(m.module().eval())
+    val a2 = input(220, [2, 5, 4], dev)
+    val b2 = input(221, [4, 2, 3], dev)
+    Ml.manual_seed(229)
+    val r2 = must(m.forward_from(a2, b2))
+    show("rnn relu eval out0", r2.output)
+    show("rnn relu eval out1", r2.h)
+}
+
+func case_rnn_no_bias(read: Bool, path: String, dev: MlDevice) {
+    made(read, 300)
+    val m = must(MlRNN.new_with(MlRNNOptions(4, 3, 1, MlRNNNonlinearity.Tanh, false, false, 0.0, false)))
+    ready(m.module(), "rnn_no_bias", read, path, dev)
+    val a = input(310, [5, 2, 4], dev)
+    Ml.manual_seed(319)
+    val r = must(m.forward(a))
+    check("rnn no bias", m.module(), [a], [r.output, r.h])
+    expect_ok(m.module().eval())
+    val a2 = input(320, [5, 2, 4], dev)
+    Ml.manual_seed(329)
+    val r2 = must(m.forward(a2))
+    show("rnn no bias eval out0", r2.output)
+    show("rnn no bias eval out1", r2.h)
+}
+
+func case_rnn_cell(read: Bool, path: String, dev: MlDevice) {
+    made(read, 400)
+    val m = must(MlRNNCell.new(4, 3))
+    ready(m.module(), "rnn_cell", read, path, dev)
+    val a = input(410, [2, 4], dev)
+    Ml.manual_seed(419)
+    check("rnn cell", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(420, [2, 4], dev)
+    Ml.manual_seed(429)
+    show("rnn cell eval out0", must(m.forward(a2)))
+}
+
+func case_rnn_cell_relu(read: Bool, path: String, dev: MlDevice) {
+    made(read, 500)
+    val m = must(MlRNNCell.new_with(MlRNNCellOptions(4, 3, false, MlRNNNonlinearity.ReLU)))
+    ready(m.module(), "rnn_cell_relu", read, path, dev)
+    val a = input(510, [2, 4], dev)
+    val b = input(511, [2, 3], dev)
+    Ml.manual_seed(519)
+    check("rnn cell relu", m.module(), [a, b], [must(m.forward_from(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(520, [2, 4], dev)
+    val b2 = input(521, [2, 3], dev)
+    Ml.manual_seed(529)
+    show("rnn cell relu eval out0", must(m.forward_from(a2, b2)))
+}
+
+func case_lstm_cell(read: Bool, path: String, dev: MlDevice) {
+    made(read, 600)
+    val m = must(MlLSTMCell.new(4, 3))
+    ready(m.module(), "lstm_cell", read, path, dev)
+    val a = input(610, [2, 4], dev)
+    Ml.manual_seed(619)
+    val r = must(m.forward(a))
+    check("lstm cell", m.module(), [a], [r.h, r.c])
+    expect_ok(m.module().eval())
+    val a2 = input(620, [2, 4], dev)
+    Ml.manual_seed(629)
+    val r2 = must(m.forward(a2))
+    show("lstm cell eval out0", r2.h)
+    show("lstm cell eval out1", r2.c)
+}
+
+func case_lstm_cell_from(read: Bool, path: String, dev: MlDevice) {
+    made(read, 700)
+    val m = must(MlLSTMCell.new_with(MlLSTMCellOptions(4, 3, false)))
+    ready(m.module(), "lstm_cell_from", read, path, dev)
+    val a = input(710, [2, 4], dev)
+    val b = input(711, [2, 3], dev)
+    val c = input(712, [2, 3], dev)
+    Ml.manual_seed(719)
+    val r = must(m.forward_from(a, b, c))
+    check("lstm cell from", m.module(), [a, b, c], [r.h, r.c])
+    expect_ok(m.module().eval())
+    val a2 = input(720, [2, 4], dev)
+    val b2 = input(721, [2, 3], dev)
+    val c2 = input(722, [2, 3], dev)
+    Ml.manual_seed(729)
+    val r2 = must(m.forward_from(a2, b2, c2))
+    show("lstm cell from eval out0", r2.h)
+    show("lstm cell from eval out1", r2.c)
+}
+
+func case_gru_cell(read: Bool, path: String, dev: MlDevice) {
+    made(read, 800)
+    val m = must(MlGRUCell.new(4, 3))
+    ready(m.module(), "gru_cell", read, path, dev)
+    val a = input(810, [2, 4], dev)
+    Ml.manual_seed(819)
+    check("gru cell", m.module(), [a], [must(m.forward(a))])
+    expect_ok(m.module().eval())
+    val a2 = input(820, [2, 4], dev)
+    Ml.manual_seed(829)
+    show("gru cell eval out0", must(m.forward(a2)))
+}
+
+func case_gru_cell_from(read: Bool, path: String, dev: MlDevice) {
+    made(read, 900)
+    val m = must(MlGRUCell.new_with(MlGRUCellOptions(4, 3, false)))
+    ready(m.module(), "gru_cell_from", read, path, dev)
+    val a = input(910, [2, 4], dev)
+    val b = input(911, [2, 3], dev)
+    Ml.manual_seed(919)
+    check("gru cell from", m.module(), [a, b], [must(m.forward_from(a, b))])
+    expect_ok(m.module().eval())
+    val a2 = input(920, [2, 4], dev)
+    val b2 = input(921, [2, 3], dev)
+    Ml.manual_seed(929)
+    show("gru cell from eval out0", must(m.forward_from(a2, b2)))
+}
+
+// A cell stepped over a sequence, its state carried from step to step,
+// and one backward through all of it.
+func unrolled(read: Bool, path: String, dev: MlDevice) {
+    made(read, 5000)
+    val cell = must(MlLSTMCell.new(3, 2))
+    ready(cell.module(), "unrolled", read, path, dev)
+    val xs = input(5001, [4, 2, 3], dev)
+    var h = plain(5002, [2, 2], dev)
+    var c = plain(5003, [2, 2], dev)
+    for t in range(4) {
+        val step = must(cell.forward_from(must(xs.select_int(0, t)), h, c))
+        h = step.h
+        c = step.c
+    }
+    check("unrolled", cell.module(), [xs], [h, c])
+    match cell.forward(input(5004, [2, 5], dev)) {
+        MlResult.Ok(r) -> println("wrong input size: ok")
+        MlResult.Err(e) -> println("wrong input size: error")
+    }
+}
+
+func main(args: [String]) {
+    if args.len() < 2 {
+        println("usage: recurrent write PATH [DEVICE] | read PATH [DEVICE]")
+        OS.exit(2)
+    }
+    val read = args[0] == "read"
+    val dev = device_of(args)
+    case_rnn(read, args[1], dev)
+    case_rnn_relu(read, args[1], dev)
+    case_rnn_no_bias(read, args[1], dev)
+    case_rnn_cell(read, args[1], dev)
+    case_rnn_cell_relu(read, args[1], dev)
+    case_lstm_cell(read, args[1], dev)
+    case_lstm_cell_from(read, args[1], dev)
+    case_gru_cell(read, args[1], dev)
+    case_gru_cell_from(read, args[1], dev)
+    unrolled(read, args[1], dev)
+    println("live tensors: {Ml.live_tensors()}")
+}
