@@ -16,8 +16,8 @@ list match 32
 drop 32
 copy 30
 30
-drop 31
 copy 10
+drop 31
 choice 10
 copy 40
 40

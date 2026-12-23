@@ -13,6 +13,7 @@
 
 #include "lir/emit_structs.h"
 #include "lir/emit_split.h"
+#include "lir/shared_change.h"
 #include "parser/ast.h"
 #include "vendor/stb_ds.h"
 
@@ -446,7 +447,7 @@ static void ir_topo_visit_iface(IrTopoState *state, const char *name) {
  * The DECL + struct typedef are the caller's responsibility (emitted just
  * before calling this); this routine appends only the IMPL bodies. */
 static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
-                                     bool has_drop, bool has_copy) {
+                                     bool has_drop, bool has_copy, bool copy_runs) {
     if (!has_drop && !has_copy) {
         iron_strbuf_appendf(&ctx->struct_bodies,
             "IRON_LIST_IMPL(%s, %s)\n\n", mangled, mangled);
@@ -484,10 +485,13 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
             "    if (src->count > 0) {\n"
             "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), dst.storage_align, (size_t)src->count * sizeof(%s));\n"
             "        if (!dst.items) iron_oom_abort(\"Iron_List_%s_clone\");\n"
-            "        for (int64_t _i = 0; _i < src->count; _i++) {\n"
-            "            dst.items[_i] = src->items[_i];\n"
+            "        const __typeof__(*dst.items) *_from = src->items;\n"
+            "%s"
+            "        for (int64_t _i = 0; _i < dst.count; _i++) {\n"
+            "            dst.items[_i] = _from[_i];\n"
             "            %s_copied(&dst.items[_i]);\n"
             "        }\n"
+            "%s"
             "    } else {\n"
             "        dst.items = NULL;\n"
             "    }\n"
@@ -498,7 +502,9 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
             mangled,
             mangled, mangled,
             mangled,
-            mangled);
+            copy_runs ? IRON_EMIT_COPY_PIN : "",
+            mangled,
+            copy_runs ? IRON_EMIT_COPY_UNPIN : "");
     } else {
         /* nocopy / drop-only element: keep memcpy clone (the binding-copy is a
          * compile error upstream for nocopy types, but the _clone symbol must
@@ -530,21 +536,24 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
         iron_strbuf_appendf(&ctx->struct_bodies,
             "/* Phase 33 STDLIB-02: per-element destructor _free for %s */\n"
             "void Iron_List_%s_free(Iron_List_%s *self) {\n"
-            "    if (self->items) {\n"
-            "        for (int64_t _i = 0; _i < self->count; _i++) {\n"
-            "            %s_drop(&self->items[_i]);\n"
+            "    IRON_LIST_WALK_BEGIN(self);\n"
+            "    if (_walk.items) {\n"
+            "        for (int64_t _i = 0; _i < _walk.count; _i++) {\n"
+            "            %s_drop(&_walk.items[_i]);\n"
             "        }\n"
             "    }\n"
-            "    IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);\n"
-            "    self->items = NULL; self->count = 0; self->capacity = 0;\n"
+            "    IRON_LIST_FREE(__typeof__(*_walk.items), _walk.storage_align, _walk.items);\n"
+            "    IRON_LIST_WALK_END(self);\n"
             "}\n"
             "void Iron_List_%s_clear(Iron_List_%s *self) {\n"
             "    IRON_LIST_PIN_CHECK(self->items);\n"
-            "    for (int64_t _i = 0; _i < self->count; _i++) {\n"
-            "        %s_drop(&self->items[_i]);\n"
-            "    }\n"
             "    IRON_LIST_CANCEL_SPARE(self);\n"
-            "    self->count = 0;\n"
+            "    IRON_LIST_WALK_BEGIN(self);\n"
+            "    for (int64_t _i = 0; _i < _walk.count; _i++) {\n"
+            "        %s_drop(&_walk.items[_i]);\n"
+            "    }\n"
+            "    IRON_LIST_WALK_END(self);\n"
+            "    self->items = _walk.items; self->capacity = _walk.capacity;\n"
             "}\n\n",
             mangled,
             mangled, mangled,
@@ -671,7 +680,7 @@ static void soa_template(Iron_StrBuf *sb, const char *text, const char *elem) {
 }
 
 static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *od,
-                                 const char *bare, bool drop, bool copy) {
+                                 const char *bare, bool drop, bool copy, bool copy_runs) {
     Iron_StrBuf *sb = &ctx->struct_bodies;
     SoaMember *ms = soa_members(ctx, od, bare);
     const int n = (int)arrlen(ms);
@@ -878,8 +887,12 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
      * elements, in either layout, #543.) */
     SOA("void @_clear(@ *self) {\n"
         "  IRON_LIST_PIN_CHECK(self->items);\n");
+    /* The elements end out of the list's reach (#2009, IRON_LIST_WALK_BEGIN). */
     if (drop)
-        SOA("  for (int64_t i = 0; i < self->count; i++) { $ v = @_read(*self, i); $_drop(&v); }\n");
+        SOA("  IRON_LIST_WALK_BEGIN(self);\n"
+            "  for (int64_t i = 0; i < _walk.count; i++) { $ v = @_read(_walk, i); $_drop(&v); }\n"
+            "  IRON_LIST_WALK_END(self);\n"
+            "  self->items = _walk.items; self->capacity = _walk.capacity;\n");
     SOA("  self->count = 0;\n}\n"
         "void @_free(@ *self) {\n"
         "  @_clear(self);\n"
@@ -902,11 +915,20 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "    iron_mem_copy(Iron_List_%s_col%d(&out), Iron_List_%s_col%d(self),"
         " (size_t)self->count * Iron_List_%s_S%d);\n", m, f, m, f, m, f);
     SOA("  }\n");
-    if (copy)
+    /* Each element is read where the list keeps it now, right before its
+     * copy glue runs: a `copy` block may have replaced a later element,
+     * and the bytes copied above would name what that element owned
+     * (#2009). The buffer is pinned for the walk when the glue may run
+     * code of the program. */
+    if (copy) {
+        SOA("  const void *_from = self->items;\n  (void)_from;\n");
+        if (copy_runs) SOA("  iron_list_iter_pin(_from);\n");
         SOA("  for (int64_t i = 0; i < out.count; i++) {\n"
-            "    $ v = @_read(out, i);\n"
+            "    $ v = @_read(*self, i);\n"
             "    $_copied(&v);\n"
             "    @_write(&out, i, v);\n  }\n");
+        if (copy_runs) SOA("  iron_list_iter_unpin(_from);\n");
+    }
     SOA("  return out;\n}\n");
 #undef EACH
 #undef SOA
@@ -939,7 +961,7 @@ void emit_ensure_object_list(EmitCtx *ctx, const Iron_Type *et) {
             "IRON_LIST_DECL(%s, %s)\n",
             box_c, box_c, box_c, box_c, box_c, box_c);
         /* each cell is freed with the list (its element dropped first) */
-        emit_list_impl_lifecycle(ctx, box_c, true, false);
+        emit_list_impl_lifecycle(ctx, box_c, true, false, false);
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void %s_drop(%s *self) { %s_free(self); }\n\n",
             box_c, box_c, box_c);
@@ -965,7 +987,7 @@ void emit_ensure_object_list(EmitCtx *ctx, const Iron_Type *et) {
             "static inline void %s_drop(%s *box) { %s_free(box); }\n"
             "IRON_LIST_DECL(%s, %s)\n",
             bname, bname, bname, bname, bname, bname, bname, bname, bname, bname, bname);
-        emit_list_impl_lifecycle(ctx, bname, true, false);
+        emit_list_impl_lifecycle(ctx, bname, true, false, false);
         return;
     }
 
@@ -1030,9 +1052,11 @@ void emit_ensure_object_list(EmitCtx *ctx, const Iron_Type *et) {
      * (Pitfall 5).  Safe at TU level: each mangled name is unique
      * per compilation unit. */
     if (shgeti(ctx->soa_object_types, mangled) >= 0)
-        emit_object_soa_impl(ctx, mangled, et->object.decl, bare_type, elem_has_drop, elem_has_copy);
+        emit_object_soa_impl(ctx, mangled, et->object.decl, bare_type, elem_has_drop, elem_has_copy,
+                             iron_lir_copy_runs_code(ctx->module, et));
     else
-        emit_list_impl_lifecycle(ctx, mangled, elem_has_drop, elem_has_copy);
+        emit_list_impl_lifecycle(ctx, mangled, elem_has_drop, elem_has_copy,
+                                 iron_lir_copy_runs_code(ctx->module, et));
 }
 
 /* The Iron_List_<Enum> typedef and implementation for a list of an ADT
@@ -1076,7 +1100,8 @@ static void emit_ensure_enum_list(EmitCtx *ctx, const Iron_Type *et) {
         iron_strbuf_appendf(&ctx->struct_bodies, "IRON_LIST_DECL(%s, %s)\n",
                             mangled, mangled);
     emit_list_impl_lifecycle(ctx, mangled, enum_needs_glue(ctx, et, false),
-                             enum_needs_glue(ctx, et, true));
+                             enum_needs_glue(ctx, et, true),
+                             iron_lir_copy_runs_code(ctx->module, et));
 }
 
 /* `[[T; N]]` / `[[T; <=N]]`: the list of a vector stores the vectors by
@@ -1109,14 +1134,16 @@ void emit_ensure_bvec_list(EmitCtx *ctx, const Iron_Type *et2) {
     if (emit_type_waits_for_union(ctx, et2)) {
         Iron_StrBuf saved = ctx->struct_bodies;
         ctx->struct_bodies = iron_strbuf_create(512);
-        emit_list_impl_lifecycle(ctx, bvec_name, bv_drop, bv_copy);
+        emit_list_impl_lifecycle(ctx, bvec_name, bv_drop, bv_copy,
+                                 iron_lir_copy_runs_code(ctx->module, et2));
         Iron_StrBuf impl = ctx->struct_bodies;
         ctx->struct_bodies = saved;
         emit_text_after_unions_of(ctx, iron_strbuf_get(&impl), et2);
         iron_strbuf_free(&impl);
         return;
     }
-    emit_list_impl_lifecycle(ctx, bvec_name, bv_drop, bv_copy);
+    emit_list_impl_lifecycle(ctx, bvec_name, bv_drop, bv_copy,
+                                 iron_lir_copy_runs_code(ctx->module, et2));
 }
 
 /* emit_ensure_enum_list / emit_ensure_object_list for every growable list

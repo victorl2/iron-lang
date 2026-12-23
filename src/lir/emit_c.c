@@ -14,6 +14,7 @@
 
 #include "lir/emit_c.h"
 #include "lir/emit_helpers.h"
+#include "lir/shared_change.h"
 #include "lir/emit_structs.h"
 #include "lir/emit_split.h"
 #include "lir/emit_fusion.h"
@@ -9504,6 +9505,49 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 emit_val(sb, instr->id);
                                 iron_strbuf_appendf(sb, " = ");
                             }
+                            /* `clear` runs the drop glue of the elements
+                             * and then gives the list its storage back
+                             * (#2009): the list that holds this one as (a
+                             * part of) an element is pinned and the shared
+                             * object that holds it is kept for the call,
+                             * as for the call of any method that may free
+                             * (the general path below, which this one
+                             * leaves before). */
+                            IronLIR_ValueId sc_list = IRON_LIR_VALUE_INVALID;
+                            IronLIR_ValueId sc_holder = IRON_LIR_VALUE_INVALID;
+                            if (strcmp(coll_method, "clear") == 0 && instr->call.self_by_addr) {
+                                if (instr->call.pin_recv) sc_list = emit_elem_list(ctx, fn, self_arg, 0);
+                                if (sc_list != IRON_LIR_VALUE_INVALID &&
+                                    get_stack_array_origin(ctx, sc_list) != IRON_LIR_VALUE_INVALID)
+                                    sc_list = IRON_LIR_VALUE_INVALID;
+                                if (sc_list == IRON_LIR_VALUE_INVALID && instr->call.pin_gen_recv) {
+                                    int holder_kind = 0;
+                                    IronLIR_ValueId hv = emit_place_holder(fn, self_arg, &holder_kind, 0);
+                                    if (hv != IRON_LIR_VALUE_INVALID && holder_kind == 2 &&
+                                        emit_rc_receiver_needs_pin(fn, hv, 0))
+                                        sc_holder = hv;
+                                }
+                            }
+                            if (sc_list != IRON_LIR_VALUE_INVALID) {
+                                iron_strbuf_appendf(sb, "const void *_lpb%u_0 = ", (unsigned)instr->id);
+                                if (hmgeti(ctx->split_collection_ids, sc_list) >= 0) {
+                                    emit_split_self_lvalue(sb, fn, ctx, sc_list);
+                                    iron_strbuf_appendf(sb, "._tracked");
+                                } else {
+                                    iron_strbuf_appendf(sb, "(");
+                                    emit_expr_to_buf(sb, sc_list, fn, ctx, ctx->current_block_id, 0);
+                                    iron_strbuf_appendf(sb, ").items");
+                                }
+                                iron_strbuf_appendf(sb, "; uint64_t _lpg%u_0 = iron_list_pin(_lpb%u_0);\n",
+                                                    (unsigned)instr->id, (unsigned)instr->id);
+                                emit_indent(sb, ind);
+                            }
+                            if (sc_holder != IRON_LIR_VALUE_INVALID) {
+                                iron_strbuf_appendf(sb, "void *_rchold%u = (void *)(", (unsigned)instr->id);
+                                emit_expr_to_buf(sb, sc_holder, fn, ctx, ctx->current_block_id, 0);
+                                iron_strbuf_appendf(sb, "); iron_rc_retain(_rchold%u);\n", (unsigned)instr->id);
+                                emit_indent(sb, ind);
+                            }
                             iron_strbuf_appendf(sb, "Iron_SplitList_%s_%s(", sp_iface, coll_method);
                             emit_receiver_addr(sb, fn, ctx, self_arg, ctx->current_block_id);
                             for (int ai = 1; ai < instr->call.arg_count; ai++) {
@@ -9519,6 +9563,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 if (wrap) iron_strbuf_appendf(sb, ")");
                             }
                             iron_strbuf_appendf(sb, ");\n");
+                            if (sc_list != IRON_LIR_VALUE_INVALID) {
+                                emit_indent(sb, ind);
+                                iron_strbuf_appendf(sb, "iron_list_unpin(_lpb%u_0, _lpg%u_0);\n",
+                                                    (unsigned)instr->id, (unsigned)instr->id);
+                            }
+                            if (sc_holder != IRON_LIR_VALUE_INVALID) {
+                                emit_indent(sb, ind);
+                                iron_strbuf_appendf(sb, "iron_rc_release(_rchold%u);\n", (unsigned)instr->id);
+                            }
                             break;
                         } else if (strcmp(coll_method, "len") == 0) {
                             /* Phase 55 / PUSH-01: .len() on interface split collection.
@@ -11894,6 +11947,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         iron_strbuf_appendf(sb, "  if (_sl_s < 0 || _sl_s > _sl_n) iron_panic_index_oob(IRON_SITE, _sl_s, _sl_n);\n");
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "  if (_sl_e < _sl_s || _sl_e > _sl_n) iron_panic_index_oob(IRON_SITE, _sl_e, _sl_n);\n");
+        /* The buffer of a list the slice reads is pinned while copy glue
+         * that may run code of the program is at work (#2009): a `copy`
+         * block that frees, clears or shrinks the list stops there, as
+         * under a `for` loop over it. */
+        bool sl_pin = sa == IRON_LIR_VALUE_INVALID && !src_bvec && et &&
+                      iron_lir_copy_runs_code(ctx->module, et);
+        if (sl_pin) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "  const void *_sl_pin = (%s).items; iron_list_iter_pin(_sl_pin);\n", src_s);
+        }
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "  for (int64_t _sl_i = _sl_s; _sl_i < _sl_e; _sl_i++) {\n");
         emit_indent(sb, ind);
@@ -11910,6 +11973,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         iron_strbuf_appendf(sb, ", _sl_el);\n");
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "  }\n");
+        if (sl_pin) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "  iron_list_iter_unpin(_sl_pin);\n");
+        }
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "}\n");
         iron_strbuf_free(&src);

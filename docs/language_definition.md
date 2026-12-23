@@ -4344,6 +4344,22 @@ and `copy()` are `E0286`. Taking apart a tuple binding that holds a `nocopy`
 value (`val (a, n) = t`) copies it as well; take it apart where it is made
 (`val (a, n) = f()`).
 
+<!-- unreleased -->
+A value leaves its collection before its `drop` block runs. `clear()`, the
+assignment of a list, a map or a set, and the end of the collection take
+every element out first: a `drop` block that reads the collection sees it
+empty, never an element that has ended. `remove`, `pop`, `put` over a key
+and `xs[i] = v` take the one element out, and the block may then change
+the collection as any other code may. A `drop` block that puts elements
+into a collection while `clear()`, an assignment or the end of the
+collection is ending its elements stops the program (`collection changed
+while its elements were ending`). A `copy` block that frees, clears or
+shrinks the collection being copied (`copy()`, a slice, `keys()`,
+`values()`) stops the program as such a change under a `for` loop over the
+collection does. Where the checker runs, both are rejected at the
+operation (6.9.7, `E0377`).
+<!-- /unreleased -->
+
 An interface value is never copied implicitly (6.8), so the only copy of
 one a program can ask for is `x.copy()`, on the value or on what holds it
 (an object, a tuple, a list or table of them, `keys()` and `values()`).

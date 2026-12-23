@@ -220,13 +220,20 @@ Iron_List_Iron_Closure Iron_List_Iron_Closure_clone(const Iron_List_Iron_Closure
 void Iron_List_Iron_Closure_clear(Iron_List_Iron_Closure *self) {
     IRON_LIST_PIN_CHECK(self->items);
     IRON_LIST_CANCEL_SPARE(self);
-    for (int64_t i = 0; i < self->count; i++) iron_closure_release(self->items[i]);
+    /* Releasing a function value may run the drop block of what it
+     * captured, which can reach this list: the storage leaves the list
+     * for the walk (IRON_LIST_WALK_BEGIN, #2009). */
+    IRON_LIST_WALK_BEGIN(self);
+    for (int64_t i = 0; i < _walk.count; i++) iron_closure_release(_walk.items[i]);
+    IRON_LIST_WALK_END(self);
+    self->items = _walk.items; self->capacity = _walk.capacity;
     self->count = 0;
 }
 void Iron_List_Iron_Closure_free(Iron_List_Iron_Closure *self) {
-    for (int64_t i = 0; i < self->count; i++) iron_closure_release(self->items[i]);
-    IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);
-    self->items = NULL; self->count = 0; self->capacity = 0;
+    IRON_LIST_WALK_BEGIN(self);
+    for (int64_t i = 0; i < _walk.count; i++) iron_closure_release(_walk.items[i]);
+    IRON_LIST_WALK_END(self);
+    IRON_LIST_FREE(__typeof__(*_walk.items), _walk.storage_align, _walk.items);
 }
 /* Phase 68 (Plan 68-01): ABI-FLOAT32 + ABI-UINT8 implementations.
  * Suffix matches ironc emit_type_to_c output: Float32 → "float",

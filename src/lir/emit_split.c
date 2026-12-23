@@ -8,6 +8,7 @@
  *   - emit_split_collection_for_iface: per-interface struct/push/free emission
  */
 
+#include "lir/shared_change.h"
 #include "lir/emit_split.h"
 #include "lir/emit_c.h"
 #include "parser/ast.h"
@@ -451,15 +452,35 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         "static inline void Iron_SplitList_%s_clear(Iron_SplitList_%s *_sl) {\n"
         "    IRON_LIST_PIN_CHECK(_sl->_tracked);\n",
         iface_mangled, iface_mangled);
+    /* The elements end out of the list's reach (#2009, IRON_LIST_WALK_BEGIN
+     * in iron_runtime.h): the list is left as take() leaves it while their
+     * glue runs, and gets its arrays back afterwards. */
+    bool walk = false;
+    for (int j = 0; j < entry->impl_count && !walk; j++)
+        walk = entry->impls[j].is_alive && entry->impls[j].decl &&
+               od_needs_drop(ctx, entry->impls[j].decl);
+    if (walk)
+        iron_strbuf_appendf(sb,
+            "    Iron_SplitList_%s _walk = *_sl;\n"
+            "    iron_mem_set(_sl, 0, sizeof(*_sl)); _sl->storage_align = _walk.storage_align;\n",
+            iface_mangled);
     for (int j = 0; j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
         if (!impl2->is_alive) continue;
         const char *ln = lower_impl_name(ctx, impl2->type_name);
         if (impl2->decl && od_needs_drop(ctx, impl2->decl))
             iron_strbuf_appendf(sb,
-                "    for (int64_t _k = 0; _k < _sl->%s_count; _k++) %s_drop(&_sl->%s_items[_k]);\n",
+                "    for (int64_t _k = 0; _k < _walk.%s_count; _k++) %s_drop(&_walk.%s_items[_k]);\n",
                 ln, emit_mangle_name(impl2->type_name, ctx->arena), ln);
-        iron_strbuf_appendf(sb, "    _sl->%s_count = 0;\n", ln);
+    }
+    if (walk)
+        iron_strbuf_appendf(sb,
+            "    if (_sl->_tracked) iron_glue_changed_panic();\n"
+            "    *_sl = _walk;\n");
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl2 = &entry->impls[j];
+        if (!impl2->is_alive) continue;
+        iron_strbuf_appendf(sb, "    _sl->%s_count = 0;\n", lower_impl_name(ctx, impl2->type_name));
     }
     order_if(sb, iface_mangled, order_optional);
     iron_strbuf_appendf(sb, "    _sl->_order_count = 0;\n");
@@ -652,14 +673,42 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         }
         iron_strbuf_appendf(sb, "        default: break;\n        }\n    }\n");
     }
+    /* The element that is replaced leaves the list before its drop glue
+     * runs (#2009): the glue may run a `drop` block that replaces or grows
+     * this list, and what follows would write into arrays the block freed.
+     * Its bytes are taken out here, the new value is stored, and the old
+     * one is released last (`drop_old`), as for an element of any other
+     * list. What guards the bytes where they lie is asked here, where the
+     * drop glue of the element would have asked it. */
+    Iron_StrBuf drop_old = iron_strbuf_create(128);
+    bool any_old = false;
+    for (int j = 0; j < entry->impl_count && !any_old; j++)
+        any_old = entry->impls[j].is_alive && entry->impls[j].decl &&
+                  od_needs_drop(ctx, entry->impls[j].decl);
+    if (any_old) {
+        iron_strbuf_appendf(sb, "    union {\n");
+        for (int j = 0; j < entry->impl_count; j++) {
+            Iron_IfaceImpl *impl2 = &entry->impls[j];
+            if (!impl2->is_alive || !impl2->decl || !od_needs_drop(ctx, impl2->decl)) continue;
+            iron_strbuf_appendf(sb, "        %s m%d;\n",
+                                emit_mangle_name(impl2->type_name, ctx->arena), impl2->tag);
+        }
+        iron_strbuf_appendf(sb, "    } _old_v; bool _has_old = false;\n");
+        iron_strbuf_appendf(&drop_old, "if (_has_old) switch (_ot) {\n");
+    }
     iron_strbuf_appendf(sb, "    %sswitch (_ot) {\n", row_views ? "if (!_parked) " : "");
     for (int j = 0; j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
         if (!impl2->is_alive || !impl2->decl || !od_needs_drop(ctx, impl2->decl)) continue;
         const char *ln = lower_impl_name(ctx, impl2->type_name);
-        iron_strbuf_appendf(sb, "    case %d: %s_drop(&_sl->%s_items[_oi]); break;\n",
-                            impl2->tag, emit_mangle_name(impl2->type_name, ctx->arena), ln);
+        iron_strbuf_appendf(sb,
+            "    case %d: IRON_LENT_GUARD_CHECK(&_sl->%s_items[_oi], sizeof(_sl->%s_items[0])); "
+            "_old_v.m%d = _sl->%s_items[_oi]; _has_old = true; break;\n",
+            impl2->tag, ln, ln, impl2->tag, ln);
+        iron_strbuf_appendf(&drop_old, "    case %d: %s_drop(&_old_v.m%d); break;\n",
+                            impl2->tag, emit_mangle_name(impl2->type_name, ctx->arena), impl2->tag);
     }
+    if (any_old) iron_strbuf_appendf(&drop_old, "    default: break;\n    }\n");
     iron_strbuf_appendf(sb,
         "    default: break;\n"
         "    }\n"
@@ -682,16 +731,20 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
     iron_strbuf_appendf(sb,
         "        default: break;\n"
         "        }\n"
+        "        %s"
         "        return;\n"
         "    }\n"
         "    Iron_SplitList_%s__detach(_sl, _ot, _oi);\n"
-        "    if (!Iron_SplitList_%s__append(_sl, _val)) return;\n"
-        "    /* the appended order entry takes position _i */\n"
-        "    _sl->_order[_i] = _sl->_order[_sl->_order_count - 1];\n"
-        "    _sl->_order_count--;\n"
-        "    _sl->_total_count--;\n"
+        "    if (Iron_SplitList_%s__append(_sl, _val)) {\n"
+        "        /* the appended order entry takes position _i */\n"
+        "        _sl->_order[_i] = _sl->_order[_sl->_order_count - 1];\n"
+        "        _sl->_order_count--;\n"
+        "        _sl->_total_count--;\n"
+        "    }\n"
+        "    %s"
         "}\n\n",
-        iface_mangled, iface_mangled);
+        iron_strbuf_get(&drop_old), iface_mangled, iface_mangled, iron_strbuf_get(&drop_old));
+    iron_strbuf_free(&drop_old);
 
     /* remove */
     iron_strbuf_appendf(sb,
@@ -1406,15 +1459,42 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         "    Iron_SplitList_%s dst = Iron_SplitList_%s_copy_buffers(src, src->storage_align);\n",
         iface_mangled, iface_mangled, iface_mangled, iface_mangled, iface_mangled,
         iface_mangled, iface_mangled, iface_mangled, iface_mangled);
+    /* Copy glue that may run code of the program (a `copy` block of an
+     * implementor, or of a value one holds) reaches the list being copied
+     * under its own name (#2009). The arrays are pinned for the walk, and
+     * each element is read again where the list keeps it right before its
+     * glue runs: the bytes copied above would name what an element the
+     * block replaced has released. A list that lost elements under the
+     * walk stops the program. */
+    bool clone_runs = false;
+    for (int j = 0; j < entry->impl_count && !clone_runs; j++) {
+        Iron_IfaceImpl *impl2 = &entry->impls[j];
+        if (!impl2->is_alive || !impl2->decl || !od_needs_copy_fixup(ctx, impl2->decl)) continue;
+        Iron_Type it; memset(&it, 0, sizeof it);
+        it.kind = IRON_TYPE_OBJECT; it.object.decl = impl2->decl;
+        clone_runs = iron_lir_copy_runs_code(ctx->module, &it);
+    }
+    if (clone_runs)
+        iron_strbuf_appendf(sb, "    const void *_from = src->_tracked;\n    iron_list_iter_pin(_from);\n");
     for (int j = 0; j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
         if (!impl2->is_alive || !impl2->decl || !od_needs_copy_fixup(ctx, impl2->decl)) continue;
         const char *im = emit_mangle_name(impl2->type_name, ctx->arena);
         const char *lower_name = lower_impl_name(ctx, impl2->type_name);
-        iron_strbuf_appendf(sb,
-            "    for (int64_t _i = 0; _i < dst.%s_count; _i++) %s_copied(&dst.%s_items[_i]);\n",
-            lower_name, im, lower_name);
+        if (clone_runs)
+            iron_strbuf_appendf(sb,
+                "    for (int64_t _i = 0; _i < dst.%s_count; _i++) {\n"
+                "        if (_i >= src->%s_count) iron_list_pinned_panic(_from);\n"
+                "        dst.%s_items[_i] = src->%s_items[_i];\n"
+                "        %s_copied(&dst.%s_items[_i]);\n"
+                "    }\n",
+                lower_name, lower_name, lower_name, lower_name, im, lower_name);
+        else
+            iron_strbuf_appendf(sb,
+                "    for (int64_t _i = 0; _i < dst.%s_count; _i++) %s_copied(&dst.%s_items[_i]);\n",
+                lower_name, im, lower_name);
     }
+    if (clone_runs) iron_strbuf_appendf(sb, "    iron_list_iter_unpin(_from);\n");
     iron_strbuf_appendf(sb, "    return dst;\n}\n\n");
     arrfree(sl_members);
 #undef SL_MEMBER
@@ -1434,18 +1514,32 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         "Iron_SplitList_%s *_sl) {\n"
         "    IRON_LIST_PIN_CHECK(_sl->_tracked);\n",
         iface_mangled, iface_mangled);
-    /* Each element is dropped before the arrays go (#180). */
-    for (int j = 0; j < entry->impl_count; j++) {
-        Iron_IfaceImpl *impl2 = &entry->impls[j];
-        if (!impl2->is_alive || !impl2->decl || !od_needs_drop(ctx, impl2->decl)) continue;
-        const char *im = emit_mangle_name(impl2->type_name, ctx->arena);
-        const char *lower_name = lower_impl_name(ctx, impl2->type_name);
+    /* Each element is dropped before the arrays go (#180), and out of the
+     * list's reach (#2009): the list is left as take() leaves it. */
+    bool free_walk = false;
+    for (int j = 0; j < entry->impl_count && !free_walk; j++)
+        free_walk = entry->impls[j].is_alive && entry->impls[j].decl &&
+                    od_needs_drop(ctx, entry->impls[j].decl);
+    if (!free_walk) {
         iron_strbuf_appendf(sb,
-            "    for (int64_t _i = 0; _i < _sl->%s_count; _i++) %s_drop(&_sl->%s_items[_i]);\n",
-            lower_name, im, lower_name);
+            "    _iron_sl_free_all(_sl->_tracked, _sl->_tracked_count, _sl->storage_align);\n}\n\n");
+    } else {
+        iron_strbuf_appendf(sb,
+            "    Iron_SplitList_%s _walk = *_sl;\n"
+            "    iron_mem_set(_sl, 0, sizeof(*_sl)); _sl->storage_align = _walk.storage_align;\n",
+            iface_mangled);
+        for (int j = 0; j < entry->impl_count; j++) {
+            Iron_IfaceImpl *impl2 = &entry->impls[j];
+            if (!impl2->is_alive || !impl2->decl || !od_needs_drop(ctx, impl2->decl)) continue;
+            const char *im = emit_mangle_name(impl2->type_name, ctx->arena);
+            const char *lower_name = lower_impl_name(ctx, impl2->type_name);
+            iron_strbuf_appendf(sb,
+                "    for (int64_t _i = 0; _i < _walk.%s_count; _i++) %s_drop(&_walk.%s_items[_i]);\n",
+                lower_name, im, lower_name);
+        }
+        iron_strbuf_appendf(sb,
+            "    _iron_sl_free_all(_walk._tracked, _walk._tracked_count, _walk.storage_align);\n"
+            "    if (_sl->_tracked) iron_glue_changed_panic();\n}\n\n");
     }
-    iron_strbuf_appendf(sb,
-        "    _iron_sl_free_all(_sl->_tracked, _sl->_tracked_count, _sl->storage_align);\n");
-    iron_strbuf_appendf(sb, "}\n\n");
     arrfree(iface_collection_vids);
 }

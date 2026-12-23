@@ -1206,6 +1206,30 @@ void iron_opt_pinned_panic(void) {
     abort();
 }
 
+/* A list, a map or a set was given elements by the glue of its own
+ * elements while an operation was ending them (#2009, IRON_LIST_WALK_END). */
+void iron_glue_changed_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("collection changed while its elements were ending", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"collection_changed_by_element\"}\n", stderr);
+    } else {
+        fputs("iron: collection changed while its elements were ending\n", stderr);
+        fputs("  a list, a map or a set was cleared, replaced or freed, and the `drop` block\n"
+              "  of one of its elements (or of a value an element holds) put elements into\n"
+              "  the same collection; a `drop` block must leave the collection its value\n"
+              "  is leaving alone\n", stderr);
+    }
+    iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
+                           iron_list_call_line, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A list whose element is borrowed by a call in progress was grown past its
  * capacity, shrunk or freed (#543). */
 void iron_list_pinned_panic(const void *buf) {

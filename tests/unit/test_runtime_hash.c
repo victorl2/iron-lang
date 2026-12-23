@@ -60,6 +60,7 @@ static void     Iron_Map_int64_t_int64_t_kcopy(int64_t *k) { (void)k; }
 static void     Iron_Map_int64_t_int64_t_kdrop(int64_t *k) { (void)k; }
 static void     Iron_Map_int64_t_int64_t_vcopy(int64_t *v) { (void)v; }
 static void     Iron_Map_int64_t_int64_t_vdrop(int64_t *v) { (void)v; }
+enum { Iron_Map_int64_t_int64_t_copy_runs = 0 };
 IRON_HMAP_DEFINE(Iron_Map_int64_t_int64_t, int64_t, int64_t)
 
 /* ── String -> Int: refcounted keys ────────────────────────────────────── */
@@ -69,6 +70,7 @@ static void     Iron_Map_Iron_String_int64_t_kcopy(Iron_String *k) { iron_string
 static void     Iron_Map_Iron_String_int64_t_kdrop(Iron_String *k) { iron_string_release(k); }
 static void     Iron_Map_Iron_String_int64_t_vcopy(int64_t *v) { (void)v; }
 static void     Iron_Map_Iron_String_int64_t_vdrop(int64_t *v) { (void)v; }
+enum { Iron_Map_Iron_String_int64_t_copy_runs = 0 };
 IRON_HMAP_DEFINE(Iron_Map_Iron_String_int64_t, Iron_String, int64_t)
 
 /* ── String -> String: refcounted keys and values; counts the drops ───── */
@@ -79,6 +81,7 @@ static void     Iron_Map_Iron_String_Iron_String_kcopy(Iron_String *k) { iron_st
 static void     Iron_Map_Iron_String_Iron_String_kdrop(Iron_String *k) { iron_string_release(k); }
 static void     Iron_Map_Iron_String_Iron_String_vcopy(Iron_String *v) { iron_string_retain(v); }
 static void     Iron_Map_Iron_String_Iron_String_vdrop(Iron_String *v) { g_value_drops++; iron_string_release(v); }
+enum { Iron_Map_Iron_String_Iron_String_copy_runs = 0 };
 IRON_HMAP_DEFINE(Iron_Map_Iron_String_Iron_String, Iron_String, Iron_String)
 
 /* ── String -> Int and Set[String] that count key copies and drops ────── */
@@ -89,11 +92,13 @@ static void     KeyMap_kcopy(Iron_String *k) { g_key_copies++; iron_string_retai
 static void     KeyMap_kdrop(Iron_String *k) { g_key_drops++; iron_string_release(k); }
 static void     KeyMap_vcopy(int64_t *v) { (void)v; }
 static void     KeyMap_vdrop(int64_t *v) { (void)v; }
+enum { KeyMap_copy_runs = 0 };
 IRON_HMAP_DEFINE(KeyMap, Iron_String, int64_t)
 static uint64_t KeySet_khash(const Iron_String *k) { return iron_string_hash(k); }
 static bool     KeySet_keq(const Iron_String *a, const Iron_String *b) { return iron_string_equals(a, b); }
 static void     KeySet_kcopy(Iron_String *k) { g_key_copies++; iron_string_retain(k); }
 static void     KeySet_kdrop(Iron_String *k) { g_key_drops++; iron_string_release(k); }
+enum { KeySet_copy_runs = 0 };
 IRON_HSET_DEFINE(KeySet, Iron_String)
 
 /* ── Set[Int] and Set[String] ──────────────────────────────────────────── */
@@ -101,12 +106,14 @@ static uint64_t Iron_Set_int64_t_khash(const int64_t *k) { return iron_hash_u64(
 static bool     Iron_Set_int64_t_keq(const int64_t *a, const int64_t *b) { return *a == *b; }
 static void     Iron_Set_int64_t_kcopy(int64_t *k) { (void)k; }
 static void     Iron_Set_int64_t_kdrop(int64_t *k) { (void)k; }
+enum { Iron_Set_int64_t_copy_runs = 0 };
 IRON_HSET_DEFINE(Iron_Set_int64_t, int64_t)
 
 static uint64_t Iron_Set_Iron_String_khash(const Iron_String *k) { return iron_string_hash(k); }
 static bool     Iron_Set_Iron_String_keq(const Iron_String *a, const Iron_String *b) { return iron_string_equals(a, b); }
 static void     Iron_Set_Iron_String_kcopy(Iron_String *k) { iron_string_retain(k); }
 static void     Iron_Set_Iron_String_kdrop(Iron_String *k) { iron_string_release(k); }
+enum { Iron_Set_Iron_String_copy_runs = 0 };
 IRON_HSET_DEFINE(Iron_Set_Iron_String, Iron_String)
 
 /* ══════════════════════════════════════════════════════════════════════════

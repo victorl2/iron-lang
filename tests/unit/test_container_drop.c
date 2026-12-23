@@ -97,7 +97,8 @@ static const char *kTrivialSrc =
     "    xs.push(2)\n"
     "}\n";
 
-/* Case 1: List[Tracked] _free emits a per-element Iron_Tracked_drop loop. */
+/* Case 1: List[Tracked] _free emits a per-element Iron_Tracked_drop loop
+ * over the storage it took out of the list. */
 static void test_list_drop_invokes_element_destructor(void) {
     IronLIR_OptimizeInfo opt;
     const char *c = compile_to_c(kManagedSrc, &opt);
@@ -108,8 +109,13 @@ static void test_list_drop_invokes_element_destructor(void) {
         strstr(c, "per-element destructor _free for Iron_Tracked"),
         "Expected element-destructor-aware _free for Iron_Tracked");
     TEST_ASSERT_NOT_NULL_MESSAGE(
+        strstr(c, "Iron_Tracked_drop(&_walk.items["),
+        "Expected per-element Iron_Tracked_drop(&_walk.items[..]) loop in _free");
+    /* The storage leaves the list before the glue of an element runs
+     * (#2009): the loop walks the detached copy, never self->items. */
+    TEST_ASSERT_NULL_MESSAGE(
         strstr(c, "Iron_Tracked_drop(&self->items["),
-        "Expected per-element Iron_Tracked_drop(&self->items[..]) loop in _free");
+        "_free must not drop elements through self->items");
     iron_lir_optimize_info_free(&opt);
 }
 

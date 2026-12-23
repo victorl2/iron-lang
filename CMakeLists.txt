@@ -4536,6 +4536,20 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "lent_parts_matrix (OK|SKIPPED)")
     endif()
+    # A built-in operation that runs the glue of the elements of a list, a
+    # map or a set while a `drop` or `copy` block of an element reaches the
+    # same collection (#2009): every kind of collection by every operation
+    # and every thing the block does, built in the default mode and run
+    # under valgrind. One program in four here; the whole matrix (matrix.py
+    # without --stride) when the walks change.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_glue_walk_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/glue_walk/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/glue_walk_matrix -j 4 --stride 4)
+        set_tests_properties(test_glue_walk_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "glue_walk_matrix (OK|SKIPPED)")
+    endif()
     # The element a list stage (`forEach`, `map`, `filter`, `reduce`) hands
     # to its function is kept for the call (#2266): every kind of element
     # by every stage, form of the function, place of the list and change

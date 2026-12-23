@@ -229,6 +229,26 @@ void     iron_opt_pinned_panic(void);
             iron_list_is_pinned(_pc))                                               \
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
+/* An operation that ends every element of a list, a map or a set (clear,
+ * the free of the collection) runs the glue of each element, which may run
+ * code of the program: a `drop` block, the drop of an interface value or
+ * of what a function value captured (#2009). That code reaches the
+ * collection under its own name. So the storage is taken out of the
+ * collection first, and the glue runs on elements nothing else can reach:
+ * the code sees an empty collection, never an element that has ended, and
+ * whatever it does to the collection frees nothing the walk is reading.
+ * A collection that holds something again when the walk is over was
+ * changed by the glue of its own elements, which the checker rejects
+ * where it runs (E0377): the program stops (iron_glue_changed_panic).
+ *
+ * IRON_LIST_WALK_BEGIN declares `_walk`, the list as it was, and leaves
+ * the list empty; the walk reads `_walk.items[0 .. _walk.count)`. */
+void     iron_glue_changed_panic(void);
+#define IRON_LIST_WALK_BEGIN(self)                                                  \
+    __typeof__(*(self)) _walk = *(self);                                            \
+    (self)->items = NULL; (self)->count = 0; (self)->capacity = 0
+#define IRON_LIST_WALK_END(self)                                                    \
+    do { if ((self)->items) iron_glue_changed_panic(); } while (0)
 /* The same check for an operation that takes the holds along (#2310): an
  * insert, which shifts the elements behind the index and may grow the
  * list. Only a pin that is not the pin of an element lent by value stops
@@ -3128,6 +3148,17 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
  *   bool     NAME_keq(const K *a, const K *b); key equality
  *   void     NAME_kcopy(K *k);  NAME_kdrop(K *k);   key copy fixup / drop
  *   void     NAME_vcopy(V *v);  NAME_vdrop(V *v);   value copy fixup / drop
+ *   enum { NAME_copy_runs = 0 or 1 };              whether a copy fixup may run
+ *                                                  code of the program
+ *
+ * The glue of a key or a value may run code of the program (a `drop` or
+ * `copy` block, the drop of an interface value), which reaches the table
+ * under its own name (#2009). So an entry leaves the table before its drop
+ * glue runs (remove, put over a key), clear and free take the storage out
+ * of the table first (the code sees an empty table; a table that holds
+ * something again afterwards stops the program, iron_glue_changed_panic),
+ * and a clone pins the storage it reads while copy glue that runs code is
+ * at work.
  * Copy fixups are the same ones every other container applies when a value
  * is duplicated (string retain, rc retain, list clone, object copy glue);
  * drops are what scope exit runs. Keys and values are owned by the table:
@@ -3231,7 +3262,7 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
     IRON_HT_FN void NAME##_put(NAME *m, K key, V val) { \
         IRON_LIST_PIN_CHECK(m->st); \
         int64_t at = NAME##_find(m, &key); \
-        if (at >= 0) { NAME##_kdrop(&key); NAME##_vdrop(&m->vals[at]); m->vals[at] = val; return; } \
+        if (at >= 0) { V old = m->vals[at]; m->vals[at] = val; NAME##_kdrop(&key); NAME##_vdrop(&old); return; } \
         if ((m->used + 1) * 10 > m->cap * 7) NAME##_rehash(m, m->cap ? m->cap * 2 : 8); \
         uint64_t mask = (uint64_t)m->cap - 1; \
         uint64_t i = NAME##_khash(&key) & mask; \
@@ -3255,25 +3286,28 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
     IRON_HT_FN V NAME##_get_or(const NAME *m, K key, V dflt) { \
         int64_t at = NAME##_find(m, &key); \
         if (at < 0) return dflt; \
-        NAME##_vdrop(&dflt); \
-        V out = m->vals[at]; NAME##_vcopy(&out); return out; \
+        V out = m->vals[at]; NAME##_vcopy(&out); \
+        NAME##_vdrop(&dflt); return out; \
     } \
     IRON_HT_FN bool NAME##_remove(NAME *m, K key) { \
         IRON_LIST_PIN_CHECK(m->st); \
         int64_t at = NAME##_find(m, &key); \
         if (at < 0) return false; \
-        NAME##_kdrop(&m->keys[at]); NAME##_vdrop(&m->vals[at]); \
-        m->st[at] = IRON_HSLOT_DELETED; m->count--; return true; \
+        K k = m->keys[at]; V v = m->vals[at]; \
+        m->st[at] = IRON_HSLOT_DELETED; m->count--; \
+        NAME##_kdrop(&k); NAME##_vdrop(&v); return true; \
     } \
     IRON_HT_FN int64_t NAME##_len(const NAME *m) { return m->count; } \
     IRON_HT_FN void NAME##_clear(NAME *m) { \
         IRON_LIST_PIN_CHECK(m->st); \
-        for (int64_t i = 0; i < m->cap; i++) { \
-            if (m->st[i] != IRON_HSLOT_FULL) continue; \
-            NAME##_kdrop(&m->keys[i]); NAME##_vdrop(&m->vals[i]); \
+        NAME w = *m; iron_mem_set(m, 0, sizeof *m); \
+        for (int64_t i = 0; i < w.cap; i++) { \
+            if (w.st[i] != IRON_HSLOT_FULL) continue; \
+            NAME##_kdrop(&w.keys[i]); NAME##_vdrop(&w.vals[i]); \
         } \
-        if (m->st) iron_mem_set(m->st, 0, (size_t)m->cap); \
-        m->count = 0; m->used = 0; \
+        if (m->st) iron_glue_changed_panic(); \
+        if (w.st) iron_mem_set(w.st, 0, (size_t)w.cap); \
+        *m = w; m->count = 0; m->used = 0; \
     } \
     IRON_HT_FN void NAME##_free(NAME *m) { \
         NAME##_clear(m); \
@@ -3285,12 +3319,15 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         if (src->count == 0) return dst; \
         int64_t ncap = 8; while (src->count * 10 > ncap * 7) ncap *= 2; \
         NAME##_rehash(&dst, ncap); \
-        for (int64_t i = 0; i < src->cap; i++) { \
-            if (src->st[i] != IRON_HSLOT_FULL) continue; \
-            K k = src->keys[i]; V v = src->vals[i]; \
+        const NAME from = *src; \
+        if (NAME##_copy_runs) iron_list_iter_pin(from.st); \
+        for (int64_t i = 0; i < from.cap; i++) { \
+            if (from.st[i] != IRON_HSLOT_FULL) continue; \
+            K k = from.keys[i]; V v = from.vals[i]; \
             NAME##_kcopy(&k); NAME##_vcopy(&v); \
             NAME##_put(&dst, k, v); \
         } \
+        if (NAME##_copy_runs) iron_list_iter_unpin(from.st); \
         return dst; \
     } \
     IRON_HT_FN NAME NAME##_take(NAME *src) { IRON_LIST_PIN_CHECK(src->st); NAME out = *src; iron_mem_set(src, 0, sizeof *src); return out; }
@@ -3340,14 +3377,17 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
     IRON_HT_FN bool NAME##_remove(NAME *s, T item) { \
         int64_t at = NAME##_find(s, &item); \
         if (at < 0) return false; \
-        NAME##_kdrop(&s->items[at]); s->st[at] = IRON_HSLOT_DELETED; s->count--; return true; \
+        T k = s->items[at]; s->st[at] = IRON_HSLOT_DELETED; s->count--; \
+        NAME##_kdrop(&k); return true; \
     } \
     IRON_HT_FN int64_t NAME##_len(const NAME *s) { return s->count; } \
     IRON_HT_FN void NAME##_clear(NAME *s) { \
-        for (int64_t i = 0; i < s->cap; i++) \
-            if (s->st[i] == IRON_HSLOT_FULL) NAME##_kdrop(&s->items[i]); \
-        if (s->st) iron_mem_set(s->st, 0, (size_t)s->cap); \
-        s->count = 0; s->used = 0; \
+        NAME w = *s; iron_mem_set(s, 0, sizeof *s); \
+        for (int64_t i = 0; i < w.cap; i++) \
+            if (w.st[i] == IRON_HSLOT_FULL) NAME##_kdrop(&w.items[i]); \
+        if (s->st) iron_glue_changed_panic(); \
+        if (w.st) iron_mem_set(w.st, 0, (size_t)w.cap); \
+        *s = w; s->count = 0; s->used = 0; \
     } \
     IRON_HT_FN void NAME##_free(NAME *s) { \
         NAME##_clear(s); iron_mem_free(s->items); iron_mem_free(s->st); \
@@ -3358,10 +3398,13 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         if (src->count == 0) return dst; \
         int64_t ncap = 8; while (src->count * 10 > ncap * 7) ncap *= 2; \
         NAME##_rehash(&dst, ncap); \
-        for (int64_t i = 0; i < src->cap; i++) { \
-            if (src->st[i] != IRON_HSLOT_FULL) continue; \
-            T k = src->items[i]; NAME##_kcopy(&k); NAME##_add(&dst, k); \
+        const NAME from = *src; \
+        if (NAME##_copy_runs) iron_list_iter_pin(from.st); \
+        for (int64_t i = 0; i < from.cap; i++) { \
+            if (from.st[i] != IRON_HSLOT_FULL) continue; \
+            T k = from.items[i]; NAME##_kcopy(&k); NAME##_add(&dst, k); \
         } \
+        if (NAME##_copy_runs) iron_list_iter_unpin(from.st); \
         return dst; \
     } \
     IRON_HT_FN NAME NAME##_take(NAME *src) { NAME out = *src; iron_mem_set(src, 0, sizeof *src); return out; }

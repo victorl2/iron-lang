@@ -1421,6 +1421,10 @@ typedef struct {
     bool runs;            /* evaluating the expression may run code that changes a place */
     bool mentions;        /* the expression names `root` */
     HIR_to_LIR_Ctx *ctx;
+    bool copies;          /* asked for an operand of a call: a read of a value
+                           * whose copy runs a block counts as running code.
+                           * Not set by the order rules of `try`, which ask
+                           * about evaluating the expression, not copying it. */
 } OperandScan;
 
 /* `s.byte_at(i)`, `s.contains(t)`: a method of String that the runtime
@@ -1504,6 +1508,14 @@ static void operand_scan(const IronHIR_Expr *e, OperandScan *s, int depth) {
         operand_scan_plain_read(e, s, depth);
         return;
     }
+    /* A value read from a place may be copied for the operation (an
+     * argument a built-in stores, `xs.push(d)`), and the copy of a value
+     * whose type has a `copy` block, or holds one that has, runs that
+     * block (#2009). */
+    if ((e->kind == IRON_HIR_EXPR_IDENT || e->kind == IRON_HIR_EXPR_FIELD_ACCESS ||
+         e->kind == IRON_HIR_EXPR_INDEX) && s->copies && e->type && s->ctx &&
+        iron_lir_copy_runs_code(s->ctx->lir_module, e->type))
+        s->runs = true;
     switch ((int)e->kind) {
     case IRON_HIR_EXPR_INT_LIT: case IRON_HIR_EXPR_FLOAT_LIT: case IRON_HIR_EXPR_STRING_LIT:
     case IRON_HIR_EXPR_BOOL_LIT: case IRON_HIR_EXPR_NULL_LIT: case IRON_HIR_EXPR_FUNC_REF:
@@ -2265,7 +2277,7 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
         if (by_addr && by_addr[j] && by_copy && places_may_overlap(ctx, e, ops[j]))
             return HOLD_YES;
         if (j < i) continue;
-        OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx };
+        OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx, true };
         operand_scan(ops[j], &s, 0);
         if (s.runs && (!is_private || s.mentions)) return HOLD_YES;
     }
@@ -3303,7 +3315,7 @@ static bool later_operand_frees(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n, 
     bool is_private = place && place_is_private(ctx, place, &root);
     for (int j = i + 1; j < n; j++) {
         if (!ops[j]) continue;
-        OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx };
+        OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx, true };
         operand_scan(ops[j], &s, 0);
         if (s.runs && (!is_private || s.mentions)) return true;
     }
@@ -6706,8 +6718,16 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 hops[0] = expr->method_call.object;
                 for (int i = 0; i < expr->method_call.arg_count; i++)
                     hops[i + 1] = expr->method_call.args[i];
+                /* `clear` ends every entry while it still has the table to
+                 * give its storage back to, and the drop glue of an entry
+                 * may run code of the program (#2009): code that lets the
+                 * last handle go would free the table under the method.
+                 * The handle is kept for such a call as for a call of code
+                 * nobody sees. */
+                bool glue_runs = strcmp(m, "clear") == 0 &&
+                    iron_lir_drop_runs_code(ctx->lir_module, expr->method_call.object->type->rc.inner);
                 note_operand(ctx, &htemps, expr->method_call.object, self_val,
-                             operand_needs_hold(ctx, hops, hop_count, 0, false, NULL, false),
+                             operand_needs_hold(ctx, hops, hop_count, 0, glue_runs, NULL, false),
                              NULL, span);
                 arrfree(hops);
             }
@@ -8644,7 +8664,7 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, b
     }
     bool place = iron_hir_expr_is_place(e);
     if (!has) {
-        OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx };
+        OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx, false };
         operand_scan(e, &scan, 0);
         if (!scan.runs) {
             bool scalar = e->type && (e->type->kind == IRON_TYPE_BOOL || iron_type_is_numeric(e->type));
@@ -8728,7 +8748,7 @@ static IronHIR_Expr *try_stmt_root(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     case IRON_HIR_STMT_ASSIGN: {
         /* The target is found after the value here; one that runs code
          * would run it after the `try`. */
-        OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx };
+        OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx, false };
         if (expr_has_try(stmt->assign.value)) operand_scan(stmt->assign.target, &scan, 0);
         if (scan.runs) { try_unsupported(ctx, stmt->span); return NULL; }
         return stmt->assign.value;
