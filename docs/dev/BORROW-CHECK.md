@@ -4153,6 +4153,52 @@ binding: the list is pinned, and the handle is released at the end of the
 statement. Not covered: a place in a `heap` or arena list bound to a name,
 whose handle carries a generation that the call checks.
 
+**A pointer argument (#2791, #2767).** An element given to a `*T` or
+`?*T` parameter (`two(xs[0], n)`) is an operand given by address as well:
+the pointer is made where the argument is written (`IRON_LIR_ADDR_OF`,
+from the header of the list read there), and the emitter's pin for the
+call (#543) starts at the call. Nothing held the list in between, so a
+later argument that grew, cleared, replaced or emptied it left the callee
+a pointer into a freed buffer, in a default build, without a stop (the
+checker reports E0377 where it runs). `hold_pointer_operand` gives the
+place the pointer is taken of to the same walk (`hold_address_place`), at
+the two sites that lower arguments. The two facts above decide whether
+anything is taken, so a call whose later arguments run no code, or name
+no binding of a private list, has only the pin it had
+(`quiet_address_pointer_*` in `operand_kept_cost.iron`).
+`tests/integration/pointer_operand_held/matrix.py` writes the places by
+the callees by the later arguments.
+
+A callee that is an expression other than a name or a field
+(`pick()(xs[0], 1)`, `fs[next()](xs[0], 1)`, `o.pick()(xs[0], 1)`) is
+lowered after the arguments, and nothing counted it among the operands
+(#2767): it is now the last one (`ops[op_count - 1]`), so what it runs is
+a later operand for every argument before it. Arguments given by value
+were kept already, since a call of a function value runs code not seen at
+the call; the pointer and the lent argument were not (a function type
+has no `var` parameter).
+`operand_kept/stopped_address_pointer_callee_*` (the result of a call, of
+a method, an element of a list of functions whose index makes the change)
+and `stopped_address_lent_callee_call` (a `nocopy` element) stop at the
+pin after printing "before", and read freed memory before. The checker
+accepts the three pointer programs in every mode (#2807).
+`kept_address_pointer_operands` goes on running: the handle on the way
+replaced by a later argument or by the callee expression (the callee
+reads the object named first), another element assigned, the list grown
+before the pointer is made and again after the call, a private list.
+As for a receiver, every list on the way is pinned, so a later argument
+that grows the outer list of `xss[0][1]` stops as well although the inner
+buffer stays where it is, and an element of a list of interface values is
+held the same way. Not held: an element of a bounded vector, which does
+not move and whose `pop()` and `clear()` look for no hold (#2483), the
+value of a null-checked optional place given to a pointer parameter
+(#2806), and an element reached through a view, which carries no list to
+pin (#2821). `prog_fuzz.py borrow` with `PF_BORROW_AREAS=operand` draws
+the form (`pointer`: the element of a local or a global list given to a
+`*String` parameter, with the near misses of the call form; an element
+replaced where it lies is read through the pointer and is no break),
+from a copy of the stream.
+
 **The value of an optional place given by address (#2336).** A null
 check narrows a `var` parameter of type `T?` and a path of fields, and a
 method that changes its receiver, or a `var` parameter, is then given the

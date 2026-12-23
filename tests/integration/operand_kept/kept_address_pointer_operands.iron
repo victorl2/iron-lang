@@ -1,0 +1,79 @@
+-- #2767: an element given to a `*T` parameter whose place is still there
+-- when the call runs. A handle the pointer goes through is retained where
+-- the argument is written, so the callee reads the object that was named
+-- then; a list that no later argument moves is pinned and nothing stops.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+object Bag {
+    var items: [Holder]
+    init(k: Int) { self.items = [Holder(k), Holder(k + 1)] }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+var hb: shared Bag = shared Bag(3)
+func new_hb() -> Int {
+    hb = shared Bag(5)
+    return 1
+}
+func grown() -> Int {
+    for i in range(40) { xs.push(Holder(i)) }
+    return 1
+}
+func set_second() -> Int {
+    xs[1] = Holder(7)
+    return 1
+}
+func count() -> Int { return xs.len() }
+func two(p: *Holder, n: Int) -> Int {
+    println(p.note)
+    return p.note.len() + n
+}
+func three(a: Int, p: *Holder, n: Int) -> Int {
+    println(p.note)
+    return p.note.len() + a + n
+}
+object Printer {
+    var k: Int
+    init() { self.k = 1 }
+    func take(p: *Holder, n: Int) -> Int {
+        println(p.note)
+        return p.note.len() + n + self.k
+    }
+}
+
+func pick_new_hb() -> func(*Holder, Int) -> Int {
+    hb = shared Bag(11)
+    return two
+}
+func pick() -> func(*Holder, Int) -> Int { return two }
+
+func main() {
+    -- the handle is replaced by the later argument: the callee reads the
+    -- object named first, which is then released
+    println("{two(hb.items[0], new_hb())}")
+    println(hb.items[0].note)
+    var pr = Printer()
+    println("{pr.take(hb.items[1], new_hb())}")
+    -- the later argument changes another element, or only reads
+    println("{two(xs[0], set_second())}")
+    println("{two(xs[1], count())}")
+    println("{pr.take(xs[0], set_second())}")
+    -- the list grows before the pointer is made
+    println("{three(grown(), xs[0], 2)}")
+    println("{xs.len()}")
+    -- and after the call it grows again: no pin is left behind
+    println("{two(xs[0], count())}")
+    println("{grown() + xs.len()}")
+    -- a list of the function that no later argument names
+    var ys = [Holder(8), Holder(9)]
+    println("{two(ys[1], grown())}")
+    ys.push(Holder(10))
+    println("{two(ys[2], ys.len())}")
+    -- the function called is an expression, evaluated after the arguments:
+    -- it replaces the handle, or changes nothing
+    println("{pick_new_hb()(hb.items[1], 1)}")
+    println(hb.items[1].note)
+    println("{pick()(xs[0], count())}")
+}

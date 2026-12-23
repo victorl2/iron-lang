@@ -6061,14 +6061,23 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * keep for the call (#1522): a callee read from a field, then the
          * arguments. A call of a function value runs code not seen here. */
         bool callee_is_value = expr->call.callee && expr->call.callee->kind != IRON_HIR_EXPR_FUNC_REF;
-        int op_count = expr->call.arg_count + 1;
+        /* Any other callee that is an expression (`pick()(xs[0], 1)`,
+         * `fs[next()](x)`) is evaluated after the arguments: it is the last
+         * operand, and what it runs can free what an argument was read
+         * from as a later argument can (#2767). */
+        int op_count = expr->call.arg_count + 2;
         IronHIR_Expr **ops = NULL;
         arrsetlen(ops, op_count);
         ops[0] = expr->call.callee && expr->call.callee->kind == IRON_HIR_EXPR_FIELD_ACCESS
                  ? expr->call.callee : NULL;
+        ops[op_count - 1] = expr->call.callee && expr->call.callee->kind != IRON_HIR_EXPR_FIELD_ACCESS &&
+                            expr->call.callee->kind != IRON_HIR_EXPR_FUNC_REF &&
+                            expr->call.callee->kind != IRON_HIR_EXPR_IDENT
+                            ? expr->call.callee : NULL;
         bool *op_by_addr = NULL;
         arrsetlen(op_by_addr, op_count);
         op_by_addr[0] = false;
+        op_by_addr[op_count - 1] = false;
         for (int i = 0; i < expr->call.arg_count; i++) {
             ops[i + 1] = expr->call.args[i];
             op_by_addr[i + 1] = callee_hf && callee_hf->param_is_var && i < callee_hf->param_count &&

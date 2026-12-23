@@ -180,6 +180,7 @@ tests/integration/operand_kept/handed_out_lent_remove_kept.iron | E0377 | correc
 tests/integration/operand_kept/handed_out_match_pop.iron | E0377 | correct-rejection
 tests/integration/operand_kept/handed_out_released_pop_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_address_operands.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_address_pointer_operands.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_strings.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_values.iron | E0377 | correct-rejection
@@ -236,6 +237,7 @@ tests/integration/operand_kept/released_lent_enum_payload.iron | E0377 | correct
 tests/integration/operand_kept/released_lent_interface_in_object.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_lock_in_object.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_stage_element.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_address_lent_callee_call.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_lent_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_list_method.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_address_receiver_element.iron | E0377 | correct-rejection
@@ -291,8 +293,8 @@ tests/integration/operand_kept/stopped_parts_set.iron | E0377 | correct-rejectio
 tests/integration/operand_kept/stopped_stage_array_interface_beside_box.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_stage_array_of_interface.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_stage_list_of_lists.iron | E0377 | correct-rejection
-tests/integration/operand_kept/stopped_stage_object_list.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_stage_nocopy_implementor_array.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_stage_object_list.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_stage_reduce_map.iron | E0377 | correct-rejection
 tests/integration/operand_kept_cost.iron | E0377 | correct-rejection
 tests/integration/optional_pin/stopped_element_replaced.iron | E0377 | correct-rejection

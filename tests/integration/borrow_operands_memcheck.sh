@@ -127,7 +127,14 @@
 #       method that changes it or of a built-in method, an argument lent to
 #       a parameter that takes no copy, #2008): each list the address goes
 #       into is pinned while the later operands run, each handle it goes
-#       through is retained for the call.
+#       through is retained for the call. An element given to a `*T`
+#       parameter is held the same way (#2791, pointer_operand_held/
+#       matrix.py). stopped_address_pointer_callee_*.iron,
+#       stopped_address_lent_callee_call.iron,
+#       kept_address_pointer_operands.iron (#2767): the change is made
+#       by the expression that gives the function called (the result of
+#       a call or of a method, an element of a list of functions), which
+#       is evaluated after the arguments; what goes on running.
 #   operand_kept/stopped_parts_*.iron, kept_parts_values.iron   an operand
 #       that may not be copied implicitly because it owns a list, a map or
 #       a set or holds an interface value (an object, an optional, a set;
@@ -434,7 +441,7 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     grep -qE "${pat}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 49 ] && [ "${costly}" -ge 41 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 61 ] && [ "${costly}" -ge 53 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.
