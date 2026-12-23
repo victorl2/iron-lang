@@ -25,6 +25,7 @@
 #include <memory>
 #include <new>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -154,6 +155,25 @@ IronMlStatus checked(char **message, F &&body) {
     });
     if (st == IRON_ML_OK && own_code != IRON_ML_OK) return fail(message, own_code, own_error);
     return st;
+}
+
+// A tensor's size and element type as an error message names them:
+// "[3, 4] Float", the element type as Tensor.dtype_name gives it, and the
+// layout when it is not the strided one.
+inline std::string describe_tensor(const at::Tensor &t) {
+    std::string s = "[";
+    for (int64_t i = 0; i < t.dim(); i++) {
+        if (i) s += ", ";
+        s += std::to_string(t.size(i));
+    }
+    s += "] ";
+    s += c10::toString(t.scalar_type());
+    if (t.layout() != at::kStrided) {
+        std::ostringstream layout;
+        layout << t.layout();
+        s += " " + layout.str();
+    }
+    return s;
 }
 
 // ── Arguments ───────────────────────────────────────────────────────────────

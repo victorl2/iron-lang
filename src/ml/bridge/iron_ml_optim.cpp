@@ -10,6 +10,8 @@
 #include <torch/optim/schedulers/reduce_on_plateau_scheduler.h>
 #include <torch/optim/schedulers/step_lr.h>
 
+#include <deque>
+
 using namespace iron_ml;
 
 struct IronMlOptimizer {
@@ -154,6 +156,214 @@ torch::optim::OptimizerParamGroup &group_of(IronMlOptimizer *o, int64_t g) {
 // through LibTorch as anything but an exception it lets pass.
 struct ClosureFailed {};
 
+const char *const kKindKey = "iron_ml_optimizer";
+
+const char *kind_name(int32_t kind) {
+    switch (kind) {
+        case IRON_ML_OPTIM_SGD: return "SGD";
+        case IRON_ML_OPTIM_ADAM: return "Adam";
+        case IRON_ML_OPTIM_ADAMW: return "AdamW";
+        case IRON_ML_OPTIM_ADAGRAD: return "Adagrad";
+        case IRON_ML_OPTIM_RMSPROP: return "RMSprop";
+        case IRON_ML_OPTIM_LBFGS: return "LBFGS";
+        default: return "unknown";
+    }
+}
+
+// "an Adam", "an SGD", "an LBFGS", "an RMSprop": every name takes "an".
+std::string article(const std::string &name) { return "an " + name; }
+
+// An optimizer of the same class over the same groups of parameters, with
+// copies of their options and no state.
+template <typename O, typename Options>
+std::shared_ptr<torch::optim::Optimizer> same_as(const torch::optim::Optimizer &from) {
+    std::vector<torch::optim::OptimizerParamGroup> groups;
+    for (const auto &g : from.param_groups()) {
+        if (g.has_options())
+            groups.emplace_back(g.params(), g.options().clone());
+        else
+            groups.emplace_back(g.params());
+    }
+    return std::make_shared<O>(groups, static_cast<const Options &>(from.defaults()));
+}
+
+std::shared_ptr<torch::optim::Optimizer> same_optimizer(int32_t kind, torch::optim::Optimizer &from) {
+    namespace o = torch::optim;
+    switch (kind) {
+        case IRON_ML_OPTIM_SGD: return same_as<o::SGD, o::SGDOptions>(from);
+        case IRON_ML_OPTIM_ADAM: return same_as<o::Adam, o::AdamOptions>(from);
+        case IRON_ML_OPTIM_ADAMW: return same_as<o::AdamW, o::AdamWOptions>(from);
+        case IRON_ML_OPTIM_ADAGRAD: return same_as<o::Adagrad, o::AdagradOptions>(from);
+        case IRON_ML_OPTIM_RMSPROP: return same_as<o::RMSprop, o::RMSpropOptions>(from);
+        case IRON_ML_OPTIM_LBFGS: return same_as<o::LBFGS, o::LBFGSOptions>(from);
+        default: throw ArgumentError{"unknown optimizer kind " + std::to_string(kind)};
+    }
+}
+
+// Calls visit(name, tensor) for every tensor the state of one parameter
+// holds that has the parameter's size (an undefined one when the step
+// needs it and the state lacks it), and lets visit replace it.
+template <typename V>
+void visit_state(int32_t kind, torch::optim::OptimizerParamState &state, V &&visit) {
+    namespace o = torch::optim;
+// A tensor the optimizer's step reads whatever its options are, and one
+// it reads under some options only (LibTorch does not write an undefined
+// tensor, and reads a file without it).
+#define IRON_ML_STATE_TENSOR(State, field) IRON_ML_STATE_FIELD(State, field, true)
+#define IRON_ML_STATE_OPTIONAL(State, field) IRON_ML_STATE_FIELD(State, field, false)
+#define IRON_ML_STATE_FIELD(State, field, required)                        \
+    {                                                                      \
+        auto &st = static_cast<State &>(state);                            \
+        at::Tensor t = st.field();                                         \
+        if ((t.defined() || required) && visit(#field, t)) st.field(t);    \
+    }
+    switch (kind) {
+        case IRON_ML_OPTIM_SGD:
+            IRON_ML_STATE_OPTIONAL(o::SGDParamState, momentum_buffer)
+            break;
+        case IRON_ML_OPTIM_ADAM:
+            IRON_ML_STATE_TENSOR(o::AdamParamState, exp_avg)
+            IRON_ML_STATE_TENSOR(o::AdamParamState, exp_avg_sq)
+            IRON_ML_STATE_OPTIONAL(o::AdamParamState, max_exp_avg_sq)
+            break;
+        case IRON_ML_OPTIM_ADAMW:
+            IRON_ML_STATE_TENSOR(o::AdamWParamState, exp_avg)
+            IRON_ML_STATE_TENSOR(o::AdamWParamState, exp_avg_sq)
+            IRON_ML_STATE_OPTIONAL(o::AdamWParamState, max_exp_avg_sq)
+            break;
+        case IRON_ML_OPTIM_ADAGRAD:
+            IRON_ML_STATE_TENSOR(o::AdagradParamState, sum)
+            break;
+        case IRON_ML_OPTIM_RMSPROP:
+            IRON_ML_STATE_TENSOR(o::RMSpropParamState, square_avg)
+            IRON_ML_STATE_OPTIONAL(o::RMSpropParamState, momentum_buffer)
+            IRON_ML_STATE_OPTIONAL(o::RMSpropParamState, grad_avg)
+            break;
+        default: break;
+    }
+#undef IRON_ML_STATE_TENSOR
+#undef IRON_ML_STATE_OPTIONAL
+#undef IRON_ML_STATE_FIELD
+}
+
+// LBFGS keeps one state, under its first parameter, of vectors as long as
+// all the parameters together.
+template <typename V>
+void visit_lbfgs(torch::optim::LBFGSParamState &st, V &&visit) {
+    auto one = [&](const char *name, at::Tensor t) {
+        if (t.defined()) visit(name, t);
+        return t;
+    };
+    st.d(one("d", st.d()));
+    st.prev_flat_grad(one("prev_flat_grad", st.prev_flat_grad()));
+    std::deque<at::Tensor> dirs = st.old_dirs(), stps = st.old_stps();
+    for (auto &t : dirs) t = one("old_dirs", t);
+    for (auto &t : stps) t = one("old_stps", t);
+    st.old_dirs(dirs);
+    st.old_stps(stps);
+}
+
+// What in the state of optimizer does not fit its parameters, or "".
+std::string state_difference(int32_t kind, torch::optim::Optimizer &optimizer) {
+    std::string out;
+    auto &states = optimizer.state();
+    const auto &groups = optimizer.param_groups();
+    if (kind == IRON_ML_OPTIM_LBFGS) {
+        if (groups.empty() || groups[0].params().empty()) return out;
+        const at::Tensor &first = groups[0].params()[0];
+        auto it = states.find(first.unsafeGetTensorImpl());
+        if (it == states.end() || !it->second) return out;
+        int64_t total = 0;
+        for (const auto &g : groups)
+            for (const auto &p : g.params()) total += p.numel();
+        visit_lbfgs(static_cast<torch::optim::LBFGSParamState &>(*it->second),
+                    [&](const char *name, at::Tensor &t) {
+                        if (out.empty() && (t.dim() != 1 || t.numel() != total ||
+                                            t.scalar_type() != first.scalar_type()))
+                            out = std::string(name) + " is " + describe_tensor(t) +
+                                  " in the archive, and the parameters have " + std::to_string(total) +
+                                  " elements of " + c10::toString(first.scalar_type());
+                        return false;
+                    });
+        return out;
+    }
+    for (size_t g = 0; g < groups.size(); g++) {
+        const auto &params = groups[g].params();
+        for (size_t i = 0; i < params.size(); i++) {
+            const at::Tensor &p = params[i];
+            auto it = states.find(p.unsafeGetTensorImpl());
+            if (it == states.end()) continue;
+            // LibTorch gives the state of the archive to the first of two
+            // parameters that name it and leaves the second an empty one,
+            // which the next step would read: two parameters of the
+            // archive with one key, or one tensor twice in the optimizer.
+            if (!it->second)
+                return "parameter " + std::to_string(i) + " of group " + std::to_string(g) +
+                       " is in the optimizer or in the archive more than once, and its state cannot be loaded";
+            visit_state(kind, *it->second, [&](const char *name, at::Tensor &t) {
+                const std::string where = std::string(name) + " of parameter " + std::to_string(i) +
+                                          " of group " + std::to_string(g);
+                if (!out.empty()) return false;
+                if (!t.defined())
+                    out = where + " is missing from the archive";
+                else if (t.sizes() != p.sizes() || t.scalar_type() != p.scalar_type() ||
+                         t.layout() != p.layout())
+                    out = where + " is " + describe_tensor(t) + " in the archive, and the parameter is " +
+                          describe_tensor(p);
+                return false;
+            });
+            if (!out.empty()) return out;
+        }
+    }
+    return out;
+}
+
+// Replaces every tensor of the state by a copy on its parameter's device.
+void own_state(int32_t kind, torch::optim::Optimizer &optimizer) {
+    // A copy made in an inference mode region could not be stepped after
+    // the region. Leaving inference mode turns gradients on, so the
+    // no-grad guard comes second.
+    c10::InferenceMode not_inference(false);
+    torch::NoGradGuard no_grad;
+    auto &states = optimizer.state();
+    const auto &groups = optimizer.param_groups();
+    if (kind == IRON_ML_OPTIM_LBFGS) {
+        if (groups.empty() || groups[0].params().empty()) return;
+        const at::Tensor &first = groups[0].params()[0];
+        auto it = states.find(first.unsafeGetTensorImpl());
+        if (it == states.end() || !it->second) return;
+        auto &st = static_cast<torch::optim::LBFGSParamState &>(*it->second);
+        visit_lbfgs(st, [&](const char *, at::Tensor &t) {
+            t = t.to(first.device(), t.scalar_type(), false, true);
+            return true;
+        });
+        auto own = [&](at::Tensor t) {
+            return t.defined() ? t.to(first.device(), t.scalar_type(), false, true) : t;
+        };
+        st.H_diag(own(st.H_diag()));
+        std::deque<at::Tensor> ro = st.ro();
+        for (auto &t : ro) t = own(t);
+        st.ro(ro);
+        if (st.al().has_value()) {
+            std::vector<at::Tensor> al = *st.al();
+            for (auto &t : al) t = own(t);
+            st.al(al);
+        }
+        return;
+    }
+    for (const auto &g : groups) {
+        for (const auto &p : g.params()) {
+            auto it = states.find(p.unsafeGetTensorImpl());
+            if (it == states.end() || !it->second) continue;
+            visit_state(kind, *it->second, [&](const char *, at::Tensor &t) {
+                if (!t.defined()) return false;
+                t = t.to(p.device(), t.scalar_type(), false, true);
+                return true;
+            });
+        }
+    }
+}
+
 }  // namespace
 
 extern "C" {
@@ -275,6 +485,10 @@ IronMlStatus iron_ml_optimizer_save(IronMlOptimizer *o, IronMlOutputArchive *a, 
         require(o);
         if (!a) throw ArgumentError{"the archive is not an archive"};
         o->optimizer->save(a->archive);
+        // LibTorch's archive does not say which optimizer wrote it, and
+        // Adam's and AdamW's have the same keys. LibTorch's own load reads
+        // the keys it knows and passes over this one.
+        a->archive.write(kKindKey, c10::IValue(std::string(kind_name(o->kind))));
     });
 }
 
@@ -282,7 +496,54 @@ IronMlStatus iron_ml_optimizer_load(IronMlOptimizer *o, IronMlInputArchive *a, c
     return checked(message, [&] {
         require(o);
         if (!a) throw ArgumentError{"the archive is not an archive"};
+        c10::IValue saved_kind;
+        if (a->archive.try_read(kKindKey, saved_kind) && saved_kind.isString() &&
+            saved_kind.toStringRef() != kind_name(o->kind))
+            throw ArgumentError{"the archive holds the state of " + article(saved_kind.toStringRef()) +
+                                " optimizer, and this optimizer is " + article(kind_name(o->kind))};
+        // The format LibTorch wrote before 1.5 (lists of buffers by
+        // position) is not read: LibTorch's reader of it reads past the
+        // parameters when the file has more buffers than the optimizer
+        // has parameters.
+        c10::IValue version;
+        if (!a->archive.try_read("pytorch_version", version))
+            throw ArgumentError{"the archive does not hold the state of an optimizer: it has no key "
+                                "'pytorch_version' (the format of LibTorch before 1.5 is not read)"};
+        // LibTorch's load compares the number of groups and of parameters
+        // and nothing else: a state of other sizes loads, and the next
+        // step fails or, where the sizes broadcast, goes on with it. Load
+        // into an optimizer of the same kind over the same parameters
+        // first and compare what arrived there, so that a load that is
+        // refused has changed nothing.
+        std::shared_ptr<torch::optim::Optimizer> trial = same_optimizer(o->kind, *o->optimizer);
+        std::string refused;
+        try {
+            trial->load(a->archive);
+        } catch (const c10::Error &e) {
+            refused = e.what_without_backtrace();
+        } catch (const std::exception &e) {
+            // A key of the state that is not a number.
+            refused = e.what();
+        }
+        if (!refused.empty())
+            throw ArgumentError{"the archive does not hold the state of " + article(kind_name(o->kind)) +
+                                " optimizer over these parameters: " + refused};
+        std::string difference = state_difference(o->kind, *trial);
+        if (!difference.empty())
+            throw ArgumentError{"the archive does not match the optimizer: " + difference};
+        // The optimizer becomes the saved one: LibTorch's load leaves the
+        // state of a parameter the archive has no state for as it was.
+        // Adagrad keeps a state for every parameter from the start, and
+        // so does its archive.
+        if (o->kind != IRON_ML_OPTIM_ADAGRAD) {
+            for (const auto &g : o->optimizer->param_groups())
+                for (const auto &p : g.params()) o->optimizer->state().erase(p.unsafeGetTensorImpl());
+        }
         o->optimizer->load(a->archive);
+        // The state is the archive's own tensors: give the optimizer its
+        // own, beside its parameters, so that a second optimizer loaded
+        // from the archive does not step this one's state.
+        own_state(o->kind, *o->optimizer);
     });
 }
 

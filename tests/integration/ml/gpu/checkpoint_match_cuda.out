@@ -1,0 +1,95 @@
+-- a parameter
+missing: InvalidArgument: the archive does not match the module: 'bias' (parameter [3] Float) is missing from the archive
+not in the module: InvalidArgument: the archive does not match the module: 'bias' is a tensor of the archive and not in the module
+another size: InvalidArgument: the archive does not match the module: 'weight' is [2, 5] Float in the archive and [3, 4] Float in the module; 'bias' is [2] Float in the archive and [3] Float in the module
+another size of the same count: InvalidArgument: the archive does not match the module: 'weight' is [4, 3] Float in the archive and [3, 4] Float in the module; 'bias' is [4] Float in the archive and [3] Float in the module
+another element type: InvalidArgument: the archive does not match the module: 'weight' is [3, 4] Double in the archive and [3, 4] Float in the module; 'bias' is [3] Double in the archive and [3] Float in the module
+a narrower element type: InvalidArgument: the archive does not match the module: 'weight' is [3, 4] Float in the archive and [3, 4] Double in the module; 'bias' is [3] Float in the archive and [3] Double in the module
+-- a buffer
+missing: InvalidArgument: the archive does not match the module: 'scale' (parameter [2] Float) is missing from the archive; 'mean' (buffer [3] Float) is missing from the archive; 'body' (submodule) is missing from the archive; '0' is a submodule of the archive and not in the module; '1' is a submodule of the archive and not in the module
+another size: InvalidArgument: the archive does not match the module: 'mean' is [4] Float in the archive and [3] Float in the module
+another size in a built-in layer: InvalidArgument: the archive does not match the module: 'weight' is [4] Float in the archive and [3] Float in the module; 'bias' is [4] Float in the archive and [3] Float in the module; 'running_mean' is [4] Float in the archive and [3] Float in the module; 'running_var' is [4] Float in the archive and [3] Float in the module
+-- a submodule
+missing: InvalidArgument: the archive does not match the module: '1' (submodule) is missing from the archive
+not in the module: InvalidArgument: the archive does not match the module: '1' is a submodule of the archive and not in the module
+a parameter of a submodule: InvalidArgument: the archive does not match the module: '0.weight' is [6, 4] Float in the archive and [3, 4] Float in the module; '0.bias' is [6] Float in the archive and [3] Float in the module; '1.weight' is [1, 6] Float in the archive and [1, 3] Float in the module
+two levels down: InvalidArgument: the archive does not match the module: 'body.0.weight' is [6, 4] Float in the archive and [5, 4] Float in the module; 'body.0.bias' is [6] Float in the archive and [5] Float in the module; 'body.1.weight' is [1, 6] Float in the archive and [1, 5] Float in the module
+-- a key of another kind
+a number, an archive and a tensor: InvalidArgument: the archive does not match the module: 'scale' is a parameter of the module and not a tensor in the archive; 'mean' is a buffer of the module and not a tensor in the archive; 'body' is a submodule of the module and not one in the archive
+a tensor beside the module's keys: InvalidArgument: the archive does not match the module: 'extra' is a tensor of the archive and not in the module
+-- a tensor of the module that cannot take the file's
+elements that share memory: InvalidArgument: the archive does not match the module: 'b' cannot be loaded in place: its elements share memory in the module
+one tensor under two names: InvalidArgument: the archive does not match the module: the tensors that share memory in the module cannot all hold the archive's values: 'a'
+a tensor and a view of all of it: InvalidArgument: the archive does not match the module: the tensors that share memory in the module cannot all hold the archive's values: 'a'
+elements that overlap, a file of one value: loaded
+elements that overlap, a file of six values: InvalidArgument: the archive does not match the module: the tensors that share memory in the module cannot all hold the archive's values: 'u'
+a sparse tensor under two names: InvalidArgument: the archive does not match the module: the tensors that share memory in the module cannot all hold the archive's values: 'a'
+and it is as it was: true
+a compressed sparse tensor of another pattern: InvalidArgument: the archive does not match the module: 'c' has 1 stored elements in the archive and 2 in the module
+and it is as it was: true
+-- every difference is counted
+sixteen tensors: InvalidArgument: the archive does not match the module: '0.weight' is [5, 4] Float in the archive and [4, 4] Float in the module; '0.bias' is [5] Float in the archive and [4] Float in the module; '1.weight' is [5, 4] Float in the archive and [4, 4] Float in the module; '1.bias' is [5] Float in the archive and [4] Float in the module; '2.weight' is [5, 4] Float in the archive and [4, 4] Float in the module; '2.bias' is [5] Float in the archive and [4] Float in the module; '3.weight' is [5, 4] Float in the archive and [4, 4] Float in the module; '3.bias' is [5] Float in the archive and [4] Float in the module; '4.weight' is [5, 4] Float in the archive and [4, 4] Float in the module; '4.bias' is [5] Float in the archive and [4] Float in the module; '5.weight' is [5, 4] Float in the archive and [4, 4] Float in the module; '5.bias' is [5] Float in the archive and [4] Float in the module; and 4 more
+-- one difference refuses the whole file
+the second layer differs: InvalidArgument: the archive does not match the module: '1.weight' is [2, 3] Float in the archive and [1, 3] Float in the module; '1.bias' is [2] Float in the archive and [1] Float in the module
+-- what loads
+differs before the load: true
+the same file: loaded
+holds the saved values: true
+the saved module is untouched: true
+its tensors are the ones it had: true
+an optimizer made before the load steps the loaded values: true
+on the device it was on: true
+two modules from one archive are apart: true
+a Double module and a Double file: loaded, true
+a buffer for a parameter and a parameter for a buffer: loaded
+a number and a Bool beside the module's keys: loaded, true
+one tensor under two names and one value: loaded, true
+views of one tensor and their own file: loaded, true
+a submodule from its nested archive: loaded
+a file saved on the cpu: loaded, true
+the module stays on its device: true
+-- the state of an optimizer
+SGD: its own file: loaded, the next step is the same: true
+SGD: the file of one that has not stepped: loaded, steps as a new one: true
+SGD: other sizes: InvalidArgument: the archive does not match the optimizer: momentum_buffer of parameter 0 of group 0 is [2, 5] Float in the archive, and the parameter is [3, 4] Float
+SGD: sizes refused, count refused, type refused, fewer refused
+SGD: its file loads into: SGD
+Adam: its own file: loaded, the next step is the same: true
+Adam: the file of one that has not stepped: loaded, steps as a new one: true
+Adam: other sizes: InvalidArgument: the archive does not match the optimizer: exp_avg of parameter 0 of group 0 is [2, 5] Float in the archive, and the parameter is [3, 4] Float
+Adam: sizes refused, count refused, type refused, fewer refused
+Adam: its file loads into: Adam
+Adam into AdamW: InvalidArgument: the archive holds the state of an Adam optimizer, and this optimizer is an AdamW
+AdamW: its own file: loaded, the next step is the same: true
+AdamW: the file of one that has not stepped: loaded, steps as a new one: true
+AdamW: other sizes: InvalidArgument: the archive does not match the optimizer: exp_avg of parameter 0 of group 0 is [2, 5] Float in the archive, and the parameter is [3, 4] Float
+AdamW: sizes refused, count refused, type refused, fewer refused
+AdamW: its file loads into: AdamW
+Adagrad: its own file: loaded, the next step is the same: true
+Adagrad: the file of one that has not stepped: loaded, steps as a new one: true
+Adagrad: other sizes: InvalidArgument: the archive does not match the optimizer: sum of parameter 0 of group 0 is [2, 5] Float in the archive, and the parameter is [3, 4] Float
+Adagrad: sizes refused, count refused, type refused, fewer refused
+Adagrad: its file loads into: Adagrad
+RMSprop: its own file: loaded, the next step is the same: true
+RMSprop: the file of one that has not stepped: loaded, steps as a new one: true
+RMSprop: other sizes: InvalidArgument: the archive does not match the optimizer: square_avg of parameter 0 of group 0 is [2, 5] Float in the archive, and the parameter is [3, 4] Float
+RMSprop: sizes refused, count refused, type refused, fewer refused
+RMSprop: its file loads into: RMSprop
+LBFGS: its file loads into: LBFGS
+-- files of another kind
+a module's file into an optimizer: InvalidArgument: the archive does not hold the state of an optimizer: it has no key 'pytorch_version' (the format of LibTorch before 1.5 is not read)
+an optimizer's file into a module: InvalidArgument: the archive does not match the module: 'weight' (parameter [3, 4] Float) is missing from the archive; 'bias' (parameter [3] Float) is missing from the archive; 'state' is a submodule of the archive and not in the module; 'param_groups' is a submodule of the archive and not in the module
+-- two optimizers from one archive
+the second steps as one loaded alone: true
+one tensor twice in an optimizer: InvalidArgument: the archive does not match the optimizer: parameter 0 of group 0 is in the optimizer or in the archive more than once, and its state cannot be loaded
+and it steps on: true
+loaded in an inference mode region: loaded, loaded, the next step is the same: true
+a state saved on the cpu: loaded
+and the next step runs on the device: true
+live tensors: 0
+-- an optimizer file written by C++
+into Adam over Linear(3, 2): loaded
+its learning rate: 0.125
+into Adam over Linear(4, 3): InvalidArgument: the archive does not match the optimizer: exp_avg of parameter 0 of group 0 is [2, 3] Float in the archive, and the parameter is [3, 4] Float
+into SGD: InvalidArgument: the archive does not hold the state of an SGD optimizer over these parameters
+live tensors: 0

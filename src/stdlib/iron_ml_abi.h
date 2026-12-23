@@ -38,7 +38,10 @@
  * when a bridge must not be replaced by an older one of the same
  * declarations: 11 writes archive files itself and checks their
  * checksums (#1780), and a program built for it must not get a bridge
- * that ends the process on a full disk. */
+ * that ends the process on a full disk; 12 compares an archive with the
+ * module or the optimizer that loads it and copies into the module's own
+ * tensors (#2450, #2497), and a program built for it must not get a
+ * bridge that loads a file of other sizes. */
 
 #include <stdint.h>
 
@@ -46,7 +49,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 11
+#define IRON_ML_ABI_VERSION 12
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)

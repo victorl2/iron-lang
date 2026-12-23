@@ -7,6 +7,10 @@
 #include "iron_ml_bridge_internal.h"
 #include "iron_ml_module_internal.h"
 
+#include <ATen/MemoryOverlap.h>
+
+#include <map>
+#include <set>
 #include <sstream>
 
 using namespace iron_ml;
@@ -51,6 +55,189 @@ IronMlStatus named_out(std::vector<std::pair<std::string, at::Tensor>> items, ch
     });
     if (st == IRON_ML_OK) *names = copy_message(joined);
     return st;
+}
+
+// A tensor of the module and the tensor the archive holds under its key.
+struct LoadedTensor {
+    at::Tensor own;
+    at::Tensor read;
+    std::string name;
+};
+
+// The keys of a module and of an archive that do not match (#2450). Every
+// one is counted, and the first of them are spelled out.
+struct ArchiveDifferences {
+    static constexpr int64_t kListed = 12;
+    int64_t count = 0;
+    std::string listed;
+
+    void add(const std::string &line) {
+        count++;
+        if (count > kListed) return;
+        if (!listed.empty()) listed += "; ";
+        listed += line;
+    }
+    std::string text() const {
+        if (count <= kListed) return listed;
+        return listed + "; and " + std::to_string(count - kListed) + " more";
+    }
+};
+
+// Module::load, without the writing: the parameters, the buffers and the
+// submodules that Module::save writes (a submodule that is not
+// serializable is not written) are looked up in the archive under their
+// names, and every tensor and nested archive of the archive must be one
+// of them. A tensor must have the size and the element type of the
+// module's. LibTorch's own load
+// compares neither: it makes the module's tensor the archive's, whatever
+// its size, reads the bytes of another element type as the module's, and
+// passes over a key the module does not have.
+void match_module(torch::nn::Module &module, torch::serialize::InputArchive &archive,
+                  const std::string &prefix, ArchiveDifferences &differences,
+                  std::vector<LoadedTensor> &loaded) {
+    std::vector<std::string> keys = archive.keys();
+    std::set<std::string> in_archive(keys.begin(), keys.end());
+    std::set<std::string> in_module;
+
+    auto tensor = [&](const std::string &key, const at::Tensor &own, bool is_buffer) {
+        if (!own.defined()) return;
+        const char *kind = is_buffer ? "buffer" : "parameter";
+        const std::string name = "'" + prefix + key + "'";
+        in_module.insert(key);
+        at::Tensor read;
+        bool found = false;
+        try {
+            found = archive.try_read(key, read, is_buffer);
+        } catch (const c10::Error &e) {
+            differences.add(name + " cannot be read from the archive: " +
+                            std::string(e.what_without_backtrace()));
+            return;
+        }
+        if (!found || !read.defined()) {
+            if (in_archive.count(key))
+                differences.add(name + " is a " + kind + " of the module and not a tensor in the archive");
+            else
+                differences.add(name + " (" + kind + " " + describe_tensor(own) + ") is missing from the archive");
+            return;
+        }
+        if (read.sizes() != own.sizes() || read.scalar_type() != own.scalar_type() ||
+            read.layout() != own.layout()) {
+            differences.add(name + " is " + describe_tensor(read) + " in the archive and " +
+                            describe_tensor(own) + " in the module");
+            return;
+        }
+        // copy_ between sparse compressed tensors needs the same number of
+        // stored elements.
+        if (own.layout() != at::kStrided && own.layout() != at::kSparse && own._nnz() != read._nnz()) {
+            differences.add(name + " has " + std::to_string(read._nnz()) + " stored elements in the archive and " +
+                            std::to_string(own._nnz()) + " in the module");
+            return;
+        }
+        // What copy_ would refuse after other tensors were written: a
+        // tensor with a dimension of stride 0 (an expanded one), and a
+        // tensor made in inference mode written outside it.
+        if (own.layout() == at::kStrided && at::has_internal_overlap(own) == at::MemOverlap::Yes) {
+            differences.add(name + " cannot be loaded in place: its elements share memory in the module");
+            return;
+        }
+        if (own.is_inference() && !c10::InferenceMode::is_enabled()) {
+            differences.add(name + " cannot be loaded in place: the module's tensor was made in inference mode");
+            return;
+        }
+        loaded.push_back({own, read, name});
+    };
+    for (auto &p : module.named_parameters(false)) tensor(p.key(), p.value(), false);
+    for (auto &b : module.named_buffers(false)) tensor(b.key(), b.value(), true);
+
+    for (auto &child : module.named_children()) {
+        if (!child.value() || !child.value()->is_serializable()) continue;
+        in_module.insert(child.key());
+        torch::serialize::InputArchive child_archive;
+        bool found = false;
+        try {
+            found = archive.try_read(child.key(), child_archive);
+        } catch (const c10::Error &) {
+            found = false;
+        }
+        if (!found) {
+            if (in_archive.count(child.key()))
+                differences.add("'" + prefix + child.key() +
+                                "' is a submodule of the module and not one in the archive");
+            else
+                differences.add("'" + prefix + child.key() + "' (submodule) is missing from the archive");
+            continue;
+        }
+        match_module(*child.value(), child_archive, prefix + child.key() + ".", differences, loaded);
+    }
+
+    // A key the module does not have is a difference when it is a tensor
+    // or a nested archive: the state of another architecture. A number, a
+    // Bool or a string beside the module's keys is not part of any
+    // module's state (a scripted module's `training`, an epoch count) and
+    // is passed over, as Module::load passes over it.
+    for (const std::string &key : keys) {
+        if (in_module.count(key)) continue;
+        at::Tensor t;
+        torch::serialize::InputArchive nested;
+        bool state = false;
+        const char *what = "tensor";
+        try {
+            state = archive.try_read(key, t);
+        } catch (const c10::Error &) {
+            state = true;
+        }
+        if (!state) {
+            what = "submodule";
+            try {
+                state = archive.try_read(key, nested);
+            } catch (const c10::Error &) {
+                state = false;
+            }
+        }
+        if (state)
+            differences.add("'" + prefix + key + "' is a " + what +
+                            " of the archive and not in the module");
+    }
+}
+
+// Whether a holds the values of b, element for element (a NaN is the
+// value NaN).
+bool same_values(const at::Tensor &a, const at::Tensor &b) {
+    at::Tensor x = a.detach(), y = b.detach().to(a.device());
+    if (x.sizes() != y.sizes() || x.scalar_type() != y.scalar_type()) return false;
+    if (x.layout() != y.layout()) return false;
+    if (x.layout() != at::kStrided) {
+        // Sparse tensors are compared as the dense ones they stand for.
+        x = x.to_dense();
+        y = y.to_dense();
+    }
+    if (x.equal(y)) return true;
+    if (x.is_floating_point() || x.is_complex())
+        return at::isclose(x, y, 0.0, 0.0, /*equal_nan=*/true).all().item<bool>();
+    return false;
+}
+
+// Splits the tensors to load into those that share no memory with
+// another one and whose own elements do not overlap, and the rest.
+void split_sharing(const std::vector<LoadedTensor> &loaded, std::vector<LoadedTensor> &plain,
+                   std::vector<LoadedTensor> &sharing) {
+    std::map<const void *, int64_t> users;
+    // What two tensors have in common when they share memory: the storage
+    // of a strided tensor; a sparse one is known by itself only.
+    auto memory_of = [](const at::Tensor &t) -> const void * {
+        if (t.layout() == at::kStrided && t.has_storage()) return t.storage().unsafeGetStorageImpl();
+        return t.unsafeGetTensorImpl();
+    };
+    for (const auto &t : loaded) users[memory_of(t.own)]++;
+    for (const auto &t : loaded) {
+        bool strided = t.own.layout() == at::kStrided;
+        bool alone = users[memory_of(t.own)] == 1;
+        bool dense = !strided || at::has_internal_overlap(t.own) == at::MemOverlap::No || t.own.numel() <= 1;
+        // A lazily conjugated or negated view reads its memory otherwise
+        // than it is stored: it is read back too.
+        bool as_stored = !strided || (!t.own.is_conj() && !t.own.is_neg());
+        (alone && dense && as_stored ? plain : sharing).push_back(t);
+    }
 }
 
 torch::nn::init::NonlinearityType nonlinearity_of(int32_t code) {
@@ -255,7 +442,67 @@ IronMlStatus iron_ml_module_load(IronMlModule *m, IronMlInputArchive *a, char **
     return checked(message, [&] {
         require_module(m);
         if (!a) throw ArgumentError{"the archive is not an archive"};
-        m->module->load(a->archive);
+        // Compare the whole module with the archive first, so that a load
+        // that is refused has changed nothing.
+        ArchiveDifferences differences;
+        std::vector<LoadedTensor> loaded;
+        match_module(*m->module, a->archive, "", differences, loaded);
+        if (differences.count > 0)
+            throw ArgumentError{"the archive does not match the module: " + differences.text()};
+        torch::NoGradGuard no_grad;
+        // Tensors of the module that share memory (one tensor under two
+        // names, views of one tensor, a tensor whose own elements may
+        // overlap) are written first and read back: when they do not all
+        // hold the archive's values afterwards, they are put back as
+        // they were and the load is refused.
+        std::vector<LoadedTensor> plain, sharing;
+        split_sharing(loaded, plain, sharing);
+        if (!sharing.empty()) {
+            std::vector<at::Tensor> before;
+            for (auto &t : sharing) before.push_back(t.own.clone());
+            std::string wrong;
+            try {
+                for (auto &t : sharing) t.own.copy_(t.read);
+                for (auto &t : sharing) {
+                    if (same_values(t.own, t.read)) continue;
+                    if (!wrong.empty()) wrong += ", ";
+                    wrong += t.name;
+                }
+            } catch (const c10::Error &e) {
+                wrong = e.what_without_backtrace();
+            }
+            if (!wrong.empty()) {
+                for (size_t i = 0; i < sharing.size(); i++) sharing[i].own.copy_(before[i]);
+                throw ArgumentError{"the archive does not match the module: the tensors that share "
+                                    "memory in the module cannot all hold the archive's values: " + wrong};
+            }
+        }
+        // The rest is written and then everything is read back. Nothing
+        // known fails here (the sizes, the element types, the layouts
+        // and what copy_ refuses were compared, and what shares memory
+        // was tried above). What could: a device that fails during the
+        // copy, and tensors over the same bytes that do not show it (two
+        // maps of one file). The module then holds a part of the archive,
+        // and the error says so.
+        size_t copied = 0;
+        std::string wrong;
+        try {
+            for (auto &t : plain) {
+                t.own.copy_(t.read);
+                copied++;
+            }
+            for (auto &t : loaded) {
+                if (same_values(t.own, t.read)) continue;
+                if (!wrong.empty()) wrong += ", ";
+                wrong += t.name;
+            }
+        } catch (const c10::Error &e) {
+            wrong = (copied < plain.size() ? plain[copied].name + ": " : std::string()) +
+                    std::string(e.what_without_backtrace());
+        }
+        if (!wrong.empty())
+            throw ArgumentError{"the load failed after the module was written, and the module now holds a part "
+                                "of the archive: these tensors do not hold the archive's values: " + wrong};
     });
 }
 

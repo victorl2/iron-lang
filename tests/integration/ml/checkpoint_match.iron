@@ -1,0 +1,643 @@
+// A checkpoint is compared with the module or the optimizer that loads it
+// (#2450, #2497). Run by run_ml_tests.sh: `checkpoint_match DIR DEVICE`
+// (cpu or cuda), and `checkpoint_match DIR DEVICE fixture FILE` for an
+// optimizer file native C++ wrote (fixtures/write_optimizer.cpp).
+//
+// The matrix: what is loaded (a parameter, a buffer, a submodule, a
+// parameter of a submodule, the state of each optimizer) by how the file
+// differs (a key missing, a key the module does not have, another size,
+// another size of the same element count, another element type, a tensor
+// of the other kind, a value that is not a tensor, another optimizer).
+// Each is an error that names the key and both sizes, and leaves the
+// module or the optimizer as it was. So is a tensor of the module that
+// cannot be written where it is, and tensors of the module that share
+// memory (one tensor under two names, views of one tensor, elements that
+// overlap) when the file has values they cannot all hold. LibTorch's own load refused only a
+// missing key: it took the tensor of the file whatever its size, read
+// the bytes of another element type as the module's, and passed over a
+// key the module does not have.
+//
+// What loads: the values are copied into the module's own tensors, which
+// stay where they are (an optimizer made before the load steps them), and
+// two modules or two optimizers loaded from one archive share nothing.
+import io
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("FAIL {e.to_string()}")
+        OS.exit(1)
+    }
+}
+
+// The outcome of a load: "loaded", or the error.
+func outcome(e: MlError?) -> String {
+    if e == null {
+        return "loaded"
+    }
+    return "{e.kind}: {e.message}"
+}
+
+// The same without what LibTorch says after the bridge's own sentence
+// (its text names a source file of its build).
+func short_outcome(e: MlError?) -> String {
+    return outcome(e).split(": ")[0] + ": " + outcome(e).split(": ")[1]
+}
+
+func device_of(name: String) -> MlDevice {
+    if name == "cuda" {
+        return MlDevice.cuda(0)
+    }
+    return MlDevice.cpu()
+}
+
+func linear(n_in: Int, n_out: Int, bias: Bool, device: MlDevice) -> MlLinear {
+    val m = must(MlLinear.new_with(MlLinearOptions(n_in, n_out, bias)))
+    expect_ok(m.to(device))
+    return m
+}
+
+func stack(n_in: Int, hidden: Int, layers: Int, device: MlDevice) -> MlSequential {
+    var s = MlSequential.new()
+    expect_ok(s.push(must(MlLinear.new(n_in, hidden))))
+    if layers > 1 {
+        expect_ok(s.push(must(MlLinear.new(hidden, 1))))
+    }
+    expect_ok(s.to(device))
+    return s
+}
+
+// An Iron-defined model: a parameter, a buffer and a submodule.
+func net(scale_size: Int, mean_size: Int, hidden: Int, device: MlDevice) -> MlModule {
+    val m = MlModule.new("Net")
+    must(m.register_parameter("scale", must(Ml.ones([scale_size]))))
+    must(m.register_buffer("mean", must(Ml.zeros([mean_size]))))
+    expect_ok(m.register_module("body", stack(4, hidden, 2, MlDevice.cpu()).module()))
+    expect_ok(m.to(device))
+    return m
+}
+
+// The parameter name of m.
+func param(m: MlModule, name: String) -> Tensor {
+    val t = m.parameter(name)
+    if t != null {
+        return t
+    }
+    println("FAIL no parameter {name}")
+    OS.exit(1)
+    return param(m, name)
+}
+
+// Copies of every parameter and buffer of m.
+func snapshot(m: MlModule) -> [Tensor] {
+    var out: [Tensor] = []
+    for p in m.parameters() {
+        out.push(must(must(p.detach()).clone()))
+    }
+    for b in m.buffers() {
+        out.push(must(must(b.detach()).clone()))
+    }
+    return out.take()
+}
+
+// Whether m holds the values of snap, bit for bit, in tensors of the same
+// sizes and element types.
+func holds(m: MlModule, snap: [Tensor]) -> Bool {
+    var now: [Tensor] = []
+    for p in m.parameters() {
+        now.push(p)
+    }
+    for b in m.buffers() {
+        now.push(b)
+    }
+    if now.len() != snap.len() {
+        return false
+    }
+    for i in range(now.len()) {
+        if now[i].dtype_name() != snap[i].dtype_name() {
+            return false
+        }
+        if not must(now[i].equal(must(snap[i].to(now[i].device())))) {
+            return false
+        }
+    }
+    return true
+}
+
+// Load path into m, which must refuse it and stay as it was.
+func refused(what: String, m: MlModule, path: String) {
+    val before = snapshot(m)
+    val e = m.load_from(path)
+    println("{what}: {outcome(e)}")
+    if e == null or not holds(m, before) {
+        println("FAIL {what}: the module changed")
+    }
+}
+
+func saved(m: MlModule, path: String) -> String {
+    expect_ok(m.save_to(path))
+    return path
+}
+
+func modules(dir: String, device: MlDevice) {
+    val p = IO.join_path(dir, "match_model.pt")
+
+    println("-- a parameter")
+    refused("missing", linear(4, 3, true, device).module(), saved(linear(4, 3, false, device).module(), p))
+    refused("not in the module", linear(4, 3, false, device).module(), saved(linear(4, 3, true, device).module(), p))
+    refused("another size", linear(4, 3, true, device).module(), saved(linear(5, 2, true, device).module(), p))
+    refused("another size of the same count", linear(4, 3, true, device).module(), saved(linear(3, 4, true, device).module(), p))
+    val wide = linear(4, 3, true, device)
+    expect_ok(wide.module().to_dtype(MlDtype.Float64))
+    refused("another element type", linear(4, 3, true, device).module(), saved(wide.module(), p))
+    refused("a narrower element type", wide.module(), saved(linear(4, 3, true, device).module(), p))
+
+    println("-- a buffer")
+    refused("missing", net(2, 3, 5, device), saved(stack(4, 5, 2, device).module(), p))
+    refused("another size", net(2, 3, 5, device), saved(net(2, 4, 5, device), p))
+    val counted = must(MlBatchNorm1d.new(3))
+    expect_ok(counted.to(device))
+    val other_count = must(MlBatchNorm1d.new(4))
+    expect_ok(other_count.to(device))
+    refused("another size in a built-in layer", counted.module(), saved(other_count.module(), p))
+
+    println("-- a submodule")
+    refused("missing", stack(4, 3, 2, device).module(), saved(stack(4, 3, 1, device).module(), p))
+    refused("not in the module", stack(4, 3, 1, device).module(), saved(stack(4, 3, 2, device).module(), p))
+    refused("a parameter of a submodule", stack(4, 3, 2, device).module(), saved(stack(4, 6, 2, device).module(), p))
+    refused("two levels down", net(2, 3, 5, device), saved(net(2, 3, 6, device), p))
+
+    println("-- a key of another kind")
+    // The archive is written by hand: a number and a nested archive where
+    // tensors belong, and a tensor where the submodule belongs.
+    val right = net(2, 3, 5, device)
+    val body = MlOutputArchive.new()
+    expect_ok(right.named_children()[0].module.save(body))
+    val values = MlOutputArchive.new()
+    expect_ok(values.write_int("scale", 7))
+    expect_ok(values.write_archive("mean", body))
+    expect_ok(values.write_tensor("body", must(Ml.ones([2]))))
+    expect_ok(values.save_to(p))
+    refused("a number, an archive and a tensor", net(2, 3, 5, device), p)
+    val beside = MlOutputArchive.new()
+    expect_ok(right.save(beside))
+    expect_ok(beside.write_tensor("extra", must(Ml.ones([2]))))
+    expect_ok(beside.save_to(p))
+    refused("a tensor beside the module's keys", net(2, 3, 5, device), p)
+
+    println("-- a tensor of the module that cannot take the file's")
+    // Views stay on the CPU: moving a module gives each of its tensors
+    // memory of its own.
+    val plain = MlModule.new("Pair")
+    must(plain.register_parameter("a", must(Ml.full([3], MlScalar.float(5.0)))))
+    must(plain.register_buffer("b", must(Ml.full([3], MlScalar.float(7.0)))))
+    expect_ok(plain.to(device))
+    expect_ok(plain.save_to(p))
+    // An expanded buffer: its three elements are one.
+    val expanded = MlModule.new("Pair")
+    must(expanded.register_parameter("a", must(Ml.ones([3]))))
+    must(expanded.register_buffer("b", must(must(Ml.zeros([1])).expand([3]))))
+    refused("elements that share memory", expanded, p)
+    // One tensor under both names, and a file with 5 and 7.
+    val twice = MlModule.new("Pair")
+    val one = must(twice.register_parameter("a", must(Ml.ones([3]))))
+    must(twice.register_buffer("b", one))
+    expect_ok(twice.to(device))
+    refused("one tensor under two names", twice, p)
+    // A tensor and a part of it, and a file whose part is not that part.
+    val parts = MlModule.new("Pair")
+    val whole_a = must(parts.register_parameter_with("a", must(Ml.ones([3])), false))
+    must(parts.register_parameter_with("b", must(whole_a.expand([3])), false))
+    refused("a tensor and a view of all of it", parts, p)
+    // Six elements laid over four: rows that overlap.
+    val rows = MlModule.new("Rows")
+    must(rows.register_parameter_with("u", must(must(Ml.ones([3, 2])).contiguous()), false))
+    expect_ok(rows.to(device))
+    expect_ok(rows.save_to(p))
+    val laid = MlModule.new("Rows")
+    must(laid.register_parameter_with("u", must(must(Ml.zeros([4])).unfold(0, 2, 1)), false))
+    println("elements that overlap, a file of one value: {outcome(laid.load_from(p))}")
+    val counted_rows = MlModule.new("Rows")
+    must(counted_rows.register_parameter_with("u", must(must(must(Ml.arange(MlScalar.int(6))).to_dtype(MlDtype.Float32)).reshape([3, 2])), false))
+    expect_ok(counted_rows.to(device))
+    refused("elements that overlap, a file of six values", laid, saved(counted_rows, p))
+
+    // A sparse buffer under two names and a file with two patterns, and
+    // a compressed sparse buffer with another number of stored elements.
+    val two_three = must(Ml.from_floats([0.0, 2.0, 0.0, 3.0], [2, 2], MlDevice.cpu()))
+    val five = must(Ml.from_floats([5.0, 0.0, 0.0, 0.0], [2, 2], MlDevice.cpu()))
+    val sparse_file = MlModule.new("Sparse")
+    must(sparse_file.register_buffer("a", must(five.to_sparse())))
+    must(sparse_file.register_buffer("b", must(two_three.to_sparse())))
+    expect_ok(sparse_file.save_to(p))
+    val sp = must(two_three.to_sparse())
+    val sparse_tied = MlModule.new("Sparse")
+    must(sparse_tied.register_buffer("a", sp))
+    must(sparse_tied.register_buffer("b", sp))
+    println("a sparse tensor under two names: {outcome(sparse_tied.load_from(p))}")
+    println("and it is as it was: {must(must(sp.to_dense()).equal(two_three))}")
+    val csr_file = MlModule.new("Sparse")
+    must(csr_file.register_buffer("c", must(five.to_sparse_csr())))
+    expect_ok(csr_file.save_to(p))
+    val csr = must(two_three.to_sparse_csr())
+    val csr_module = MlModule.new("Sparse")
+    must(csr_module.register_buffer("c", csr))
+    println("a compressed sparse tensor of another pattern: {outcome(csr_module.load_from(p))}")
+    println("and it is as it was: {must(must(csr.to_dense()).equal(two_three))}")
+
+    println("-- every difference is counted")
+    var deep = MlSequential.new()
+    var deep_other = MlSequential.new()
+    for i in range(8) {
+        expect_ok(deep.push(must(MlLinear.new(4, 4))))
+        expect_ok(deep_other.push(must(MlLinear.new(4, 5))))
+    }
+    refused("sixteen tensors", deep.module(), saved(deep_other.module(), p))
+
+    println("-- one difference refuses the whole file")
+    // The first layer of the file fits and the second does not: the first
+    // is not loaded either.
+    var half = MlSequential.new()
+    expect_ok(half.push(must(MlLinear.new(4, 3))))
+    expect_ok(half.push(must(MlLinear.new(3, 2))))
+    refused("the second layer differs", stack(4, 3, 2, device).module(), saved(half.module(), p))
+
+    println("-- what loads")
+    Ml.manual_seed(7)
+    val source = net(2, 3, 5, device)
+    val want = snapshot(source)
+    expect_ok(source.save_to(p))
+    val target = net(2, 3, 5, device)
+    // The optimizer holds the target's tensors from before the load.
+    val held = target.parameters()
+    val opt = must(MlOptimizer.sgd(held, MlSGDOptions.of(0.5)))
+    println("differs before the load: {not holds(target, want)}")
+    println("the same file: {outcome(target.load_from(p))}")
+    println("holds the saved values: {holds(target, want)}")
+    println("the saved module is untouched: {holds(source, want)}")
+    var same_tensors = true
+    for i in range(held.len()) {
+        if not must(held[i].equal(target.parameters()[i])) or not held[i].requires_grad() {
+            same_tensors = false
+        }
+    }
+    println("its tensors are the ones it had: {same_tensors}")
+    // A step of plain SGD on a gradient of 1 moves `scale` by the rate.
+    expect_ok(must(param(target, "scale").sum()).backward())
+    expect_ok(opt.step())
+    val moved = must(must(want[0].sub_scalar(MlScalar.float(0.5))).to(device))
+    println("an optimizer made before the load steps the loaded values: {must(param(target, "scale").equal(moved))}")
+    println("on the device it was on: {param(target, "scale").device().to_string() == device.to_string()}")
+
+    // Two modules loaded from one archive do not share their tensors.
+    val archive = must(MlInputArchive.load_from(p))
+    val first = net(2, 3, 5, device)
+    val second = net(2, 3, 5, device)
+    expect_ok(first.load(archive))
+    expect_ok(second.load(archive))
+    expect_ok(must(param(first, "scale").sum()).backward())
+    expect_ok(must(MlOptimizer.sgd(first.parameters(), MlSGDOptions.of(0.5))).step())
+    println("two modules from one archive are apart: {holds(second, want) and not holds(first, want)}")
+
+    // A module of another element type loads a file of that type.
+    val wide_source = linear(4, 3, true, device)
+    expect_ok(wide_source.module().to_dtype(MlDtype.Float64))
+    val wide_want = snapshot(wide_source.module())
+    val wide_target = linear(4, 3, true, device)
+    expect_ok(wide_target.module().to_dtype(MlDtype.Float64))
+    println("a Double module and a Double file: {outcome(wide_target.load_from(saved(wide_source.module(), p)))}, {holds(wide_target.module(), wide_want)}")
+
+    // An archive does not tell a buffer from a parameter when it is read:
+    // `scale` written as a buffer and `mean` as a parameter load.
+    val swapped = MlOutputArchive.new()
+    expect_ok(swapped.write_buffer("scale", must(Ml.ones([2]))))
+    expect_ok(swapped.write_tensor("mean", must(Ml.zeros([3]))))
+    expect_ok(swapped.write_archive("body", body))
+    expect_ok(swapped.save_to(p))
+    println("a buffer for a parameter and a parameter for a buffer: {outcome(net(2, 3, 5, device).load_from(p))}")
+
+    // A number beside the module's keys is not part of its state.
+    val extra = MlOutputArchive.new()
+    expect_ok(source.save(extra))
+    expect_ok(extra.write_int("epoch", 3))
+    expect_ok(extra.write_bool("training", true))
+    expect_ok(extra.save_to(p))
+    val with_epoch = net(2, 3, 5, device)
+    println("a number and a Bool beside the module's keys: {outcome(with_epoch.load_from(p))}, {holds(with_epoch, want)}")
+
+    // One tensor under two names loads a file that has one value for both.
+    val shared_source = MlModule.new("Pair")
+    val s1 = must(shared_source.register_parameter("a", must(Ml.full([3], MlScalar.float(5.0)))))
+    must(shared_source.register_buffer("b", s1))
+    expect_ok(shared_source.to(device))
+    val shared_target = MlModule.new("Pair")
+    val s2 = must(shared_target.register_parameter("a", must(Ml.ones([3]))))
+    must(shared_target.register_buffer("b", s2))
+    expect_ok(shared_target.to(device))
+    println("one tensor under two names and one value: {outcome(shared_target.load_from(saved(shared_source, p)))}, {holds(shared_target, snapshot(shared_source))}")
+
+    // Two views of one tensor load the file the module itself saved.
+    val viewed = MlModule.new("Views")
+    val base = must(must(must(Ml.arange(MlScalar.int(6))).to_dtype(MlDtype.Float32)).reshape([2, 3]))
+    must(viewed.register_parameter_with("all", base, false))
+    must(viewed.register_parameter_with("row", must(base.narrow(0, 1, 1)), false))
+    must(viewed.register_parameter_with("turned", must(base.t()), false))
+    val viewed_want = snapshot(viewed)
+    expect_ok(viewed.save_to(p))
+    must(base.mul_scalar_(MlScalar.float(0.0)))
+    println("views of one tensor and their own file: {outcome(viewed.load_from(p))}, {holds(viewed, viewed_want)}")
+
+    // A part of a file: the nested archive of the submodule.
+    val part = stack(4, 5, 2, device)
+    val whole = must(MlInputArchive.load_from(saved(source, p)))
+    println("a submodule from its nested archive: {outcome(part.module().load(must(whole.read_archive("body"))))}")
+
+    if device.to_string() != "cpu" {
+        // A file saved on the CPU: the module stays on its device.
+        val on_cpu = net(2, 3, 5, MlDevice.cpu())
+        val cpu_want = snapshot(on_cpu)
+        val on_device = net(2, 3, 5, device)
+        println("a file saved on the cpu: {outcome(on_device.load_from(saved(on_cpu, p)))}, {holds(on_device, cpu_want)}")
+        println("the module stays on its device: {param(on_device, "scale").device().to_string() == device.to_string()}")
+    }
+}
+
+func optimizer(kind: String, params: [Tensor]) -> MlOptimizer {
+    if kind == "SGD" {
+        return must(MlOptimizer.sgd(params, MlSGDOptions(0.01, 0.9, 0.0, 0.0, false)))
+    }
+    if kind == "Adam" {
+        return must(MlOptimizer.adam(params, MlAdamOptions(0.01, 0.9, 0.999, 0.00000001, 0.0, true)))
+    }
+    if kind == "AdamW" {
+        return must(MlOptimizer.adamw(params, MlAdamOptions(0.01, 0.9, 0.999, 0.00000001, 0.01, true)))
+    }
+    if kind == "Adagrad" {
+        return must(MlOptimizer.adagrad(params, MlAdagradOptions.defaults()))
+    }
+    if kind == "RMSprop" {
+        return must(MlOptimizer.rmsprop(params, MlRMSpropOptions(0.01, 0.99, 0.00000001, 0.0, 0.9, true)))
+    }
+    return must(MlOptimizer.lbfgs(params, MlLBFGSOptions.defaults()))
+}
+
+// One step of opt on the sum of squares of m's output for an input of ones.
+func train(m: MlLinear, n_in: Int, opt: MlOptimizer, dtype: MlDtype, device: MlDevice) {
+    val x = must(must(Ml.ones([2, n_in])).to_device(device, dtype))
+    must(opt.step_with(func() -> MlResult[Tensor] {
+        expect_ok(opt.zero_grad())
+        val loss = must(must(must(m.forward(x)).square()).sum())
+        expect_ok(loss.backward())
+        return MlResult.Ok(loss)
+    }))
+}
+
+// The kinds of optimizer over a Linear(4, 3) that load path. One that
+// refuses it keeps its options.
+func loads_into(kinds: [String], path: String, device: MlDevice) -> [String] {
+    var loads: [String] = []
+    for into in kinds {
+        val t = linear(4, 3, true, device)
+        val t_opt = optimizer(into, t.parameters())
+        val before = must(t_opt.lr(0))
+        val err = t_opt.load_from(path)
+        if err == null {
+            loads.push(into)
+        } elif must(t_opt.lr(0)) != before {
+            loads.push("FAIL {into} changed")
+        }
+    }
+    return loads.take()
+}
+
+func optimizers(dir: String, device: MlDevice) {
+    val kinds = ["SGD", "Adam", "AdamW", "Adagrad", "RMSprop", "LBFGS"]
+    val f32 = MlDtype.Float32
+
+    println("-- the state of an optimizer")
+    for kind in kinds {
+        if kind == "LBFGS" {
+            // LBFGS cannot be saved once it has taken a step (#2829), so
+            // its file here holds its options and no state.
+            val l = linear(4, 3, true, device)
+            val l_path = IO.join_path(dir, "match_LBFGS.pt")
+            expect_ok(optimizer(kind, l.parameters()).save_to(l_path))
+            println("LBFGS: its file loads into: {", ".join(loads_into(kinds, l_path, device))}")
+            continue
+        }
+        // The state after two steps on a Linear(4, 3).
+        Ml.manual_seed(11)
+        val m = linear(4, 3, true, device)
+        val start = IO.join_path(dir, "match_start.pt")
+        expect_ok(m.save_to(start))
+        val opt = optimizer(kind, m.parameters())
+        train(m, 4, opt, f32, device)
+        train(m, 4, opt, f32, device)
+        val model_path = IO.join_path(dir, "match_{kind}_model.pt")
+        val path = IO.join_path(dir, "match_{kind}.pt")
+        expect_ok(m.save_to(model_path))
+        expect_ok(opt.save_to(path))
+        train(m, 4, opt, f32, device)
+        val want = snapshot(m.module())
+
+        // A restart from the file takes the third step as the first run did.
+        val again = linear(4, 3, true, device)
+        expect_ok(again.load_from(model_path))
+        val opt_again = optimizer(kind, again.parameters())
+        val e = opt_again.load_from(path)
+        train(again, 4, opt_again, f32, device)
+        println("{kind}: its own file: {outcome(e)}, the next step is the same: {holds(again.module(), want)}")
+
+        // The file of an optimizer that has not stepped, loaded into one
+        // that has: it steps as a new one (the old moments are gone).
+        val unstepped = IO.join_path(dir, "match_unstepped.pt")
+        val u = linear(4, 3, true, device)
+        val v = linear(4, 3, true, device)
+        expect_ok(u.load_from(start))
+        expect_ok(v.load_from(start))
+        val u_opt = optimizer(kind, u.parameters())
+        val v_opt = optimizer(kind, v.parameters())
+        expect_ok(v_opt.save_to(unstepped))
+        train(u, 4, u_opt, f32, device)
+        expect_ok(u.load_from(start))
+        val eu = u_opt.load_from(unstepped)
+        train(u, 4, u_opt, f32, device)
+        train(v, 4, v_opt, f32, device)
+        println("{kind}: the file of one that has not stepped: {outcome(eu)}, steps as a new one: {holds(u.module(), snapshot(v.module()))}")
+
+        // The state of parameters of other sizes, of the same count in
+        // other sizes, of another element type, of fewer parameters.
+        var shapes: [String] = []
+        for other in ["sizes", "count", "type", "fewer"] {
+            var n_in = 4
+            var n_out = 3
+            var bias = true
+            var dtype = f32
+            if other == "sizes" {
+                n_in = 5
+                n_out = 2
+            } elif other == "count" {
+                n_in = 3
+                n_out = 4
+            } elif other == "type" {
+                dtype = MlDtype.Float64
+            } else {
+                bias = false
+            }
+            val o = linear(n_in, n_out, bias, device)
+            expect_ok(o.module().to_dtype(dtype))
+            val o_opt = optimizer(kind, o.parameters())
+            train(o, n_in, o_opt, dtype, device)
+            val o_path = IO.join_path(dir, "match_other.pt")
+            expect_ok(o_opt.save_to(o_path))
+
+            // A fresh optimizer over the start model refuses it and then
+            // steps as one that never saw the file.
+            val a = linear(4, 3, true, device)
+            val b = linear(4, 3, true, device)
+            expect_ok(a.load_from(start))
+            expect_ok(b.load_from(start))
+            val a_opt = optimizer(kind, a.parameters())
+            val b_opt = optimizer(kind, b.parameters())
+            val err = a_opt.load_from(o_path)
+            train(a, 4, a_opt, f32, device)
+            train(b, 4, b_opt, f32, device)
+            val untouched = err != null and holds(a.module(), snapshot(b.module()))
+            if other == "sizes" {
+                println("{kind}: other sizes: {outcome(err)}")
+            }
+            if untouched {
+                shapes.push("{other} refused")
+            } else {
+                shapes.push("{other} FAIL {outcome(err)}")
+            }
+        }
+        println("{kind}: {", ".join(shapes)}")
+
+        // The file of every optimizer into every other.
+        println("{kind}: its file loads into: {", ".join(loads_into(kinds, path, device))}")
+        if kind == "Adam" {
+            val w = linear(4, 3, true, device)
+            println("Adam into AdamW: {outcome(optimizer("AdamW", w.parameters()).load_from(path))}")
+        }
+    }
+
+    println("-- files of another kind")
+    val m = linear(4, 3, true, device)
+    val model_path = IO.join_path(dir, "match_model.pt")
+    val opt_path = IO.join_path(dir, "match_Adam.pt")
+    expect_ok(m.save_to(model_path))
+    val opt = optimizer("Adam", m.parameters())
+    println("a module's file into an optimizer: {outcome(opt.load_from(model_path))}")
+    refused("an optimizer's file into a module", m.module(), opt_path)
+
+    println("-- two optimizers from one archive")
+    // Each keeps its own state: a step of the first does not move the
+    // moments the second steps with.
+    val both = must(MlInputArchive.load_from(opt_path))
+    val fresh = must(MlInputArchive.load_from(opt_path))
+    val start = IO.join_path(dir, "match_Adam_model.pt")
+    val m1 = linear(4, 3, true, device)
+    val m2 = linear(4, 3, true, device)
+    val m3 = linear(4, 3, true, device)
+    expect_ok(m1.load_from(start))
+    expect_ok(m2.load_from(start))
+    expect_ok(m3.load_from(start))
+    val o1 = optimizer("Adam", m1.parameters())
+    val o2 = optimizer("Adam", m2.parameters())
+    val o3 = optimizer("Adam", m3.parameters())
+    expect_ok(o1.load(both))
+    expect_ok(o2.load(both))
+    expect_ok(o3.load(fresh))
+    train(m1, 4, o1, f32, device)
+    train(m1, 4, o1, f32, device)
+    train(m2, 4, o2, f32, device)
+    train(m3, 4, o3, f32, device)
+    println("the second steps as one loaded alone: {holds(m2.module(), snapshot(m3.module()))}")
+
+    // One tensor twice in an optimizer: LibTorch can give its state to
+    // one of the two only, and the step after such a load read an empty
+    // state. The load is refused.
+    val tied = MlModule.new("Tied")
+    val t1 = must(tied.register_parameter("a", must(Ml.ones([3]))))
+    must(tied.register_parameter("b", t1))
+    expect_ok(tied.to(device))
+    val tied_opt = optimizer("Adam", tied.parameters())
+    expect_ok(must(must(t1.square()).sum()).backward())
+    expect_ok(tied_opt.step())
+    val tied_path = IO.join_path(dir, "match_tied.pt")
+    expect_ok(tied_opt.save_to(tied_path))
+    println("one tensor twice in an optimizer: {outcome(tied_opt.load_from(tied_path))}")
+    expect_ok(tied_opt.zero_grad())
+    expect_ok(must(must(t1.square()).sum()).backward())
+    println("and it steps on: {outcome(tied_opt.step()) == "loaded"}")
+
+    // A model and a state loaded in an inference mode region step after it.
+    val m4 = linear(4, 3, true, device)
+    val o4 = optimizer("Adam", m4.parameters())
+    var e4: MlError? = null
+    var e5: MlError? = null
+    {
+        val guard = MlInferenceModeGuard.new(true)
+        e4 = m4.load_from(start)
+        e5 = o4.load_from(opt_path)
+    }
+    train(m4, 4, o4, f32, device)
+    println("loaded in an inference mode region: {outcome(e4)}, {outcome(e5)}, the next step is the same: {holds(m4.module(), snapshot(m3.module()))}")
+
+    if device.to_string() != "cpu" {
+        // A state saved on the CPU steps parameters on the device.
+        val cpu_model = linear(4, 3, true, MlDevice.cpu())
+        val cpu_opt = optimizer("Adam", cpu_model.parameters())
+        train(cpu_model, 4, cpu_opt, f32, MlDevice.cpu())
+        expect_ok(cpu_opt.save_to(opt_path))
+        val on_device = linear(4, 3, true, device)
+        val device_opt = optimizer("Adam", on_device.parameters())
+        println("a state saved on the cpu: {outcome(device_opt.load_from(opt_path))}")
+        train(on_device, 4, device_opt, f32, device)
+        println("and the next step runs on the device: true")
+    }
+}
+
+// An Adam state native C++ wrote after one step on a Linear(3, 2): the
+// file does not say which optimizer wrote it.
+func fixture(path: String, device: MlDevice) {
+    println("-- an optimizer file written by C++")
+    val m = linear(3, 2, true, device)
+    val opt = optimizer("Adam", m.parameters())
+    println("into Adam over Linear(3, 2): {outcome(opt.load_from(path))}")
+    println("its learning rate: {must(opt.lr(0))}")
+    train(m, 3, opt, MlDtype.Float32, device)
+    val other = linear(4, 3, true, device)
+    val other_opt = optimizer("Adam", other.parameters())
+    println("into Adam over Linear(4, 3): {outcome(other_opt.load_from(path))}")
+    val sgd = optimizer("SGD", m.parameters())
+    println("into SGD: {short_outcome(sgd.load_from(path))}")
+}
+
+func main(args: [String]) {
+    val device = device_of(args[1])
+    if args[1] == "cuda" and not Ml.cuda_is_available() {
+        println("SKIP: no CUDA device")
+        return
+    }
+    if args.len() > 3 {
+        fixture(args[3], device)
+    } else {
+        modules(args[0], device)
+        optimizers(args[0], device)
+    }
+    println("live tensors: {Ml.live_tensors()}")
+}
