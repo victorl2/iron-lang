@@ -5150,10 +5150,56 @@ still there.
 
 What the keep does not cover is listed, fixture by fixture, in
 `tests/integration/borrow_operands_unkept.txt`: an operand given by
-address, a collection changed by the `drop` or `copy` block of its
-elements. The kinds the callee did not hold and the caller neither
+address. The kinds the callee did not hold and the caller neither
 pinned, held nor copied (the `kind` lines of that list until #2027) are
-kept by what they own, below.
+kept by what they own, below. A collection changed by the `drop` or
+`copy` block of its elements (the `block` lines of that list until #2009)
+is answered by the built-ins themselves, next.
+
+**A built-in that runs the glue of its elements (#2009).** `clear`, the
+free of a collection (an assignment, the end of its owner), `remove` and
+`put` over a key on a map or a set, `xs[i] = v`, a copy, a slice,
+`keys()` and `values()` run the `drop` or the `copy` glue of elements,
+and that glue may run code of the program (`iron_lir_drop_runs_code`,
+`iron_lir_copy_runs_code`: a block, the drop of an interface value or of
+what a function value captured). The code reaches the collection under
+its own name. The six `block` fixtures read freed memory in a default
+build, and so did two things no fixture had: the assignment of the whole
+list (`gds = [...]` while the block of an old element assigns `gds`),
+which the checker accepts, and a block that only *reads* an element that
+ended earlier in the same walk (`gds[0].h.s` with `h` a handle), which no
+pin can answer. So the walks no longer leave a dead or a half-read
+collection in reach:
+
+| operation | what the generated code does | a block that changes the collection |
+|---|---|---|
+| `clear`, free, of a list in every representation (`emit_list_impl_lifecycle`, the nested, handle, optional and container lists of `emit_helpers.c`, the columns of `emit_object_soa_impl`, `Iron_SplitList_*_clear` / `_free`, the runtime's list of function values `Iron_List_Iron_Closure_*`) and of a map or a set (`IRON_HMAP_FUNCS`, `IRON_HSET_FUNCS`) | the storage is taken out of the collection first (`IRON_LIST_WALK_BEGIN`: the header is copied to `_walk` and the collection left empty, as `take()` leaves it), the glue runs on `_walk`, and `clear` gives the storage back | sees an empty collection; one that holds storage again when the walk is over stops the program (`IRON_LIST_WALK_END`, `iron_glue_changed_panic`: "collection changed while its elements were ending") |
+| `remove`, `put` over a key (map, set), `xs[i] = v` on a list of interface values (`Iron_SplitList_*_set`) | the entry is moved out, the table or the list is brought to its new state, and the drop glue runs last, on the moved bytes (as `xs[i] = v` on any other list already did). The guard of a lent element is asked at the slot before the move (`IRON_LENT_GUARD_CHECK`), where the drop glue asked it | is an ordinary change: the program goes on |
+| a copy of a list (`_clone`), a slice, a clone of a map or a set, `keys()`, `values()` | the storage the walk reads is read once and pinned for the walk (`iron_list_iter_pin`) when the copy glue may run code; each element is read where the collection keeps it right before its own glue runs (the columns and the lists of interface values copied all bytes first and fixed them up afterwards, which read what an element the block replaced had released) | stops at the change, with the pin's panic, as under a `for` loop |
+| `xs.push(d)`, `d` a name whose copy runs a block | the copy counts as a later operand that runs code (`operand_scan`), so what the receiver's address goes through is pinned (#2008) | stops at the change |
+| `clear` on a `shared Map` or `shared Set` | the handle is kept for the call, as for a call of code nobody sees: the block may let the last handle go | the old table is cleared and released |
+| `clear` on a list of interface values that is (a part of) a list element or lies behind a second handle (`g[0].ifs.clear()`, `b.o.ifs.clear()`) | the list of the element is pinned and the object that holds the list is kept for the call, as the call of any method that may free already did for every other list (the emitter's path for lists of interface values left before those holds) | that ends the element or the object stops at the change, or ends the object after the call |
+
+Pins are only taken where the glue may run code, so a list of numbers,
+strings or plain objects pays nothing; the detach is a copy of the header
+and costs the same for every element type. What a `drop` block reads of
+the collection that is ending its value is now nothing, where it read
+the elements still to come and, freed, the ones that had gone.
+
+`tests/integration/glue_walk/matrix.py` (`test_glue_walk_matrix`) writes
+one program for each kind of collection (a list of objects, of interface
+values, of lists, of optionals, of handles, of enums, of function values,
+in columns, in a field of a global object, in a field behind a handle, in
+a field of a list element, in a field behind two handles; a map, a set,
+each also behind a `shared` handle), each operation and each thing the block
+does (replace, grow, clear, read the length, read an element, a near
+miss): 668 programs, of which main at ab3f8ca3 reads freed memory in 191.
+`outcomes.txt` records the 141 that stop; the checker rejects all 141
+with `--borrow-check=strict`. Four cells are left for causes that are not
+a walk (`KNOWN`): a handle read back from the value that was stored after
+the release ran a block that assigned the global (#2804), and an
+assignment to a field, which drops the old value where it lies, through a
+handle the block lets go (#2805).
 
 **What a value that is not copied owns (#2027).** A set, an optional
 list, map or set, an object, tuple, optional, enum or fixed array that
@@ -6341,7 +6387,10 @@ Found by a third probe (20 more accepted programs that read freed memory):
   `operand_slice_runs_copy`): the receiver is compared with what the
   blocks of its type change (`check_blocks`). Plain assignment and reads
   (`len`, `get`) are not: the probes that replace a container by
-  assignment ran clean, which is an observation, not a proof.
+  assignment ran clean, which is an observation, not a proof. (It was
+  not one: `gds = [...]` while the `drop` block of an old element assigns
+  `gds` read freed memory, #2009. The generated code stops it now; the
+  rule still accepts it.)
 - A type nested more than 16 levels (`operand_drop_deeply_nested`) and a
   lambda more than 6 lambdas away (`operand_lambda_chain`) are not
   followed further: any block, any change (`IRON_OPW_ALL`).

@@ -511,6 +511,13 @@ bool enum_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy);
 /* The drop (drop = true) or copy-fixup statement for one value `lv` of
  * type `et`, indented for a glue function body; nothing when the type
  * needs none. */
+/* The lines that pin the buffer a list copy reads, `_from`, while the copy
+ * glue of the elements runs, for an element whose copy may run code of the
+ * program (#2009): a `copy` block that frees, clears or shrinks the list
+ * being copied stops the program at that change, as it does under a `for`
+ * loop over the list. */
+#define IRON_EMIT_COPY_PIN   "        iron_list_iter_pin(_from);\n"
+#define IRON_EMIT_COPY_UNPIN "        iron_list_iter_unpin(_from);\n"
 void emit_elem_lifecycle_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *et,
                               const char *lv, bool drop);
 

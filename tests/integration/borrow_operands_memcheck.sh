@@ -8,7 +8,12 @@
 #       three modes. Built with the checker off, it no longer reads freed
 #       memory: the operand is kept (by the caller, or by the callee when
 #       its body may change a place that is not its own) and the program
-#       runs, or the pin of the list or map it changes stops it. The fixtures the keep-alive does
+#       runs, or the pin of the list or map it changes stops it, or the
+#       collection whose elements a built-in was ending holds elements
+#       again afterwards and the program stops there (#2009: the storage
+#       is taken out of the collection before the glue of its elements
+#       runs, and an entry leaves a map or a set before its `drop` block
+#       runs). The fixtures the keep-alive does
 #       not cover are listed in borrow_operands_unkept.txt with the reason,
 #       and those must still read freed memory (the list only shrinks).
 #   borrow_accept/operand_*.iron        accepted under --borrow-check=strict,
@@ -208,6 +213,11 @@ LENT_MESSAGE='^iron: list changed while one of its elements is lent by value'
 # with the checker off.
 GUARD_MESSAGE='^iron: a part of a value that is in use was released'
 GUARDED='operand_callee_drop_block'
+# The stop of a collection that holds elements again when an operation
+# that ended its elements is over (#2009): the `drop` block of an element
+# put them there. The rejected fixtures that end so with the checker off.
+CHANGED_MESSAGE='^iron: collection changed while its elements were ending'
+CHANGED='operand_clear_runs_drop'
 stopped_by_message() {
     [ "${rc}" -eq 134 ] && grep -q "$2" "${work}/$1.vg" && no_memory_error "$1"
 }
@@ -216,6 +226,7 @@ rejected=0
 kept=0
 pinned=0
 guarded=0
+changed_stops=0
 unkept=0
 for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
     name="$(basename "${f}" .iron)"
@@ -241,6 +252,11 @@ for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
             cat "${work}/${name}.vg"; fail "stopped by the guard of a lent value, and not expected to: ${f}" ;;
         esac
         guarded=$((guarded + 1))
+    elif stopped_by_message "${name}" "${CHANGED_MESSAGE}"; then
+        case " ${CHANGED} " in *" ${name} "*) ;; *)
+            cat "${work}/${name}.vg"; fail "stopped where a collection is changed by its own elements, and not expected to: ${f}" ;;
+        esac
+        changed_stops=$((changed_stops + 1))
     else
         { [ "${rc}" -eq 0 ] && no_memory_error "${name}"; } ||
             { cat "${work}/${name}.vg"; fail "memory error or failure with the checker off (exit ${rc}): ${f}"; }
@@ -251,6 +267,8 @@ done
 [ "${rejected}" -ge 30 ] || fail "only ${rejected} rejected fixtures found"
 [ "${guarded}" -eq "$(wc -w <<< "${GUARDED}")" ] ||
     fail "${guarded} fixtures stopped by the guard of a lent value, expected: ${GUARDED}"
+[ "${changed_stops}" -eq "$(wc -w <<< "${CHANGED}")" ] ||
+    fail "${changed_stops} fixtures stopped where a collection is changed by its own elements, expected: ${CHANGED}"
 listed="$(grep -c '^operand_' "${UNKEPT}")"
 [ "${listed}" -eq "${unkept}" ] || fail "borrow_operands_unkept.txt lists ${listed} fixtures, ${unkept} of them exist"
 

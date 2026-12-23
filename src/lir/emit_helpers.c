@@ -315,6 +315,7 @@ const char *emit_ensure_nested_list(EmitCtx *ctx, const Iron_Type *elem) {
     arrput(ctx->emitted_rc_lists, (char *)result);
 
     bool split = elem->array.elem && elem->array.elem->kind == IRON_TYPE_INTERFACE;
+    bool copy_runs = iron_lir_copy_runs_code(ctx->module, elem);
     Iron_StrBuf *sb = &ctx->struct_bodies;
     /* The inner list's clone / free may be defined later in the file
      * (object-element lists): declare them. Split lists define theirs as
@@ -343,28 +344,36 @@ const char *emit_ensure_nested_list(EmitCtx *ctx, const Iron_Type *elem) {
         "    if (src->count > 0) {\n"
         "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), dst.storage_align, (size_t)src->count * sizeof(%s));\n"
         "        if (!dst.items) iron_oom_abort(\"%s_clone\");\n"
-        "        for (int64_t _i = 0; _i < src->count; _i++)\n"
-        "            dst.items[_i] = %s_clone(&src->items[_i]);\n"
+        "        const __typeof__(*dst.items) *_from = src->items;\n"
+        "%s"
+        "        for (int64_t _i = 0; _i < dst.count; _i++)\n"
+        "            dst.items[_i] = %s_clone(&_from[_i]);\n"
+        "%s"
         "    }\n"
         "    return dst;\n"
         "}\n"
         "void %s_free(%s *self) {\n"
         "    IRON_LIST_PIN_CHECK(self->items);\n"
-        "    for (int64_t _i = 0; _i < self->count; _i++) %s_free(&self->items[_i]);\n"
-        "    IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);\n"
-        "    self->items = NULL; self->count = 0; self->capacity = 0;\n"
+        "    IRON_LIST_WALK_BEGIN(self);\n"
+        "    for (int64_t _i = 0; _i < _walk.count; _i++) %s_free(&_walk.items[_i]);\n"
+        "    IRON_LIST_FREE(__typeof__(*_walk.items), _walk.storage_align, _walk.items);\n"
+        "    IRON_LIST_WALK_END(self);\n"
         "}\n"
         "void %s_clear(%s *self) {\n"
         "    IRON_LIST_PIN_CHECK(self->items);\n"
-        "    for (int64_t _i = 0; _i < self->count; _i++) %s_free(&self->items[_i]);\n"
         "    IRON_LIST_CANCEL_SPARE(self);\n"
-        "    self->count = 0;\n"
+        "    IRON_LIST_WALK_BEGIN(self);\n"
+        "    for (int64_t _i = 0; _i < _walk.count; _i++) %s_free(&_walk.items[_i]);\n"
+        "    IRON_LIST_WALK_END(self);\n"
+        "    self->items = _walk.items; self->capacity = _walk.capacity;\n"
         "}\n\n",
         result, result, result,
         result,
         elem_c, elem_c,
         result,
+        copy_runs ? IRON_EMIT_COPY_PIN : "",
         elem_c,
+        copy_runs ? IRON_EMIT_COPY_UNPIN : "",
         result, result, elem_c,
         result, result, elem_c);
     return result;
@@ -411,15 +420,18 @@ const char *emit_ensure_rc_list(EmitCtx *ctx, const Iron_Type *elem) {
         "}\n"
         "void %s_free(%s *self) {\n"
         "    IRON_LIST_PIN_CHECK(self->items);\n"
-        "    for (int64_t _i = 0; _i < self->count; _i++) %s((void *)self->items[_i]);\n"
-        "    IRON_LIST_FREE(__typeof__(*self->items), self->storage_align, self->items);\n"
-        "    self->items = NULL; self->count = 0; self->capacity = 0;\n"
+        "    IRON_LIST_WALK_BEGIN(self);\n"
+        "    for (int64_t _i = 0; _i < _walk.count; _i++) %s((void *)_walk.items[_i]);\n"
+        "    IRON_LIST_FREE(__typeof__(*_walk.items), _walk.storage_align, _walk.items);\n"
+        "    IRON_LIST_WALK_END(self);\n"
         "}\n"
         "void %s_clear(%s *self) {\n"
         "    IRON_LIST_PIN_CHECK(self->items);\n"
-        "    for (int64_t _i = 0; _i < self->count; _i++) %s((void *)self->items[_i]);\n"
         "    IRON_LIST_CANCEL_SPARE(self);\n"
-        "    self->count = 0;\n"
+        "    IRON_LIST_WALK_BEGIN(self);\n"
+        "    for (int64_t _i = 0; _i < _walk.count; _i++) %s((void *)_walk.items[_i]);\n"
+        "    IRON_LIST_WALK_END(self);\n"
+        "    self->items = _walk.items; self->capacity = _walk.capacity;\n"
         "}\n\n",
         result, result, result,
         result,
@@ -527,9 +539,10 @@ const char *emit_ensure_nullable_list(EmitCtx *ctx, const Iron_Type *elem) {
         emit_body_after_unions(ctx, core, waiting);
     }
 
+    bool copy_runs = iron_lir_copy_runs_code(ctx->module, elem);
     Iron_StrBuf drop_sb = iron_strbuf_create(64);
     Iron_StrBuf copy_sb = iron_strbuf_create(64);
-    emit_elem_lifecycle_stmt(ctx, &drop_sb, elem, "self->items[_i]", true);
+    emit_elem_lifecycle_stmt(ctx, &drop_sb, elem, "_walk.items[_i]", true);
     emit_elem_lifecycle_stmt(ctx, &copy_sb, elem, "dst.items[_i]", false);
     iron_strbuf_appendf(&ctx->lifted_funcs,
         "%s %s_clone(const %s *src) {\n"
@@ -540,20 +553,25 @@ const char *emit_ensure_nullable_list(EmitCtx *ctx, const Iron_Type *elem) {
         "    if (src->count > 0) {\n"
         "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), dst.storage_align, (size_t)src->count * sizeof(%s));\n"
         "        if (!dst.items) iron_oom_abort(\"%s_clone\");\n"
-        "        for (int64_t _i = 0; _i < src->count; _i++) {\n"
-        "            dst.items[_i] = src->items[_i];\n"
+        "        const __typeof__(*dst.items) *_from = src->items;\n"
+        "%s"
+        "        for (int64_t _i = 0; _i < dst.count; _i++) {\n"
+        "            dst.items[_i] = _from[_i];\n"
         "%s"
         "        }\n"
+        "%s"
         "    }\n"
         "    return dst;\n"
         "}\n"
         "void %s_clear(%s *self) {\n"
         "    IRON_LIST_PIN_CHECK(self->items);\n"
-        "    for (int64_t _i = 0; _i < self->count; _i++) {\n"
+        "    IRON_LIST_CANCEL_SPARE(self);\n"
+        "    IRON_LIST_WALK_BEGIN(self);\n"
+        "    for (int64_t _i = 0; _i < _walk.count; _i++) {\n"
         "%s"
         "    }\n"
-        "    IRON_LIST_CANCEL_SPARE(self);\n"
-        "    self->count = 0;\n"
+        "    IRON_LIST_WALK_END(self);\n"
+        "    self->items = _walk.items; self->capacity = _walk.capacity;\n"
         "}\n"
         "void %s_free(%s *self) {\n"
         "    %s_clear(self);\n"
@@ -564,7 +582,9 @@ const char *emit_ensure_nullable_list(EmitCtx *ctx, const Iron_Type *elem) {
         result,
         elem_c, elem_c,
         result,
+        copy_runs ? IRON_EMIT_COPY_PIN : "",
         iron_strbuf_get(&copy_sb),
+        copy_runs ? IRON_EMIT_COPY_UNPIN : "",
         result, result,
         iron_strbuf_get(&drop_sb),
         result, result, result);
@@ -610,14 +630,15 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
         result, elem_c, result, elem_c, suffix, elem_c, suffix);
 
     bool is_channel = strcmp(elem->object.decl->name, "Channel") == 0;
+    bool copy_runs = iron_lir_copy_runs_code(ctx->module, elem);
     Iron_StrBuf drop_sb = iron_strbuf_create(64);
     Iron_StrBuf copy_sb = iron_strbuf_create(64);
     if (is_channel) {
         const char *esc = emit_elem_c_escaped(ctx, elem->object.elem);
-        iron_strbuf_appendf(&drop_sb, "        Iron_Channel_%s_destroy(&self->items[_i]);\n",
+        iron_strbuf_appendf(&drop_sb, "        Iron_Channel_%s_destroy(&_walk.items[_i]);\n",
                             esc ? esc : "");
     } else {
-        emit_elem_lifecycle_stmt(ctx, &drop_sb, elem, "self->items[_i]", true);
+        emit_elem_lifecycle_stmt(ctx, &drop_sb, elem, "_walk.items[_i]", true);
         emit_elem_lifecycle_stmt(ctx, &copy_sb, elem, "dst.items[_i]", false);
     }
     iron_strbuf_appendf(&ctx->lifted_funcs,
@@ -629,20 +650,25 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
         "    if (src->count > 0) {\n"
         "        dst.items = (%s *)IRON_LIST_ALLOC(__typeof__(*dst.items), dst.storage_align, (size_t)src->count * sizeof(%s));\n"
         "        if (!dst.items) iron_oom_abort(\"%s_clone\");\n"
-        "        for (int64_t _i = 0; _i < src->count; _i++) {\n"
-        "            dst.items[_i] = src->items[_i];\n"
+        "        const __typeof__(*dst.items) *_from = src->items;\n"
+        "%s"
+        "        for (int64_t _i = 0; _i < dst.count; _i++) {\n"
+        "            dst.items[_i] = _from[_i];\n"
         "%s"
         "        }\n"
+        "%s"
         "    }\n"
         "    return dst;\n"
         "}\n"
         "void %s_clear(%s *self) {\n"
         "    IRON_LIST_PIN_CHECK(self->items);\n"
-        "    for (int64_t _i = 0; _i < self->count; _i++) {\n"
+        "    IRON_LIST_CANCEL_SPARE(self);\n"
+        "    IRON_LIST_WALK_BEGIN(self);\n"
+        "    for (int64_t _i = 0; _i < _walk.count; _i++) {\n"
         "%s"
         "    }\n"
-        "    IRON_LIST_CANCEL_SPARE(self);\n"
-        "    self->count = 0;\n"
+        "    IRON_LIST_WALK_END(self);\n"
+        "    self->items = _walk.items; self->capacity = _walk.capacity;\n"
         "}\n"
         "void %s_free(%s *self) {\n"
         "    %s_clear(self);\n"
@@ -653,7 +679,9 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
         result,
         elem_c, elem_c,
         result,
+        copy_runs ? IRON_EMIT_COPY_PIN : "",
         iron_strbuf_get(&copy_sb),
+        copy_runs ? IRON_EMIT_COPY_UNPIN : "",
         result, result,
         iron_strbuf_get(&drop_sb),
         result, result, result);
@@ -4449,6 +4477,10 @@ static void emit_hash_glue(EmitCtx *ctx, const Iron_Type *t, const char *name, b
             "static inline bool %s_keq(const %s *a, const %s *b) { return %s; }\n",
             name, k_c, k_hash, name, k_c, k_c, k_eq);
     }
+    /* Whether cloning the table may run code of the program (#2009). */
+    iron_strbuf_appendf(&body, "enum { %s_copy_runs = %d };\n", name,
+                        (iron_lir_copy_runs_code(ctx->module, K) ||
+                         (V && iron_lir_copy_runs_code(ctx->module, V))) ? 1 : 0);
     iron_strbuf_appendf(&body, "static inline void %s_kcopy(%s *k) {\n", name, k_c);
     emit_copy_fixup_lvalue(&body, 1, ctx, (Iron_Type *)K, "(*k)");
     iron_strbuf_appendf(&body, "    (void)k;\n}\n");
@@ -4515,13 +4547,17 @@ static void emit_hash_list_builder(EmitCtx *ctx, const char *table, const Iron_T
         const char *ic = emit_mangle_name(ie->iface_name, ctx->arena);
         Iron_StrBuf *sb = &ctx->lifted_funcs;
         iron_strbuf_appendf(sb,
-            "static %s %s(const %s *t) {\n"
+            "static %s %s(const %s *t_) {\n"
             "    %s out = {0};\n"
+            /* The storage the walk reads is pinned while copy glue that
+             * runs code of the program is at work (#2009). */
+            "    const %s from = *t_, *t = &from;\n"
+            "    if (%s_copy_runs) iron_list_iter_pin(from.st);\n"
             "    for (int64_t i = 0; i < t->cap; i++) {\n"
             "        if (t->st[i] != IRON_HSLOT_FULL) continue;\n"
             "        %s e = t->%s[i]; %s_%s(&e);\n"
             "        switch (e.tag) {\n",
-            list_c, key, table, list_c, e_c, slot, table, fix);
+            list_c, key, table, list_c, table, table, e_c, slot, table, fix);
         for (int j = 0; j < ie->impl_count; j++) {
             Iron_IfaceImpl *im = &ie->impls[j];
             if (!im->is_alive) continue;
@@ -4540,22 +4576,26 @@ static void emit_hash_list_builder(EmitCtx *ctx, const char *table, const Iron_T
             "        default: break;\n"
             "        }\n"
             "    }\n"
+            "    if (%s_copy_runs) iron_list_iter_unpin(from.st);\n"
             "    return out;\n"
-            "}\n\n");
+            "}\n\n", table);
         iron_strbuf_appendf(&ctx->struct_bodies, "static %s %s(const %s *t);\n",
                             list_c, key, table);
         return;
     }
     iron_strbuf_appendf(&ctx->lifted_funcs,
-        "static %s %s(const %s *t) {\n"
+        "static %s %s(const %s *t_) {\n"
         "    %s out = %s_create();\n"
+        "    const %s from = *t_, *t = &from;\n"
+        "    if (%s_copy_runs) iron_list_iter_pin(from.st);\n"
         "    for (int64_t i = 0; i < t->cap; i++) {\n"
         "        if (t->st[i] != IRON_HSLOT_FULL) continue;\n"
         "        %s e = t->%s[i]; %s_%s(&e); %s_push(&out, e);\n"
         "    }\n"
+        "    if (%s_copy_runs) iron_list_iter_unpin(from.st);\n"
         "    return out;\n"
         "}\n\n",
-        list_c, key, table, list_c, list_c, e_c, slot, table, fix, list_c);
+        list_c, key, table, list_c, list_c, table, table, e_c, slot, table, fix, list_c, table);
     /* The call sites precede the definition in the file: declare it. */
     iron_strbuf_appendf(&ctx->struct_bodies, "static %s %s(const %s *t);\n", list_c, key, table);
 }

@@ -7,14 +7,6 @@
 # fails when a fixture listed here stops reading freed memory, so the list
 # only shrinks.
 #
-# A built-in operation runs a `drop` or `copy` block that changes the
-# collection it is working on.
-operand_clear_runs_drop block
-operand_copy_block_of_stored_name block
-operand_map_remove_runs_drop block
-operand_shared_map_remove_runs_drop block
-operand_shared_set_remove_runs_drop block
-operand_slice_runs_copy block
 # A value that is kept by what it owns (#2027: it owns a list or a table)
 # lent by value beside the object it lies in, which is given by address:
 # a pin is never taken because of an operand given by address, which would

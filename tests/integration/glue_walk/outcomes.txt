@@ -1,0 +1,144 @@
+# The programs of matrix.py that stop (exit 134), each with the text of its stop;
+# every other program runs. Written by: matrix.py IRONC WORKDIR --print-outcomes
+# (the lines without a leading '#'), sorted.
+columns-copy_copy-clear   # list changed while a pointer to one of its elements is in use
+columns-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+columns-copy_copy-replace   # list changed while a pointer to one of its elements is in use
+columns-drop_assign-grow   # collection changed while its elements were ending
+columns-drop_assign-replace   # collection changed while its elements were ending
+columns-drop_clear-grow   # collection changed while its elements were ending
+columns-drop_clear-replace   # collection changed while its elements were ending
+enum-copy_copy-clear   # list changed while a pointer to one of its elements is in use
+enum-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+enum-copy_copy-replace   # list changed while a pointer to one of its elements is in use
+enum-copy_slice-clear   # list changed while a pointer to one of its elements is in use
+enum-copy_slice-grow   # list changed while a pointer to one of its elements is in use
+enum-copy_slice-replace   # list changed while a pointer to one of its elements is in use
+enum-drop_assign-grow   # collection changed while its elements were ending
+enum-drop_assign-replace   # collection changed while its elements were ending
+enum-drop_clear-grow   # collection changed while its elements were ending
+enum-drop_clear-replace   # collection changed while its elements were ending
+field-copy_copy-clear   # list changed while a pointer to one of its elements is in use
+field-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+field-copy_copy-owner   # list changed while a pointer to one of its elements is in use
+field-copy_copy-replace   # list changed while a pointer to one of its elements is in use
+field-copy_slice-clear   # list changed while a pointer to one of its elements is in use
+field-copy_slice-grow   # list changed while a pointer to one of its elements is in use
+field-copy_slice-owner   # list changed while a pointer to one of its elements is in use
+field-copy_slice-replace   # list changed while a pointer to one of its elements is in use
+field-drop_assign-grow   # collection changed while its elements were ending
+field-drop_assign-replace   # collection changed while its elements were ending
+field-drop_clear-grow   # collection changed while its elements were ending
+field-drop_clear-replace   # collection changed while its elements were ending
+field-drop_owner-grow   # collection changed while its elements were ending
+field-drop_owner-replace   # collection changed while its elements were ending
+functions-drop_assign-grow   # collection changed while its elements were ending
+functions-drop_assign-replace   # collection changed while its elements were ending
+functions-drop_clear-grow   # collection changed while its elements were ending
+functions-drop_clear-replace   # collection changed while its elements were ending
+handle-drop_assign-grow   # collection changed while its elements were ending
+handle-drop_assign-replace   # collection changed while its elements were ending
+handle-drop_clear-grow   # collection changed while its elements were ending
+handle-drop_clear-replace   # collection changed while its elements were ending
+handle_field-copy_copy-clear   # list changed while a pointer to one of its elements is in use
+handle_field-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+handle_field-copy_copy-replace   # list changed while a pointer to one of its elements is in use
+handle_field-copy_slice-clear   # list changed while a pointer to one of its elements is in use
+handle_field-copy_slice-grow   # list changed while a pointer to one of its elements is in use
+handle_field-copy_slice-owner   # list changed while a pointer to one of its elements is in use
+handle_field-copy_slice-replace   # list changed while a pointer to one of its elements is in use
+handle_field-drop_assign-grow   # collection changed while its elements were ending
+handle_field-drop_assign-replace   # collection changed while its elements were ending
+handle_field-drop_clear-grow   # collection changed while its elements were ending
+handle_field-drop_clear-replace   # collection changed while its elements were ending
+interface-copy_copy-clear   # list changed while a pointer to one of its elements is in use
+interface-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+interface-copy_copy-replace   # list changed while a pointer to one of its elements is in use
+interface-drop_assign-grow   # collection changed while its elements were ending
+interface-drop_assign-replace   # collection changed while its elements were ending
+interface-drop_clear-grow   # collection changed while its elements were ending
+interface-drop_clear-replace   # collection changed while its elements were ending
+list-copy_copy-clear   # list changed while a pointer to one of its elements is in use
+list-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+list-copy_copy-replace   # list changed while a pointer to one of its elements is in use
+list-copy_slice-clear   # list changed while a pointer to one of its elements is in use
+list-copy_slice-grow   # list changed while a pointer to one of its elements is in use
+list-copy_slice-replace   # list changed while a pointer to one of its elements is in use
+list-drop_assign-grow   # collection changed while its elements were ending
+list-drop_assign-replace   # collection changed while its elements were ending
+list-drop_clear-grow   # collection changed while its elements were ending
+list-drop_clear-replace   # collection changed while its elements were ending
+map-copy_copy-clear   # list changed while a pointer to one of its elements is in use
+map-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+map-copy_copy-remove   # list changed while a pointer to one of its elements is in use
+map-copy_copy-replace   # list changed while a pointer to one of its elements is in use
+map-copy_values-clear   # list changed while a pointer to one of its elements is in use
+map-copy_values-grow   # list changed while a pointer to one of its elements is in use
+map-copy_values-remove   # list changed while a pointer to one of its elements is in use
+map-copy_values-replace   # list changed while a pointer to one of its elements is in use
+map-drop_assign-grow   # collection changed while its elements were ending
+map-drop_assign-replace   # collection changed while its elements were ending
+map-drop_clear-grow   # collection changed while its elements were ending
+map-drop_clear-replace   # collection changed while its elements were ending
+nested-copy_copy-clear   # list changed while a pointer to one of its elements is in use
+nested-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+nested-copy_copy-replace   # list changed while a pointer to one of its elements is in use
+nested-copy_inner_copy-clear   # list changed while a pointer to one of its elements is in use
+nested-copy_inner_copy-grow   # list changed while a pointer to one of its elements is in use
+nested-copy_inner_copy-replace   # list changed while a pointer to one of its elements is in use
+nested-copy_slice-clear   # list changed while a pointer to one of its elements is in use
+nested-copy_slice-grow   # list changed while a pointer to one of its elements is in use
+nested-copy_slice-replace   # list changed while a pointer to one of its elements is in use
+nested-drop_assign-grow   # collection changed while its elements were ending
+nested-drop_assign-replace   # collection changed while its elements were ending
+nested-drop_clear-grow   # collection changed while its elements were ending
+nested-drop_clear-replace   # collection changed while its elements were ending
+nested-drop_inner_clear-clear   # list changed while a pointer to one of its elements is in use
+nested-drop_inner_clear-grow   # list changed while a pointer to one of its elements is in use
+nested-drop_inner_clear-replace   # list changed while a pointer to one of its elements is in use
+optional-copy_copy-clear   # list changed while a pointer to one of its elements is in use
+optional-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+optional-copy_copy-replace   # list changed while a pointer to one of its elements is in use
+optional-copy_slice-clear   # list changed while a pointer to one of its elements is in use
+optional-copy_slice-grow   # list changed while a pointer to one of its elements is in use
+optional-copy_slice-replace   # list changed while a pointer to one of its elements is in use
+optional-drop_assign-grow   # collection changed while its elements were ending
+optional-drop_assign-replace   # collection changed while its elements were ending
+optional-drop_clear-grow   # collection changed while its elements were ending
+optional-drop_clear-replace   # collection changed while its elements were ending
+row-copy_copy-clear   # list changed while a pointer to one of its elements is in use
+row-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+row-copy_copy-owner   # list changed while a pointer to one of its elements is in use
+row-copy_copy-owner_clear   # list changed while a pointer to one of its elements is in use
+row-copy_copy-owner_grow   # list changed while a pointer to one of its elements is in use
+row-drop_clear-grow   # collection changed while its elements were ending
+row-drop_clear-owner   # list changed while a pointer to one of its elements is in use
+row-drop_clear-owner_clear   # list changed while a pointer to one of its elements is in use
+row-drop_clear-owner_grow   # list changed while a pointer to one of its elements is in use
+row_interface-copy_copy-clear   # list changed while a pointer to one of its elements is in use
+row_interface-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+row_interface-copy_copy-owner   # list changed while a pointer to one of its elements is in use
+row_interface-copy_copy-owner_clear   # list changed while a pointer to one of its elements is in use
+row_interface-copy_copy-owner_grow   # list changed while a pointer to one of its elements is in use
+row_interface-drop_clear-grow   # collection changed while its elements were ending
+row_interface-drop_clear-owner   # list changed while a pointer to one of its elements is in use
+row_interface-drop_clear-owner_clear   # list changed while a pointer to one of its elements is in use
+row_interface-drop_clear-owner_grow   # list changed while a pointer to one of its elements is in use
+set-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+set-copy_copy-replace   # list changed while a pointer to one of its elements is in use
+set-drop_assign-grow   # collection changed while its elements were ending
+set-drop_assign-replace   # collection changed while its elements were ending
+set-drop_clear-grow   # collection changed while its elements were ending
+set-drop_clear-replace   # collection changed while its elements were ending
+shared_map-copy_values-clear   # list changed while a pointer to one of its elements is in use
+shared_map-copy_values-grow   # list changed while a pointer to one of its elements is in use
+shared_map-copy_values-remove   # list changed while a pointer to one of its elements is in use
+shared_map-copy_values-replace   # list changed while a pointer to one of its elements is in use
+shared_map-drop_clear-grow   # collection changed while its elements were ending
+shared_set-drop_clear-grow   # collection changed while its elements were ending
+two_handles-copy_copy-clear   # list changed while a pointer to one of its elements is in use
+two_handles-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+two_handles-drop_clear-grow   # collection changed while its elements were ending
+two_handles_interface-copy_copy-clear   # list changed while a pointer to one of its elements is in use
+two_handles_interface-copy_copy-grow   # list changed while a pointer to one of its elements is in use
+two_handles_interface-drop_clear-grow   # collection changed while its elements were ending
