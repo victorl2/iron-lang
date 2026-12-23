@@ -1,0 +1,24 @@
+-- #2483: a method that changes its receiver, an element of a bounded
+-- vector, reaches the vector under another name and pops the element.
+-- The method went on with the element's memory released.
+object El {
+    var n: Int
+    var xs: [Int]
+    init(k: Int) { self.n = k  self.xs = [k, k, k] }
+    func go() -> Int {
+        empty()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+}
+var ga: [El; <=4] = [El(1), El(2)]
+func empty() {
+    if ga.len() > 1 {
+        val x = ga.pop()
+        val y = ga.pop()
+    }
+}
+func main() {
+    println("before")
+    println("{ga[0].go()}")
+}

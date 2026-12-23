@@ -243,6 +243,16 @@ that proof does. The pointer layout does not change either way.
   the thread; a write made by another task is seen after an `await` or a
   `parallel` loop. BORROW-CHECK.md, "The value of an optional place given
   by address".
+- An element of a bounded vector that other code can reach, given by
+  address (the same operands, and an argument of a `*T` or `?*T`
+  parameter; #2483), is pinned in the same table by the address of the
+  vector's length and its index (`iron_bvec_pin`), unless the callee
+  shortens no vector. The same check follows `pop()`, `remove(i)` and
+  `clear()` of a bounded vector and every store of a value that holds
+  one: a length at or below a pinned index stops the program; an element
+  given another value goes on. The index of a pointer argument is checked
+  again when the call is made, and such a call is not inlined.
+  BORROW-CHECK.md, "An element of a bounded vector given by address".
 - A list with an element borrowed by a call is pinned: growing past
   capacity, removing, clearing or freeing it panics.
 - A `var` parameter takes the caller's place by address. A variable

@@ -1,0 +1,11 @@
+-- #2483: an element that is a String, given to a `var` parameter.
+var names: [String; <=4] = ["alpha long enough for the heap one", "beta long enough for the heap two"]
+func shout(var s: String) -> Int {
+    names.pop()
+    names.pop()
+    return s.len()
+}
+func main() {
+    println("before")
+    println("{shout(names[1])}")
+}

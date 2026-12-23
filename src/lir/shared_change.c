@@ -584,6 +584,25 @@ bool iron_lir_shared_change_lookup(IronLIR_SharedChangeEntry *map, const char *n
     return e ? e->value : true;
 }
 
+bool iron_lir_list_call_runs_no_code(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (!module || !fn || !in || in->kind != IRON_LIR_CALL || in->call.func_decl ||
+        in->call.arg_count < 1)
+        return false;
+    const char *name = callee_name(fn, in);
+    if (!name || strncmp(name, "Iron_List_", 10) != 0) return false;
+    IronLIR_Func *cf = find_func(module, name);
+    if (cf && !cf->is_extern && cf->block_count > 0) return false;
+    Iron_Type *lt = value_type(fn, in->call.args[0]);
+    if (lt && lt->kind == IRON_TYPE_PTR) lt = lt->ptr.pointee;
+    if (!lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size >= 0 || lt->array.is_bounded) return false;
+    for (int i = 0; i < in->call.arg_count; i++) {
+        const Iron_Type *t = i == 0 ? lt : value_type(fn, in->call.args[i]);
+        if (!t || type_glue_runs_code(module, t, false) || type_glue_runs_code(module, t, true))
+            return false;
+    }
+    return true;
+}
+
 void iron_lir_shared_change_free(IronLIR_SharedChangeEntry *map) {
     if (map) shfree(map);
 }

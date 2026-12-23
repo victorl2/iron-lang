@@ -1,0 +1,19 @@
+-- #2483: the element is given to a pointer parameter and a later argument
+-- of the same call pops it. The pointer is made where the argument is
+-- written: the index is checked again when the call is made.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i) }
+}
+var bv: [Holder; <=4] = [Holder(1), Holder(2)]
+func two(p: *Holder, n: Int) { println(p.note.upper()) }
+func bpop() -> Int {
+    bv.pop()
+    bv.pop()
+    return 1
+}
+func main() {
+    println("before")
+    two(bv[1], bpop())
+}

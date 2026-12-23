@@ -3235,7 +3235,13 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
     iron_strbuf_appendf(sb, "{\n");
     emit_indent(sb, ind + 1);
     iron_strbuf_appendf(sb, "%s *_bv = ", bv_c);
+    /* A vector that is an element of another bounded vector: the index is
+     * checked where the address is made, after the operands have run. One
+     * of them may have shortened the outer vector, and the method would
+     * work on a slot that holds no vector (#2483). */
+    ctx->place_addr_checked++;
     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+    ctx->place_addr_checked--;
     iron_strbuf_appendf(sb, ";\n");
     emit_indent(sb, ind + 1);
     /* An element that leaves its slot, or whose slot takes another element,
@@ -5149,6 +5155,22 @@ static bool emit_may_null_optional(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr
         const char *name = instr->call.func_decl ? instr->call.func_decl->name
                          : ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
         if (!name || name[0] == '$') return false;   /* a function value has a body; glue is no call */
+        /* A method of a bounded vector, written out where it is called
+         * (emit_bvec_method): `pop()`, `remove(i)` and `clear()` lower the
+         * length (#2483); `insert`, `reverse()` and `sort` move the
+         * elements, and with them the flags and lengths kept in them. */
+        if (strncmp(name, "Iron_List_", 10) == 0 && instr->call.arg_count >= 1) {
+            Iron_Type *bt = emit_get_value_type(fn, instr->call.args[0]);
+            if (bt && bt->kind == IRON_TYPE_ARRAY && bt->array.is_bounded) {
+                const char *m = strrchr(name, '_');
+                m = m ? m + 1 : name;
+                if (strcmp(m, "pop") == 0 || strcmp(m, "remove") == 0 || strcmp(m, "clear") == 0)
+                    return true;
+                if (strcmp(m, "insert") == 0 || strcmp(m, "reverse") == 0 || strcmp(m, "sort") == 0)
+                    return iron_type_stores_optional(bt->array.elem);
+                return false;
+            }
+        }
         bool reaches = false;
         for (int i = 0; i < instr->call.arg_count && !reaches; i++) {
             bool by_addr = (instr->call.self_by_addr && i == 0) || instr->call.self_through_handle ||
@@ -9838,8 +9860,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb, "%s *_bv = ",
                                                 emit_type_to_c(recv_t, ctx));
+                            /* (The index of a vector that is an element
+                             * of another one is checked here, after the
+                             * value pushed was made: #2483.) */
+                            ctx->place_addr_checked++;
                             emit_receiver_addr(sb, fn, ctx, instr->call.args[0],
                                                ctx->current_block_id);
+                            ctx->place_addr_checked--;
                             iron_strbuf_appendf(sb, ";\n");
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb,
@@ -10088,19 +10115,62 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         /* Optional pins (#2336): an operand given by address that lies in
          * the value of an optional place other code can reach. The place
          * is pinned by the address of its flag for the call, and a write
-         * that leaves it null stops the program (IRON_OPT_PIN_CHECK). */
+         * that leaves it null stops the program (IRON_OPT_PIN_CHECK).
+         * An element of a bounded vector on the way is pinned by the
+         * address of the vector's length and its index (#2483): an
+         * operation that leaves the length at or below the index stops
+         * the program at the same check. An argument that is a pointer
+         * made from the place where the argument is written (`*T`, `?*T`)
+         * is held to its vectors as well, and its indexes are checked
+         * again here: a later operand of the call may have shortened a
+         * vector since the pointer was made. */
         int opt_pins = 0;
         for (int i = 0; i < instr->call.arg_count; i++) {
             bool by_addr = (instr->call.self_by_addr && i == 0) ||
                            (instr->call.args_by_addr && instr->call.args_by_addr[i]);
-            if (!by_addr || (i < 64 && !(instr->call.pin_opt_mask & ((uint64_t)1 << i)))) continue;
-            for (IronLIR_ValueId ov = iron_lir_optional_place_below(fn, instr->call.args[i]);
+            bool marked = i >= 64 || (instr->call.pin_opt_mask & ((uint64_t)1 << i));
+            IronLIR_ValueId place = instr->call.args[i];
+            if (!by_addr) {
+                bool optional_ptr = false;
+                IronLIR_Instr *ad = emit_lent_addr_arg(fn, place, &optional_ptr);
+                if (!ad) continue;
+                place = ad->addr_of.target;
+            } else if (!marked) {
+                continue;
+            }
+            IronLIR_ValueId element = IRON_LIR_VALUE_INVALID;
+            for (IronLIR_ValueId ov = iron_lir_pinned_place_below(fn, place, &element);
                  ov != IRON_LIR_VALUE_INVALID && emit_vid_is_storage_path(fn, ov);
-                 ov = iron_lir_optional_place_below(fn, ov)) {
+                 ov = iron_lir_pinned_place_below(fn, ov, &element)) {
+                if (element == IRON_LIR_VALUE_INVALID) {
+                    /* (The value of an optional behind a pointer argument
+                     * is #2806.) */
+                    if (!by_addr) continue;
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "const void *_opin%u_%d = &(*", (unsigned)instr->id, opt_pins);
+                    emit_receiver_addr(sb, fn, ctx, ov, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ").has_value; iron_opt_pin(_opin%u_%d);\n",
+                                        (unsigned)instr->id, opt_pins);
+                    opt_pins++;
+                    continue;
+                }
+                IronLIR_Instr *ed = emit_def_instr(fn, element);
+                if (!ed || ed->kind != IRON_LIR_GET_INDEX) break;
                 emit_indent(sb, ind);
+                if (!marked) {
+                    iron_strbuf_appendf(sb, "(void)iron_bounds_idx(");
+                    emit_expr_to_buf(sb, ed->index.index, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ", (int64_t)(*");
+                    emit_receiver_addr(sb, fn, ctx, ov, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ").len, IRON_SITE);\n");
+                    continue;
+                }
                 iron_strbuf_appendf(sb, "const void *_opin%u_%d = &(*", (unsigned)instr->id, opt_pins);
                 emit_receiver_addr(sb, fn, ctx, ov, ctx->current_block_id);
-                iron_strbuf_appendf(sb, ").has_value; iron_opt_pin(_opin%u_%d);\n",
+                iron_strbuf_appendf(sb, ").len; iron_bvec_pin(_opin%u_%d, iron_bounds_idx(",
+                                    (unsigned)instr->id, opt_pins);
+                emit_expr_to_buf(sb, ed->index.index, fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ", (int64_t)*(const uint32_t *)_opin%u_%d, IRON_SITE));\n",
                                     (unsigned)instr->id, opt_pins);
                 opt_pins++;
             }

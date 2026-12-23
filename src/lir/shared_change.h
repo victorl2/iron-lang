@@ -46,6 +46,13 @@ void iron_lir_shared_change_free(IronLIR_SharedChangeEntry *map);
  * changed by the runtime, a function value, a function without a body) is
  * a change in the table above already. Look up and free as that one. */
 IronLIR_SharedChangeEntry *iron_lir_null_change_compute(IronLIR_Module *module);
+/* Whether `in` calls a method of a growable list that the runtime carries
+ * out without running code of the program (#2483): the callee has no body,
+ * and releasing or copying an element, or an argument, runs no `drop`
+ * block and no code of an interface value or a function value. Such a
+ * call writes its own list and nothing else, so it shortens no bounded
+ * vector and leaves no optional null. */
+bool iron_lir_list_call_runs_no_code(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in);
 bool iron_lir_shared_change_lookup(IronLIR_SharedChangeEntry *map, const char *name);
 
 /* Whether `in` of `fn` may change a place that is not a local of `fn`.

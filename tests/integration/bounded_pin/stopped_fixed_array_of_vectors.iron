@@ -1,0 +1,17 @@
+-- #2483: the vector is an element of an array of fixed size.
+object El {
+    var n: Int
+    var xs: [Int]
+    init(k: Int) { self.n = k  self.xs = [k, k, k] }
+    func go() -> Int {
+        change()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+}
+var grid: [[El; <=4]; 2] = [[El(1), El(2)], [El(3)]]
+func change() { grid[0].pop() }
+func main() {
+    println("before")
+    println("{grid[0][1].go()}")
+}

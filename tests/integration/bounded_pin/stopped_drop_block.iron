@@ -1,0 +1,21 @@
+-- #2483: a list in the element is cleared, and the `drop` block of what it
+-- held pops the element out of the vector: the runtime's clear() would go
+-- on in a list that was freed.
+var armed: Bool = true
+object Bomb {
+    var k: Int
+    init(k: Int) { self.k = k }
+    drop { if armed { armed = false  gv.pop() } }
+}
+object El {
+    var n: Int
+    var bs: [Bomb]
+    init(k: Int) { self.n = k  self.bs = [Bomb(k)] }
+}
+var gv: [El; <=4] = [El(1), El(2)]
+func main() {
+    gv[1].bs.push(Bomb(9))
+    println("before")
+    gv[1].bs.clear()
+    println("after {gv.len()}")
+}

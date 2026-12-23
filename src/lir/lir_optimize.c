@@ -6988,6 +6988,23 @@ static bool inline_loses_lent_pointer(IronLIR_Func *fn, IronLIR_Instr *call, Iro
     return lent && inline_callee_keeps_pointer(callee);
 }
 
+static IronLIR_ValueId opt_pointer_arg_place(IronLIR_Func *fn, IronLIR_ValueId v);
+static bool opt_place_in_bounded(IronLIR_Func *fn, IronLIR_ValueId place);
+
+/* A call that is given a pointer made from an element of a bounded vector,
+ * or from a place inside one, is not inlined either (#2483): the call
+ * emission checks the index again, since an operand that ran after the
+ * pointer was made may have shortened the vector, and pins the element
+ * for the callee (emit_c.c, "Optional pins"). With the body in the caller
+ * there is no call to do either. */
+static bool inline_loses_bounded_pin(IronLIR_Func *fn, IronLIR_Instr *call) {
+    for (int ai = 0; ai < call->call.arg_count; ai++) {
+        IronLIR_ValueId place = opt_pointer_arg_place(fn, call->call.args[ai]);
+        if (place != IRON_LIR_VALUE_INVALID && opt_place_in_bounded(fn, place)) return true;
+    }
+    return false;
+}
+
 static void run_function_inlining(IronLIR_Module *module,
                                    IronLIR_OptimizeInfo *info,
                                    Iron_Arena *arena) {
@@ -7142,6 +7159,7 @@ static void run_function_inlining(IronLIR_Module *module,
                 }
 
                 if (inline_loses_lent_pointer(fn, instr, callee)) continue;
+                if (inline_loses_bounded_pin(fn, instr)) continue;
 
                 /* Re-fetch block pointer (safe since no arrput happened yet) */
                 IronLIR_Block *call_block = fn->blocks[bi];
@@ -7511,8 +7529,9 @@ static void mark_pinned_receivers(IronLIR_Module *module) {
 }
 
 /* Optional pins (#2336): a call given the address of the value of an
- * optional place (iron_lir_optional_place_below) that other code can reach
- * pins the place, unless the callee leaves no place null
+ * optional place, or of an element of a bounded vector (#2483;
+ * iron_lir_pinned_place_below), that other code can reach pins the place,
+ * unless the callee leaves no place null and shortens no bounded vector
  * (iron_lir_null_change_compute). A place in a local slot nothing else
  * reaches is never pinned, and such a slot is marked so that a store to it
  * looks at no pin (IronLIR_Instr.alloca.opt_private). */
@@ -7570,6 +7589,32 @@ static bool opt_slot_lent_twice(IronLIR_Func *fn, IronLIR_Instr *call, int skip,
     return false;
 }
 
+/* The place a pointer argument was made from where the argument is
+ * written: the ADDR_OF behind the pointer, or behind the optional built
+ * around it for a `?*T` parameter. */
+static IronLIR_ValueId opt_pointer_arg_place(IronLIR_Func *fn, IronLIR_ValueId v) {
+    for (int step = 0; step < 2; step++) {
+        IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
+                           ? fn->value_table[v] : NULL;
+        if (!d) return IRON_LIR_VALUE_INVALID;
+        if (d->kind == IRON_LIR_ADDR_OF) return d->addr_of.target;
+        if (d->kind != IRON_LIR_CAST) return IRON_LIR_VALUE_INVALID;
+        v = d->cast.value;
+    }
+    return IRON_LIR_VALUE_INVALID;
+}
+
+/* Whether the way of `place` to its storage goes through an element of a
+ * bounded vector. */
+static bool opt_place_in_bounded(IronLIR_Func *fn, IronLIR_ValueId place) {
+    for (int depth = 0; depth < 64 && place != IRON_LIR_VALUE_INVALID; depth++) {
+        IronLIR_ValueId element = IRON_LIR_VALUE_INVALID;
+        place = iron_lir_pinned_place_below(fn, place, &element);
+        if (element != IRON_LIR_VALUE_INVALID) return true;
+    }
+    return false;
+}
+
 static void mark_optional_pins(IronLIR_Module *module) {
     IronLIR_SharedChangeEntry *nulls = NULL;
     bool have = false;
@@ -7591,9 +7636,16 @@ static void mark_optional_pins(IronLIR_Module *module) {
                 for (int ai = 0; ai < in->call.arg_count && ai < 64; ai++) {
                     bool by_addr = (in->call.self_by_addr && ai == 0) ||
                                    (in->call.args_by_addr && in->call.args_by_addr[ai]);
-                    if (!by_addr ||
-                        iron_lir_optional_place_below(fn, in->call.args[ai]) == IRON_LIR_VALUE_INVALID)
+                    IronLIR_ValueId place = in->call.args[ai];
+                    if (!by_addr) {
+                        /* A pointer made from a place for this argument
+                         * (`*T`, `?*T`): what counts on its way is an
+                         * element of a bounded vector (#2483). */
+                        place = opt_pointer_arg_place(fn, place);
+                        if (place == IRON_LIR_VALUE_INVALID || !opt_place_in_bounded(fn, place)) continue;
+                    } else if (iron_lir_pinned_place_below(fn, place, NULL) == IRON_LIR_VALUE_INVALID) {
                         continue;
+                    }
                     /* A receiver that is a handle: the method is given the
                      * handle, which the call retains, and no address in the
                      * place the handle was read from. (A `var` argument of
@@ -7605,7 +7657,7 @@ static void mark_optional_pins(IronLIR_Module *module) {
                                         fn->value_table[rv] ? fn->value_table[rv]->type : NULL;
                         if (rt && (rt->kind == IRON_TYPE_RC || rt->kind == IRON_TYPE_WEAK_RC)) continue;
                     }
-                    IronLIR_ValueId root = scope_place_root(fn, in->call.args[ai], 0);
+                    IronLIR_ValueId root = scope_place_root(fn, place, 0);
                     if (root != IRON_LIR_VALUE_INVALID && opt_slot_private(fn, root) &&
                         !opt_slot_lent_twice(fn, in, ai, root))
                         continue;
@@ -7615,6 +7667,10 @@ static void mark_optional_pins(IronLIR_Module *module) {
                     if (cf && !cf->is_extern && cf->block_count > 0) {
                         if (!have) { nulls = iron_lir_null_change_compute(module); have = true; }
                         may = iron_lir_shared_change_lookup(nulls, cname);
+                    } else if (iron_lir_list_call_runs_no_code(module, fn, in)) {
+                        /* `place.items.push(v)` on a list of plain values:
+                         * the runtime writes that list alone. */
+                        may = false;
                     }
                     if (may) in->call.pin_opt_mask |= (uint64_t)1 << ai;
                 }

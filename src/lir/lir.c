@@ -1090,10 +1090,13 @@ bool iron_lir_store_replaces_iface(IronLIR_Func *fn, IronLIR_Instr *in) {
     return iron_type_stores_interface(pt);
 }
 
-/* ── Optional places a call is given the value of by address (#2336) ──── */
+/* ── Optional places a call is given the value of by address (#2336), and
+ * elements of bounded vectors (#2483) ─────────────────────────────────── */
 
-IronLIR_ValueId iron_lir_optional_place_below(IronLIR_Func *fn, IronLIR_ValueId v) {
+IronLIR_ValueId iron_lir_pinned_place_below(IronLIR_Func *fn, IronLIR_ValueId v,
+                                            IronLIR_ValueId *element) {
     bool known = false;
+    if (element) *element = IRON_LIR_VALUE_INVALID;
     for (int depth = 0; depth < 64; depth++) {
         if (v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(fn->value_table))
             return IRON_LIR_VALUE_INVALID;
@@ -1125,6 +1128,12 @@ IronLIR_ValueId iron_lir_optional_place_below(IronLIR_Func *fn, IronLIR_ValueId 
             if (!known || !at || at->kind != IRON_TYPE_ARRAY ||
                 (at->array.size < 0 && !at->array.is_bounded))
                 return IRON_LIR_VALUE_INVALID;
+            if (at->array.is_bounded) {
+                /* An element of a bounded vector: there while its index
+                 * is below the length. */
+                if (element) *element = v;
+                return d->index.array;
+            }
             v = d->index.array;
         } else {
             return IRON_LIR_VALUE_INVALID;

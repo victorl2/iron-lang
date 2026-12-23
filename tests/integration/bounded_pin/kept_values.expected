@@ -1,0 +1,41 @@
+recv 0: 47 len 3
+var 0: 9 len 3
+ptr 0: 8 len 3
+later 0: 8 len 3
+recv 1: 47 len 2
+var 1: 9 len 2
+ptr 1: 8 len 2
+later 1: 8 len 2
+recv 2: 51 len 2
+var 2: 13 len 2
+ptr 2: 12 len 2
+later 2: 12 len 2
+recv 3: 43 len 4
+var 3: 5 len 4
+ptr 3: 4 len 4
+later 3: 4 len 4
+recv 4: 47 len 3
+var 4: 9 len 3
+ptr 4: 8 len 3
+later 4: 8 len 3
+recv 5: 80 len 3
+var 5: 41 len 3
+ptr 5: 40 len 3
+later 5: 40 len 3
+recv 6: 47 len 4
+var 6: 9 len 4
+ptr 6: 8 len 4
+later 6: 8 len 4
+recv 7: 47 len 3
+var 7: 9 len 3
+ptr 7: 8 len 3
+later 7: 8 len 3
+recv 8: 124 len 2
+var 8: 85 len 2
+ptr 8: 84 len 2
+later 8: 84 len 2
+nested: 46
+two: 5
+early: -1 4
+deep: 43
+total 21590 len 0

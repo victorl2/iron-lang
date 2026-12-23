@@ -1,0 +1,20 @@
+-- #2483: a method of a bounded vector that is an element of another one;
+-- the value pushed is made by a call that pops the outer vector. The push
+-- wrote into a slot that held no vector, and what it pushed was never
+-- released.
+object El {
+    var n: Int
+    var xs: [Int]
+    init(k: Int) { self.n = k  self.xs = [k, k, k] }
+}
+var vv: [[El; <=4]; <=3] = [[El(1)], [El(2)], [El(3)]]
+func mk() -> El {
+    vv.pop()
+    vv.pop()
+    return El(5)
+}
+func main() {
+    println("before")
+    vv[1].push(mk())
+    println("{vv.len()}")
+}

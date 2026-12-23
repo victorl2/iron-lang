@@ -14,7 +14,14 @@ The readers are the ones generated code holds by the address of the element:
          no operation stops it (`for`). The loop over a vector of interface
          values holds the place of every element it has still to read,
          the one in the arm and the ones behind it (`for_iface`, #2136)
-  view   an arm of a type match on a `var` parameter given the element
+  view   an arm of a type match on a `var` parameter given the element.
+         The parameter is the address of the element's slot, so the call
+         also pins the element (#2483): an operation that leaves the
+         vector with no element at that index stops the program (`an
+         element left its bounded vector while a call that uses it is
+         running`), whether or not the element itself only moved. After
+         such a change an assignment through the parameter released the
+         value of the element that had taken the last slot's place.
 
 A model follows where the element goes. `remove` and `insert` shift it, and
 the reader goes on reading the value it had; the assignment of the element
@@ -200,15 +207,21 @@ OWNED = ('for',)
 # The readers that hold every element from theirs on: a loop that has
 # still to read them.
 REST = ('for_iface',)
+# The readers that are given the address of the element's slot: the vector
+# has to keep an element at that index (#2483).
+SLOT = ('view',)
+SLOT_MESSAGE = 'iron: an element left its bounded vector while a call that uses it is running'
 
 
-def scenarios(owned=False, rest=False):
-    """(r, ops, final vector or None when the sequence stops, stopping op index)."""
+def scenarios(owned=False, rest=False, slot=False):
+    """(r, ops, final vector or None when the sequence stops, stopping op index,
+    whether the stop is that of the slot left without an element)."""
     out = []
     for n in (1, 2):
         for ops in itertools.product(OPS, repeat=n):
             for r in range(len(START)):
                 vec, held, ok, stop = list(START), set(START[r:] if rest else [START[r]]), True, None
+                left = False
                 for i, op in enumerate(ops):
                     res = apply(vec, held, op, 7 + i)
                     if res is None:
@@ -218,8 +231,11 @@ def scenarios(owned=False, rest=False):
                     if stops and not owned:
                         stop = i
                         break
+                    if slot and len(vec) <= r:
+                        stop, left = i, True
+                        break
                 if ok:
-                    out.append((r, ops, None if stop is not None else vec, stop))
+                    out.append((r, ops, None if stop is not None else vec, stop, left))
     return out
 
 
@@ -232,7 +248,7 @@ def program(reader, cases):
     src.append('func show() {\n    var line = "now"\n    for i in range(bv.len()) { line = "{line} {' +
                show + '}" }\n    println(line)\n}\n')
     main, expected = [], []
-    for n, (r, ops, vec, stop) in enumerate(cases):
+    for n, (r, ops, vec, stop, _) in enumerate(cases):
         body = ''.join(f'    {op_text(kind, op, 7 + i)}\n' for i, op in enumerate(ops))
         if stop is not None:
             body = 'println("before")\n'.join(
@@ -277,7 +293,7 @@ def main():
     failed = 0
     ran = stopped = 0
     for reader in READERS:
-        cases = scenarios(reader in OWNED, reader in REST)
+        cases = scenarios(reader in OWNED, reader in REST, reader in SLOT)
         runs = [c for c in cases if c[3] is None]
         stops = [c for c in cases if c[3] is not None]
         src, expected = program(reader, runs)
@@ -289,19 +305,24 @@ def main():
                 got, want = v.stdout.split('\n'), expected.split('\n')
                 for i, (a, b) in enumerate(zip(got, want)):
                     if a != b:
-                        r, ops, vec, _ = runs[i // 2]
+                        r, ops, vec, _, _ = runs[i // 2]
                         print(f'  scenario {i // 2}: reader at {r}, {ops}: got `{a}`, expected `{b}`')
                         break
         else:
             ran += len(runs)
-        # A sample of the sequences that stop, spread over the list.
-        step = max(1, len(stops) // stops_wanted)
-        for n, case in enumerate(stops[::step][:stops_wanted] if stops else []):
+        # A sample of the sequences that stop, spread over the list, of
+        # each kind of stop.
+        sample = []
+        for kind in (False, True):
+            of_kind = [c for c in stops if c[4] == kind]
+            step = max(1, len(of_kind) // stops_wanted)
+            sample += of_kind[::step][:stops_wanted]
+        for n, case in enumerate(sample):
             src, _ = program(reader, [case])
             v, err = run(ironc, work, f'stops_{reader}_{n}', src, leaks=False)
             op = case[1][case[3]][0]
-            ok = (not err and v.returncode in (134, -6) and
-                  f'iron: {op}() of an element that is in use' in v.stderr and
+            message = SLOT_MESSAGE if case[4] else f'iron: {op}() of an element that is in use'
+            ok = (not err and v.returncode in (134, -6) and message in v.stderr and
                   '==' not in v.stderr and v.stdout.rstrip('\n').split('\n')[-1] == 'before')
             if not ok:
                 failed += 1
@@ -312,9 +333,11 @@ def main():
     if failed:
         print(f'bounded_moved_sweep: {failed} failure(s)')
         return 1
+    left = len([c for c in scenarios(slot=True) if c[4]])
     print(f'bounded_moved_sweep OK ({ran} scenarios ran as the model predicts over {len(READERS)} readers, '
           f'{len(scenarios()) - len([c for c in scenarios() if c[3] is None])} sequences stop for '
-          f'a reader that holds its element in the vector and {stopped} runs of them were made)')
+          f'a reader that holds its element in the vector, {left} more for a reader that is given the '
+          f'address of its slot, and {stopped} runs of them were made)')
     return 0
 
 

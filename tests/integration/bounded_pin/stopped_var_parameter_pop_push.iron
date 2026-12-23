@@ -1,0 +1,18 @@
+-- #2483: the element is given to a `var` parameter; the callee pops it and
+-- pushes another one, which takes the slot of an earlier element.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+var bv: [Holder; <=4] = [Holder(1), Holder(2)]
+func take(var h: Holder) -> String {
+    bv.pop()
+    bv.pop()
+    bv.push(Holder(5))
+    return h.note.upper()
+}
+func main() {
+    println("before")
+    println(take(bv[1]))
+}

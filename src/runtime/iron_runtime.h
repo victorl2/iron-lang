@@ -214,8 +214,51 @@ bool     iron_recv_row_pinned(const void *slot, size_t size);
  * write without a lock where it runs (E0380). */
 extern _Thread_local uint32_t iron_opt_pin_count;
 void     iron_opt_pin(const void *flag);
-void     iron_opt_unpin(const void *flag);
 bool     iron_opt_pinned_null(void);
+/* An element of a bounded vector that a call is using where it is (#2483):
+ * the same pin, by the address of the vector's length and the index of
+ * the element. The vector keeps its elements inline, so the element is
+ * there for as long as its index is below the length, whatever value it
+ * then holds (`remove` and `insert` before it, `reverse()`, an element
+ * assigned: the call sees the value now in the slot). `pop()`,
+ * `remove(i)`, `clear()` and a shorter vector written over the vector, or
+ * over what it lies in, that leave the length at or below the index stop
+ * the program: the check after such a write is IRON_OPT_PIN_CHECK, and
+ * iron_opt_unpin lets the pin go by the address of the length.
+ *
+ * An entry is the address and `need`: 0 for the flag of an optional (one
+ * byte, set while the place holds a value), index + 1 for the length of a
+ * bounded vector (the element is there while the length is at least
+ * `need`). The first IRON_OPT_PINS_INLINE entries of a thread are kept in
+ * place and are written here, without a call: a call that pins is often
+ * a short one. A deeper nest of calls goes out of line. */
+typedef struct IronOptPin { const void *flag; uint32_t need; } IronOptPin;
+#define IRON_OPT_PINS_INLINE 32
+extern _Thread_local IronOptPin iron_opt_pins_first[IRON_OPT_PINS_INLINE];
+void     iron_opt_pin_slow(const void *flag, uint32_t need);
+void     iron_opt_unpin_slow(const void *flag);
+bool     iron_opt_pinned_was_element(void);
+/* `index` is one the caller has checked against the length. */
+static inline void iron_bvec_pin(const void *len, int64_t index) {
+    uint32_t n = iron_opt_pin_count;
+    if (n < IRON_OPT_PINS_INLINE) {
+        iron_opt_pins_first[n].flag = len;
+        iron_opt_pins_first[n].need = (uint32_t)index + 1;
+        iron_opt_pin_count = n + 1;
+    } else {
+        iron_opt_pin_slow(len, (uint32_t)index + 1);
+    }
+}
+/* The newest pin of `flag`: a call lets go what it pinned in the reverse
+ * order, so of two elements of one vector the one pinned last goes first,
+ * and the entry is nearly always the last one. */
+static inline void iron_opt_unpin(const void *flag) {
+    uint32_t n = iron_opt_pin_count;
+    if (n - 1 < IRON_OPT_PINS_INLINE && iron_opt_pins_first[n - 1].flag == flag)
+        iron_opt_pin_count = n - 1;
+    else
+        iron_opt_unpin_slow(flag);
+}
 void     iron_opt_pinned_panic(void);
 #define IRON_OPT_PIN_CHECK()                                                        \
     do {                                                                            \
