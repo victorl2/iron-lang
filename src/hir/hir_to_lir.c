@@ -422,8 +422,9 @@ typedef struct {
     bool            guard;  /* the key of a guard on the bytes the value lies in (#2390): it ends */
 } TempOwned;
 
-/* `for_callee` of a handle that is no slot: the handle of a receiver whose
- * object is kept for the call (#2419), retained until the keep has ended. */
+/* `for_callee` of a temporary that is no slot: the handle of a receiver
+ * whose object is kept for the call (#2419) is retained until the keep has
+ * ended. `value` is the read of the object through that handle. */
 static const char KEPT_RECEIVER_HANDLE[] = "$kept_receiver";
 
 typedef struct {
@@ -1352,10 +1353,19 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
             IronLIR_Instr *drop = emit_drop_glue_call(ctx, (*temps)[ti].value, span);
             if (drop) drop->call.hold_for = (*temps)[ti].for_callee;
         } else if ((*temps)[ti].for_callee == KEPT_RECEIVER_HANDLE) {
-            if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
+            /* `value` is the read of the object the keep was given: the
+             * handle it was read through is released. */
+            IronLIR_ValueId rv = (*temps)[ti].value;
+            IronLIR_Instr *rd = rv < (IronLIR_ValueId)arrlen(ctx->current_func->value_table)
+                                ? ctx->current_func->value_table[rv] : NULL;
+            if (rd && rd->kind == IRON_LIR_PTR_LOAD && ctx->current_block &&
+                !block_is_terminated(ctx->current_block)) {
                 IronLIR_Instr *rel = iron_lir_rc_release(ctx->current_func, ctx->current_block,
-                                                         (*temps)[ti].value, span);
-                if (rel) rel->rc_release.for_kept_receiver = true;
+                                                         rd->ptr_load.fp, span);
+                if (rel) {
+                    rel->rc_release.for_kept_receiver = true;
+                    rel->rc_release.kept_read = rv;
+                }
             }
         } else
             emit_rc_release_for_type(ctx, (*temps)[ti].type, (*temps)[ti].value, span);
@@ -7910,7 +7920,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                                                     ctx->current_block, lowered_self, span);
                             if (ret) {
                                 ret->rc_retain.for_kept_receiver = true;
-                                TempOwned to = { lowered_self, ht, false, false, false, false,
+                                ret->rc_retain.kept_read = read;
+                                /* (the temporary names the read, which
+                                 * says which keep the release belongs to) */
+                                TempOwned to = { read, ht, false, false, false, false,
                                                  KEPT_RECEIVER_HANDLE, false, false, false };
                                 arrput(temps, to);
                             }

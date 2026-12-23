@@ -8277,10 +8277,12 @@ static void prune_iter_pins(IronLIR_Module *module) {
                     for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
                         IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
                         if (!in) continue;
+                        /* (the pair of this keep, not one of another call
+                         * on the same handle value) */
                         if ((in->kind == IRON_LIR_RC_RETAIN && in->rc_retain.for_kept_receiver &&
-                             in->rc_retain.target == handle) ||
+                             in->rc_retain.target == handle && in->rc_retain.kept_read == rv) ||
                             (in->kind == IRON_LIR_RC_RELEASE && in->rc_release.for_kept_receiver &&
-                             in->rc_release.target == handle))
+                             in->rc_release.target == handle && in->rc_release.kept_read == rv))
                             hmput(dead, in, true);
                     }
             }
