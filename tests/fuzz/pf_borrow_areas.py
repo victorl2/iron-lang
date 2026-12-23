@@ -257,6 +257,12 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            the change only is no near miss: the next round reads its
            element as the loop copied it.
 
+  viewparam a view of a String, fixed array or bounded vector parameter,
+           which is a view of the place the caller read the argument from
+           (#2781): E0377 on every build when the call changes the place,
+           and the near misses assert what the view holds. See
+           area_viewparam.
+
   viewblock a view kept in a variable and read after the block of what it
            is a view of has ended (#2710): E0369 on every build, E0370 for
            a change of the list or the subject a loop variable or a payload
@@ -10355,6 +10361,157 @@ AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': are
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
 # pinned 1)
 WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3, 'views': 2, 'comptime': 2, 'stdlib': 2}
+def area_viewparam(g):
+    """A view of a parameter is a view of the caller's place (#2781).
+
+    A String of at most 23 bytes, an array of fixed size and a bounded
+    vector keep their bytes in the value, so a function that returns
+    `p.bytes()` or `p.view()` of such a parameter is given the place the
+    caller read the argument from, and the view is of that place. `kind`
+    is the value: a `short` or a `long` String, an `array` of two
+    Strings, a bounded vector (`bvec`). `reach` is the place: a `global`,
+    a `field` of a global object, an `elem` of a global list, a `local`.
+    `form` is how the function is reached: a `func`, a `chain` of two, a
+    `method`, a function value (`fnvalue`), a `lambda`, an interface
+    (`iface`).
+
+    Breaks, E0377 on every build (`g.expect == 'always'`): the place is
+    given another value while the call runs, by the `callee`, by a
+    `later` operand, by a function `given` to the call (a closure for a
+    local), through a `var` argument of a later operand (`varg`, a local).
+
+    Near misses, accepted in every mode and clean under valgrind, and the
+    view holds what the place holds (the program asserts it after calls
+    that write over the stack the callee used): nothing changes the place
+    (`none`); the callee, or the function it is given, changes an `other`
+    place; the argument is a `copied` local and the place it was copied
+    from changes during the call. A function value may run anything, so
+    a place it can reach (all but a local) given to one that returns a
+    view is E0377 on every build whatever it does (`unknown`)."""
+    g.family = 'viewparam'
+    top(g, 'func vpshort(i: Int) -> String {\n    return "s{i}"\n}')
+    top(g, 'func vplong(i: Int) -> String {\n    return "a line number {i} long enough for the heap"\n}')
+    top(g, 'func vpsmash(n: Int) -> Int {\n    if n == 0 {\n        return 0\n    }\n'
+           '    val t = "smash {n} over the frame"\n    return t.len() + vpsmash(n - 1)\n}')
+    kind = g.pick('short', 'short', 'long', 'array', 'bvec')
+    reach = g.pick('global', 'field', 'elem', 'local')
+    form = g.pick('func', 'chain', 'method', 'fnvalue', 'lambda', 'iface')
+    if kind in ('short', 'long'):
+        T, RT, VIEW = 'String', 'Bytes', 'p.bytes()'
+        make = (lambda i: f'vpshort({i})') if kind == 'short' else (lambda i: f'vplong({i})')
+        check = lambda i: f'v.to_string() == {make(i)}'
+    else:
+        T = '[String; 2]' if kind == 'array' else '[String; <=4]'
+        RT, VIEW = 'View[String]', 'p.view()'
+        make = lambda i: f'[vplong({i}), vpshort({i})]'
+        check = lambda i: f'v.len() == 2 and v[0] == vplong({i}) and v[1] == vpshort({i})'
+    b = Body()
+    top(g, f'var vpother: {T} = {make(5)}')
+    if reach == 'global':
+        top(g, f'var vpg: {T} = {make(1)}')
+        P = 'vpg'
+    elif reach == 'field':
+        top(g, f'object VPBox {{\n    var s: {T}\n\n    init(s: {T}) {{\n        self.s = s\n    }}\n}}')
+        top(g, f'var vpo = VPBox({make(1)})')
+        P = 'vpo.s'
+    elif reach == 'elem':
+        top(g, f'var vpl: [{T}] = [{make(1)}, {make(3)}]')
+        P = 'vpl[0]'
+    else:
+        b.line(f'var x: {T} = {make(1)}')
+        P = 'x'
+
+    near = g.pick(None, None, 'none', 'other', 'copied')
+    if near:
+        brk = None
+        how = g.pick('callee', 'given') if near != 'none' else 'quiet'
+        if near == 'copied' and reach == 'local':
+            how = 'given'
+    else:
+        how = brk = g.pick('varg', 'given') if reach == 'local' else g.pick('callee', 'later', 'given')
+    # what the change is of, and the statement that makes it
+    target = 'vpother' if near == 'other' else P
+    change = f'{target} = {make(2)}'
+    if kind == 'bvec' and near != 'other' and g.pick(True, False):
+        change = f'{target}.clear()'
+    named = how in ('callee', 'later') or (how == 'given' and reach != 'local')
+    if named:
+        top(g, f'func vpchange() -> Int {{\n    {change}\n    return 1\n}}')
+    if how == 'varg':
+        top(g, f'func vpreplace(var t: {T}) -> Int {{\n    t = {make(2)}\n    return 1\n}}')
+    top(g, 'func vpone() -> Int {\n    return vpsmash(3) - vpsmash(3) + 1\n}')
+    # the callee: its extra parameter, what it runs before it returns the
+    # view, and the extra argument
+    if how == 'callee':
+        extra, pre, arg = '', 'val k = vpchange()', ''
+    elif how == 'given':
+        extra, pre = ', between: func() -> Int', 'val k = between()'
+        # a closure may only borrow a global list: the change is in a
+        # function the lambda calls, and in the closure for a local
+        arg = ', func() -> Int {\n    return vpchange()\n}' if named else \
+            f', func() -> Int {{\n    {change}\n    return 1\n}}'
+    else:
+        extra, pre = ', n: Int', 'var k = 0\n    while k < n {\n        k += 1\n    }'
+        arg = {'later': ', vpchange()', 'varg': ', vpreplace(x)', 'quiet': ', vpone()'}[how]
+    ETYPE = extra.split(': ', 1)[1] if extra else ''
+    sig = f'(p: {T}{extra}) -> {RT}'
+    body = f'{{\n    val w = {VIEW}\n    {pre}\n    return w.slice(k - 1, w.len())\n}}'
+    FTYPE = f'func({T}{", " + ETYPE if ETYPE else ""}) -> {RT}'
+    src = P
+    if near == 'copied':
+        b.line(f'val c = {P}')
+        src = 'c'
+    call_args = f'({src}{arg})'
+    wrap = False
+    if form in ('func', 'chain', 'fnvalue'):
+        top(g, f'func vpof{sig} {body}')
+        F = 'vpof'
+        if form == 'chain':
+            pass_ = ', between' if how == 'given' else (', n' if extra else '')
+            top(g, f'func vpouter{sig} {{\n    return vpof(p{pass_})\n}}')
+            F = 'vpouter'
+        elif form == 'fnvalue':
+            b.line('val f = vpof')
+            F = 'f'
+    elif form == 'lambda':
+        b.line(f'val f: {FTYPE} = func{sig} {body}')
+        F = 'f'
+    else:
+        if form == 'iface':
+            top(g, f'interface VPWin {{\n    readonly func of{sig}\n}}')
+        impl = ' impl VPWin' if form == 'iface' else ''
+        top(g, f'object VPTool{impl} {{\n    val id: Int\n\n    readonly func of{sig} ' + ind(body) + '\n}')
+        if form == 'iface':
+            b.line('val ws: [VPWin] = [VPTool(1)]')
+            b.open('for t in ws')
+            wrap = True
+            F = 't.of'
+        else:
+            b.line('val tool = VPTool(1)')
+            F = 'tool.of'
+    # A function value may run anything: a place that it can reach (a
+    # global, a field or an element of one) is not given to one that
+    # returns a view of it.
+    unknown = form == 'fnvalue' and reach != 'local' and near in ('none', 'other')
+    if unknown:
+        near = None
+        brk = 'unknown'
+    b.line(f'val v = {F}{call_args}')
+    b.line('val d = vpsmash(24)')
+    b.line('println("{d} {vplong(7)} {vpshort(8)}")')
+    if near:
+        b.line(f'assert({check(1)}, "the view holds what the place holds")')
+    b.line('println("{v.len()}")')
+    if wrap:
+        b.close()
+    g.tag('viewparam', kind, reach, form, near or brk, *([] if near else ['breaks']))
+    g.safe = bool(near)
+    g.must = False
+    g.expect = 'safe' if near else 'always'
+    g.code = 'E0377'
+    return b
+
+
 def area_viewcall(g):
     """An element reached through a view that a call borrows until it
     returns, while the callee changes what the view is a view of (#2747).
@@ -10556,6 +10713,7 @@ OWN['viewlambda'] = area_viewlambda
 OWN['viewelem'] = area_viewelem
 OWN['viewblock'] = area_viewblock
 OWN['viewcall'] = area_viewcall
+OWN['viewparam'] = area_viewparam
 OWN['fixedview'] = area_fixedview
 
 
@@ -10678,9 +10836,9 @@ def settle(g, res):
             st = res['status'] = 'over_reject'
         else:
             st = res['status'] = 'agree'
-    if g.family in ('viewwrite', 'viewenum', 'viewlambda', 'viewblock'):
+    if g.family in ('viewwrite', 'viewenum', 'viewlambda', 'viewblock', 'viewparam'):
         # the breaks and the near misses are exact (area_viewwrite, area_viewenum,
-        # area_viewlambda, area_viewblock): a break
+        # area_viewlambda, area_viewblock, area_viewparam): a break
         # is an error of every build, a near miss is accepted in every mode
         # and runs clean
         if g.expect == 'safe':
@@ -10693,7 +10851,8 @@ def settle(g, res):
         elif st != 'rejected' or res.get('code') != g.code:
             what = {'viewenum': 'a view kept in an enum',
                     'viewlambda': 'a lambda that breaks the view rules of a signature',
-                    'viewblock': 'a view read after the block of its source ended'}.get(
+                    'viewblock': 'a view read after the block of its source ended',
+                    'viewparam': 'the source of a view of a parameter, changed during the call,'}.get(
                         g.family, 'a write through a view')
             res['detail'] = f'{what} that is not {g.code} without a flag ({",".join(g.tags)}): {st} {res.get("code")} {str(res.get("detail", ""))[:80]}'
             st = res['status'] = 'missed'

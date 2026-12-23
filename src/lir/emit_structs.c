@@ -3082,7 +3082,8 @@ void emit_foreign_method_prototypes(EmitCtx *ctx) {
                 const char *pname = fn->params[p].name
                     ? emit_c_user_identifier(fn->params[p].name, ctx->arena)
                     : "";
-                const char *ref = fn->param_is_lent && fn->param_is_lent[p] ? "const *" :
+                const char *ref = (fn->param_is_lent && fn->param_is_lent[p]) ||
+                                  (fn->param_lends_source && fn->param_lends_source[p]) ? "const *" :
                                   fn->param_is_var && fn->param_is_var[p] ? "*" : "";
                 iron_strbuf_appendf(&ctx->prototypes, "%s %s%s", pt_c, ref, pname);
             }

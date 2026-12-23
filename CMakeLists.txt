@@ -4425,6 +4425,25 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewlambda;PF_BORROW_MEMCHECK=1")
     endif()
+    # A view of a String, fixed array or bounded vector parameter is a view
+    # of the place the caller read the argument from (#2781): a change of
+    # that place while the call runs (by the callee, a later operand, a
+    # function the call is given, a `var` argument) is E0377 on every
+    # build, as is a place a function value can reach given to one that
+    # returns a view; the near misses (no change, a change of another
+    # place, a copy given while the original changes) are accepted in
+    # every mode, run clean under valgrind and assert what the view holds
+    # after calls that write over the stack the callee used. Seeds of
+    # their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewparam
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewparam 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewparam_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewparam PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewparam;PF_BORROW_MEMCHECK=1")
+    endif()
     # An interface value lent by value to an operation that runs code which
     # replaces the place it was read from (#2023): an argument, a receiver,
     # an optional, from a local a closure shares, a global, a field behind

@@ -1,0 +1,307 @@
+// A view a function takes of its String, fixed array or bounded vector
+// parameter is a view of the caller's argument (#2781). A String of 23
+// bytes or less, an array of fixed size and a bounded vector keep their
+// bytes in the value, so the view was one of the callee's own copy, gone
+// when the function returned: the rows below printed whatever a later
+// call left on the stack. The matrix is kinds of value (a short String
+// that is not a literal, a long one, [Int; 4], [Int; <=4], [String; 2])
+// by ways of reaching the argument (a val, a var, a field, an element, a
+// parameter, a global, a for variable, a match binding, a map value) by
+// kinds of callee (a function, one that hands its parameter on, a
+// method, a lambda, a lambda with a capture, a function value, a method
+// of an interface, a generic function, a var view parameter, a function
+// that lends the String to a Bytes parameter). Between taking a view and
+// reading it each row calls `scribble`, which passes Strings and arrays
+// by value and so writes over what the callee left behind.
+func join3(a: String, b: String, c: String) -> String { return a + b + c }
+func sum4(a: [Int; 4], b: [Int; 4]) -> Int { return a[0] + a[3] + b[1] + b[2] }
+
+func scribble(n: Int) -> Int {
+    val u = join3("q{n}", "r{n}", "s{n}")
+    val w = join3(u, "t{n}", "u{n}")
+    val x: [Int; 4] = [90 + n, 91, 92, 93]
+    val y: [Int; 4] = [94, 95, 96, 97 + n]
+    return w.len() + sum4(x, y)
+}
+
+// ── callees ────────────────────────────────────────────────────────────
+func tail(s: String) -> Bytes {
+    val b = s.bytes()
+    var i = 0
+    while i < b.len() and b[i] == 32 { i += 1 }
+    return b.slice(i, b.len())
+}
+
+func tail_twice(s: String) -> Bytes {
+    var k = 0
+    while k < 2 { k += 1 }
+    val b = tail(s)
+    if scribble(k) > 100000 { return b }
+    return b.slice(0, b.len())
+}
+
+func skip_spaces(v: Bytes) -> Bytes {
+    var i = 0
+    while i < v.len() and v[i] == 32 { i += 1 }
+    return v.slice(i, v.len())
+}
+
+func tail_lent(s: String) -> Bytes {
+    return skip_spaces(s)
+}
+
+func tail_into(s: String, var out: Bytes) {
+    var i = 0
+    while i < s.len() and s.bytes()[i] == 32 { i += 1 }
+    out = s.bytes().slice(i, s.len())
+}
+
+func tail_generic[T](s: String, extra: T) -> Bytes {
+    var i = 0
+    while i < s.len() and s.bytes()[i] == 32 { i += 1 }
+    return s.bytes().slice(i, s.len())
+}
+
+func last_two(a: [Int; 4]) -> View[Int] {
+    var i = 0
+    while i < 2 and a[i] > 0 { i += 1 }
+    return a.view().slice(i, 4)
+}
+
+func last_two_twice(a: [Int; 4]) -> View[Int] {
+    val v = last_two(a)
+    if scribble(3) > 100000 { return v }
+    return v.slice(0, v.len())
+}
+
+func from_second(a: [Int; <=4]) -> View[Int] {
+    var i = 0
+    while i < 1 and a.len() > 1 { i += 1 }
+    return a.view().slice(i, a.len())
+}
+
+func second_name(a: [String; 2]) -> Bytes {
+    var i = 0
+    while i < 1 and a[i].len() > 0 { i += 1 }
+    return a[i].bytes()
+}
+
+object Cutter {
+    val skip: Int
+    readonly func cut(s: String) -> Bytes {
+        var i = 0
+        while i < self.skip and i < s.len() { i += 1 }
+        return s.bytes().slice(i, s.len())
+    }
+    readonly func pair(a: [Int; 4]) -> View[Int] {
+        var i = 0
+        while i < self.skip { i += 1 }
+        return a.view().slice(i, i + 2)
+    }
+}
+
+interface Window {
+    readonly func of(s: String) -> Bytes
+}
+
+object Head impl Window {
+    val n: Int
+    readonly func of(s: String) -> Bytes {
+        var i = 0
+        while i < self.n and i < s.len() { i += 1 }
+        return s.bytes().slice(0, i)
+    }
+}
+
+object Rest impl Window {
+    val n: Int
+    readonly func of(s: String) -> Bytes {
+        var i = 0
+        while i < self.n and i < s.len() { i += 1 }
+        return s.bytes().slice(i, s.len())
+    }
+}
+
+func apply(f: func(String) -> Bytes, s: String) -> String {
+    val b = f(s)
+    val k = scribble(4)
+    return "{b.to_string()}/{k}"
+}
+
+// ── places ─────────────────────────────────────────────────────────────
+object Row {
+    val name: String
+    val cells: [Int; 4]
+    val id: Int
+}
+
+enum Field {
+    Text(String),
+    Blank,
+}
+
+var g_name = ""
+var g_cells: [Int; 4] = [0, 0, 0, 0]
+
+func short(n: Int) -> String { return "  ab{n}" }
+func long(n: Int) -> String { return "   a line long enough to be kept on the heap, number {n}" }
+
+func show(label: String, b: Bytes) {
+    val k = scribble(label.len())
+    println("{label}: [{b.to_string()}] {k}")
+}
+
+func show_ints(label: String, v: View[Int]) {
+    val k = scribble(label.len())
+    var text = ""
+    for x in v { text = text + " {x}" }
+    println("{label}:{text} {k}")
+}
+
+func through_parameter(s: String, a: [Int; 4]) {
+    val b = tail(s)
+    val v = last_two(a)
+    show("parameter", b)
+    show_ints("parameter ints", v)
+}
+
+func reaches() {
+    val t = short(1)
+    val b1 = tail(t)
+    show("val", b1)
+
+    var u = short(2)
+    u = short(3)
+    val b2 = tail(u)
+    show("var", b2)
+
+    val row = Row(short(4), [1, 2, 3, 4], 7)
+    val b3 = tail(row.name)
+    show("field", b3)
+
+    val names = [short(5), short(6), short(7)]
+    val b4 = tail(names[1])
+    show("element", b4)
+
+    val rows = [Row(short(8), [5, 6, 7, 8], 1), Row(short(9), [9, 10, 11, 12], 2)]
+    val b5 = tail(rows[1].name)
+    show("element field", b5)
+
+    through_parameter(short(10), [13, 14, 15, 16])
+
+    g_name = short(11)
+    val b6 = tail(g_name)
+    show("global", b6)
+
+    for n in names {
+        val b = tail(n)
+        show("for variable", b)
+    }
+
+    val f = Field.Text(short(12))
+    match f {
+        Field.Text(s) -> {
+            val b = tail(s)
+            show("match binding", b)
+        }
+        Field.Blank -> {}
+    }
+
+    var by_key = Map[String, String]()
+    by_key.put("k", short(13))
+    val found = by_key.find("k")
+    if found != null {
+        val b = tail(found)
+        show("map value", b)
+    }
+
+    // The longest of several: one view is kept while others are taken.
+    var best = tail(names[0])
+    var i = 1
+    while i < names.len() {
+        val c = tail(names[i])
+        if c[2] > best[2] { best = c }
+        i += 1
+    }
+    show("kept across rounds", best)
+
+    val l = long(14)
+    val b7 = tail(l)
+    show("long", b7)
+}
+
+func callees() {
+    val t = short(21)
+    show("chain", tail_twice(t))
+    show("lent to Bytes", tail_lent(t))
+
+    var out = "zzzz".bytes()
+    tail_into(t, out)
+    show("var view parameter", out)
+
+    show("generic", tail_generic(t, 5))
+
+    val cutter = Cutter(3)
+    show("method", cutter.cut(t))
+
+    val lambda = func(s: String) -> Bytes {
+        var i = 0
+        while i < s.len() and s.bytes()[i] == 32 { i += 1 }
+        return s.bytes().slice(i, s.len())
+    }
+    show("lambda", lambda(t))
+
+    var skip = 4
+    val capturing = func(s: String) -> Bytes {
+        var i = 0
+        while i < skip and i < s.len() { i += 1 }
+        return s.bytes().slice(i, s.len())
+    }
+    show("lambda with capture", capturing(t))
+    skip = 1
+
+    println("function value: {apply(tail, t)} {apply(lambda, t)} {apply(capturing, t)}")
+
+    val windows: [Window] = [Head(3), Rest(3)]
+    for w in windows {
+        show("interface", w.of(t))
+    }
+}
+
+func arrays() {
+    val a: [Int; 4] = [21, 22, 23, 24]
+    show_ints("array val", last_two(a))
+    show_ints("array chain", last_two_twice(a))
+
+    var b: [Int; 4] = [0, 0, 0, 0]
+    b[2] = 33
+    b[3] = 34
+    show_ints("array var", last_two(b))
+
+    val row = Row(short(31), [41, 42, 43, 44], 3)
+    show_ints("array field", last_two(row.cells))
+
+    val rows = [Row(short(32), [51, 52, 53, 54], 1), Row(short(33), [61, 62, 63, 64], 2)]
+    show_ints("array element field", last_two(rows[1].cells))
+
+    g_cells = [71, 72, 73, 74]
+    show_ints("array global", last_two(g_cells))
+
+    val cutter = Cutter(1)
+    show_ints("array method", cutter.pair(a))
+
+    var bv: [Int; <=4] = []
+    bv.push(81)
+    bv.push(82)
+    bv.push(83)
+    show_ints("bounded", from_second(bv))
+
+    val pair: [String; 2] = [short(34), short(35)]
+    show("array of String", second_name(pair))
+}
+
+func main() {
+    reaches()
+    callees()
+    arrays()
+}

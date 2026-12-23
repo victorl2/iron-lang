@@ -1,0 +1,21 @@
+// expect: E0377 every build
+// A function returns a view of its String parameter and replaces, on the
+// way, the global the argument was read from: the view is of the caller's
+// place (#2781), which holds other bytes by then.
+var g_line = ""
+
+func refill() -> Int {
+    g_line = "another line, long enough to be kept on the heap"
+    return 1
+}
+
+func rest(s: String) -> Bytes {
+    val k = refill()
+    return s.bytes().slice(k, s.len())
+}
+
+func main() {
+    g_line = "   a line long enough to be kept on the heap {1 + 1}"
+    val b = rest(g_line)
+    println(b.to_string())
+}

@@ -1,0 +1,22 @@
+// expect: E0377 every build
+// A function value read out of a field returns a view of its String
+// parameter and is given a global: whatever function is behind the value
+// may replace the global while it runs (#2781).
+var g_line = ""
+
+object Holder {
+    val cut: func(String) -> Bytes
+}
+
+func rest(s: String) -> Bytes {
+    val b = s.bytes()
+    g_line = "another line, long enough to be kept on the heap"
+    return b.slice(1, b.len())
+}
+
+func main() {
+    g_line = "   a line long enough to be kept on the heap {1 + 1}"
+    val h = Holder(rest)
+    val b = h.cut(g_line)
+    println(b.to_string())
+}

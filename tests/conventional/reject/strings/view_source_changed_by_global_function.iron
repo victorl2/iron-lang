@@ -1,0 +1,19 @@
+// expect: E0377 every build
+// A function value kept in a global returns a view of its String
+// parameter and is given another global: the call may change both, and
+// the error for the String is one of every build (#2781).
+var g_line = ""
+
+func rest(s: String) -> Bytes {
+    val b = s.bytes()
+    g_line = "another line, long enough to be kept on the heap"
+    return b.slice(1, b.len())
+}
+
+var g_cut: func(String) -> Bytes = rest
+
+func main() {
+    g_line = "   a line long enough to be kept on the heap {1 + 1}"
+    val b = g_cut(g_line)
+    println(b.to_string())
+}

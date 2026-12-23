@@ -1,0 +1,23 @@
+// expect: E0377 every build
+// A function value that returns a view of its String parameter is given
+// a global: whatever function is behind the value may replace the global
+// while it runs (#2781).
+var g_line = ""
+
+func refill() -> Int {
+    g_line = "another line, long enough to be kept on the heap"
+    return 1
+}
+
+func apply(f: func(String) -> Bytes) {
+    val b = f(g_line)
+    println(b.to_string())
+}
+
+func main() {
+    g_line = "   a line long enough to be kept on the heap {1 + 1}"
+    apply(func(s: String) -> Bytes {
+        val k = refill()
+        return s.bytes().slice(k, s.len())
+    })
+}

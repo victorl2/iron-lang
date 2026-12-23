@@ -40,6 +40,13 @@ bool iron_narrowed_optional_local(Iron_Node *value);
 
 /* Report an operation that would duplicate or consume caller-owned storage. */
 Iron_Param *iron_lent_parameter(Iron_Node *value);
+/* Whether parameter `i` of a declared signature is given the address of
+ * the caller's place beside its value (#2781): it keeps its bytes inline
+ * (iron_type_keeps_bytes_inline), it is not `var`, and the function hands
+ * out a view, as its result or through a `var` view parameter. The same
+ * answer as iron_func_type_lends_source gives for the type of a function
+ * value, which has no `var` parameter. */
+bool iron_params_lend_source(Iron_Node **params, int count, const struct Iron_Type *result, int i);
 bool iron_report_lent_use(Iron_Arena *arena, Iron_DiagList *diags, Iron_Node *value,
                           const char *operation, const char *effect);
 

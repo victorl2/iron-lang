@@ -946,7 +946,19 @@ an interface run the lambda they are given, so a change the lambda makes
 to the source of a view it reads afterwards is `E0370` as in the
 function around it. A lambda cannot assign a view to a view variable of the
 function around it, nor give that variable to a `var` parameter
-(`E0369`).<!-- /unreleased --> While a view is live, its source cannot be reassigned,
+(`E0369`). The view a function takes of its parameter is a view of the
+caller's argument whatever the type of the parameter. The bytes of a
+String of 23 bytes or less, the elements of an array of fixed size and
+those of a bounded vector lie in the value itself, so a function that
+hands out a view is given the place of such an argument beside its value:
+the parameter reads as a copy made when the function starts, and the view
+reads the caller's place. A call cannot change the place of such an
+argument while it runs, in the function, in a function it runs or in a
+later argument (`E0377`, in every build). A function value may run any
+function, so a global, or a field or an element of one, is not given to
+a function value that returns a view of it: give it a copy in a local.
+The variable of a `for` loop is the element as the round read it, and a
+view of it is a view of the variable.<!-- /unreleased --> While a view is live, its source cannot be reassigned,
 resized, taken, passed to a `var` parameter or mutated directly (`E0370`);
 writes go through `ViewMut`. A view borrows its source until its last use
 in execution order. A change is allowed on a branch that never reaches a

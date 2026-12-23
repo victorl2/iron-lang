@@ -283,6 +283,14 @@ struct IronLIR_Instr {
              * via alloc_instr's memset. */
             const char *global_name;
             IronLIR_ValueId reference_param; /* slot aliases this incoming var parameter, or zero */
+            /* The slot is the caller's place of the parameter
+             * reference_param names (IronLIR_Func.param_lends_source): it
+             * is read, never stored to. */
+            bool            source_param;
+            /* The variable is given, by its address, to a callee that takes a
+             * view of it (#2781): it stays a variable in memory, so the view is
+             * of the variable and not of the place its value was read from. */
+            bool        source_lent;
             /* Set by hir_to_lir's SSA construction when the slot's address
              * leaves the function's load/store discipline (pointer-receiver
              * call, var-param by-addr arg, closure capture, stored/returned).
@@ -489,6 +497,12 @@ struct IronLIR_Instr {
              * var-param callees (see run_function_inlining), so the flags
              * survive to emission untouched. */
             bool           *args_by_addr;
+            /* The callee may take a view of an argument it is given by
+             * address (IronLIR_Func.param_lends_source, #2781): the view
+             * outlives the call, so each such address is of a place or of
+             * a variable of this function, never of a value written out
+             * where it is used (iron_lir_compute_inline_eligible). */
+            bool            lends_source;
             /* 1 + the index of the parameter of the function this call
              * copies whole (`p.copy()`: the copy glue on a slot holding
              * the parameter, or a list's clone), 0 on every other call.
@@ -860,6 +874,13 @@ struct IronLIR_Func {
     /* PARM-02: see the block comment above web_frame_captures. */
     bool              *param_is_var;
     bool              *param_is_lent; /* const pointer to caller storage */
+    /* A parameter that is given the address of the caller's place beside
+     * its value (#2781, iron_func_type_lends_source): the C parameter is
+     * a const pointer, the value of the parameter is the copy the function
+     * makes of it on entry, as a by-value parameter is, and a view the
+     * function takes of the parameter is taken at the address (an ALLOCA
+     * with source_param). NULL: none. */
+    bool              *param_lends_source;
 
     /* The var parameter flags select the C by-reference ABI and exclude caller-owned storage from value optimizations. */
     Iron_CaptureEntry *web_frame_captures;

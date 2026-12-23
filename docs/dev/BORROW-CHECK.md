@@ -10649,6 +10649,121 @@ holds a pointer into a narrowed `var`, used where it is written, which
 the default build stops and the checker accepts (#2768); the initializer
 of a global, which no rule reads (#2608).
 
+### A view of a parameter is a view of the caller's place (#2781)
+
+Manual 2.3.1 lets a function return a view that comes from its one view,
+String or list parameter, and `view_check.c` names the result of the call
+by that argument (`view_origin`). For a view parameter and a growable list
+that was true of the compiled code as well: the elements are not in the
+value. For a String of 23 bytes or less, an array of fixed size and a
+bounded vector it was not. The bytes lie in the value, the parameter was
+passed by value, and `s.bytes()` in the callee was a view of the callee's
+copy, dead when the function returned. A default build printed the right
+text for most programs, because the bytes were still on the stack; the
+issue's program, a row of `tests/conventional/accept/strings/
+view_of_parameter.iron` under AddressSanitizer with
+`detect_stack_use_after_return=1`, and any build that kept the copy in the
+callee's frame did not.
+
+**The convention.** Which parameter it concerns follows from the signature
+alone, so a function, a method, a lambda, a method of an interface and a
+function value agree with every caller, the generated dispatcher and the
+function pointer casts included:
+
+| asked of | by | answer |
+|---|---|---|
+| a type | `iron_type_keeps_bytes_inline` (types.c) | String, `[T; N]`, `[T; <=N]`, unless the type is lent by its kind already (`iron_type_lent_part`) |
+| a function type | `iron_func_type_lends_source` | the result is a view and the parameter is of such a type |
+| declared parameters | `iron_params_lend_source` (list_ownership.c) | the same, or a `var` view parameter beside it; never a `var` parameter |
+| a function being lowered | `source_lent_parameter` (hir_to_lir.c) | the same on the lowered signature; never a foreign function or one the runtime implements |
+
+A function value has no `var` parameter (`E0395`), so the first two rows
+and the last two cannot disagree. A generic function is asked on the
+signature of each instance, and an instance with two such parameters is
+`E0369` as the declaration would be.
+
+Such a parameter (`IronLIR_Func.param_lends_source`) is a
+`const T *_iron_src_N` in C. The function copies the value on entry
+(`T _vN = *_iron_src_N;`, written by `emit_func_body`), so every read of
+the parameter is of that copy and nothing else about the function
+changes: the holds of #2007, the copies of a `val` binding, the summaries.
+The caller's place is a slot of its own (an `ALLOCA` with `source_param`,
+rendered as `(*(T *)_iron_src_N)`), and `lower_expr` reads the parameter
+there in two positions only (`HIR_to_LIR_Ctx.source_ctx`): inside an
+expression whose type is a view, and as the argument of another such
+parameter. So `s.bytes()`, `a.view()`, `a[i].bytes()`, a String lent to a
+`Bytes` parameter and a parameter handed on all land in the caller's
+place, and a use that is missed reads the copy, as before the change.
+
+A caller passes the address of the place the argument is read from
+(`args_by_addr`, as for a value that is lent by its kind): a local, a
+field, an element, a global, its own parameter or its own `_iron_src_N`.
+It passes the place also where the operand is kept for the call
+(`note_operand`): the keep still holds what the place owned, and the
+address is not the one of the copy, which is released after the call.
+Where the argument is no place (a value built for the call, the object a
+field is read out of) the address is of the variable that holds the
+value: `iron_lir_compute_inline_eligible` keeps the root of such an
+argument out of the values that are written where they are used
+(`call.lends_source`), or the address would be of a C compound literal.
+A function with such a parameter is not inlined (the inliner would have
+to give the slot the caller's place), nor a candidate of `keep_move.c`,
+of the pointer and length form of an array parameter, or of fusion.
+
+The place is the one the argument names, not the one its value was read
+from. The variable of a `for` loop holds the element as the round read it,
+and a `var` local holds its value; either was a slot that the SSA
+construction replaced by the value stored in it, which for a loop variable
+is the read of the element, and the emitter wrote the address of that
+element. A later operand or the callee that replaces the element then
+changed what the view showed, where main printed the round's value. So a
+variable at the root of such an argument (`lower_source_argument`,
+`HIR_to_LIR_Ctx.source_root`) stays a variable in memory
+(`alloca.source_lent`, read by `ssa_collect_addr_taken` and
+`compute_escape_set`), and the address is of the variable. A `val` bound
+to the read of a field or of an element gets a variable of its own in the
+same way (`value_reads_place`). `tests/integration/
+view_of_parameter_place.sh` runs the three loops (`rounds.iron`).
+
+**The rule.** The callee now reads the caller's place while it runs, so a
+change of that place during the call is seen by the view. The operand
+rule (#1522, `borrow_operands.c`) already reports it: the callee's own
+change, one made by a function value it runs, by an interface method, by
+a closure that shares the local, and one made by a later operand. For an
+operand given to such a parameter (`operand_lends_source`) the report is
+an error of every build (`iron_borrow_violation_always`), and the operand
+is held whatever its type (`hold_source`): an array of numbers owns no
+memory and was not held. On main each of these programs read freed memory
+in a default build (the keep was released when the call returned, the
+view was used afterwards); `tests/conventional/reject/strings/
+view_source_*.iron` are the ten shapes.
+
+The error of every build is not hidden behind one that is not. A call was
+looked at until its first report (`Operands.reported`); the callee read
+out of a `var` global is an operand too, and "the function value may
+change `g_cut`" came first and ended the look before the String was
+compared. The mark now has two levels, and a call that gives an operand
+to such a parameter is looked at until that operand has its error or is
+clear (`settled`); where an older part of B3 already reported the same
+statement, that report becomes one of every build
+(`iron_borrow_violation_promote`). A function value read out of a field
+(`h.cut(g)`) is a method call with no target: it is asked by the type of
+the argument and of the result.
+
+What the rule costs: a function value may run anything, so a global, or a
+field or an element of one, given to a function value that returns a view
+of it is rejected on every build whatever the function does (it was
+rejected with the checker on before). The fix is the one the error
+offers, a copy in a local. Knowing which functions a value may hold would
+lift it; `prog_fuzz_borrow_viewparam` pins it as `unknown`.
+
+Not followed: a number written to an element or to the whole of a global
+array of fixed size, or to an element of a bounded vector, by the call it
+is lent to. The write lists of the summaries leave out a store that frees
+nothing, so the operand rule does not see it. The view then reads the
+caller's array as it is after the write, which is memory that is alive,
+while the parameter reads the copy made on entry (#2802).
+
 ### Globals of a library in its consumers (#1612)
 
 A stub declares the `pub` globals of its library, so a consumer names

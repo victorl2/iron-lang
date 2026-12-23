@@ -494,6 +494,16 @@ typedef struct {
     VarValEntry     *for_vars_unkept;
     VarValEntry     *owned_vars;      /* bindings that own their value: see place_is_private */
     VarValEntry     *lent_params;     /* parameters the caller keeps by what they own: see place_is_kept_parameter */
+    /* The parameters that are given the address of the caller's place
+     * beside their value (source_lent_parameter), with the slot that
+     * stands for that place. A view is taken there, not in the value the
+     * function holds: `source_ctx` is above zero while an expression of a
+     * view type, or an argument a callee takes a view of, is lowered. */
+    VarValEntry     *source_slots;
+    int              source_ctx;
+    /* The name at the root of the argument a callee takes a view of
+     * (lower_source_argument). */
+    IronHIR_Expr    *source_root;
     VarValEntry     *view_vars;       /* bindings that view another place: see match_subject_needs_hold */
     /* For a view of a subject nothing holds (view_vars value 2): that
      * subject, a private place (view_of_private_subject). */
@@ -678,10 +688,43 @@ static void switch_block(HIR_to_LIR_Ctx *ctx, IronLIR_Block *block) {
     ctx->current_block = block;
 }
 
+/* Lower an argument that a callee takes a view of (#2781): the callee
+ * is given the address of the place the argument names. */
+static IronLIR_ValueId lower_source_argument(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    IronHIR_Expr *saved = ctx->source_root;
+    IronHIR_Expr *root = e;
+    for (;;) {
+        if (root && root->kind == IRON_HIR_EXPR_FIELD_ACCESS) root = root->field_access.object;
+        else if (root && root->kind == IRON_HIR_EXPR_INDEX) root = root->index.array;
+        else break;
+    }
+    ctx->source_root = root && root->kind == IRON_HIR_EXPR_IDENT ? root : NULL;
+    ctx->source_ctx++;
+    IronLIR_ValueId v = lower_expr(ctx, e);
+    ctx->source_ctx--;
+    ctx->source_root = saved;
+    return v;
+}
+
 /* Emit alloca into entry block (not current block).
  * If the entry block already has a terminator, insert the alloca BEFORE it
  * (terminator must be the last instruction for correctness). */
 static int cur_scope_id(HIR_to_LIR_Ctx *ctx);
+
+/* Whether `v` is the read of a place: a field or an element, which the
+ * emitter writes as that place where its address is taken. */
+static bool value_reads_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v) {
+    IronLIR_Func *fn = ctx->current_func;
+    for (int depth = 0; depth < 64; depth++) {
+        if (v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(fn->value_table)) return false;
+        IronLIR_Instr *d = fn->value_table[v];
+        if (!d) return false;
+        if (d->kind == IRON_LIR_GET_FIELD || d->kind == IRON_LIR_GET_INDEX) return true;
+        if (d->kind != IRON_LIR_CAST) return false;
+        v = d->cast.value;
+    }
+    return false;
+}
 
 static IronLIR_ValueId emit_alloca_in_entry(HIR_to_LIR_Ctx *ctx,
                                              Iron_Type *type,
@@ -5124,6 +5167,30 @@ static bool lent_parameter(const IronHIR_Func *f, int i) {
            iron_type_lent_part(f->params[i].type);
 }
 
+/* A parameter that keeps its bytes inline (a String, an array of fixed
+ * size, a bounded vector) in a function that hands out a view, as its
+ * result or through a `var` view parameter (#2781). A view of a parameter
+ * comes from the caller's argument (manual 2.3.1), and the bytes of such a
+ * value lie in the value: in the callee's copy of it they would end with
+ * the call. So the callee is given the address of the caller's place and
+ * makes its own copy of the value on entry: every read of the parameter
+ * is of that copy, as for any parameter passed by value, and a view is
+ * taken at the address. The answer follows from the signature alone
+ * (iron_func_type_lends_source for a function value,
+ * iron_params_lend_source for a method of an interface). */
+static bool source_lent_parameter(const IronHIR_Func *f, int i) {
+    if (!f || i < 0 || i >= f->param_count || f->is_extern || f->is_runtime_stub) return false;
+    if (f->param_is_var && f->param_is_var[i]) return false;
+    if (i == 0 && (f->is_mut_receiver_method || f->is_init)) return false;
+    if (!iron_type_keeps_bytes_inline(f->params[i].type)) return false;
+    if (f->return_type && f->return_type->kind == IRON_TYPE_VIEW) return true;
+    for (int j = 0; j < f->param_count; j++)
+        if (f->param_is_var && f->param_is_var[j] && f->params[j].type &&
+            f->params[j].type->kind == IRON_TYPE_VIEW)
+            return true;
+    return false;
+}
+
 static void mark_address_argument(HIR_to_LIR_Ctx *ctx, bool **flags, int count, int i) {
     if (!*flags) {
         *flags = iron_arena_alloc(ctx->lir_arena, (size_t)count * sizeof(bool), _Alignof(bool));
@@ -5840,9 +5907,33 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             ctx->match_scrut_type   = saved_type;
             return v;
         }
+        /* A view of a parameter that keeps its bytes inline is taken in
+         * the caller's place (source_lent_parameter). */
+        if (ctx->source_ctx > 0) {
+            ptrdiff_t si = hmgeti(ctx->source_slots, vid);
+            if (si >= 0)
+                return iron_lir_load(ctx->current_func, ctx->current_block,
+                                     ctx->source_slots[si].value, type, span)->id;
+        }
         /* Check val binding first (immutable, no alloca) */
         ptrdiff_t vi = hmgeti(ctx->val_binding_map, vid);
-        if (vi >= 0) return ctx->val_binding_map[vi].value;
+        if (vi >= 0) {
+            IronLIR_ValueId bound = ctx->val_binding_map[vi].value;
+            /* A binding that is the read of a place (the variable of a
+             * `for` loop is the read of its element) and is given to a
+             * callee that takes a view of it: the address the callee gets
+             * is of the binding, which holds what was read when it was
+             * bound, not of that place, which a later operand or the
+             * callee may have changed by the time the view is read
+             * (#2781). The binding has a variable of its own for this. */
+            if (expr == ctx->source_root && value_reads_place(ctx, bound) &&
+                ctx->current_block && !block_is_terminated(ctx->current_block)) {
+                IronLIR_ValueId own = emit_alloca_in_entry(ctx, type, "__source", span);
+                iron_lir_store(ctx->current_func, ctx->current_block, own, bound, span);
+                return iron_lir_load(ctx->current_func, ctx->current_block, own, type, span)->id;
+            }
+            return bound;
+        }
         /* PARM-02: honored var params read through their alloca slot, NOT
          * the direct param_map short-circuit below. The short-circuit made
          * every read of a mutated var param observe the stale entry value
@@ -5869,6 +5960,16 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         ptrdiff_t ai = hmgeti(ctx->var_alloca_map, vid);
         if (ai >= 0) {
             IronLIR_ValueId alloca_id = ctx->var_alloca_map[ai].value;
+            /* A variable given to a callee that takes a view of it stays
+             * a variable in memory (#2781): the address the callee gets
+             * is of the variable, not of the place its value was read
+             * from (the element the variable of a `for` loop was read
+             * out of, which a later operand or the callee may change). */
+            if (expr == ctx->source_root && alloca_id != IRON_LIR_VALUE_INVALID &&
+                (ptrdiff_t)alloca_id < arrlen(ctx->current_func->value_table) &&
+                ctx->current_func->value_table[alloca_id] &&
+                ctx->current_func->value_table[alloca_id]->kind == IRON_LIR_ALLOCA)
+                ctx->current_func->value_table[alloca_id]->alloca.source_lent = true;
             IronLIR_Instr *load = iron_lir_load(ctx->current_func, ctx->current_block,
                                                   alloca_id, type, span);
             return load->id;
@@ -6056,6 +6157,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             }
         }
         bool *by_addr_flags = NULL;
+        bool any_source = false;
         int *var_scopes = NULL;
 
         /* Lower callee expression to get callee info */
@@ -6112,7 +6214,6 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             }
             /* A part of a temporary is lent where it lies (#2655). */
             PlaceHandle arg_temp = temp_place_lend(ctx, expr->call.args[i], expr->call.args[i]->span);
-            av = lower_expr(ctx, expr->call.args[i]);
             /* An owned temporary is noted with its own type, before it is
              * wrapped for a T? parameter: the drop slot was typed T and
              * stored the optional (C type error for an object argument). */
@@ -6120,7 +6221,15 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             Iron_Type *pt = ct && ct->kind == IRON_TYPE_FUNC && i < ct->func.param_count
                             ? ct->func.param_types[i] : NULL;
             bool indirect = expr->call.callee && expr->call.callee->kind != IRON_HIR_EXPR_FUNC_REF;
-            bool lent = lent_parameter(callee_hf, i) || (indirect && iron_type_lent_part(pt));
+            /* The callee may take a view of this argument: it is given the
+             * address of the place the argument is read from (#2781). */
+            bool source = source_lent_parameter(callee_hf, i) ||
+                          (indirect && iron_func_type_lends_source(ct, i));
+            av = source ? lower_source_argument(ctx, expr->call.args[i])
+                        : lower_expr(ctx, expr->call.args[i]);
+            any_source = any_source || source;
+            IronLIR_ValueId source_value = av;
+            bool lent = source || lent_parameter(callee_hf, i) || (indirect && iron_type_lent_part(pt));
             IronLIR_ValueId slot = av;
             /* A parameter that is lent its argument takes the address too. */
             if (lent) hold_address_operand(ctx, &temps, &addr_pins, ops, op_count, i + 1, av, span);
@@ -6135,6 +6244,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             IronLIR_ValueId wrapped = coerce_to_optional(ctx, av, pt, span);
             if (lent) mark_address_argument(ctx, &by_addr_flags, expr->call.arg_count, i);
             av = lent && wrapped == av ? slot : wrapped;
+            /* The place itself, also where the value is kept for the call:
+             * a view the callee returns is of the caller's place, and a
+             * call that changes that place is an error of every build
+             * (borrow_operands.c, operand_lends_source). */
+            if (source) av = source_value;
             /* Phase 37 rc-balance (M2): rc arguments are BORROWED for the
              * call duration — the caller keeps ownership and its own
              * scope-exit release; the callee never releases parameters
@@ -6210,6 +6324,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                               type, span);
         /* PARM-02: record which args pass their binding's address. */
         call->call.args_by_addr = by_addr_flags;
+        call->call.lends_source = any_source;
         call->call.var_scopes = var_scopes;
         arrfree(args);
         arrfree(ops);
@@ -7636,6 +7751,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * call. (List push / insert take ownership on the collection path
          * above.) */
         bool *m_by_addr = NULL;
+        bool m_any_source = false;
         int *var_scopes = NULL;
         int first_arg = ufcs_static ? 1 : 0;
         int total_args = (int)arrlen(args) + expr->method_call.arg_count - first_arg;
@@ -7656,11 +7772,18 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             }
             /* A part of a temporary is lent where it lies (#2655). */
             PlaceHandle arg_temp = temp_place_lend(ctx, ae, ae->span);
-            av = lower_expr(ctx, ae);
+            /* The callee may take a view of this argument (#2781). */
+            bool source = callee_tf ? source_lent_parameter(callee_tf, pi) :
+                          iface_sig && pi > 0 &&
+                          iron_params_lend_source(iface_sig->params, iface_sig->param_count,
+                                                  iface_sig->resolved_return_type, pi - 1);
+            av = source ? lower_source_argument(ctx, ae) : lower_expr(ctx, ae);
+            m_any_source = m_any_source || source;
+            IronLIR_ValueId source_value = av;
             IronLIR_ValueId slot = av;
-            if (callee_tf ? lent_parameter(callee_tf, pi) :
+            if (source || (callee_tf ? lent_parameter(callee_tf, pi) :
                 iface_sig && pi > 0 && pi <= iface_sig->param_count &&
-                iron_type_lent_part(((Iron_Param *)iface_sig->params[pi - 1])->resolved_type))
+                iron_type_lent_part(((Iron_Param *)iface_sig->params[pi - 1])->resolved_type)))
                 hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, i + 1, av, span);
             hold_pointer_operand(ctx, &temps, &addr_pins, mops, mop_count, i + 1, av, span);
             av = note_operand(ctx, &temps, ae, av,
@@ -7684,13 +7807,15 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 av = coerce_to_optional(ctx, av,
                                         ((Iron_Param *)iface_sig->params[pi - 1])->resolved_type,
                                         span);
-            bool lent = callee_tf ? lent_parameter(callee_tf, pi) :
+            bool lent = source || (callee_tf ? lent_parameter(callee_tf, pi) :
                         iface_sig && pi > 0 && pi <= iface_sig->param_count &&
-                        iron_type_lent_part(((Iron_Param *)iface_sig->params[pi - 1])->resolved_type);
+                        iron_type_lent_part(((Iron_Param *)iface_sig->params[pi - 1])->resolved_type));
             if (lent) {
                 mark_address_argument(ctx, &m_by_addr, total_args, pi);
                 if (av == original) av = slot;
             }
+            /* The place itself, as for a function (lower of a call). */
+            if (source) av = source_value;
             arrput(args, av);
         }
         int arg_count = (int)arrlen(args);
@@ -7737,6 +7862,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 call->call.self_through_handle = true;
         }
         call->call.args_by_addr = m_by_addr;
+        call->call.lends_source = m_any_source;
         call->call.var_scopes = var_scopes;
         arrfree(args);
         arrfree(mops);
@@ -8852,7 +8978,11 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
         }
     }
     ptrdiff_t first = arrlen(ctx->statement_temps);
+    /* What a view is made of is read where the caller keeps it. */
+    bool view_expr = expr && expr->type && expr->type->kind == IRON_TYPE_VIEW;
+    if (view_expr) ctx->source_ctx++;
     IronLIR_ValueId result = lower_expr_inner(ctx, expr);
+    if (view_expr) ctx->source_ctx--;
     place_handle_end(recv_handle);
     if (part_read) result = own_part_read(ctx, result, expr->type, expr->span);
     if (recv_handle.at) place_temp_done(ctx, recv_handle, expr->span);
@@ -12243,6 +12373,14 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
         if (!lir_func->param_is_lent) iron_oom_abort("hir_to_lir: lent parameters");
         lir_func->param_is_lent[p] = true;
     }
+    for (int p = 0; p < param_count; p++) {
+        if (!source_lent_parameter(hir_func, p)) continue;
+        if (!lir_func->param_lends_source)
+            lir_func->param_lends_source = iron_arena_alloc(ctx->lir_arena,
+                (size_t)param_count * sizeof(bool), _Alignof(bool));
+        if (!lir_func->param_lends_source) iron_oom_abort("hir_to_lir: source parameters");
+        lir_func->param_lends_source[p] = true;
+    }
     lir_func->param_is_var = lir_param_is_var;
     lir_func->is_init = !is_lifted && hir_func->is_init;
     if (!is_lifted && hir_func->is_runtime_stub &&
@@ -12328,6 +12466,11 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     /* PARM-02: reset per-function var-param tracking */
     hmfree(ctx->var_param_ids);
     ctx->var_param_ids = NULL;
+    /* (A lambda that captures such a parameter reads its own copy.) */
+    hmfree(ctx->source_slots);
+    ctx->source_slots = NULL;
+    ctx->source_ctx = 0;
+    ctx->source_root = NULL;
 
     arrfree(ctx->loops);
     ctx->loops = NULL;
@@ -12453,6 +12596,20 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
                 hmput(ctx->unkept_params, hir_func->params[p].var_id, 1);
         }
     }
+
+    /* The caller's place of each parameter that is given one, after the
+     * slots of the parameters (iron_lir_hold_lent_params finds those by
+     * their number). */
+    for (int p = 0; p < param_count; p++) {
+        if (!lir_func->param_lends_source || !lir_func->param_lends_source[p]) continue;
+        Iron_Span zero_sp = {0};
+        IronLIR_Instr *src = iron_lir_alloca(lir_func, entry, hir_func->params[p].type,
+                                             hir_func->params[p].name, zero_sp);
+        src->alloca.reference_param = param_val_ids[p];
+        src->alloca.source_param = true;
+        hmput(ctx->source_slots, hir_func->params[p].var_id, src->id);
+    }
+    ctx->source_ctx = 0;
 
     /* Lower function body (push function-level defer scope) */
     push_defer_scope(ctx);
@@ -12628,7 +12785,8 @@ static void ssa_collect_addr_taken(IronLIR_Func *fn) {
                  * branch that stores to it took the other branches' value
                  * as 0, and value range narrowing then truncated its loads
                  * to the range of the stored constants.) */
-                if (in->alloca.global_name || in->alloca.reference_param) hmput(g_ssa_addr_taken, in->id, true);
+                if (in->alloca.global_name || in->alloca.reference_param || in->alloca.source_lent)
+                    hmput(g_ssa_addr_taken, in->id, true);
                 /* An over-aligned slot is storage, never a register. */
                 if (in->alloca.align) hmput(g_ssa_addr_taken, in->id, true);
                 break;
@@ -13407,6 +13565,7 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     hmfree(ctx.unkept_params);
     hmfree(ctx.value_params);
     hmfree(ctx.lent_params);
+    hmfree(ctx.source_slots);
     shfree(ctx.string_stub_cache);
     hmfree(ctx.var_alloca_map);
     hmfree(ctx.take_flags);

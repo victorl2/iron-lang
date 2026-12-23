@@ -1,0 +1,20 @@
+// expect: E0377 every build
+// A function takes a view of its String parameter, runs the function it
+// is given and returns the view; the lambda replaces the global that was
+// given as the argument (#2781).
+var g_line = ""
+
+func rest(s: String, between: func() -> Int) -> Bytes {
+    val b = s.bytes()
+    val k = between()
+    return b.slice(k, b.len())
+}
+
+func main() {
+    g_line = "   a line long enough to be kept on the heap {1 + 1}"
+    val b = rest(g_line, func() -> Int {
+        g_line = "another line, long enough to be kept on the heap"
+        return 1
+    })
+    println(b.to_string())
+}
