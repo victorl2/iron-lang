@@ -5,6 +5,7 @@
 #include "iron_ml.h"
 #include "iron_ml_abi.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,10 +18,15 @@ static Iron_String str_c(const char *s) {
     return iron_string_from_cstr(s ? s : "", s ? strlen(s) : 0);
 }
 
+/* The reason abi_refused gives, on the thread it was asked on. */
+static _Thread_local char t_abi_message[300];
+
 /* Takes the bridge's message (owned) into an Iron string. */
 static Iron_String take_message(char *message) {
     Iron_String s = str_c(message);
-    iron_ml_string_free(message);
+    /* Nothing to free (a refused call leaves every slot empty) is not a
+     * call into the bridge either. */
+    if (message && message != t_abi_message) iron_ml_string_free(message);
     return s;
 }
 
@@ -117,23 +123,40 @@ static Iron_MlMixedResult mixed_result(IronMlStatus st, IronMlTensor *const *t, 
 
 /* A bridge of another ABI version, or one built from another generated
  * operator table: every value it returns may be misread, so nothing is
- * made with it. Checked before the first tensor or generator; every other
- * tensor descends from one made by a checked entry. */
-static bool abi_matches(char **message) {
+ * asked of it. Every entry below and in iron_ml_ops_glue.h that reports a
+ * status asks abi_refused first and returns its error instead of calling
+ * the bridge; the answer is found once per process. The entries without a
+ * status (a size, a mode, a release) are not gated: a program does
+ * nothing with the bridge without a tensor, a generator, a module, an
+ * archive or a guard, and each of those comes from a gated entry
+ * (tests/integration/ml/faults, check_abi_gate.py). */
+static _Atomic int s_abi_state; /* 0 not asked yet, 1 matches, 2 refused */
+
+static bool abi_refused_slow(char **message) {
     int32_t got = iron_ml_abi_version();
     const char *ops = got == IRON_ML_ABI_VERSION ? iron_ml_ops_digest() : "";
-    if (got == IRON_ML_ABI_VERSION && strcmp(ops, IRON_ML_OPS_DIGEST) == 0) return true;
-    char buf[300];
-    snprintf(buf, sizeof(buf),
+    if (got == IRON_ML_ABI_VERSION && strcmp(ops, IRON_ML_OPS_DIGEST) == 0) {
+        atomic_store_explicit(&s_abi_state, 1, memory_order_relaxed);
+        return false;
+    }
+    atomic_store_explicit(&s_abi_state, 2, memory_order_relaxed);
+    snprintf(t_abi_message, sizeof(t_abi_message),
              "the ml backend implements bridge ABI %d (operators %s), this program needs %d "
              "(operators %s): reinstall the backend with `iron ml install --force`",
              (int)got, ops, IRON_ML_ABI_VERSION, IRON_ML_OPS_DIGEST);
-    size_t n = strlen(buf);
-    char *m = (char *)malloc(n + 1);
-    if (m) memcpy(m, buf, n + 1);
-    *message = m;
-    return false;
+    *message = t_abi_message;
+    return true;
 }
+
+/* True, with the reason in *message, when the bridge must not be called.
+ * The message is this thread's and is not freed (take_message knows it). */
+static inline bool abi_refused(char **message) {
+    if (atomic_load_explicit(&s_abi_state, memory_order_relaxed) == 1) return false;
+    return abi_refused_slow(message);
+}
+
+/* The status of a bridge call, or of the refusal to make it. */
+#define ABI_GATED(call) (abi_refused(&message) ? IRON_ML_ERR_BACKEND : (call))
 
 void Iron_mlnative_tensor_release(int64_t h) {
     iron_ml_tensor_release(AS_TENSOR(h));
@@ -143,14 +166,9 @@ static Iron_MlHandleResult from_data(const void *values, int64_t count, int32_t 
                                      Iron_List_int64_t sizes, int64_t device_type,
                                      int64_t device_index) {
     char *message = NULL;
-    if (!abi_matches(&message)) {
-        Iron_MlHandleResult r = { 0, IRON_ML_ERR_BACKEND, str_c(message) };
-        free(message);
-        return r;
-    }
     IronMlTensor *t = NULL;
-    IronMlStatus st = iron_ml_tensor_from_data(values, count, host_type, sizes.items, sizes.count,
-                                               (int32_t)device_type, device_index, &t, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_tensor_from_data(values, count, host_type, sizes.items, sizes.count,
+                                               (int32_t)device_type, device_index, &t, &message));
     return handle_result(st, t, message);
 }
 
@@ -181,14 +199,9 @@ Iron_MlHandleResult Iron_mlnative_from_bools(Iron_List_bool values, Iron_List_in
 Iron_MlHandleResult Iron_mlnative_generator_new(int64_t device_type, int64_t device_index,
                                                 int64_t seed) {
     char *message = NULL;
-    if (!abi_matches(&message)) {
-        Iron_MlHandleResult r = { 0, IRON_ML_ERR_BACKEND, str_c(message) };
-        free(message);
-        return r;
-    }
     IronMlGenerator *g = NULL;
-    IronMlStatus st = iron_ml_generator_new((int32_t)device_type, device_index, (uint64_t)seed,
-                                            &g, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_generator_new((int32_t)device_type, device_index, (uint64_t)seed,
+                                            &g, &message));
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(g) : 0;
     r.v1 = st;
@@ -251,8 +264,8 @@ Iron_String Iron_mlnative_dtype_name(int64_t h) {
         int64_t n = iron_ml_tensor_numel(t);                                     \
         rtype r;                                                                 \
         r.v0 = list##_create_with_capacity(n > 0 ? n : 1);                       \
-        IronMlStatus st = iron_ml_tensor_copy_data(t, host_type, r.v0.items, n,  \
-                                                   &message);                    \
+        IronMlStatus st = ABI_GATED(iron_ml_tensor_copy_data(t, host_type, r.v0.items, n,  \
+                                                   &message));                    \
         r.v0.count = st == IRON_ML_OK ? n : 0;                                   \
         r.v1 = st;                                                               \
         r.v2 = take_message(message);                                            \
@@ -269,8 +282,8 @@ Iron_MlViewResult Iron_mlnative_host_view(int64_t h, int64_t host_type) {
     IronMlTensor *view = NULL;
     int64_t data = 0;
     int32_t copied = 0;
-    IronMlStatus st = iron_ml_tensor_host_view(AS_TENSOR(h), (int32_t)host_type, &view, &data,
-                                               &copied, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_tensor_host_view(AS_TENSOR(h), (int32_t)host_type, &view, &data,
+                                               &copied, &message));
     Iron_MlViewResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(view) : 0;
     r.v1 = st == IRON_ML_OK ? data : 0;
@@ -292,22 +305,22 @@ bool Iron_mlnative_requires_grad(int64_t h) {
 
 Iron_MlStatusResult Iron_mlnative_backward(int64_t h) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_tensor_backward(AS_TENSOR(h), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_tensor_backward(AS_TENSOR(h), &message));
     return status_result(st, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_grad(int64_t h) {
     char *message = NULL;
     IronMlTensor *t = NULL;
-    IronMlStatus st = iron_ml_tensor_grad(AS_TENSOR(h), &t, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_tensor_grad(AS_TENSOR(h), &t, &message));
     return handle_result(st, t, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_to_device(int64_t a, int64_t device_type, int64_t device_index) {
     char *message = NULL;
     IronMlTensor *t = NULL;
-    IronMlStatus st = iron_ml_to_device(AS_TENSOR(a), (int32_t)device_type, device_index, &t,
-                                        &message);
+    IronMlStatus st = ABI_GATED(iron_ml_to_device(AS_TENSOR(a), (int32_t)device_type, device_index, &t,
+                                        &message));
     return handle_result(st, t, message);
 }
 
@@ -322,7 +335,7 @@ int64_t Iron_mlnative_cuda_device_count(void) { return iron_ml_cuda_device_count
 Iron_MlStringResult Iron_mlnative_cuda_device_name(int64_t index) {
     char *message = NULL;
     char *name = NULL;
-    IronMlStatus st = iron_ml_cuda_device_name(index, &name, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_cuda_device_name(index, &name, &message));
     Iron_MlStringResult r;
     r.v0 = take_message(name);
     r.v1 = st;
@@ -332,7 +345,7 @@ Iron_MlStringResult Iron_mlnative_cuda_device_name(int64_t index) {
 
 Iron_MlStatusResult Iron_mlnative_synchronize(int64_t device_type, int64_t device_index) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_synchronize((int32_t)device_type, device_index, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_synchronize((int32_t)device_type, device_index, &message));
     return status_result(st, message);
 }
 
@@ -344,7 +357,7 @@ bool Iron_mlnative_cudnn_is_available(void) { return iron_ml_cudnn_is_available(
 
 Iron_MlStatusResult Iron_mlnative_set_deterministic_algorithms(bool on, bool warn_only) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_set_deterministic_algorithms(on ? 1 : 0, warn_only ? 1 : 0, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_set_deterministic_algorithms(on ? 1 : 0, warn_only ? 1 : 0, &message));
     return status_result(st, message);
 }
 
@@ -356,7 +369,7 @@ bool Iron_mlnative_deterministic_algorithms_warn_only(void) {
 
 Iron_MlStatusResult Iron_mlnative_flag_set(int64_t flag, bool on) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_flag_set((int32_t)flag, on ? 1 : 0, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_flag_set((int32_t)flag, on ? 1 : 0, &message));
     return status_result(st, message);
 }
 
@@ -364,7 +377,7 @@ int64_t Iron_mlnative_flag(int64_t flag) { return iron_ml_flag((int32_t)flag); }
 
 Iron_MlStatusResult Iron_mlnative_set_float32_matmul_precision(int64_t precision) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_set_float32_matmul_precision((int32_t)precision, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_set_float32_matmul_precision((int32_t)precision, &message));
     return status_result(st, message);
 }
 
@@ -372,7 +385,7 @@ int64_t Iron_mlnative_float32_matmul_precision(void) { return iron_ml_float32_ma
 
 Iron_MlStatusResult Iron_mlnative_set_num_threads(int64_t n) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_set_num_threads(n, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_set_num_threads(n, &message));
     return status_result(st, message);
 }
 
@@ -380,7 +393,7 @@ int64_t Iron_mlnative_num_threads(void) { return iron_ml_num_threads(); }
 
 Iron_MlStatusResult Iron_mlnative_set_num_interop_threads(int64_t n) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_set_num_interop_threads(n, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_set_num_interop_threads(n, &message));
     return status_result(st, message);
 }
 
@@ -406,16 +419,16 @@ int64_t Iron_mlnative_live_tensors(void) { return iron_ml_live_tensors(); }
 Iron_MlStatusResult Iron_mlnative_backward_with(int64_t h, int64_t gradient, int64_t retain_graph,
                                                 bool create_graph, Iron_List_int64_t inputs) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_tensor_backward_with(AS_TENSOR(h), AS_TENSOR(gradient),
+    IronMlStatus st = ABI_GATED(iron_ml_tensor_backward_with(AS_TENSOR(h), AS_TENSOR(gradient),
                                                    (int32_t)retain_graph, create_graph ? 1 : 0,
                                                    (IronMlTensor *const *)inputs.items,
-                                                   inputs.count, &message);
+                                                   inputs.count, &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_set_grad(int64_t h, int64_t g) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_tensor_set_grad(AS_TENSOR(h), AS_TENSOR(g), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_tensor_set_grad(AS_TENSOR(h), AS_TENSOR(g), &message));
     return status_result(st, message);
 }
 
@@ -432,12 +445,12 @@ Iron_MlHandlesResult Iron_mlnative_autograd_grad(Iron_List_int64_t outputs, Iron
                                                  bool create_graph, bool allow_unused) {
     char *message = NULL;
     IronMlTensor **items = NULL;
-    IronMlStatus st = iron_ml_autograd_grad(
+    IronMlStatus st = ABI_GATED(iron_ml_autograd_grad(
         (IronMlTensor *const *)outputs.items, outputs.count, (IronMlTensor *const *)inputs.items,
         inputs.count, (IronMlTensor *const *)grad_outputs.items, grad_outputs.count,
-        (int32_t)retain_graph, create_graph ? 1 : 0, allow_unused ? 1 : 0, &items, &message);
+        (int32_t)retain_graph, create_graph ? 1 : 0, allow_unused ? 1 : 0, &items, &message));
     Iron_MlHandlesResult r = handles_result(st, items, st == IRON_ML_OK ? inputs.count : 0, message);
-    iron_ml_handles_free(items);
+    if (items) iron_ml_handles_free(items);
     return r;
 }
 
@@ -449,8 +462,20 @@ void Iron_mlnative_anomaly_mode_set(bool on, bool check_nan) {
     iron_ml_anomaly_mode_set(on ? 1 : 0, check_nan ? 1 : 0);
 }
 
+/* A guard has no error to return (MlNoGradGuard.new() is the guard), and
+ * one that was not made would leave the mode as it was, gradients on under
+ * a no-grad guard, with nothing to show for it: that stops the program.
+ * The bridge makes none only when it is out of memory. */
 int64_t Iron_mlnative_guard_new(int64_t kind, bool on) {
-    return HANDLE(iron_ml_guard_new((int32_t)kind, on ? 1 : 0));
+    char *message = NULL;
+    IronMlGuard *g = abi_refused(&message) ? NULL : iron_ml_guard_new((int32_t)kind, on ? 1 : 0);
+    if (!g) {
+        char buf[400];
+        snprintf(buf, sizeof(buf), "ml: the mode guard could not be made: %s",
+                 message ? message : "the ml backend is out of memory");
+        Iron_assert(false, str_c(buf));
+    }
+    return HANDLE(g);
 }
 
 void Iron_mlnative_guard_release(int64_t g) { iron_ml_guard_release(AS_GUARD(g)); }
@@ -458,7 +483,7 @@ void Iron_mlnative_guard_release(int64_t g) { iron_ml_guard_release(AS_GUARD(g))
 Iron_MlHandleResult Iron_mlnative_autocast_guard_new(int64_t device_type, int64_t dtype) {
     char *message = NULL;
     IronMlGuard *g = NULL;
-    IronMlStatus st = iron_ml_autocast_guard_new((int32_t)device_type, (int32_t)dtype, &g, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_autocast_guard_new((int32_t)device_type, (int32_t)dtype, &g, &message));
     Iron_MlHandleResult r;
     r.v0 = HANDLE(g);
     r.v1 = st;
@@ -472,7 +497,7 @@ bool Iron_mlnative_autocast_enabled(int64_t device_type) {
 
 Iron_MlStatusResult Iron_mlnative_set_cublas_workspace_config(Iron_String config) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_set_cublas_workspace_config(STR_ARG(config), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_set_cublas_workspace_config(STR_ARG(config), &message));
     return status_result(st, message);
 }
 
@@ -487,9 +512,12 @@ Iron_String Iron_mlnative_cublas_workspace_config(void) {
  * threads), so it is adopted before any Iron code runs on it. */
 static int64_t callback_call(void *ctx, int64_t arg) {
     if (!iron_thread_adopt()) {
+        /* -1 is what the bridge takes for a failure (iron_ml_abi.h): with
+         * any other value the reported error is dropped, and a hook's 0
+         * means "keep the gradient". */
         static const char msg[] = "could not register callback thread cleanup";
         iron_ml_callback_fail(IRON_ML_ERR_BACKEND, msg, sizeof msg - 1);
-        return 0;
+        return -1;
     }
     Iron_Closure *c = (Iron_Closure *)ctx;
     int64_t (*fn)(void *, int64_t);
@@ -523,7 +551,9 @@ Iron_MlHandleResult Iron_mlnative_register_hook(int64_t t, Iron_Closure hook) {
     if (!k) {
         st = IRON_ML_ERR_OUT_OF_MEMORY;
     } else {
-        st = iron_ml_tensor_register_hook(AS_TENSOR(t), callback_call, k, callback_release, &id, &message);
+        /* The bridge owns k from its call on; a refused call is not made. */
+        if (abi_refused(&message)) callback_release(k);
+        st = ABI_GATED(iron_ml_tensor_register_hook(AS_TENSOR(t), callback_call, k, callback_release, &id, &message));
     }
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? id : -1;
@@ -534,7 +564,7 @@ Iron_MlHandleResult Iron_mlnative_register_hook(int64_t t, Iron_Closure hook) {
 
 Iron_MlStatusResult Iron_mlnative_remove_hook(int64_t t, int64_t id) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_tensor_remove_hook(AS_TENSOR(t), id, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_tensor_remove_hook(AS_TENSOR(t), id, &message));
     return status_result(st, message);
 }
 
@@ -549,12 +579,14 @@ Iron_MlHandlesResult Iron_mlnative_function_apply(Iron_Closure forward, Iron_Clo
     if (!k) {
         st = IRON_ML_ERR_OUT_OF_MEMORY;
     } else {
-        st = iron_ml_function_apply(callback_call, &forward, callback_call, k, callback_release,
+        /* The bridge owns k from its call on; a refused call is not made. */
+        if (abi_refused(&message)) callback_release(k);
+        st = ABI_GATED(iron_ml_function_apply(callback_call, &forward, callback_call, k, callback_release,
                                     (IronMlTensor *const *)inputs.items, inputs.count, &items, &n,
-                                    &message);
+                                    &message));
     }
     Iron_MlHandlesResult r = handles_result(st, items, n, message);
-    iron_ml_handles_free(items);
+    if (items) iron_ml_handles_free(items);
     return r;
 }
 
@@ -564,23 +596,23 @@ Iron_MlHandlesResult Iron_mlnative_call_inputs(int64_t c) {
     char *message = NULL;
     IronMlTensor **items = NULL;
     int64_t n = 0;
-    IronMlStatus st = iron_ml_call_inputs(AS_CALL(c), &items, &n, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_call_inputs(AS_CALL(c), &items, &n, &message));
     Iron_MlHandlesResult r = handles_result(st, items, n, message);
-    iron_ml_handles_free(items);
+    if (items) iron_ml_handles_free(items);
     return r;
 }
 
 Iron_MlStatusResult Iron_mlnative_call_set_results(int64_t c, Iron_List_int64_t items) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_call_set_results(AS_CALL(c), (IronMlTensor *const *)items.items, items.count,
-                                               &message);
+    IronMlStatus st = ABI_GATED(iron_ml_call_set_results(AS_CALL(c), (IronMlTensor *const *)items.items, items.count,
+                                               &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_call_save_for_backward(int64_t c, Iron_List_int64_t items) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_call_save_for_backward(AS_CALL(c), (IronMlTensor *const *)items.items,
-                                                     items.count, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_call_save_for_backward(AS_CALL(c), (IronMlTensor *const *)items.items,
+                                                     items.count, &message));
     return status_result(st, message);
 }
 
@@ -588,44 +620,44 @@ Iron_MlHandlesResult Iron_mlnative_call_saved(int64_t c) {
     char *message = NULL;
     IronMlTensor **items = NULL;
     int64_t n = 0;
-    IronMlStatus st = iron_ml_call_saved(AS_CALL(c), &items, &n, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_call_saved(AS_CALL(c), &items, &n, &message));
     Iron_MlHandlesResult r = handles_result(st, items, n, message);
-    iron_ml_handles_free(items);
+    if (items) iron_ml_handles_free(items);
     return r;
 }
 
 Iron_MlStatusResult Iron_mlnative_call_mark_dirty(int64_t c, Iron_List_int64_t items) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_call_mark_dirty(AS_CALL(c), (IronMlTensor *const *)items.items, items.count,
-                                              &message);
+    IronMlStatus st = ABI_GATED(iron_ml_call_mark_dirty(AS_CALL(c), (IronMlTensor *const *)items.items, items.count,
+                                              &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_call_mark_non_differentiable(int64_t c, Iron_List_int64_t items) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_call_mark_non_differentiable(AS_CALL(c), (IronMlTensor *const *)items.items,
-                                                           items.count, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_call_mark_non_differentiable(AS_CALL(c), (IronMlTensor *const *)items.items,
+                                                           items.count, &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_call_set_materialize_grads(int64_t c, bool on) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_call_set_materialize_grads(AS_CALL(c), on ? 1 : 0, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_call_set_materialize_grads(AS_CALL(c), on ? 1 : 0, &message));
     return status_result(st, message);
 }
 
 Iron_MlBoolResult Iron_mlnative_call_needs_input_grad(int64_t c, int64_t i) {
     char *message = NULL;
     int32_t v = 0;
-    IronMlStatus st = iron_ml_call_needs_input_grad(AS_CALL(c), i, &v, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_call_needs_input_grad(AS_CALL(c), i, &v, &message));
     return bool_result(st, v, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_call_set_data(int64_t c, Iron_String key, int64_t kind, int64_t i, double f,
                                                 Iron_String s) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_call_set_data(AS_CALL(c), STR_ARG(key), (int32_t)kind, i, f, STR_ARG(s),
-                                            &message);
+    IronMlStatus st = ABI_GATED(iron_ml_call_set_data(AS_CALL(c), STR_ARG(key), (int32_t)kind, i, f, STR_ARG(s),
+                                            &message));
     return status_result(st, message);
 }
 
@@ -638,8 +670,8 @@ Iron_MlValueResult Iron_mlnative_call_data(int64_t c, Iron_String key, int64_t w
     double f = 0.0;
     char *s = NULL;
     int64_t s_len = 0;
-    IronMlStatus st = iron_ml_call_data(AS_CALL(c), STR_ARG(key), (int32_t)want, &kind, &i, &f, &s, &s_len,
-                                        &message);
+    IronMlStatus st = ABI_GATED(iron_ml_call_data(AS_CALL(c), STR_ARG(key), (int32_t)want, &kind, &i, &f, &s, &s_len,
+                                        &message));
     Iron_MlValueResult r;
     r.v0 = i;
     r.v1 = f;
@@ -654,7 +686,7 @@ Iron_MlValueResult Iron_mlnative_call_data(int64_t c, Iron_String key, int64_t w
 Iron_MlHandleResult Iron_mlnative_output_archive_new(void) {
     char *message = NULL;
     IronMlOutputArchive *a = NULL;
-    IronMlStatus st = iron_ml_output_archive_new(&a, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_output_archive_new(&a, &message));
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(a) : 0;
     r.v1 = st;
@@ -667,44 +699,39 @@ void Iron_mlnative_output_archive_release(int64_t a) { iron_ml_output_archive_re
 Iron_MlStatusResult Iron_mlnative_output_archive_write_tensor(int64_t a, Iron_String key, int64_t t,
                                                               bool is_buffer) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_output_archive_write_tensor(AS_OUT_ARC(a), STR_ARG(key), AS_TENSOR(t),
-                                                          is_buffer ? 1 : 0, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_output_archive_write_tensor(AS_OUT_ARC(a), STR_ARG(key), AS_TENSOR(t),
+                                                          is_buffer ? 1 : 0, &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_output_archive_write_archive(int64_t a, Iron_String key,
                                                                int64_t child) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_output_archive_write_archive(AS_OUT_ARC(a), STR_ARG(key),
-                                                           AS_OUT_ARC(child), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_output_archive_write_archive(AS_OUT_ARC(a), STR_ARG(key),
+                                                           AS_OUT_ARC(child), &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_output_archive_write_value(int64_t a, Iron_String key, int64_t kind,
                                                              int64_t i, double f, Iron_String s) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_output_archive_write_value(AS_OUT_ARC(a), STR_ARG(key), (int32_t)kind,
-                                                         i, f, STR_ARG(s), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_output_archive_write_value(AS_OUT_ARC(a), STR_ARG(key), (int32_t)kind,
+                                                         i, f, STR_ARG(s), &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_output_archive_save_to(int64_t a, Iron_String path) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_output_archive_save_to(AS_OUT_ARC(a), STR_ARG(path), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_output_archive_save_to(AS_OUT_ARC(a), STR_ARG(path), &message));
     return status_result(st, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_input_archive_load(Iron_String path, int64_t device_type,
                                                      int64_t device_index) {
     char *message = NULL;
-    if (!abi_matches(&message)) {
-        Iron_MlHandleResult r = { 0, IRON_ML_ERR_BACKEND, str_c(message) };
-        free(message);
-        return r;
-    }
     IronMlInputArchive *a = NULL;
-    IronMlStatus st = iron_ml_input_archive_load(STR_ARG(path), (int32_t)device_type, device_index,
-                                                 &a, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_input_archive_load(STR_ARG(path), (int32_t)device_type, device_index,
+                                                 &a, &message));
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(a) : 0;
     r.v1 = st;
@@ -717,7 +744,7 @@ void Iron_mlnative_input_archive_release(int64_t a) { iron_ml_input_archive_rele
 Iron_MlStringResult Iron_mlnative_input_archive_keys(int64_t a) {
     char *message = NULL;
     char *keys = NULL;
-    IronMlStatus st = iron_ml_input_archive_keys(AS_IN_ARC(a), &keys, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_input_archive_keys(AS_IN_ARC(a), &keys, &message));
     Iron_MlStringResult r;
     r.v0 = take_message(keys);
     r.v1 = st;
@@ -729,16 +756,16 @@ Iron_MlHandleResult Iron_mlnative_input_archive_read_tensor(int64_t a, Iron_Stri
                                                             bool is_buffer, bool try_) {
     char *message = NULL;
     IronMlTensor *t = NULL;
-    IronMlStatus st = iron_ml_input_archive_read_tensor(AS_IN_ARC(a), STR_ARG(key), is_buffer ? 1 : 0,
-                                                        try_ ? 1 : 0, &t, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_input_archive_read_tensor(AS_IN_ARC(a), STR_ARG(key), is_buffer ? 1 : 0,
+                                                        try_ ? 1 : 0, &t, &message));
     return handle_result(st, t, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_input_archive_read_archive(int64_t a, Iron_String key) {
     char *message = NULL;
     IronMlInputArchive *child = NULL;
-    IronMlStatus st = iron_ml_input_archive_read_archive(AS_IN_ARC(a), STR_ARG(key), &child,
-                                                         &message);
+    IronMlStatus st = ABI_GATED(iron_ml_input_archive_read_archive(AS_IN_ARC(a), STR_ARG(key), &child,
+                                                         &message));
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(child) : 0;
     r.v1 = st;
@@ -751,8 +778,8 @@ Iron_MlValueResult Iron_mlnative_input_archive_read_value(int64_t a, Iron_String
     int64_t i = 0;
     double f = 0.0;
     char *s = NULL;
-    IronMlStatus st = iron_ml_input_archive_read_value(AS_IN_ARC(a), STR_ARG(key), (int32_t)kind,
-                                                       &i, &f, &s, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_input_archive_read_value(AS_IN_ARC(a), STR_ARG(key), (int32_t)kind,
+                                                       &i, &f, &s, &message));
     Iron_MlValueResult r;
     r.v0 = st == IRON_ML_OK ? i : 0;
     r.v1 = st == IRON_ML_OK ? f : 0.0;
@@ -764,22 +791,18 @@ Iron_MlValueResult Iron_mlnative_input_archive_read_value(int64_t a, Iron_String
 
 Iron_MlStatusResult Iron_mlnative_save_tensors(Iron_List_int64_t handles, Iron_String path) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_save_tensors((IronMlTensor *const *)handles.items, handles.count,
-                                           STR_ARG(path), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_save_tensors((IronMlTensor *const *)handles.items, handles.count,
+                                           STR_ARG(path), &message));
     return status_result(st, message);
 }
 
 Iron_MlHandlesResult Iron_mlnative_load_tensors(Iron_String path) {
     char *message = NULL;
-    if (!abi_matches(&message)) {
-        Iron_MlHandlesResult r = handles_result(IRON_ML_ERR_BACKEND, NULL, 0, message);
-        return r;
-    }
     IronMlTensor **items = NULL;
     int64_t n = 0;
-    IronMlStatus st = iron_ml_load_tensors(STR_ARG(path), &items, &n, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_load_tensors(STR_ARG(path), &items, &n, &message));
     Iron_MlHandlesResult r = handles_result(st, items, n, message);
-    iron_ml_handles_free(items);
+    if (items) iron_ml_handles_free(items);
     return r;
 }
 
@@ -805,7 +828,7 @@ static Iron_MlNamedHandlesResult named_result(IronMlStatus st, void *const *item
 Iron_MlHandleResult Iron_mlnative_module_new(Iron_String name) {
     char *message = NULL;
     IronMlModule *m = NULL;
-    IronMlStatus st = iron_ml_module_new(STR_ARG(name), &m, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_module_new(STR_ARG(name), &m, &message));
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(m) : 0;
     r.v1 = st;
@@ -825,23 +848,23 @@ Iron_MlHandleResult Iron_mlnative_module_register_parameter(int64_t m, Iron_Stri
                                                            bool requires_grad) {
     char *message = NULL;
     IronMlTensor *out = NULL;
-    IronMlStatus st = iron_ml_module_register_parameter(AS_MODULE(m), STR_ARG(name), AS_TENSOR(t),
-                                                        requires_grad ? 1 : 0, &out, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_module_register_parameter(AS_MODULE(m), STR_ARG(name), AS_TENSOR(t),
+                                                        requires_grad ? 1 : 0, &out, &message));
     return handle_result(st, out, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_module_register_buffer(int64_t m, Iron_String name, int64_t t) {
     char *message = NULL;
     IronMlTensor *out = NULL;
-    IronMlStatus st = iron_ml_module_register_buffer(AS_MODULE(m), STR_ARG(name), AS_TENSOR(t), &out,
-                                                     &message);
+    IronMlStatus st = ABI_GATED(iron_ml_module_register_buffer(AS_MODULE(m), STR_ARG(name), AS_TENSOR(t), &out,
+                                                     &message));
     return handle_result(st, out, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_module_register_module(int64_t m, Iron_String name, int64_t child) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_module_register_module(AS_MODULE(m), STR_ARG(name), AS_MODULE(child),
-                                                     &message);
+    IronMlStatus st = ABI_GATED(iron_ml_module_register_module(AS_MODULE(m), STR_ARG(name), AS_MODULE(child),
+                                                     &message));
     return status_result(st, message);
 }
 
@@ -849,10 +872,10 @@ Iron_MlNamedHandlesResult Iron_mlnative_module_named_tensors(int64_t m, bool buf
     char *message = NULL, *names = NULL;
     IronMlTensor **items = NULL;
     int64_t n = 0;
-    IronMlStatus st = iron_ml_module_named_tensors(AS_MODULE(m), buffers ? 1 : 0, recurse ? 1 : 0,
-                                                   &names, &items, &n, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_module_named_tensors(AS_MODULE(m), buffers ? 1 : 0, recurse ? 1 : 0,
+                                                   &names, &items, &n, &message));
     Iron_MlNamedHandlesResult r = named_result(st, (void *const *)items, n, names, message);
-    iron_ml_handles_free(items);
+    if (items) iron_ml_handles_free(items);
     return r;
 }
 
@@ -860,16 +883,16 @@ Iron_MlNamedHandlesResult Iron_mlnative_module_named_children(int64_t m, bool re
     char *message = NULL, *names = NULL;
     IronMlModule **items = NULL;
     int64_t n = 0;
-    IronMlStatus st = iron_ml_module_named_children(AS_MODULE(m), recurse ? 1 : 0, &names, &items, &n,
-                                                    &message);
+    IronMlStatus st = ABI_GATED(iron_ml_module_named_children(AS_MODULE(m), recurse ? 1 : 0, &names, &items, &n,
+                                                    &message));
     Iron_MlNamedHandlesResult r = named_result(st, (void *const *)items, n, names, message);
-    iron_ml_modules_free(items);
+    if (items) iron_ml_modules_free(items);
     return r;
 }
 
 Iron_MlStatusResult Iron_mlnative_module_train(int64_t m, bool on) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_module_train(AS_MODULE(m), on ? 1 : 0, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_module_train(AS_MODULE(m), on ? 1 : 0, &message));
     return status_result(st, message);
 }
 
@@ -878,26 +901,26 @@ bool Iron_mlnative_module_is_training(int64_t m) { return iron_ml_module_is_trai
 Iron_MlStatusResult Iron_mlnative_module_to(int64_t m, bool has_device, int64_t device_type,
                                             int64_t device_index, bool has_dtype, int64_t dtype) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_module_to(AS_MODULE(m), has_device ? 1 : 0, (int32_t)device_type,
-                                        device_index, has_dtype ? 1 : 0, (int32_t)dtype, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_module_to(AS_MODULE(m), has_device ? 1 : 0, (int32_t)device_type,
+                                        device_index, has_dtype ? 1 : 0, (int32_t)dtype, &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_module_zero_grad(int64_t m, bool set_to_none) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_module_zero_grad(AS_MODULE(m), set_to_none ? 1 : 0, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_module_zero_grad(AS_MODULE(m), set_to_none ? 1 : 0, &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_module_save(int64_t m, int64_t a) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_module_save(AS_MODULE(m), AS_OUT_ARC(a), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_module_save(AS_MODULE(m), AS_OUT_ARC(a), &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_module_load(int64_t m, int64_t a) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_module_load(AS_MODULE(m), AS_IN_ARC(a), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_module_load(AS_MODULE(m), AS_IN_ARC(a), &message));
     return status_result(st, message);
 }
 
@@ -905,8 +928,8 @@ Iron_MlHandleResult Iron_mlnative_layer_new(int64_t kind, Iron_List_int64_t ints
                                             Iron_List_int64_t tensors) {
     char *message = NULL;
     IronMlModule *m = NULL;
-    IronMlStatus st = iron_ml_layer_new((int32_t)kind, ints.items, ints.count, floats.items, floats.count,
-                                        (IronMlTensor *const *)tensors.items, tensors.count, &m, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_layer_new((int32_t)kind, ints.items, ints.count, floats.items, floats.count,
+                                        (IronMlTensor *const *)tensors.items, tensors.count, &m, &message));
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(m) : 0;
     r.v1 = st;
@@ -918,17 +941,17 @@ Iron_MlHandlesResult Iron_mlnative_layer_forward(int64_t m, Iron_List_int64_t in
     char *message = NULL;
     IronMlTensor **items = NULL;
     int64_t n = 0;
-    IronMlStatus st = iron_ml_layer_forward(AS_MODULE(m), (IronMlTensor *const *)inputs.items,
-                                            inputs.count, &items, &n, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_layer_forward(AS_MODULE(m), (IronMlTensor *const *)inputs.items,
+                                            inputs.count, &items, &n, &message));
     Iron_MlHandlesResult r = handles_result(st, items, n, message);
-    iron_ml_handles_free(items);
+    if (items) iron_ml_handles_free(items);
     return r;
 }
 
 Iron_MlFloatResult Iron_mlnative_init_calculate_gain(int64_t nonlinearity, double param) {
     char *message = NULL;
     double v = 0;
-    IronMlStatus st = iron_ml_init_calculate_gain((int32_t)nonlinearity, param, &v, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_init_calculate_gain((int32_t)nonlinearity, param, &v, &message));
     return float_result(st, v, message);
 }
 
@@ -936,8 +959,8 @@ Iron_MlHandleResult Iron_mlnative_init_apply(int64_t kind, int64_t t, double a, 
                                              int64_t nonlinearity) {
     char *message = NULL;
     IronMlTensor *out = NULL;
-    IronMlStatus st = iron_ml_init_apply((int32_t)kind, AS_TENSOR(t), a, b, (int32_t)mode,
-                                         (int32_t)nonlinearity, &out, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_init_apply((int32_t)kind, AS_TENSOR(t), a, b, (int32_t)mode,
+                                         (int32_t)nonlinearity, &out, &message));
     return handle_result(st, out, message);
 }
 
@@ -945,30 +968,30 @@ Iron_MlFloatResult Iron_mlnative_clip_grad_norm(Iron_List_int64_t params, double
                                                 double norm_type, bool error_if_nonfinite) {
     char *message = NULL;
     double v = 0;
-    IronMlStatus st = iron_ml_clip_grad_norm((IronMlTensor *const *)params.items, params.count, max_norm,
-                                             norm_type, error_if_nonfinite ? 1 : 0, &v, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_clip_grad_norm((IronMlTensor *const *)params.items, params.count, max_norm,
+                                             norm_type, error_if_nonfinite ? 1 : 0, &v, &message));
     return float_result(st, v, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_clip_grad_value(Iron_List_int64_t params, double clip_value) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_clip_grad_value((IronMlTensor *const *)params.items, params.count,
-                                              clip_value, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_clip_grad_value((IronMlTensor *const *)params.items, params.count,
+                                              clip_value, &message));
     return status_result(st, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_parameters_to_vector(Iron_List_int64_t params) {
     char *message = NULL;
     IronMlTensor *out = NULL;
-    IronMlStatus st = iron_ml_parameters_to_vector((IronMlTensor *const *)params.items, params.count,
-                                                   &out, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_parameters_to_vector((IronMlTensor *const *)params.items, params.count,
+                                                   &out, &message));
     return handle_result(st, out, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_vector_to_parameters(int64_t vec, Iron_List_int64_t params) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_vector_to_parameters(AS_TENSOR(vec), (IronMlTensor *const *)params.items,
-                                                   params.count, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_vector_to_parameters(AS_TENSOR(vec), (IronMlTensor *const *)params.items,
+                                                   params.count, &message));
     return status_result(st, message);
 }
 
@@ -987,8 +1010,8 @@ Iron_MlHandleResult Iron_mlnative_optimizer_new(int64_t kind, Iron_List_int64_t 
                                                 Iron_List_int64_t ints) {
     char *message = NULL;
     IronMlOptimizer *o = NULL;
-    IronMlStatus st = iron_ml_optimizer_new((int32_t)kind, (IronMlTensor *const *)params.items, params.count,
-                                            nums.items, nums.count, ints.items, ints.count, &o, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_optimizer_new((int32_t)kind, (IronMlTensor *const *)params.items, params.count,
+                                            nums.items, nums.count, ints.items, ints.count, &o, &message));
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(o) : 0;
     r.v1 = st;
@@ -1001,9 +1024,9 @@ void Iron_mlnative_optimizer_release(int64_t o) { iron_ml_optimizer_release(AS_O
 Iron_MlStatusResult Iron_mlnative_optimizer_add_param_group(int64_t o, Iron_List_int64_t params, bool has_options,
                                                             Iron_List_double nums, Iron_List_int64_t ints) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_optimizer_add_param_group(AS_OPTIM(o), (IronMlTensor *const *)params.items,
+    IronMlStatus st = ABI_GATED(iron_ml_optimizer_add_param_group(AS_OPTIM(o), (IronMlTensor *const *)params.items,
                                                         params.count, has_options ? 1 : 0, nums.items,
-                                                        nums.count, ints.items, ints.count, &message);
+                                                        nums.count, ints.items, ints.count, &message));
     return status_result(st, message);
 }
 
@@ -1012,13 +1035,13 @@ int64_t Iron_mlnative_optimizer_group_count(int64_t o) { return iron_ml_optimize
 Iron_MlFloatResult Iron_mlnative_optimizer_group_lr(int64_t o, int64_t group) {
     char *message = NULL;
     double v = 0;
-    IronMlStatus st = iron_ml_optimizer_group_lr(AS_OPTIM(o), group, &v, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_optimizer_group_lr(AS_OPTIM(o), group, &v, &message));
     return float_result(st, v, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_optimizer_set_group_lr(int64_t o, int64_t group, double lr) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_optimizer_set_group_lr(AS_OPTIM(o), group, lr, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_optimizer_set_group_lr(AS_OPTIM(o), group, lr, &message));
     return status_result(st, message);
 }
 
@@ -1026,21 +1049,21 @@ Iron_MlHandlesResult Iron_mlnative_optimizer_group_params(int64_t o, int64_t gro
     char *message = NULL;
     IronMlTensor **items = NULL;
     int64_t n = 0;
-    IronMlStatus st = iron_ml_optimizer_group_params(AS_OPTIM(o), group, &items, &n, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_optimizer_group_params(AS_OPTIM(o), group, &items, &n, &message));
     Iron_MlHandlesResult r = handles_result(st, items, n, message);
-    iron_ml_handles_free(items);
+    if (items) iron_ml_handles_free(items);
     return r;
 }
 
 Iron_MlStatusResult Iron_mlnative_optimizer_zero_grad(int64_t o, bool set_to_none) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_optimizer_zero_grad(AS_OPTIM(o), set_to_none ? 1 : 0, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_optimizer_zero_grad(AS_OPTIM(o), set_to_none ? 1 : 0, &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_optimizer_step(int64_t o) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_optimizer_step(AS_OPTIM(o), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_optimizer_step(AS_OPTIM(o), &message));
     return status_result(st, message);
 }
 
@@ -1057,26 +1080,26 @@ static IronMlTensor *loss_trampoline(void *ctx) {
 Iron_MlFloatResult Iron_mlnative_optimizer_step_closure(int64_t o, Iron_Closure closure) {
     char *message = NULL;
     double loss = 0;
-    IronMlStatus st = iron_ml_optimizer_step_closure(AS_OPTIM(o), loss_trampoline, &closure, &loss, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_optimizer_step_closure(AS_OPTIM(o), loss_trampoline, &closure, &loss, &message));
     return float_result(st, loss, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_optimizer_save(int64_t o, int64_t a) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_optimizer_save(AS_OPTIM(o), AS_OUT_ARC(a), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_optimizer_save(AS_OPTIM(o), AS_OUT_ARC(a), &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_optimizer_load(int64_t o, int64_t a) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_optimizer_load(AS_OPTIM(o), AS_IN_ARC(a), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_optimizer_load(AS_OPTIM(o), AS_IN_ARC(a), &message));
     return status_result(st, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_step_lr_new(int64_t o, int64_t step_size, double gamma) {
     char *message = NULL;
     IronMlScheduler *s = NULL;
-    IronMlStatus st = iron_ml_step_lr_new(AS_OPTIM(o), step_size, gamma, &s, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_step_lr_new(AS_OPTIM(o), step_size, gamma, &s, &message));
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(s) : 0;
     r.v1 = st;
@@ -1089,9 +1112,9 @@ Iron_MlHandleResult Iron_mlnative_plateau_new(int64_t o, bool max_mode, double f
                                               Iron_List_double min_lr, double eps) {
     char *message = NULL;
     IronMlScheduler *s = NULL;
-    IronMlStatus st = iron_ml_plateau_new(AS_OPTIM(o), max_mode ? 1 : 0, factor, patience, threshold,
+    IronMlStatus st = ABI_GATED(iron_ml_plateau_new(AS_OPTIM(o), max_mode ? 1 : 0, factor, patience, threshold,
                                           absolute_threshold ? 1 : 0, cooldown, min_lr.items, min_lr.count,
-                                          eps, &s, &message);
+                                          eps, &s, &message));
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(s) : 0;
     r.v1 = st;
@@ -1103,7 +1126,7 @@ void Iron_mlnative_scheduler_release(int64_t s) { iron_ml_scheduler_release(AS_S
 
 Iron_MlStatusResult Iron_mlnative_scheduler_step(int64_t s, bool has_metric, double metric) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_scheduler_step(AS_SCHED(s), has_metric ? 1 : 0, metric, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_scheduler_step(AS_SCHED(s), has_metric ? 1 : 0, metric, &message));
     return status_result(st, message);
 }
 
@@ -1116,14 +1139,9 @@ Iron_MlStatusResult Iron_mlnative_scheduler_step(int64_t s, bool has_metric, dou
 Iron_MlHandleResult Iron_mlnative_sampler_new(int64_t kind, int64_t size, int64_t replicas, int64_t rank,
                                               bool allow_duplicates) {
     char *message = NULL;
-    if (!abi_matches(&message)) {
-        Iron_MlHandleResult r = { 0, IRON_ML_ERR_BACKEND, str_c(message) };
-        free(message);
-        return r;
-    }
     IronMlSampler *s = NULL;
-    IronMlStatus st = iron_ml_sampler_new((int32_t)kind, size, replicas, rank, allow_duplicates ? 1 : 0, &s,
-                                          &message);
+    IronMlStatus st = ABI_GATED(iron_ml_sampler_new((int32_t)kind, size, replicas, rank, allow_duplicates ? 1 : 0, &s,
+                                          &message));
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(s) : 0;
     r.v1 = st;
@@ -1135,7 +1153,7 @@ void Iron_mlnative_sampler_release(int64_t s) { iron_ml_sampler_release(AS_SAMPL
 
 Iron_MlStatusResult Iron_mlnative_sampler_reset(int64_t s, bool has_size, int64_t size) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_sampler_reset(AS_SAMPLER(s), has_size ? 1 : 0, size, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_sampler_reset(AS_SAMPLER(s), has_size ? 1 : 0, size, &message));
     return status_result(st, message);
 }
 
@@ -1146,7 +1164,7 @@ Iron_MlIntsResult Iron_mlnative_sampler_next(int64_t s, int64_t batch_size) {
     int64_t cap = batch_size > 0 ? batch_size : 1;
     r.v0 = Iron_List_int64_t_create_with_capacity(cap);
     int64_t count = 0;
-    IronMlStatus st = iron_ml_sampler_next(AS_SAMPLER(s), batch_size, r.v0.items, cap, &count, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_sampler_next(AS_SAMPLER(s), batch_size, r.v0.items, cap, &count, &message));
     r.v0.count = st == IRON_ML_OK ? count : 0;
     r.v1 = st;
     r.v2 = take_message(message);
@@ -1155,32 +1173,26 @@ Iron_MlIntsResult Iron_mlnative_sampler_next(int64_t s, int64_t batch_size) {
 
 Iron_MlStatusResult Iron_mlnative_sampler_set_epoch(int64_t s, int64_t epoch) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_sampler_set_epoch(AS_SAMPLER(s), epoch, &message);
+    IronMlStatus st = ABI_GATED(iron_ml_sampler_set_epoch(AS_SAMPLER(s), epoch, &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_sampler_save(int64_t s, int64_t a) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_sampler_save(AS_SAMPLER(s), AS_OUT_ARC(a), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_sampler_save(AS_SAMPLER(s), AS_OUT_ARC(a), &message));
     return status_result(st, message);
 }
 
 Iron_MlStatusResult Iron_mlnative_sampler_load(int64_t s, int64_t a) {
     char *message = NULL;
-    IronMlStatus st = iron_ml_sampler_load(AS_SAMPLER(s), AS_IN_ARC(a), &message);
+    IronMlStatus st = ABI_GATED(iron_ml_sampler_load(AS_SAMPLER(s), AS_IN_ARC(a), &message));
     return status_result(st, message);
 }
 
 /* [images, targets] of upstream's MNIST reader. */
 Iron_MlHandlesResult Iron_mlnative_mnist_load(Iron_String root, bool train) {
     char *message = NULL;
-    if (!abi_matches(&message)) {
-        Iron_MlHandlesResult r = handles_result(IRON_ML_ERR_BACKEND, NULL, 0, NULL);
-        r.v2 = str_c(message);
-        free(message);
-        return r;
-    }
     IronMlTensor *pair[2] = { NULL, NULL };
-    IronMlStatus st = iron_ml_mnist_load(STR_ARG(root), train ? 1 : 0, &pair[0], &pair[1], &message);
+    IronMlStatus st = ABI_GATED(iron_ml_mnist_load(STR_ARG(root), train ? 1 : 0, &pair[0], &pair[1], &message));
     return handles_result(st, pair, 2, message);
 }
