@@ -1241,11 +1241,12 @@ void test_view_read_after_a_callee_changed_its_list(void) {
                       "of it is in use";
     expect_b3(VIEWS "func f() -> Int {\n    val v = vg.view()\n    vgrow()\n"
                     "    return v[0]\n}\n", msg);
-    /* A `var` view that is assigned is no name of one list for the loop
-     * (BORROW-CHECK.md), and is held as the view it is: the next round
-     * reads it. */
+    /* A `var` view that is assigned is read as each view it may be where
+     * the loop is (#2427): the loop holds the list. */
     expect_b3(VIEWS "func f() {\n    var v = vother.view()\n    v = vg.view()\n"
-                    "    for x in v {\n        vgrow()\n    }\n}\n", msg);
+                    "    for x in v {\n        vgrow()\n    }\n}\n",
+              "cannot call `vgrow`, which changes list `vg`, while a `for` loop over it is "
+              "running");
     /* Read before the call only; a view of another list. */
     expect_verified(VIEWS "func f() -> Int {\n    val v = vg.view()\n    val x = v[0]\n"
                           "    vgrow()\n    return x\n}\n");

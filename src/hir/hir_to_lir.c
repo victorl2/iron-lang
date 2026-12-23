@@ -1502,6 +1502,7 @@ typedef struct {
                            * whose copy runs a block counts as running code.
                            * Not set by the order rules of `try`, which ask
                            * about evaluating the expression, not copying it. */
+    bool any_write;       /* a write of a number in the binding counts as well */
 } OperandScan;
 
 /* `s.byte_at(i)`, `s.contains(t)`: a method of String that the runtime
@@ -1593,6 +1594,13 @@ static void operand_scan(const IronHIR_Expr *e, OperandScan *s, int depth) {
          e->kind == IRON_HIR_EXPR_INDEX) && s->copies && e->type && s->ctx &&
         iron_lir_copy_runs_code(s->ctx->lir_module, e->type))
         s->runs = true;
+    /* A writable view is a way to the list it is a view of, which this
+     * scan does not name: the binding may be that list (#2426). A view of
+     * elements that own nothing frees nothing by a write. */
+    if (s->root != IRON_HIR_VAR_INVALID && e->type && e->type->kind == IRON_TYPE_VIEW &&
+        e->type->view.is_mut &&
+        (s->any_write || type_needs_drop(e->type->view.elem, s->ctx->program)))
+        s->mentions = true;
     switch ((int)e->kind) {
     case IRON_HIR_EXPR_INT_LIT: case IRON_HIR_EXPR_FLOAT_LIT: case IRON_HIR_EXPR_STRING_LIT:
     case IRON_HIR_EXPR_BOOL_LIT: case IRON_HIR_EXPR_NULL_LIT: case IRON_HIR_EXPR_FUNC_REF:
@@ -2306,6 +2314,18 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     /* A parameter the caller keeps by what it owns, handed on (#2027). */
     if (!is_private && kind == HOLD_LENT && e == given && place_is_kept_parameter(ctx, e, &root))
         is_private = true;
+    /* An operand beside a writable view: the callee is given a way to the
+     * list the view is of, which may be the one the operand was read from
+     * (#2426). The place is then no more private than a global. Not for a
+     * value that is pinned, as beside an operand given by address (below):
+     * the pin would stop a callee that writes when it is done reading. */
+    bool beside_view = false;
+    for (int j = 0; is_private && !pins && j < n; j++)
+        if (j != i && ops[j] && ops[j]->type && ops[j]->type->kind == IRON_TYPE_VIEW &&
+            ops[j]->type->view.is_mut &&
+            (by_copy || type_needs_drop(ops[j]->type->view.elem, ctx->program)))
+            beside_view = true;
+    if (beside_view) is_private = false;
     /* The element of a list of the function's own. The variable of its
      * loop is kept wherever it was before the keep went by the element (a
      * `for` variable never counted as private); only the keep for the
@@ -2360,7 +2380,7 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
         if (by_addr && by_addr[j] && by_copy && places_may_overlap(ctx, e, ops[j]))
             return HOLD_YES;
         if (j < i) continue;
-        OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx, true };
+        OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx, true, by_copy };
         operand_scan(ops[j], &s, 0);
         if (s.runs && (!is_private || s.mentions)) return HOLD_YES;
     }
@@ -2373,7 +2393,7 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     /* (The hold of the place a view was read out of parks what is released
      * there; it does not keep the callee from reading a number written
      * there.) */
-    if (!by_copy && !match_subject_needs_hold(ctx, e)) return HOLD_NO;
+    if (!by_copy && !beside_view && !match_subject_needs_hold(ctx, e)) return HOLD_NO;
     if (kind == HOLD_PLACE || kind == HOLD_LENT || guarded) return HOLD_YES;
     /* A value the callee holds itself needs nothing here. One it does not
      * hold (its copy is not a retain) is copied, unless the copy would run
@@ -3398,7 +3418,7 @@ static bool later_operand_frees(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n, 
     bool is_private = place && place_is_private(ctx, place, &root);
     for (int j = i + 1; j < n; j++) {
         if (!ops[j]) continue;
-        OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx, true };
+        OperandScan s = { is_private ? root : IRON_HIR_VAR_INVALID, false, false, ctx, true, false };
         operand_scan(ops[j], &s, 0);
         if (s.runs && (!is_private || s.mentions)) return true;
     }
@@ -8830,7 +8850,7 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, b
     }
     bool place = iron_hir_expr_is_place(e);
     if (!has) {
-        OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx, false };
+        OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx, false, false };
         operand_scan(e, &scan, 0);
         if (!scan.runs) {
             bool scalar = e->type && (e->type->kind == IRON_TYPE_BOOL || iron_type_is_numeric(e->type));
@@ -8914,7 +8934,7 @@ static IronHIR_Expr *try_stmt_root(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     case IRON_HIR_STMT_ASSIGN: {
         /* The target is found after the value here; one that runs code
          * would run it after the `try`. */
-        OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx, false };
+        OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx, false, false };
         if (expr_has_try(stmt->assign.value)) operand_scan(stmt->assign.target, &scan, 0);
         if (scan.runs) { try_unsupported(ctx, stmt->span); return NULL; }
         return stmt->assign.value;

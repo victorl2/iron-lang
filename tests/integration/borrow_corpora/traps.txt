@@ -170,8 +170,8 @@ tests/integration/v4/regressions/ptr_iface_payload_replaced.iron | stale | E0376
 tests/integration/v4/regressions/ptr_iface_payload_replaced_by_function.iron | stale | E0376
 tests/integration/v4/regressions/ptr_iface_payload_shared_holder.iron | stale | missed: checker-gap
 tests/integration/v4/regressions/ptr_iface_payload_task_reads.iron | stale | missed: needs-threads-rule
-tests/integration/v4/regressions/ptr_iface_payload_view_callee.iron | stale | missed: needs-call-effects
-tests/integration/v4/regressions/ptr_iface_payload_view_unbound.iron | stale | missed: checker-gap
+tests/integration/v4/regressions/ptr_iface_payload_view_callee.iron | stale | E0376
+tests/integration/v4/regressions/ptr_iface_payload_view_unbound.iron | stale | E0376
 tests/integration/v4/regressions/ptr_list_aos_auto_addr_kept.iron | stale | E0376
 tests/integration/v4/regressions/ptr_list_aos_elem_clear.iron | list-changed | E0377
 tests/integration/v4/regressions/ptr_list_aos_elem_grow.iron | list-changed | E0377

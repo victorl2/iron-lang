@@ -566,6 +566,29 @@ static void extend(Path *p, const char *step, bool element, const Iron_Type *to)
 
 /* The place `e` names; false when it names none (a call's result, a
  * literal, a type). `shared`: the locals that are references. */
+static _Thread_local bool g_site_read;
+
+/* What a callee writes through a view parameter it writes in the list the
+ * argument is a view of (#2426): that list, when the view has one to name
+ * it by; the argument itself otherwise. */
+static const Iron_Node *view_argument(const Iron_Node *arg) {
+    const Iron_Type *t = arg && is_expression(arg)
+        ? referred(((const Iron_ExprNode *)arg)->resolved_type) : NULL;
+    if (!t || t->kind != IRON_TYPE_VIEW) return arg;
+    const Iron_Node *origin = g_site_read ? iron_borrow_view_origin_read(arg)
+                                          : iron_borrow_view_origin(arg);
+    const Iron_Type *lt = origin && is_expression(origin)
+        ? referred(((const Iron_ExprNode *)origin)->resolved_type) : NULL;
+    if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
+        iron_type_equals(t->view.elem, lt->array.elem))
+        return origin;
+    return arg;
+}
+
+/* Set while a call is read once for each view a name in it may be
+ * (iron_borrow_read_site): path_of() then names an element of a view that
+ * has no one list by the list of the reading. */
+
 static bool path_of(const Operands *c, const Iron_BorrowSummaries *table, const Iron_Node *e,
                     Path *p) {
     if (!e) return false;
@@ -618,7 +641,19 @@ static bool path_of(const Operands *c, const Iron_BorrowSummaries *table, const 
             const Iron_Type *ot = referred(expr_type(ix->object));
             /* A subscript of a string makes a new string. */
             if (ot && ot->kind == IRON_TYPE_STRING) return false;
-            if (!path_of(c, table, ix->object, p)) return false;
+            const Iron_Node *of = ix->object;
+            if (ot && ot->kind == IRON_TYPE_VIEW) {
+                /* An element of a view is an element of what it is a view
+                 * of, named as the structural rule names it (#2734). */
+                const Iron_Node *origin = g_site_read ? iron_borrow_view_origin_read(of)
+                                                      : iron_borrow_view_origin(of);
+                const Iron_Type *lt = origin && is_expression(origin)
+                    ? referred(((const Iron_ExprNode *)origin)->resolved_type) : NULL;
+                if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
+                    iron_type_equals(ot->view.elem, lt->array.elem))
+                    of = origin;
+            }
+            if (!path_of(c, table, of, p)) return false;
             extend(p, NULL, true, ix->resolved_type);
             return true;
         }
@@ -1162,14 +1197,14 @@ static void callee_changes(const Operands *c, const Iron_BorrowSummaries *table,
                     /* The arguments cannot be told apart, or the index names
                      * none of them: any of them. */
                     for (int k = 0; k < argc; k++)
-                        if (path_of(c, table, args[k], &p)) {
+                        if (path_of(c, table, view_argument(args[k]), &p)) {
                             p.covered = w->covered;
                             p.adds = w->adds && w->depth == 0;
                             emit_through(sink, ctx, &p, call, callee, w->cause, args[k]);
                         }
                     continue;
                 }
-                if (!arg || !path_of(c, table, arg, &p)) continue;
+                if (!arg || !path_of(c, table, view_argument(arg), &p)) continue;
                 through = arg;
                 break;
             }
@@ -1621,7 +1656,11 @@ static bool place_write(const Iron_Node *decl, const Path *p, bool given, Iron_O
             /* A parameter passed by value is the callee's own, unless it
              * is given on to a function value: what that replaces is the
              * storage the caller still refers to. */
-            if (!pm->is_var && !pm->is_mut_receiver && !given) return false;
+            /* (A view is not: what is written through a view parameter is
+             * written in the list of the caller it is a view of, #2426.) */
+            const Iron_Type *pt = referred(pm->resolved_type);
+            bool through_view = pt && pt->kind == IRON_TYPE_VIEW && p->depth > 0;
+            if (!pm->is_var && !pm->is_mut_receiver && !given && !through_view) return false;
             int at = -1;
             for (int i = 0; i < count; i++)
                 if (params[i] == d) at = i;
@@ -6264,6 +6303,18 @@ bool iron_borrow_operand_round_reads_after(const Iron_BorrowSummaries *table, co
     return true;
 }
 
+/* A call whose operands name a view that has no one list (a `var` view
+ * given another view, a view chosen by a `match`) is read once for each
+ * view the name may be, as the structural rule reads it (#2734). */
+static void check_call_run(void *ctx, Iron_Node *n) { check_call(ctx, n); }
+
+static void check_call_site(Operands *c, Iron_Node *n) {
+    bool was = g_site_read;
+    g_site_read = true;
+    iron_borrow_read_site(c->fn->decl, check_call_run, c, n);
+    g_site_read = was;
+}
+
 static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
     Operands *c = v->ctx;
     switch ((int)n->kind) {
@@ -6293,11 +6344,11 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
             }
             if (runs && mc->object && !iron_borrow_call_target(c->summaries, n))
                 check_blocks(c, mc->object);
-            check_call(c, n);
+            check_call_site(c, n);
             break;
         }
         case IRON_NODE_CALL: case IRON_NODE_CONSTRUCT:
-            check_call(c, n);
+            check_call_site(c, n);
             break;
         case IRON_NODE_BINARY: {
             Iron_BinaryExpr *b = (Iron_BinaryExpr *)n;

@@ -493,7 +493,7 @@ done
 [ "${drops}" -ge 14 ] || fail "only ${drops} fixtures in borrow_for_element_drops"
 
 # The gaps of the checker whose program the round's keep makes run clean.
-kept_gaps=" callee_loop_under_view_element function_value_enum_block_payload function_value_holds_interface function_value_holds_lock view_fixed_function_value_holds_interface view_holds_interface view_var "
+kept_gaps=" callee_loop_under_view_element function_value_enum_block_payload function_value_holds_interface function_value_holds_lock view_fixed_function_value_holds_interface view_holds_interface "
 # Those the guard of the round stops (#2382).
 guarded_gaps=" "
 # Those the pin of the builder's buffer stops (#2539).

@@ -1,0 +1,24 @@
+-- #2426: a String of an element is read for the call, and a later operand
+-- replaces the element through a writable view of the list. What a callee
+-- writes through a view parameter is a change of the list the view is of.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+func show(s: String, t: String) { println("{s} {t}") }
+func repl(m: ViewMut[In]) -> String {
+    m[0] = In(7)
+    return name(8)
+}
+
+//iron:borrow
+func main() {
+    var gs = [In(1), In(2)]
+    val m = gs.view_mut()
+    show(gs[0].label, repl(m))
+}

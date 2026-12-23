@@ -4283,6 +4283,20 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewcall;PF_BORROW_MEMCHECK=1")
     endif()
+    # A view that has no one list to name it by (#2427): a `var` view that
+    # is assigned, the value of a `match`, a copy of a view parameter, a
+    # `var` view parameter the function assigns, in three uses (a view of
+    # a part read after a change, a loop over it, a write through it under
+    # a loop), with near misses. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewnames
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewnames 1 200 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewnames_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewnames PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewnames;PF_BORROW_MEMCHECK=1")
+    endif()
     # An array of fixed size or a bounded vector inside an element,
     # written through a writable view of it by a function, under the loop
     # over the list the element is in (#2749): the outer list a local or
@@ -4720,6 +4734,22 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_element_call_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_element_call_matrix (OK|SKIPPED)")
+    endif()
+    # A view that has no one name (#2427): every use of a view (a write
+    # through it, a loop over it, a pointer into a list inside its element,
+    # an operand lent out of it, a later operand that writes through it) by
+    # every way the view comes to be without one list to name it by (a
+    # `var` view that is given another, a `match`, a slice or a copy of
+    # such a view, a `var` parameter, a copy of a view parameter, the
+    # parameter of a lambda), against the verdict of the same program with
+    # the list named, and built and run under valgrind when it is accepted.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_view_no_one_name_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/view_no_one_name/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_no_one_name_matrix -j 4)
+        set_tests_properties(test_view_no_one_name_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "view_no_one_name_matrix (OK|SKIPPED)")
     endif()
     # The programs of test_for_view_route_matrix without the marker, built
     # and run under valgrind

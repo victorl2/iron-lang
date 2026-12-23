@@ -65,6 +65,14 @@ typedef struct Iron_ViewLive {
      * owns the slot, starts it NULL and ends it with
      * iron_view_live_forget(); NULL: nothing is kept. */
     void **memo;
+    /* (may be NULL) What a view binding is where it is named: `at` is a
+     * view-typed name as it is read (`m` in `m[i] = e`, in `for s in m`, as
+     * an argument, under `.slice()`), `origin` where a value the binding
+     * may hold there was made. Once or more for a pair, on any pass of the
+     * flow. For the rules that name a view by one list and must be asked
+     * once for each list a `var` view that is assigned may be a view of
+     * (#2427). */
+    void (*named)(void *ctx, Iron_Node *at, Iron_Node *origin);
 } Iron_ViewLive;
 
 void iron_view_live_forget(void **memo);

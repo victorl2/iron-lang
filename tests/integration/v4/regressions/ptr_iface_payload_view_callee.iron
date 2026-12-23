@@ -1,9 +1,9 @@
 // @expect-panic: stale pointer dereference
 // #2278 (left over from #2124): the element is assigned by a function that
 // is given a view of the array. What a callee writes through a view
-// parameter is not in its list of changes (a write through a view in the
-// function itself is followed). The borrow checker accepts the program;
-// the run-time check of #2105 stops it.
+// parameter is in its list of changes since #2426: `--borrow-check=on`
+// rejects the program (E0376); `main` is not marked, so a default build
+// accepts it and the run-time check of #2105 stops it.
 interface Shape {
     func cell() -> *Cell
 }

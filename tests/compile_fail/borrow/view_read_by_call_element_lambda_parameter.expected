@@ -1,1 +1,1 @@
-error[E0377]: cannot call `use`, which adds to or removes from `xs`, while a view of it is in use
+error[E0377]: cannot call `use`, which changes list `xs`, while a pointer to one of its elements is in use

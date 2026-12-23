@@ -1,1 +1,1 @@
-error[E0376]: `p` is used after an assignment that may have replaced the value of `arr[0]`, which it points into
+error[E0376]: `p` is used after `arr[0]` was assigned: it points into the value `arr[0]` held before

@@ -5335,7 +5335,8 @@ a map or a set, or the list is added to under a loop over a view of it
 made in the loop header, #2357), and 21 still read freed memory (the
 kinds not kept: a loop over an array of fixed size or a bounded vector).
 Of the gaps in `borrow_for_element_gaps/`, `view_var`
-runs clean though the checker accepts it, and
+ran clean though the checker accepted it (it is rejected since #2427:
+`compile_fail/borrow/view_no_one_name_loop_var_two_lists`), and
 `function_value_field_list`, the program of #2287, moved to
 `borrow_accept/`; the two fixtures of #2326
 (`function_value_holds_interface`, `function_value_enum_block_payload`)
@@ -8782,6 +8783,7 @@ the expression it is a view of, and `place_of` goes on from there:
 | `xs.view()`, `xs.view_mut()` | `xs` |
 | `v.slice(a, b)`, `m.as_view()` | what `v`, `m` is a view of |
 | a local `val v = <view>`; a local `var` that nothing in the program assigns or gives to a `var` parameter (`view_var_is_bound_once`, one walk of the program on the first `var` view met) | what the initializer is a view of |
+| a `var` view that is assigned (#2427) | each view it may be where it is read, one reading of the site for each ("A view that has no one name") |
 | the result of a function or a method the code names | its one view or list argument (the E0369 rule of `view_check.c`: the result comes from that parameter) |
 | a view parameter | the parameter, a root the callers can name (`effect_root`): the call places it on the argument (`effect_place`), which may be a view expression or a list lent to the parameter |
 | `m[i]` with `m` a view | an element of that list; of each list the flow says `m` may be a view of when `m` has no one name and a view is taken under the element (#2721, below) |
@@ -9010,14 +9012,14 @@ clean with leak checking; the area `elemview` of the generated test
 then a loop over a view (as it is, bound to a `val`, sliced, the read-only
 form of a writable one) or a write through a writable view.
 
-Not closed (`tests/integration/borrow_for_element_gaps/view_var.iron`,
-accepted with an invalid read):
+Not closed:
 
-- a loop over a `var` view that is assigned, or given to a `var`
-  parameter: it is a view of one list or another, and the hold of the
-  loop names one. An element replaced under such a loop is accepted (the
-  view itself is held since #2228, so a list that is added to is not);
 - the result of a function value.
+
+(A loop over a `var` view that is assigned, or given to a `var`
+parameter, was not closed here: the hold of the loop names one list. It
+is read once for each view it may be since #2427, see "A view that has
+no one name".)
 
 What this section left for a view that is not looped over, for the bytes
 of a String and for a view of storage inside an element of a list that
@@ -9425,12 +9427,10 @@ the round holds, and a list of it that moves stops the program at the pin
 (`view_of_loop_variable_var_view_*`, which the memcheck test holds to
 exactly that).
 
-**Not closed here:** an element replaced under a loop over a `var` view
-where the loop variable itself is read
-(`borrow_for_element_gaps/view_var.iron`, which the keep of the round
-makes run clean); a `var` view that a callee assigns through a `var`
+**Not closed here:** a `var` view that a callee assigns through a `var`
 parameter, which the flow takes for the view it was before the call
-(#2696).
+(#2696). (An element replaced under a loop over a `var` view where the
+loop variable itself is read is rejected since #2427.)
 
 ### A view against an interface, a stored function value and a function given beside it (#2376)
 
@@ -9516,8 +9516,7 @@ reader:
   write.
 
 Not followed, on any route, the named one included: a view the function
-cannot name (a `var` view that is assigned, #2427; the result of a
-lambda bound to a `val`, the value of a `match`; a place of more than
+cannot name (the result of a lambda bound to a `val`; a place of more than
 `PLACE_MAX` steps or behind a `shared` handle kept in a field), and a
 lambda bound to a `val` that is given the view as its parameter (#2696).
 The matrix is `tests/integration/view_mut_given/matrix.py`
@@ -10232,8 +10231,7 @@ its view parameter is a view of another value where it sits.
 **Not closed here, each held by its issue.** A view held by a lambda in
 the initializer of a global (B3 does not walk an initializer: #2639; the
 cells `list`, `string` and `call` x `global_init` name it and fail when
-it closes). A loop
-over a `var` view that has no one value (#2733). A
+it closes). A
 temporary whose view is taken in the same expression is never released
 (#2705). The members with a rule of their own keep it and are not
 restated: a function value called through a list or a field with the
@@ -10863,18 +10861,14 @@ without the hint, `borrow_view_read_memcheck.sh`), and
 **Not closed.**
 
 - What the rule of the operands in use holds for a list by its name and
-  not through a view (#2734): a value that is lent and not copied
-  (`use(v[0].items)`, `use(v[0])` with an object that owns a list, an
-  interface value), a value read by value beside a later operand that
-  changes the list, a subscript whose index changes it, a `match` on the
-  element; and a receiver of a method of the library when the change gives
+  not through a view parameter (#2734): a value that is lent and not
+  copied (`use(v[0].items)`, `use(v[0])` with an object that owns a list,
+  an interface value), with `v` a view parameter of the function or of a
+  lambda. Through a view the function makes it is held since #2427 (the
+  rule names the element by the list the view is of). Also a receiver of a method of the library when the change gives
   the element another value where it sits or changes a list inside it,
   which a view of the outer list is not ended by. None of the last group
   reads freed memory: the inner list is pinned, or the value was copied.
-- A pointer into a list inside the element (`use(v[0].items[0])`) under a
-  callee that replaces the element, where the view has no one name: the
-  call holds the view and not the place under it. Stopped by the pin of
-  the inner list (#2751).
 - A default build: the rule is the checker's, as every rule of a view
   against a callee is.
 
@@ -10885,7 +10879,8 @@ it reads its parameter after the change, nor which element it was given:
 
 **Tests.** `tests/integration/view_element_call/matrix.py`
 (`test_view_element_call_matrix`): 5 ways a call borrows an element (and
-the 3 lent ones of #2734) by 12 ways the view is reached (a `val`, a
+the 3 lent ones of #2734, which are gaps for the three view parameters
+only since #2427) by 12 ways the view is reached (a `val`, a
 slice, a slice of a `val`, a `var` bound once, a `var` assigned on a
 branch, a parameter, a parameter handed on, the result of a function, the
 parameter of a lambda, and three views without a name) by 9 changes (the
@@ -11119,6 +11114,146 @@ is lent to. The write lists of the summaries leave out a store that frees
 nothing, so the operand rule does not see it. The view then reads the
 caller's array as it is after the write, which is memory that is alive,
 while the parameter reads the copy made on entry (#2802).
+
+### A view that has no one name (#2427)
+
+The rules above name a view by one list: `view_origin()` follows a `val`,
+a `var` that is bound once, a slice, a function that returns a view of its
+parameter, and stops at anything else. A view with no such name was held
+by nothing: a write through it changed no list (#2427), a loop over it
+held none (#2733), a pointer into a list inside its element pinned none
+(#2751), and a value lent out of its element was not an operand in use
+(#2734). The views without one name:
+
+| the view | what it may be |
+|---|---|
+| a `var` view that is assigned, or given to a `var` parameter of a callee that does not keep it | each view it was given on a path to the use |
+| the value of a `match` or an `if` chain (lowered to a `var` that each arm assigns) | the view of each arm |
+| a slice, `as_view()` or a `val` copy of one of these | the same, through the expression |
+| a `var` copy of a view parameter | the parameter, and what it was given since |
+| a `var` view parameter that the function assigns | what it was given; the caller's view on a path that does not assign it |
+| the view parameter of a lambda given to a function that calls it with a view (`lambda_views`) | each view the callee gives it |
+
+**The rule.** Nothing new is held and nothing new is a change. A site (a
+statement, a call, the head of a loop, an assignment) that names such a
+view is read once more for each view the name may be there, with the name
+standing for that view as if a `val` were bound to it (`read_site()`,
+`g_picks`); `view_origin_of()` goes on from the expression the view was
+made by. What a name may be comes from one more run of the flow of the
+views (`view_check.c`, `Iron_ViewLive.named`, kept per function in
+`g_view_names`): the flow already carries, for every view binding, the
+set of values it may hold at each point, so the readings are the ones of
+the path and not of the function. A `var` view that was a view of `xs`
+and is a view of `zs` by the loop is read as `zs` only.
+
+A site that names several such views is read for every choice of theirs,
+up to `SITE_READINGS` (256) readings; past that, for every choice of each
+two names, which is what a rule needs: it compares one hold with one
+change, and each is placed by one name. A choice in which a name is read
+as an expression that names itself (a cursor, `r = r[0].subs.view()` in a
+loop) names no list and is not read (`picks_circular()`); the view rule
+of #2721 answers for the cursor as before.
+
+The walks that read a site this way: the walk of the holds
+(`walk_site()`), the effects of a function (`effect_site()`), the loops
+of a function (`loop_for_site()`), the question of the view flow
+(`view_may_change()`, and `view_holds_read()` for a view of a part of an
+element of such a view), and the calls of the rule of the operands
+(`check_call_site()` in `borrow_operands.c`, through
+`iron_borrow_read_site()`; its `path_of()` names an element of a view by
+the list the view is of). What a reading keeps for later (the hold of a
+loop over the view, the holds a lambda is read under) is added to what
+the readings before kept (`Structural.again`, `for_more`,
+`inline_put()`). What is computed for another function, or kept for every
+reading, is computed with no name read as a view (`picks_off()`).
+
+**Giving a view variable another view changes no list.** `cur =
+cur.slice(1, cur.len())` on a `var` view parameter was read as a change
+of the list `cur` is a view of, and a function that advanced a view
+parameter beside another view of the same list was rejected (E0377). The
+target of such an assignment is the variable: `direct_change()`,
+`effect_site()` and `direct_behind()` leave it out.
+
+**What a callee writes through a view parameter (#2426).** The rule of the
+operands in use listed, for a function, what it changes in the places its
+callers can name: globals, `self`, `var` parameters. A view parameter
+is passed by value, and a write through it (`m[0] = e`, `m[0].f = e`) was
+no change of anything of the caller's: `show(gs[0].label, repl(m))`, with
+`repl` writing through its `ViewMut`, read the String after it was
+released, in every mode. Such a write is now in the list
+(`place_write()`: a parameter of a view type, with a step under it), and
+the call places it on the list the argument is a view of
+(`view_argument()`: the view named as above, the argument itself where it
+has no list). The generated code keeps an operand for the same reason
+(`hir_to_lir.c`): a later operand that names a writable view may change
+the binding the operand was read from (`operand_scan()`), and beside a
+writable view a place is no more private than a global, unless the value
+is one that is pinned (`operand_needs_hold_for()`: a pin is not taken for
+what the callee is given beside the value, as for an operand given by
+address; `borrow_operands_unkept.txt`). A default build of the programs of
+#2426 no longer reads freed memory: a String, an interpolation and a
+concatenation are kept, an element that owns a list is pinned and the
+change stops the program.
+
+**Not closed, each held by its issue.**
+
+- A value that owns a list, lent by value beside a writable view of the
+  list it is in, where the callee replaces the element through the view
+  and reads the value afterwards: rejected with the checker, and a default
+  build reads freed memory, as beside an operand given by address
+  (`operand_view_lent_beside_view`, `operand_lent_beside_owner_by_address`;
+  #2426).
+- A value lent out of an element of a view parameter (`use(v[0].items)`
+  with `v` a parameter of the function or of a lambda): the rule of the
+  operands holds by the name of a list, the list of a view parameter is
+  the caller's, and what a caller reads of a callee (the clashes) carries
+  loops, pointers and views, not the values it lends (#2734; the four
+  cells `lent_*` x `param_copy`, `lambda_param` of the matrix, and 63 of
+  `view_element_call`).
+- A lambda bound to a `val` and called with the view, and a view
+  parameter of such a lambda (#2696).
+- A cursor past its first turn under a loop or a pointer: one name stands
+  for one view in a reading. The view rule (#2721) rejects a view of a
+  part read after the change.
+- A place of more than `PLACE_MAX` steps, or a list behind a `shared`
+  handle kept in a field: no place, as for a `val` view.
+- After a call that always assigns its `var` view parameter the variable
+  is still read as the view it was as well (the flow adds what the callee
+  leaves and removes nothing): a correct program is rejected.
+
+**Cost.** One more run of the flow of the views for a function that names
+such a view, on the first one met; a function that names none pays a NULL
+test at each site. `ironc check --borrow-check=on` of
+`borrow_stdlib/all_modules.iron`: 610,202,351 instructions before,
+610,322,823 after (callgrind). A site is read once for each choice, so a
+function with many view variables that are each given many views pays for
+the product: sixteen `var` views rotated in a loop and forty calls given
+two of them each take seconds.
+
+**Tests.** `tests/integration/view_no_one_name/matrix.py`
+(`test_view_no_one_name_matrix`): 18 uses (a write through the view,
+directly, by a callee, through an interface; a loop over it under a
+change made directly, by a callee, by a function given, through an
+interface; a pointer into a list inside its element; a value lent; a
+later operand that writes through it) by 16 ways the view comes to be (a
+`val` as the reference, the ways of the table, and two near misses that
+end as a view of another list), 250 programs. Each is compared with the
+same program with the list named: rejected there, it is rejected through
+the view or is a listed gap; accepted, its default build runs clean under
+valgrind. With the compiler before the change (`--expect-unheld`) 122
+cells that are rejected now were accepted: 18 with an invalid read, 96
+stopped by a run-time check, 8 that ran clean. Seven fixtures
+`compile_fail/borrow/view_no_one_name_*` (E0377 in the three modes), the
+near misses of `borrow_accept/view_no_one_name_near_misses.iron`, four fixtures
+`compile_fail/borrow/operand_view_*` and
+`operand_kept/kept_view_later_operand.iron` for #2426
+(`borrow_operands_memcheck.sh`), and the
+area `viewnames` of the generated test (`prog_fuzz_borrow_viewnames`):
+three uses by nine ways the view has no one name by three sources, with
+three near misses; of seeds 1 to 200, 124 are breaks, of which the
+compiler of 2026-12-22 accepted 59. A probing round of about 2,400
+programs with twins found the last two rows of the table and the two
+entries on lambdas above.
 
 ### Globals of a library in its consumers (#1612)
 

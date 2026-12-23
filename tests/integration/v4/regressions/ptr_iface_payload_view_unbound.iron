@@ -1,9 +1,8 @@
 // @expect-panic: stale pointer dereference
 // #2340 (left over from #2124): the element is assigned through a view
-// that is not bound: the target of the assignment is a part of the result
-// of a call, which gives no change (a write through a view bound to a
-// `val` is followed). The borrow checker accepts the program; the run-time
-// check of #2105 stops it.
+// that is not bound. The assignment is read as one of `arr[0]` since #2427:
+// `--borrow-check=on` rejects the program (E0376); `main` is not marked, so
+// a default build accepts it and the run-time check of #2105 stops it.
 interface Shape {
     func cell() -> *Cell
     func grow(n: Int)

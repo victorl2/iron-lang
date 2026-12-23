@@ -1,0 +1,19 @@
+-- #2427: a view chosen by a `match` is each view an arm gives.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+//iron:borrow
+func main() {
+    var gs = [In(1), In(2)]
+    var hs = [In(3), In(4)]
+    val m = match gs.len() { 2 -> gs.view_mut()
+          else -> hs.view_mut() }
+    for g in gs {
+        m[0] = In(8)
+        m[1] = In(9)
+        println(g.label)
+    }
+    println(hs[0].label)
+}

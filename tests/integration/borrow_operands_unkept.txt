@@ -12,3 +12,6 @@
 # a pin is never taken because of an operand given by address, which would
 # stop the callee's own change of the list, as for a list lent by itself.
 operand_lent_beside_owner_by_address address
+# The same beside a writable view of the list the value is an element of,
+# through which the callee replaces the element (#2426).
+operand_view_lent_beside_view view
