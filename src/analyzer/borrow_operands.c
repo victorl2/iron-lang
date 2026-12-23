@@ -568,6 +568,17 @@ static void extend(Path *p, const char *step, bool element, const Iron_Type *to)
  * literal, a type). `shared`: the locals that are references. */
 static _Thread_local bool g_site_read;
 
+/* Whether `origin`, what a view of type `t` was followed to, is a view
+ * parameter with the same elements (iron_borrow_view_origin stops at
+ * one: its list is the caller's). */
+static bool view_parameter(const Iron_Node *origin, const Iron_Type *t) {
+    if (!origin || origin->kind != IRON_NODE_IDENT || !t || t->kind != IRON_TYPE_VIEW) return false;
+    const Iron_Symbol *sym = ((const Iron_Ident *)origin)->resolved_sym;
+    const Iron_Type *ot = referred(((const Iron_ExprNode *)origin)->resolved_type);
+    return sym && sym->decl_node && sym->decl_node->kind == IRON_NODE_PARAM && ot &&
+           ot->kind == IRON_TYPE_VIEW && iron_type_equals(t->view.elem, ot->view.elem);
+}
+
 /* What a callee writes through a view parameter it writes in the list the
  * argument is a view of (#2426): that list, when the view has one to name
  * it by; the argument itself otherwise. */
@@ -582,6 +593,10 @@ static const Iron_Node *view_argument(const Iron_Node *arg) {
     if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
         iron_type_equals(t->view.elem, lt->array.elem))
         return origin;
+    /* A slice of a view parameter, or a `val` bound to one, is a view of
+     * the list the parameter is a view of: named by the parameter, as the
+     * parameter itself is. */
+    if (view_parameter(origin, t)) return origin;
     return arg;
 }
 
@@ -649,8 +664,9 @@ static bool path_of(const Operands *c, const Iron_BorrowSummaries *table, const 
                                                       : iron_borrow_view_origin(of);
                 const Iron_Type *lt = origin && is_expression(origin)
                     ? referred(((const Iron_ExprNode *)origin)->resolved_type) : NULL;
-                if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
-                    iron_type_equals(ot->view.elem, lt->array.elem))
+                if ((lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
+                     iron_type_equals(ot->view.elem, lt->array.elem)) ||
+                    view_parameter(origin, ot))
                     of = origin;
             }
             if (!path_of(c, table, of, p)) return false;
@@ -1342,6 +1358,26 @@ static bool value_call(const Iron_CallExpr *ce) {
     return !quiet;
 }
 
+/* A writable view given to a function value: the function may assign
+ * through it, and what it assigns is an element of the list the view is of
+ * (#2426), as for a function that has a name and writes through its view
+ * parameter. A view of elements that own no memory frees nothing by a
+ * write. */
+static void value_call_views(const Operands *c, const Iron_BorrowSummaries *table,
+                             const Iron_Node *n, Iron_Node **args, int argc, ChangeSink sink,
+                             void *ctx) {
+    for (int i = 0; i < argc; i++) {
+        Path p;
+        const Iron_Type *vt = args[i] && is_expression(args[i])
+            ? referred(((const Iron_ExprNode *)args[i])->resolved_type) : NULL;
+        if (!vt || vt->kind != IRON_TYPE_VIEW || !vt->view.is_mut ||
+            !owns_memory(vt->view.elem, 0) || !path_of(c, table, view_argument(args[i]), &p))
+            continue;
+        extend(&p, NULL, true, NULL);
+        emit_through(sink, ctx, &p, n, NULL, (Iron_Span){0}, args[i]);
+    }
+}
+
 /* A place given to a function value counts as replaced by it. The rule was
  * written when a function with a `var` parameter was a value of the same
  * type as one without; such a function has no value now (E0395, #1541),
@@ -1349,6 +1385,7 @@ static bool value_call(const Iron_CallExpr *ce) {
 static void value_call_arguments(const Operands *c, const Iron_BorrowSummaries *table,
                                  const Iron_Node *n, Iron_Node **args, int argc, ChangeSink sink,
                                  void *ctx) {
+    value_call_views(c, table, n, args, argc, sink, ctx);
     for (int i = 0; i < argc; i++) {
         Path p;
         if (!args[i] || !path_of(c, table, args[i], &p) || !owns_memory(p.type, 0)) continue;
@@ -1497,6 +1534,27 @@ static const Iron_Node *called_lambda(const Iron_Node *callee) {
 static void lambda_changes(const Operands *c, const Iron_BorrowSummaries *table,
                            const Iron_Node *lambda, ChangeSink sink, void *ctx);
 
+/* The node is read as a part of an operand that is evaluated while the
+ * operands before it are in use (later_visit). */
+static _Thread_local bool g_later_walk;
+
+/* Whether the call `n`, which has no declaration behind it, may run a
+ * function it is given: a function value, a function kept in a field, a
+ * method of a type that is not known, a method of a list, a map or a set
+ * that does not store its argument (a stage, a sort). A construction, a
+ * cast and a built-in function run nothing and keep what they are given. */
+static bool may_run_argument(const Iron_Node *n) {
+    if (n->kind == IRON_NODE_CALL) return value_call((const Iron_CallExpr *)n);
+    if (n->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    bool field = false;
+    if (builtin_recv(expr_type(mc->object)) < 0) return unknown_method(mc, &field);
+    const char *m = mc->method ? mc->method : "";
+    return strcmp(m, "push") != 0 && strcmp(m, "insert") != 0 && strcmp(m, "set") != 0 &&
+           strcmp(m, "set_unchecked") != 0 && strcmp(m, "put") != 0 && strcmp(m, "get_or") != 0 &&
+           strcmp(m, "add") != 0;
+}
+
 /* The changes one node makes: an assignment, a built-in method, a call. */
 static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, Iron_Node *n,
                          ChangeSink sink, void *ctx) {
@@ -1560,18 +1618,32 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
     if (callee) decl_params(callee, &params, &count, &recv);
     for (int i = 0; i < argc; i++) {
         const Iron_Node *a = args[i];
-        if (!a || a->kind == IRON_NODE_LAMBDA) continue;   /* its body is read where it is written */
-        const Iron_Node *fn = function_named(a);
+        if (!a) continue;
+        const Iron_Node *fn = a->kind == IRON_NODE_LAMBDA ? NULL : function_named(a);
         if (fn) {
             callee_changes(c, table, n, fn, true, sink, ctx);
             continue;
         }
-        if (!is_func_type(expr_type(a))) continue;
+        if (a->kind != IRON_NODE_LAMBDA && !is_func_type(expr_type(a))) continue;
         bool calls = true;
         if (callee && count - recv == argc) {
             int slot = iron_borrow_summary_slot(s, callee, recv + i);
             calls = iron_borrow_summary_param(s, slot)->calls ||
                     iron_borrow_decl_is_foreign(callee);
+        }
+        if (a->kind == IRON_NODE_LAMBDA) {
+            /* For the list of a function its body is read where it is
+             * written. A call that is a later operand runs it while the
+             * operands before it are in use, and the walk of those
+             * operands does not enter a lambda: what it writes through a
+             * writable view it captures is a change of the list the view
+             * is of, which no other entry of the call names (#2426; a
+             * local it captures is a shared local, reached by the
+             * unknown change of the call). Only there: the call that is
+             * given the lambda itself compares it apart (check_call). */
+            if (calls && g_later_walk && c && !g_view_walk && (callee || may_run_argument(n)))
+                lambda_changes(c, table, a, sink, ctx);
+            continue;
         }
         if (calls) emit_unknown(sink, ctx, n, callee, (Iron_Span){0}, a);
     }
@@ -3481,6 +3553,15 @@ static bool settled(Operands *c, const Iron_Node *op) {
 /* Asked of every call: nothing was reported for most. */
 #define SETTLED(c, op) (hmlen((c)->reported) > 0 && settled((c), (op)))
 
+/* A change that a function value may make through a writable view it is
+ * given (value_call_views): no callee to name, and the view it goes
+ * through. */
+static bool given_view(const Change *ch) {
+    if (ch->callee || !ch->through || !is_expression(ch->through)) return false;
+    const Iron_Type *t = referred(((const Iron_ExprNode *)ch->through)->resolved_type);
+    return t && t->kind == IRON_TYPE_VIEW;
+}
+
 static void report(Operands *c, const Iron_Node *op, const Hold *h, const Change *ch, bool own) {
     bool every_build = operand_lends_source(c, op, h->expr);
     ptrdiff_t seen = hmgeti(c->reported, op);
@@ -3509,6 +3590,9 @@ static void report(Operands *c, const Iron_Node *op, const Hold *h, const Change
     if (ch->kind == IRON_OPW_PARAM && (ch->path.decl || ch->path.self)) {
         path_text(&ch->path, what, sizeof(what));
         if (who[0]) snprintf(label, sizeof(label), "`%s` changes `%s`%s", who, what, where);
+        else if (given_view(ch))
+            snprintf(label, sizeof(label),
+                     "the function value is given a writable view and may assign `%s` through it", what);
         else snprintf(label, sizeof(label), "`%s` is changed here", what);
     } else if (ch->kind == IRON_OPW_PARAM) {
         snprintf(label, sizeof(label), "%s%s%s changes a value of this type through a pointer or a handle%s",
@@ -3616,7 +3700,10 @@ static bool later_visit(Iron_Visitor *v, Iron_Node *n) {
     /* A lambda or a task written as an operand does not run while the
      * operands are evaluated. */
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) return false;
+    bool was = g_later_walk;
+    g_later_walk = true;
     node_changes(l->c, l->c->summaries, n, later_sink, l);
+    g_later_walk = was;
     return !l->done;
 }
 
@@ -4376,11 +4463,17 @@ static void check_call_own(Operands *c, Iron_Node *n, const Iron_Node *callee, H
         const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
         const Iron_Node *lambda = called_lambda(ce->callee);
         if (lambda) lambda_changes(c, c->summaries, lambda, later_sink, &l);
-        else if (value_call(ce)) emit_unknown(later_sink, &l, n, NULL, (Iron_Span){0}, ce->callee);
+        else if (value_call(ce)) {
+            emit_unknown(later_sink, &l, n, NULL, (Iron_Span){0}, ce->callee);
+            /* It may write through a writable view it is given (#2426). */
+            value_call_views(c, c->summaries, n, args, argc, later_sink, &l);
+        }
     } else if (!callee && n->kind == IRON_NODE_METHOD_CALL) {
         bool field = false;
-        if (unknown_method((const Iron_MethodCallExpr *)n, &field))
+        if (unknown_method((const Iron_MethodCallExpr *)n, &field)) {
             emit_kind(later_sink, &l, IRON_OPW_UNKNOWN, n, NULL, (Iron_Span){0});
+            if (field) value_call_views(c, c->summaries, n, args, argc, later_sink, &l);
+        }
     }
     /* A lambda written in an argument, or a function named as one, may be
      * run by the callee between the read of what the call was lent and its
@@ -5235,6 +5328,9 @@ static void view_emit_in(Operands *c, int m, bool always, const Change *ch, cons
     if (ch->kind == IRON_OPW_PARAM && (ch->path.decl || ch->path.self)) {
         path_text(&ch->path, what, sizeof(what));
         if (who[0]) snprintf(label, sizeof(label), "`%s` changes `%s`%s", who, what, where);
+        else if (given_view(ch))
+            snprintf(label, sizeof(label),
+                     "the function value is given a writable view and may assign `%s` through it", what);
         else snprintf(label, sizeof(label), "`%s` is changed here", what);
     } else if (ch->kind == IRON_OPW_PARAM) {
         snprintf(label, sizeof(label), "%s%s%s changes a value of this type through a pointer or a handle%s",

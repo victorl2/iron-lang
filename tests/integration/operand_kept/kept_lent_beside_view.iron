@@ -1,0 +1,41 @@
+-- #2426: values lent by value beside a writable view of the list they are
+-- read from, where nothing the callee still reads is freed. A callee that
+-- only reads the view, one that is given a view of another list, and one
+-- that replaces a String of the element (the value keeps the String it
+-- was given) run to the end; the pin of what the value owns is taken out
+-- where the callee changes nothing.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+func quiet(g: In, m: ViewMut[In]) -> String { return g.items[0] + " / " + m[1].label }
+func other(g: In, m: ViewMut[In]) -> String {
+    m[0] = In(9)
+    return g.items[0] + " / " + g.label
+}
+func relabel(g: In, m: ViewMut[In]) -> String {
+    m[0].label = name(7)
+    return g.items[0] + " / " + g.label
+}
+func late(l: [String], m: ViewMut[In]) -> String {
+    val s = l[0] + " / " + l[1]
+    m[1].label = name(8)
+    return s
+}
+func main() {
+    var gs = [In(1), In(2)]
+    var zs = [In(5), In(6)]
+    val m = gs.view_mut()
+    println(quiet(gs[0], m))
+    println(other(gs[0], zs.view_mut()))
+    println(relabel(gs[0], m))
+    println(gs[0].label)
+    println(late(gs[0].items, m))
+    println(gs[1].label)
+    println(zs[0].label)
+}

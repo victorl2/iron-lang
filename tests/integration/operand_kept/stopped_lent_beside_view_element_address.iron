@@ -1,0 +1,29 @@
+-- #2426: a list in an element, lent by value beside the address of that
+-- element, which is reached through a writable view of the list and given
+-- to a `var` parameter. The address is a way to the list the view is of:
+-- the list is pinned for the call, and the callee that replaces it through
+-- the address stops the program where it read the list it had freed.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object M {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i), name(i + 1)]
+    }
+    func absorb(l: [String]) -> Int {
+        self.items = [name(5)]
+        return l[0].upper().len() + l[1].upper().len()
+    }
+}
+func fabs(l: [String], var w: M) -> Int {
+    w.items = [name(5)]
+    return l[0].upper().len() + l[1].upper().len()
+}
+func main() {
+    var ms = [M(1), M(2)]
+    var m = ms.view_mut()
+    println("before")
+    println("{fabs(ms[0].items, m[0])}")
+    println("not reached")
+}

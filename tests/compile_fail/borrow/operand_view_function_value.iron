@@ -1,0 +1,24 @@
+-- #2426: a function value is called with a value read from an element
+-- and a writable view of the list the element is in. Nothing says what
+-- the function does: it may assign through the view, which is a change
+-- of the list the view is of, as for a function that has a name.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+func cl(g: In, m: ViewMut[In]) -> Int {
+    m[0] = In(9)
+    return g.items[0].upper().len() + g.label.upper().len()
+}
+
+//iron:borrow
+func main() {
+    var gs = [In(1), In(2)]
+    val f = cl
+    println("{f(gs[0], gs.view_mut())}")
+}

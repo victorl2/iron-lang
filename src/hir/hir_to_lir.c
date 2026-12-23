@@ -1637,6 +1637,48 @@ static bool hash_method_reads_values(const IronHIR_Expr *e) {
 
 static void operand_scan(const IronHIR_Expr *e, OperandScan *s, int depth);
 
+/* Whether a write through a value of type `t` can free a part of a list
+ * the function names another way: a writable view of elements that own
+ * memory or are kept in some way (a `shared` handle is released by the
+ * write and is no value that "needs a drop"), or, with `any_write`, of
+ * any elements. */
+static bool type_is_freeing_view(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, bool any_write) {
+    return t && t->kind == IRON_TYPE_VIEW && t->view.is_mut &&
+           (any_write || type_needs_drop(t->view.elem, ctx->program) ||
+            hold_kind(ctx, t->view.elem) != HOLD_NONE);
+}
+
+/* Whether operand `e` hands the operation such a view (#2426): it is one,
+ * or it is a lambda that captures one. A view lives in no field, no list
+ * and no function value bound to a name (E0369), so these are the two
+ * ways one reaches a callee. */
+static bool operand_gives_view(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e, bool any_write) {
+    if (!e) return false;
+    if (type_is_freeing_view(ctx, e->type, any_write)) return true;
+    if (e->kind != IRON_HIR_EXPR_CLOSURE || !e->closure.capture_var_ids) return false;
+    for (int i = 0; i < e->closure.capture_count; i++) {
+        IronHIR_VarId vid = e->closure.capture_var_ids[i];
+        if (vid != IRON_HIR_VAR_INVALID && (ptrdiff_t)vid < arrlen(ctx->hir->name_table) &&
+            type_is_freeing_view(ctx, ctx->hir->name_table[vid].type, any_write))
+            return true;
+    }
+    return false;
+}
+
+/* Whether the place `e` lies in an element of such a view: `m[0]`,
+ * `m[0].items`, `m[i].rows[j]`. */
+static bool place_through_view(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e, bool any_write) {
+    for (int depth = 0; e && depth < 64; depth++) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
+        else if (e->kind == IRON_HIR_EXPR_CAST) e = e->cast.value;
+        else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            if (e->index.array && type_is_freeing_view(ctx, e->index.array->type, any_write)) return true;
+            e = e->index.array;
+        } else return false;
+    }
+    return false;
+}
+
 /* A read that ends in a number or a Bool (`p.count`, `xs[i].price`,
  * `xs.len()`): naming the binding this way hands nobody the binding, so it
  * is no mention. The index expressions on the way are scanned as usual. */
@@ -1675,9 +1717,7 @@ static void operand_scan(const IronHIR_Expr *e, OperandScan *s, int depth) {
     /* A writable view is a way to the list it is a view of, which this
      * scan does not name: the binding may be that list (#2426). A view of
      * elements that own nothing frees nothing by a write. */
-    if (s->root != IRON_HIR_VAR_INVALID && e->type && e->type->kind == IRON_TYPE_VIEW &&
-        e->type->view.is_mut &&
-        (s->any_write || type_needs_drop(e->type->view.elem, s->ctx->program)))
+    if (s->root != IRON_HIR_VAR_INVALID && type_is_freeing_view(s->ctx, e->type, s->any_write))
         s->mentions = true;
     switch ((int)e->kind) {
     case IRON_HIR_EXPR_INT_LIT: case IRON_HIR_EXPR_FLOAT_LIT: case IRON_HIR_EXPR_STRING_LIT:
@@ -1722,11 +1762,14 @@ static void operand_scan(const IronHIR_Expr *e, OperandScan *s, int depth) {
         return;
     case IRON_HIR_EXPR_CLOSURE:
         /* Making a function value runs nothing; the callee may run it
-         * (operand_needs_hold looks at the types of the operands). */
+         * (operand_needs_hold looks at the types of the operands). A
+         * writable view it captures may be of the binding (#2426). */
         for (int i = 0; i < e->closure.capture_count; i++)
             if (s->root != IRON_HIR_VAR_INVALID && e->closure.capture_var_ids &&
                 e->closure.capture_var_ids[i] == s->root)
                 s->mentions = true;
+        if (s->root != IRON_HIR_VAR_INVALID && operand_gives_view(s->ctx, e, s->any_write))
+            s->mentions = true;
         return;
     case IRON_HIR_EXPR_CALL: {
         /* `len(xs)` reads a count. */
@@ -2499,17 +2542,28 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     /* A parameter the caller keeps by what it owns, handed on (#2027). */
     if (!is_private && kind == HOLD_LENT && e == given && place_is_kept_parameter(ctx, e, &root))
         is_private = true;
-    /* An operand beside a writable view: the callee is given a way to the
-     * list the view is of, which may be the one the operand was read from
-     * (#2426). The place is then no more private than a global. Not for a
-     * value that is pinned, as beside an operand given by address (below):
-     * the pin would stop a callee that writes when it is done reading. */
+    /* An operand beside a writable view, or beside a lambda that captures
+     * one: the callee is given a way to the list the view is of, which may
+     * be the one the operand was read from (#2426). The place is then no
+     * more private than a global, and is kept as one read from a global
+     * is. That goes for a value that is pinned too (a list, a map, what a
+     * value owns): the callee that replaces the element through the view
+     * and then reads what it was lent read freed memory, and now stops at
+     * the pin, as it does when the list is a global. prune_iter_pins takes
+     * the pin out again where the callee changes nothing. */
     bool beside_view = false;
-    for (int j = 0; is_private && !pins && j < n; j++)
-        if (j != i && ops[j] && ops[j]->type && ops[j]->type->kind == IRON_TYPE_VIEW &&
-            ops[j]->type->view.is_mut &&
-            (by_copy || type_needs_drop(ops[j]->type->view.elem, ctx->program)))
+    for (int j = 0; is_private && j < n; j++) {
+        if (j == i) continue;
+        if (operand_gives_view(ctx, ops[j], by_copy)) beside_view = true;
+        /* The same for the address of an element of such a view, given
+         * to a callee that runs code (`use(gs[0].items, m[0])` with a
+         * `var` parameter, `m[0].absorb(gs[0].items)`): the address is of
+         * a place in the list the view is of, which the scan of the
+         * places given by address (below) cannot name. */
+        else if (callee_runs && by_addr && by_addr[j] &&
+                 place_through_view(ctx, argument_lent_place(ctx, ops[j], false, 0), by_copy))
             beside_view = true;
+    }
     if (beside_view) is_private = false;
     /* The element of a list of the function's own. The variable of its
      * loop is kept wherever it was before the keep went by the element (a
@@ -5949,7 +6003,12 @@ static bool list_stage_needs_loop(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *expr)
         !stage_array_kept_whole(ctx, ro->type))
         return false;
     IronHIR_VarId root = IRON_HIR_VAR_INVALID;
-    return iron_hir_expr_is_place(ro) && !place_is_private(ctx, ro, &root);
+    if (!iron_hir_expr_is_place(ro)) return false;
+    /* A function that captures a writable view names the elements of the
+     * list the view is of, which may be this one (#2426). */
+    if (operand_gives_view(ctx, fe, iron_lir_lent_by_copy(ctx->lir_module, ro->type->array.elem)))
+        return true;
+    return !place_is_private(ctx, ro, &root);
 }
 
 static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {

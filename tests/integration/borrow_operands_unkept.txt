@@ -9,7 +9,5 @@
 #
 # A value that is kept by what it owns (#2027: it owns a list or a table)
 # lent by value beside the object it lies in, which is given by address,
-# is kept since #2542 (the callee stops at the pin).
-# The same beside a writable view of the list the value is an element of,
-# through which the callee replaces the element (#2426).
-operand_view_lent_beside_view view
+# is kept since #2542 (the callee stops at the pin), and beside a writable
+# view of the list it is an element of since #2426. Nothing is listed now.

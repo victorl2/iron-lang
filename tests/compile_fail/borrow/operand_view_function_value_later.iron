@@ -1,0 +1,24 @@
+-- #2426: a String of an element is read for the call, and a later
+-- operand calls a function value with a writable view of the list. The
+-- function may assign through the view it is given.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+func show(s: String, t: String) { println("{s} {t}") }
+func repl(m: ViewMut[In]) -> String {
+    m[0] = In(7)
+    return name(8)
+}
+
+//iron:borrow
+func go(f: func(ViewMut[In]) -> String) {
+    var gs = [In(1), In(2)]
+    show(gs[0].label, f(gs.view_mut()))
+}
+func main() { go(repl) }

@@ -1,0 +1,25 @@
+-- #2426: a list stage over a local list whose function captures a
+-- writable view of that list. The function names the elements through
+-- the view, so the stage keeps the element it hands over as it does for
+-- a list a closure shares: the list the element owns is pinned, and the
+-- write that would free it stops the program.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+func main() {
+    var gs = [In(1), In(2)]
+    val m = gs.view_mut()
+    println("before")
+    gs.forEach(func(g: In) {
+        m[0] = In(9)
+        m[1] = In(9)
+        println(g.items[0])
+    })
+    println("not reached")
+}

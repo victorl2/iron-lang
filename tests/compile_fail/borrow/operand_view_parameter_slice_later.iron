@@ -1,0 +1,27 @@
+-- #2426: a String of an element of a view parameter is read for the call,
+-- and a later operand replaces the element through a slice of the same
+-- parameter. A slice of a view parameter is a view of the list the
+-- parameter is a view of, and is named by the parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+func show(s: String, t: String) { println("{s} {t}") }
+func repl(m: ViewMut[In]) -> String {
+    m[0] = In(7)
+    return name(8)
+}
+
+//iron:borrow
+func inner(m: ViewMut[In]) {
+    show(m[0].label, repl(m.slice(0, 2)))
+}
+func main() {
+    var gs = [In(1), In(2)]
+    inner(gs.view_mut())
+}

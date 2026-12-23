@@ -11821,22 +11821,120 @@ the call places it on the list the argument is a view of
 has no list). The generated code keeps an operand for the same reason
 (`hir_to_lir.c`): a later operand that names a writable view may change
 the binding the operand was read from (`operand_scan()`), and beside a
-writable view a place is no more private than a global, unless the value
-is one that is pinned (`operand_needs_hold_for()`: a pin is not taken for
-what the callee is given beside the value, as for an operand given by
-address; `borrow_operands_unkept.txt`). A default build of the programs of
+writable view a place is no more private than a global
+(`operand_needs_hold_for()`). A default build of the programs of
 #2426 no longer reads freed memory: a String, an interpolation and a
 concatenation are kept, an element that owns a list is pinned and the
 change stops the program.
 
+**A value that is pinned, beside the view (#2426, the rest).** The first
+form of that rule left out the values that are kept by a pin (a list, a
+map, what a value owns: `HOLD_PIN`, `HOLD_MAP`, `HOLD_LENT`), since a pin
+stops a callee that writes when it is done reading. That left
+`cl(gs[0], m)`, with `cl` replacing the element through the view and
+then reading the list of what it was lent, reading freed memory in a
+default build, and the same for a String of such a value where the
+callee replaces only the String. The manual says what happens to a value
+that is not copied for a call: what it owns is kept, a String is held and
+a list is pinned, and a change that would free the list stops the
+program. So beside a writable view the place counts as reached whatever
+the kind of keep, exactly as it does when it is read from a global, and
+`prune_iter_pins` takes the pin out again where the callee changes
+nothing. A callee that replaces a String of the element reads the one it
+was given; one that replaces the element, or a list in it, stops at the
+pin, also when the write comes after its last read (as for a global).
+
+Two ways a view reaches the callee were not asked, and are now
+(`operand_gives_view()`): a lambda written as an operand that captures a
+writable view (`cl(gs[0], func() { m[0] = In(9) })`: the scan of a
+closure looked for the binding itself among its captures), beside the
+operand and inside a later operand. A view lives in no field, no list
+and no function value bound to a name (E0369), so the operand that is a
+view and the lambda that captures one are all there is.
+
+Two more places asked the wrong question, both found by probing the
+change. A view of `shared` handles is a view of elements a write
+releases, and `type_needs_drop` says no for a handle (its release goes
+by another route): `cl(xs[0], rp(m))` with `xs: [shared C]` was not kept
+before the later operand. `type_is_freeing_view()` counts a view whose
+elements are kept in any way (`hold_kind`). And a list stage over a
+local list keeps nothing because "no function can name its elements"
+(`list_stage_needs_loop()`): `gs.forEach(func(g: In) { m[0] = In(9) ...
+})` with `m` a writable view of `gs` named them. A stage whose function
+captures such a view is lowered as the loop that keeps its element, as
+for a list a closure shares.
+
+With the checker, a function value that is called with a writable view
+may assign through it: `f(gs[0], gs.view_mut())` and
+`show(gs[0].label, f(gs.view_mut()))` with `f` a function value were
+accepted (the changes of a function value were "unknown", which reaches
+globals and shared locals only). `value_call_views()` lists a write of an
+element of the list the view is of for every writable view of elements
+that own memory given to a function value, for the later operands
+(`value_call_arguments()`) and for the call's own callee
+(`check_call_own()`), as the rule of the loops does since #2738.
+
+A slice of a view parameter (`m.slice(0, 2)`, or a `val` bound to one)
+was named by nothing in this rule: `view_argument()` and the element of a
+view in `path_of()` followed a view to a list and gave up at a parameter.
+`show(m[0].label, repl(m.slice(0, 2)))` was accepted where
+`show(m[0].label, repl(m))` is rejected, and a function that wrote through
+such a slice, or gave it to a function that does, had no write in its
+list, so its callers were told nothing. Such a view is now named by the
+parameter (`view_parameter()`), as the parameter itself is.
+
+`tests/integration/operand_beside_view/matrix.py` writes the kinds of
+value (8) by the places (5) by the ways the view reaches the code that
+writes (14) by the change (the element, the part that was lent): 1,120
+programs, each checked in the three modes, built in the default mode and
+run under valgrind. With the compiler from before the change 204 of them
+read freed memory; now none does (24 run on and print the value the
+operand held, 180 stop at the pin). 72 that ran to their end now stop: 36
+where the callee writes when it is done reading (stopped for a global
+before the change too, and E0377 with the checker), and 36 that lend an
+object that owns a Box, which printed what the write had put there. The
+checker rejects 48 more (a function value, a slice of a view parameter).
+The 64 cells of a lambda bound to a `val` and called by that name with
+the view are accepted by the checker and name #2775; a default build
+keeps the value in them as in the others.
+
+**The address of an element of the view.** `use(gs[0].items, m[0])` with
+`var m = gs.view_mut()` and a `var` parameter, and `m[0].absorb(gs[0].items)`
+with a method that changes its receiver, give the callee the address of a
+place in the list the view is of. The scan of the places given by address
+(#2542) compares roots, and the root of `m[0]` is the view, so the list
+that was lent stayed private and unpinned: the callee that replaced it
+through the address read freed memory (16 of the probes of the last
+round). `place_through_view()` asks whether a place given by address to a
+callee that runs code lies in an element of a writable view; the operand
+beside it is then kept as beside the view itself
+(`stopped_lent_beside_view_element_address`, `_receiver`).
+
+**A lambda written in the call of a later operand.** `gs[0].label +
+runs(func() { m[0] = In(7) })`, with `m` a writable view of `gs`, was
+accepted: the walk of the later operands does not enter a lambda (making
+one runs nothing), and the call that is given one written in place said
+only that it runs something unknown, which reaches a global and a local a
+closure shares. A local list is shared by no closure when the lambda
+captures a view of it. The argument of a call (`show(gs[0].label,
+runs(...))`) was rejected all the same, by the rule of what a call is
+lent; an operator, a comparison, a compound assignment and a receiver
+were not. `node_changes()` now reads the body of a lambda written as the
+argument of a call the callee may run (as it does for one bound to a
+`val`), when the call is read for the rule and not for the list of a
+function: what it writes through a view it captures is placed on the list
+the view is of.
+
 **Not closed, each held by its issue.**
 
-- A value that owns a list, lent by value beside a writable view of the
-  list it is in, where the callee replaces the element through the view
-  and reads the value afterwards: rejected with the checker, and a default
-  build reads freed memory, as beside an operand given by address
-  (`operand_view_lent_beside_view`, `operand_lent_beside_owner_by_address`;
-  #2426).
+- An operand in use while a later operand, or the callee, writes through
+  a view **parameter** of the function that makes the call
+  (`show(xs[0].note, repl(v))` with `v` a parameter, or with the operand
+  read through a second view parameter): the two are told apart or not by
+  the caller, and the rule of the operands has no clash to hand it. The
+  default build keeps the operand (#2734, with the values lent out of an
+  element of a view parameter; the cells `operand_later` x `param_copy`,
+  `lambda_param` of the matrix).
 - A value lent out of an element of a view parameter (`use(v[0].items)`
   with `v` a parameter of the function or of a lambda): the rule of the
   operands holds by the name of a list, the list of a view parameter is
