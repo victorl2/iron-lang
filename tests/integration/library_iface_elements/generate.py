@@ -12,8 +12,9 @@ The matrix is kinds of list by readers by changes:
               implementor), [Num] (plain numbers), [Order?], [Order; 2],
               a list in a field of an object of the program
     readers   the loop variable, an arm that runs the change, an arm
-              entered after the change, a value lent to a function, the
-              variables of two nested loops
+              entered after the change, a view of the bytes of a String of
+              the variable, a value lent to a function, the variables of
+              two nested loops
     changes   a method that changes the element where it is, called by
               position; an assignment of the same implementor and of
               another one; the element given to a `var` parameter that
@@ -97,6 +98,23 @@ func main() {
         + "            println(x.label())\n")
     p["wares_arm_entered_later"] = loops(
         ORDER_CHANGES, lambda c: "            %s\n" % c + ARMS.format(pre=""), after=False)
+    # A view of a part of the variable (#2505), made in the arm before the
+    # library changes or replaces the element and read after it.
+    p["wares_view_of_part"] = loops(
+        ORDER_CHANGES,
+        lambda c: """        match x {{
+            Limit(l) -> {{
+                val b = l.tag.bytes()
+                {c}
+                println("limit {{b.to_string()}}")
+            }}
+            Market(m) -> {{
+                val b = m.tag.bytes()
+                {c}
+                println("market {{b.to_string()}}")
+            }}
+        }}
+""".format(c=c) + "            println(x.label())\n")
     p["wares_nested_loops"] = loops(
         ORDER_CHANGES[:3],
         lambda c: "            var j = 0\n            for y in os {\n"

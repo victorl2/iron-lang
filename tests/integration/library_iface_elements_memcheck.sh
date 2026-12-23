@@ -24,7 +24,7 @@
 # Each program is accepted in the default mode, and built against the
 # library in the default mode, with --release, --debug and --no-optimize it
 # prints its expected output and runs without a memory error or a leak.
-# With the compiler before the change 12 of the 15 fail: 10 read freed
+# With the compiler before the change 13 of the 16 fail: 11 read freed
 # memory, one prints the numbers the round started with after a method
 # changed them, and one is stopped where the one-source build runs. wares_stops_pop.iron is stopped by the pin of the
 # loop, as it is within one build.
@@ -89,6 +89,6 @@ for f in "${src}"/*.iron; do
     done
     ran=$((ran + 1))
 done
-[ "${ran}" -ge 16 ] || fail "only ${ran} programs found"
+[ "${ran}" -ge 17 ] || fail "only ${ran} programs found"
 
 echo "library_iface_elements_memcheck OK (${ran} programs that read an element on one side of a library boundary while the other side changes it run clean in four builds)"

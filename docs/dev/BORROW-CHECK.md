@@ -7936,13 +7936,13 @@ under its loop, and compares what each prints with a model of the rule
 (the variable of a round is the element the round started with): seeds
 1 to 120, 91 run to the end and 29, which lend an element themselves, are
 stopped at a reverse as in one build; main's compiler fails at seed 4.
-`tests/integration/library_iface_elements/` (16 programs
+`tests/integration/library_iface_elements/` (17 programs
 written by `generate.py`, which states the matrix: kinds of list by
 readers by changes, against a library that only changes elements and one
 that only reads them) in four builds under valgrind with leak checking,
 by `library_iface_elements_memcheck.sh`; the expected output of each is
 what the library's source and the program print as one program. Main's
-compiler fails 12 of the 15 that run to the end: 10 read freed memory,
+compiler fails 13 of the 16 that run to the end: 11 read freed memory,
 one prints the numbers the round started with, one is stopped.
 
 Evidence: `tests/integration/for_round_iface/` (25 programs) in four
