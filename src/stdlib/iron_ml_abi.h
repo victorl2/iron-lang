@@ -45,7 +45,8 @@
  * and the layer kinds from IRON_ML_LAYER_MULTIHEAD_ATTENTION on (#2813);
  * 13 and 14 were used by packages built from branches. 17 adds the
  * CUDA memory counters (#2498); 16 was used by packages built from its
- * branch. */
+ * branch. 19 adds the gradient scaler and the options of an autocast
+ * region (#2814); 18 is taken by the branch of #2811. */
 
 #include <stdint.h>
 
@@ -53,7 +54,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 17
+#define IRON_ML_ABI_VERSION 19
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -338,14 +339,29 @@ typedef struct IronMlGuard IronMlGuard;
 IRON_ML_API IronMlGuard *iron_ml_guard_new(int32_t kind, int32_t on);
 IRON_ML_API void         iron_ml_guard_release(IronMlGuard *g);
 
-/* Autocast (upstream torch.autocast(device_type, dtype)): enables automatic
- * mixed precision for one device type on the calling thread, with dtype
- * (IRON_ML_DTYPE_FLOAT16 or _BFLOAT16) as the lower precision; released
- * with iron_ml_guard_release, which restores the thread's previous state
- * and clears the cast cache when the outermost autocast region ends. */
-IRON_ML_API IronMlStatus iron_ml_autocast_guard_new(int32_t device_type, int32_t dtype,
+/* Autocast (upstream torch.autocast(device_type, dtype, enabled,
+ * cache_enabled)): a region of automatic mixed precision for one device
+ * type on the calling thread, or with enabled 0 a region where it is off.
+ * dtype (IRON_ML_DTYPE_FLOAT16 or _BFLOAT16) is the lower precision; with
+ * has_dtype 0 the region keeps the thread's autocast dtype for the device
+ * type (Float16 on CUDA and BFloat16 on the CPU unless an outer region set
+ * another). With has_cache 0 the weight cast cache keeps its setting.
+ * Released with iron_ml_guard_release, which restores the thread's
+ * previous state and clears the cast cache when the outermost autocast
+ * region ends. A CUDA region that is enabled needs CUDA
+ * (IRON_ML_ERR_DEVICE); a dtype other than the two is IRON_ML_ERR_ARGUMENT. */
+IRON_ML_API IronMlStatus iron_ml_autocast_guard_new(int32_t device_type, int32_t has_dtype,
+                                                    int32_t dtype, int32_t enabled,
+                                                    int32_t has_cache, int32_t cache_enabled,
                                                     IronMlGuard **out, char **message);
 IRON_ML_API int32_t      iron_ml_autocast_enabled(int32_t device_type);
+/* The thread's autocast dtype for a device type (upstream
+ * torch.get_autocast_dtype), an IRON_ML_DTYPE_*; IRON_ML_DTYPE_OTHER for
+ * an unknown device type. */
+IRON_ML_API int32_t      iron_ml_autocast_dtype(int32_t device_type);
+/* Whether autocast keeps casts of leaf tensors for the region (upstream
+ * torch.is_autocast_cache_enabled), on the calling thread. */
+IRON_ML_API int32_t      iron_ml_autocast_cache_enabled(void);
 
 /* ── Reproducibility and runtime switches (stdlib/ml.iron) ───────────── */
 
@@ -842,6 +858,56 @@ IRON_ML_API IronMlStatus iron_ml_plateau_new(IronMlOptimizer *o, int32_t max_mod
 IRON_ML_API void iron_ml_scheduler_release(IronMlScheduler *s);
 IRON_ML_API IronMlStatus iron_ml_scheduler_step(IronMlScheduler *s, int32_t has_metric,
                                                 double metric, char **message);
+
+/* A gradient scaler (upstream torch.amp.GradScaler, which is Python only:
+ * the bridge follows its algorithm, with the same ATen kernels for the
+ * inf/NaN check, the unscaling and the scale update). device_type is the
+ * scaler's device type; an enabled CUDA scaler needs CUDA
+ * (IRON_ML_ERR_DEVICE). The scale and the growth tracker are made on the
+ * device of the first tensor scale is given. step sets *stepped to 1 when
+ * the optimizer stepped and to 0 when inf or NaN gradients skipped it.
+ * update with has_new_scale fills the scale with new_scale. A disabled
+ * scaler passes everything through: scale returns its input, step steps,
+ * unscale and update do nothing. The misuses PyTorch refuses (unscale
+ * twice or after step before update, step twice, no scale before unscale,
+ * step or update, FP16 gradients) are errors that change nothing. */
+typedef struct IronMlGradScaler IronMlGradScaler;
+enum {
+    IRON_ML_SCALER_SCALE           = 0,  /* f: the scale (synchronizes) */
+    IRON_ML_SCALER_GROWTH_TRACKER  = 1,  /* i: clean steps since the last change (synchronizes) */
+    IRON_ML_SCALER_GROWTH_FACTOR   = 2,  /* f */
+    IRON_ML_SCALER_BACKOFF_FACTOR  = 3,  /* f */
+    IRON_ML_SCALER_GROWTH_INTERVAL = 4,  /* i */
+    IRON_ML_SCALER_ENABLED         = 5   /* i: 1 or 0 */
+};
+IRON_ML_API IronMlStatus iron_ml_grad_scaler_new(int32_t device_type, int64_t device_index,
+                                                 double init_scale, double growth_factor,
+                                                 double backoff_factor, int64_t growth_interval,
+                                                 int32_t enabled, IronMlGradScaler **out,
+                                                 char **message);
+IRON_ML_API void iron_ml_grad_scaler_release(IronMlGradScaler *s);
+IRON_ML_API IronMlStatus iron_ml_grad_scaler_scale(IronMlGradScaler *s, IronMlTensor *outputs,
+                                                   IronMlTensor **out, char **message);
+IRON_ML_API IronMlStatus iron_ml_grad_scaler_unscale(IronMlGradScaler *s, IronMlOptimizer *o,
+                                                     char **message);
+IRON_ML_API IronMlStatus iron_ml_grad_scaler_step(IronMlGradScaler *s, IronMlOptimizer *o,
+                                                  int32_t *stepped, char **message);
+IRON_ML_API IronMlStatus iron_ml_grad_scaler_update(IronMlGradScaler *s, int32_t has_new_scale,
+                                                    double new_scale, char **message);
+/* One IRON_ML_SCALER_* field, in *f or *i as the field says. */
+IRON_ML_API IronMlStatus iron_ml_grad_scaler_get(IronMlGradScaler *s, int32_t field, double *f,
+                                                 int64_t *i, char **message);
+/* Sets IRON_ML_SCALER_GROWTH_FACTOR, _BACKOFF_FACTOR (from f) or
+ * _GROWTH_INTERVAL (from i), unchecked as upstream's setters; any other
+ * field is ignored. */
+IRON_ML_API void iron_ml_grad_scaler_set(IronMlGradScaler *s, int32_t field, double f, int64_t i);
+/* Upstream load_state_dict of a non-empty state; does nothing on a
+ * disabled scaler. */
+IRON_ML_API IronMlStatus iron_ml_grad_scaler_load_state(IronMlGradScaler *s, double scale,
+                                                        double growth_factor,
+                                                        double backoff_factor,
+                                                        int64_t growth_interval,
+                                                        int64_t growth_tracker, char **message);
 
 /* ── Data (stdlib/ml_data.iron) ──────────────────────────────────────────────
  * upstream's torch::data samplers and MNIST reader. The data loader is

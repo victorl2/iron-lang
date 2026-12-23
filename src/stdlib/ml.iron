@@ -1211,10 +1211,26 @@ object Ml {
         return MlNative.cudnn_is_available()
     }
 
-    // Whether an autocast region is open on this thread for the device's
-    // type (upstream torch.is_autocast_enabled).
+    // Whether autocast is on, on this thread, for the device's type
+    // (upstream torch.is_autocast_enabled): inside an MlAutocastGuard
+    // region that is enabled and not inside a disabled one.
     static func is_autocast_enabled(device: MlDevice) -> Bool {
         return MlNative.autocast_enabled(MlSupport.device_type(device))
+    }
+
+    // The lower precision an autocast region on this thread uses for the
+    // device's type when it names none (upstream torch.get_autocast_dtype):
+    // Float16 on CUDA and BFloat16 on the CPU, or what the innermost open
+    // region set.
+    static func get_autocast_dtype(device: MlDevice) -> MlDtype {
+        return MlSupport.dtype_of(MlNative.autocast_dtype(MlSupport.device_type(device)))
+    }
+
+    // Whether autocast keeps the casts of leaf tensors, such as weights,
+    // for the rest of the outermost region on this thread (upstream
+    // torch.is_autocast_cache_enabled). On by default.
+    static func is_autocast_cache_enabled() -> Bool {
+        return MlNative.autocast_cache_enabled()
     }
 
     // True when the backend is a CUDA package and a CUDA driver and device
@@ -1338,6 +1354,8 @@ patch object MlNative {
     static func num_interop_threads() -> Int {}
     static func set_cublas_workspace_config(config: String) -> (Int, String) {}
     static func cublas_workspace_config() -> String {}
-    static func autocast_guard_new(device_type: Int, dtype: Int) -> (Int, Int, String) {}
+    static func autocast_guard_new(device_type: Int, has_dtype: Bool, dtype: Int, enabled: Bool, has_cache: Bool, cache_enabled: Bool) -> (Int, Int, String) {}
     static func autocast_enabled(device_type: Int) -> Bool {}
+    static func autocast_dtype(device_type: Int) -> Int {}
+    static func autocast_cache_enabled() -> Bool {}
 }

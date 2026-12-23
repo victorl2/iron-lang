@@ -503,10 +503,13 @@ int64_t Iron_mlnative_guard_new(int64_t kind, bool on) {
 
 void Iron_mlnative_guard_release(int64_t g) { iron_ml_guard_release(AS_GUARD(g)); }
 
-Iron_MlHandleResult Iron_mlnative_autocast_guard_new(int64_t device_type, int64_t dtype) {
+Iron_MlHandleResult Iron_mlnative_autocast_guard_new(int64_t device_type, bool has_dtype, int64_t dtype,
+                                                     bool enabled, bool has_cache, bool cache_enabled) {
     char *message = NULL;
     IronMlGuard *g = NULL;
-    IronMlStatus st = ABI_GATED(iron_ml_autocast_guard_new((int32_t)device_type, (int32_t)dtype, &g, &message));
+    IronMlStatus st = ABI_GATED(iron_ml_autocast_guard_new((int32_t)device_type, has_dtype ? 1 : 0, (int32_t)dtype,
+                                                           enabled ? 1 : 0, has_cache ? 1 : 0,
+                                                           cache_enabled ? 1 : 0, &g, &message));
     Iron_MlHandleResult r;
     r.v0 = HANDLE(g);
     r.v1 = st;
@@ -517,6 +520,10 @@ Iron_MlHandleResult Iron_mlnative_autocast_guard_new(int64_t device_type, int64_
 bool Iron_mlnative_autocast_enabled(int64_t device_type) {
     return iron_ml_autocast_enabled((int32_t)device_type) != 0;
 }
+
+int64_t Iron_mlnative_autocast_dtype(int64_t device_type) { return iron_ml_autocast_dtype((int32_t)device_type); }
+
+bool Iron_mlnative_autocast_cache_enabled(void) { return iron_ml_autocast_cache_enabled() != 0; }
 
 Iron_MlStatusResult Iron_mlnative_set_cublas_workspace_config(Iron_String config) {
     char *message = NULL;
@@ -1163,6 +1170,72 @@ void Iron_mlnative_scheduler_release(int64_t s) { iron_ml_scheduler_release(AS_S
 Iron_MlStatusResult Iron_mlnative_scheduler_step(int64_t s, bool has_metric, double metric) {
     char *message = NULL;
     IronMlStatus st = ABI_GATED(iron_ml_scheduler_step(AS_SCHED(s), has_metric ? 1 : 0, metric, &message));
+    return status_result(st, message);
+}
+
+#define AS_SCALER(h) ((IronMlGradScaler *)(intptr_t)(h))
+
+Iron_MlHandleResult Iron_mlnative_grad_scaler_new(int64_t device_type, int64_t device_index, double init_scale,
+                                                  double growth_factor, double backoff_factor,
+                                                  int64_t growth_interval, bool enabled) {
+    char *message = NULL;
+    IronMlGradScaler *s = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_grad_scaler_new((int32_t)device_type, device_index, init_scale, growth_factor,
+                                                        backoff_factor, growth_interval, enabled ? 1 : 0, &s,
+                                                        &message));
+    Iron_MlHandleResult r;
+    r.v0 = st == IRON_ML_OK ? HANDLE(s) : 0;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+void Iron_mlnative_grad_scaler_release(int64_t s) { iron_ml_grad_scaler_release(AS_SCALER(s)); }
+
+Iron_MlHandleResult Iron_mlnative_grad_scaler_scale(int64_t s, int64_t outputs) {
+    char *message = NULL;
+    IronMlTensor *t = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_grad_scaler_scale(AS_SCALER(s), AS_TENSOR(outputs), &t, &message));
+    return handle_result(st, t, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_grad_scaler_unscale(int64_t s, int64_t o) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_grad_scaler_unscale(AS_SCALER(s), AS_OPTIM(o), &message));
+    return status_result(st, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_grad_scaler_step(int64_t s, int64_t o) {
+    char *message = NULL;
+    int32_t stepped = 0;
+    IronMlStatus st = ABI_GATED(iron_ml_grad_scaler_step(AS_SCALER(s), AS_OPTIM(o), &stepped, &message));
+    return bool_result(st, stepped, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_grad_scaler_update(int64_t s, bool has_new_scale, double new_scale) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_grad_scaler_update(AS_SCALER(s), has_new_scale ? 1 : 0, new_scale, &message));
+    return status_result(st, message);
+}
+
+/* (unused, Int field, Float field, code, message). */
+Iron_MlScalarResult Iron_mlnative_grad_scaler_get(int64_t s, int64_t field) {
+    char *message = NULL;
+    IronMlScalar v = {0, 0, 0.0};
+    IronMlStatus st = ABI_GATED(iron_ml_grad_scaler_get(AS_SCALER(s), (int32_t)field, &v.f, &v.i, &message));
+    return scalar_result(st, v, message);
+}
+
+void Iron_mlnative_grad_scaler_set(int64_t s, int64_t field, double f, int64_t i) {
+    iron_ml_grad_scaler_set(AS_SCALER(s), (int32_t)field, f, i);
+}
+
+Iron_MlStatusResult Iron_mlnative_grad_scaler_load_state(int64_t s, double scale, double growth_factor,
+                                                         double backoff_factor, int64_t growth_interval,
+                                                         int64_t growth_tracker) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_grad_scaler_load_state(AS_SCALER(s), scale, growth_factor, backoff_factor,
+                                                               growth_interval, growth_tracker, &message));
     return status_result(st, message);
 }
 

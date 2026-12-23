@@ -1,0 +1,40 @@
+defaults: enabled true scale 65536 tracker 0 growth 2 backoff 0.5 interval 2000
+unscale before scale: InvalidArgument MlGradScaler.unscale: Attempted unscale but the scale is not made yet.  This may indicate your program did not use scaler.scale(loss) earlier in the iteration.
+step before scale: InvalidArgument MlGradScaler.step: Attempted step but the scale is not made yet.  This may indicate your program did not use scaler.scale(loss) earlier in the iteration.
+update before scale: InvalidArgument MlGradScaler.update: Attempted update but the scale is not made yet.  This may indicate your program did not use scaler.scale(loss) earlier in the iteration.
+update before any step: InvalidArgument MlGradScaler.update: No inf checks were recorded prior to update.
+unscale: ok
+unscale again: Torch MlGradScaler.unscale: unscale() has already been called on this optimizer since the last update().
+step after unscale: true
+unscale after step: Torch MlGradScaler.unscale: unscale() is being called after step().
+step again: Torch MlGradScaler.step: step() has already been called since the last update().
+update: ok
+  scale 65536 tracker 1
+step without gradients: InvalidArgument MlGradScaler.step: No inf checks were recorded for this optimizer.
+update after it: InvalidArgument MlGradScaler.update: No inf checks were recorded prior to update.
+unscale float16 gradients: Value MlGradScaler.unscale: Attempting to unscale FP16 gradients.
+step float16 gradients: Value MlGradScaler.step: Attempting to unscale FP16 gradients.
+  float16 parameter unchanged: 4607182418800017408 4611686018427387904
+step lbfgs: InvalidArgument MlGradScaler.step: LBFGS needs a loss closure: use step_with
+growth factor 1: InvalidArgument MlGradScaler.new: The growth factor must be > 1.0.
+backoff factor 1: InvalidArgument MlGradScaler.new: The backoff factor must be < 1.0.
+bad factors, disabled: made, enabled false scale 1
+cuda scaler: as the installed package reports
+disabled cuda scaler: made, enabled false
+step through a copy: true
+copy and scaler: scale 256 256 tracker 1 interval 7
+from a part of a checkpoint: scale 256 tracker 1 interval 7
+load a state without its other keys: Backend
+  unchanged: scale 256 interval 7
+default dtypes: cpu BFloat16 cuda Float16
+  returning from the region: matmul Half enabled true dtype Float16 cache true
+early return: 2
+  after it: matmul Float enabled false dtype BFloat16 cache true
+error from the region: Torch
+  after it: matmul Float enabled false dtype BFloat16 cache true
+after a break out of a region: matmul Float enabled false dtype BFloat16 cache true
+float64: InvalidArgument MlAutocastGuard.new: autocast lowers precision to Float16 or BFloat16, not Double
+float32, disabled: InvalidArgument MlAutocastGuard.new_with: autocast lowers precision to Float16 or BFloat16, not Float
+cuda region: as the installed package reports
+disabled cuda region: enabled false
+live tensors: 0
