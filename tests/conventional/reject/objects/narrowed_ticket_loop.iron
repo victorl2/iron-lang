@@ -1,0 +1,27 @@
+// expect: E0286 every build
+// The variable of a loop over optional nocopy tickets, narrowed by a null
+// test, views an element of the list: returning it is not the move of a
+// local (#2752).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+func first(count: Int) -> Ticket {
+    var all: [Ticket?] = []
+    var i = 0
+    while i < count {
+        all.push(Ticket(i))
+        i += 1
+    }
+    for t in all {
+        if t != null {
+            return t
+        }
+    }
+    return Ticket(99)
+}
+func main() {
+    val t = first(2)
+    println("ticket {t.id}")
+}

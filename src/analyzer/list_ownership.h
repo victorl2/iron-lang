@@ -33,6 +33,11 @@ bool iron_is_getter_copy_request(Iron_Node *n);
  * copying it is unavailable. */
 const char *iron_init_copy_suffix(const Iron_Field *field);
 
+/* `x` where `x` is a `val` or `var` local declared `T?` that a null test
+ * narrowed to `T`. `return x` moves such a binding to the caller as it
+ * moves one that is not optional (#2752). */
+bool iron_narrowed_optional_local(Iron_Node *value);
+
 /* Report an operation that would duplicate or consume caller-owned storage. */
 Iron_Param *iron_lent_parameter(Iron_Node *value);
 bool iron_report_lent_use(Iron_Arena *arena, Iron_DiagList *diags, Iron_Node *value,

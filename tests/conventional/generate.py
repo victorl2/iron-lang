@@ -628,12 +628,76 @@ func main() {
     return body, ["1", "1 " + s[2], "2 " + s[0], "true"]
 
 
+def t_optional_found(k):
+    # A function that fills an optional local and returns what it found: the
+    # null test narrows the local and `return found` moves it (#2752).
+    if k.nullable or k.key == "func":
+        return None
+    s = k.shown
+    body = """func first_found(want: Bool) -> T {
+    var found: T? = null
+    if want {
+        found = V0
+    }
+    if found != null {
+        return found
+    }
+    return V1
+}
+
+func found_or_none(want: Bool) -> T? {
+    val found: T? = V2
+    if found == null {
+        return null
+    }
+    if want {
+        return found
+    }
+    return null
+}
+
+func found_late(rounds: Int) -> T {
+    var found: T? = null
+    var notes: [String] = []
+    defer println("searched")
+    var i = 0
+    while i < rounds {
+        if found != null {
+            return found
+        }
+        notes.push("round {i}")
+        if len(notes) == 2 {
+            found = V1
+        }
+        i += 1
+    }
+    return V0
+}
+
+func main() {
+    println(show(first_found(true)))
+    println(show(first_found(false)))
+    val a = found_or_none(true)
+    if a != null {
+        println(show(a))
+    }
+    val b = found_or_none(false)
+    if b == null {
+        println("none")
+    }
+    println(show(found_late(5)))
+    println(show(found_late(1)))
+}
+"""
+    return body, [s[0], s[1], s[2], "none", "searched", s[1], "searched", s[0]]
+
+
 TEMPLATES = [
     ("list_basic", t_list_basic), ("list_funcs", t_list_funcs), ("map_values", t_map_values),
     ("optional", t_optional), ("field", t_field), ("generic", t_generic),
     ("enum_payload", t_enum_payload), ("closures", t_closures), ("channel", t_channel),
     ("mutex", t_mutex), ("tuple", t_tuple), ("shared_list", t_shared_list),
-    ("var_param", t_var_param), ("records", t_records),
+    ("var_param", t_var_param), ("records", t_records), ("optional_found", t_optional_found),
 ]
 
 

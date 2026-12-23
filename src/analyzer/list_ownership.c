@@ -291,6 +291,37 @@ static void report_reallocating_list_borrow(ListOwnCtx *c, Iron_Node *address,
                    "pass a copy of the list or copy the element into a binding first");
 }
 
+bool iron_narrowed_optional_local(Iron_Node *value) {
+    if (!value || value->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)value;
+    const Iron_Symbol *sym = id->resolved_sym;
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || !d || !id->resolved_type) return false;
+    /* (the declaration holds the type the binding was declared with; a
+     * part of a destructuring `val` is a local as well, of the type of
+     * its place in the tuple) */
+    const Iron_Type *declared = NULL;
+    if (d->kind == IRON_NODE_VAL_DECL) {
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        if (!vd->is_global) declared = vd->declared_type;
+        if (declared && vd->binding_count > 0) {
+            const Iron_Type *whole = declared;
+            declared = NULL;
+            for (int i = 0; i < vd->binding_count && id->name; i++) {
+                if (!vd->binding_names[i] || strcmp(vd->binding_names[i], id->name) != 0) continue;
+                if (whole->kind == IRON_TYPE_TUPLE && i < whole->tuple.elem_count)
+                    declared = whole->tuple.elem_types[i];
+                break;
+            }
+        }
+    } else if (d->kind == IRON_NODE_VAR_DECL) {
+        const Iron_VarDecl *vd = (const Iron_VarDecl *)d;
+        if (!vd->is_global) declared = vd->declared_type;
+    }
+    return declared && declared->kind == IRON_TYPE_NULLABLE &&
+           iron_type_equals(declared->nullable.inner, id->resolved_type);
+}
+
 Iron_Param *iron_lent_parameter(Iron_Node *value) {
     if (!iron_type_lent_part(node_type(value))) return NULL;
     Iron_Node *root = value;
@@ -595,8 +626,12 @@ static bool captured_return_visit(Iron_Visitor *v, Iron_Node *n) {
     if (nc && t->kind == IRON_TYPE_NULLABLE && iron_type_is_shared_handle(strip_nullable(t)))
         return true;
     if (nc) {
-        /* (the type checker reports a nocopy object itself in a lambda) */
-        if (w->in_lambda && t == nc && nc->kind == IRON_TYPE_OBJECT) return true;
+        /* (the type checker reports a nocopy object itself in a lambda,
+         * but not a narrowed optional local, which moves where it is the
+         * function's own) */
+        if (w->in_lambda && t == nc && nc->kind == IRON_TYPE_OBJECT &&
+            !iron_narrowed_optional_local(value))
+            return true;
         iron_report_nocopy(w->c->diags, w->c->arena, value, value->span, t == nc, nc, "return",
                            "return a fresh value, or return a shared reference to share ownership");
         return true;
@@ -648,8 +683,9 @@ static void check_deferred_return(ListOwnCtx *c, Iron_Node *value) {
     const Iron_Type *nc = iron_type_nocopy_part(t);
     if (!nc) nc = iron_type_kept_nocopy_part(t);
     if (!nc) return;
-    /* (the type checker reports a nocopy object itself) */
-    if (t == nc && nc->kind == IRON_TYPE_OBJECT) return;
+    /* (the type checker reports a nocopy object itself, but not a narrowed
+     * optional local, which moves where no deferred block names it) */
+    if (t == nc && nc->kind == IRON_TYPE_OBJECT && !iron_narrowed_optional_local(value)) return;
     /* (an optional lock or channel is never destroyed, #1871: nothing is
      * dropped twice, and it moves as before) */
     if (t->kind == IRON_TYPE_NULLABLE && iron_type_is_shared_handle(strip_nullable(t))) return;

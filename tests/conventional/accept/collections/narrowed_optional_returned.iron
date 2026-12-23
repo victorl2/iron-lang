@@ -1,0 +1,2620 @@
+// An optional local that a null test narrowed is returned: `return o` moves
+// the binding to the caller, as it moves a local that is not optional
+// (#2752, #2162). The value is given to the caller once: a list is not
+// freed with the local, an interface value is not copied, and a `nocopy`
+// value has one owner and is dropped once. Kinds of value by ways of
+// reaching the return (a part of a destructuring `val` is such a local); each line of a `drop` block is printed once for
+// each value. A `var` that a deferred statement names does not move
+// (#2743): its list is taken and any other value is copied.
+
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Res {
+    val id: Int
+    drop { println("drop res {self.id}") }
+}
+nocopy object Tok {
+    val id: Int
+    drop { println("drop tok {self.id}") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Square impl Shape {
+    val side: Int
+    val label: String
+    readonly func area() -> Int { return self.side * self.side }
+    drop { println("drop square {self.side}") }
+}
+object Bag {
+    val items: [String]
+    val n: Int
+}
+object Wrap {
+    val t: Tok
+    val n: Int
+}
+func make(n: Int) -> Shape { return Square(n, name(n)) }
+enum Source {
+    Feed(String),
+    Order(Int),
+    System,
+}
+enum Hold {
+    Has(Tok),
+    Empty,
+}
+func show_source(s: Source) -> String {
+    match s {
+        Source.Feed(t) -> { return t }
+        Source.Order(n) -> { return "order {n}" }
+        Source.System -> { return "system" }
+    }
+}
+func show_hold(h: Hold) -> Int {
+    match h {
+        Hold.Has(t) -> { return t.id }
+        Hold.Empty -> { return 0 }
+    }
+}
+func mk_set(i: Int) -> Set[String] {
+    var s = Set[String]()
+    s.add(name(i))
+    return s
+}
+func counter(n: Int) -> func() -> Int {
+    val s = name(n)
+    return func() -> Int { return s.len() + n }
+}
+
+func mk_map(i: Int) -> Map[String, [String]] {
+    var m = Map[String, [String]]()
+    m.put("k", [name(i)])
+    return m
+}
+
+func get_list_string_then() -> [String] {
+    val o: [String]? = [name(1), name(10)]
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_list_string_then() {
+    val r = get_list_string_then()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func get_list_string_then_var() -> [String] {
+    var o: [String]? = null
+    o = [name(1), name(10)]
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_list_string_then_var() {
+    val r = get_list_string_then_var()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func get_list_string_early() -> [String] {
+    val o: [String]? = [name(1), name(10)]
+    if o == null { return [name(2), name(20)] }
+    return o
+}
+func use_list_string_early() {
+    val r = get_list_string_early()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func get_list_string_opt() -> [String]? {
+    val o: [String]? = [name(1), name(10)]
+    if o != null { return o }
+    return null
+}
+func use_list_string_opt() {
+    val r = get_list_string_opt()
+    if r != null { println("got {r.len()} {r[0]}") }
+    println("end")
+}
+
+func get_list_string_opt_early_var() -> [String]? {
+    var o: [String]? = null
+    o = [name(1), name(10)]
+    if o == null { return null }
+    return o
+}
+func use_list_string_opt_early_var() {
+    val r = get_list_string_opt_early_var()
+    if r != null { println("got {r.len()} {r[0]}") }
+    println("end")
+}
+
+func get_list_string_cleanup() -> [String] {
+    val extra = [name(9)]
+    val o: [String]? = [name(1), name(10)]
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return [name(2), name(20)]
+}
+func use_list_string_cleanup() {
+    val r = get_list_string_cleanup()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func get_list_string_defer_other() -> [String] {
+    defer println("deferred")
+    val o: [String]? = [name(1), name(10)]
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_list_string_defer_other() {
+    val r = get_list_string_defer_other()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func get_list_string_defer_named_val() -> [String] {
+    val o: [String]? = [name(1), name(10)]
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_list_string_defer_named_val() {
+    val r = get_list_string_defer_named_val()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func get_list_string_defer_named() -> [String] {
+    var o: [String]? = null
+    o = [name(1), name(10)]
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_list_string_defer_named() {
+    val r = get_list_string_defer_named()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func get_list_string_defer_writes() -> [String] {
+    var o: [String]? = null
+    o = [name(1), name(10)]
+    defer { o = [name(3), name(30)] }
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_list_string_defer_writes() {
+    val r = get_list_string_defer_writes()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func get_list_string_loop() -> [String] {
+    var o: [String]? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = [name(1), name(10)]
+        i += 1
+    }
+    return [name(2), name(20)]
+}
+func use_list_string_loop() {
+    val r = get_list_string_loop()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func get_list_string_reassigned() -> [String] {
+    var o: [String]? = [name(1), name(10)]
+    o = [name(4), name(40)]
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_list_string_reassigned() {
+    val r = get_list_string_reassigned()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func get_list_string_and_cond() -> [String] {
+    val o: [String]? = [name(1), name(10)]
+    val k = 3
+    if o != null and k > 2 { return o }
+    return [name(2), name(20)]
+}
+func use_list_string_and_cond() {
+    val r = get_list_string_and_cond()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func get_list_string_nested() -> [String] {
+    val o: [String]? = [name(1), name(10)]
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return [name(2), name(20)]
+}
+func use_list_string_nested() {
+    val r = get_list_string_nested()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func run_list_string_lambda_own(f: func() -> [String]) -> [String] { return f() }
+func get_list_string_lambda_own() -> [String] {
+    return run_list_string_lambda_own(func() -> [String] {
+        val o: [String]? = [name(1), name(10)]
+        if o != null { return o }
+        return [name(2), name(20)]
+    })
+}
+func use_list_string_lambda_own() {
+    val r = get_list_string_lambda_own()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func pair_list_string_destructured() -> ([String]?, Int) { return ([name(1), name(10)], 7) }
+func get_list_string_destructured() -> [String] {
+    val (o, n) = pair_list_string_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_list_string_destructured() {
+    val r = get_list_string_destructured()
+    println("got {r.len()} {r[0]}")
+    println("end")
+}
+
+func get_list_res_then() -> [Res] {
+    val o: [Res]? = [Res(1), Res(10)]
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_list_res_then() {
+    val r = get_list_res_then()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_res_then_var() -> [Res] {
+    var o: [Res]? = null
+    o = [Res(1), Res(10)]
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_list_res_then_var() {
+    val r = get_list_res_then_var()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_res_early() -> [Res] {
+    val o: [Res]? = [Res(1), Res(10)]
+    if o == null { return [Res(2), Res(20)] }
+    return o
+}
+func use_list_res_early() {
+    val r = get_list_res_early()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_res_opt() -> [Res]? {
+    val o: [Res]? = [Res(1), Res(10)]
+    if o != null { return o }
+    return null
+}
+func use_list_res_opt() {
+    val r = get_list_res_opt()
+    if r != null { println("got {r.len()} {r[0].id}") }
+    println("end")
+}
+
+func get_list_res_opt_early_var() -> [Res]? {
+    var o: [Res]? = null
+    o = [Res(1), Res(10)]
+    if o == null { return null }
+    return o
+}
+func use_list_res_opt_early_var() {
+    val r = get_list_res_opt_early_var()
+    if r != null { println("got {r.len()} {r[0].id}") }
+    println("end")
+}
+
+func get_list_res_cleanup() -> [Res] {
+    val extra = [name(9)]
+    val o: [Res]? = [Res(1), Res(10)]
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return [Res(2), Res(20)]
+}
+func use_list_res_cleanup() {
+    val r = get_list_res_cleanup()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_res_defer_other() -> [Res] {
+    defer println("deferred")
+    val o: [Res]? = [Res(1), Res(10)]
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_list_res_defer_other() {
+    val r = get_list_res_defer_other()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_res_defer_named_val() -> [Res] {
+    val o: [Res]? = [Res(1), Res(10)]
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_list_res_defer_named_val() {
+    val r = get_list_res_defer_named_val()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_res_defer_named() -> [Res] {
+    var o: [Res]? = null
+    o = [Res(1), Res(10)]
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_list_res_defer_named() {
+    val r = get_list_res_defer_named()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_res_defer_writes() -> [Res] {
+    var o: [Res]? = null
+    o = [Res(1), Res(10)]
+    defer { o = [Res(3), Res(30)] }
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_list_res_defer_writes() {
+    val r = get_list_res_defer_writes()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_res_loop() -> [Res] {
+    var o: [Res]? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = [Res(1), Res(10)]
+        i += 1
+    }
+    return [Res(2), Res(20)]
+}
+func use_list_res_loop() {
+    val r = get_list_res_loop()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_res_reassigned() -> [Res] {
+    var o: [Res]? = [Res(1), Res(10)]
+    o = [Res(4), Res(40)]
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_list_res_reassigned() {
+    val r = get_list_res_reassigned()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_res_and_cond() -> [Res] {
+    val o: [Res]? = [Res(1), Res(10)]
+    val k = 3
+    if o != null and k > 2 { return o }
+    return [Res(2), Res(20)]
+}
+func use_list_res_and_cond() {
+    val r = get_list_res_and_cond()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_res_nested() -> [Res] {
+    val o: [Res]? = [Res(1), Res(10)]
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return [Res(2), Res(20)]
+}
+func use_list_res_nested() {
+    val r = get_list_res_nested()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func run_list_res_lambda_own(f: func() -> [Res]) -> [Res] { return f() }
+func get_list_res_lambda_own() -> [Res] {
+    return run_list_res_lambda_own(func() -> [Res] {
+        val o: [Res]? = [Res(1), Res(10)]
+        if o != null { return o }
+        return [Res(2), Res(20)]
+    })
+}
+func use_list_res_lambda_own() {
+    val r = get_list_res_lambda_own()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func pair_list_res_destructured() -> ([Res]?, Int) { return ([Res(1), Res(10)], 7) }
+func get_list_res_destructured() -> [Res] {
+    val (o, n) = pair_list_res_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_list_res_destructured() {
+    val r = get_list_res_destructured()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_tok_then() -> [Tok] {
+    val o: [Tok]? = [Tok(1)]
+    if o != null { return o }
+    return [Tok(2)]
+}
+func use_list_tok_then() {
+    val r = get_list_tok_then()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_tok_then_var() -> [Tok] {
+    var o: [Tok]? = null
+    o = [Tok(1)]
+    if o != null { return o }
+    return [Tok(2)]
+}
+func use_list_tok_then_var() {
+    val r = get_list_tok_then_var()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_tok_early() -> [Tok] {
+    val o: [Tok]? = [Tok(1)]
+    if o == null { return [Tok(2)] }
+    return o
+}
+func use_list_tok_early() {
+    val r = get_list_tok_early()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_tok_opt() -> [Tok]? {
+    val o: [Tok]? = [Tok(1)]
+    if o != null { return o }
+    return null
+}
+func use_list_tok_opt() {
+    val r = get_list_tok_opt()
+    if r != null { println("got {r.len()} {r[0].id}") }
+    println("end")
+}
+
+func get_list_tok_opt_early_var() -> [Tok]? {
+    var o: [Tok]? = null
+    o = [Tok(1)]
+    if o == null { return null }
+    return o
+}
+func use_list_tok_opt_early_var() {
+    val r = get_list_tok_opt_early_var()
+    if r != null { println("got {r.len()} {r[0].id}") }
+    println("end")
+}
+
+func get_list_tok_cleanup() -> [Tok] {
+    val extra = [name(9)]
+    val o: [Tok]? = [Tok(1)]
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return [Tok(2)]
+}
+func use_list_tok_cleanup() {
+    val r = get_list_tok_cleanup()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_tok_defer_other() -> [Tok] {
+    defer println("deferred")
+    val o: [Tok]? = [Tok(1)]
+    if o != null { return o }
+    return [Tok(2)]
+}
+func use_list_tok_defer_other() {
+    val r = get_list_tok_defer_other()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_tok_defer_named_val() -> [Tok] {
+    val o: [Tok]? = [Tok(1)]
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return [Tok(2)]
+}
+func use_list_tok_defer_named_val() {
+    val r = get_list_tok_defer_named_val()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_tok_defer_named() -> [Tok] {
+    var o: [Tok]? = null
+    o = [Tok(1)]
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return [Tok(2)]
+}
+func use_list_tok_defer_named() {
+    val r = get_list_tok_defer_named()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_tok_defer_writes() -> [Tok] {
+    var o: [Tok]? = null
+    o = [Tok(1)]
+    defer { o = [Tok(3)] }
+    if o != null { return o }
+    return [Tok(2)]
+}
+func use_list_tok_defer_writes() {
+    val r = get_list_tok_defer_writes()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_tok_loop() -> [Tok] {
+    var o: [Tok]? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = [Tok(1)]
+        i += 1
+    }
+    return [Tok(2)]
+}
+func use_list_tok_loop() {
+    val r = get_list_tok_loop()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_tok_reassigned() -> [Tok] {
+    var o: [Tok]? = [Tok(1)]
+    o = [Tok(4)]
+    if o != null { return o }
+    return [Tok(2)]
+}
+func use_list_tok_reassigned() {
+    val r = get_list_tok_reassigned()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_tok_and_cond() -> [Tok] {
+    val o: [Tok]? = [Tok(1)]
+    val k = 3
+    if o != null and k > 2 { return o }
+    return [Tok(2)]
+}
+func use_list_tok_and_cond() {
+    val r = get_list_tok_and_cond()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_tok_nested() -> [Tok] {
+    val o: [Tok]? = [Tok(1)]
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return [Tok(2)]
+}
+func use_list_tok_nested() {
+    val r = get_list_tok_nested()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func run_list_tok_lambda_own(f: func() -> [Tok]) -> [Tok] { return f() }
+func get_list_tok_lambda_own() -> [Tok] {
+    return run_list_tok_lambda_own(func() -> [Tok] {
+        val o: [Tok]? = [Tok(1)]
+        if o != null { return o }
+        return [Tok(2)]
+    })
+}
+func use_list_tok_lambda_own() {
+    val r = get_list_tok_lambda_own()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func pair_list_tok_destructured() -> ([Tok]?, Int) { return ([Tok(1)], 7) }
+func get_list_tok_destructured() -> [Tok] {
+    val (o, n) = pair_list_tok_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return [Tok(2)]
+}
+func use_list_tok_destructured() {
+    val r = get_list_tok_destructured()
+    println("got {r.len()} {r[0].id}")
+    println("end")
+}
+
+func get_list_list_then() -> [[String]] {
+    val o: [[String]]? = [[name(1)]]
+    if o != null { return o }
+    return [[name(2)]]
+}
+func use_list_list_then() {
+    val r = get_list_list_then()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func get_list_list_then_var() -> [[String]] {
+    var o: [[String]]? = null
+    o = [[name(1)]]
+    if o != null { return o }
+    return [[name(2)]]
+}
+func use_list_list_then_var() {
+    val r = get_list_list_then_var()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func get_list_list_early() -> [[String]] {
+    val o: [[String]]? = [[name(1)]]
+    if o == null { return [[name(2)]] }
+    return o
+}
+func use_list_list_early() {
+    val r = get_list_list_early()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func get_list_list_opt() -> [[String]]? {
+    val o: [[String]]? = [[name(1)]]
+    if o != null { return o }
+    return null
+}
+func use_list_list_opt() {
+    val r = get_list_list_opt()
+    if r != null { println("got {r.len()} {r[0][0]}") }
+    println("end")
+}
+
+func get_list_list_opt_early_var() -> [[String]]? {
+    var o: [[String]]? = null
+    o = [[name(1)]]
+    if o == null { return null }
+    return o
+}
+func use_list_list_opt_early_var() {
+    val r = get_list_list_opt_early_var()
+    if r != null { println("got {r.len()} {r[0][0]}") }
+    println("end")
+}
+
+func get_list_list_cleanup() -> [[String]] {
+    val extra = [name(9)]
+    val o: [[String]]? = [[name(1)]]
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return [[name(2)]]
+}
+func use_list_list_cleanup() {
+    val r = get_list_list_cleanup()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func get_list_list_defer_other() -> [[String]] {
+    defer println("deferred")
+    val o: [[String]]? = [[name(1)]]
+    if o != null { return o }
+    return [[name(2)]]
+}
+func use_list_list_defer_other() {
+    val r = get_list_list_defer_other()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func get_list_list_defer_named_val() -> [[String]] {
+    val o: [[String]]? = [[name(1)]]
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return [[name(2)]]
+}
+func use_list_list_defer_named_val() {
+    val r = get_list_list_defer_named_val()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func get_list_list_defer_named() -> [[String]] {
+    var o: [[String]]? = null
+    o = [[name(1)]]
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return [[name(2)]]
+}
+func use_list_list_defer_named() {
+    val r = get_list_list_defer_named()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func get_list_list_defer_writes() -> [[String]] {
+    var o: [[String]]? = null
+    o = [[name(1)]]
+    defer { o = [[name(3)]] }
+    if o != null { return o }
+    return [[name(2)]]
+}
+func use_list_list_defer_writes() {
+    val r = get_list_list_defer_writes()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func get_list_list_loop() -> [[String]] {
+    var o: [[String]]? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = [[name(1)]]
+        i += 1
+    }
+    return [[name(2)]]
+}
+func use_list_list_loop() {
+    val r = get_list_list_loop()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func get_list_list_reassigned() -> [[String]] {
+    var o: [[String]]? = [[name(1)]]
+    o = [[name(4)]]
+    if o != null { return o }
+    return [[name(2)]]
+}
+func use_list_list_reassigned() {
+    val r = get_list_list_reassigned()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func get_list_list_and_cond() -> [[String]] {
+    val o: [[String]]? = [[name(1)]]
+    val k = 3
+    if o != null and k > 2 { return o }
+    return [[name(2)]]
+}
+func use_list_list_and_cond() {
+    val r = get_list_list_and_cond()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func get_list_list_nested() -> [[String]] {
+    val o: [[String]]? = [[name(1)]]
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return [[name(2)]]
+}
+func use_list_list_nested() {
+    val r = get_list_list_nested()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func run_list_list_lambda_own(f: func() -> [[String]]) -> [[String]] { return f() }
+func get_list_list_lambda_own() -> [[String]] {
+    return run_list_list_lambda_own(func() -> [[String]] {
+        val o: [[String]]? = [[name(1)]]
+        if o != null { return o }
+        return [[name(2)]]
+    })
+}
+func use_list_list_lambda_own() {
+    val r = get_list_list_lambda_own()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func pair_list_list_destructured() -> ([[String]]?, Int) { return ([[name(1)]], 7) }
+func get_list_list_destructured() -> [[String]] {
+    val (o, n) = pair_list_list_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return [[name(2)]]
+}
+func use_list_list_destructured() {
+    val r = get_list_list_destructured()
+    println("got {r.len()} {r[0][0]}")
+    println("end")
+}
+
+func get_tuple_then() -> ([String], Int) {
+    val o: ([String], Int)? = ([name(1)], 1)
+    if o != null { return o }
+    return ([name(2)], 2)
+}
+func use_tuple_then() {
+    val (ra, rb) = get_tuple_then()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_then_var() -> ([String], Int) {
+    var o: ([String], Int)? = null
+    o = ([name(1)], 1)
+    if o != null { return o }
+    return ([name(2)], 2)
+}
+func use_tuple_then_var() {
+    val (ra, rb) = get_tuple_then_var()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_early() -> ([String], Int) {
+    val o: ([String], Int)? = ([name(1)], 1)
+    if o == null { return ([name(2)], 2) }
+    return o
+}
+func use_tuple_early() {
+    val (ra, rb) = get_tuple_early()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_opt() -> ([String], Int)? {
+    val o: ([String], Int)? = ([name(1)], 1)
+    if o != null { return o }
+    return null
+}
+func use_tuple_opt() {
+    val r = get_tuple_opt()
+    println("got {r != null}")
+    println("end")
+}
+
+func get_tuple_opt_early_var() -> ([String], Int)? {
+    var o: ([String], Int)? = null
+    o = ([name(1)], 1)
+    if o == null { return null }
+    return o
+}
+func use_tuple_opt_early_var() {
+    val r = get_tuple_opt_early_var()
+    println("got {r != null}")
+    println("end")
+}
+
+func get_tuple_cleanup() -> ([String], Int) {
+    val extra = [name(9)]
+    val o: ([String], Int)? = ([name(1)], 1)
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return ([name(2)], 2)
+}
+func use_tuple_cleanup() {
+    val (ra, rb) = get_tuple_cleanup()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_defer_other() -> ([String], Int) {
+    defer println("deferred")
+    val o: ([String], Int)? = ([name(1)], 1)
+    if o != null { return o }
+    return ([name(2)], 2)
+}
+func use_tuple_defer_other() {
+    val (ra, rb) = get_tuple_defer_other()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_defer_named_val() -> ([String], Int) {
+    val o: ([String], Int)? = ([name(1)], 1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return ([name(2)], 2)
+}
+func use_tuple_defer_named_val() {
+    val (ra, rb) = get_tuple_defer_named_val()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_defer_named() -> ([String], Int) {
+    var o: ([String], Int)? = null
+    o = ([name(1)], 1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return ([name(2)], 2)
+}
+func use_tuple_defer_named() {
+    val (ra, rb) = get_tuple_defer_named()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_defer_writes() -> ([String], Int) {
+    var o: ([String], Int)? = null
+    o = ([name(1)], 1)
+    defer { o = ([name(3)], 3) }
+    if o != null { return o }
+    return ([name(2)], 2)
+}
+func use_tuple_defer_writes() {
+    val (ra, rb) = get_tuple_defer_writes()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_loop() -> ([String], Int) {
+    var o: ([String], Int)? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = ([name(1)], 1)
+        i += 1
+    }
+    return ([name(2)], 2)
+}
+func use_tuple_loop() {
+    val (ra, rb) = get_tuple_loop()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_reassigned() -> ([String], Int) {
+    var o: ([String], Int)? = ([name(1)], 1)
+    o = ([name(4)], 4)
+    if o != null { return o }
+    return ([name(2)], 2)
+}
+func use_tuple_reassigned() {
+    val (ra, rb) = get_tuple_reassigned()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_and_cond() -> ([String], Int) {
+    val o: ([String], Int)? = ([name(1)], 1)
+    val k = 3
+    if o != null and k > 2 { return o }
+    return ([name(2)], 2)
+}
+func use_tuple_and_cond() {
+    val (ra, rb) = get_tuple_and_cond()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_nested() -> ([String], Int) {
+    val o: ([String], Int)? = ([name(1)], 1)
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return ([name(2)], 2)
+}
+func use_tuple_nested() {
+    val (ra, rb) = get_tuple_nested()
+    println("got {rb}")
+    println("end")
+}
+
+func run_tuple_lambda_own(f: func() -> ([String], Int)) -> ([String], Int) { return f() }
+func get_tuple_lambda_own() -> ([String], Int) {
+    return run_tuple_lambda_own(func() -> ([String], Int) {
+        val o: ([String], Int)? = ([name(1)], 1)
+        if o != null { return o }
+        return ([name(2)], 2)
+    })
+}
+func use_tuple_lambda_own() {
+    val (ra, rb) = get_tuple_lambda_own()
+    println("got {rb}")
+    println("end")
+}
+
+func pair_tuple_destructured() -> (([String], Int)?, Int) { return (([name(1)], 1), 7) }
+func get_tuple_destructured() -> ([String], Int) {
+    val (o, n) = pair_tuple_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return ([name(2)], 2)
+}
+func use_tuple_destructured() {
+    val (ra, rb) = get_tuple_destructured()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_tok_then() -> (Tok, Int) {
+    val o: (Tok, Int)? = (Tok(1), 1)
+    if o != null { return o }
+    return (Tok(2), 2)
+}
+func use_tuple_tok_then() {
+    val (ra, rb) = get_tuple_tok_then()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_tok_then_var() -> (Tok, Int) {
+    var o: (Tok, Int)? = null
+    o = (Tok(1), 1)
+    if o != null { return o }
+    return (Tok(2), 2)
+}
+func use_tuple_tok_then_var() {
+    val (ra, rb) = get_tuple_tok_then_var()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_tok_early() -> (Tok, Int) {
+    val o: (Tok, Int)? = (Tok(1), 1)
+    if o == null { return (Tok(2), 2) }
+    return o
+}
+func use_tuple_tok_early() {
+    val (ra, rb) = get_tuple_tok_early()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_tok_opt() -> (Tok, Int)? {
+    val o: (Tok, Int)? = (Tok(1), 1)
+    if o != null { return o }
+    return null
+}
+func use_tuple_tok_opt() {
+    val r = get_tuple_tok_opt()
+    println("got {r != null}")
+    println("end")
+}
+
+func get_tuple_tok_opt_early_var() -> (Tok, Int)? {
+    var o: (Tok, Int)? = null
+    o = (Tok(1), 1)
+    if o == null { return null }
+    return o
+}
+func use_tuple_tok_opt_early_var() {
+    val r = get_tuple_tok_opt_early_var()
+    println("got {r != null}")
+    println("end")
+}
+
+func get_tuple_tok_cleanup() -> (Tok, Int) {
+    val extra = [name(9)]
+    val o: (Tok, Int)? = (Tok(1), 1)
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return (Tok(2), 2)
+}
+func use_tuple_tok_cleanup() {
+    val (ra, rb) = get_tuple_tok_cleanup()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_tok_defer_other() -> (Tok, Int) {
+    defer println("deferred")
+    val o: (Tok, Int)? = (Tok(1), 1)
+    if o != null { return o }
+    return (Tok(2), 2)
+}
+func use_tuple_tok_defer_other() {
+    val (ra, rb) = get_tuple_tok_defer_other()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_tok_defer_named_val() -> (Tok, Int) {
+    val o: (Tok, Int)? = (Tok(1), 1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return (Tok(2), 2)
+}
+func use_tuple_tok_defer_named_val() {
+    val (ra, rb) = get_tuple_tok_defer_named_val()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_tok_loop() -> (Tok, Int) {
+    var o: (Tok, Int)? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = (Tok(1), 1)
+        i += 1
+    }
+    return (Tok(2), 2)
+}
+func use_tuple_tok_loop() {
+    val (ra, rb) = get_tuple_tok_loop()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_tok_reassigned() -> (Tok, Int) {
+    var o: (Tok, Int)? = (Tok(1), 1)
+    o = (Tok(4), 4)
+    if o != null { return o }
+    return (Tok(2), 2)
+}
+func use_tuple_tok_reassigned() {
+    val (ra, rb) = get_tuple_tok_reassigned()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_tok_and_cond() -> (Tok, Int) {
+    val o: (Tok, Int)? = (Tok(1), 1)
+    val k = 3
+    if o != null and k > 2 { return o }
+    return (Tok(2), 2)
+}
+func use_tuple_tok_and_cond() {
+    val (ra, rb) = get_tuple_tok_and_cond()
+    println("got {rb}")
+    println("end")
+}
+
+func get_tuple_tok_nested() -> (Tok, Int) {
+    val o: (Tok, Int)? = (Tok(1), 1)
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return (Tok(2), 2)
+}
+func use_tuple_tok_nested() {
+    val (ra, rb) = get_tuple_tok_nested()
+    println("got {rb}")
+    println("end")
+}
+
+func run_tuple_tok_lambda_own(f: func() -> (Tok, Int)) -> (Tok, Int) { return f() }
+func get_tuple_tok_lambda_own() -> (Tok, Int) {
+    return run_tuple_tok_lambda_own(func() -> (Tok, Int) {
+        val o: (Tok, Int)? = (Tok(1), 1)
+        if o != null { return o }
+        return (Tok(2), 2)
+    })
+}
+func use_tuple_tok_lambda_own() {
+    val (ra, rb) = get_tuple_tok_lambda_own()
+    println("got {rb}")
+    println("end")
+}
+
+func pair_tuple_tok_destructured() -> ((Tok, Int)?, Int) { return ((Tok(1), 1), 7) }
+func get_tuple_tok_destructured() -> (Tok, Int) {
+    val (o, n) = pair_tuple_tok_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return (Tok(2), 2)
+}
+func use_tuple_tok_destructured() {
+    val (ra, rb) = get_tuple_tok_destructured()
+    println("got {rb}")
+    println("end")
+}
+
+func get_string_then() -> String {
+    val o: String? = name(1)
+    if o != null { return o }
+    return name(2)
+}
+func use_string_then() {
+    val r = get_string_then()
+    println("got {r}")
+    println("end")
+}
+
+func get_string_then_var() -> String {
+    var o: String? = null
+    o = name(1)
+    if o != null { return o }
+    return name(2)
+}
+func use_string_then_var() {
+    val r = get_string_then_var()
+    println("got {r}")
+    println("end")
+}
+
+func get_string_early() -> String {
+    val o: String? = name(1)
+    if o == null { return name(2) }
+    return o
+}
+func use_string_early() {
+    val r = get_string_early()
+    println("got {r}")
+    println("end")
+}
+
+func get_string_opt() -> String? {
+    val o: String? = name(1)
+    if o != null { return o }
+    return null
+}
+func use_string_opt() {
+    val r = get_string_opt()
+    if r != null { println("got {r}") }
+    println("end")
+}
+
+func get_string_opt_early_var() -> String? {
+    var o: String? = null
+    o = name(1)
+    if o == null { return null }
+    return o
+}
+func use_string_opt_early_var() {
+    val r = get_string_opt_early_var()
+    if r != null { println("got {r}") }
+    println("end")
+}
+
+func get_string_cleanup() -> String {
+    val extra = [name(9)]
+    val o: String? = name(1)
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return name(2)
+}
+func use_string_cleanup() {
+    val r = get_string_cleanup()
+    println("got {r}")
+    println("end")
+}
+
+func get_string_defer_other() -> String {
+    defer println("deferred")
+    val o: String? = name(1)
+    if o != null { return o }
+    return name(2)
+}
+func use_string_defer_other() {
+    val r = get_string_defer_other()
+    println("got {r}")
+    println("end")
+}
+
+func get_string_defer_named_val() -> String {
+    val o: String? = name(1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return name(2)
+}
+func use_string_defer_named_val() {
+    val r = get_string_defer_named_val()
+    println("got {r}")
+    println("end")
+}
+
+func get_string_defer_named() -> String {
+    var o: String? = null
+    o = name(1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return name(2)
+}
+func use_string_defer_named() {
+    val r = get_string_defer_named()
+    println("got {r}")
+    println("end")
+}
+
+func get_string_defer_writes() -> String {
+    var o: String? = null
+    o = name(1)
+    defer { o = name(3) }
+    if o != null { return o }
+    return name(2)
+}
+func use_string_defer_writes() {
+    val r = get_string_defer_writes()
+    println("got {r}")
+    println("end")
+}
+
+func get_string_loop() -> String {
+    var o: String? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = name(1)
+        i += 1
+    }
+    return name(2)
+}
+func use_string_loop() {
+    val r = get_string_loop()
+    println("got {r}")
+    println("end")
+}
+
+func get_string_reassigned() -> String {
+    var o: String? = name(1)
+    o = name(4)
+    if o != null { return o }
+    return name(2)
+}
+func use_string_reassigned() {
+    val r = get_string_reassigned()
+    println("got {r}")
+    println("end")
+}
+
+func get_string_and_cond() -> String {
+    val o: String? = name(1)
+    val k = 3
+    if o != null and k > 2 { return o }
+    return name(2)
+}
+func use_string_and_cond() {
+    val r = get_string_and_cond()
+    println("got {r}")
+    println("end")
+}
+
+func get_string_nested() -> String {
+    val o: String? = name(1)
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return name(2)
+}
+func use_string_nested() {
+    val r = get_string_nested()
+    println("got {r}")
+    println("end")
+}
+
+func run_string_lambda_own(f: func() -> String) -> String { return f() }
+func get_string_lambda_own() -> String {
+    return run_string_lambda_own(func() -> String {
+        val o: String? = name(1)
+        if o != null { return o }
+        return name(2)
+    })
+}
+func use_string_lambda_own() {
+    val r = get_string_lambda_own()
+    println("got {r}")
+    println("end")
+}
+
+func pair_string_destructured() -> (String?, Int) { return (name(1), 7) }
+func get_string_destructured() -> String {
+    val (o, n) = pair_string_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return name(2)
+}
+func use_string_destructured() {
+    val r = get_string_destructured()
+    println("got {r}")
+    println("end")
+}
+
+func get_map_then() -> Map[String, [String]] {
+    val o: Map[String, [String]]? = mk_map(1)
+    if o != null { return o }
+    return mk_map(2)
+}
+func use_map_then() {
+    val r = get_map_then()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_map_then_var() -> Map[String, [String]] {
+    var o: Map[String, [String]]? = null
+    o = mk_map(1)
+    if o != null { return o }
+    return mk_map(2)
+}
+func use_map_then_var() {
+    val r = get_map_then_var()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_map_early() -> Map[String, [String]] {
+    val o: Map[String, [String]]? = mk_map(1)
+    if o == null { return mk_map(2) }
+    return o
+}
+func use_map_early() {
+    val r = get_map_early()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_map_opt() -> Map[String, [String]]? {
+    val o: Map[String, [String]]? = mk_map(1)
+    if o != null { return o }
+    return null
+}
+func use_map_opt() {
+    val r = get_map_opt()
+    if r != null { println("got {r.len()}") }
+    println("end")
+}
+
+func get_map_opt_early_var() -> Map[String, [String]]? {
+    var o: Map[String, [String]]? = null
+    o = mk_map(1)
+    if o == null { return null }
+    return o
+}
+func use_map_opt_early_var() {
+    val r = get_map_opt_early_var()
+    if r != null { println("got {r.len()}") }
+    println("end")
+}
+
+func get_map_cleanup() -> Map[String, [String]] {
+    val extra = [name(9)]
+    val o: Map[String, [String]]? = mk_map(1)
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return mk_map(2)
+}
+func use_map_cleanup() {
+    val r = get_map_cleanup()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_map_defer_other() -> Map[String, [String]] {
+    defer println("deferred")
+    val o: Map[String, [String]]? = mk_map(1)
+    if o != null { return o }
+    return mk_map(2)
+}
+func use_map_defer_other() {
+    val r = get_map_defer_other()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_map_defer_named_val() -> Map[String, [String]] {
+    val o: Map[String, [String]]? = mk_map(1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return mk_map(2)
+}
+func use_map_defer_named_val() {
+    val r = get_map_defer_named_val()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_map_defer_named() -> Map[String, [String]] {
+    var o: Map[String, [String]]? = null
+    o = mk_map(1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return mk_map(2)
+}
+func use_map_defer_named() {
+    val r = get_map_defer_named()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_map_defer_writes() -> Map[String, [String]] {
+    var o: Map[String, [String]]? = null
+    o = mk_map(1)
+    defer { o = mk_map(3) }
+    if o != null { return o }
+    return mk_map(2)
+}
+func use_map_defer_writes() {
+    val r = get_map_defer_writes()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_map_loop() -> Map[String, [String]] {
+    var o: Map[String, [String]]? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = mk_map(1)
+        i += 1
+    }
+    return mk_map(2)
+}
+func use_map_loop() {
+    val r = get_map_loop()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_map_reassigned() -> Map[String, [String]] {
+    var o: Map[String, [String]]? = mk_map(1)
+    o = mk_map(4)
+    if o != null { return o }
+    return mk_map(2)
+}
+func use_map_reassigned() {
+    val r = get_map_reassigned()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_map_and_cond() -> Map[String, [String]] {
+    val o: Map[String, [String]]? = mk_map(1)
+    val k = 3
+    if o != null and k > 2 { return o }
+    return mk_map(2)
+}
+func use_map_and_cond() {
+    val r = get_map_and_cond()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_map_nested() -> Map[String, [String]] {
+    val o: Map[String, [String]]? = mk_map(1)
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return mk_map(2)
+}
+func use_map_nested() {
+    val r = get_map_nested()
+    println("got {r.len()}")
+    println("end")
+}
+
+func run_map_lambda_own(f: func() -> Map[String, [String]]) -> Map[String, [String]] { return f() }
+func get_map_lambda_own() -> Map[String, [String]] {
+    return run_map_lambda_own(func() -> Map[String, [String]] {
+        val o: Map[String, [String]]? = mk_map(1)
+        if o != null { return o }
+        return mk_map(2)
+    })
+}
+func use_map_lambda_own() {
+    val r = get_map_lambda_own()
+    println("got {r.len()}")
+    println("end")
+}
+
+func pair_map_destructured() -> (Map[String, [String]]?, Int) { return (mk_map(1), 7) }
+func get_map_destructured() -> Map[String, [String]] {
+    val (o, n) = pair_map_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return mk_map(2)
+}
+func use_map_destructured() {
+    val r = get_map_destructured()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_set_then() -> Set[String] {
+    val o: Set[String]? = mk_set(1)
+    if o != null { return o }
+    return mk_set(2)
+}
+func use_set_then() {
+    val r = get_set_then()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_set_then_var() -> Set[String] {
+    var o: Set[String]? = null
+    o = mk_set(1)
+    if o != null { return o }
+    return mk_set(2)
+}
+func use_set_then_var() {
+    val r = get_set_then_var()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_set_early() -> Set[String] {
+    val o: Set[String]? = mk_set(1)
+    if o == null { return mk_set(2) }
+    return o
+}
+func use_set_early() {
+    val r = get_set_early()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_set_opt() -> Set[String]? {
+    val o: Set[String]? = mk_set(1)
+    if o != null { return o }
+    return null
+}
+func use_set_opt() {
+    val r = get_set_opt()
+    if r != null { println("got {r.len()}") }
+    println("end")
+}
+
+func get_set_opt_early_var() -> Set[String]? {
+    var o: Set[String]? = null
+    o = mk_set(1)
+    if o == null { return null }
+    return o
+}
+func use_set_opt_early_var() {
+    val r = get_set_opt_early_var()
+    if r != null { println("got {r.len()}") }
+    println("end")
+}
+
+func get_set_cleanup() -> Set[String] {
+    val extra = [name(9)]
+    val o: Set[String]? = mk_set(1)
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return mk_set(2)
+}
+func use_set_cleanup() {
+    val r = get_set_cleanup()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_set_defer_other() -> Set[String] {
+    defer println("deferred")
+    val o: Set[String]? = mk_set(1)
+    if o != null { return o }
+    return mk_set(2)
+}
+func use_set_defer_other() {
+    val r = get_set_defer_other()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_set_defer_named_val() -> Set[String] {
+    val o: Set[String]? = mk_set(1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return mk_set(2)
+}
+func use_set_defer_named_val() {
+    val r = get_set_defer_named_val()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_set_defer_named() -> Set[String] {
+    var o: Set[String]? = null
+    o = mk_set(1)
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return mk_set(2)
+}
+func use_set_defer_named() {
+    val r = get_set_defer_named()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_set_defer_writes() -> Set[String] {
+    var o: Set[String]? = null
+    o = mk_set(1)
+    defer { o = mk_set(3) }
+    if o != null { return o }
+    return mk_set(2)
+}
+func use_set_defer_writes() {
+    val r = get_set_defer_writes()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_set_loop() -> Set[String] {
+    var o: Set[String]? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = mk_set(1)
+        i += 1
+    }
+    return mk_set(2)
+}
+func use_set_loop() {
+    val r = get_set_loop()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_set_reassigned() -> Set[String] {
+    var o: Set[String]? = mk_set(1)
+    o = mk_set(4)
+    if o != null { return o }
+    return mk_set(2)
+}
+func use_set_reassigned() {
+    val r = get_set_reassigned()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_set_and_cond() -> Set[String] {
+    val o: Set[String]? = mk_set(1)
+    val k = 3
+    if o != null and k > 2 { return o }
+    return mk_set(2)
+}
+func use_set_and_cond() {
+    val r = get_set_and_cond()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_set_nested() -> Set[String] {
+    val o: Set[String]? = mk_set(1)
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return mk_set(2)
+}
+func use_set_nested() {
+    val r = get_set_nested()
+    println("got {r.len()}")
+    println("end")
+}
+
+func run_set_lambda_own(f: func() -> Set[String]) -> Set[String] { return f() }
+func get_set_lambda_own() -> Set[String] {
+    return run_set_lambda_own(func() -> Set[String] {
+        val o: Set[String]? = mk_set(1)
+        if o != null { return o }
+        return mk_set(2)
+    })
+}
+func use_set_lambda_own() {
+    val r = get_set_lambda_own()
+    println("got {r.len()}")
+    println("end")
+}
+
+func pair_set_destructured() -> (Set[String]?, Int) { return (mk_set(1), 7) }
+func get_set_destructured() -> Set[String] {
+    val (o, n) = pair_set_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return mk_set(2)
+}
+func use_set_destructured() {
+    val r = get_set_destructured()
+    println("got {r.len()}")
+    println("end")
+}
+
+func get_farr_then() -> [String; 2] {
+    val o: [String; 2]? = [name(1), name(10)]
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_farr_then() {
+    val r = get_farr_then()
+    println("got {r[0]}")
+    println("end")
+}
+
+func get_farr_then_var() -> [String; 2] {
+    var o: [String; 2]? = null
+    o = [name(1), name(10)]
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_farr_then_var() {
+    val r = get_farr_then_var()
+    println("got {r[0]}")
+    println("end")
+}
+
+func get_farr_early() -> [String; 2] {
+    val o: [String; 2]? = [name(1), name(10)]
+    if o == null { return [name(2), name(20)] }
+    return o
+}
+func use_farr_early() {
+    val r = get_farr_early()
+    println("got {r[0]}")
+    println("end")
+}
+
+func get_farr_opt() -> [String; 2]? {
+    val o: [String; 2]? = [name(1), name(10)]
+    if o != null { return o }
+    return null
+}
+func use_farr_opt() {
+    val r = get_farr_opt()
+    if r != null { println("got {r[0]}") }
+    println("end")
+}
+
+func get_farr_opt_early_var() -> [String; 2]? {
+    var o: [String; 2]? = null
+    o = [name(1), name(10)]
+    if o == null { return null }
+    return o
+}
+func use_farr_opt_early_var() {
+    val r = get_farr_opt_early_var()
+    if r != null { println("got {r[0]}") }
+    println("end")
+}
+
+func get_farr_cleanup() -> [String; 2] {
+    val extra = [name(9)]
+    val o: [String; 2]? = [name(1), name(10)]
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return [name(2), name(20)]
+}
+func use_farr_cleanup() {
+    val r = get_farr_cleanup()
+    println("got {r[0]}")
+    println("end")
+}
+
+func get_farr_defer_other() -> [String; 2] {
+    defer println("deferred")
+    val o: [String; 2]? = [name(1), name(10)]
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_farr_defer_other() {
+    val r = get_farr_defer_other()
+    println("got {r[0]}")
+    println("end")
+}
+
+func get_farr_defer_named_val() -> [String; 2] {
+    val o: [String; 2]? = [name(1), name(10)]
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_farr_defer_named_val() {
+    val r = get_farr_defer_named_val()
+    println("got {r[0]}")
+    println("end")
+}
+
+func get_farr_defer_named() -> [String; 2] {
+    var o: [String; 2]? = null
+    o = [name(1), name(10)]
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_farr_defer_named() {
+    val r = get_farr_defer_named()
+    println("got {r[0]}")
+    println("end")
+}
+
+func get_farr_defer_writes() -> [String; 2] {
+    var o: [String; 2]? = null
+    o = [name(1), name(10)]
+    defer { o = [name(3), name(30)] }
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_farr_defer_writes() {
+    val r = get_farr_defer_writes()
+    println("got {r[0]}")
+    println("end")
+}
+
+func get_farr_loop() -> [String; 2] {
+    var o: [String; 2]? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = [name(1), name(10)]
+        i += 1
+    }
+    return [name(2), name(20)]
+}
+func use_farr_loop() {
+    val r = get_farr_loop()
+    println("got {r[0]}")
+    println("end")
+}
+
+func get_farr_reassigned() -> [String; 2] {
+    var o: [String; 2]? = [name(1), name(10)]
+    o = [name(4), name(40)]
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_farr_reassigned() {
+    val r = get_farr_reassigned()
+    println("got {r[0]}")
+    println("end")
+}
+
+func get_farr_and_cond() -> [String; 2] {
+    val o: [String; 2]? = [name(1), name(10)]
+    val k = 3
+    if o != null and k > 2 { return o }
+    return [name(2), name(20)]
+}
+func use_farr_and_cond() {
+    val r = get_farr_and_cond()
+    println("got {r[0]}")
+    println("end")
+}
+
+func get_farr_nested() -> [String; 2] {
+    val o: [String; 2]? = [name(1), name(10)]
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return [name(2), name(20)]
+}
+func use_farr_nested() {
+    val r = get_farr_nested()
+    println("got {r[0]}")
+    println("end")
+}
+
+func run_farr_lambda_own(f: func() -> [String; 2]) -> [String; 2] { return f() }
+func get_farr_lambda_own() -> [String; 2] {
+    return run_farr_lambda_own(func() -> [String; 2] {
+        val o: [String; 2]? = [name(1), name(10)]
+        if o != null { return o }
+        return [name(2), name(20)]
+    })
+}
+func use_farr_lambda_own() {
+    val r = get_farr_lambda_own()
+    println("got {r[0]}")
+    println("end")
+}
+
+func pair_farr_destructured() -> ([String; 2]?, Int) { return ([name(1), name(10)], 7) }
+func get_farr_destructured() -> [String; 2] {
+    val (o, n) = pair_farr_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return [name(2), name(20)]
+}
+func use_farr_destructured() {
+    val r = get_farr_destructured()
+    println("got {r[0]}")
+    println("end")
+}
+
+func get_farr_res_then() -> [Res; 2] {
+    val o: [Res; 2]? = [Res(1), Res(10)]
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_farr_res_then() {
+    val r = get_farr_res_then()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func get_farr_res_then_var() -> [Res; 2] {
+    var o: [Res; 2]? = null
+    o = [Res(1), Res(10)]
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_farr_res_then_var() {
+    val r = get_farr_res_then_var()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func get_farr_res_early() -> [Res; 2] {
+    val o: [Res; 2]? = [Res(1), Res(10)]
+    if o == null { return [Res(2), Res(20)] }
+    return o
+}
+func use_farr_res_early() {
+    val r = get_farr_res_early()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func get_farr_res_opt() -> [Res; 2]? {
+    val o: [Res; 2]? = [Res(1), Res(10)]
+    if o != null { return o }
+    return null
+}
+func use_farr_res_opt() {
+    val r = get_farr_res_opt()
+    if r != null { println("got {r[0].id}") }
+    println("end")
+}
+
+func get_farr_res_opt_early_var() -> [Res; 2]? {
+    var o: [Res; 2]? = null
+    o = [Res(1), Res(10)]
+    if o == null { return null }
+    return o
+}
+func use_farr_res_opt_early_var() {
+    val r = get_farr_res_opt_early_var()
+    if r != null { println("got {r[0].id}") }
+    println("end")
+}
+
+func get_farr_res_cleanup() -> [Res; 2] {
+    val extra = [name(9)]
+    val o: [Res; 2]? = [Res(1), Res(10)]
+    val more = Res(77)
+    if o != null { return o }
+    println("{extra.len()} {more.id}")
+    return [Res(2), Res(20)]
+}
+func use_farr_res_cleanup() {
+    val r = get_farr_res_cleanup()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func get_farr_res_defer_other() -> [Res; 2] {
+    defer println("deferred")
+    val o: [Res; 2]? = [Res(1), Res(10)]
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_farr_res_defer_other() {
+    val r = get_farr_res_defer_other()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func get_farr_res_defer_named_val() -> [Res; 2] {
+    val o: [Res; 2]? = [Res(1), Res(10)]
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_farr_res_defer_named_val() {
+    val r = get_farr_res_defer_named_val()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func get_farr_res_defer_named() -> [Res; 2] {
+    var o: [Res; 2]? = null
+    o = [Res(1), Res(10)]
+    defer println("deferred {o != null}")
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_farr_res_defer_named() {
+    val r = get_farr_res_defer_named()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func get_farr_res_defer_writes() -> [Res; 2] {
+    var o: [Res; 2]? = null
+    o = [Res(1), Res(10)]
+    defer { o = [Res(3), Res(30)] }
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_farr_res_defer_writes() {
+    val r = get_farr_res_defer_writes()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func get_farr_res_loop() -> [Res; 2] {
+    var o: [Res; 2]? = null
+    var i = 0
+    while i < 3 {
+        if o != null { return o }
+        o = [Res(1), Res(10)]
+        i += 1
+    }
+    return [Res(2), Res(20)]
+}
+func use_farr_res_loop() {
+    val r = get_farr_res_loop()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func get_farr_res_reassigned() -> [Res; 2] {
+    var o: [Res; 2]? = [Res(1), Res(10)]
+    o = [Res(4), Res(40)]
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_farr_res_reassigned() {
+    val r = get_farr_res_reassigned()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func get_farr_res_and_cond() -> [Res; 2] {
+    val o: [Res; 2]? = [Res(1), Res(10)]
+    val k = 3
+    if o != null and k > 2 { return o }
+    return [Res(2), Res(20)]
+}
+func use_farr_res_and_cond() {
+    val r = get_farr_res_and_cond()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func get_farr_res_nested() -> [Res; 2] {
+    val o: [Res; 2]? = [Res(1), Res(10)]
+    if o != null {
+        val inner = [name(8)]
+        if inner.len() > 0 { return o }
+    }
+    return [Res(2), Res(20)]
+}
+func use_farr_res_nested() {
+    val r = get_farr_res_nested()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func run_farr_res_lambda_own(f: func() -> [Res; 2]) -> [Res; 2] { return f() }
+func get_farr_res_lambda_own() -> [Res; 2] {
+    return run_farr_res_lambda_own(func() -> [Res; 2] {
+        val o: [Res; 2]? = [Res(1), Res(10)]
+        if o != null { return o }
+        return [Res(2), Res(20)]
+    })
+}
+func use_farr_res_lambda_own() {
+    val r = get_farr_res_lambda_own()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func pair_farr_res_destructured() -> ([Res; 2]?, Int) { return ([Res(1), Res(10)], 7) }
+func get_farr_res_destructured() -> [Res; 2] {
+    val (o, n) = pair_farr_res_destructured()
+    println("with {n}")
+    if o != null { return o }
+    return [Res(2), Res(20)]
+}
+func use_farr_res_destructured() {
+    val r = get_farr_res_destructured()
+    println("got {r[0].id}")
+    println("end")
+}
+
+func main() {
+    println("-- list_string then")
+    use_list_string_then()
+    println("-- list_string then_var")
+    use_list_string_then_var()
+    println("-- list_string early")
+    use_list_string_early()
+    println("-- list_string opt")
+    use_list_string_opt()
+    println("-- list_string opt_early_var")
+    use_list_string_opt_early_var()
+    println("-- list_string cleanup")
+    use_list_string_cleanup()
+    println("-- list_string defer_other")
+    use_list_string_defer_other()
+    println("-- list_string defer_named_val")
+    use_list_string_defer_named_val()
+    println("-- list_string defer_named")
+    use_list_string_defer_named()
+    println("-- list_string defer_writes")
+    use_list_string_defer_writes()
+    println("-- list_string loop")
+    use_list_string_loop()
+    println("-- list_string reassigned")
+    use_list_string_reassigned()
+    println("-- list_string and_cond")
+    use_list_string_and_cond()
+    println("-- list_string nested")
+    use_list_string_nested()
+    println("-- list_string lambda_own")
+    use_list_string_lambda_own()
+    println("-- list_string destructured")
+    use_list_string_destructured()
+    println("-- list_res then")
+    use_list_res_then()
+    println("-- list_res then_var")
+    use_list_res_then_var()
+    println("-- list_res early")
+    use_list_res_early()
+    println("-- list_res opt")
+    use_list_res_opt()
+    println("-- list_res opt_early_var")
+    use_list_res_opt_early_var()
+    println("-- list_res cleanup")
+    use_list_res_cleanup()
+    println("-- list_res defer_other")
+    use_list_res_defer_other()
+    println("-- list_res defer_named_val")
+    use_list_res_defer_named_val()
+    println("-- list_res defer_named")
+    use_list_res_defer_named()
+    println("-- list_res defer_writes")
+    use_list_res_defer_writes()
+    println("-- list_res loop")
+    use_list_res_loop()
+    println("-- list_res reassigned")
+    use_list_res_reassigned()
+    println("-- list_res and_cond")
+    use_list_res_and_cond()
+    println("-- list_res nested")
+    use_list_res_nested()
+    println("-- list_res lambda_own")
+    use_list_res_lambda_own()
+    println("-- list_res destructured")
+    use_list_res_destructured()
+    println("-- list_tok then")
+    use_list_tok_then()
+    println("-- list_tok then_var")
+    use_list_tok_then_var()
+    println("-- list_tok early")
+    use_list_tok_early()
+    println("-- list_tok opt")
+    use_list_tok_opt()
+    println("-- list_tok opt_early_var")
+    use_list_tok_opt_early_var()
+    println("-- list_tok cleanup")
+    use_list_tok_cleanup()
+    println("-- list_tok defer_other")
+    use_list_tok_defer_other()
+    println("-- list_tok defer_named_val")
+    use_list_tok_defer_named_val()
+    println("-- list_tok defer_named")
+    use_list_tok_defer_named()
+    println("-- list_tok defer_writes")
+    use_list_tok_defer_writes()
+    println("-- list_tok loop")
+    use_list_tok_loop()
+    println("-- list_tok reassigned")
+    use_list_tok_reassigned()
+    println("-- list_tok and_cond")
+    use_list_tok_and_cond()
+    println("-- list_tok nested")
+    use_list_tok_nested()
+    println("-- list_tok lambda_own")
+    use_list_tok_lambda_own()
+    println("-- list_tok destructured")
+    use_list_tok_destructured()
+    println("-- list_list then")
+    use_list_list_then()
+    println("-- list_list then_var")
+    use_list_list_then_var()
+    println("-- list_list early")
+    use_list_list_early()
+    println("-- list_list opt")
+    use_list_list_opt()
+    println("-- list_list opt_early_var")
+    use_list_list_opt_early_var()
+    println("-- list_list cleanup")
+    use_list_list_cleanup()
+    println("-- list_list defer_other")
+    use_list_list_defer_other()
+    println("-- list_list defer_named_val")
+    use_list_list_defer_named_val()
+    println("-- list_list defer_named")
+    use_list_list_defer_named()
+    println("-- list_list defer_writes")
+    use_list_list_defer_writes()
+    println("-- list_list loop")
+    use_list_list_loop()
+    println("-- list_list reassigned")
+    use_list_list_reassigned()
+    println("-- list_list and_cond")
+    use_list_list_and_cond()
+    println("-- list_list nested")
+    use_list_list_nested()
+    println("-- list_list lambda_own")
+    use_list_list_lambda_own()
+    println("-- list_list destructured")
+    use_list_list_destructured()
+    println("-- tuple then")
+    use_tuple_then()
+    println("-- tuple then_var")
+    use_tuple_then_var()
+    println("-- tuple early")
+    use_tuple_early()
+    println("-- tuple opt")
+    use_tuple_opt()
+    println("-- tuple opt_early_var")
+    use_tuple_opt_early_var()
+    println("-- tuple cleanup")
+    use_tuple_cleanup()
+    println("-- tuple defer_other")
+    use_tuple_defer_other()
+    println("-- tuple defer_named_val")
+    use_tuple_defer_named_val()
+    println("-- tuple defer_named")
+    use_tuple_defer_named()
+    println("-- tuple defer_writes")
+    use_tuple_defer_writes()
+    println("-- tuple loop")
+    use_tuple_loop()
+    println("-- tuple reassigned")
+    use_tuple_reassigned()
+    println("-- tuple and_cond")
+    use_tuple_and_cond()
+    println("-- tuple nested")
+    use_tuple_nested()
+    println("-- tuple lambda_own")
+    use_tuple_lambda_own()
+    println("-- tuple destructured")
+    use_tuple_destructured()
+    println("-- tuple_tok then")
+    use_tuple_tok_then()
+    println("-- tuple_tok then_var")
+    use_tuple_tok_then_var()
+    println("-- tuple_tok early")
+    use_tuple_tok_early()
+    println("-- tuple_tok opt")
+    use_tuple_tok_opt()
+    println("-- tuple_tok opt_early_var")
+    use_tuple_tok_opt_early_var()
+    println("-- tuple_tok cleanup")
+    use_tuple_tok_cleanup()
+    println("-- tuple_tok defer_other")
+    use_tuple_tok_defer_other()
+    println("-- tuple_tok defer_named_val")
+    use_tuple_tok_defer_named_val()
+    println("-- tuple_tok loop")
+    use_tuple_tok_loop()
+    println("-- tuple_tok reassigned")
+    use_tuple_tok_reassigned()
+    println("-- tuple_tok and_cond")
+    use_tuple_tok_and_cond()
+    println("-- tuple_tok nested")
+    use_tuple_tok_nested()
+    println("-- tuple_tok lambda_own")
+    use_tuple_tok_lambda_own()
+    println("-- tuple_tok destructured")
+    use_tuple_tok_destructured()
+    println("-- string then")
+    use_string_then()
+    println("-- string then_var")
+    use_string_then_var()
+    println("-- string early")
+    use_string_early()
+    println("-- string opt")
+    use_string_opt()
+    println("-- string opt_early_var")
+    use_string_opt_early_var()
+    println("-- string cleanup")
+    use_string_cleanup()
+    println("-- string defer_other")
+    use_string_defer_other()
+    println("-- string defer_named_val")
+    use_string_defer_named_val()
+    println("-- string defer_named")
+    use_string_defer_named()
+    println("-- string defer_writes")
+    use_string_defer_writes()
+    println("-- string loop")
+    use_string_loop()
+    println("-- string reassigned")
+    use_string_reassigned()
+    println("-- string and_cond")
+    use_string_and_cond()
+    println("-- string nested")
+    use_string_nested()
+    println("-- string lambda_own")
+    use_string_lambda_own()
+    println("-- string destructured")
+    use_string_destructured()
+    println("-- map then")
+    use_map_then()
+    println("-- map then_var")
+    use_map_then_var()
+    println("-- map early")
+    use_map_early()
+    println("-- map opt")
+    use_map_opt()
+    println("-- map opt_early_var")
+    use_map_opt_early_var()
+    println("-- map cleanup")
+    use_map_cleanup()
+    println("-- map defer_other")
+    use_map_defer_other()
+    println("-- map defer_named_val")
+    use_map_defer_named_val()
+    println("-- map defer_named")
+    use_map_defer_named()
+    println("-- map defer_writes")
+    use_map_defer_writes()
+    println("-- map loop")
+    use_map_loop()
+    println("-- map reassigned")
+    use_map_reassigned()
+    println("-- map and_cond")
+    use_map_and_cond()
+    println("-- map nested")
+    use_map_nested()
+    println("-- map lambda_own")
+    use_map_lambda_own()
+    println("-- map destructured")
+    use_map_destructured()
+    println("-- set then")
+    use_set_then()
+    println("-- set then_var")
+    use_set_then_var()
+    println("-- set early")
+    use_set_early()
+    println("-- set opt")
+    use_set_opt()
+    println("-- set opt_early_var")
+    use_set_opt_early_var()
+    println("-- set cleanup")
+    use_set_cleanup()
+    println("-- set defer_other")
+    use_set_defer_other()
+    println("-- set defer_named_val")
+    use_set_defer_named_val()
+    println("-- set defer_named")
+    use_set_defer_named()
+    println("-- set defer_writes")
+    use_set_defer_writes()
+    println("-- set loop")
+    use_set_loop()
+    println("-- set reassigned")
+    use_set_reassigned()
+    println("-- set and_cond")
+    use_set_and_cond()
+    println("-- set nested")
+    use_set_nested()
+    println("-- set lambda_own")
+    use_set_lambda_own()
+    println("-- set destructured")
+    use_set_destructured()
+    println("-- farr then")
+    use_farr_then()
+    println("-- farr then_var")
+    use_farr_then_var()
+    println("-- farr early")
+    use_farr_early()
+    println("-- farr opt")
+    use_farr_opt()
+    println("-- farr opt_early_var")
+    use_farr_opt_early_var()
+    println("-- farr cleanup")
+    use_farr_cleanup()
+    println("-- farr defer_other")
+    use_farr_defer_other()
+    println("-- farr defer_named_val")
+    use_farr_defer_named_val()
+    println("-- farr defer_named")
+    use_farr_defer_named()
+    println("-- farr defer_writes")
+    use_farr_defer_writes()
+    println("-- farr loop")
+    use_farr_loop()
+    println("-- farr reassigned")
+    use_farr_reassigned()
+    println("-- farr and_cond")
+    use_farr_and_cond()
+    println("-- farr nested")
+    use_farr_nested()
+    println("-- farr lambda_own")
+    use_farr_lambda_own()
+    println("-- farr destructured")
+    use_farr_destructured()
+    println("-- farr_res then")
+    use_farr_res_then()
+    println("-- farr_res then_var")
+    use_farr_res_then_var()
+    println("-- farr_res early")
+    use_farr_res_early()
+    println("-- farr_res opt")
+    use_farr_res_opt()
+    println("-- farr_res opt_early_var")
+    use_farr_res_opt_early_var()
+    println("-- farr_res cleanup")
+    use_farr_res_cleanup()
+    println("-- farr_res defer_other")
+    use_farr_res_defer_other()
+    println("-- farr_res defer_named_val")
+    use_farr_res_defer_named_val()
+    println("-- farr_res defer_named")
+    use_farr_res_defer_named()
+    println("-- farr_res defer_writes")
+    use_farr_res_defer_writes()
+    println("-- farr_res loop")
+    use_farr_res_loop()
+    println("-- farr_res reassigned")
+    use_farr_res_reassigned()
+    println("-- farr_res and_cond")
+    use_farr_res_and_cond()
+    println("-- farr_res nested")
+    use_farr_res_nested()
+    println("-- farr_res lambda_own")
+    use_farr_res_lambda_own()
+    println("-- farr_res destructured")
+    use_farr_res_destructured()
+}

@@ -4559,7 +4559,14 @@ The rules, all enforced at compile time with `E0328`:
   `x.take()` moves the value out of a local binding (6.8.1).
   A fresh value moves: a
   construction (`val s: Shape = Circle(2)`), a call's result, a local
-  that is returned. A `for` loop over a list of interface values lends
+  that is returned.<!-- unreleased --> An optional local that a null test narrowed (2.2)
+  is returned as the local it is: `return o` moves the value the test
+  found to the caller and the local is not dropped, whatever the value
+  is (a list, an interface value, a `nocopy` object or a value that
+  holds one) and whether the function returns `T` or `T?`. No copy is
+  made and no `copy` block runs. A narrowed parameter, global, field or
+  loop variable is not a local of the function, and returning it follows
+  the rules of this section and of 6.7.<!-- /unreleased --> A `for` loop over a list of interface values lends
   each element, as it does for a list of lists, and a `match` arm views
   the payload of its subject (`E.A(s) -> ...` with a payload that is or
   holds an interface value): neither copies, and binding the element or

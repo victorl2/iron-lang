@@ -1,0 +1,18 @@
+// expect: E0286 every build
+// An optional nocopy parameter narrowed by a null test is lent by the
+// caller: returning it is not the move of a local (#2752).
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+func or_new(found: Ticket?) -> Ticket {
+    if found != null {
+        return found
+    }
+    return Ticket(2)
+}
+func main() {
+    val t = or_new(Ticket(1))
+    println("ticket {t.id}")
+}

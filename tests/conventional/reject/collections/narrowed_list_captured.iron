@@ -1,0 +1,17 @@
+// expect: E0328 every build
+// A lambda returns an optional list of the enclosing function that its own
+// null test narrowed. The list stays the function's: only a local of the
+// lambda itself moves out of it (#2752).
+func run(f: func() -> [String]) -> [String] { return f() }
+func names() -> [String] {
+    val found: [String]? = ["ann", "bob"]
+    return run(func() -> [String] {
+        if found != null {
+            return found
+        }
+        return []
+    })
+}
+func main() {
+    println("{names().len()}")
+}

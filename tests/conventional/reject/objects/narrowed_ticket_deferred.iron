@@ -1,0 +1,23 @@
+// expect: E0286 every build
+// An optional local that holds a nocopy ticket is narrowed by a null test
+// and returned, and a deferred block that runs after the return names it.
+// Without the block the local moves to the caller (#2752); with it the
+// local would be both the caller's and the block's.
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("ticket {self.id} closed") }
+}
+func open_ticket() -> Ticket {
+    var found: Ticket? = null
+    found = Ticket(1)
+    defer println("searched, found {found != null}")
+    if found != null {
+        return found
+    }
+    return Ticket(2)
+}
+func main() {
+    val t = open_ticket()
+    println("ticket {t.id}")
+}

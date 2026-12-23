@@ -1,0 +1,685 @@
+-- list_string then
+got 2 name number 1 long enough for the heap
+end
+-- list_string then_var
+got 2 name number 1 long enough for the heap
+end
+-- list_string early
+got 2 name number 1 long enough for the heap
+end
+-- list_string opt
+got 2 name number 1 long enough for the heap
+end
+-- list_string opt_early_var
+got 2 name number 1 long enough for the heap
+end
+-- list_string cleanup
+drop res 77
+got 2 name number 1 long enough for the heap
+end
+-- list_string defer_other
+deferred
+got 2 name number 1 long enough for the heap
+end
+-- list_string defer_named_val
+deferred true
+got 2 name number 1 long enough for the heap
+end
+-- list_string defer_named
+deferred true
+got 2 name number 1 long enough for the heap
+end
+-- list_string defer_writes
+got 2 name number 1 long enough for the heap
+end
+-- list_string loop
+got 2 name number 1 long enough for the heap
+end
+-- list_string reassigned
+got 2 name number 4 long enough for the heap
+end
+-- list_string and_cond
+got 2 name number 1 long enough for the heap
+end
+-- list_string nested
+got 2 name number 1 long enough for the heap
+end
+-- list_string lambda_own
+got 2 name number 1 long enough for the heap
+end
+-- list_string destructured
+with 7
+got 2 name number 1 long enough for the heap
+end
+-- list_res then
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res then_var
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res early
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res opt
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res opt_early_var
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res cleanup
+drop res 77
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res defer_other
+deferred
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res defer_named_val
+deferred true
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res defer_named
+deferred true
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res defer_writes
+drop res 3
+drop res 30
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res loop
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res reassigned
+drop res 1
+drop res 10
+got 2 4
+end
+drop res 4
+drop res 40
+-- list_res and_cond
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res nested
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res lambda_own
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_res destructured
+with 7
+got 2 1
+end
+drop res 1
+drop res 10
+-- list_tok then
+got 1 1
+end
+drop tok 1
+-- list_tok then_var
+got 1 1
+end
+drop tok 1
+-- list_tok early
+got 1 1
+end
+drop tok 1
+-- list_tok opt
+got 1 1
+end
+drop tok 1
+-- list_tok opt_early_var
+got 1 1
+end
+drop tok 1
+-- list_tok cleanup
+drop res 77
+got 1 1
+end
+drop tok 1
+-- list_tok defer_other
+deferred
+got 1 1
+end
+drop tok 1
+-- list_tok defer_named_val
+deferred true
+got 1 1
+end
+drop tok 1
+-- list_tok defer_named
+deferred true
+got 1 1
+end
+drop tok 1
+-- list_tok defer_writes
+drop tok 3
+got 1 1
+end
+drop tok 1
+-- list_tok loop
+got 1 1
+end
+drop tok 1
+-- list_tok reassigned
+drop tok 1
+got 1 4
+end
+drop tok 4
+-- list_tok and_cond
+got 1 1
+end
+drop tok 1
+-- list_tok nested
+got 1 1
+end
+drop tok 1
+-- list_tok lambda_own
+got 1 1
+end
+drop tok 1
+-- list_tok destructured
+with 7
+got 1 1
+end
+drop tok 1
+-- list_list then
+got 1 name number 1 long enough for the heap
+end
+-- list_list then_var
+got 1 name number 1 long enough for the heap
+end
+-- list_list early
+got 1 name number 1 long enough for the heap
+end
+-- list_list opt
+got 1 name number 1 long enough for the heap
+end
+-- list_list opt_early_var
+got 1 name number 1 long enough for the heap
+end
+-- list_list cleanup
+drop res 77
+got 1 name number 1 long enough for the heap
+end
+-- list_list defer_other
+deferred
+got 1 name number 1 long enough for the heap
+end
+-- list_list defer_named_val
+deferred true
+got 1 name number 1 long enough for the heap
+end
+-- list_list defer_named
+deferred true
+got 1 name number 1 long enough for the heap
+end
+-- list_list defer_writes
+got 1 name number 1 long enough for the heap
+end
+-- list_list loop
+got 1 name number 1 long enough for the heap
+end
+-- list_list reassigned
+got 1 name number 4 long enough for the heap
+end
+-- list_list and_cond
+got 1 name number 1 long enough for the heap
+end
+-- list_list nested
+got 1 name number 1 long enough for the heap
+end
+-- list_list lambda_own
+got 1 name number 1 long enough for the heap
+end
+-- list_list destructured
+with 7
+got 1 name number 1 long enough for the heap
+end
+-- tuple then
+got 1
+end
+-- tuple then_var
+got 1
+end
+-- tuple early
+got 1
+end
+-- tuple opt
+got true
+end
+-- tuple opt_early_var
+got true
+end
+-- tuple cleanup
+drop res 77
+got 1
+end
+-- tuple defer_other
+deferred
+got 1
+end
+-- tuple defer_named_val
+deferred true
+got 1
+end
+-- tuple defer_named
+deferred true
+got 1
+end
+-- tuple defer_writes
+got 1
+end
+-- tuple loop
+got 1
+end
+-- tuple reassigned
+got 4
+end
+-- tuple and_cond
+got 1
+end
+-- tuple nested
+got 1
+end
+-- tuple lambda_own
+got 1
+end
+-- tuple destructured
+with 7
+got 1
+end
+-- tuple_tok then
+got 1
+end
+drop tok 1
+-- tuple_tok then_var
+got 1
+end
+drop tok 1
+-- tuple_tok early
+got 1
+end
+drop tok 1
+-- tuple_tok opt
+got true
+end
+drop tok 1
+-- tuple_tok opt_early_var
+got true
+end
+drop tok 1
+-- tuple_tok cleanup
+drop res 77
+got 1
+end
+drop tok 1
+-- tuple_tok defer_other
+deferred
+got 1
+end
+drop tok 1
+-- tuple_tok defer_named_val
+deferred true
+got 1
+end
+drop tok 1
+-- tuple_tok loop
+got 1
+end
+drop tok 1
+-- tuple_tok reassigned
+drop tok 1
+got 4
+end
+drop tok 4
+-- tuple_tok and_cond
+got 1
+end
+drop tok 1
+-- tuple_tok nested
+got 1
+end
+drop tok 1
+-- tuple_tok lambda_own
+got 1
+end
+drop tok 1
+-- tuple_tok destructured
+with 7
+got 1
+end
+drop tok 1
+-- string then
+got name number 1 long enough for the heap
+end
+-- string then_var
+got name number 1 long enough for the heap
+end
+-- string early
+got name number 1 long enough for the heap
+end
+-- string opt
+got name number 1 long enough for the heap
+end
+-- string opt_early_var
+got name number 1 long enough for the heap
+end
+-- string cleanup
+drop res 77
+got name number 1 long enough for the heap
+end
+-- string defer_other
+deferred
+got name number 1 long enough for the heap
+end
+-- string defer_named_val
+deferred true
+got name number 1 long enough for the heap
+end
+-- string defer_named
+deferred true
+got name number 1 long enough for the heap
+end
+-- string defer_writes
+got name number 1 long enough for the heap
+end
+-- string loop
+got name number 1 long enough for the heap
+end
+-- string reassigned
+got name number 4 long enough for the heap
+end
+-- string and_cond
+got name number 1 long enough for the heap
+end
+-- string nested
+got name number 1 long enough for the heap
+end
+-- string lambda_own
+got name number 1 long enough for the heap
+end
+-- string destructured
+with 7
+got name number 1 long enough for the heap
+end
+-- map then
+got 1
+end
+-- map then_var
+got 1
+end
+-- map early
+got 1
+end
+-- map opt
+got 1
+end
+-- map opt_early_var
+got 1
+end
+-- map cleanup
+drop res 77
+got 1
+end
+-- map defer_other
+deferred
+got 1
+end
+-- map defer_named_val
+deferred true
+got 1
+end
+-- map defer_named
+deferred true
+got 1
+end
+-- map defer_writes
+got 1
+end
+-- map loop
+got 1
+end
+-- map reassigned
+got 1
+end
+-- map and_cond
+got 1
+end
+-- map nested
+got 1
+end
+-- map lambda_own
+got 1
+end
+-- map destructured
+with 7
+got 1
+end
+-- set then
+got 1
+end
+-- set then_var
+got 1
+end
+-- set early
+got 1
+end
+-- set opt
+got 1
+end
+-- set opt_early_var
+got 1
+end
+-- set cleanup
+drop res 77
+got 1
+end
+-- set defer_other
+deferred
+got 1
+end
+-- set defer_named_val
+deferred true
+got 1
+end
+-- set defer_named
+deferred true
+got 1
+end
+-- set defer_writes
+got 1
+end
+-- set loop
+got 1
+end
+-- set reassigned
+got 1
+end
+-- set and_cond
+got 1
+end
+-- set nested
+got 1
+end
+-- set lambda_own
+got 1
+end
+-- set destructured
+with 7
+got 1
+end
+-- farr then
+got name number 1 long enough for the heap
+end
+-- farr then_var
+got name number 1 long enough for the heap
+end
+-- farr early
+got name number 1 long enough for the heap
+end
+-- farr opt
+got name number 1 long enough for the heap
+end
+-- farr opt_early_var
+got name number 1 long enough for the heap
+end
+-- farr cleanup
+drop res 77
+got name number 1 long enough for the heap
+end
+-- farr defer_other
+deferred
+got name number 1 long enough for the heap
+end
+-- farr defer_named_val
+deferred true
+got name number 1 long enough for the heap
+end
+-- farr defer_named
+deferred true
+got name number 1 long enough for the heap
+end
+-- farr defer_writes
+got name number 1 long enough for the heap
+end
+-- farr loop
+got name number 1 long enough for the heap
+end
+-- farr reassigned
+got name number 4 long enough for the heap
+end
+-- farr and_cond
+got name number 1 long enough for the heap
+end
+-- farr nested
+got name number 1 long enough for the heap
+end
+-- farr lambda_own
+got name number 1 long enough for the heap
+end
+-- farr destructured
+with 7
+got name number 1 long enough for the heap
+end
+-- farr_res then
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res then_var
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res early
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res opt
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res opt_early_var
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res cleanup
+drop res 77
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res defer_other
+deferred
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res defer_named_val
+deferred true
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res defer_named
+deferred true
+drop res 1
+drop res 10
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res defer_writes
+drop res 1
+drop res 10
+drop res 3
+drop res 30
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res loop
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res reassigned
+drop res 1
+drop res 10
+got 4
+end
+drop res 4
+drop res 40
+-- farr_res and_cond
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res nested
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res lambda_own
+got 1
+end
+drop res 1
+drop res 10
+-- farr_res destructured
+with 7
+got 1
+end
+drop res 1
+drop res 10

@@ -1,0 +1,506 @@
+-- iface then
+got 1
+end
+drop square 1
+-- iface then_var
+got 1
+end
+drop square 1
+-- iface early
+got 1
+end
+drop square 1
+-- iface opt
+got 1
+end
+drop square 1
+-- iface opt_early_var
+got 1
+end
+drop square 1
+-- iface cleanup
+drop res 77
+got 1
+end
+drop square 1
+-- iface defer_other
+deferred
+got 1
+end
+drop square 1
+-- iface defer_named_val
+deferred true
+got 1
+end
+drop square 1
+-- iface defer_named
+deferred true
+drop square 1
+got 1
+end
+drop square 1
+-- iface defer_writes
+drop square 1
+drop square 3
+got 1
+end
+drop square 1
+-- iface loop
+got 1
+end
+drop square 1
+-- iface reassigned
+drop square 1
+got 16
+end
+drop square 4
+-- iface and_cond
+got 1
+end
+drop square 1
+-- iface nested
+got 1
+end
+drop square 1
+-- iface lambda_own
+got 1
+end
+drop square 1
+-- iface destructured
+with 7
+got 1
+end
+drop square 1
+-- tok then
+got 1
+end
+drop tok 1
+-- tok then_var
+got 1
+end
+drop tok 1
+-- tok early
+got 1
+end
+drop tok 1
+-- tok opt
+got 1
+end
+drop tok 1
+-- tok opt_early_var
+got 1
+end
+drop tok 1
+-- tok cleanup
+drop res 77
+got 1
+end
+drop tok 1
+-- tok defer_other
+deferred
+got 1
+end
+drop tok 1
+-- tok defer_named_val
+deferred true
+got 1
+end
+drop tok 1
+-- tok loop
+got 1
+end
+drop tok 1
+-- tok reassigned
+drop tok 1
+got 4
+end
+drop tok 4
+-- tok and_cond
+got 1
+end
+drop tok 1
+-- tok nested
+got 1
+end
+drop tok 1
+-- tok lambda_own
+got 1
+end
+drop tok 1
+-- tok destructured
+with 7
+got 1
+end
+drop tok 1
+-- res then
+got 1
+end
+drop res 1
+-- res then_var
+got 1
+end
+drop res 1
+-- res early
+got 1
+end
+drop res 1
+-- res opt
+got 1
+end
+drop res 1
+-- res opt_early_var
+got 1
+end
+drop res 1
+-- res cleanup
+drop res 77
+got 1
+end
+drop res 1
+-- res defer_other
+deferred
+got 1
+end
+drop res 1
+-- res defer_named_val
+deferred true
+got 1
+end
+drop res 1
+-- res defer_named
+deferred true
+drop res 1
+got 1
+end
+drop res 1
+-- res defer_writes
+drop res 1
+drop res 3
+got 1
+end
+drop res 1
+-- res loop
+got 1
+end
+drop res 1
+-- res reassigned
+drop res 1
+got 4
+end
+drop res 4
+-- res and_cond
+got 1
+end
+drop res 1
+-- res nested
+got 1
+end
+drop res 1
+-- res lambda_own
+got 1
+end
+drop res 1
+-- res destructured
+with 7
+got 1
+end
+drop res 1
+-- bag then
+got name number 1 long enough for the heap 1
+end
+-- bag then_var
+got name number 1 long enough for the heap 1
+end
+-- bag early
+got name number 1 long enough for the heap 1
+end
+-- bag opt
+got name number 1 long enough for the heap 1
+end
+-- bag opt_early_var
+got name number 1 long enough for the heap 1
+end
+-- bag cleanup
+drop res 77
+got name number 1 long enough for the heap 1
+end
+-- bag defer_other
+deferred
+got name number 1 long enough for the heap 1
+end
+-- bag defer_named_val
+deferred true
+got name number 1 long enough for the heap 1
+end
+-- bag defer_named
+deferred true
+got name number 1 long enough for the heap 1
+end
+-- bag defer_writes
+got name number 1 long enough for the heap 1
+end
+-- bag loop
+got name number 1 long enough for the heap 1
+end
+-- bag reassigned
+got name number 4 long enough for the heap 4
+end
+-- bag and_cond
+got name number 1 long enough for the heap 1
+end
+-- bag nested
+got name number 1 long enough for the heap 1
+end
+-- bag lambda_own
+got name number 1 long enough for the heap 1
+end
+-- bag destructured
+with 7
+got name number 1 long enough for the heap 1
+end
+-- wrap then
+got 1 1
+end
+drop tok 1
+-- wrap then_var
+got 1 1
+end
+drop tok 1
+-- wrap early
+got 1 1
+end
+drop tok 1
+-- wrap opt
+got 1 1
+end
+drop tok 1
+-- wrap opt_early_var
+got 1 1
+end
+drop tok 1
+-- wrap cleanup
+drop res 77
+got 1 1
+end
+drop tok 1
+-- wrap defer_other
+deferred
+got 1 1
+end
+drop tok 1
+-- wrap defer_named_val
+deferred true
+got 1 1
+end
+drop tok 1
+-- wrap loop
+got 1 1
+end
+drop tok 1
+-- wrap reassigned
+drop tok 1
+got 4 4
+end
+drop tok 4
+-- wrap and_cond
+got 1 1
+end
+drop tok 1
+-- wrap nested
+got 1 1
+end
+drop tok 1
+-- wrap lambda_own
+got 1 1
+end
+drop tok 1
+-- wrap destructured
+with 7
+got 1 1
+end
+drop tok 1
+-- enum then
+got name number 1 long enough for the heap
+end
+-- enum then_var
+got name number 1 long enough for the heap
+end
+-- enum early
+got name number 1 long enough for the heap
+end
+-- enum opt
+got name number 1 long enough for the heap
+end
+-- enum opt_early_var
+got name number 1 long enough for the heap
+end
+-- enum cleanup
+drop res 77
+got name number 1 long enough for the heap
+end
+-- enum defer_other
+deferred
+got name number 1 long enough for the heap
+end
+-- enum defer_named_val
+deferred true
+got name number 1 long enough for the heap
+end
+-- enum defer_named
+deferred true
+got name number 1 long enough for the heap
+end
+-- enum defer_writes
+got name number 1 long enough for the heap
+end
+-- enum loop
+got name number 1 long enough for the heap
+end
+-- enum reassigned
+got name number 4 long enough for the heap
+end
+-- enum and_cond
+got name number 1 long enough for the heap
+end
+-- enum nested
+got name number 1 long enough for the heap
+end
+-- enum lambda_own
+got name number 1 long enough for the heap
+end
+-- enum destructured
+with 7
+got name number 1 long enough for the heap
+end
+-- enum_tok then
+got 1
+end
+drop tok 1
+-- enum_tok then_var
+got 1
+end
+drop tok 1
+-- enum_tok early
+got 1
+end
+drop tok 1
+-- enum_tok opt
+got 1
+end
+drop tok 1
+-- enum_tok opt_early_var
+got 1
+end
+drop tok 1
+-- enum_tok cleanup
+drop res 77
+got 1
+end
+drop tok 1
+-- enum_tok defer_other
+deferred
+got 1
+end
+drop tok 1
+-- enum_tok defer_named_val
+deferred true
+got 1
+end
+drop tok 1
+-- enum_tok loop
+got 1
+end
+drop tok 1
+-- enum_tok reassigned
+drop tok 1
+got 4
+end
+drop tok 4
+-- enum_tok and_cond
+got 1
+end
+drop tok 1
+-- enum_tok nested
+got 1
+end
+drop tok 1
+-- enum_tok lambda_own
+got 1
+end
+drop tok 1
+-- enum_tok destructured
+with 7
+got 1
+end
+drop tok 1
+-- shared_res then
+got 1
+end
+drop res 1
+-- shared_res then_var
+got 1
+end
+drop res 1
+-- shared_res early
+got 1
+end
+drop res 1
+-- shared_res opt
+got 1
+end
+drop res 1
+-- shared_res opt_early_var
+got 1
+end
+drop res 1
+-- shared_res cleanup
+drop res 77
+got 1
+end
+drop res 1
+-- shared_res defer_other
+deferred
+got 1
+end
+drop res 1
+-- shared_res defer_named_val
+deferred true
+got 1
+end
+drop res 1
+-- shared_res defer_named
+deferred true
+got 1
+end
+drop res 1
+-- shared_res defer_writes
+drop res 3
+got 1
+end
+drop res 1
+-- shared_res loop
+got 1
+end
+drop res 1
+-- shared_res reassigned
+drop res 1
+got 4
+end
+drop res 4
+-- shared_res and_cond
+got 1
+end
+drop res 1
+-- shared_res nested
+got 1
+end
+drop res 1
+-- shared_res lambda_own
+got 1
+end
+drop res 1
+-- shared_res destructured
+with 7
+got 1
+end
+drop res 1
