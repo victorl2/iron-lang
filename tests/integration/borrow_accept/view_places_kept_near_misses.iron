@@ -1,0 +1,64 @@
+-- B3 (#2666, the stored route), near misses: a function that holds a view
+-- behind one handle parameter while it changes what is behind another is
+-- not kept, and everything else is: it is called by its name, through a
+-- local `val` bound to it, and given to function parameters that do not
+-- keep it; functions without such a clash are kept in a list, a field, a
+-- global and a `var`, returned and given to function values. Accepted in
+-- the default mode, with --borrow-check=on and with strict, and each runs
+-- clean under valgrind (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    func count() -> Int { return self.items.len() }
+}
+-- Holds a view behind `x` while it changes what is behind `y`.
+func w2(x: shared Book, y: shared Book) { x.both(y) }
+-- Changes behind its handle, holds nothing.
+func grow(x: shared Book) { x.more() }
+-- Reads behind both.
+func look(x: shared Book, y: shared Book) { println("{x.count()} {y.count()}") }
+func ap2(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) { q(x, y) }
+func twice(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) {
+    q(x, y)
+    q(x, y)
+}
+object KG {
+    var h: func(shared Book) -> Void
+    init(h: func(shared Book) -> Void) { self.h = h }
+}
+val gl: func(shared Book, shared Book) -> Void = look
+func mk() -> func(shared Book) -> Void { return grow }
+func each(fs: [func(shared Book) -> Void], b: shared Book) {
+    for f in fs { f(b) }
+}
+//iron:borrow
+func main() {
+    val a = shared Book()
+    val b = shared Book()
+    w2(a, b)
+    val h = w2
+    h(b, a)
+    ap2(w2, a, b)
+    twice(h, b, a)
+    val gs: [func(shared Book) -> Void] = [grow]
+    gs[0](a)
+    val k = KG(grow)
+    k.h(b)
+    gl(a, a)
+    var v = look
+    v(b, b)
+    mk()(a)
+    each(gs, b)
+    val ls = [look, look]
+    ls[1](a, a)
+    println("{a.count()} {b.count()}")
+}

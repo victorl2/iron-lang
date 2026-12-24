@@ -1,0 +1,36 @@
+-- B3 (#2666): the handle is a local of a function that hands its function
+-- parameter and the handle to the function that holds the view.
+-- `n.hc(grow, n)` in `z` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var other: [String]
+    init() {
+        self.items = [name(30), name(31)]
+        self.other = [name(32), name(33)]
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func hc(q: func(shared Book) -> Void, o: shared Book) {
+        val v = self.items.view()
+        q(o)
+        println(v[0].upper())
+    }
+}
+func rdq(v: View[String], q: shared Book) {
+    q.more()
+    println(v[0].upper())
+}
+func grow(o: shared Book) { o.more() }
+func z(q: func(shared Book) -> Void) {
+    val n = shared Book()
+    n.hc(q, n)
+}
+//iron:borrow
+func main() {
+    val b = shared Book()
+    z(grow)
+        println("{b.items.len()}")
+}

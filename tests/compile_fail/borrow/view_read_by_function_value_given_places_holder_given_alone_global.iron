@@ -1,0 +1,35 @@
+-- B3 (#2666): the function that gives a global to the method that holds the
+-- view is given as a value and called with the function alone.
+-- `zg(grow)` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var other: [String]
+    init() {
+        self.items = [name(30), name(31)]
+        self.other = [name(32), name(33)]
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func hc(q: func(shared Book) -> Void, o: shared Book) {
+        val v = self.items.view()
+        q(o)
+        println(v[0].upper())
+    }
+}
+func rdq(v: View[String], q: shared Book) {
+    q.more()
+    println(v[0].upper())
+}
+func grow(o: shared Book) { o.more() }
+val gs: shared Book = shared Book()
+func zg(q: func(shared Book) -> Void) { gs.hc(q, gs) }
+func topl(r: func(func(shared Book) -> Void) -> Void, q: func(shared Book) -> Void) { r(q) }
+//iron:borrow
+func main() {
+    val b = shared Book()
+    topl(zg, grow)
+        println("{b.items.len()}")
+}

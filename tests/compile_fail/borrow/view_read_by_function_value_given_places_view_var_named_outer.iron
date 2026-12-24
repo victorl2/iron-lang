@@ -1,0 +1,32 @@
+-- B3 (#2666): a `var` view that is assigned is given beside the function to a
+-- function with a name, which calls its parameter with it.
+-- `rdq(v, o)` in `run` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var other: [String]
+    init() {
+        self.items = [name(30), name(31)]
+        self.other = [name(32), name(33)]
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func run(o: shared Book, k: Int) {
+        var v = self.other.view()
+        if k > 0 { v = self.items.view() }
+        gvq(rdq, v, o)
+    }
+}
+func rdq(v: View[String], q: shared Book) {
+    q.more()
+    println(v[0].upper())
+}
+func grow(o: shared Book) { o.more() }
+func gvq(r: func(View[String], shared Book) -> Void, v: View[String], q: shared Book) { r(v, q) }
+//iron:borrow
+func main() {
+    val b = shared Book()
+    b.run(b, 1)
+}

@@ -11244,13 +11244,12 @@ under `b` is not under it. A handle read out of a field or an element,
 and a function given beside that takes the handle as its own parameter
 (a bound lambda among it), are #2646.
 
-Not closed either, and not a function given beside a handle: a function
-value that is given handles only, whose function holds a view behind one
-while it changes another (`ap(w2, b)` with `q(x, x)` inside `ap`,
-`ws[0](b, b)`, `ap(w, gb)` with `w` changing the global by name) is
-accepted (#2666; the stored route needs a rule of the "may" kind, asked
-there), and so is one that is given a view and a handle
-(`b.give_to(rdq, b)` with `r(v, q)` inside). A lambda that runs later, captures a handle parameter and names a
+Not a function given beside a handle: a function value that is given
+handles only, whose function holds a view behind one while it changes
+another (`ap(w2, b)` with `q(x, x)` inside `ap`, `ap(w, gb)` with `w`
+changing the global by name) is closed for a function parameter by #2666,
+below. The same through a function value read out of storage (`ws[0](b,
+b)`) is closed by not keeping such a function (#2666, below). A lambda that runs later, captures a handle parameter and names a
 holder and a function that changes a global (`func mk(x) { return func()
 { holdh(x, chg) } }`, `mk(gb)()`) is accepted by name as well (#2667).
 
@@ -11276,6 +11275,364 @@ parameter) and six near misses. Of the 300 programs, 154 read freed
 memory: the compiler before this change accepts 141 of them and rejects
 13, and this one rejects all of them; 28 are near misses that the "may"
 half rejects (22 of them newly), and 118 are accepted and run clean.
+
+### A function parameter that is called with places (#2666)
+
+`ap(w2, b)` with `func ap(q, x) { q(x, x) }` and `func w2(x: shared Book,
+y: shared Book) { x.both(y) }`, where `both` holds a view of `self.items`
+while it adds to the list of the other. `w2` has an ordinary clash
+(#1765: "holds a view under parameter 1 while it changes what is under
+parameter 2"), which a call that names `w2` places on its arguments:
+`w2(b, b)` is E0377. The call `q(x, x)` names no function, so nothing
+was placed, and the rules of #2570 and #2645 follow a *function* that is
+given to the value, not the handles. Accepted, with a read of freed
+memory, for one handle given twice, a handle and a global the function
+changes by name (`func w(x) { holdh(x, chg) }`, `ap1(w, gb)`), a view
+and a handle (`r(v, q)` with `func rdq(v, q) { q.more(); v[0] }`), the
+handle a local of the function that makes the call, a global, a second
+name; the parameter handed on, bound to a `val`, called in a lambda; the
+function named further down or the handles given further up.
+
+**The record** (`Clash.calls`, `CallRec`, `value_call_record`). A call of
+a function the function was given (`fn_param_index`: the parameter, or a
+`val` bound to it) makes a clash of the function that holds nothing:
+"calls what it was given for `params[runs - 1]` with these arguments".
+Each argument (`CallArg`, from `av_of_arg`) is
+
+- a place its callers can name (`named`, `at`: a parameter, the receiver
+  or a global, and a path), or a place of the function's own (`own`: a
+  local, rooted at its symbol, which is one place with nothing but
+  itself; two arguments with one symbol are one place);
+- for a view, the same with what it is a view of (`view`, `view_of`,
+  `owns`, `elem`, as `view_source_hold` says it);
+- a function by name (`CARG_FN`) or a function parameter of the function
+  (`CARG_PARAM`);
+- nothing (`CARG_NONE`): a lambda, a function value read out of storage,
+  an expression that is no place.
+
+A record is made for every call of a function parameter, also one with
+no place among its arguments (`r(q)`, `q()`): the function given may be
+one that hands a local on or changes a global through a function it
+gives (third probing round: `func top(r, q) { r(q) }`, `top(z, grow)`).
+The records are kept for the program and shared (`call_rec_of`), so two clashes with the same
+arguments compare equal by address; `clashes_hash` hashes what a record
+says, not where it is. The scan that says which functions can have a
+clash (`scan_visit`) counts such a call.
+
+**Placing it** (`calls_placed`, `call_record_meets`, `value_fn_placed`).
+Where a call names the function that has the record, its arguments are
+read as they are for a clash (`av_of_call`), and the arguments of the
+record are placed through them (`av_through`, which is `effect_place` for
+arguments that are no nodes: `av_effect_place`). What the call gives for
+the parameter decides:
+
+- **a function by name**: its clashes are placed on the arguments of the
+  record as `call_clashes` places those of a callee. A clash that holds
+  one place and changes another: one root is E0377, two roots that the
+  callers of the function walked name are a clash of that function
+  (`clash_add`). A clash that reads a view after it ran a function value
+  read out of storage (`RUNS_UNKNOWN`): `unknown_held` with the view on
+  the argument. A record of that function in turn (it hands the places on
+  to a function it was given): placed again, up to `VALUE_DEPTH_MAX`
+  functions deep. A clash that reads a view after it ran a function it
+  was given (`Clash.runs`) is placed too, see "The function that holds
+  the view is given as a value". A clash that gives something to a
+  function it is given (`Clash.given`, `Clash.gives`) is left to #2570
+  and #2645;
+- **a function parameter of the function walked**: a record of that
+  function, with the arguments as it names them (`call_record_put`), so
+  `func mid(q, x) { ap(q, x) }` says what `ap` says;
+- **anything else** (a lambda, a function value read out of storage):
+  nothing. See "Not closed".
+
+Exact: the verdict is that of the call by name with the same arguments.
+
+**A view argument with no one name** (the second walk). `var v =
+self.other.view(); if k > 0 { v = self.items.view() }; q(v, o)`: the
+first walk has no place for `v`. The second walk, which has the views an
+argument may be (`views_given_for`), makes one record for each
+(`value_call_record`), and places a record of a callee once for each
+view such an argument of the call may be (`calls_placed`). Found by the
+first probing round.
+
+**A view the function holds while it calls its parameter**
+(`Clash.run_with`, `run_with_changes`). `func hc(q, o) { val v =
+self.items.view(); q(o); v[0] }` with `func grow(o: shared Book) {
+o.more() }`, `b.hc(grow, b)`: here the function behind the parameter has
+no clash at all, only a change under its own parameter, and the clash is
+that of `hc` ("reads this view after it ran what it was given for `q`",
+`Clash.runs`, #2376). That clash was compared with the globals the
+function named by the caller changes (`function_changes_held`), and a
+change under a parameter of that function had nowhere to land. The clash
+now carries the arguments of the call that runs the parameter (the same
+record), and where a call names the function, each Effect of that
+function that is rooted at one of its parameters is placed on them and
+compared with the view: one root is E0377, two roots the callers name are
+a clash of the function walked. When the caller gives a function
+parameter of its own, the clash it gets keeps the record, placed through
+the call (`call_rec_through`). Found by the first probing round.
+
+**The function that holds the view is given as a value**
+(`value_runs_placed`, `run_changes`). `func z1(q, x) { x.hc(q, x) }`,
+`func top(r, q, x) { r(q, x) }`, `top(z1, grow, b)`: the clash of `z1`
+that waits for `q` (with its record) was passed over when `z1` was
+reached through a record instead of a call by name. It is placed on the
+arguments of the record now: the hold through them (`av_clash_hold`), and
+what they give for the parameter it waits for decides as at a call by
+name. A function by name: what it changes under its parameters lands on
+the arguments of `run_with` (`run_changes`, which is `run_with_changes`
+for arguments that are no nodes; the globals it changes are asked with
+`function_changes_held`). A function parameter of the function walked:
+the clash is that function's (`runs_clash_put`). Found by the second
+probing round.
+
+**A view of a place of the function's own** (`Clash.held`,
+`runs_clash_put`). `func z(q) { val n = shared Book(); n.hc(q, n) }`,
+`z(grow)`: the clash of `hc` lands on `n.items`, which the callers of `z`
+cannot name, so `z` had no clash to hand up, and `z(grow)` was accepted.
+The view matters to a caller only when the function is run with that
+same place, so `z` gets a record with one more part: "reads a view of
+this place of its own (`held`, a record of one argument) after it called
+what it was given for `q` with these arguments (`calls`)". It is made
+only when an argument of the record has the root of the view. Where a
+call names the function, `run_changes` compares what the function
+changes under those arguments with the view; where it gives a function
+parameter of its own, the record goes up as it is. The same record is
+made for a view the function takes itself and reads after `q(n)`
+(`view_hold_may_change` says such a call may change the view, so the
+second walk holds it there). Found by the second probing round.
+
+**A change through a function that is given by name** (`Clash.changed`,
+`value_change_met`, `gives_by_value`). `func gi(o) { ap1(grow, o) }`
+changes `o.items`, and what a function changes (`effects_of`) does not
+say so: only the record of `ap1` knows what `ap1` calls its parameter
+with, and records are clashes, which are computed after the effects. So
+the change is kept with the clashes: where a record meets a function by
+name, each Effect of that function (and each such change of that
+function in turn) is placed on the arguments of the record, and
+
+- the first walk makes it a change of the function walked for its
+  callers (`Clash.changed`: nothing held, `change` as an Effect), when
+  they can name the place;
+- the second walk compares it with the views that are held at the call
+  (`Structural.call_own`, the views the flow says are read after it, and
+  the views held around a lambda), and makes a clash for a view under
+  another root (`note_clashes`). Views alone: a list that changes under a
+  loop or under a pointer to an element stops the program at its pin.
+
+A callee that has such a change is treated at a call by name as if the
+change were one of its effects (`call_clashes`, and `view_hold_may_change`
+for the flow), and a function that is run while a holder reads a view
+afterwards is asked for these changes beside its effects, and for what a
+function changes that it calls because it was given it (`run_changes`:
+`hq(ap1, grow, b)`). A view held across `ap1(q, o)` with `q` a parameter
+of the function makes its clash that waits for `q` carry the arguments
+(`call_record_meets`).
+
+Only a function that gives a function to a call, by itself or through
+what it calls, can have such a change (`gives_by_value`, one scan of the
+body per function, kept for the program): no other callee is asked for
+its clashes on this account, and the scan that orders the functions
+(`scan_visit`) follows a call of such a callee even when no argument
+carries a place (the change may be of a global). In `call_clashes` the
+clashes the callee holds itself are placed before the records and these
+changes, so a report that an older rule made is still the one that is
+made. Found by the second probing round.
+
+**A handle with no name** (`temp_place`, `Av.temp`). `zp(grow, shared
+Book())` with `func zp(q, n) { n.hc(q, n) }`, and the same with the
+result of a call (`zp(grow, mk())`): the argument is no place, so the
+record of `zp` had nothing to land on. An argument that is a handle and a
+call, a construction or `shared T(...)` is a place of its own for the
+length of the call: a symbol made for the node (`g_temp_symbols`, named
+"the object given" in a message), which no other expression can name, so
+the only clash it can take part in is with itself, through one parameter
+that the callee uses twice. A record that carries it up as an argument of
+a function parameter keeps it as a place of the function's own. Found by
+the fourth probing round.
+
+**A closure under a view of the callee** (`lambda_value_changes`,
+`Structural.change_sink`). `gs.h0(func() { ap1(grow, gs) })`, where `h0`
+holds a view of `self.items` while it runs what it is given: the rule of
+#2570 lists what the body of the closure changes (`lambda_givens`), and a
+change through a function given by name was not among its effects. The
+body is walked once more for calls whose callee has such a change or a
+record (`value_scan_visit`), with the changes collected instead of
+compared (`change_sink`), and each is listed as a change of the closure.
+The same facts are read where the older rule asks what a function that is
+given changes of a global (`function_changes_held`, `given_meets_hold`
+and the loop for a holder that is not known: `changed_effects_of`), so
+`gs.h0(gi0)` with `func gi0() { ap1(grow, gs) }` is reported by it. As
+for a plain change, that rule counts a function that is given as run: a
+holder that gives `gi0` to a function that ignores it is rejected, as it
+is for `func ggs0() { gs.more() }` before this change. Found by the
+fourth probing round. The walk follows a closure bound to a `val` that
+the body calls or gives (`val inner = func() { ap1(grow, gs) }`, `t1(hg,
+func() { inner() })`: `value_scan_bound`, fifth round), as the walk for
+its plain changes does.
+
+**Through an interface.** `signature_clashes` maps the parameters a
+record names (the roots of its places and its function parameters) to
+those of the signature, as it maps a hold.
+
+**Messages.** "cannot give `w2` here: `ap` calls it so that it adds to
+or removes from `b.items` while a view of it that it holds is in use",
+with the view in the function and the line of the change; when the
+function is named further down, "cannot call `ap_fn` here: through it
+`ap` calls `w2` so that it ..."; for the view held by the caller of the
+parameter, "cannot give `grow` here: `Book.hc` calls it so that it adds
+to or removes from `b.items` while `Book.hc` holds a view of it". Four
+older fixtures whose function is given to a function that calls its
+parameter (`view_read_by_function_given`, `_given_to_init`,
+`view_read_by_handed_function`, `view_read_by_handed_parameter`) are
+reported through the record of that call now, still E0377, with the
+wording above. One
+fixture of #2344, where a value that holds a builder is given beside the
+function to a function that calls its parameter
+(`view_read_by_builder_function_given`), is reported by this rule before
+the operand rule now, and says "cannot give `show` here: `apply` calls it
+so that it changes `rows[..].sb` while a view of it that it holds is in
+use" where it said "`rows[..]` is lent to this call".
+
+**What it rejects that runs clean.** Nothing that the call by name
+accepts: all near misses of the fixtures and of the generated area are
+accepted. As for a call by name, a "may" stays a "may": a parameter that
+is called under a condition counts as called. A handle with no name is a
+place now, so what an older rule says of a named handle it says of this
+one too: `mk().hc(c1, t)` with `func c1(o) { t1(ap0, hello) }` (a
+function that changes nothing and gives a function to one that hands it
+on) is rejected as `s.hc(c1, t)` is before this change ("it runs a
+function value, which may change ..."), and was accepted when the
+receiver had no place (fifth round, 37 programs of one shape).
+
+**On top of the handle with no name (#2646, #2669).** Main gained
+`Place.behind` ("some object of this type, behind a handle with no name")
+while this change was open, and a record follows it:
+
+- An argument of a record whose handle has no name where the record is
+  placed (a field of an object, the result of a call, an element: `far`,
+  or no place at all with a handle type) lands on the behind place of its
+  type when a *view* is placed (`av_effect_place(for_view)`), and
+  `run_changes` and `value_fn_placed` compare with `one_root`, so
+  `apply2(two, x, l.b)` and a holder given alone meet a change behind any
+  handle to that type. A `shared T()` written as an argument is a fresh
+  object (`temp_place` carries the type, `handle_known` says
+  `HANDLE_FRESH`): nothing else names it.
+- A binding that a record brings from another function is not a private
+  local of this one (`binding_escapes` answers true for a symbol the
+  function never names).
+- **The parameter route is exact** (the decision on #2666). The rule of
+  #2646 takes what a function changes behind a handle parameter to be
+  some object of the type when the function is given as a value
+  (`function_changes_held`). Where a record says which arguments the
+  function is called with and `av_effect_place` places the change on
+  them, `run_changes` compared exactly that place with the view, and the
+  "may" answer is not asked for that change (`with`, `with_count`): `b.held(grow,
+  c)` with another object is accepted, `b.held(grow, b)` is E0377. A
+  change the record does not place (a handle with no name, a global the
+  function names) is still asked.
+- A method of the runtime that runs what it is given over a list
+  (`forEach`, `map`, `filter`, `reduce`: a method with an empty body on
+  an array receiver) keeps it as far as the kept rule goes
+  (`given_not_kept`).
+
+Rejected and clean with these (the compiler before this change accepts
+the three calls, and they run clean under valgrind): a function with a
+clash between its handle parameters that a function returns and the
+caller runs at once with two objects (`ap_ret(w2, b, c)`: it is kept,
+the decision on #2666), the function that calls its parameter given to a
+function parameter beside two objects (`ap_fn(ap_two, b, c)`: the same),
+and a list of handles given beside it (`lp(w2, [b], c)`: the element has
+no name, so it is some object of the type). In the generated area, the
+near misses with two objects where the function is given by a function
+(`fn_on`) or the holder is reached through another function with a
+handle that is not a local are rejected the same way (`g.stale_only`);
+the rule of #2646 rejects those on main already.
+
+**A function value read out of storage** (`ws[0](b, b)`, `k.h(b, b)`,
+a `var`, a global, the result of a call): what is behind it is not known
+at the call, so nothing can be placed there. The decision on #2666
+(option A) is that a function with such a clash is not kept
+(`kept_functions`): a function whose clash a call places on its
+arguments with a `shared` handle parameter among them (what it changes is
+behind a handle parameter, or it holds a view behind one while it changes
+a global or another handle parameter) may be called by its name, through
+a local `val` bound to it, and given to a parameter of a function with a
+body whose summary says the parameter is not kept (stored, returned,
+flowing into another parameter) and that only calls it, hands it on to a
+function that does not keep it either, or binds it to a local `val` used
+the same way (`param_plainly_used`). A function that puts what it is
+given in a local `var`, a list, a tuple, an object, a map or through a
+generic function and calls it from there keeps it for the length of the
+call: that call names no parameter and has no record
+(`..._kept_in_callee_*`, six fixtures). Anywhere else, the name is E0377:
+"cannot use `w2` as a value that is kept: it holds a list or a view
+behind one of its parameters while it changes what is behind a `shared`
+handle it is given, or behind a global, and where a function value read
+out of storage is called nothing says whether the two are one object".
+That covers a list or a map literal, a field (an `init` that stores it
+keeps it), an assignment, a `var`, a `return`, a function value or a
+method of the runtime it is given to (`gbs.forEach(holdg)`), a parameter
+that is kept, and a global whose initializer names it (reported where the
+global is read: B3 does not walk the initializer of a global). The rule
+is a "may" rule of the kind #2570 and #2645 use: a program that keeps
+such a function and only ever calls it with two objects is rejected; the
+way out is the call by name or a function parameter. In the repository
+it rejects nothing besides its fixtures.
+
+**Not closed.**
+
+- *The function behind the parameter is a lambda* (`ap(func(x, y) {
+  x.both(y) }, b)`, and by name `val l = func(x, y) { ... }; l(b, b)`):
+  a lambda has no clashes between its own parameters (#2677).
+- *A `for` loop that is running while the parameter is called* (`for s
+  in self.items { q(o) }`): no clash waits for a function there, since
+  the pin of the list stops the run (#2688).
+- *A closure given to a function parameter that calls another function
+  parameter with a handle* (`func top(r, q) { r(func() { q(gs) }) }`,
+  `top(hg, grow)`): what a closure gives is listed without the arguments
+  of the calls its body makes, and a closure as an argument of a record
+  is nothing (#2697). With the holder called by name (`hg(func() { q(o)
+  })`) it is rejected. For the same cause a closure that is handed on
+  twice inside a closure the holder runs (`gs.h0(func() { t1(ap0, func()
+  { gs.more() }) })`) is accepted; one level (`ap0(func() { ... })`) and
+  the function by name are rejected.
+- *A function that holds a view behind its handle while it runs the
+  function it is given* (`func hcy(x, q) { x.hc(q, x) }`) has no clash
+  between its handle parameters, so it may be kept, and `[hcy][0](b,
+  grow)` is accepted (#2910; main accepts it too).
+- A record more than `VALUE_DEPTH_MAX` (8) functions deep is not
+  followed. A program needs that many functions that each give a
+  function to a function parameter of the next.
+- The origins of a handle that a call by name does not follow either
+  (#2665, #2646) are not followed in a record.
+
+**Tests.** `tests/compile_fail/borrow/view_read_by_function_value_given_places_*.iron`:
+55 fixtures, each E0377 in the three modes and a read of freed memory
+when built without the rule (`borrow_view_read_memcheck.sh`); the
+compiler before this change accepts all 55. Sixteen more,
+`..._given_places_kept_*`, keep such a function (a list, a field through
+`init`, a `var`, a global, a returned function, one given to a lambda
+that calls it, one given to a function value, one a callee keeps, a
+handle and a global, `forEach`); `borrow_accept/view_places_kept_near_misses.iron`
+calls and gives it where its arguments are known and keeps functions
+without such a clash.
+`structural_two_names_by_function_value_given_places.iron` is the same
+with a `for` loop in the function that is given (it stops at run time).
+`borrow_accept/view_places_near_misses.iron` is accepted in the three
+modes and runs clean. The generated area `viewplaces`
+(`prog_fuzz_borrow_viewplaces`, seeds 1 to 300) draws what the view is
+of, five kinds of function (two handles, a holder with a lambda inside, a
+handle and a global, a view and a handle with the view a `val` or a
+`var`, the view held by the caller of the parameter), nine routes and
+four near misses; for the view held by the caller, ten more ways the
+method and the function meet (a local handed on, the holder given as a
+value, the view held across a call given the parameter or the function,
+the function making its change through one it gives, the method running
+a function that calls what it is given, the function that hands a local
+on given as a value, a change of a global two functions down, a handle
+made where it is given, a closure that changes the global through a
+function it gives).
 
 ### A pointer into the value of an interface place (#2124)
 

@@ -1,0 +1,1 @@
+error[E0377]: cannot give `grow` here: `hv` calls it so that it adds to or removes from `b.items` while `hv` holds a view of it

@@ -4503,6 +4503,28 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewbeside;PF_BORROW_MEMCHECK=1")
     endif()
+
+    # A function with a name that is given to a function parameter and
+    # called there with handles, or a view and a handle, and no function
+    # (#2666): it holds a view of what lies behind one (a list, the bytes
+    # of a String, a list in an object in a field) while it changes what
+    # lies behind another, or a global, and the call through the parameter
+    # gives it one object for both. The parameter is called with two
+    # handles or one twice, handed on, bound to a `val`, called in a
+    # lambda, a parameter of a method; the function is named further down
+    # or the handles come from further up. Exact: every break is rejected
+    # and reads freed memory when built without the checker, every near
+    # miss (two objects, a function that reads, changes a number, or reads
+    # the view first) is accepted and runs clean. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewplaces
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewplaces 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewplaces_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewplaces PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewplaces;PF_BORROW_MEMCHECK=1")
+    endif()
     # A write through a view (#2403, #2404, #2405): a view of a part of an
     # element read after the part or the element was assigned through a
     # writable view of the list is E0370 on every build, a write through a

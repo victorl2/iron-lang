@@ -1,0 +1,1 @@
+error[E0377]: cannot give `w2` here: `lp` calls it so that it may add to or remove from `items` of a `shared Book` while a view of it that it holds is in use

@@ -288,4 +288,66 @@ for start in field guarded foreign; do
     "${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "turns and globals (${start}): rejected after the edit was undone"; }
 done
 
+# ── A function that is only given changes what it does (#2666) ────────────
+# `main`, the function that calls its parameter and the method that holds
+# the view are not edited: `touch` is, and it is given as a value, to a
+# function parameter that is called with the handle, by itself or by a
+# function that is given in turn.
+printf '[package]\nname = "stale"\nversion = "0.1.0"\nborrow_check = "on"\n' > iron.toml
+places_with() {   # $1: what `touch` does to its handle; $2: the call in main
+    cat > src/main.iron <<IRON
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func peek() { println("{self.items.len()}") }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        touch(o)
+        println(v[0].upper())
+    }
+    func hc(q: func(shared Book) -> Void, o: shared Book) {
+        val v = self.items.view()
+        q(o)
+        println(v[0].upper())
+    }
+    func hw(o: shared Book) {
+        val v = self.items.view()
+        ap1(touch, o)
+        println(v[0].upper())
+    }
+}
+func touch(o: shared Book) { $1 }
+func w2(x: shared Book, y: shared Book) { x.both(y) }
+func ap(q: func(shared Book, shared Book) -> Void, x: shared Book) { q(x, x) }
+func ap1(q: func(shared Book) -> Void, x: shared Book) { q(x) }
+func gi(o: shared Book) { ap1(touch, o) }
+func z1(q: func(shared Book) -> Void, x: shared Book) { x.hc(q, x) }
+func top(r: func(func(shared Book) -> Void, shared Book) -> Void, q: func(shared Book) -> Void, x: shared Book) { r(q, x) }
+func z(q: func(shared Book) -> Void) {
+    val n = shared Book()
+    n.hc(q, n)
+}
+func main() {
+    val b = shared Book()
+    $2
+}
+IRON
+}
+for call in 'ap(w2, b)' 'b.hc(touch, b)' 'b.hc(gi, b)' 'top(z1, touch, b)' 'z(touch)' 'b.hw(b)'; do
+    places_with "o.peek()" "${call}"
+    "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "places (${call}): the first program was rejected"; }
+    places_with "o.more()" "${call}"
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "places (${call}): uncached, accepted"
+    grep -q 'E0377' plain.txt || { cat plain.txt; fail "places (${call}): uncached, no E0377"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "places (${call}): a warm cache accepted"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "places (${call}): warm and uncached differ"; }
+    # and back
+    places_with "o.peek()" "${call}"
+    "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "places (${call}): a warm cache rejected the first program"; }
+done
+
 echo "borrow_cache_stale OK"

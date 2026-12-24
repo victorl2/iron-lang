@@ -1,0 +1,181 @@
+-- B3 (#2666), near misses of a function that is given to a function
+-- parameter and called there with handles or a view, where the function
+-- holds a view behind one of them while it changes what lies behind
+-- another, or a global: accepted in the default mode, with
+-- --borrow-check=on and with strict, and each runs clean under valgrind
+-- (borrow_view_read_memcheck.sh). The calls by name are accepted too.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var other: [String]
+    var count: Int
+    init() {
+        self.items = [name(30), name(31)]
+        self.other = [name(32), name(33)]
+        self.count = 0
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func bump() { self.count += 1 }
+    -- Holds a view of `items` while it adds to the list of the other.
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    -- Adds to the list of the other before it takes the view.
+    func early(o: shared Book) {
+        o.more()
+        val v = self.items.view()
+        println(v[1].upper())
+    }
+    -- Holds a view while it changes a number of the other.
+    func counted(o: shared Book) {
+        val v = self.items.view()
+        o.bump()
+        println("{v[0].upper()} {o.count}")
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func give_to(r: func(View[String], shared Book) -> Void, q: shared Book) {
+        val v = self.items.view()
+        r(v, q)
+    }
+    -- The view is a `var` that is one of two views.
+    func give_var(r: func(View[String], shared Book) -> Void, q: shared Book, k: Int) {
+        var v = self.other.view()
+        if k > 0 { v = self.items.view() }
+        r(v, q)
+    }
+    -- Holds a view of `items` while it calls what it is given with a handle.
+    func held(q: func(shared Book) -> Void, o: shared Book) {
+        val v = self.items.view()
+        q(o)
+        println(v[0].upper())
+    }
+    -- Reads the view before it calls what it is given.
+    func held_early(q: func(shared Book) -> Void, o: shared Book) {
+        val v = self.items.view()
+        println(v[1].upper())
+        q(o)
+    }
+    -- Holds a view of the other list.
+    func held_other(q: func(shared Book) -> Void, o: shared Book) {
+        val v = self.other.view()
+        q(o)
+        println(v[0].upper())
+    }
+}
+val gb: shared Book = shared Book()
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func chg() { gb.more() }
+func grow_ys() {
+    for i in range(100) { ys.push(name(i)) }
+}
+func holdh(b: shared Book, f: func() -> Void) { b.flush(f) }
+
+func w2(x: shared Book, y: shared Book) { x.both(y) }
+func w2_back(x: shared Book, y: shared Book) { y.both(x) }
+func w2_early(x: shared Book, y: shared Book) { x.early(y) }
+func w2_counted(x: shared Book, y: shared Book) { x.counted(y) }
+func rd2(x: shared Book, y: shared Book) { println("{x.items.len()} {y.items.len()}") }
+-- Holds a view behind the handle while it adds to the global.
+func w(x: shared Book) { holdh(x, chg) }
+func rdq(v: View[String], q: shared Book) {
+    q.more()
+    println(v[0].upper())
+}
+-- Reads the view before it adds to the list behind the handle.
+func rd_then(v: View[String], q: shared Book) {
+    println(v[1].upper())
+    q.more()
+}
+func grow(o: shared Book) { o.more() }
+func count_up(o: shared Book) { o.bump() }
+func fv_other(v: View[String]) {
+    grow_ys()
+    println(v[0].upper())
+}
+
+func ap(q: func(shared Book, shared Book) -> Void, x: shared Book) { q(x, x) }
+func ap_two(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) { q(x, y) }
+func ap_swap(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) { q(y, x) }
+func ap1(q: func(shared Book) -> Void, x: shared Book) { q(x) }
+func ap_made(q: func(shared Book, shared Book) -> Void) {
+    val a = shared Book()
+    val c = shared Book()
+    q(a, c)
+}
+func ap_glob(q: func(shared Book, shared Book) -> Void, x: shared Book) { q(gb, x) }
+func ap_chain(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) {
+    ap_two(q, x, y)
+}
+func ap_val(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) {
+    val q2 = q
+    q2(x, y)
+}
+func ap_lam(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) {
+    val l = func() { q(x, y) }
+    l()
+}
+func rec(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book, n: Int) {
+    if n > 0 { rec(q, x, y, n - 1) }
+    q(x, y)
+}
+func gvq(r: func(View[String], shared Book) -> Void, v: View[String], q: shared Book) { r(v, q) }
+func apv(q: func(View[String]) -> Void) { q(xs.view()) }
+object Shop {
+    var n: Int
+    init() { self.n = 1 }
+    func run(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) { q(x, y) }
+}
+//iron:borrow
+func zz(x: shared Book, y: shared Book) { ap_two(w2, x, y) }
+
+//iron:borrow
+func main() {
+    val b = shared Book()
+    val c = shared Book()
+    -- One handle twice, and a function that only reads, changes before it
+    -- takes the view, or changes a number.
+    ap(rd2, b)
+    ap(w2_early, b)
+    ap(w2_counted, b)
+    -- Two objects, by every route.
+    ap_two(w2, b, c)
+    ap_two(w2_back, b, c)
+    ap_swap(w2, b, c)
+    ap_made(w2)
+    ap_glob(w2, b)
+    ap_chain(w2, b, c)
+    ap_val(w2, b, c)
+    ap_lam(w2, b, c)
+    rec(w2, b, c, 1)
+    var s = Shop()
+    s.run(w2, b, c)
+    zz(b, c)
+    -- A handle that is not the global the function changes.
+    ap1(w, b)
+    -- A view and a handle of another object, a function that reads the
+    -- view first, a view of another list.
+    b.give_to(rdq, c)
+    b.give_to(rd_then, b)
+    gvq(rdq, xs.view(), b)
+    apv(fv_other)
+    -- A `var` view of this object and a handle of another.
+    b.give_var(rdq, c, 1)
+    b.give_var(rd_then, b, 1)
+    -- The function that calls its parameter holds the view: a function that
+    -- changes a number, a view that was read before, a view of another
+    -- list, another object.
+    b.held(grow, c)
+    b.held(count_up, b)
+    b.held_early(grow, b)
+    b.held_other(grow, b)
+    println("{b.items.len()} {c.items.len()} {gb.items.len()} {xs.len()} {ys.len()}")
+}

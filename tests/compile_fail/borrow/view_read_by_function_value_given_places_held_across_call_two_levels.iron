@@ -1,0 +1,34 @@
+-- B3 (#2666): the view is held across a call of a function that gives a
+-- function by name and its handle to another, two calls down.
+-- `grow(o)` in `hw` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var other: [String]
+    init() {
+        self.items = [name(30), name(31)]
+        self.other = [name(32), name(33)]
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func hw(o: shared Book) {
+        val v = self.items.view()
+        gi2(o)
+        println(v[0].upper())
+    }
+}
+func rdq(v: View[String], q: shared Book) {
+    q.more()
+    println(v[0].upper())
+}
+func grow(o: shared Book) { o.more() }
+func ap1(q: func(shared Book) -> Void, x: shared Book) { q(x) }
+func gi(o: shared Book) { ap1(grow, o) }
+func gi2(o: shared Book) { gi(o) }
+//iron:borrow
+func main() {
+    val b = shared Book()
+    b.hw(b)
+}

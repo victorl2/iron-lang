@@ -1,0 +1,29 @@
+-- B3 (#2666): the receiver and the handle are parameters of the function that
+-- names the function value: its own clash, placed at its caller.
+-- `rdq(v, q)` in `give_to` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func give_to(r: func(View[String], shared Book) -> Void, q: shared Book) {
+        val v = self.items.view()
+        r(v, q)
+    }
+    func give_direct(r: func(View[String], shared Book) -> Void, q: shared Book) {
+        r(self.items.view(), q)
+    }
+}
+func rdq(v: View[String], q: shared Book) {
+    q.more()
+    println(v[0].upper())
+}
+func z(x: shared Book, y: shared Book) { x.give_to(rdq, y) }
+//iron:borrow
+func main() {
+    val b = shared Book()
+    z(b, b)
+}

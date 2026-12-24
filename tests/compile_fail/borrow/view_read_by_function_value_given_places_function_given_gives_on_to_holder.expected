@@ -1,0 +1,1 @@
+error[E0377]: cannot give `gr0` here: `Book.hc` calls it so that it adds to or removes from `gs.items` while `Book.hc` holds a view of it

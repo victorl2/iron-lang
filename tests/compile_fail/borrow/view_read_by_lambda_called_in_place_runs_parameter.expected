@@ -1,1 +1,1 @@
-error[E0377]: cannot call `grow`, which adds to or removes from `xs`, while a view of it is in use
+error[E0377]: cannot give `grow` here: `via` calls it so that it adds to or removes from `xs` while a view of it is in use

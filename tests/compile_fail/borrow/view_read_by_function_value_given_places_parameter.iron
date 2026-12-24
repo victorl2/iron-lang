@@ -1,0 +1,29 @@
+-- B3 (#2666): the function value is a parameter, called with one handle twice;
+-- the caller names the function and the handle.
+-- `w2(b, b)` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+func w2(x: shared Book, y: shared Book) { x.both(y) }
+func ap(q: func(shared Book, shared Book) -> Void, x: shared Book) { q(x, x) }
+//iron:borrow
+func main() {
+    val b = shared Book()
+    ap(w2, b)
+}

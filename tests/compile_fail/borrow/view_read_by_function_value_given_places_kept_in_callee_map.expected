@@ -1,0 +1,1 @@
+error[E0377]: cannot use `w2` as a value that is kept: it holds a list or a view behind one of its parameters while it changes what is behind a `shared` handle it is given, or behind a global, and where a function value read out of storage is called nothing says whether the two are one object
