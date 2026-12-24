@@ -46,7 +46,8 @@
  * 13 and 14 were used by packages built from branches. 17 adds the
  * CUDA memory counters (#2498); 16 was used by packages built from its
  * branch. 19 adds the gradient scaler and the options of an autocast
- * region (#2814); 18 is taken by the branch of #2811. */
+ * region (#2814); 18 is taken by the branch of #2811. 21 adds TorchScript
+ * modules and their values (#2815); 20 is taken by the branch of #2811. */
 
 #include <stdint.h>
 
@@ -54,7 +55,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 19
+#define IRON_ML_ABI_VERSION 21
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -908,6 +909,132 @@ IRON_ML_API IronMlStatus iron_ml_grad_scaler_load_state(IronMlGradScaler *s, dou
                                                         double backoff_factor,
                                                         int64_t growth_interval,
                                                         int64_t growth_tracker, char **message);
+
+/* ── TorchScript (stdlib/ml_jit.iron) ────────────────────────────────────────
+ * Upstream c10::IValue, the value a TorchScript method takes and returns,
+ * and torch::jit::Module, a module loaded from a file torch.jit.save (or
+ * C++ Module::save) wrote. Both are counted like tensor handles; a module
+ * handle shares the module object it came from (a copy of upstream's
+ * Module, which is a reference), and so do the handles named_children
+ * gives. Lists and names are as elsewhere: arrays the caller frees with
+ * iron_ml_ivalues_free / iron_ml_script_modules_free / iron_ml_handles_free,
+ * names '\n'-joined in one string the caller frees. */
+typedef struct IronMlIValue IronMlIValue;
+typedef struct IronMlScriptModule IronMlScriptModule;
+enum {
+    IRON_ML_IVALUE_NONE   = 0,
+    IRON_ML_IVALUE_BOOL   = 1,
+    IRON_ML_IVALUE_INT    = 2,
+    IRON_ML_IVALUE_DOUBLE = 3,
+    IRON_ML_IVALUE_STRING = 4,
+    IRON_ML_IVALUE_TENSOR = 5,
+    IRON_ML_IVALUE_TUPLE  = 6,
+    IRON_ML_IVALUE_LIST   = 7,
+    IRON_ML_IVALUE_DICT   = 8,
+    IRON_ML_IVALUE_OTHER  = 9   /* any other tag (an object, a device, ...) */
+};
+/* A value of kind NONE..TENSOR: i (Bool, Int), f (Double), s/s_len
+ * (String) or t (Tensor, shared with the handle). */
+IRON_ML_API IronMlStatus iron_ml_ivalue_new(int32_t kind, int64_t i, double f, const char *s,
+                                            int64_t s_len, const IronMlTensor *t,
+                                            IronMlIValue **out, char **message);
+/* A tuple, or a list (one element type, as c10::List has: the unified
+ * type of the items; an empty list is a list of tensors). */
+IRON_ML_API IronMlStatus iron_ml_ivalue_new_sequence(int32_t kind, IronMlIValue *const *items,
+                                                     int64_t n, IronMlIValue **out,
+                                                     char **message);
+/* A dict of n entries, in this order; the keys are strings, ints, doubles,
+ * Bools or tensors of one type, the values of one unified type. */
+IRON_ML_API IronMlStatus iron_ml_ivalue_new_dict(IronMlIValue *const *keys,
+                                                 IronMlIValue *const *values, int64_t n,
+                                                 IronMlIValue **out, char **message);
+IRON_ML_API void    iron_ml_ivalue_release(IronMlIValue *v);
+IRON_ML_API int32_t iron_ml_ivalue_kind(const IronMlIValue *v);
+/* what 0: upstream tagKind() ("Tensor", "Tuple", "GenericDict", ...);
+ * 1: the value as upstream prints it; 2: its TorchScript type
+ * (type()->annotation_str()). The caller's (iron_ml_string_free); NULL
+ * on failure. */
+IRON_ML_API char   *iron_ml_ivalue_describe(const IronMlIValue *v, int32_t what);
+/* The value of a want-kind value: a Bool or Int (*i), a Double (*f) or a
+ * String (*s, the caller's); a value of another kind is a TYPE error. */
+IRON_ML_API IronMlStatus iron_ml_ivalue_scalar(const IronMlIValue *v, int32_t want, int64_t *i,
+                                               double *f, char **s, char **message);
+IRON_ML_API IronMlStatus iron_ml_ivalue_tensor(const IronMlIValue *v, IronMlTensor **out,
+                                               char **message);
+/* The elements of a tuple or a list. */
+IRON_ML_API IronMlStatus iron_ml_ivalue_elements(const IronMlIValue *v, IronMlIValue ***out,
+                                                 int64_t *count, char **message);
+/* The entries of a dict in its order: keys and values arrays of *count. */
+IRON_ML_API IronMlStatus iron_ml_ivalue_dict_items(const IronMlIValue *v, IronMlIValue ***keys,
+                                                   IronMlIValue ***values, int64_t *count,
+                                                   char **message);
+IRON_ML_API void iron_ml_ivalues_free(IronMlIValue **items);
+
+/* upstream torch::jit::load(path, device): device_type < 0 puts every
+ * tensor where it was saved. The archive's stored records are checked
+ * against their checksums first, as for MlInputArchive. */
+IRON_ML_API IronMlStatus iron_ml_script_load(const char *path, int64_t path_len,
+                                             int32_t device_type, int64_t device_index,
+                                             IronMlScriptModule **out, char **message);
+IRON_ML_API void iron_ml_script_release(IronMlScriptModule *m);
+/* upstream run_method(name, inputs...) (forward is a method): the
+ * inputs are borrowed. */
+IRON_ML_API IronMlStatus iron_ml_script_run_method(IronMlScriptModule *m, const char *name,
+                                                   int64_t name_len, IronMlIValue *const *inputs,
+                                                   int64_t n, IronMlIValue **out, char **message);
+/* The module's methods ('\n'-joined, the caller's), upstream
+ * get_methods(). */
+IRON_ML_API IronMlStatus iron_ml_script_method_names(IronMlScriptModule *m, char **names,
+                                                     char **message);
+/* upstream attr(name): *out NULL with IRON_ML_OK when try_ is set and the
+ * module has no such attribute (hasattr). */
+IRON_ML_API IronMlStatus iron_ml_script_attr(IronMlScriptModule *m, const char *name,
+                                             int64_t name_len, int32_t try_, IronMlIValue **out,
+                                             char **message);
+/* upstream setattr(name, v): an existing attribute, of a type v fits. */
+IRON_ML_API IronMlStatus iron_ml_script_setattr(IronMlScriptModule *m, const char *name,
+                                                int64_t name_len, const IronMlIValue *v,
+                                                char **message);
+/* upstream named_parameters(recurse) or named_buffers(recurse). */
+IRON_ML_API IronMlStatus iron_ml_script_named_tensors(IronMlScriptModule *m, int32_t buffers,
+                                                      int32_t recurse, char **names,
+                                                      IronMlTensor ***out, int64_t *count,
+                                                      char **message);
+/* upstream named_children(), or with recurse named_modules() without the
+ * module itself. */
+IRON_ML_API IronMlStatus iron_ml_script_named_children(IronMlScriptModule *m, int32_t recurse,
+                                                       char **names, IronMlScriptModule ***out,
+                                                       int64_t *count, char **message);
+IRON_ML_API void iron_ml_script_modules_free(IronMlScriptModule **items);
+IRON_ML_API IronMlStatus iron_ml_script_train(IronMlScriptModule *m, int32_t on, char **message);
+IRON_ML_API int32_t iron_ml_script_is_training(IronMlScriptModule *m);
+/* upstream to(device), to(dtype) or to(device, dtype). */
+IRON_ML_API IronMlStatus iron_ml_script_to(IronMlScriptModule *m, int32_t has_device,
+                                           int32_t device_type, int64_t device_index,
+                                           int32_t has_dtype, int32_t dtype, char **message);
+/* upstream save(path), written as the archives are (a temporary file
+ * renamed over the target, every write checked). */
+IRON_ML_API IronMlStatus iron_ml_script_save(IronMlScriptModule *m, const char *path,
+                                             int64_t path_len, char **message);
+/* A new module made from m: upstream clone(), deepcopy(),
+ * torch::jit::freeze(m) (m in evaluation mode) or
+ * torch::jit::optimize_for_inference(m) (of a frozen copy). */
+enum {
+    IRON_ML_SCRIPT_CLONE                  = 0,
+    IRON_ML_SCRIPT_DEEPCOPY               = 1,
+    IRON_ML_SCRIPT_FREEZE                 = 2,
+    IRON_ML_SCRIPT_OPTIMIZE_FOR_INFERENCE = 3
+};
+IRON_ML_API IronMlStatus iron_ml_script_transform(IronMlScriptModule *m, int32_t what,
+                                                  IronMlScriptModule **out, char **message);
+/* The module's class (upstream type()->name()->qualifiedName()), the
+ * caller's; NULL on failure. */
+IRON_ML_API char *iron_ml_script_type_name(IronMlScriptModule *m);
+/* upstream torch::jit::getGraphExecutorOptimize / setGraphExecutorOptimize:
+ * whether TorchScript's executor optimizes (and fuses) a method after its
+ * first runs. Process-wide; on by default. */
+IRON_ML_API int32_t iron_ml_graph_executor_optimize(void);
+IRON_ML_API void    iron_ml_set_graph_executor_optimize(int32_t on);
 
 /* ── Data (stdlib/ml_data.iron) ──────────────────────────────────────────────
  * upstream's torch::data samplers and MNIST reader. The data loader is

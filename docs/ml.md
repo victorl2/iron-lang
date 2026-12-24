@@ -672,6 +672,124 @@ MlInputArchive.load_from: the archive model.pt is damaged: the record archive/da
 LibTorch does not make this check itself, and would load the damaged
 tensor as other numbers. A record written with checksums turned off (its
 entry holds 0) is not checked.
+<!-- unreleased -->
+## TorchScript
+
+`src/stdlib/ml_jit.iron` runs a model trained elsewhere: a module scripted
+(`torch.jit.script`) or traced (`torch.jit.trace`) in Python and saved
+with `torch.jit.save`, loaded with LibTorch's `torch::jit::load`. It is the
+usual way a model trained in Python reaches a native program; the model's
+code travels in the file, so Iron needs no description of its layers.
+
+<!-- doctest-skip: building installs the ml backend (LibTorch) -->
+```iron
+import ml
+
+func main() {
+    // Saved in Python:
+    //   torch.jit.save(torch.jit.script(model), "model.pt")
+    match MlScriptModule.load_to("model.pt", MlDevice.cpu()) {
+        MlResult.Ok(model) -> {
+            val e = model.eval()
+            val guard = MlNoGradGuard.new()
+            match Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(2.0), Float32(0.25)], [1, 4], MlDevice.cpu()) {
+                MlResult.Ok(x) -> {
+                    match model.forward_tensors([x]) {
+                        MlResult.Ok(y) -> println("prediction {y.sizes()}")
+                        MlResult.Err(err) -> println(err.to_string())
+                    }
+                }
+                MlResult.Err(err) -> println(err.to_string())
+            }
+        }
+        MlResult.Err(err) -> println(err.to_string())
+    }
+}
+```
+
+| Iron | Upstream |
+| --- | --- |
+| `MlScriptModule.load(path)`, `load_to(path, device)` | `torch::jit::load(filename)`, `torch::jit::load(filename, device)` |
+| `forward(inputs)`, `run_method(name, inputs)` | `forward(std::vector<IValue>)`, `run_method(name, args...)` |
+| `forward_tensors(ts)` | `forward({ts...}).toTensor()` |
+| `method_names()`, `has_method(name)` | `get_methods()`, `find_method(name)` |
+| `attr(name)`, `hasattr(name)`, `setattr(name, v)` | the same |
+| `parameters()`, `named_parameters()`, `buffers()`, `named_buffers()` | the same (`recurse` true) |
+| `named_children()`, `named_modules()` | `named_children()`, `named_modules()` without the module itself |
+| `train()`, `eval()`, `set_training(on)`, `is_training()` | `train(on)`, `eval()`, `is_training()` |
+| `to(device)`, `to_dtype(dtype)` | `to(device)`, `to(dtype)` |
+| `save(path)` | `save(filename)` |
+| `clone()`, `deepcopy()` | the same |
+| `freeze()`, `optimize_for_inference()` | `torch::jit::freeze`, `torch::jit::optimize_for_inference`, each of a deep copy |
+| `type_name()` | `type()->name()->qualifiedName()` |
+| `Ml.set_graph_executor_optimize(on)`, `Ml.graph_executor_optimize()` | `torch::jit::setGraphExecutorOptimize`, `getGraphExecutorOptimize` |
+
+A method takes and returns `MlIValue` (upstream `c10::IValue`): None, a
+Bool, an Int, a Double (Iron `Float`), a String, a Tensor, a tuple, a list
+or a dict of these.
+
+| Iron | Upstream |
+| --- | --- |
+| `MlIValue.none()`, `from_bool`, `from_int`, `from_double`, `from_string`, `from_tensor` | `IValue()`, `IValue(v)` |
+| `MlIValue.tuple(items)`, `list(items)`, `dict(keys, values)`, `tensor_list(ts)` | `ivalue::Tuple::create`, `c10::List`, `c10::Dict` |
+| `kind()` (`MlIValueKind`), `is_none`, `is_bool`, `is_int`, `is_double`, `is_string`, `is_tensor`, `is_tuple`, `is_list`, `is_generic_dict` | `isNone()`, ... `isGenericDict()` |
+| `to_bool`, `to_int`, `to_double`, `to_string_ref`, `to_tensor` | `toBool()`, `toInt()`, `toDouble()`, `toStringRef()`, `toTensor()` |
+| `to_tuple()`, `to_list()`, `to_tensor_list()`, `to_generic_dict()` | `toTupleRef().elements()`, `toList()`, `toTensorList()`, `toGenericDict()` |
+| `to_tensor_dict()` | a `Dict[str, Tensor]` as `[MlNamedTensor]` |
+| `tag_kind()`, `type_str()`, `to_string()` | `tagKind()`, `type()->annotation_str()`, `operator<<` |
+
+A value of another kind is a `Type` error (`to_int` of a String names
+both). A list has one element type, as `c10::List` does: its items' types
+unify (tensors of any sizes make a `List[Tensor]`), items with no common
+type are `InvalidArgument`, and an empty list is a `List[Tensor]`. Dict
+keys are Strings, Ints, Doubles, Bools or tensors; the order of a dict is
+its insertion order, as in Python.
+
+What a method does is the archive's code: inputs its schema refuses (their
+number, a type) are errors with TorchScript's message, and grad mode is
+the thread's, so a forward under `MlNoGradGuard` records no graph. The
+parameters of a loaded module are ordinary tensors: they take gradients,
+and an optimizer over `parameters()` trains the module, whose `save`
+writes a file `torch.jit.load` in Python reads. Copies of an
+`MlScriptModule` share the module, as upstream's `Module` does (it is a
+reference): a submodule from `named_children` changes the parent's,
+and `clone()` and `deepcopy()` make a module of their own with copies of
+its tensors (`deepcopy` also copies its other values and keeps which of
+them alias each other).
+
+**Files.** `load` and `load_to` check the archive's stored records against
+their checksums first, as `MlInputArchive` does, so a damaged file is an
+error that names the record. A missing file, a file that is not a zip
+archive, and a zip archive that is not a TorchScript module (`torch.save`
+of a `state_dict` is a pickle, not a module) are `Torch` errors with
+LibTorch's message; `load_to` a CUDA device with the CPU package is
+`DeviceUnavailable`. `save` writes through a temporary file renamed over
+the target, as the archives do.
+
+**Inference.** `freeze()` turns parameters and attributes into constants of
+the methods and optimizes them; the module must be in evaluation mode.
+It freezes a deep copy and leaves the module as it was. Upstream's
+`torch::jit::freeze` (and Python's `torch.jit.freeze`) changes the
+attribute lists of the module it is given: after it, a scripted LSTM's
+weights in `_flat_weights` are no longer its parameters, and training the
+original module gives them no gradient, without an error.
+`optimize_for_inference()` also works on a copy.
+Folding (a convolution and the batch norm after it, for example) can
+change the last bits of a result. TorchScript's executor optimizes a
+method after its first runs and can fuse operations there, whose results
+can differ in the last bits from the first runs'; a program that needs
+every run to take one path turns it off with
+`Ml.set_graph_executor_optimize(false)`, for the whole process.
+
+Checked against PyTorch 2.15.0: `tests/integration/ml/fixtures/make_jit_fixtures.py`
+scripts and traces modules with PyTorch, saves them in `fixtures/`, loads
+them back with `torch.jit.load` and prints what every method returns;
+`jit.iron pytorch` runs the same archives and must print the same lines,
+on the CPU and on `cuda:0`. `frontend/jit.iron` runs an LSTM in PyTorch's
+random initialization (forward, a training step's gradients, a frozen
+copy) against the same through `torch::jit::load` in C++, bit for bit,
+and each side loads the file the other saved.
+<!-- /unreleased -->
 
 ## Modules
 
@@ -1308,7 +1426,7 @@ ran.
 `src/ml/frontend_inventory.tsv` lists the C++ frontend beside the operators:
 - every public `torch::nn` module of the pinned LibTorch, and the init and utils functions;
 - archives, data loading, autograd, optimizers and schedulers;
-- devices, runtime switches, and the surfaces Iron does not bind (TorchScript, AOT Inductor, distributed, custom operator registration).
+- devices, runtime switches, <!-- unreleased -->TorchScript, <!-- /unreleased -->and the surfaces Iron does not bind (<!-- unreleased -->AOT Inductor<!-- /unreleased --><!-- released: TorchScript, AOT Inductor -->, distributed, custom operator registration).
 
 Each row gives the upstream name, the Iron name, a status and, for a verified row, the test and programs that show it. `test_ml_frontend_inventory` checks that:
 - every Iron name is declared;
@@ -1326,7 +1444,7 @@ With a backend package, `test_ml_frontend_inventory_pin` also checks that the mo
 | `optim` | 12 |  | | |
 | `device` | 6 | | 1 | 2 unavailable (MPS, XPU) |
 | `runtime` | <!-- unreleased -->18<!-- /unreleased --><!-- released: 16 --> | | <!-- released: 1 --> | |
-| `other` | | | 5 | 2 operators, 2 outside |
+| `other` |<!-- unreleased --> 5<!-- /unreleased --> | | 5 | 2 operators, 2 outside |
 
 <!-- unreleased -->Every module row is verified by a program of `tests/integration/ml/frontend` and its C++ twin: output, input and parameter gradients, buffers, training and evaluation mode, save and load in both directions, compared as bits. A row's note says what the C++ frontend itself lacks beside Python (`batch_first` of the transformer modules, for example).<!-- /unreleased --><!-- released: For most missing modules, the functional form is a generated operator (`avg_pool1d`, `elu`, `huber_loss`), and an `MlLayer` object whose `forward` calls it stands in for the module. The composite ones have no single operator; their rows say what they are built from. These include the transformer modules, `MultiheadAttention` and `AdaptiveLogSoftmaxWithLoss`. -->
 
@@ -1338,8 +1456,8 @@ runs on a CUDA device:
 
 | `cuda` | Rows | Meaning |
 | --- | --- | --- |
-| `test_ml_frontend_gpu` | 183 | the row's program in `tests/integration/ml/frontend` and its C++ twin run on `cuda:0` and print the same lines: every module, loss, initialization and parameter utility, the optimizers and their checkpoints, autograd, hooks and custom functions, archives, the gradient scaler, and the twelve element types |
-| `test_ml_gpu` | 20 | a program of the GPU pass checks it on `cuda:0` against its own expected output, not against native C++: device calls, memory counters, determinism and cuDNN switches, the CUDA generator, checkpoints across devices |
+| `test_ml_frontend_gpu` | 186 | the row's program in `tests/integration/ml/frontend` and its C++ twin run on `cuda:0` and print the same lines: every module, loss, initialization and parameter utility, the optimizers and their checkpoints, autograd, hooks and custom functions, archives, the gradient scaler, a TorchScript module PyTorch saved, and the twelve element types |
+| `test_ml_gpu` | 22 | a program of the GPU pass checks it on `cuda:0` against its own expected output, not against native C++: device calls, memory counters, determinism and cuDNN switches, the CUDA generator, checkpoints across devices, TorchScript methods and values against what PyTorch printed |
 | `host` | 20 | not a device surface: datasets, samplers, loaders and their workers, thread counts, the CPU generator, the archive fixture |
 | `none` | 0 | checked on the CPU only |
 
@@ -1594,7 +1712,12 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   step as `amp_pytorch.py` does and must equal what PyTorch 2.15.0 printed
   (`amp_pytorch.out`; `gpu/amp_pytorch_cuda.out` on `cuda:0`), and
   `amp.iron checks` the scaler's errors, copies, checkpoints and the early
-  exits from a region;<!-- /unreleased -->
+  exits from a region; `jit.iron pytorch` runs the TorchScript archives
+  PyTorch 2.15.0 wrote (`fixtures/jit_*.pt`, made by
+  `fixtures/make_jit_fixtures.py`) and must print what PyTorch printed
+  (`jit_pytorch.out`; `gpu/jit_pytorch_cuda.out` on `cuda:0`), and
+  `jit.iron checks` the errors of loading and calling, copies, saving,
+  freezing, attributes and values (`jit.out`);<!-- /unreleased -->
 - `test_ml_backend_asan`: the same programs under AddressSanitizer, with
   leak checking on;
 - `test_ml_backend_tsan`: `data_workers.iron` and `hook_threads.iron` under
@@ -1612,8 +1735,9 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   `repro.iron` on `cuda:0` (two runs, a restart, a fresh inference, and the
   CPU and GPU tolerance), `gpu/switches_gpu.iron` (the cuBLAS setting
   before and after the first CUDA work, the CUDA generator, autocast) and
-  `gpu/determinism.iron` (the table above)<!-- unreleased -->, `amp.iron` on `cuda:0`, and
-  `frontend/amp.iron` against its C++ twin on `cuda:0`<!-- /unreleased -->. Set `IRON_ML_EXPECT_GPU` to
+  `gpu/determinism.iron` (the table above)<!-- unreleased -->, `amp.iron` on `cuda:0`,
+  `frontend/amp.iron` against its C++ twin on `cuda:0`, and `jit.iron` on
+  `cuda:0`<!-- /unreleased -->. Set `IRON_ML_EXPECT_GPU` to
   require a device name;
 <!-- unreleased -->
 - `test_ml_gpu_asan`, `test_ml_gpu_tsan`: the programs of `test_ml_gpu`
@@ -1658,7 +1782,10 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   parameters, its buffers, and training and evaluation mode where they
   differ. <!-- unreleased -->`amp` trains under autocast with `MlGradScaler`, clipping and a
   batch holding an inf, against a C++ transcription of PyTorch's
-  `torch.amp.GradScaler` and `torch.autocast` (`amp_ref.cpp`).<!-- /unreleased --> Every comparison is of bits, without a tolerance: both sides
+  `torch.amp.GradScaler` and `torch.autocast` (`amp_ref.cpp`). `jit` loads
+  a TorchScript LSTM PyTorch saved and compares its forward, a training
+  step's gradients and a frozen copy with `torch::jit::load` in C++, and
+  each side loads the file the other saved.<!-- /unreleased --> Every comparison is of bits, without a tolerance: both sides
   run the same LibTorch kernels on one thread from the same seeds.
   For `serialize`, each side writes an archive and reads both, so a C++
   archive reads in Iron and the reverse. `nn` builds an Iron-defined model

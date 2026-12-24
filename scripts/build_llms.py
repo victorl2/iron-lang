@@ -121,6 +121,7 @@ OPTIONAL_MODULES = {
     "ml_data": "ml: datasets, samplers, transforms and the data loader",
     "ml_serialize": "ml: archives and checkpoints in LibTorch's format",
     "ml_cuda": "ml: the memory counters of a CUDA device",
+    "ml_jit": "ml: TorchScript modules exported from Python, and their values",
     "time_zones": "time: the generated table of the zones Zone.named knows (no declarations to call)",
 }
 

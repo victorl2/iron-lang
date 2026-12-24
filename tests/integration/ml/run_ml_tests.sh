@@ -408,6 +408,41 @@ amp_checks() {
     fi
 }
 
+# jit_checks DEVICE: TorchScript modules exported from Python (#2815).
+# `jit pytorch` runs the archives fixtures/make_jit_fixtures.py wrote with
+# PyTorch 2.15.0 and must print what PyTorch printed on DEVICE (the
+# recorded lines); `jit checks` the rest of the surface, with a copy of the
+# scripted archive whose first record has one changed byte. frontend/jit
+# compares a scripted LSTM with torch::jit::load in C++ (run_frontend.sh,
+# on the CPU and with --gpu on cuda:0).
+jit_checks() {
+    build jit "$HERE/jit.iron" || return
+    F="$HERE/fixtures"
+    if [ "$1" = cuda ]; then
+        set -- cuda "$HERE/gpu/jit_pytorch_cuda.out" "$HERE/gpu/jit_cuda.out"
+    else
+        set -- cpu "$HERE/jit_pytorch.out" "$HERE/jit.out"
+    fi
+    d="$WORK/jit-$1"
+    mkdir -p "$d"
+    # One byte inside the first record (its bytes start at offset 64).
+    cp "$F/jit_model_2_15.pt" "$d/damaged.pt"
+    byte=$(od -An -tu1 -j70 -N1 "$d/damaged.pt" | tr -d ' ')
+    printf "$(printf '\\%03o' $(((byte + 1) % 256)))" | dd of="$d/damaged.pt" bs=1 seek=70 conv=notrunc 2>/dev/null
+    for mode in pytorch:"$2" checks:"$3"; do
+        (cd / && OMP_NUM_THREADS=1 ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" \
+            "$WORK/elsewhere/jit" "${mode%%:*}" "$F" "$1" "$d") >"$WORK/jit.actual" 2>"$WORK/jit.stderr"
+        rc=$?
+        if [ $rc -eq 0 ] && diff -u "${mode#*:}" "$WORK/jit.actual"; then
+            echo "ok jit ${mode%%:*} $1"
+        else
+            echo "FAIL jit ${mode%%:*} $1: exit $rc"
+            cat "$WORK/jit.stderr"
+            fails=$((fails + 1))
+        fi
+    done
+}
+
 case "$MODE" in
 cpu)
     for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
@@ -434,6 +469,7 @@ cpu)
     # Switches round-trip and fail where LibTorch fails.
     build switches "$HERE/switches.iron" && check switches
     amp_checks cpu
+    jit_checks cpu
     # Reproducible training and inference (#1449).
     if build repro "$HERE/repro.iron"; then
         # LibTorch's default thread count: two runs, a restart and a fresh
@@ -564,6 +600,7 @@ cpu)
     checkpoint_match cpu
     param_groups cpu
     amp_checks cpu
+    jit_checks cpu
     ;;
 --tsan)
     # The Iron side (the loader, its workers and the channels between
@@ -763,6 +800,7 @@ cpu)
         fi
     fi
     amp_checks cuda
+    jit_checks cuda
     # Which CUDA operations raise or repeat under deterministic
     # algorithms, the table docs/ml.md gives; each one, and every entry
     # point that would pick cuDNN by its own switch, runs on cuda:0.

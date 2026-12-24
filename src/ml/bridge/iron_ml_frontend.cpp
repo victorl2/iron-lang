@@ -426,6 +426,17 @@ std::optional<bool> retain_of(int32_t v) {
 }
 
 }  // namespace
+
+std::string archive_path(const char *path, int64_t len) { return path_of(path, len); }
+
+void check_archive_file(const std::string &path) { verify_archive_checksums(path); }
+
+void write_archive_file(const std::string &path, const std::function<void(const ArchiveWriter &)> &write) {
+    ArchiveFile file(path);
+    write(file.writer());
+    file.commit();
+}
+
 }  // namespace iron_ml
 
 using namespace iron_ml;
