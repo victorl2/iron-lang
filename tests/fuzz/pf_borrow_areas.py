@@ -263,6 +263,11 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            `val`, given to a function that calls it with places), with a
            view held behind one of them while what is behind another is
            changed (#2677). See area_viewlambdarun.
+  viewclosure a closure that is given to a function parameter and calls
+           another function parameter with a handle: the caller names a
+           function that holds a view while it runs what it is given and a
+           function that changes what its handle leads to (#2697). See
+           area_viewclosure.
 
   elemunpinned a loop over an array of fixed size or a bounded vector
            (as a global, in a global object, in an element of a list) whose
@@ -6132,6 +6137,228 @@ def area_viewlambdarun(g):
     return b
 
 
+def area_viewclosure(g):
+    """A closure that is written in a function, given to one function
+    parameter of it and calls another with a handle (#2697). Where the
+    function is called, the function named for the first holds a view of a
+    list behind a global handle while it runs what it is given, and the
+    function named for the second changes what its handle leads to: the
+    closure makes that change under the view when the handle is the global.
+    A view is not taken through a handle (E0370), so it is taken in a method
+    of the object.
+
+    `src` is what the view is of: a list field (`list`), the bytes of a
+    String field (`text`), a list in an object in a field (`nested`).
+    `reach` is how the closure comes to the call: it calls the parameter
+    (`direct`), calls a lambda it bound that does (`nested`), is bound to a
+    `val` before it is given (`bound`), gives the parameter and the handle
+    to a function that calls the one with the other (`helper`), calls a
+    `val` the parameter was bound to (`copy`), calls a lambda the function
+    bound that takes a handle and calls the parameter with it (`klam`, on
+    the copy of the stream), gives a lambda that makes the
+    call to a function that runs it (`inner`), gives a lambda that makes the
+    call to a function that hands it to a function it is given, which runs
+    it (`handed`; on a copy of the stream the lambda names the function
+    that changes instead of calling the parameter, `named`). `hold` is
+    where the holder is named: by the caller, for a function parameter the
+    closure is given to (`given`), or in the function itself, which gives it
+    the closure (`inside`). `arg` is the handle the
+    parameter is called with: the global (`global`), a handle parameter of
+    the function (`param`), a `val` in the function that is a second name
+    of either (`second`). `up` is who names the functions: the call of the
+    function names both (`main`); a function in between is given the one
+    that changes (`q_up`), the one that holds (`r_up`), both (`both_up`) or
+    the handle (`handle_up`) and hands it on. `ck` is the function that
+    changes: by itself (`own`), or through a function it gives by name
+    (`hands`); on the copy of the stream, a lambda written where the
+    function would be named does what it does (`qlam`).
+
+    Near misses: the handle is another object than the global (`other`),
+    the function only reads (`read`) or changes a number (`inplace`), the
+    function that holds reads its view before it runs what it is given
+    (`before`) or holds no view (`plain`); on the copy of the stream, a
+    closure that names the function and is handed on under a holder named
+    in the function goes to a function that only keeps it, and runs when
+    the holder has returned (`kept`). Every break is rejected and reads
+    freed memory when built without the checker; every near miss is
+    accepted and runs clean, but for the ones with another object that the
+    end of this function lists, which are rejected and run clean."""
+    g.family = 'elemwrite'
+    src = g.pick('list', 'list', 'text', 'nested')
+    reach = g.pick('direct', 'direct', 'nested', 'bound', 'helper', 'copy', 'inner', 'handed')
+    hold = g.pick('given', 'given', 'inside')
+    arg = g.pick('global', 'param', 'second')
+    up = g.pick('main', 'main', 'q_up', 'r_up', 'both_up', 'handle_up')
+    ck = g.pick('own', 'own', 'hands')
+    near = g.pick(None, None, None, None, None, 'other', 'read', 'inplace', 'before', 'plain')
+    second_of = g.pick('global', 'param')
+    # what the shapes allow
+    takes_handle = arg == 'param' or (arg == 'second' and second_of == 'param')
+    if near == 'other' and not takes_handle:
+        arg = 'param'
+        takes_handle = True
+    if up == 'handle_up' and not takes_handle:
+        up = 'main'
+    if hold == 'inside' and up in ('r_up', 'both_up'):
+        up = 'q_up'
+    side = random.Random()
+    side.setstate(g.rng.getstate())
+    named = reach == 'handed' and side.choice((False, True))
+    kept = named and hold == 'inside' and near is None and side.random() < 0.5
+    if kept:
+        near = 'kept'
+    # (Later draws of the copy: the programs drawn before them stay.)
+    klam = reach == 'direct' and side.random() < 0.3
+    if klam:
+        reach = 'klam'
+    qlam = not named and up in ('main', 'r_up', 'handle_up') and side.random() < 0.3
+    g.tag('viewclosure', src, reach, hold, arg, up, ck, near or 'breaks',
+          second_of if arg == 'second' else 'plain', 'named' if named else 'param',
+          'qlam' if qlam else 'qname')
+
+    take, read, change = {
+        'list': ('self.items.view()', 'println(v[0].upper())',
+                 'for k in range(64) {\n            self.items.push(vcname(k))\n        }'),
+        'text': ('self.title.bytes()', 'println("{v[0]}")', 'self.title = vcname(4)'),
+        'nested': ('self.inner.rows.view()', 'println(v[0].upper())', 'self.inner = VCInner(5)'),
+    }[src]
+    ht = 'shared VCBook'
+    ft = 'func() -> Void'
+    rt = f'func({ft}) -> Void'
+    qt = f'func({ht}) -> Void'
+    order = [read, 'f()'] if near == 'before' else ['f()', read]
+    top(g, 'func vcname(i: Int) -> String {\n'
+           '    return "name number {i} long enough for the heap"\n}')
+    top(g, 'object VCInner {\n    var rows: [String]\n    init(i: Int) {\n'
+           '        self.rows = [vcname(i), vcname(i + 1)]\n    }\n}')
+    top(g, 'object VCBook {\n    var items: [String]\n    var title: String\n'
+           '    var inner: VCInner\n    var count: Int\n    init() {\n'
+           '        self.items = [vcname(30), vcname(31)]\n        self.title = vcname(3)\n'
+           '        self.inner = VCInner(1)\n        self.count = 0\n    }\n'
+           f'    func change() {{\n        {change}\n    }}\n'
+           '    func bump() {\n        self.count += 1\n    }\n'
+           '    func peek() {\n        println("{self.items.len()} {self.count}")\n    }\n'
+           f'    func flush(f: {ft}) {{\n        val v = {take}\n'
+           + ''.join('        ' + x + '\n' for x in order) + '    }\n}')
+    top(g, f'val vcg: {ht} = shared VCBook()')
+    # the function that holds, and the function that changes
+    if near == 'plain':
+        top(g, f'func vchold(f: {ft}) {{\n    f()\n    vcg.peek()\n}}')
+    else:
+        top(g, f'func vchold(f: {ft}) {{\n    vcg.flush(f)\n}}')
+    act = {'read': 'o.peek()', 'inplace': 'o.bump()'}.get(near, 'o.change()')
+    if ck == 'hands' or reach == 'helper':
+        top(g, f'func vcap1(q: {qt}, x: {ht}) {{\n    q(x)\n}}')
+    if ck == 'hands':
+        top(g, f'func vcact(o: {ht}) {{\n    {act}\n}}')
+        top(g, f'func vcw(o: {ht}) {{\n    vcap1(vcact, o)\n}}')
+    else:
+        top(g, f'func vcw(o: {ht}) {{\n    {act}\n}}')
+    if reach in ('inner', 'handed'):
+        top(g, f'func vcrun(f: {ft}) {{\n    f()\n}}')
+    if reach == 'handed':
+        top(g, f'func vct1(r: {rt}, f: {ft}) {{\n    r(f)\n}}')
+    if kept:
+        top(g, f'var vckept: [{ft}] = []')
+        top(g, f'func vckeep(f: {ft}) {{\n    vckept.push(f)\n}}')
+        top(g, 'func vcrunkept() {\n    val n = vckept.len()\n    for i in range(n) {\n'
+               '        val k = vckept[i]\n        k()\n    }\n}')
+
+    # the function that gives the closure
+    lines = []
+    a = 'vcg'
+    if arg == 'param':
+        a = 'o'
+    elif arg == 'second':
+        lines.append('val l = ' + ('o' if second_of == 'param' else 'vcg'))
+        a = 'l'
+    to = 'r' if hold == 'given' else 'vchold'
+    if reach == 'direct':
+        lines += [f'{to}(func() {{', f'    q({a})', '})']
+    elif reach == 'klam':
+        lines += [f'val k = func(h: {ht}) {{', '    q(h)', '}', f'{to}(func() {{', f'    k({a})',
+                  '})']
+    elif reach == 'nested':
+        lines += [f'{to}(func() {{', '    val k = func() {', f'        q({a})', '    }', '    k()',
+                  '})']
+    elif reach == 'bound':
+        lines += ['val f = func() {', f'    q({a})', '}', f'{to}(f)']
+    elif reach == 'helper':
+        lines += [f'{to}(func() {{', f'    vcap1(q, {a})', '})']
+    elif reach == 'copy':
+        lines += ['val q2 = q', f'{to}(func() {{', f'    q2({a})', '})']
+    elif reach == 'inner':
+        lines += [f'{to}(func() {{', '    vcrun(func() {', f'        q({a})', '    })', '})']
+    else:
+        lines += [f'{to}(func() {{', f'    vct1({"vckeep" if kept else "vcrun"}, func() {{',
+                  f'        {"vcw" if named else "q"}({a})', '    })', '})']
+    extra = f', o: {ht}' if takes_handle else ''
+    first = f'r: {rt}, ' if hold == 'given' else ''
+    top(g, f'func vctop({first}q: {qt}{extra}) {{\n    ' + '\n    '.join(lines) + '\n}')
+
+    b = Body()
+    h = 'vcg'
+    if near == 'other':
+        b.line('val vcb = shared VCBook()')
+        h = 'vcb'
+    hand = ', o' if takes_handle else ''
+    give = f', {h}' if takes_handle else ''
+    hname = 'vchold, ' if hold == 'given' else ''
+    # what is named for the function that changes: the function, or a
+    # lambda written there that does what it does
+    w = 'vcw'
+    if qlam:
+        w = f'func(p: {ht}) {{ ' + ('vcap1(vcact, p)' if ck == 'hands' else act.replace('o.', 'p.')) + ' }'
+    if up == 'q_up':
+        top(g, f'func vcout(q: {qt}{extra}) {{\n    vctop({hname}q{hand})\n}}')
+        b.line(f'vcout(vcw{give})')
+    elif up == 'r_up':
+        top(g, f'func vcout(r: {rt}{extra}) {{\n    vctop(r, {w}{hand})\n}}')
+        b.line(f'vcout(vchold{give})')
+    elif up == 'both_up':
+        top(g, f'func vcout(r: {rt}, q: {qt}{extra}) {{\n    vctop(r, q{hand})\n}}')
+        b.line(f'vcout(vchold, vcw{give})')
+    elif up == 'handle_up':
+        top(g, f'func vcout(o: {ht}) {{\n    vctop({hname}{w}, o)\n}}')
+        b.line(f'vcout({h})')
+    else:
+        b.line(f'vctop({hname}{w}{give})')
+    if kept:
+        b.line('vcrunkept()')
+    b.line('println("done")')
+
+    # Near misses with another object that a "may" rule rejects and that
+    # run clean (`g.stale_only`). What a function changes behind a handle
+    # it is given is taken to be some object of the type when the function
+    # is not seen where the holder is named (#2646): the function that
+    # changes is a parameter there (`q_up` with the holder given), it
+    # changes through a function it gives by name and the handle comes
+    # from a function in between (`handle_up` with `hands`), or the holder
+    # is named in the function itself and the change is made through a
+    # function that is given the handle (`hands`, `helper`). A closure
+    # that names the function that changes and is handed on under a holder
+    # the caller names is read exactly.
+    # A lambda written for the function that changes is read with the
+    # places it is run with where the function that gives it is called
+    # (#2677); a lambda parameter that stands for the parameter of another
+    # lambda, or that a function in between hands on with a function that
+    # changes through a function it gives, stands for no place: the same
+    # "may" rule answers.
+    coarse = near == 'other' and (
+        (hold == 'given' and not named and
+         (up == 'q_up' or (up == 'handle_up' and (ck == 'hands' or (klam and not qlam))) or
+          (up == 'r_up' and qlam and (ck == 'hands' or klam)))) or
+        (hold == 'inside' and (ck == 'hands' or (reach == 'helper' and not qlam) or
+                               (klam and qlam))))
+    g.safe = near is not None and not coarse
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    g.loop_stops = False
+    g.stale_only = coarse
+    return b
+
+
 def area_elemunpinned(g):
     """A loop over an array of fixed size or a bounded vector, whose
     elements a route the rule of #1538 does not read releases without
@@ -11973,6 +12200,7 @@ OWN['viewgivenfn'] = area_viewgivenfn
 OWN['viewbeside'] = area_viewbeside
 OWN['viewplaces'] = area_viewplaces
 OWN['viewlambdarun'] = area_viewlambdarun
+OWN['viewclosure'] = area_viewclosure
 OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum

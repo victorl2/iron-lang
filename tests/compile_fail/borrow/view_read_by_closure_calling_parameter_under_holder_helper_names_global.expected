@@ -1,0 +1,1 @@
+error[E0377]: cannot give `grow` here: `top` calls it so that it adds to or removes from `gs.items` while `top` holds a view of it

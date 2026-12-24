@@ -6387,6 +6387,13 @@ holds the view itself and the function it is given changes what lies
 behind its argument, and a function that gives another function a
 function by name and a handle (`func settle(b: shared Book) {
 apply(add_line, b) }`) changes what that function changes behind it.
+A closure that calls a function parameter with a handle is read in the
+same way: with `func each(visit: func(func() -> Void) -> Void, change:
+func(shared Book) -> Void, b: shared Book) { visit(func() { change(b) })
+}`, the call that names a function for `change` is read as a closure
+that makes that function's changes behind `b`, and it is `E0377` when
+the function named for `visit` holds a view of them while it runs what
+it is given.
 
 <!-- doctest-expect-error: E0377 -->
 ```iron

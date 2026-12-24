@@ -1,0 +1,164 @@
+-- B3 (#2697), near misses of a closure that is given to a function
+-- parameter and calls another function parameter with a handle, of the
+-- same closure under a holder the function names, and of a closure that
+-- is handed on inside a closure a holder runs, to a function that runs
+-- it or to one that only keeps it: accepted in the default
+-- mode, with --borrow-check=on and with strict, and each runs clean under
+-- valgrind (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    var count: Int
+    init() {
+        self.items = [name(30), name(31)]
+        self.count = 0
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func bump() { self.count += 1 }
+    -- Holds a view of `items` while it runs what it is given.
+    func h0(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    -- Reads its view before it runs what it is given.
+    func first(f: func() -> Void) {
+        val v = self.items.view()
+        println(v[1].upper())
+        f()
+    }
+}
+val gs: shared Shop = shared Shop()
+func grow(o: shared Shop) { o.more() }
+func look(o: shared Shop) { println("{o.items.len()} {o.count}") }
+func count(o: shared Shop) { o.bump() }
+func hg(f: func() -> Void) { gs.h0(f) }
+func hfirst(f: func() -> Void) { gs.first(f) }
+func plain(f: func() -> Void) { f() }
+func ap0(f: func() -> Void) { f() }
+func ap1(q: func(shared Shop) -> Void, o: shared Shop) { q(o) }
+func t1(r: func(func() -> Void) -> Void, f: func() -> Void) { r(f) }
+
+-- Keeps what it is given: it runs after the holder returned.
+var kept: [func() -> Void] = []
+func keep(f: func() -> Void) { kept.push(f) }
+func keep2(f: func() -> Void) { keep(f) }
+func never(f: func() -> Void) { }
+func run_kept() {
+    val n = kept.len()
+    for i in range(n) {
+        val g = kept[i]
+        g()
+    }
+}
+
+-- The closure calls the parameter with the global.
+func top(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void) {
+    r(func() { q(gs) })
+}
+-- Through a lambda the function bound, which takes the handle.
+func top_k(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void, o: shared Shop) {
+    val k = func(h: shared Shop) { q(h) }
+    r(func() { k(o) })
+}
+-- With a handle parameter.
+func top_o(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void, o: shared Shop) {
+    r(func() { q(o) })
+}
+-- Through a function that calls the one with the other.
+func top_h(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void, o: shared Shop) {
+    r(func() { ap1(q, o) })
+}
+-- Through a lambda the closure bound.
+func top_n(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void, o: shared Shop) {
+    r(func() {
+        val k = func() { q(o) }
+        k()
+    })
+}
+-- The functions are handed on by a function in between.
+func outer(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void, o: shared Shop) {
+    top_o(r, q, o)
+}
+-- The holder is named in the function.
+func under(q: func(shared Shop) -> Void, o: shared Shop) {
+    hg(func() { ap1(q, o) })
+}
+-- The holder is a method called on a handle parameter.
+func under_m(q: func(shared Shop) -> Void, o: shared Shop, p: shared Shop) {
+    o.h0(func() { ap1(q, p) })
+}
+-- A closure handed on inside the closure a holder runs.
+func handed(o: shared Shop, p: shared Shop) {
+    o.h0(func() {
+        t1(ap0, func() { p.more() })
+    })
+}
+func handed_q(q: func(shared Shop) -> Void, p: shared Shop) {
+    gs.h0(func() {
+        t1(ap0, func() { q(p) })
+    })
+}
+
+//iron:borrow
+func main() {
+    val x = shared Shop()
+    val y = shared Shop()
+    -- a holder that holds no view, or reads it first
+    top(plain, grow)
+    top(hfirst, grow)
+    top_o(hfirst, grow, gs)
+    -- a function that reads, or changes a number
+    top(hg, look)
+    top(hg, count)
+    top_o(hg, look, gs)
+    top_h(hg, count, gs)
+    top_n(hg, look, gs)
+    -- another object than the one the holder has a view of
+    top_o(hg, grow, x)
+    top_h(hg, grow, x)
+    top_n(hg, grow, x)
+    outer(hg, grow, x)
+    outer(hg, look, gs)
+    outer(plain, grow, gs)
+    -- a lambda is given for the function the closure calls: it changes
+    -- another object, only reads, changes a number, or the holder holds
+    -- no view while it runs
+    top_o(hg, func(o: shared Shop) { o.more() }, x)
+    top(hg, func(o: shared Shop) { println("{o.items.len()}") })
+    top(hg, func(o: shared Shop) { o.bump() })
+    top(hg, func(o: shared Shop) { y.more() })
+    top(hfirst, func(o: shared Shop) { o.more() })
+    val grow_l = func(o: shared Shop) { o.more() }
+    top_o(hg, grow_l, x)
+    -- the closure calls a lambda the function bound, which calls the
+    -- parameter with its own
+    top_k(hg, grow, x)
+    top_k(hg, look, gs)
+    top_k(hg, func(o: shared Shop) { o.more() }, y)
+    -- the holder named in the function (with a function that changes
+    -- another object, `under(grow, x)` and `under_m(grow, x, y)`, the call
+    -- is rejected: what `grow` changes behind its handle is taken to be
+    -- some object of the type, #2646)
+    under(look, gs)
+    under_m(count, x, x)
+    -- a closure handed on inside a closure
+    handed(x, y)
+    handed_q(look, gs)
+    handed_q(grow, y)
+    gs.h0(func() {
+        t1(ap0, func() { look(gs) })
+    })
+    gs.first(func() {
+        t1(ap0, func() { gs.more() })
+    })
+    -- a closure that is kept, and runs when the holder has returned
+    gs.h0(func() { keep(func() { gs.more() }) })
+    gs.h0(func() { keep2(func() { grow(gs) }) })
+    gs.h0(func() { t1(keep, func() { gs.more() }) })
+    gs.h0(func() { t1(never, func() { gs.more() }) })
+    run_kept()
+    println("{gs.items.len()} {x.items.len()} {y.items.len()}")
+}

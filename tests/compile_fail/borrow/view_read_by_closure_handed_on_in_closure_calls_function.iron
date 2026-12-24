@@ -1,0 +1,26 @@
+-- B3 (#2697): the second closure calls a function that adds to the list behind its handle.
+-- `gs.h0(func() { ap0(func() { gs.more() }) })` is E0377, and so is `t1(ap0, chg)` with a function by name. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func h0(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+val gs: shared Shop = shared Shop()
+func grow(o: shared Shop) { o.more() }
+func ap0(f: func() -> Void) { f() }
+func t1(r: func(func() -> Void) -> Void, f: func() -> Void) { r(f) }
+//iron:borrow
+func main() {
+    gs.h0(func() {
+        t1(ap0, func() { grow(gs) })
+    })
+}

@@ -1,0 +1,28 @@
+-- B3 (#2697): the holder is a method called on a handle parameter, and the closure
+-- hands the parameter and that handle to a function that calls the one
+-- with the other.
+-- `o.h0(func() { ap1(grow, o) })` is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func h0(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+func grow(o: shared Shop) { o.more() }
+func ap1(q: func(shared Shop) -> Void, o: shared Shop) { q(o) }
+func top(q: func(shared Shop) -> Void, o: shared Shop) {
+    o.h0(func() { ap1(q, o) })
+}
+//iron:borrow
+func main() {
+    val x = shared Shop()
+    top(grow, x)
+}

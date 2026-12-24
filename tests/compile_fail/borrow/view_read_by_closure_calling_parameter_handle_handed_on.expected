@@ -1,0 +1,1 @@
+error[E0377]: cannot call `outer` here: it adds to or removes from `gs.items` while a view of it that it holds is in use

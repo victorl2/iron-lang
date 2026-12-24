@@ -1,0 +1,38 @@
+-- B3 (#2697): the second closure is handed on to a function that keeps it and runs what it keeps.
+-- `t1(keep, func() { gs.more() })` with a `keep` that only stores is accepted. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func h0(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+val gs: shared Shop = shared Shop()
+func grow(o: shared Shop) { o.more() }
+func ap0(f: func() -> Void) { f() }
+func t1(r: func(func() -> Void) -> Void, f: func() -> Void) { r(f) }
+var kept: [func() -> Void] = []
+func keep(f: func() -> Void) { kept.push(f) }
+func keep_run(f: func() -> Void) {
+    kept.push(f)
+    val g = kept[0]
+    g()
+}
+func run_kept() {
+    val n = kept.len()
+    for i in range(n) {
+        val g = kept[i]
+        g()
+    }
+}
+//iron:borrow
+func main() {
+    gs.h0(func() { t1(keep_run, func() { gs.more() }) })
+}
