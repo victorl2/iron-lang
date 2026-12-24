@@ -5011,6 +5011,21 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "stage_keep_matrix (OK|SKIPPED)")
     endif()
+    # A `var` parameter of interface type that is given a descriptor of its
+    # place (an element of a list of interface values, an object of the
+    # implementor's type) and lent on by value, read or assigned in a
+    # lambda (#2585): every kind of implementor by place, way and change,
+    # built in the default mode and run under valgrind. One program in
+    # seven here; the whole matrix (matrix.py without --stride) when the
+    # hold of an interface value or the descriptors change.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_var_iface_ref_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/var_iface_ref/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/var_iface_ref_matrix -j 4 --stride 7)
+        set_tests_properties(test_var_iface_ref_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "var_iface_ref_matrix (OK|SKIPPED)")
+    endif()
     # A list in use by a `for` loop or a stage (`forEach`, `map`, `filter`,
     # `reduce`, a chain of them) cannot lose its buffer (#1842): every
     # stage by kind of element, place of the list and change (push past

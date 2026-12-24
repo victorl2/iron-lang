@@ -1,0 +1,69 @@
+-- #2585: what goes on running when a `var` parameter of interface type
+-- that was given a descriptor of its place (an element of a list of
+-- interface values, an object of the implementor's type) is lent on by
+-- value. The callee reads the value as it was at the call: after a method
+-- replaced a String of it (which was read freed), after the parameter was
+-- assigned, after the element was replaced by its name, by another
+-- implementor and through the parameter, and through a lambda of a lambda.
+object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+}
+interface Link {
+    readonly func state() -> String
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+    readonly func state() -> String { return self.c.name }
+    func close() { self.c.name = "closed {self.c.name}" }
+}
+object Udp impl Link {
+    var n: Int
+    init() { self.n = 0 }
+    readonly func state() -> String { return "udp {self.n}" }
+    func close() { self.n = self.n + 1 }
+}
+func use(l: Link, f: func() -> Void) -> String {
+    f()
+    return l.state()
+}
+func run(f: func() -> Void) { f() }
+func closes(var l: Link) -> String {
+    return use(l, func() { l.close() })
+}
+func assigns(var l: Link) -> String {
+    return use(l, func() { l = Tcp(9) })
+}
+func swaps(var l: Link) -> String {
+    return use(l, func() { l = Udp() })
+}
+func given(var l: Link, f: func() -> Void) -> String { return use(l, f) }
+func nested(var l: Link) -> String {
+    var r = ""
+    run(func() { r = use(l, func() { l.close() }) })
+    return r
+}
+func twice(var l: Link) -> String {
+    return use(l, func() { println("inner {use(l, func() { l.close() })}") })
+}
+func main() {
+    var xs: [Link] = [Udp(), Tcp(1), Tcp(2), Tcp(3), Tcp(4), Tcp(5), Tcp(6)]
+    println("closes {closes(xs[1])} / {xs[1].state()}")
+    println("assigns {assigns(xs[2])} / {xs[2].state()}")
+    println("swaps {swaps(xs[3])} / {xs[3].state()}")
+    println("given {given(xs[4], func() { xs[4] = Tcp(7) })} / {xs[4].state()}")
+    println("nested {nested(xs[5])} / {xs[5].state()}")
+    println("twice {twice(xs[6])} / {xs[6].state()}")
+    var t = Tcp(11)
+    println("closes {closes(t)} / {t.state()}")
+    println("assigns {assigns(t)} / {t.state()}")
+    println("given {given(t, func() { t = Tcp(12) })} / {t.state()}")
+    println("nested {nested(t)} / {t.state()}")
+    var v: Link = Tcp(21)
+    println("closes {closes(v)} / {v.state()}")
+    println("assigns {assigns(v)} / {v.state()}")
+    println("swaps {swaps(v)} / {v.state()}")
+    println("end {xs.len()}")
+}

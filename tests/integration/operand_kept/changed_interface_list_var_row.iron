@@ -1,0 +1,33 @@
+-- #2585, with the stop of #2384: the implementor owns a list, and the
+-- method writes into it while the callee reads the copy the function
+-- that was given the element by its position lent on.
+interface Link {
+    readonly func state() -> String
+    func grow()
+}
+object Tcp impl Link {
+    var rows: [Int]
+    var n: Int
+    init(i: Int) { self.rows = [i]  self.n = i }
+    readonly func state() -> String { return "{self.n} {self.rows[0]}" }
+    func grow() { self.rows[0] = self.rows[0] + 100  self.n = self.n + 100 }
+}
+object Udp impl Link {
+    var n: Int
+    init() { self.n = 0 }
+    readonly func state() -> String { return "udp {self.n}" }
+    func grow() { self.n = self.n + 1 }
+}
+func use(l: Link, f: func() -> Void) -> String {
+    f()
+    return l.state()
+}
+func inner(var l: Link) -> String {
+    return use(l, func() { l.grow() })
+}
+func main() {
+    var xs: [Link] = [Udp(), Tcp(6)]
+    println("before")
+    println(inner(xs[1]))
+    println("not reached")
+}

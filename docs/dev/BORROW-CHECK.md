@@ -8654,9 +8654,9 @@ cell. Main has the first of these for a large implementor (#2576). So:
   afterwards. That arm reads the object as it was, which the checker
   reports for a local subject only (#2584).
 - Not covered: a value that is wrapped at the call from an object of a
-  concrete type, which no hold names (#2572); an element of a list of
-  interface values bound to a `var` parameter and lent on from there,
-  whose hold records the bytes of the row reference (#2585). And one stop too many: an
+  concrete type, which no hold names (#2572). An element of a list of
+  interface values bound to a `var` parameter and lent on from there is
+  covered since #2585 (below). And one stop too many: an
   interface that releases nothing whose whole value is assigned under the
   call and then changed stops, although the callee reads its own copy,
   because nothing parks the value there and the record stays; the same
@@ -8687,6 +8687,87 @@ Fixtures: `tests/integration/operand_kept/changed_*.iron` (11, each stops
 after "before", in four builds) and
 `kept_interface_nocopy_changed_elsewhere` and
 `kept_interface_nocopy_match_subject` for what goes on running.
+
+**A place given as a descriptor (#2585).** A `var` parameter of interface
+type is a pointer, and the caller does not always point it at an interface
+value. For an element of a list of interface values, which keeps each
+implementor in an array of its own, it points at the list and the position
+(`.tag = IRON_IFACE_ROW`, `IronIfaceRow`); for an object of a concrete
+type (`var t = Tcp(1)`, a field, an element of a `[Tcp]`) at a value whose
+`data` is the address of that object (`IRON_IFACE_REF | tag`). Methods and
+the assignment of the parameter read the descriptor (`<I>_ref_<T>`,
+`<I>_store_ref`), and a read by value does (`<I>_read_ref`). Four kinds of
+code took the bytes behind the pointer for the value:
+
+- the hold of the parameter lent on by value (`use(l, ...)` in
+  `f(var l: Link)`): the key took the descriptor, `<I>_lent_pin` found no
+  implementor under that tag and kept nothing, and the guards recorded the
+  descriptor. The callee read a String after a method had replaced it (6
+  invalid reads for the program of #2587; the same without `nocopy`), and
+  an object declared `nocopy` as it was (the issue);
+- a lambda that captured the parameter and read it (`*_e->l`): a type
+  match tested the tag of the descriptor and took the wrong arm, and
+  `kind(l)` was given the descriptor;
+- a lambda that assigned it (`*_e->l = value`): the descriptor was
+  overwritten, the place kept its value and the new one leaked;
+- the release before an assignment (`<I>_drop(l)`): nothing is released
+  under the tag of a descriptor, and `<I>_store_ref` copies the new object
+  over the old one of a concrete type, which leaked.
+
+`emit_place_may_be_iface_ref` (emit_helpers.c) says which places can be a
+descriptor: the slot of a parameter given by reference (also the view of a
+type match arm) and a variable a lambda captured by reference, of
+interface type. Whether one is, is known when the code runs (the same
+function is called with a variable and with an element), so each site
+tests the tag:
+
+- **The hold** (`$match_hold`, emit_c.c). The key is declared with
+  `_hd<key>`, which the hold sets. For a descriptor the key is given
+  `<I>_lent_ref_value(p)`: the bytes of an implementor the value keeps
+  inline, the address of one it keeps behind a pointer; `<I>_lent_take`
+  then keeps what the value owns from the key and gives a large
+  implementor a cell of its own, so the key is the value as it was when
+  the hold started and nothing in it is the caller's. The hold is on
+  `<I>_lent_ref_place(p)`: the entry of the element in the order of its
+  list, where `Iron_SplitList_<I>_set` parks the value it replaces (the
+  parking text is written for an interface with such a hold,
+  `note_held_ref` in emit_split.c), or the descriptor itself for an object
+  of a concrete type, which nothing parks. `<I>_lent_ref_guard(key, p)`
+  writes the guards on the implementor where the place keeps it: that of
+  #2320 for one with a part the keep does not keep, and the record of
+  #2391 and #2384 for one that is or holds an object declared `nocopy`, a
+  list, a map, a set or a `Box`. The end of the hold lets the key go with
+  `<I>_lent_untake` when `_hd<key>` is set. Where the place is a value the
+  code is what it was.
+- The operation is given the key: `emit_settle_lent_holds` leaves the
+  yield of such a hold in place for every interface with glue. The read
+  of the parameter that only names the place of such holds is not
+  written (`emit_load_only_names_held_ref`): `<I>_read_ref` copies a
+  large implementor into a cell nothing frees (#2051), which would be
+  lost on every call.
+- An interface that releases nothing has no hold; where it can hold an
+  object declared `nocopy` the copy guard alone is written, and for a
+  descriptor it is `<I>_lent_ref_guard`.
+- **A lambda** reads the captured parameter with `<I>_read_ref` and
+  assigns it with `<I>_store_ref`, as the parameter's own function does.
+- **The release before an assignment** is `<I>_drop_ref`: the object of a
+  concrete type is released where it lies (`<T>_drop`, as the assignment
+  of that variable does), an element given by its position is released by
+  the assignment itself, and a value is released as before.
+
+What an assignment under the call does: of an element (by its name or
+through the parameter), the old value is parked and the callee goes on
+reading it; of an object of a concrete type, the object is released where
+it is, and the callee reads the key (a part with a `drop` block there
+stops with the guard of #2320, a list the keep has pinned with the pin).
+
+Tests: `tests/integration/var_iface_ref/matrix.py` (833 programs:
+implementor by place by way by change; 404 fail with the compiler before
+the change: 130 memory errors, 84 leaks, 190 wrong reads),
+`operand_kept/changed_interface_nocopy_var_row`, `_var_row_owning`,
+`_var_concrete`,
+`changed_interface_list_var_row.iron`, `kept_interface_var_ref_lent` and
+`kept_interface_var_ref_lambda`.
 
 **A write inside a list of a lent interface value (#2384, operator
 decision of 2026-12-22).** The same copy of the bytes has a second way to

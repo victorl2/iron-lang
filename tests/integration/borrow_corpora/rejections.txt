@@ -219,6 +219,7 @@ tests/integration/operand_kept/changed_interface_list_number_set.iron | E0377 | 
 tests/integration/operand_kept/changed_interface_list_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_list_row_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_list_var_parameter.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_interface_list_var_row.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_nocopy_beside_array.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_nocopy_beside_vector.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_nocopy_field.iron | E0377 | correct-rejection
@@ -227,7 +228,10 @@ tests/integration/operand_kept/changed_interface_nocopy_later_argument.iron | E0
 tests/integration/operand_kept/changed_interface_nocopy_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_nocopy_list_element_large.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_nocopy_own_argument.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_interface_nocopy_var_concrete.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_nocopy_var_parameter.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_interface_nocopy_var_row.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_interface_nocopy_var_row_owning.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_nocopy_variable.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_lent_nocopy_part_list_length.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_lent_nocopy_part_builder.iron | E0377 | correct-rejection
@@ -270,6 +274,7 @@ tests/integration/operand_kept/kept_interface_nocopy_part_others.iron | E0377 | 
 tests/integration/operand_kept/kept_interface_optional_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_under_optional.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_values.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_var_ref_lent.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_variant_size.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_beside_view.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_box_receiver_routes.iron | E0377 | correct-rejection

@@ -1,0 +1,13 @@
+reads arm tcp, tcp connection number 1 long enough for the heap
+reads arm udp, udp 0
+closes closed connection number 2 long enough for the heap / closed connection number 2 long enough for the heap
+assigns connection number 9 long enough for the heap / connection number 9 long enough for the heap
+assigns connection number 9 long enough for the heap / connection number 9 long enough for the heap
+assigns_here connection number 8 long enough for the heap / connection number 8 long enough for the heap
+reads arm tcp, tcp connection number 3 long enough for the heap
+closes closed connection number 3 long enough for the heap / closed connection number 3 long enough for the heap
+assigns connection number 9 long enough for the heap / connection number 9 long enough for the heap
+assigns_here connection number 8 long enough for the heap / connection number 8 long enough for the heap
+reads arm udp, udp 0
+assigns connection number 9 long enough for the heap / connection number 9 long enough for the heap
+end

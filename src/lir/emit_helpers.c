@@ -3772,6 +3772,24 @@ bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it) {
     return takes;
 }
 
+bool emit_place_may_be_iface_ref(IronLIR_Func *fn, IronLIR_ValueId place) {
+    IronLIR_Instr *d = place != IRON_LIR_VALUE_INVALID && place < (IronLIR_ValueId)arrlen(fn->value_table)
+                       ? fn->value_table[place] : NULL;
+    if (d && d->kind == IRON_LIR_LOAD)
+        d = d->load.ptr < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[d->load.ptr] : NULL;
+    if (!d || d->kind != IRON_LIR_ALLOCA) return false;
+    Iron_Type *t = d->alloca.alloc_type;
+    if (!t || t->kind != IRON_TYPE_INTERFACE || !t->interface.decl) return false;
+    if (d->alloca.source_param) return false;
+    if (d->alloca.reference_param) return true;
+    if (!d->alloca.name_hint || d->alloca.global_name || !fn->capture_metadata) return false;
+    for (int ci = 0; ci < fn->capture_count; ci++)
+        if (fn->capture_metadata[ci].is_mutable && !fn->capture_metadata[ci].is_heap_handle &&
+            strcmp(d->alloca.name_hint, fn->capture_metadata[ci].name) == 0)
+            return true;
+    return false;
+}
+
 bool emit_lent_value_takes(EmitCtx *ctx, const Iron_Type *t) {
     /* A value that owns a `Box` is lent through a pointer, to the kept
      * bytes where it is kept (#2319). */
@@ -4555,6 +4573,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     hmfree(ctx->view_place_only);
     hmfree(ctx->round_var_elements);
     hmfree(ctx->held_split_keys);
+    hmfree(ctx->held_ref_keys);
     shfree(ctx->soa_types);
     shfree(ctx->soa_object_types);
     arrfree(ctx->soa_borrows);

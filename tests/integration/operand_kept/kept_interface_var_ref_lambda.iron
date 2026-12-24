@@ -1,0 +1,80 @@
+-- #2585: a lambda that captured a `var` parameter of interface type which
+-- was given a descriptor of its place. A type match in the lambda takes
+-- the arm of the implementor that is in the place (it took the last arm,
+-- or none), a function given the parameter by value reads that
+-- implementor, and an assignment in the lambda reaches the place (it was
+-- lost, and the new value leaked). An assignment through a parameter bound
+-- to an object of the implementor's type releases the object it replaces
+-- (it leaked).
+object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+}
+interface Link {
+    readonly func state() -> String
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+    readonly func state() -> String { return self.c.name }
+    func close() { self.c.name = "closed {self.c.name}" }
+}
+object Udp impl Link {
+    var n: Int
+    init() { self.n = 0 }
+    readonly func state() -> String { return "udp {self.n}" }
+    func close() { self.n = self.n + 1 }
+}
+func use(l: Link, f: func() -> Void) -> String {
+    f()
+    return l.state()
+}
+func run(f: func() -> Void) { f() }
+func kind(l: Link) -> String {
+    match l {
+        Tcp(t) -> { return "tcp {t.state()}" }
+        Udp(u) -> { return "udp {u.n}" }
+    }
+    return "none"
+}
+func reads(var l: Link) -> String {
+    var r = ""
+    run(func() {
+        match l {
+            Tcp(t) -> { r = "arm tcp, {kind(l)}" }
+            Udp(u) -> { r = "arm udp, {kind(l)}" }
+        }
+    })
+    return r
+}
+func assigns(var l: Link) -> String {
+    run(func() { l = Tcp(9) })
+    return l.state()
+}
+func assigns_here(var l: Link) -> String {
+    l = Tcp(8)
+    return l.state()
+}
+func closes(var l: Link) -> String {
+    run(func() { l.close() })
+    return l.state()
+}
+func main() {
+    var xs: [Link] = [Tcp(1), Udp(), Tcp(2)]
+    println("reads {reads(xs[0])}")
+    println("reads {reads(xs[1])}")
+    println("closes {closes(xs[2])} / {xs[2].state()}")
+    println("assigns {assigns(xs[0])} / {xs[0].state()}")
+    println("assigns {assigns(xs[1])} / {xs[1].state()}")
+    println("assigns_here {assigns_here(xs[2])} / {xs[2].state()}")
+    var t = Tcp(3)
+    println("reads {reads(t)}")
+    println("closes {closes(t)} / {t.state()}")
+    println("assigns {assigns(t)} / {t.state()}")
+    println("assigns_here {assigns_here(t)} / {t.state()}")
+    var v: Link = Udp()
+    println("reads {reads(v)}")
+    println("assigns {assigns(v)} / {v.state()}")
+    println("end")
+}
