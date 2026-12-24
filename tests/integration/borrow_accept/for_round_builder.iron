@@ -14,6 +14,10 @@
 -- loop over an array of fixed size, which reads out of its own copy of
 -- the array, the builder of an element the loop has finished with grows;
 -- under a loop over a view, that of any other element.
+-- The function that is given the builder of the variable reads the
+-- variable (#2388): the text it had when the round started where the
+-- element was emptied since, and nothing where the element got its buffer
+-- since.
 func text(i: Int) -> String { return "text number {i} long enough for the heap" }
 func bread(b: StringBuilder) -> Int {
     if b.len() == 0 { return 0 }

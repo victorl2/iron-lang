@@ -123,8 +123,9 @@ object Frame {
 }
 
 -- An enum with a `nocopy` payload in an element. A value with a `nocopy`
--- part given to a function is lent where it lies, so `slot_len` reads the
--- element as it is now; the String beside it is read from the variable.
+-- part given to a function is lent as a part of the variable (#2388), so
+-- `slot_len` reads what the element had when the round started, as the
+-- String beside it does.
 enum Slot { Empty, Full(Named) }
 func slot_len(s: Slot) -> Int {
     match s {

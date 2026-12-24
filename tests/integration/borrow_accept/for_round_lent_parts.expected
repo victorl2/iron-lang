@@ -1,0 +1,34 @@
+lent 1
+lent 2
+lent 1
+direct 1
+lent 2
+direct 2
+whole 38001
+whole 38002
+fnvalue 1 lambda 1 clerk 1
+fnvalue 2 lambda 2 clerk 2
+view 1
+view 2
+lambda 1
+lambda 2
+lambda 1
+lent 1
+lambda 2
+lent 2
+lent 1
+task 1
+lent 2
+task 2
+badge 38001
+badge 38002
+badge 38001
+direct 38001
+badge 38002
+direct 38002
+named 38001
+named 38002
+gate 38001
+gate 38002
+lent 10
+lent 11

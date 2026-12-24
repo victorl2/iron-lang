@@ -414,7 +414,7 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_optional_array_param_near_misses \
             for_unpinned_near_misses for_view_route_near_misses for_round_keep function_value_field_list \
             for_round_ends_early builder_near_misses builder_lent_near_misses for_round_builder \
-            for_round_held_parts for_round_nocopy_parts for_round_locks \
+            for_round_held_parts for_round_nocopy_parts for_round_locks for_round_lent_parts \
             for_callee_chain_near_misses for_array_copy for_array_pins for_array_holds for_view_holds \
             view_mut_given_near_misses \
             for_fixed_view_near_misses \

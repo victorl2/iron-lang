@@ -4545,6 +4545,23 @@ operation's own source:
    For an operand's pin a `map` / `filter` / `reduce` / `forEach` / `sum`
    stage given a function whose summary neither frees nor spawns is quiet
    as well (`list_stage_is_quiet`), so that the stages still fuse.
+   "Between" is the instructions on the ways from the pin to an unpin of
+   the same list, and the walk leaves a block at its jump or branch. (It
+   used to read on, in the successor it had queued last, from the index
+   after the one it had reached, so an instruction after the unpin of that
+   block, such as the `$drop` of the function value given to a stage, could
+   keep the pin. Whether a quiet loop lost its pin then depended on the
+   lengths of two blocks (#2881); #2388 changed those lengths and
+   `quiet_stage_array_lock_reader` of `operand_kept_cost.iron` showed it.)
+   A list that is a parameter, or a local that became a value, is one
+   value wherever the function names it, so a loop over it inside a loop
+   over it (or an operand held inside a held operand) pins and unpins the
+   same value: the walk counts the pins of the same list that are open on
+   the way and takes an unpin as the end only at count zero, and a block
+   reached with two different counts keeps the pin (#2881: the walk ended
+   at the inner unpin, the outer pin went, and the rest of the round read
+   a buffer a callee had freed; `operand_kept/stopped_nested_*.iron`,
+   `kept_nested_*` of `operand_kept_cost.iron`).
 
 **What the callee changes by itself (#2007, #2050).** The keep above is
 decided at the operation, from its operands. A callee that frees the place
@@ -5104,9 +5121,67 @@ what the model says; with the compiler from before the change 604 of
 them made a memory error or read another value.
 `borrow_accept/for_round_locks.iron` has the programs of the issue.
 
-A value with such a part given to a function is lent where the element
-lies, as before (`operand_keep_place`): `f(x.slot)` reads the element as
-it is now, while `x.note` beside it reads the bytes of the variable. The
+A part of the variable that is never copied, given to a function, is
+lent as a part of the variable (#2388, decision A there): `f(x.slot)`
+reads the lock, the box or the `nocopy` object the element had when the
+round started, as `x.slot.lock()` and `x.note` beside it do, whatever
+the element holds by now. The lowering always named the variable
+(`lower_expr` of the argument, with `args_by_addr` set for a parameter
+that is lent its argument), but the SSA step let the slot of a variable
+whose part is lent, and not written, become a value
+(`ssa_collect_addr_taken`: "a place made of fields only that is lent
+stays promotable"), and the value stored in the variable of a loop is
+the read of the element (`GET_INDEX`), whose address the emitter
+resolves to the element where it lies (`emit_place_addr`). So the
+callee read the element as it was by then, with the list pinned for the
+call, in a round that did nothing else with the variable, and the
+variable's bytes in a round that called a method on a part of it (which
+keeps the slot), and with the optimization passes left out
+(`IRON_LIR_SKIP=copyprop,sle`). The slot of a loop variable is now
+marked (`alloca.for_variable`) and stays in memory where a part of it,
+or the whole of it, is given by address: the address is the slot's in
+every round. What the bytes own is kept by the round (#2360, #2381), or
+by the copy the loop over an array owns (#2136), so the part is good
+for the whole call; the list is no longer pinned for such a call, since
+nothing of its buffer is lent. The keep and the guard of the operand
+are still decided for and taken on the element (`operand_keep_place`,
+`$lent_guard`, #2390): a callee that itself releases the part of the
+element is stopped as before. The mark is set where something keeps
+what the variable's bytes own (the round, the hold of an interface
+value, the copy of a loop over an array, a `val` or a temporary that
+nothing can change), and for an element that owns nothing (a `nocopy`
+object of numbers), which needs no keep. A variable that nothing keeps
+is lent as the element where it lies, as it was: the variable of the
+loop a list stage (`forEach`, `map`, `filter`, `reduce`) is lowered to
+is read once, as the operand of the stage's function, and is the
+element as it is by then (lent as the variable, a function that
+replaced a part of the element in place went on to read the part it
+had released: `stage_keep/matrix.py` has those programs).
+
+A lambda that is run by the callee it is given to, and a task that is
+awaited in the block that starts it, borrow a variable with such a part:
+the env is given its address (`Iron_CaptureEntry.is_borrowed`,
+`emit_receiver_addr` at `MAKE_CLOSURE` and `SPAWN`). That address went
+the same way: the load of the variable that is the capture was forwarded
+to the read of the element, so `run(func() -> Int { return f(x.slot) })`
+read the element as it is by then, and the variable once a lent call
+stood beside it. The slot of a loop variable stays in memory for a
+borrowed capture as well (`ssa_mark_borrowed_for_variable`, and
+`lir_collect_receiver_loads` keeps the load of the capture from being
+forwarded by copy propagation and store-load elimination). A task then
+reads the variable's bytes until it is awaited, which no operand of a
+later instruction of the function shows, so the keep of a round in
+which a `SPAWN` reads the element is not ended early
+(`iron_lir_settle_round_ends`): it ended after the last read the
+function itself made and the task read a lock the round had let go,
+which a round with a method called on the variable before the task
+already did before this change.
+`tests/integration/for_round/lent_matrix.py` (`test_for_lent_matrix`
+runs one program in nine) has the part by its kind and by the way it is
+reached, what it is lent to or who lends it (a lambda, a task), what
+else the round does with the variable, where the list is and what is
+replaced, each built with and without the passes; `borrow_accept/for_round_lent_parts.iron` has the
+programs of the issue. The
 `drop` block of a `nocopy` object runs when the round replaces the
 element, as it did, and the variable goes on reading the bytes, whose
 counted parts the round retained; that the block has run by then is

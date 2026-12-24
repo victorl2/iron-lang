@@ -291,6 +291,13 @@ struct IronLIR_Instr {
              * view of it (#2781): it stays a variable in memory, so the view is
              * of the variable and not of the place its value was read from. */
             bool        source_lent;
+            /* The variable of a `for` loop. A part of it that is lent to a
+             * callee by its address is a part of the variable, the bytes
+             * the element had when the round started, so the variable
+             * stays in memory where such a part is lent (#2388): made a
+             * value, its address was that of the value stored in it, which
+             * is the read of the element where it lies. */
+            bool        for_variable;
             /* Set by hir_to_lir's SSA construction when the slot's address
              * leaves the function's load/store discipline (pointer-receiver
              * call, var-param by-addr arg, closure capture, stored/returned).
