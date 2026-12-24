@@ -1,0 +1,1 @@
+error[E0320]: field 'handle' of 'Hasher' (set by its field-wise constructor) is private to the standard library

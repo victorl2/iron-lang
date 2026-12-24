@@ -3580,7 +3580,10 @@ program):
   `from_scaled` or `from_float`;
 - `stamp` of `HttpServer` and `HttpConnection`, which says which socket
   the value owns: a program gets one from `Http.listen`,
-  `HttpServer.accept` or `HttpPoller.next`.
+  `HttpServer.accept` or `HttpPoller.next`<!-- unreleased -->;
+- the three fields of a `StringBuilder` (section 9.3.1): its buffer, its
+  length and its capacity, which `bytes()`, `spare(n)` and the pushes
+  trust. `len()` gives the length.<!-- /unreleased --><!-- released: . -->
 
 An object with such a field has no field-wise constructor in a program:
 `JsonBuffer(4096)` is `E0320`. Values of these types come from the
@@ -3598,9 +3601,14 @@ The list is `src/analyzer/stdlib_private.c`. Everything else in the library
 is usable from a program whether or not it is documented in section 9:
 other fields, methods, static functions and types have not been divided
 into public and private yet. Descriptor fields (`fd` of `FileHandle`,
-`TcpSocket` and the http connection types) and `handle` of `Hasher`,
+`TcpSocket` and the http connection types) and `handle` of <!-- unreleased -->`WebSocket`
+are still readable for that reason: the runtime acts on a descriptor
+only under the stamp it registered it with, and looks a WebSocket handle
+up in its table, so a made-up value reaches no memory. The `handle` of a
+`Hasher`, `MysqlStmt` and `MysqlResult` is the address of native state
+and is private like the others.<!-- /unreleased --><!-- released: `Hasher`,
 `MysqlStmt`, `MysqlResult` and `WebSocket` are still readable for that
-reason.
+reason. -->
 
 ### 5.11 Capabilities
 

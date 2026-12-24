@@ -1,0 +1,1 @@
+error[E0320]: field 'capacity' of 'StringBuilder' is private to the standard library

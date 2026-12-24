@@ -129,6 +129,7 @@ static const struct { const char *object, *field; } k_private_fields[] = {
     { "Decimal", "places" },
     { "Decimal", "negative" },
     { "Pool", "handle" },
+    { "Hasher", "handle" },
     { "HttpServer", "stamp" },
     { "HttpConnection", "stamp" },
     { "HttpsServer", "context" },
@@ -175,6 +176,8 @@ static const struct { const char *object, *field; } k_private_fields[] = {
     { "CompressWriter", "handle" },
     { "MysqlConn", "handle" },
     { "MysqlPool", "handle" },
+    { "MysqlResult", "handle" },
+    { "MysqlStmt", "handle" },
     { "Image", "_data" },
     { "Font", "_recs" },
     { "Font", "_glyphs" },
@@ -210,6 +213,8 @@ static const struct { const char *object, *field; } k_private_fields[] = {
     { "RWWriteGuard", "inner" },
     { "Set", "inner" },
     { "StringBuilder", "data" },
+    { "StringBuilder", "length" },
+    { "StringBuilder", "capacity" },
     /* END PRIVATE FIELDS */
     { NULL, NULL }
 };

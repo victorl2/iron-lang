@@ -1,0 +1,10 @@
+-- The capacity of a StringBuilder is private to the standard library
+-- (#2541): spare(n) and the pushes write up to it without growing.
+func main() {
+    var sb = StringBuilder.new()
+    sb.capacity = 1 << 20 // E0320
+    val room = sb.spare(4096)
+    room[4095] = UInt8(1)
+    sb.commit(4096)
+    println("{sb.len()}")
+}
