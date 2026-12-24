@@ -1524,6 +1524,14 @@ static const Iron_Node *held_lambda(const Iron_Node *x) {
     return vd->binding_count == 0 && vd->init && vd->init->kind == IRON_NODE_LAMBDA ? vd->init : NULL;
 }
 
+/* Does `x` name a global `val`? (For one that held_lambda() answers.) */
+static bool global_lambda(const Iron_Node *x) {
+    if (!x || x->kind != IRON_NODE_IDENT) return false;
+    const Iron_Symbol *sym = ((const Iron_Ident *)x)->resolved_sym;
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    return d && d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global;
+}
+
 /* The lambda a call runs when its callee is one this function wrote: a
  * `val` bound to it, or the lambda itself, called where it is written
  * (#2696). */
@@ -1626,6 +1634,15 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
                  * is written when the function's own changes are listed,
                  * and here when a call of it is a later operand. */
                 if (c || g_lend_walk) lambda_changes(c, table, held, sink, ctx);
+                /* The lambda of a global is written in no function, so no
+                 * list of changes holds what it does: for the list of the
+                 * function that calls it, the call is a function value
+                 * read out of storage too, as a call of a global bound to
+                 * a named function is (#2639). */
+                if (held != target && global_lambda(target)) {
+                    emit_unknown(sink, ctx, n, NULL, (Iron_Span){0}, target);
+                    value_call_arguments(c, table, n, args, argc, sink, ctx);
+                }
                 return;
             }
             if (value_call(ce)) {

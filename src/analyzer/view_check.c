@@ -316,6 +316,9 @@ typedef struct Fact {
      * the list through the binding is a change of the source too. One
      * for each origin. */
     const Iron_FlowPlace *written;
+    /* iron_flow_arena_depth() of the arena it is in (fact_new); 0 too for
+     * one that is in no arena of the flow. See view_rehome(). */
+    int home;
 } Fact;
 
 typedef struct { const Iron_Node *origin, *call; Iron_Span at; } ThroughTold;
@@ -353,6 +356,10 @@ typedef struct {
     Fact **outside;
     bool var_view_params;   /* some function or lambda here has a `var` view parameter */
     bool in_callback;
+    /* The lambdas being read where they are called, outermost first: a
+     * global bound to a lambda that calls itself (a program that is E0345)
+     * is not read again inside its own body (#2639). */
+    Iron_Node **invoking;
     const char *fname;
     struct { Iron_Node *key; bool value; } *bad_returns;
     /* The bindings a view value of this function may be a view of, and
@@ -1331,13 +1338,20 @@ static bool same_fact(const Fact *p, const Fact *fact) {
            iron_flow_place_is_prefix(&p->source, &fact->source);
 }
 
+/* A copy of `from` in the arena of the flow. */
+static Fact *fact_new(Iron_Flow *flow, const Fact *from) {
+    Fact *p = ARENA_ALLOC(iron_flow_arena(flow), Fact);
+    if (!p) iron_oom_abort("view flow");
+    *p = *from;
+    p->home = iron_flow_arena_depth(flow);
+    return p;
+}
+
 /* Sets are immutable so branch states and copied views can share them. */
 static bool insert_fact(Iron_Flow *flow, Fact **set, const Fact *fact) {
     for (Fact *p = *set; p; p = p->next)
         if (same_fact(p, fact)) return false;
-    Fact *p = ARENA_ALLOC(iron_flow_arena(flow), Fact);
-    if (!p) iron_oom_abort("view flow");
-    *p = *fact;
+    Fact *p = fact_new(flow, fact);
     FnCtx *f = iron_flow_ctx(flow);
     if (f->ctx->live && fact->change && *set && !(*set)->change) {
         /* For the other reader every event that may change a value marks
@@ -1347,9 +1361,7 @@ static bool insert_fact(Iron_Flow *flow, Fact **set, const Fact *fact) {
         Fact *head = NULL, **tail = &head;
         Fact *q = *set;
         for (; q && !q->change; q = q->next) {
-            Fact *copy = ARENA_ALLOC(iron_flow_arena(flow), Fact);
-            if (!copy) iron_oom_abort("view flow");
-            *copy = *q;
+            Fact *copy = fact_new(flow, q);
             *tail = copy;
             tail = &copy->next;
         }
@@ -1381,9 +1393,7 @@ static bool insert_facts(Iron_Flow *flow, Fact **set, const Fact **facts, size_t
         for (Fact *p = *set; p && !have; p = p->next) have = same_fact(p, facts[i]);
         for (Fact *p = reached; p && !have; p = p->next) have = same_fact(p, facts[i]);
         if (have) continue;
-        Fact *p = ARENA_ALLOC(iron_flow_arena(flow), Fact);
-        if (!p) iron_oom_abort("view flow");
-        *p = *facts[i];
+        Fact *p = fact_new(flow, facts[i]);
         p->next = NULL;
         *end = p;
         end = &p->next;
@@ -1392,9 +1402,7 @@ static bool insert_facts(Iron_Flow *flow, Fact **set, const Fact **facts, size_t
         Fact *head = NULL, **tail = &head;
         Fact *q = *set;
         for (; q && !q->change; q = q->next) {
-            Fact *copy = ARENA_ALLOC(iron_flow_arena(flow), Fact);
-            if (!copy) iron_oom_abort("view flow");
-            *copy = *q;
+            Fact *copy = fact_new(flow, q);
             *tail = copy;
             tail = &copy->next;
         }
@@ -1413,7 +1421,10 @@ static size_t slot_count(Iron_Flow *flow) {
     return hmlenu(f->slots) + 1; /* final slot: returned value during unwind */
 }
 
+static void view_rehome(Iron_Flow *flow, void *s, int from);
+
 static void view_init(Iron_Flow *flow, void *s) {
+    iron_flow_set_rehome(flow, view_rehome);
     memset(s, 0, slot_count(flow) * sizeof(Fact *));
     FnCtx *f = iron_flow_ctx(flow);
     if (f->outside) memcpy(s, f->outside, hmlenu(f->slots) * sizeof(Fact *));
@@ -1440,6 +1451,29 @@ static bool view_join(Iron_Flow *flow, void *dst, const void *src) {
         }
     }
     return changed;
+}
+
+/* Iron_FlowRehome: a lambda was read where it is called, with an
+ * arena of its own (depth `from`) that is freed after this. Sets are
+ * immutable and a value of an older arena cannot refer to a newer one, so
+ * the values of that arena are at the front of each set: they are copied
+ * into the arena now in force, once each, so that sets which shared them
+ * still do. */
+static void view_rehome(Iron_Flow *flow, void *s, int from) {
+    Fact **state = s;
+    struct { Fact *key; Fact *value; } *moved = NULL;
+    for (size_t i = 0; i < slot_count(flow); i++) {
+        Fact **link = &state[i];
+        while (*link && (*link)->home == from) {
+            ptrdiff_t at = hmgeti(moved, *link);
+            if (at >= 0) { *link = moved[at].value; break; }
+            Fact *copy = fact_new(flow, *link);
+            hmput(moved, *link, copy);
+            *link = copy;
+            link = &copy->next;
+        }
+    }
+    hmfree(moved);
 }
 
 static bool span_within(Iron_Span in, Iron_Span out) {
@@ -1881,9 +1915,15 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
     }
     Iron_Node **bodies = hmget(f->invocations, n);
     for (ptrdiff_t i = 0; i < arrlen(bodies); i++) {
+        bool running = false;
+        for (ptrdiff_t k = 0; !running && k < arrlen(f->invoking); k++)
+            running = f->invoking[k] == bodies[i];
+        if (running) continue;
         bool nested = f->in_callback;
         f->in_callback = true;
+        arrput(f->invoking, bodies[i]);
         iron_flow_invoke_lambda(flow, state, bodies[i]);
+        (void)arrpop(f->invoking);
         f->in_callback = nested;
     }
     change_source(flow, state, n);
@@ -2397,6 +2437,7 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
     for (ptrdiff_t i = 0; i < hmlen(f->changes); i++) arrfree(f->changes[i].value);
     for (ptrdiff_t i = 0; i < hmlen(f->invocations); i++) arrfree(f->invocations[i].value);
     hmfree(f->invocations);
+    arrfree(f->invoking);
     hmfree(f->lambda_sources);
     for (ptrdiff_t i = 0; i < hmlen(f->view_outs); i++) arrfree(f->view_outs[i].value);
     hmfree(f->view_outs);
@@ -2642,6 +2683,12 @@ static bool global_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
     return false;
 }
 
+/* The type positions of a global's initializer outside its lambdas. */
+static bool global_outside_visit(Iron_Visitor *v, Iron_Node *n) {
+    if (n->kind == IRON_NODE_LAMBDA) return false;
+    return typepos_visit(v, n);
+}
+
 /* Does the annotation of an enum payload write a view type, at the top or
  * inside it (`View[T]`, `[Bytes]`, `(Int, ViewMut[T])`, `Opt[View[T]]`)?
  * Read from the annotation, so that the declaration of a generic enum is
@@ -2811,12 +2858,25 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
                 TypePosCtx tp = { &ctx };
                 Iron_Visitor lv = { .ctx = &lambda, .visit_node = has_lambda_visit, .post_visit = NULL };
                 if (init) iron_ast_walk(init, &lv);
+                if (init && !lambda) {
+                    /* An initializer without a lambda is code no function
+                     * holds either: its flow and its values are checked as
+                     * a statement of a function is (#2639). */
+                    FnCtx plain = { 0 };
+                    plain.ctx = &ctx;
+                    check_flow(&plain, d);
+                    Iron_Visitor pv = { .ctx = &tp, .visit_node = typepos_visit, .post_visit = NULL };
+                    iron_ast_walk(init, &pv);
+                }
                 if (!lambda) break;
                 FnCtx f = { 0 };
                 f.ctx = &ctx;
                 check_flow(&f, d);
                 Iron_Visitor gv = { .ctx = &tp, .visit_node = global_lambda_visit, .post_visit = NULL };
                 iron_ast_walk(init, &gv);
+                /* And the values written around the lambdas (#2639). */
+                Iron_Visitor ov = { .ctx = &tp, .visit_node = global_outside_visit, .post_visit = NULL };
+                iron_ast_walk(init, &ov);
                 break;
             }
             case IRON_NODE_FUNC_DECL: {

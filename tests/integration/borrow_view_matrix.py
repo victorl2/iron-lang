@@ -24,7 +24,9 @@ table EXPECT says what each must be:
 
     E0377        rejected with that code and no other, with
                  --borrow-check=on and strict and, for the function that
-                 carries //iron:borrow, in the default mode. A `break`
+                 carries //iron:borrow, in the default mode (the route
+                 `global_init` has its code in an initializer, which
+                 carries no marker: the default mode may accept it). A `break`
                  cell is then built without the rule and must read freed
                  memory under valgrind: the rejection stands for a real
                  failure. A `near` cell that is rejected is a "may" fact
@@ -198,7 +200,6 @@ var glib: Lib = Lib(shared Book())
 
 # (source, route) -> (break, near). See the module comment.
 MAY = "E0377"        # a near miss rejected by a "may" fact
-GLOBAL = "open:#2639"  # a lambda in the initializer of a global is not walked
 EXPECT = {}
 for _source in ("list", "string", "handle", "call"):
     for _route in ROUTES:
@@ -208,8 +209,6 @@ for _source in ("list", "string", "handle", "call"):
     # every place they can reach (#2376).
     EXPECT[(_source, "stored")] = ("E0377", MAY)
     EXPECT[(_source, "returned")] = ("E0377", MAY)
-for _source in ("list", "string", "call"):
-    EXPECT[(_source, "global_init")] = (GLOBAL, "accept")
 # `m.get(k)` is a copy of the value, a temporary: a view of it is bound to
 # no name (E0370), whatever happens afterwards.
 for _route in ROUTES:
@@ -242,9 +241,13 @@ def observe(ironc, work, source, route, kind):
         if rc == 124:
             return "timeout", None, out
         verdicts.append("accept" if rc == 0 else "+".join(codes(out)) or f"rc={rc}")
-    if len(set(verdicts)) != 1:
+    # The code of the route `global_init` is in an initializer, which carries
+    # no marker: the default mode reads it for the errors of every build
+    # only, and may accept what the checker rejects (#2639).
+    unmarked = route == "global_init" and verdicts[0] == "accept"
+    if len(set(verdicts[1:] if unmarked else verdicts)) != 1:
         return "modes differ: " + " / ".join(verdicts), None, ""
-    verdict = verdicts[0]
+    verdict = verdicts[1]
     # Built without the rule: no marker, and no error of every build.
     bare = os.path.join(work, name + "_bare.iron")
     with open(bare, "w") as f:

@@ -166,6 +166,21 @@ bool iron_flow_final(const Iron_Flow *f);
 /* Execute a known direct call from the current state. */
 void iron_flow_call_lambda_once(Iron_Flow *f, void *state, Iron_Node *lambda);
 
+/* For a client to call from its `init`. With it, iron_flow_invoke_lambda()
+ * reads the lambda with an arena of its own (iron_flow_arena() and
+ * iron_flow_arena_depth() answer for it meanwhile) and frees that arena
+ * when the lambda is read: only `state` outlives the reading, and `rehome`
+ * moves what `state` refers to in the arena of depth `from` into the
+ * arena now in force. Without it everything stays in the one arena until
+ * the flow ends, which for lambdas called inside lambdas doubles at each
+ * level (#2639). */
+typedef void (*Iron_FlowRehome)(Iron_Flow *f, void *state, int from);
+void iron_flow_set_rehome(Iron_Flow *f, Iron_FlowRehome rehome);
+
+/* The number of lambdas being read by iron_flow_invoke_lambda() with an
+ * arena of their own: 0 for the arena the flow was given. */
+int iron_flow_arena_depth(const Iron_Flow *f);
+
 /* Analyze zero or more invocations after the caller evaluated its arguments. */
 void iron_flow_invoke_lambda(Iron_Flow *f, void *state, Iron_Node *lambda);
 

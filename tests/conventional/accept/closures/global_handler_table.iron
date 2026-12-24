@@ -1,0 +1,105 @@
+// Handlers, a comparator and a formatter kept in globals, and globals
+// whose initializers call functions that read views and run lambdas. The
+// initializer of a global is read by the view rules as a function body is
+// (#2639); nothing here reads a view after its list changed.
+func label(i: Int) -> String {
+    return "label number {i} with enough text to live on the heap"
+}
+
+var labels: [String] = [label(3), label(1), label(2)]
+
+func add_labels(n: Int) {
+    for i in range(n) {
+        labels.push(label(10 + i))
+    }
+}
+
+func total(v: View[String]) -> Int {
+    var n = 0
+    for s in v {
+        n += s.len()
+    }
+    return n
+}
+
+func each(v: View[String], f: func(String) -> Int) -> Int {
+    var n = 0
+    for s in v {
+        n += f(s)
+    }
+    return n
+}
+
+// The view is read before the list grows.
+val first_then_grow: func() -> String = func() -> String {
+    val window = labels.view()
+    val first = window[0].upper()
+    add_labels(40)
+    return first
+}
+
+// The view is taken after the list grew.
+val grow_then_last: func() -> String = func() -> String {
+    add_labels(40)
+    val window = labels.view()
+    return window[window.len() - 1]
+}
+
+val shortest: func(String, String) -> Bool = func(a: String, b: String) -> Bool {
+    return a.len() < b.len()
+}
+
+val handlers: [func(Int) -> String] = [
+    func(i: Int) -> String {
+        return "first {i}"
+    },
+    func(i: Int) -> String {
+        val window = labels.view()
+        return "{window.len()} labels, asked {i}"
+    },
+]
+
+// A list behind a global handle, replaced by a lambda kept in a global.
+object Archive {
+    var entries: [String]
+    init() {
+        self.entries = [label(20), label(21)]
+    }
+}
+
+var archive: shared Archive = shared Archive()
+
+val reset_archive: func() -> Void = func() {
+    archive.entries = []
+}
+
+// A lambda that returns a view of the one list it is given.
+val front: func(View[String]) -> View[String] = func(v: View[String]) -> View[String] {
+    return v.slice(0, 1)
+}
+
+val length_at_start: Int = total(labels.view())
+val letters_at_start: Int = each(labels.view(), func(s: String) -> Int {
+    return s.upper().len()
+})
+val count_at_start: Int = labels.view().len()
+
+func main() {
+    println("{length_at_start} {letters_at_start} {count_at_start}")
+    println(first_then_grow())
+    println(grow_then_last())
+    println("{shortest("ab", "abc")} {shortest("abc", "ab")}")
+    var i = 0
+    for h in handlers {
+        println(h(i))
+        i += 1
+    }
+    // A list of this function's own is not what a global handler reaches.
+    val own: [String] = [label(7), label(8)]
+    val window = own.view()
+    println(handlers[1](9))
+    println("{window[0].len()} {labels.len()}")
+    println("{front(own.view())[0].len()} {archive.entries.len()}")
+    reset_archive()
+    println("{archive.entries.len()}")
+}

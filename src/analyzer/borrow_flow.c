@@ -119,6 +119,8 @@ struct Iron_Flow {
     Iron_FlowAssume        assume;      /* NULL: conditions are not reported */
     size_t                 pass_limit;
     Iron_Arena            *arena;
+    int                    arena_depth; /* lambdas read with an arena of their own */
+    Iron_FlowRehome        rehome;      /* iron_flow_set_rehome() */
     const _Atomic bool    *cancel;
     Frame                 *frames;      /* stb_ds stack */
     Loop                  *loops;       /* stb_ds stack */
@@ -134,6 +136,8 @@ struct Iron_Flow {
 
 void *iron_flow_ctx(const Iron_Flow *f) { return f->client->ctx; }
 Iron_Arena *iron_flow_arena(const Iron_Flow *f) { return f->arena; }
+int iron_flow_arena_depth(const Iron_Flow *f) { return f->arena_depth; }
+void iron_flow_set_rehome(Iron_Flow *f, Iron_FlowRehome rehome) { f->rehome = rehome; }
 bool iron_flow_final(const Iron_Flow *f) { return f->quiet == 0; }
 const Iron_Node *iron_flow_exiting_scope(const Iron_Flow *f) { return f->exiting; }
 Iron_FlowExitKind iron_flow_exiting_kind(const Iron_Flow *f) {
@@ -417,8 +421,26 @@ void iron_flow_call_lambda_once(Iron_Flow *f, void *state, Iron_Node *lambda) {
 
 void iron_flow_invoke_lambda(Iron_Flow *f, void *state, Iron_Node *lambda) {
     St nested = { true, state };
+    if (!f->rehome) {
+        flow_loop(f, lambda, &nested);
+        if (nested.live) f->client->copy(f, state, nested.data);
+        return;
+    }
+    /* The states of the passes over the body and what they refer to are
+     * of no use once the body is read: they go with an arena of this
+     * reading, and the client keeps what the state that leaves refers to. */
+    Iron_Arena *outer = f->arena;
+    Iron_Arena inner = iron_arena_create(4096);
+    f->arena = &inner;
+    f->arena_depth++;
     flow_loop(f, lambda, &nested);
-    if (nested.live) f->client->copy(f, state, nested.data);
+    f->arena = outer;
+    f->arena_depth--;
+    if (nested.live && nested.data != state) {
+        f->client->copy(f, state, nested.data);
+        f->rehome(f, state, f->arena_depth + 1);
+    }
+    iron_arena_free(&inner);
 }
 
 static Iron_FlowClosureAction ask_closure(Iron_Flow *f, St *s, Iron_Node *n,
