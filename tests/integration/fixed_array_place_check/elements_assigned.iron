@@ -1,0 +1,18 @@
+-- Assignments to elements of an array of fixed size in an element of a
+-- list, with indexes in range: each goes to its element.
+object Shelf {
+    var xs: [String; 3]
+    var k: Int
+    init() { self.xs = ["a", "b", "c"]  self.k = 1 }
+}
+func at(k: Int) -> Int { return k }
+func main() {
+    var shelves: [Shelf] = [Shelf(), Shelf()]
+    val i = at(1)
+    shelves[i].xs[shelves[i].k] = "z{i}"
+    shelves[i].xs[2] = "w{i}"
+    shelves[0].xs[at(0)] = "q"
+    var j = 0
+    while j < 3 { shelves[0].xs[j] = "r{j}"  j = j + 1 }
+    println("{shelves[1].xs[0]} {shelves[1].xs[1]} {shelves[1].xs[2]} {shelves[0].xs[0]} {shelves[0].xs[2]}")
+}

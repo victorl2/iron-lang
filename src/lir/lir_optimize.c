@@ -3299,6 +3299,13 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                         if (instr_is_place_question(fn, k)) continue;
                         if (instr_mutates_memory(k->kind)) {
                             hazard = true;
+                        } else if (may_stop && k->kind == IRON_LIR_GET_INDEX &&
+                                   k->index.bounds_elide && !k->index.bounds_unchecked) {
+                            /* A read whose check was left out because a
+                             * check before it covers it: that check may
+                             * be this value's, which must come first
+                             * (`shelves[i].xs[shelves[i].k] = v`). */
+                            hazard = true;
                         } else if (may_stop &&
                                    (instr_may_stop(fn, k) ||
                                     (k->id != IRON_LIR_VALUE_INVALID && hmgeti(stops, k->id) >= 0))) {
