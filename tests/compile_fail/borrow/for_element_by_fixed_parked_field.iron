@@ -1,0 +1,49 @@
+-- #2398 with #2136: a field of the element of an array of fixed size is
+-- matched where it lies, and the arm replaces it. The loop holds the place
+-- of the enum in every element it has still to read (LOOP_COPY_HOLDS), so
+-- the old value is parked for the loop as well as for the arm, and is
+-- released when the round of its element ends: the round reads the field
+-- as it was, and no `drop` block runs under it. The guard of the loop lets
+-- go what the loop parks. Rejected where the checker runs; a default build
+-- of the function without the hint runs clean.
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+enum Slot { Empty, Full(Res) }
+object Holder {
+    var slot: Slot
+    var n: Int
+    init(i: Int) {
+        self.slot = Slot.Full(Res(i))
+        self.n = i
+    }
+}
+var fa: [Holder; 2] = [Holder(1), Holder(2)]
+var armed = false
+func change(i: Int) {
+    if armed { fa[i].slot = Slot.Empty }
+}
+//iron:borrow
+func walk() {
+    var i = 0
+    for h in fa {
+        match h.slot {
+            Slot.Full(r) -> { change(i) }
+            Slot.Empty -> { println("empty") }
+        }
+        match h.slot {
+            Slot.Full(r) -> { println("read {r.label}") }
+            Slot.Empty -> { println("empty") }
+        }
+        i = i + 1
+    }
+}
+func main() {
+    walk()
+    println("before")
+    armed = true
+    walk()
+}

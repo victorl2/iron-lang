@@ -4622,11 +4622,17 @@ def area_builder(g):
     # the element is guarded (#2382): a builder in it that is given another
     # value, and an element that is replaced, stop the program before the
     # buffer is given back. The break is rejected with the checker all the
-    # same. An array of fixed size and a bounded vector have no such guard
-    # (#2398), and a builder that is added to or finished releases nothing
-    # the guard sees.
-    g.guard_stops = (shape == 'loop' and place in ('list', 'nested', 'builders') and
+    # same. A loop over an array of fixed size or a bounded vector guards
+    # every element it has not finished reading in the same way (#2398).
+    # A builder that is added to or finished releases nothing the guard
+    # sees.
+    g.guard_stops = (shape == 'loop' and
+                     place in ('list', 'nested', 'builders', 'fixed', 'bounded') and
                      change in ('assign', 'elem') and via != 'stmt' and not g.safe)
+    # An array that is also lent to a function is guarded for that call
+    # where it lies (#2390): whichever guard the release meets first stops
+    # the program.
+    g.guard_or_lent = g.guard_stops and lent and place in ('fixed', 'bounded')
     # The round pins the buffer of a builder its variable has (#2539): a
     # builder that is added to past its capacity, given room, finished or
     # released under the round stops the program before the variable reads
@@ -12678,7 +12684,10 @@ def settle(g, res):
         elif getattr(g, 'guard_stops', False):
             # the round guards the element (area_builder): a run that reads
             # freed memory, or that ends without the stop, is a miss
-            if saw or 'an element that a for loop is reading' not in str(res.get('panic') or ''):
+            stopped = 'an element that a for loop is reading' in str(res.get('panic') or '')
+            if getattr(g, 'guard_or_lent', False) and st == 'other_exit':
+                stopped = stopped or LENT_GUARD_STOP in str(res.get('detail', ''))
+            if saw or not stopped:
                 res['detail'] = f'the guard of the round did not stop the program before a read of freed memory ({",".join(g.tags)}): {st} {res.get("detail", "")}'
                 st = res['status'] = 'missed'
             else:

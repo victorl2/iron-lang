@@ -1,0 +1,29 @@
+-- #2398: the array lies behind nine lists. Every list on the way is
+-- pinned for the loop and the elements are guarded where they lie.
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Holder {
+    var rs: [Res; 2]
+    init(i: Int) { self.rs = [Res(i), Res(i + 1)] }
+}
+var x: [[[[[[[[[Holder]]]]]]]]] = [[[[[[[[[Holder(1)]]]]]]]]]
+var armed = false
+func change() {
+    if armed { x[0][0][0][0][0][0][0][0][0].rs[1] = Res(9) }
+}
+func walk() {
+    for r in x[0][0][0][0][0][0][0][0][0].rs {
+        change()
+        println("read {r.label}")
+    }
+}
+func main() {
+    walk()
+    println("before")
+    armed = true
+    walk()
+}

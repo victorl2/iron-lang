@@ -1,0 +1,98 @@
+-- #2398: a loop over an array of fixed size or a bounded vector that lies
+-- in the bytes of a parameter taken by value. The parameter is the
+-- function's own copy for the call and nothing assigns to it: the loop
+-- takes no guard there (the generated C did not compile when the body ran
+-- a function value: a guard without the address of its array). The array
+-- itself, a field of an object, a receiver, the parameter of a function
+-- value, a parameter a function value captures, and an array that is an
+-- element of a list given by value, which lies in the caller's buffer and
+-- is guarded there.
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+object Tag {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Pack {
+    var tags: [Tag; 2]
+    var n: Int
+    init(i: Int) {
+        self.tags = [Tag(i), Tag(i + 1)]
+        self.n = i
+    }
+    readonly func each(f: func(Tag) -> Void) -> Int {
+        var k = 0
+        for t in self.tags {
+            f(t)
+            k = k + t.label.len()
+        }
+        return k
+    }
+}
+func show(t: Tag) -> Void { println("show {t.label}") }
+func bounded(xs: [Tag; <=3], f: func(Tag) -> Void) -> Int {
+    var k = 0
+    for t in xs {
+        f(t)
+        k = k + t.label.len()
+    }
+    return k
+}
+func fixed(xs: [Tag; 2], f: func(Tag) -> Void) -> Int {
+    var k = 0
+    for t in xs {
+        f(t)
+        k = k + t.label.len()
+    }
+    return k
+}
+func field(p: Pack, f: func(Tag) -> Void) -> Int {
+    var k = 0
+    for t in p.tags {
+        f(t)
+        k = k + t.label.len()
+    }
+    return k
+}
+func rows(xs: [[Tag; 2]], f: func(Tag) -> Void) -> Int {
+    var k = 0
+    for t in xs[0] {
+        f(t)
+        k = k + t.label.len()
+    }
+    return k
+}
+func captured(xs: [Tag; 2], f: func(Tag) -> Void) -> Int {
+    val count = func() -> Int {
+        var k = 0
+        for t in xs {
+            f(t)
+            k = k + t.label.len()
+        }
+        return k
+    }
+    return count()
+}
+func main() {
+    val each = func(xs: [Tag; 2], f: func(Tag) -> Void) -> Int {
+        var k = 0
+        for t in xs {
+            f(t)
+            k = k + t.label.len()
+        }
+        return k
+    }
+    val c: [Tag; 2] = [Tag(41), Tag(42)]
+    println("{each(c, show)}")
+    println("{captured(c, show)}")
+    val b: [Tag; <=3] = [Tag(1), Tag(2)]
+    println("{bounded(b, show)}")
+    val a: [Tag; 2] = [Tag(11), Tag(12)]
+    println("{fixed(a, show)}")
+    val p = Pack(21)
+    println("{field(p, show)}")
+    println("{p.each(show)}")
+    val l: [[Tag; 2]] = [[Tag(31), Tag(32)]]
+    println("{rows(l, show)}")
+    println("end")
+}

@@ -1,0 +1,151 @@
+-- #2398: a loop over an array of fixed size or a bounded vector guards the
+-- elements it has not finished reading where an element is, or holds in
+-- its bytes, an object with a `drop` block (borrow_for_element_drops,
+-- loop_*). What such a loop goes on doing, as it did before: an element
+-- whose round is over is replaced; the element of the round is replaced
+-- after the last read of the variable; a part without a `drop` block
+-- changes; a bounded vector gains an element at its end or in front; the
+-- list the array lies in grows, and loses and gains other elements; the
+-- loop is left early and every element is replaced afterwards; the same
+-- array is looped over inside its own loop; a `continue` skips the read.
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    var n: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.n = i
+    }
+    drop { println("drop {self.label}") }
+}
+object Arr {
+    var rs: [Res; 2]
+    init(i: Int) { self.rs = [Res(i), Res(i + 100)] }
+}
+func discard(a: Arr) {
+    println("removed")
+}
+object Store {
+    var fa: [Res; 3]
+    var bv: [Res; <= 8]
+    var xs: [Arr]
+    var hook: func(Int) -> Void
+    init() {
+        self.fa = [Res(1), Res(2), Res(3)]
+        self.bv = [Res(11), Res(12)]
+        self.xs = [Arr(20), Arr(30)]
+        self.hook = func(i: Int) {}
+    }
+    func read_then_run() {
+        var i = 0
+        for r in self.fa {
+            println("fixed {r.label}")
+            self.hook(i)
+            i = i + 1
+        }
+    }
+    func run_then_read() {
+        var i = 0
+        for r in self.fa {
+            self.hook(i)
+            println("fixed {r.label} {r.n}")
+            i = i + 1
+        }
+    }
+    func bounded() {
+        var i = 0
+        for r in self.bv {
+            self.hook(i)
+            println("bounded {r.label}")
+            i = i + 1
+        }
+    }
+    func in_list() {
+        var i = 0
+        for r in self.xs[1].rs {
+            self.hook(i)
+            println("in list {r.label}")
+            i = i + 1
+        }
+    }
+    func leave_early() -> Int {
+        var i = 0
+        for r in self.fa {
+            self.hook(100)
+            if r.n > 0 and i == 1 { return i }
+            i = i + 1
+        }
+        return -1
+    }
+    func twice() {
+        var i = 0
+        for a in self.fa {
+            for b in self.fa {
+                self.hook(100)
+                println("pair {a.n} {b.n}")
+            }
+            i = i + 1
+            if i == 2 { break }
+        }
+    }
+    func skips() {
+        var i = 0
+        for r in self.fa {
+            i = i + 1
+            if i == 2 {
+                self.hook(1)
+                continue
+            }
+            println("skip {r.label}")
+        }
+    }
+}
+var store = Store()
+func same(i: Int) { store.fa[i] = Res(i + 40) }
+func before(i: Int) {
+    if i > 0 { store.fa[i - 1] = Res(i + 50) }
+}
+func number(i: Int) {
+    if i == 2 { store.fa[0].n = 77 }
+}
+func push(i: Int) { store.bv.push(Res(i + 60)) }
+func front(i: Int) {
+    if i == 0 { store.bv.insert(0, Res(70)) }
+}
+func grow(i: Int) {
+    if i == 0 {
+        var k = 0
+        while k < 100 {
+            store.xs.push(Arr(1000 + k))
+            k = k + 1
+        }
+        discard(store.xs.remove(0))
+        store.xs.insert(0, Arr(80))
+        discard(store.xs.pop())
+    }
+}
+func nothing(i: Int) {}
+func main() {
+    store.hook = same
+    store.read_then_run()
+    store.hook = before
+    store.run_then_read()
+    store.hook = number
+    store.run_then_read()
+    store.hook = push
+    store.bounded()
+    store.hook = front
+    store.bounded()
+    store.hook = grow
+    store.in_list()
+    store.hook = nothing
+    println("left at {store.leave_early()}")
+    same(0)
+    same(1)
+    same(2)
+    store.hook = nothing
+    store.twice()
+    store.hook = same
+    store.skips()
+    println("end {store.bv.len()} {store.xs.len()}")
+}

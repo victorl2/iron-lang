@@ -90,7 +90,10 @@ object Store {
         }
         return i
     }
-    -- An element with a `drop` block and a handle: its counted parts are kept.
+    -- An element with a `drop` block and a handle: its counted parts are kept
+    -- (a label replaced in the element of a later round), and an element the
+    -- loop has finished with may be replaced. One the loop has still to
+    -- finish reading may not: borrow_for_element_drops/loop_fixed_drop_element.
     func run_closing() {
         var i = 0
         for c in self.closing {
@@ -123,7 +126,7 @@ func change_rows(i: Int) {
     if store.rows.len() < 4 { store.rows.push(Row(400 + i)) }
 }
 func change_closing(i: Int) {
-    store.closing[i] = Closing(500 + i)
+    if i > 0 { store.closing[i - 1] = Closing(500 + i) }
     store.closing[1 - i].label = name(600 + i)
 }
 func change_holders(i: Int) {

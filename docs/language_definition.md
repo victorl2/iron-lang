@@ -6176,6 +6176,24 @@ compiled code", below):
   same way. The element of another round may be replaced: its `drop`
   block runs then, and its round reads the element the list has then. A
   part of the element without a `drop` block may change under the round.
+- A loop over an array of fixed size or a bounded vector reads every
+  element out of the copy of the array it took when it started, so the
+  same holds there for every element the loop has not finished reading:
+  the element of the round under way and those of the rounds to come. An
+  object with a `drop` block that is such an element, or that it holds by
+  value, is not replaced, dropped or moved out where the array lies; the
+  program stops as above. Such an object in an interface value or in the
+  payload of an enum that the loop holds where the array keeps it (as
+  described below) is released with that value when the round of its
+  element ends, and the round reads the value as it was; where the loop
+  does not hold the value, replacing it stops the program in the same
+  way. An element whose round is over
+  may be replaced, and so may the element of the round under way once its
+  variable is no longer read. A bounded vector may gain elements, at its
+  end or in between. A list the array is an element of may grow, and may
+  gain and lose other elements, under the loop; clearing or sorting it,
+  or removing the element the array is in, stops the program, and a list
+  kept in columns (`layout: soa`) may not change at all.
 <!-- /unreleased -->
 
 The element is kept while the round can still read it: until the loop
@@ -6205,7 +6223,9 @@ these and of plain values are held as a `val` binding of the array would
 hold them, so the variable of every round reads the value its element
 had when the loop started, also after the element, the whole array or a
 later element was replaced, and after a bounded vector lost elements.
-No `copy` or `drop` block runs for the loop.
+No `copy` or `drop` block runs for the loop. (An element that is or
+holds an object with a `drop` block is not replaced while the loop has
+still to finish reading it: the program stops, as said above.)
 
 An element that is or owns a list, a map, a set or a `Box`, or that
 holds a `nocopy` object, a lock or a channel, is not copied: the loop

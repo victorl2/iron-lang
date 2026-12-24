@@ -1,0 +1,38 @@
+-- #2398: the element of the array of fixed size is itself an object with a
+-- `drop` block, the array lies in an element of a list, and a function
+-- value the round runs assigns the element. The round would read the label
+-- the block released.
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Arr {
+    var rs: [Res; 2]
+    init(i: Int) { self.rs = [Res(i), Res(i + 100)] }
+}
+object Store {
+    var xs: [Arr]
+    var hook: func(Int) -> Void
+    init() {
+        self.xs = [Arr(0)]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for r in self.xs[0].rs {
+            self.hook(i)
+            println("read {r.label}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change(i: Int) { store.xs[0].rs[i] = Res(i + 10) }
+func main() {
+    store.run()
+    println("before")
+    store.hook = change
+    store.run()
+}

@@ -585,7 +585,7 @@ func poke(var c: Circle) -> Int {
         println("callee {two(s, poke(s))}")
     }
 """),
-    "for_array": (2398, "small", "var arr: [Shape; 2] = [Circle(3), Dot(4)]\n", """    var k = 0
+    "for_array": (2876, "small", "var arr: [Shape; 2] = [Circle(3), Dot(4)]\n", """    var k = 0
     for x in arr {
         if k == 0 {
             println("direct {x.total()}")
@@ -595,7 +595,7 @@ func poke(var c: Circle) -> Int {
         k += 1
     }
 """),
-    "for_bounded_vector": (2398, "small", "var bv: [Shape; <=4] = []\n", """    bv.push(Circle(3))
+    "for_bounded_vector": (2876, "small", "var bv: [Shape; <=4] = []\n", """    bv.push(Circle(3))
     var k = 0
     for x in bv {
         if k == 0 {

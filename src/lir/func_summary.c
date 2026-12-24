@@ -329,6 +329,11 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                     if (callee && (strcmp(callee, "$view_keep") == 0 ||
                                    strcmp(callee, "$view_unkeep") == 0))
                         continue;
+                    /* As for `$round_guard`, for the guard of a loop over
+                     * an array of fixed size or a bounded vector (#2398). */
+                    if (callee && (strncmp(callee, "$loop_guard", 11) == 0 ||
+                                   strcmp(callee, "$loop_unguard") == 0))
+                        continue;
                     if (!callee) {
                         /* extern / indirect-unresolved → fully pessimistic. */
                         summary_or_into(&cur, iron_lir_func_summary_pessimistic());

@@ -1,0 +1,30 @@
+-- #2398: a task borrows the variable of the round (a `nocopy` value is
+-- captured by its address), and the round then runs code that replaces
+-- the element. The task reads the loop's copy of the element for as long
+-- as it runs, so the guard of the round lasts until the round is over,
+-- not until the last read this function makes of the variable.
+-- Default build only: `--borrow-check=on` rejects the call (E0377).
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+var fa: [Res; 2] = [Res(1), Res(2)]
+func change(i: Int) { fa[i] = Res(i + 10) }
+func main() {
+    var i = 0
+    for r in fa {
+        val go = shared Channel[Int](1)
+        val h = spawn("reader") {
+            val x = go.recv()
+            println("read {r.label}")
+        }
+        println("before")
+        change(i)
+        go.send(1)
+        await h
+        i = i + 1
+    }
+    println("end")
+}

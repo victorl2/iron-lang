@@ -1,0 +1,44 @@
+-- Panic: remove() of an element that is in use
+-- #2398: code the round runs removes an element of the bounded vector whose
+-- round has not come yet: whoever takes it drops it, and the loop would
+-- read it out of its copy. An insert in front moves the elements and
+-- releases nothing: the first run goes on, and the guards follow.
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+func discard(r: Res) {
+    println("removed")
+}
+object Store {
+    var rs: [Res; <= 6]
+    var hook: func(Int) -> Void
+    init() {
+        self.rs = [Res(1), Res(2), Res(3)]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for r in self.rs {
+            self.hook(i)
+            println("read {r.label}")
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func add(i: Int) {
+    if i == 0 { store.rs.insert(0, Res(40)) }
+}
+func change(i: Int) {
+    if i == 0 { discard(store.rs.remove(3)) }
+}
+func main() {
+    store.hook = add
+    store.run()
+    println("before")
+    store.hook = change
+    store.run()
+}
