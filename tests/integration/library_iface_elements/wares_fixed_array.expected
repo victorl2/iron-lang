@@ -1,8 +1,8 @@
 -- method
 limit name number 1 long enough for the heap
 L:name number 1 long enough for the heap
-market name number 41 long enough for the heap 4 42
-M:name number 41 long enough for the heap 51 4
+market name number 2 long enough for the heap 3 1
+M:name number 2 long enough for the heap 10 3
 L:name number 40 long enough for the heap
 M:name number 41 long enough for the heap 51 4
 -- replaced
