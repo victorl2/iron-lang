@@ -6398,8 +6398,9 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
             }
             check_array_ext_args(ctx, mc, ext, elem_type, self_off, bind);
         }
-        /* reduce copies its initial value into the accumulator and ends
-         * each accumulator the next one replaces (#1841). A nocopy value
+        /* reduce copies its initial value into the accumulator (a
+         * temporary is moved in, #2616) and ends each accumulator the
+         * next one replaces (#1841). A nocopy value
          * cannot be copied, so the fold would share the initial value with
          * its owner: E0286 (#2153). */
         if (strcmp(method, "reduce") == 0 && mc->arg_count > 0 && mc->args[0]) {

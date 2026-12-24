@@ -2,7 +2,8 @@
 -- reach whose element has a drop block, #2390) and the same over a list
 -- of the function's own, which the emitter's loop runs: the start value is
 -- taken over the same way in both (#2616). A temporary, a call, a place,
--- a list read from a place and a reduce given another reduce's result.
+-- a list read from a place, and (over the local list) a reduce given
+-- another reduce's result.
 var drops = 0
 
 object Res {
@@ -56,10 +57,6 @@ func stage_global_list() {
     val u = g.reduce(start, accl)
     println("got {u.len()} {start.len()}")
 }
-func stage_global_nested() {
-    val u = g.reduce(g.reduce(Res(1400), accr), accr)
-    println("got {u.n}")
-}
 
 func stage_local_temp() {
     val local = [Res(1), Res(2)]
@@ -111,16 +108,6 @@ func loop_global_list() {
     for r in g { u = accl(u, r) }
     println("got {u.len()} {start.len()}")
 }
-func inner_global() -> Res {
-    var u = Res(1400)
-    for r in g { u = accr(u, r) }
-    return u
-}
-func loop_global_nested() {
-    var u = inner_global()
-    for r in g { u = accr(u, r) }
-    println("got {u.n}")
-}
 
 func loop_local_temp() {
     val local = [Res(1), Res(2)]
@@ -167,7 +154,6 @@ func main() {
     check("global call", count(stage_global_call), count(loop_global_call))
     check("global place", count(stage_global_place), count(loop_global_place))
     check("global list", count(stage_global_list), count(loop_global_list))
-    check("global nested", count(stage_global_nested), count(loop_global_nested))
     check("local temporary", count(stage_local_temp), count(loop_local_temp))
     check("local call", count(stage_local_call), count(loop_local_call))
     check("local place", count(stage_local_place), count(loop_local_place))

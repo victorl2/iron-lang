@@ -5928,7 +5928,12 @@ stage as well.
   and assigns the accumulator, which ends the one it replaces. A list
   read from a place is copied with `copy()`: a copy for a new owner of a
   list is the same buffer, and the first assignment would free the list
-  of the place (`kept_stage_operands.iron`).
+  of the place (`kept_stage_operands.iron`). A temporary start value is
+  moved in. The call that is not lowered as a loop takes its start value
+  the same way (`lower_list_stage_start`): it was given the value as an
+  operand, the emitter copied it into the accumulator and the caller
+  dropped the temporary after the call, so the drop block of the one
+  start value ran twice (#2616, `tests/integration/reduce_start`).
 - The result is read from a slot of the loop (`__stage_out`,
   `__stage_acc`) that no scope drops: it is the value of the call, owned
   by whatever takes it, as the result of the emitter's loop is.

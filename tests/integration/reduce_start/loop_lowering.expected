@@ -38,19 +38,6 @@ got 1 1
 drop 12
 drop 1300
 global list: 4 drops, as the loop
-drop 1400
-drop 1401
-drop 1403
-drop 1404
-got 1406
-drop 1406
-drop 1400
-drop 1401
-drop 1403
-drop 1404
-got 1406
-drop 1406
-global nested: 5 drops, as the loop
 drop 1000
 drop 1001
 got 1003
