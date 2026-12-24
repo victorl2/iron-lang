@@ -30,7 +30,12 @@ This writes one program for every combination that makes sense of
 builds each in the default mode and runs it under valgrind. Every program
 is accepted by `check` in the default mode, makes no memory error, loses
 no memory, and prints, for every round that prints, what the element held
-when the loop started: the loop reads its copy.
+when the loop started: the loop reads its copy. An element with a `drop`
+block (the kind `dropped`) has one owner, the array: releasing it where
+the array lies while the loop has still to finish reading it (the element
+or the whole array replaced, a bounded vector emptied or popped) stops the
+program before the block runs, by the guard of the loop (#2398). Not in
+an array taken by value, whose bytes are the function's own.
 
   array_matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]
                   [--stride N] [--expect-unkept]
@@ -128,7 +133,8 @@ object Tagged {
                {'kind': '{at}.kind = Kind.Plain'}),
     # Kept by a count of every counted part, and no copy is made: the copy
     # or the drop of the element would run a block of the program or
-    # release a handle.
+    # release a handle. The element itself is guarded where the array
+    # lies (DROP_KINDS).
     'dropped': ('''var drops: Int = 0
 object Dropped {
     var label: String
@@ -158,6 +164,12 @@ object Held {
              lambda i: name_len(i) * 1000 + name_len(i + 1),
              {'b': '{at}.b = shared Bx({v})', 'label': '{at}.label = name({v})'}),
 }
+
+# The kinds whose element is an object with a `drop` block, and what the
+# guard of the loop says when one is released under the loop (#2398).
+DROP_KINDS = ('dropped',)
+GUARDED = ('an element that a for loop is reading was released',
+           'pop() of an element that is in use')
 
 CONTAINERS = ('fixed', 'bounded')
 PLACES = ('global', 'self', 'handle', 'inlist', 'param', 'byvalue', 'local')
@@ -260,11 +272,15 @@ func main() {{
     return '\n'.join(x for x in out if x) + '\n'
 
 
-def expected(kind, exit_):
-    """The lines the program prints: every round reads the copy the loop took."""
+def expected(kind, exit_, change='', place=''):
+    """(lines printed, stopped): every round reads the copy the loop took."""
     model = KINDS[kind][4]
     lines = []
     done = None
+    # The first round releases an element no round has ended for (its own
+    # or the next one, or all of them), before it prints anything.
+    if kind in DROP_KINDS and place != 'byvalue' and change in ('elem', 'all', 'pop', 'clear'):
+        return lines, True
     for r in range(N):
         i = r + 1
         if exit_ == 'continue' and i == 1:
@@ -276,7 +292,7 @@ def expected(kind, exit_):
             break
         lines.append(str(model(r + 1)))
     lines.append(str(1 if done is None else done))
-    return lines
+    return lines, False
 
 
 def cases():
@@ -316,20 +332,27 @@ def run_one(ironc, work, case, expect_unkept):
                        cwd=work)
     if p.returncode != 0:
         return tag, 'fail', f'does not build:\n{p.stdout[-600:]}{p.stderr[-600:]}'
+    want, stops = expected(kind, exit_, change, place)
+    leaks = 'none' if stops else 'definite,indirect'
     p = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full',
-                        '--errors-for-leak-kinds=definite,indirect', exe],
+                        f'--errors-for-leak-kinds={leaks}', exe],
                        capture_output=True, text=True, timeout=600, cwd=work)
     os.remove(exe)
-    want = expected(kind, exit_)
     bad = None
-    if 'Invalid ' in p.stderr or p.returncode == 77 or 'definitely lost' in p.stderr:
+    if ('Invalid ' in p.stderr or p.returncode == 77 or
+            ('definitely lost' in p.stderr and not stops)):
         bad = 'memory error:\n' + p.stderr[:900]
+    elif stops:
+        if not (p.returncode in (134, -6) and any(m in p.stderr for m in GUARDED)):
+            bad = f'expected the guard of the loop to stop it (exit {p.returncode}):\n{p.stdout[-300:]}{p.stderr[:600]}'
+        elif p.stdout.split('\n')[:-1] != want:
+            bad = f'printed {p.stdout.splitlines()} before the guard stopped it, expected {want}'
     elif p.returncode != 0:
         bad = f'exit {p.returncode}:\n{p.stderr[:900]}'
     elif p.stdout.split('\n')[:-1] != want:
         bad = f'printed {p.stdout.splitlines()} expected {want}'
     if bad is None:
-        return tag, 'ok', ''
+        return tag, 'stop' if stops else 'ok', ''
     return (tag, 'unkept', bad) if expect_unkept else (tag, 'fail', bad)
 
 
@@ -366,13 +389,13 @@ def main():
         print('for_array_matrix SKIPPED (no valgrind)')
         return 0
     os.makedirs(work, exist_ok=True)
-    counts = {'ok': 0, 'unkept': 0, 'fail': 0}
+    counts = {'ok': 0, 'stop': 0, 'unkept': 0, 'fail': 0}
     by_kind = {}
     failed = []
     with ThreadPoolExecutor(max_workers=jobs) as ex:
         for tag, status, detail in ex.map(lambda c: run_one(ironc, work, c, expect_unkept), todo):
             counts[status] += 1
-            if status != 'ok':
+            if status not in ('ok', 'stop'):
                 k = tag.split('_')[0]
                 by_kind[k] = by_kind.get(k, 0) + 1
                 if len(failed) < 12:
@@ -380,7 +403,8 @@ def main():
     for tag, status, detail in failed:
         if status == 'fail' or expect_unkept:
             print(f'{status.upper()} {tag}: {detail}')
-    summary = f'{len(todo)} programs: {counts["ok"]} read what the loop copied'
+    summary = (f'{len(todo)} programs: {counts["ok"]} read what the loop copied, '
+               f'{counts["stop"]} stopped by the guard of the loop')
     if expect_unkept:
         print(f'for_array_matrix with a compiler from before the copy: {summary}, '
               f'{counts["unkept"]} with a memory error or another value {sorted(by_kind.items())}')

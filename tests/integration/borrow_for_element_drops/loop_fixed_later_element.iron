@@ -1,0 +1,35 @@
+-- #2398: the first round replaces the element the last round reads. The
+-- loop reads every element out of the copy it took when it started, so the
+-- guard covers the elements whose round has not come yet.
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+object Store {
+    var rs: [Res; 3]
+    var hook: func(Int) -> Void
+    init() {
+        self.rs = [Res(1), Res(2), Res(3)]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for r in self.rs {
+            println("read {r.label}")
+            self.hook(i)
+            i = i + 1
+        }
+    }
+}
+var store = Store()
+func change(i: Int) {
+    if i == 0 { store.rs[2] = Res(30) }
+}
+func main() {
+    store.run()
+    println("before")
+    store.hook = change
+    store.run()
+}

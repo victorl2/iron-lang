@@ -8,12 +8,12 @@ row 39 true
 rows 3
 row 40 true
 rows 0
+closing 39 39 drops 0
 closing 39 39 drops 1
-closing 39 39 drops 2
 inner 40
 holder 39
 inner 40
 holder 39
 inner 40
 holder 39
-now name number 202 long enough for the heap 2 121 drops 2
+now name number 202 long enough for the heap 2 121 drops 1

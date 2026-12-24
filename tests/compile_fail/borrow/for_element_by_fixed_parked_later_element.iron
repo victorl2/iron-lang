@@ -1,0 +1,57 @@
+-- #2398 with #2136: the first round gives the element of the second round
+-- to a function by value, and the function replaces that element. The
+-- call holds the interface value, and so does the loop, for every element
+-- it has still to read (LOOP_COPY_HOLDS): the old value is parked until the
+-- round that reads it out of the loop's copy is over, and no `drop` block
+-- runs under it. The guard of the loop lets go what the loop parks.
+-- Rejected where the checker runs; a default build of the function without
+-- the hint runs clean.
+func name(i: Int) -> String { return "tok {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+interface Shape { readonly func label() -> String }
+object Small impl Shape {
+    var r: Res
+    init(i: Int) { self.r = Res(i) }
+    readonly func label() -> String { return "{self.r.label}!" }
+}
+object Big impl Shape {
+    var a: Res
+    var b: Res
+    var n: Int
+    init(i: Int) {
+        self.a = Res(i)
+        self.b = Res(i + 1)
+        self.n = i
+    }
+    readonly func label() -> String { return "{self.b.label}?" }
+}
+var fa: [Shape; 2] = [Small(1), Big(10)]
+var armed = false
+func change(i: Int) {
+    if armed { fa[i] = Small(60) }
+}
+func use(s: Shape, i: Int) -> Int {
+    change(i)
+    return i
+}
+//iron:borrow
+func walk() {
+    var i = 0
+    for s in fa {
+        if i == 0 {
+            val k = use(fa[1], 1)
+        }
+        println("read {s.label()}")
+        i = i + 1
+    }
+}
+func main() {
+    walk()
+    println("before")
+    armed = true
+    walk()
+}

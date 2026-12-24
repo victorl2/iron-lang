@@ -40,8 +40,12 @@ loses no memory, and
     lock the copy shares with the element, what is there now), or
   - is stopped by the pin ("list changed while a pointer to one of its
     elements is in use") where the change frees or moves a buffer or a
-    cell of an element the loop has still to read or is reading. A change
-    of an element the loop has finished with never stops.
+    cell of an element the loop has still to read or is reading, or
+  - is stopped by the guard of the loop ("an element that a for loop is
+    reading was released", or the panic of `pop()`) where the change
+    releases an object with a `drop` block in such an element, before
+    the block runs (#2398). A change of an element the loop has finished
+    with never stops.
 
   array_pins_matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]
                        [--stride N] [--kinds KIND,KIND] [--expect-unkept]
@@ -56,6 +60,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from matrix import KINDS as LIST_KINDS, PARTS, PIN, SHAPES, TAKEN, name_len, LOCK_NEVER_DESTROYED  # noqa: E402
+from matrix import GUARD as LOOP_GUARD  # noqa: E402
 
 # The element is itself an interface value, which a list keeps in another
 # form (a column for each implementor): these kinds are the array's own.
@@ -83,6 +88,9 @@ N = 3
 BOUND = 'bounded vector access out of bounds'
 CHANGED = 'an object that is in use was changed'
 GUARD = ('a part of a value that is in use was released', 'of an element that is in use')
+# The guard of the loop on an object with a `drop` block (#2398): the
+# release of an element the loop has not finished reading, or pop().
+DROPS = (LOOP_GUARD, 'pop() of an element that is in use')
 
 # kind -> (what the release of a whole element does, {change: effect}).
 #   keep    every part the copy reads is counted, and the copy has a count:
@@ -91,6 +99,9 @@ GUARD = ('a part of a value that is in use was released', 'of an element that is
 #           with the element: the variable reads what is there now
 #   stop    the change frees or moves a buffer or a cell the copy has
 #           pinned
+#   drops   the change releases an object with a `drop` block where the
+#           array lies: the guard of the loop stops it before the block
+#           runs (#2398)
 EFFECTS = {
     'order': ('stop', {'elem': 'drop', 'cell': 'behind', 'sym': 'keep'}),
     'book': ('stop', {'elem': 'drop', 'put': 'behind', 'grow': 'stop'}),
@@ -102,7 +113,7 @@ EFFECTS = {
     'boxed': ('stop', {'elem': 'drop', 'note': 'keep'}),
     'token': ('keep', {'elem': 'drop', 'note': 'keep'}),
     'named': ('keep', {'elem': 'drop', 'label': 'keep'}),
-    'res': ('keep', {'elem': 'drop'}),
+    'res': ('drops', {'elem': 'drop'}),
     'slot': ('keep', {'elem': 'drop', 'empty': 'keep'}),
     'locked': ('keep', {'elem': 'drop', 'note': 'keep', 'set': 'behind'}),
     'rwlocked': ('keep', {'elem': 'drop', 'set': 'behind'}),
@@ -125,7 +136,10 @@ EFFECTS = {
     'vecshape': ('keep', {'elem': 'drop', 'slot': 'keep'}),
     'shapes': ('stop', {'elem': 'drop'}),
     'item': ('keep', {'elem': 'drop', 'empty': 'keep'}),
-    'node': ('keep', {'elem': 'drop', 'tree': 'keep'}),
+    # (an object with a `drop` block around the enum it holds: the object
+    # is at no place the loop holds, and the guard of the loop stops its
+    # release, #2398)
+    'node': ('drops', {'elem': 'drop', 'tree': 'keep'}),
     'ledger': ('stop', {'elem': 'drop', 'tree': 'keep', 'cell': 'behind'}),
     'ifbox': ('keep', {'elem': 'drop', 'shape': 'keep', 'boxed': 'keep'}),
     'boxshape': ('keep', {'elem': 'drop', 'shape': 'keep', 'boxed': 'keep'}),
@@ -325,8 +339,9 @@ def expected(kind, change, target, exit_, place='global', container='fixed'):
         t = None if whole else target_of(target, r)
         if effect in ('held', 'guard', 'changed') and (whole or t is not None):
             return lines, True
-        if effect in ('stop', 'taken'):
-            # what the copy has pinned: the elements no round has ended for
+        if effect in ('stop', 'taken', 'drops'):
+            # what the copy has pinned, and what the loop guards: the
+            # elements no round has ended for
             if whole or (t is not None and t >= r):
                 return lines, True
         elif effect == 'behind' and t is not None:
@@ -390,7 +405,7 @@ def run_one(ironc, work, case, expect_unkept):
     if p.returncode != 0:
         return tag, 'fail', f'does not build:\n{p.stdout[-600:]}{p.stderr[-600:]}'
     want, stops = expected(kind, change, target, exit_, place, container)
-    said = {'guard': GUARD, 'bounds': (BOUND,), 'taken': (TAKEN,), 'changed': (CHANGED,)}.get(effect_of(kind, change, place, container), (PIN,))
+    said = {'guard': GUARD, 'bounds': (BOUND,), 'taken': (TAKEN,), 'changed': (CHANGED,), 'drops': DROPS}.get(effect_of(kind, change, place, container), (PIN,))
     leaks = 'none' if kind in LOCK_NEVER_DESTROYED or stops else 'definite,indirect'
     p = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full',
                         f'--errors-for-leak-kinds={leaks}', exe],
@@ -466,7 +481,7 @@ def main():
         if status == 'fail' or expect_unkept:
             print(f'{status.upper()} {tag}: {detail}')
     summary = (f'{len(todo)} programs: {counts["ok"]} read what the loop copied, '
-               f'{counts["stop"]} stopped at the pin')
+               f'{counts["stop"]} stopped at the pin or the guard of the loop')
     if expect_unkept:
         print(f'for_array_pins_matrix with a compiler from before the pins: {summary}, '
               f'{counts["unkept"]} with a memory error, another value or no stop {sorted(by_kind.items())}')

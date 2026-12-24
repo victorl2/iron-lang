@@ -488,6 +488,10 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
              * instruction of this function or of what it calls. */
             if (strcmp(name, "$view_keep") == 0 || strcmp(name, "$view_unkeep") == 0)
                 return false;
+            /* As for `$round_guard`, for the guard of a loop over an
+             * array of fixed size or a bounded vector (#2398). */
+            if (strncmp(name, "$loop_guard", 11) == 0 || strcmp(name, "$loop_unguard") == 0)
+                return false;
             /* A view that holds nothing, and its end (prune_match_views). */
             if (strcmp(name, "$match_alias") == 0 || strcmp(name, "$match_unalias") == 0)
                 return false;

@@ -4924,8 +4924,10 @@ from the pre-header to every way out of the loop:
   that is not copied only because its copy or its drop would run a block
   of the program or release a handle, and that has nothing to pin and no
   part held by its place. No block runs for the loop; the `drop` block
-  of an element a round replaces runs when it is replaced, as before
-  (what the variable may then read of it is #2382 and #2398).
+  of an element a round replaces runs when it is replaced, as before,
+  for an element the loop has finished with; one it has still to finish
+  reading is guarded where the array lies and the replacement stops the
+  program ("The elements of a loop over an array", #2398).
 
 - `LOOP_COPY_PINS`: the same slot, with every counted part retained
   and every buffer and cell pinned by `$loop_pin` (the walk of
@@ -9057,14 +9059,147 @@ Fixtures: `tests/integration/borrow_for_element_drops/*.iron`,
 `borrow_accept/for_round_drop_parts.iron`,
 `borrow_accept/for_round_parked_*.iron`,
 `match_held/for_round_parked_under_call.iron`, the kinds `tagged`, `res`,
-`holds` and `optres` of `tests/integration/for_round/matrix.py`. Not
-covered: a loop over an array of fixed size or a bounded vector, which
-has no keep (#2136, #2398); an object with a `drop` block and no field,
-which has no bytes to guard (#2629).
+`holds` and `optres` of `tests/integration/for_round/matrix.py`. A loop
+over an array of fixed size or a bounded vector has no keep of a round
+(the loop's copy owns what it copied, #2136) and its own guard, next
+paragraph. Not covered: an object with a `drop` block
+and no field, which has no bytes to guard (#2629).
 An end of the keep is offered before the first statement of the round
 as well (it was offered only after one): a round that never reads its
 variable would otherwise be stopped by the guard, as one whose element
 owns a list was by the pin, for a variable nothing reads.
+
+**The elements of a loop over an array (#2398).** A loop over an array
+of fixed size or a bounded vector reads every element out of a copy of
+the array (`iterable_val` is a load of the whole `Iron_BVec_<T>_<N>`).
+Since #2136 that copy owns the strings, handles, lists and cells it
+copied ("The copy a loop over an array owns"), but an object with a
+`drop` block has one owner, the array, and its block runs when the
+element is replaced there. So what #2382 says of the element of a round
+holds there for every element the loop has not read yet: the first round
+can release the object the last one reads. The guard is taken beside the
+copy or the pins of #2136, on the array where it lies, and stops the
+replacement before the pins of the loop are asked. The guard has two parts, lowered
+by `loop_guard_start` and `loop_guard_round` in `hir_to_lir.c`:
+
+- `$loop_guard(array, span)` where the loop took its copy:
+  `iron_lent_guard_span(span, data, size, len)`, one entry of the guard
+  table for all the elements the copy has (`count` elements of `size`
+  bytes, the first with the index `first`), a guard of a round in every
+  other respect. `span` is a slot of the loop. Ended on every way out of
+  the loop by `$loop_unguard(span)`.
+- `$loop_guard_take(key)` and `$loop_guard_skip(span, index, key)` at the
+  start of each round: `IRON_LENT_GUARD_SPAN_NEXT` takes the element of
+  the round out of the entry of the loop and guards it under `key`, a
+  slot of the round, until `$loop_unguard(key)`. The take is the start of
+  a keep of the round like any other: `iron_lir_settle_round_ends` puts
+  its end after the last read of the variable, and
+  `iron_lir_prune_round_keeps` takes it out where nothing between the two
+  may change a place that is not a local. The skip is no part of that
+  keep; without it the skip loses its third operand and the element
+  simply leaves the guard of the loop (`NULL` for the key). The guard of
+  the loop is a keep as well, from the pre-header to the ways out, and
+  goes with its skips where the whole loop runs nothing of the kind: such
+  a loop compiles to the code it compiled to before.
+
+So an element is guarded from the start of the loop until its own round
+has read its variable for the last time. A task the round starts that
+reads the variable (a `nocopy` value is captured by its address) reads it
+for as long as it runs, which no instruction of the function shows: the
+keep of such a round lasts for the round, as for every round with a task
+that reads its variable (`iron_lir_settle_round_ends`, #2388;
+`loop_fixed_task_borrows_variable.iron`). The entry is by address, and the
+elements can move while the loop reads its copy: before anything that
+moves values (`iron_match_moved_slow`, `_shifted_slow`, `_reversed_slow`,
+`iron_lent_guard_moved_slow`) an entry of several elements that shares a
+byte with them becomes one entry for each (`guards_single`), which the
+moves then follow as they follow any guard, and the round finds its
+element by the index it had in the copy. `insert` and `remove` on a
+bounded vector shift the guards whenever the element type has such a part
+(they did only for a type that can be a held place). The growable lists
+the array is read out of (`for r in self.xs[0].rs`) are pinned for the
+loop with the pin under which a list grows (`iron_list_grow_pin`, #2310;
+`loop_guard_lists`): the buffer may move and other elements may be
+inserted and removed, with the guards following; handing out the element
+the array lies in stops with the panic of `remove()` or `pop()`
+(`IRON_LENT_ROUND_HANDOUT_CHECK`), and
+clearing, sorting or freeing the list stops as under that pin. A computed
+index on the way to the array is evaluated once (`match_subject_index_once`),
+so that the lists can be read a second time. No guard is taken, and the
+loop is as before, when a list on the way cannot be named again (a list a
+call hands out, #2597; a path of more than 32 steps, `LOOP_GUARD_LISTS`), over a temporary, over a part of a `val` of
+the function that nothing else reaches, and over an array in the bytes of
+a parameter taken by value that is not lent by address (`value_params`,
+`loop_guard_wanted`): those bytes are the function's own copy for the
+call, nothing assigns to them, and what the caller's place owns during
+the call is the call's to keep (where the call keeps nothing, an argument
+that holds an interface value with a `nocopy` implementor, the parameter
+reads what was released with or without a loop: #2431; `shape_fuzz` seeds 13 and 36 wrote this
+loop with a function value in its body;
+`borrow_accept/for_loop_guard_value_parameter.iron`). A build fails
+(`#error`) rather than write a guard without the address of its array:
+the array of a parameter lent by address (it holds a `nocopy` object) is
+guarded where the caller keeps the object (`emit_lent_param_part`), and
+that of an element `get()` hands out where the list keeps it
+(`match_hold_place`).
+
+A list stage (`forEach`, `map`, `filter`, `reduce`) over such an array
+needs no guard of this kind: the array is lent to the stage by value and
+guarded where it lies for the whole call (#2390), so a function of the
+stage that releases an object with a `drop` block in any element stops
+the program there.
+
+The guards of such a loop are guards of rounds, so every check of #2382
+counts for them as it is: an assignment to an element, `take()`, `pop()`
+and `remove()` stop by the type of the element (#2599), the drop glue of
+an object with a `drop` block stops where it runs, and an enum or an
+interface value with such an object in it that is released in a guarded
+element stops before it is parked for a match arm or an operation that
+holds its place (`IRON_LENT_ROUND_CHECK`).
+
+Where the loop also holds the places of the interface values and enums
+in its elements (`LOOP_COPY_HOLDS`, #2728: the keys of those holds are
+the same parts in the loop's copy), the guard carries the slot of the
+copy: `$loop_guard(array, span, copy)` is
+`iron_lent_guard_span_held(span, data, size, len, &copy, sizeof copy)`,
+and the guard of each round taken out of it keeps the slot. It is then
+what the guard of a round over a list that holds its element is
+(`iron_lent_guard_round_held`): a value released at a place the loop
+holds is parked for the loop and is not stopped, a value at a place
+whose value was parked is another value, and a value whose objects with
+a `drop` block all lie in held parts ends the guard of the element it is
+released from (before that, an entry of several elements that shares a
+byte with it is split, `guards_single`). So an element that is replaced
+whole, or whose interface value is, goes on being read as it was, as it
+did without the guard; an object with a `drop` block that lies at no
+held place (a field of an implementor that lies in the interface value,
+replaced by a method) still stops the program. The slot is given only
+where `$loop_pin` writes the holds (the array is read from storage the
+function can name, `emit_vid_is_storage_path`); where the keep of the
+copy is taken out the guard loses its third operand
+(`iron_lir_prune_round_keeps`), and the guard does not keep the copy.
+Where the loop holds no place, the check above stops a round whose last
+read of its variable is the match or the call itself, as it does for a
+loop over a list that does not hold the place (#2626): the guard that
+goes with the parked value and stops only where the block would run
+under a reading round is kept on the branch `2398/exact-parked-guards`,
+written for the form #2382 had before the rounds held places, and is the
+follow-up there.
+Fixtures: `borrow_for_element_drops/loop_*.iron`,
+`borrow_accept/for_loop_guard_near_misses.iron`,
+`compile_fail/borrow/for_element_by_fixed_parked_*.iron` (what the loop's
+holds park: rejected where the checker runs, clean in a default build),
+the containers `fixed` and `bounded` of
+`tests/integration/for_round/matrix.py`,
+`borrow_accept/thread_loop_guards.iron`, `test_span_guard_*` in
+`tests/unit/test_runtime_match_hold.c`, the kind `dropped` of
+`tests/integration/for_round/array_matrix.py` and the kinds `res` and
+`node` of `array_pins_matrix.py` (an object with a `drop` block around an
+enum the loop holds; 658, 171 and 213 programs: the element or the whole
+array replaced, a bounded vector emptied or popped stop in every place
+but an array taken by value; a part without a `drop` block replaced, a
+push, a finished element replaced run). What else an element of such an
+array owns is kept by the loop's copy and its holds (#2136).
 
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and
