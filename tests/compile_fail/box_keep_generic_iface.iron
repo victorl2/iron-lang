@@ -1,0 +1,26 @@
+// A generic object that keeps its parameter in a `Box[T]` (#2869): built
+// with an interface type for T, the box copied the interface value the
+// caller lent without a written copy(), which `self.f = t` refuses (E0328).
+interface Shape {
+    func area() -> Int
+}
+
+object Sq impl Shape {
+    var s: Int
+    init(s: Int) { self.s = s }
+    func area() -> Int { return self.s * self.s }
+}
+
+object Gen[T] {
+    var n: Int
+    var b: Box[T]
+    init(n: Int, t: T) {
+        self.n = n
+        self.b = Box[T](t)
+    }
+}
+
+func main() {
+    val g = Gen[Shape](1, Sq(4))
+    println("{g.n}")
+}

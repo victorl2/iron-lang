@@ -5,7 +5,8 @@
 # `// E0338`) on each marked line and no other error, with the borrow
 # checker off, on and strict. The substring check of run_tests.sh cannot
 # tell ten errors from one.
-# list_store_shapes.iron (#2782) is held the same way, to E0328 and E0286.
+# list_store_shapes.iron (#2782) and box_store_shapes*.iron (#2869) are held
+# the same way, to E0328 and E0286.
 # Usage: keep_nocopy_positions.sh IRONC [FIXTURE_PREFIX]
 IRONC=$1
 prefix=${2:-keep_nocopy_shapes}

@@ -4277,7 +4277,12 @@ storage it points to is gone is `E0376`.
 `*unchecked T` is a writable C pointer with no
 generation check; it exists for the FFI boundary and for `Box`. Iron code
 obtains them from `Box[T]`: `Box(value)` moves a value into an owned
-heap cell (`Box` is `nocopy`), `b.unwrap()` returns a
+heap cell (`Box` is `nocopy`<!-- unreleased -->; the cell owns its value as a
+field does, with or without the type argument written (`Box[T](v)`), and
+so do `Mutex[T](v)` and `RWLock[T](v)`: a list, an interface value or a
+value that holds one, taken from a binding, a parameter or a field, is
+`E0328`, and a `nocopy` value that has an owner is `E0286`; write
+`v.copy()` or `v.take()`, 6.8<!-- /unreleased -->), `b.unwrap()` returns a
 `*unchecked T` to the contents, `b.is_null()` tests the cell,
 `b.free()` releases it, and `Box.null()` is an empty cell, whose element type
 comes from where it is used (an annotation, a parameter, a return type, a

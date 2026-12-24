@@ -1,0 +1,49 @@
+// `Box[T](v)`, `Mutex[T](v)` and `RWLock[T](v)` keep the value they are
+// built from, as `Box(v)` and `Mutex(v)` do (#2869): a list, a table, an
+// object that holds one, an interface value or a `nocopy` value that is
+// still owned elsewhere is not duplicated. With the type argument written
+// the rule did not run: the container and the first owner both freed the
+// list. One error on each marked line, in every mode.
+interface Shape {
+    func area() -> Int
+}
+
+object Sq impl Shape {
+    var s: Int
+    init(s: Int) { self.s = s }
+    func area() -> Int { return self.s * self.s }
+}
+
+nocopy object Journal {
+    val n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+
+object Row {
+    var items: [Int]
+    init(n: Int) { self.items = [n, n + 1, n + 2] }
+}
+
+func from_parameter(zs: [Int]) -> Box[[Int]] {
+    return Box[[Int]](zs) // E0328
+}
+
+func main() {
+    val xs = [1, 2, 3]
+    val r = Row(1)
+    val m = Map[String, Int]()
+    val s: Shape = Sq(2)
+    val j = Journal(3)
+    val b1 = Box[[Int]](xs) // E0328
+    val b2 = Box[[Int]](r.items) // E0328
+    val b3 = Box[Row](r) // E0328
+    val b4 = Box[Map[String, Int]](m) // E0328
+    val b5 = Box[Shape](s) // E0328
+    val b6 = Box[Journal](j) // E0286
+    val l1 = Mutex[[Int]](xs) // E0328
+    val l2 = RWLock[[Int]](xs) // E0328
+    val l3 = Mutex[Journal](j) // E0286
+    val b7 = from_parameter(xs)
+    println("{xs.len()} {r.items.len()} {m.len()} {j.n}")
+}

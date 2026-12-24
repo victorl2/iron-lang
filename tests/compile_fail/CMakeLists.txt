@@ -44,6 +44,18 @@ if(NOT WIN32)
     )
     set_tests_properties(test_list_store_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # `Box[T](v)`, `Mutex[T](v)` and `RWLock[T](v)` keep their value as
+    # `Box(v)` does (#2869), in a generic object's instance too: the
+    # marked error on each marked line of the box_store_shapes* fixtures
+    # and nothing else, in every mode.
+    add_test(
+        NAME test_box_store_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc box_store_shapes
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_box_store_positions PROPERTIES
+        LABELS "integration;compile-fail")
     # A view is not kept as the payload of an enum (#2615): the marked
     # error on each marked line of the view_enum_shapes* fixtures and
     # nothing else, in every mode.
