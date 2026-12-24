@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Book.more`, which may add to or remove from `same(..).items` through `b`, while a view of it is in use

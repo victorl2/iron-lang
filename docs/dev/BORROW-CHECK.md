@@ -10660,6 +10660,28 @@ handle on either side, eight routes for the change, three ways a function
 that changes by name reaches the object, two changes and six near misses,
 each program built and run under valgrind.
 
+**A second handle whose origin is not a `val` copy (#2665).** The same
+miss by another way: `place_of` gives a name made by `val b2 = b` the root
+of `b`, but the result of a call (`same(b)`), a `var` that was assigned,
+a name bound by a tuple pattern and the parameter of a lambda that is
+called by name each had a root of their own, so a hold under one and a
+change under the other were never compared, whichever of the two was the
+holder's. Each is a handle of the second row of the table above and is
+closed by this rule, with nothing of its own in the checker. Since #2677
+a lambda that is called by name is read with the places it is run with,
+so the three fixtures of a lambda parameter name the object itself
+(`b.items`) rather than the handle it is reached through. Tests:
+`tests/compile_fail/borrow/view_read_by_handle_origin_*.iron` (16
+programs, in `borrow_view_read_memcheck.sh` with the others),
+`borrow_accept/view_handle_origin_near_misses.iron` (another list, another
+type, an element written in place, a change made after the call, a lambda
+that only reads), and the generated area `vieworigin`
+(`prog_fuzz_borrow_vieworigin`, seeds 1 to 300): seven origins of the
+second handle, on the side of the view or of the change, three holders,
+two changes, a local or a global object and four near misses. With the
+compiler of main before the rule 163 of the 300 programs are accepted and
+read freed memory under valgrind.
+
 ### A clash of a closure that runs later (#2667)
 
 A clash of a function is noted where its walk compares a change with the

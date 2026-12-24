@@ -1,0 +1,104 @@
+-- B3 (#2665): near misses of a view behind a `shared` handle whose origin is
+-- the result of a call, a `var` that was assigned, a tuple pattern or the
+-- parameter of a lambda. Each is accepted in every mode and runs clean.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var notes: [String]
+    init() {
+        self.items = [name(30), name(31)]
+        self.notes = [name(40)]
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func note() { for i in range(100) { self.notes.push(name(i)) } }
+    func set_first() { self.items[0] = name(9) }
+}
+object Shelf {
+    var items: [String]
+    init() { self.items = [name(50)] }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+}
+func holdh(b: shared Book, f: func() -> Void) { b.flush(f) }
+func same(b: shared Book) -> shared Book { return b }
+func same_shelf(s: shared Shelf) -> shared Shelf { return s }
+
+-- The change is of another list of the object.
+//iron:borrow
+func other_list() {
+    val b = shared Book()
+    holdh(same(b), func() { b.note() })
+    var c = shared Book()
+    c = b
+    holdh(c, func() { b.note() })
+    val (d, n) = (b, 1)
+    holdh(d, func() { b.note() })
+    val g = func(x: shared Book) { holdh(x, func() { b.note() }) }
+    g(b)
+    println("{b.items.len()} {b.notes.len()} {n}")
+}
+
+-- The change is behind a handle of another type.
+//iron:borrow
+func other_type() {
+    val b = shared Book()
+    val s = shared Shelf()
+    holdh(same(b), func() { same_shelf(s).more() })
+    var t = shared Shelf()
+    t = s
+    holdh(b, func() { t.more() })
+    val (u, n) = (s, 2)
+    holdh(same(b), func() { u.more() })
+    val g = func(x: shared Shelf) { holdh(b, func() { x.more() }) }
+    g(s)
+    println("{b.items.len()} {s.items.len()} {n}")
+}
+
+-- An element is given another value where it sits: the buffer stays.
+//iron:borrow
+func in_place() {
+    val b = shared Book()
+    holdh(same(b), func() { b.set_first() })
+    var c = shared Book()
+    c = b
+    holdh(b, func() { c.set_first() })
+    println("{b.items.len()}")
+}
+
+-- The change is made after the call that held the view, not under it.
+//iron:borrow
+func after_the_call() {
+    val b = shared Book()
+    val c = same(b)
+    holdh(c, func() { println("nothing") })
+    b.more()
+    var d = shared Book()
+    d = b
+    holdh(d, func() { println("nothing") })
+    d.more()
+    val (e, n) = (b, 3)
+    holdh(e, func() { println("nothing") })
+    e.more()
+    println("{b.items.len()} {n}")
+}
+
+-- The handle the lambda is given is the only one used under the view.
+//iron:borrow
+func lambda_reads() {
+    val b = shared Book()
+    val g = func(x: shared Book) { holdh(x, func() { println("{x.items.len()}") }) }
+    g(b)
+    g(same(b))
+}
+
+func main() {
+    other_list()
+    other_type()
+    in_place()
+    after_the_call()
+    lambda_reads()
+}

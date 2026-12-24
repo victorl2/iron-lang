@@ -63,6 +63,9 @@
 #       that is given to a function parameter and calls another function
 #       parameter with a handle, and for a closure handed on inside a
 #       closure that a holder runs (#2697).
+#   borrow_accept/view_handle_origin_near_misses.iron   the same for a
+#       second handle whose origin is the result of a call, a `var` that
+#       was assigned, a tuple pattern or the parameter of a lambda (#2665).
 #   borrow_view_read_gaps/*.iron   what the rule does not follow: accepted
 #       with strict, and the program reads freed memory. When one comes to
 #       be rejected this fails: move the fixture to compile_fail/borrow.
@@ -110,7 +113,7 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     called=$((called + 1))
 done
 [ "${kept_round}" -eq 1 ] || fail "${kept_round} fixtures kept by the round of a loop over a view, expected 1"
-[ "${called}" -ge 439 ] || fail "only ${called} fixtures of a view read after a call"
+[ "${called}" -ge 455 ] || fail "only ${called} fixtures of a view read after a call"
 
 # A pointer to an element reached through a view that is kept after the
 # call it was lent to returned (#2747): E0376 in the three modes, as for
@@ -176,7 +179,8 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_places_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_places_kept_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_lambda_places_near_misses.iron" \
-         "${TESTS}/integration/borrow_accept/view_closure_near_misses.iron"; do
+         "${TESTS}/integration/borrow_accept/view_closure_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_handle_origin_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }

@@ -4662,6 +4662,23 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewclosure;PF_BORROW_MEMCHECK=1")
     endif()
+
+    # The same view read after a change made behind a second handle to the
+    # object whose origin is not a `val` copy of the first: the result of a
+    # call, a `var` that was assigned, a name bound by a tuple pattern, the
+    # parameter of a lambda that is called by name (#2665). The handle is
+    # the holder's or the one the change is made through; the holder is a
+    # function given the handle, one that hands it on, or the method.
+    # Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_vieworigin
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_vieworigin 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_vieworigin_runtime)
+        set_tests_properties(prog_fuzz_borrow_vieworigin PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=vieworigin;PF_BORROW_MEMCHECK=1")
+    endif()
     # A write through a view (#2403, #2404, #2405): a view of a part of an
     # element read after the part or the element was assigned through a
     # writable view of the list is E0370 on every build, a write through a
