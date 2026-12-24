@@ -5933,7 +5933,11 @@ stage as well.
   the same way (`lower_list_stage_start`): it was given the value as an
   operand, the emitter copied it into the accumulator and the caller
   dropped the temporary after the call, so the drop block of the one
-  start value ran twice (#2616, `tests/integration/reduce_start`).
+  start value ran twice (#2616, `tests/integration/reduce_start`). The
+  helper also converts the start value to the accumulator's type, `T` to
+  `T?` and an object to an interface, after the copy: the emitter's loop
+  initialised the accumulator with the value as written, which did not
+  compile (#2378).
 - The result is read from a slot of the loop (`__stage_out`,
   `__stage_acc`) that no scope drops: it is the value of the call, owned
   by whatever takes it, as the result of the emitter's loop is.

@@ -6680,8 +6680,14 @@ static IronLIR_ValueId lower_list_stage_start(HIR_to_LIR_Ctx *ctx, IronHIR_Expr 
         return v;
     }
     /* A copied object is fixed up as itself before it is wrapped into a
-     * `T?` accumulator (#1121). */
-    v = copy_for_new_owner(ctx, start, v, copy_type_before_wrap(start, rt), span);
+     * `T?` accumulator (#1121) or converted to an accumulator of an
+     * interface type, which the emitter's loop does not do (#2378). */
+    Iron_Type *ct = copy_type_before_wrap(start, rt);
+    if (rt && rt->kind == IRON_TYPE_INTERFACE && start->type &&
+        start->type->kind == IRON_TYPE_OBJECT)
+        ct = start->type;
+    v = copy_for_new_owner(ctx, start, v, ct, span);
+    v = coerce_to_interface(ctx, v, rt, span);
     return coerce_to_optional(ctx, v, rt, span);
 }
 

@@ -1,0 +1,213 @@
+-- More start values of a reduce (#2616), each beside the loop it stands
+-- for: a field of a temporary, an element of the list itself, null and
+-- an optional place for a `T?` accumulator, a field of a place, an
+-- object that holds one, an enum payload, a result nobody reads, a
+-- parameter, the end of a chain. iface_start.iron has the accumulator of
+-- an interface type.
+var drops = 0
+object Res {
+    var n: Int
+    var s: String
+    init(i: Int) {
+        self.n = i
+        self.s = "a string long enough for the heap {i}"
+    }
+    drop {
+        drops = drops + 1
+        println("drop {self.n} {self.s.len()}")
+    }
+}
+object Holder { var r: Res
+    var k: Int
+    init(r: Res, k: Int) { self.r = r
+        self.k = k } }
+interface Shape { readonly func area() -> Int }
+object Sq impl Shape { val w: Int
+    readonly func area() -> Int { return self.w } }
+enum Pay { None, One(Res), }
+func acci(a: Res, i: Int) -> Res { return Res(a.n + i) }
+func accr(a: Res, r: Res) -> Res { return Res(a.n + r.n) }
+func accs(a: Res, s: Shape) -> Res { return Res(a.n + s.area()) }
+func acco(a: Res?, i: Int) -> Res? { return Res(i) }
+func acch(a: Holder, i: Int) -> Holder { return Holder(Res(a.r.n + i), i) }
+func accp(a: Pay, i: Int) -> Pay { return Pay.One(Res(i)) }
+func accstr(a: String, i: Int) -> String { return "{a}-{i} padding for the heap" }
+func mk(i: Int) -> Res { return Res(i) }
+func mkh(i: Int) -> Holder { return Holder(Res(i), i) }
+func count(f: func() -> Void) -> Int {
+    val before = drops
+    f()
+    return drops - before
+}
+func check(name: String, stage: Int, looped: Int) {
+    if stage == looped { println("{name}: {stage} drops, as the loop") }
+    else { println("{name}: {stage} drops, the loop {looped}: MISMATCH") }
+}
+func stage_field_of_temp() {
+    val ints = [1, 2]
+    val u = ints.reduce(mkh(10).r, acci)
+    println("got {u.n}")
+}
+func loop_field_of_temp() {
+    val ints = [1, 2]
+    var u = mkh(10).r
+    for i in ints { u = acci(u, i) }
+    println("got {u.n}")
+}
+func stage_elem_of_list() {
+    val rs = [Res(1), Res(2)]
+    val u = rs.reduce(rs[0], accr)
+    println("got {u.n}")
+}
+func loop_elem_of_list() {
+    val rs = [Res(1), Res(2)]
+    var u = rs[0]
+    for r in rs { u = accr(u, r) }
+    println("got {u.n}")
+}
+func stage_opt_null() {
+    val ints = [1, 2]
+    val e: [Int] = []
+    val u = ints.reduce(null, acco)
+    val v = e.reduce(null, acco)
+    val w = e.reduce(Res(3), acco)
+    val p: Res? = Res(4)
+    val x = ints.reduce(p, acco)
+    val y = e.reduce(p, acco)
+    println("got {u != null} {v != null} {w != null} {x != null} {y != null}")
+}
+func loop_opt_null() {
+    val ints = [1, 2]
+    val e: [Int] = []
+    var u: Res? = null
+    for i in ints { u = acco(u, i) }
+    var v: Res? = null
+    for i in e { v = acco(v, i) }
+    var w: Res? = Res(3)
+    for i in e { w = acco(w, i) }
+    val p: Res? = Res(4)
+    var x = p
+    for i in ints { x = acco(x, i) }
+    var y = p
+    for i in e { y = acco(y, i) }
+    println("got {u != null} {v != null} {w != null} {x != null} {y != null}")
+}
+func stage_holder_field() {
+    val ints = [1, 2]
+    var h = mkh(7)
+    val u = ints.reduce(h.r, acci)
+    val w = ints.reduce(mkh(8), acch)
+    val x = ints.reduce(h, acch)
+    println("got {u.n} {w.r.n} {x.r.n} {h.r.n}")
+}
+func loop_holder_field() {
+    val ints = [1, 2]
+    var h = mkh(7)
+    var u = h.r
+    for i in ints { u = acci(u, i) }
+    var w = mkh(8)
+    for i in ints { w = acch(w, i) }
+    var x = h
+    for i in ints { x = acch(x, i) }
+    println("got {u.n} {w.r.n} {x.r.n} {h.r.n}")
+}
+func stage_enum_start() {
+    val ints = [1, 2]
+    val e: [Int] = []
+    val u = ints.reduce(Pay.One(Res(1)), accp)
+    val v = e.reduce(Pay.One(Res(2)), accp)
+    val q = Pay.One(Res(3))
+    val w = ints.reduce(q, accp)
+    match u { Pay.One(r) -> { println("u {r.n}") }
+        else -> { println("none") } }
+    match v { Pay.One(r) -> { println("v {r.n}") }
+        else -> { println("none") } }
+    match w { Pay.One(r) -> { println("w {r.n}") }
+        else -> { println("none") } }
+}
+func loop_enum_start() {
+    val ints = [1, 2]
+    val e: [Int] = []
+    var u = Pay.One(Res(1))
+    for i in ints { u = accp(u, i) }
+    var v = Pay.One(Res(2))
+    for i in e { v = accp(v, i) }
+    val q = Pay.One(Res(3))
+    var w = q
+    for i in ints { w = accp(w, i) }
+    match u { Pay.One(r) -> { println("u {r.n}") }
+        else -> { println("none") } }
+    match v { Pay.One(r) -> { println("v {r.n}") }
+        else -> { println("none") } }
+    match w { Pay.One(r) -> { println("w {r.n}") }
+        else -> { println("none") } }
+}
+func stage_discarded() {
+    val ints = [1, 2]
+    val e: [Int] = []
+    ints.reduce(Res(1), acci)
+    e.reduce(Res(2), acci)
+    println("n {ints.reduce(Res(3), acci).n} {e.reduce(Res(4), acci).n}")
+}
+func loop_discarded() {
+    val ints = [1, 2]
+    val e: [Int] = []
+    var a = Res(1)
+    for i in ints { a = acci(a, i) }
+    var b = Res(2)
+    for i in e { b = acci(b, i) }
+    var c = Res(3)
+    for i in ints { c = acci(c, i) }
+    var d = Res(4)
+    for i in e { d = acci(d, i) }
+    println("n {c.n} {d.n}")
+}
+func stage_param_and_return() {
+    val ints = [1, 2]
+    val a = Res(3)
+    val u = viaparam(ints, a)
+    val v = viaparam(ints, Res(4))
+    println("got {u.n} {v.n}")
+}
+func loop_param_and_return() {
+    val ints = [1, 2]
+    val a = Res(3)
+    val u = viaparam_loop(ints, a)
+    val v = viaparam_loop(ints, Res(4))
+    println("got {u.n} {v.n}")
+}
+func viaparam(xs: [Int], start: Res) -> Res { return xs.reduce(start, acci) }
+func viaparam_loop(xs: [Int], start: Res) -> Res {
+    var u = start
+    for i in xs { u = acci(u, i) }
+    return u
+}
+func stage_chain() {
+    val ints = [1, 2, 3]
+    val u = ints.map(func(i: Int) -> Int { return i * 2 }).filter(func(i: Int) -> Bool { return i > 2 }).reduce(Res(1), acci)
+    val shapes: [Shape] = [Sq(1), Sq(2)]
+    val v = shapes.reduce(mk(2), accs)
+    val w = shapes.reduce(u, accs)
+    println("got {u.n} {v.n} {w.n}")
+}
+func loop_chain() {
+    val ints = [1, 2, 3]
+    var u = Res(1)
+    for i in ints { if i * 2 > 2 { u = acci(u, i * 2) } }
+    val shapes: [Shape] = [Sq(1), Sq(2)]
+    var v = mk(2)
+    for s in shapes { v = accs(v, s) }
+    var w = u
+    for s in shapes { w = accs(w, s) }
+    println("got {u.n} {v.n} {w.n}")
+}
+func main() {
+    check("field_of_temp", count(stage_field_of_temp), count(loop_field_of_temp))
+    check("elem_of_list", count(stage_elem_of_list), count(loop_elem_of_list))
+    check("opt_null", count(stage_opt_null), count(loop_opt_null))
+    check("holder_field", count(stage_holder_field), count(loop_holder_field))
+    check("enum_start", count(stage_enum_start), count(loop_enum_start))
+    check("discarded", count(stage_discarded), count(loop_discarded))
+    check("param_and_return", count(stage_param_and_return), count(loop_param_and_return))
+    check("chain", count(stage_chain), count(loop_chain))
+}

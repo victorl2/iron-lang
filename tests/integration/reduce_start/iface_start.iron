@@ -1,0 +1,92 @@
+-- A reduce whose accumulator is of an interface type (#2378, #2616): an
+-- object given as the start value is converted to it, a temporary moved
+-- in and a place copied, over a local list, an empty one, a list of
+-- interface values and a global list (the loop lowering). Before, the C
+-- did not compile.
+var drops = 0
+object Res {
+    var n: Int
+    var s: String
+    init(i: Int) {
+        self.n = i
+        self.s = "a string long enough for the heap {i}"
+    }
+    drop {
+        drops = drops + 1
+        println("drop {self.n} {self.s.len()}")
+    }
+}
+interface Shape { readonly func area() -> Int }
+object Sq impl Shape { val w: Int
+    readonly func area() -> Int { return self.w } }
+object Big impl Shape {
+    val r: Res
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    readonly func area() -> Int { return self.r.n + self.e }
+}
+func mkbig(i: Int) -> Big { return Big(Res(i), 1, 2, 3, 4, 5) }
+func step(a: Shape, i: Int) -> Shape { return mkbig(a.area() + i) }
+func steps(a: Shape, s: Shape) -> Shape { return mkbig(a.area() + s.area()) }
+func count(f: func() -> Void) -> Int {
+    val before = drops
+    f()
+    return drops - before
+}
+func check(name: String, stage: Int, looped: Int) {
+    if stage == looped { println("{name}: {stage} drops, as the loop") }
+    else { println("{name}: {stage} drops, the loop {looped}: MISMATCH") }
+}
+var gints: [Int] = [1, 2]
+func stage() {
+    val ints = [1, 2]
+    val e: [Int] = []
+    val a = ints.reduce(Sq(1), step)
+    val b = ints.reduce(mkbig(10), step)
+    val p = mkbig(20)
+    val c = ints.reduce(p, step)
+    val d = e.reduce(mkbig(30), step)
+    val f = e.reduce(p, step)
+    val shapes: [Shape] = [Sq(1), mkbig(40)]
+    val g = shapes.reduce(mkbig(50), steps)
+    val h = shapes.reduce(p, steps)
+    val k = gints.reduce(mkbig(60), step)
+    val l = gints.reduce(p, step)
+    val sh: Shape = mkbig(70)
+    val m = ints.reduce(sh, step)
+    println("got {a.area()} {b.area()} {c.area()} {d.area()} {f.area()} {g.area()} {h.area()} {k.area()} {l.area()} {m.area()} {p.area()}")
+}
+func looped() {
+    val ints = [1, 2]
+    val e: [Int] = []
+    var a: Shape = Sq(1)
+    for i in ints { a = step(a, i) }
+    var b: Shape = mkbig(10)
+    for i in ints { b = step(b, i) }
+    val p = mkbig(20)
+    var c: Shape = p
+    for i in ints { c = step(c, i) }
+    var d: Shape = mkbig(30)
+    for i in e { d = step(d, i) }
+    var f: Shape = p
+    for i in e { f = step(f, i) }
+    val shapes: [Shape] = [Sq(1), mkbig(40)]
+    var g: Shape = mkbig(50)
+    for s in shapes { g = steps(g, s) }
+    var h: Shape = p
+    for s in shapes { h = steps(h, s) }
+    var k: Shape = mkbig(60)
+    for i in gints { k = step(k, i) }
+    var l: Shape = p
+    for i in gints { l = step(l, i) }
+    val sh: Shape = mkbig(70)
+    var m = sh.copy()
+    for i in ints { m = step(m, i) }
+    println("got {a.area()} {b.area()} {c.area()} {d.area()} {f.area()} {g.area()} {h.area()} {k.area()} {l.area()} {m.area()} {p.area()}")
+}
+func main() {
+    check("iface_start", count(stage), count(looped))
+}

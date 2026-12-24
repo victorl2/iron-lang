@@ -8,7 +8,10 @@
 #       over lists of every kind (stack, heap, empty, of objects, of
 #       interface values, a fixed array), a start value of every kind that
 #       holds an object with a drop block, both lowerings of a reduce, and
-#       the temporaries of map, filter and forEach. Every mode accepts each.
+#       the temporaries of map, filter and forEach, start values read
+#       from a part, an element, a parameter or given to an optional, and
+#       an object given to an accumulator of an interface type (#2378).
+#       Every mode accepts each.
 #       Built in the default mode, with --release, --debug and
 #       --no-optimize, each prints its expected output (no MISMATCH line)
 #       and runs without a memory error or a leak.
@@ -45,5 +48,5 @@ for f in "${TESTS}"/integration/reduce_start/*.iron; do
     done
     count=$((count + 1))
 done
-[ "${count}" -ge 4 ] || fail "only ${count} fixtures found"
+[ "${count}" -ge 6 ] || fail "only ${count} fixtures found"
 echo "reduce_start_memcheck OK (${count} programs)"
