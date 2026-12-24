@@ -1,0 +1,28 @@
+// expect: E0286 every build
+// Two readers of a desk behind a read/write lock. Each `get()` would copy
+// the desk and its list of nocopy tickets, element by element (#2612).
+nocopy object Ticket {
+    val id: Int
+    val note: String
+    drop { println("ticket {self.id} closed") }
+}
+
+object Desk {
+    val tickets: [Ticket]
+    val name: String
+}
+
+func open_desk() -> Desk {
+    var ts: [Ticket] = []
+    ts.push(Ticket(1, "the first ticket of the morning session"))
+    ts.push(Ticket(2, "the second ticket of the morning session"))
+    return Desk(ts.take(), "the desk on the ground floor")
+}
+
+func main() {
+    val desk = RWLock(open_desk())
+    val a = spawn("a") { return desk.read().get().tickets.len() }
+    val b = spawn("b") { return desk.read().get().name.len() }
+    val n = await a + await b
+    println("{n}")
+}

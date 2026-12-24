@@ -696,7 +696,9 @@ own (`null`, `[]`, `weak null`, a variant without payload) takes the type
 of the other elements: `[Maybe.Nothing, Maybe.Just(1)]` is a
 `[Maybe[Int]]`, `[1, null]` an `[Int?]`.
 `fill(n, v)` builds a list of `n` copies of `v`; a negative `n` panics
-("fill with a negative count").
+("fill with a negative count").<!-- unreleased --> A `v` that is, holds or keeps a `nocopy`
+part has no copy (6.7): `fill` of it is `E0286`; push a fresh value for
+each element.<!-- /unreleased -->
 
 A list has exactly one owner. Assigning a list binding to another binding,
 storing it in a field or another list, or returning a parameter list is an
@@ -4433,7 +4435,14 @@ of a call's result (`val (a, n) = mk().t`), which is copied out of that
 result, and `x.copy()` on an object, a tuple or an optional that holds a
 `nocopy` value or keeps one in a list, a map or a set. An interface value
 whose implementor keeps one that way has no `copy()` either, on the value
-or on a list or a map of such values.<!-- /unreleased -->
+or on a list or a map of such values. The same holds for an enum with
+such a list as a payload and for a fixed array of such lists: `copy()` is
+`E0286`, and so is every place that would copy such an enum or array
+implicitly (a second binding, an assignment, a field, an element, a
+`match` arm's value), `shared v` of a binding of such a value, and `get()`
+of a lock guard (7.3). An interface with an implementor that keeps such a
+container is copied nowhere, like one with a `nocopy` implementor
+(below).<!-- /unreleased -->
 
 <!-- unreleased -->
 A value leaves its collection before its `drop` block runs. `clear()`, the
@@ -4898,7 +4907,7 @@ copies it.
 |---|---|---|
 | a list, a map, a set | the empty collection | usable; `x` is any mutable place (9.3, 9.10) |
 | a task handle | an ended handle | consumed (7.1) |
-| an interface value; an object or a tuple that is `nocopy` or holds a list, an interface value or a `nocopy` part; an enum, a fixed array or a bounded vector that holds an interface value or a `nocopy` part; an optional of one of these | nothing | moved: `x` is a local binding, and it cannot be used until it is assigned again |
+| an interface value; an object or a tuple that is `nocopy` or holds a list, an interface value or a `nocopy` part; an enum, a fixed array or a bounded vector that holds an interface value or a `nocopy` part<!-- unreleased -->, or keeps a `nocopy` part in a list, a map or a set it owns<!-- /unreleased -->; an optional of one of these | nothing | moved: `x` is a local binding, and it cannot be used until it is assigned again |
 | an optional of one of the types of the row above, where `x` is a field, an element of a list, a `var` parameter or a `var` global | `null` | usable: it holds `null` |
 
 For the types of the third row `x` must be a local binding of the function,
@@ -9745,7 +9754,12 @@ these are `nocopy`. A lock owns its value: `Mutex(v)`, `RWLock(v)` and
 `set(v)` take their argument as `Map.put` does (a list, map or set binding,
 or an object holding one, is `E0328`), `get()` hands out a copy the caller
 owns, `set` drops the value it replaces, and the value is dropped with the
-lock.
+lock.<!-- unreleased --> A value that is or holds a `nocopy` part, or keeps one in a list, a
+map or a set it owns (6.7), has no copy, so `get()` on a guard of its lock
+is `E0286`: a `Mutex[Map[Int, Session]]` of `nocopy` sessions cannot be
+read through its guard. Keep `shared` handles in what the lock holds
+(`Mutex[Map[Int, shared Session]]`: `get()` copies the map and its
+handles), or give each `nocopy` value a lock of its own.<!-- /unreleased -->
 
 A named guard releases its lock when its binding leaves scope. An unnamed
 mutex, read or write guard lives through the full expression that borrows

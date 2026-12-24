@@ -31,6 +31,8 @@ typedef struct {
     Iron_DiagList *diags;
     Iron_MethodIndex *methods;  /* the program's methods by name */
     Iron_Node *explicit_getter;
+    /* the value E0286 was last reported for: the list rule adds no E0328 */
+    const Iron_Node *nocopy_reported;
     /* `return x` of a local a deferred block names (#2743), below */
     Iron_Node **pending;   /* deferred statements registered so far, innermost last */
     int        *marks;     /* length of `pending` at each open block */
@@ -98,7 +100,7 @@ static bool tuple_owns_list(const Iron_Type *t) {
  * Return NULL when a mechanical assignment cannot initialize that field. */
 const char *iron_init_copy_suffix(const Iron_Field *field) {
     const Iron_Type *t = field ? field->resolved_type : NULL;
-    if (!t || t->kind == IRON_TYPE_ERROR || iron_type_held_nocopy_part(t)) return NULL;
+    if (!t || t->kind == IRON_TYPE_ERROR || iron_type_kept_nocopy_part(t)) return NULL;
     if (t->kind == IRON_TYPE_NULLABLE && is_dynamic_list(t->nullable.inner)) return NULL;
     return owns_list(t) || iron_type_holds_interface(t) ? ".copy()" : "";
 }
@@ -397,8 +399,8 @@ const char *iron_keep_through_shared_help(Iron_Arena *arena, const char *name,
  * owner, given a second one: its drop would run for each (#512). `val b =
  * a` and `return a` of a nocopy object itself are reported by the type
  * checker; `tc_covers` skips those. */
-static void require_fresh_nocopy(ListOwnCtx *c, Iron_Node *value, bool tc_covers,
-                                 const char *operation, const char *help) {
+static void require_fresh_nocopy_part(ListOwnCtx *c, Iron_Node *value, bool tc_covers,
+                                      const char *operation, const char *help, bool kept) {
     if (!value) return;
     const Iron_Type *t = node_type(value);
     const Iron_Type *nc = NULL;
@@ -408,9 +410,16 @@ static void require_fresh_nocopy(ListOwnCtx *c, Iron_Node *value, bool tc_covers
     if (value->kind == IRON_NODE_METHOD_CALL) {
         if (!iron_is_lending_getter(value)) return;
         t = ((Iron_MethodCallExpr *)value)->resolved_type;
-        nc = iron_type_held_nocopy_part(t);
+        nc = iron_type_kept_nocopy_part(t);
     } else {
         nc = iron_type_nocopy_part(t);
+        /* A value that keeps the part in a list, a map or a set it owns is
+         * copied element by element. One the list rule sees (a list, an
+         * object or a tuple that owns one) is E0328 there, with take() as
+         * the way out; an enum payload, a fixed array or an interface
+         * value with such an implementor is seen by no other rule (#2612).
+         * `kept`: the caller's place copies a list owner as well. */
+        if (!nc && (kept || !owns_list(t))) nc = iron_type_kept_nocopy_part(t);
     }
     if (iron_report_lent_use(c->arena, c->diags, value, operation, "copy")) return;
     if (!nc) return;
@@ -428,6 +437,12 @@ static void require_fresh_nocopy(ListOwnCtx *c, Iron_Node *value, bool tc_covers
         return;
     }
     iron_report_nocopy(c->diags, c->arena, value, value->span, t == nc, nc, operation, help);
+    c->nocopy_reported = value;
+}
+
+static void require_fresh_nocopy(ListOwnCtx *c, Iron_Node *value, bool tc_covers,
+                                 const char *operation, const char *help) {
+    require_fresh_nocopy_part(c, value, tc_covers, operation, help, false);
 }
 
 static void require_fresh_list_only(ListOwnCtx *c, Iron_Node *value) {
@@ -443,7 +458,9 @@ static void require_fresh_list_only(ListOwnCtx *c, Iron_Node *value) {
          * getter lends with one inside it (#1523). With a
          * nocopy implementor the copy is E0286, reported above, and
          * `copy()` is no way out. */
-        if (iron_type_nocopy_part(t) || iron_type_held_nocopy_part(t)) return;
+        if (iron_type_nocopy_part(t) || iron_type_held_nocopy_part(t) ||
+            c->nocopy_reported == value)
+            return;
         bool direct = vt->kind == IRON_TYPE_INTERFACE;
         if (direct)
             snprintf(msg, sizeof(msg), "'%s' is %s value of interface type %s and cannot be copied implicitly",
@@ -897,6 +914,36 @@ static bool field_of_temporary(Iron_Node *n) {
     return false;
 }
 
+/* Is every nocopy part of `t` a counted handle (a Mutex, an RWLock, a
+ * Channel, an Arena) that `t` holds directly: as the value itself, a part
+ * of a tuple, an optional or an enum payload? Taking apart a tuple of
+ * such parts shares each handle by its count. A handle in a field of an
+ * object or in a list, a map, a set or an array is copied with what holds
+ * it, without a count. */
+static bool only_direct_handles(const Iron_Type *t, int depth) {
+    if (!t || !iron_type_kept_nocopy_part(t)) return true;
+    if (depth > 8) return false;
+    t = strip_nullable(t);
+    if (iron_type_is_shared_handle(t)) return true;
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!only_direct_handles(t->tuple.elem_types[i], depth + 1)) return false;
+        return true;
+    }
+    if (t->kind == IRON_TYPE_ENUM && t->enu.decl && t->enu.variant_payload_types) {
+        for (int v = 0; v < t->enu.decl->variant_count; v++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
+            if (!ev || ev->payload_count == 0) continue;
+            if (!t->enu.variant_payload_types[v]) return false;
+            for (int k = 0; k < ev->payload_count; k++)
+                if (!only_direct_handles(t->enu.variant_payload_types[v][k], depth + 1))
+                    return false;
+        }
+        return true;
+    }
+    return false;
+}
+
 static bool visit(Iron_Visitor *v, Iron_Node *n) {
     ListOwnCtx *c = (ListOwnCtx *)v->ctx;
     if (!n) return false;
@@ -921,13 +968,16 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
              * else owns (`= f()`) moves. A field of a call's result
              * (`= mk().t`) is copied out of the result, which then drops
              * what it holds: the same error, also for an interface value
-             * whose implementor keeps the nocopy part. */
+             * whose implementor keeps the nocopy part. Only a tuple whose
+             * nocopy parts are handles shared by their count is taken
+             * apart there (#2612). */
             else if (vd->init &&
                      (vd->init->kind == IRON_NODE_IDENT || vd->init->kind == IRON_NODE_FIELD_ACCESS ||
                       vd->init->kind == IRON_NODE_INDEX || iron_is_lending_getter(vd->init)) &&
                      (field_of_temporary(vd->init)
-                          ? iron_type_kept_nocopy_part(((Iron_ExprNode *)vd->init)->resolved_type)
-                          : iron_type_held_nocopy_part(((Iron_ExprNode *)vd->init)->resolved_type))) {
+                          ? (iron_type_kept_nocopy_part(((Iron_ExprNode *)vd->init)->resolved_type) &&
+                             !only_direct_handles(((Iron_ExprNode *)vd->init)->resolved_type, 0))
+                          : iron_type_held_nocopy_part(((Iron_ExprNode *)vd->init)->resolved_type) != NULL)) {
                 const Iron_Type *tt = ((Iron_ExprNode *)vd->init)->resolved_type;
                 const Iron_Type *nc = iron_type_held_nocopy_part(tt);
                 if (!nc) nc = iron_type_kept_nocopy_part(tt);
@@ -1006,8 +1056,12 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             /* a lent parameter is reported as such; any other second owner
              * of a nocopy value is a refused copy */
             if (!iron_report_lent_use(c->arena, c->diags, ((Iron_RcExpr *)n)->inner, "storing it in a shared handle", "copy"))
-                require_fresh_nocopy(c, ((Iron_RcExpr *)n)->inner, false, "shared allocation",
-                                    "construct the value inside the shared allocation, or use the existing shared handle");
+                /* (`shared v` copies a value that owns a list or a map,
+                 * element by element: one that keeps a nocopy part there
+                 * has no copy, and no other rule sees it, #2612) */
+                require_fresh_nocopy_part(c, ((Iron_RcExpr *)n)->inner, false, "shared allocation",
+                                          "construct the value inside the shared allocation, or use the existing shared handle",
+                                          true);
             require_fresh_interface(c, ((Iron_RcExpr *)n)->inner);
             break;
         case IRON_NODE_ARRAY_LIT: {
@@ -1046,7 +1100,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             /* push / insert / set store their last argument in the list. */
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
             if (iron_is_getter_copy_request(n)) c->explicit_getter = mc->object;
-            if (iron_is_owned_element_getter(n) && !iron_type_held_nocopy_part(mc->resolved_type)) {
+            if (iron_is_owned_element_getter(n) && !iron_type_kept_nocopy_part(mc->resolved_type)) {
                 if (c->explicit_getter == n) c->explicit_getter = NULL;
                 else {
                     const char *expr = iron_ownership_expr(n, c->arena);
@@ -1125,7 +1179,7 @@ void iron_list_ownership_check(Iron_Program *program, Iron_Arena *arena,
                                const _Atomic bool *cancel_flag) {
     if (!program || !diags) return;
     ListOwnCtx c = { program, arena, diags, iron_method_index_new(program->decls, program->decl_count), NULL,
-                     NULL, NULL, NULL, 0 };
+                     NULL, NULL, NULL, NULL, 0 };
     Iron_Visitor v = { &c, visit_tracking_deferred, deferred_return_leave };
     for (int i = 0; i < program->decl_count; i++) {
         if (cancel_flag && atomic_load(cancel_flag)) break;

@@ -1,0 +1,26 @@
+// expect: E0286 every build
+// `shared desk` of a binding copies the desk into the allocation, list
+// and all; its nocopy tickets would have two owners (#2612). The desk is
+// made inside the allocation instead: `shared open_desk()`.
+nocopy object Ticket {
+    val id: Int
+    val note: String
+    drop { println("ticket {self.id} closed") }
+}
+
+object Desk {
+    val tickets: [Ticket]
+    val name: String
+}
+
+func open_desk() -> Desk {
+    var ts: [Ticket] = []
+    ts.push(Ticket(1, "the first ticket of the morning session"))
+    return Desk(ts.take(), "the desk on the ground floor")
+}
+
+func main() {
+    val desk = open_desk()
+    val handle = shared desk
+    println("{handle.tickets.len()} {desk.name}")
+}

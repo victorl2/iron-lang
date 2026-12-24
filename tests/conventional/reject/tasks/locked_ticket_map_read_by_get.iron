@@ -1,0 +1,20 @@
+// expect: E0286 every build
+// A lock that holds a map of nocopy tickets. `get()` on its guard hands
+// out a copy of the map, made entry by entry, and a ticket has no copy:
+// the copy and the lock would both close ticket 1 (#2612).
+nocopy object Ticket {
+    val id: Int
+    val note: String
+    drop { println("ticket {self.id} closed") }
+}
+
+func open(i: Int) -> Map[Int, Ticket] {
+    var m: Map[Int, Ticket] = Map()
+    m.put(i, Ticket(i, "ticket number {i} of the morning session"))
+    return m
+}
+
+func main() {
+    val book = Mutex(open(1))
+    println("{book.lock().get().len()}")
+}
