@@ -1,0 +1,33 @@
+// expect: E0286 every build
+// An enum whose payload is a list of nocopy tickets. Binding it to a
+// second name copies the payload element by element, and both names
+// would close the tickets (#2612). `match` on it lends the payload.
+nocopy object Ticket {
+    val id: Int
+    val note: String
+    drop { println("ticket {self.id} closed") }
+}
+
+enum Batch {
+    Empty,
+    Open([Ticket])
+}
+
+func open_batch() -> Batch {
+    var ts: [Ticket] = []
+    ts.push(Ticket(1, "the first ticket of the morning session"))
+    return Batch.Open(ts.take())
+}
+
+func count(b: Batch) -> Int {
+    match b {
+        Batch.Open(ts) -> { return ts.len() }
+        Batch.Empty -> { return 0 }
+    }
+}
+
+func main() {
+    val morning = open_batch()
+    val evening = morning
+    println("{count(morning)} {count(evening)}")
+}

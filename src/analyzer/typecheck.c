@@ -513,11 +513,22 @@ static void report_void(TypeCtx *ctx, Iron_Span sp, const char *help) {
 }
 
 /* `guard.get()` hands out a copy of the locked value: not for a nocopy
- * one, which would then be dropped by the copy and by the lock. */
+ * one, which would then be dropped by the copy and by the lock. The copy
+ * of a list, a map or a set is made element by element, so a value that
+ * keeps a nocopy part in a container it owns has no copy either: the
+ * elements of the copy would be the lock's own (#2612). */
 static void check_guard_get_nocopy(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                    const char *guard, Iron_Type *elem) {
     const Iron_Type *nc = iron_type_nocopy_part(elem);
-    if (!nc) return;
+    if (!nc) {
+        nc = iron_type_kept_nocopy_part(elem);
+        if (!nc) return;
+        iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false, nc, "get()",
+                           strcmp(guard, "MutexGuard") == 0
+                           ? "keep shared references in the value the Mutex holds, or give each nocopy value a lock of its own"
+                           : "keep shared references in the value the RWLock holds, or give each nocopy value a lock of its own");
+        return;
+    }
     iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false, nc, "get()",
                        strcmp(guard, "MutexGuard") == 0
                        ? "store a shared reference in the Mutex so get() returns a shared reference"
@@ -9262,10 +9273,12 @@ static bool is_task_handle(const Iron_Type *type);
 /* A value that is never copied implicitly (manual 6.8): one that owns a
  * list, is or holds an interface value (in a field, a tuple, an optional,
  * an enum payload, a fixed array or a bounded vector), or is or holds a
- * nocopy part. */
+ * nocopy part, or keeps one in a list, a map or a set it owns (an enum
+ * with such a list as a payload, a fixed array of such lists: naming one
+ * is E0286, so it moves with take(), #2612). */
 static bool never_copied_implicitly(const Iron_Type *t) {
     return t && (iron_type_owns_list(t) || iron_type_holds_interface(t) ||
-                 iron_type_nocopy_part(t) != NULL);
+                 iron_type_nocopy_part(t) != NULL || iron_type_kept_nocopy_part(t) != NULL);
 }
 
 /* The runtime's own resources: reference counted behind their value, with
@@ -9784,7 +9797,7 @@ static bool rewrite_result_method(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
                        "or `match` on it");
             return false;
         }
-        const Iron_Type *nc = iron_type_held_nocopy_part(T);
+        const Iron_Type *nc = iron_type_kept_nocopy_part(T);
         /* expect on a Result that nothing else owns (the call's own
          * result): the value of the Ok moves out of it, as it does for
          * `try`, and the Result ends there (#2245). */
@@ -11955,6 +11968,16 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         count_t->kind != IRON_TYPE_ERROR) {
                         emit_error(ctx, IRON_ERR_ARG_TYPE, ce->args[0]->span,
                                    "fill() first argument must be Int", NULL);
+                    }
+                    /* The list holds copies of the value, and the value
+                     * itself is dropped beside them: one that is, holds or
+                     * keeps a nocopy part has no copy (#2612). */
+                    {
+                        const Iron_Type *nc = val_t ? iron_type_kept_nocopy_part(val_t) : NULL;
+                        if (nc)
+                            iron_report_nocopy(ctx->diags, ctx->arena, ce->args[1], ce->args[1]->span,
+                                               nc == val_t, nc, "fill()",
+                                               "push a fresh value for each element in a loop");
                     }
                     /* Return type is [T] where T is the type of val (not
                      * a tuple: no list holds one, #1312) */
@@ -18117,7 +18140,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
              * items): a nocopy key cannot be copied (#1313). A map's value
              * is lent to the loop like a list element. */
             if (hk && fs->iterable) {
-                const Iron_Type *knc = iron_type_held_nocopy_part(hash_t->object.elem);
+                const Iron_Type *knc = iron_type_kept_nocopy_part(hash_t->object.elem);
                 if (knc)
                     iron_report_nocopy(ctx->diags, ctx->arena, fs->iterable, fs->iterable->span,
                                        false, knc, "iterating it",
@@ -20823,6 +20846,44 @@ static void enter_decl(TypeCtx *ctx, Iron_Scope *global, Iron_Node *decl) {
     ctx->global_scope = ctx->current_scope = iron_decl_scope(global, decl, ctx->arena);
 }
 
+/* Record each field's resolved type: for struct emission, and for the
+ * rules that ask what a value of an object type holds (its nocopy parts,
+ * its lists). Run before the initializers of the globals are checked as
+ * well as after the declarations: a copy written in an initializer was
+ * checked while no field had a type, and every such rule was silent there
+ * (#2612). */
+static void record_field_types(TypeCtx *ctx, Iron_Program *program, Iron_Scope *global_scope,
+                               Iron_Arena *arena) {
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
+        if (od->is_patch) continue;
+        enter_decl(ctx, global_scope, d);
+        Iron_Scope *outer = ctx->global_scope;
+        if (iron_generics_is_template(tc_objects(ctx), d)) {
+            if (!od->is_threadsafe && !iron_thread_interface(od, outer)) continue;
+            ctx->global_scope = iron_scope_create(arena, outer, IRON_SCOPE_BLOCK);
+            for (int k = 0; k < od->generic_param_count; k++) {
+                Iron_Ident *gp = (Iron_Ident *)od->generic_params[k];
+                Iron_Symbol *sym = iron_symbol_create(arena, gp->name, IRON_SYM_TYPE, NULL, gp->span);
+                sym->type = generic_parameter_type(arena, gp);
+                iron_scope_define(ctx->global_scope, arena, sym);
+            }
+        }
+        for (int fi = 0; fi < od->field_count; fi++) {
+            Iron_Field *f = (Iron_Field *)od->fields[fi];
+            /* (An ERROR from an earlier round names a generic instance
+             * that did not exist yet, also inside a tuple or a list: resolve
+             * again.) */
+            if (f && f->type_ann &&
+                (!f->resolved_type || stale_signature_type(f->resolved_type, 0)))
+                f->resolved_type = resolve_type_annotation(ctx, f->type_ann);
+        }
+        ctx->global_scope = outer;
+    }
+}
+
 void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                     Iron_Arena *arena, Iron_DiagList *diags,
                     const _Atomic bool *cancel_flag) {
@@ -21096,6 +21157,9 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
         }
     }
 
+    record_field_types(&ctx, program, global_scope, arena);
+    enter_decl(&ctx, global_scope, NULL);
+
     /* Check top-level val/var declarations so their init expressions have
      * resolved_type set before function bodies reference them.
      * The resolver already defined these symbols (with type=NULL).
@@ -21347,35 +21411,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
         }
     }
 
-    /* Record each field's resolved type for struct emission. */
-    for (int i = 0; i < program->decl_count; i++) {
-        Iron_Node *d = program->decls[i];
-        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
-        Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
-        if (od->is_patch) continue;
-        enter_decl(&ctx, global_scope, d);
-        Iron_Scope *outer = ctx.global_scope;
-        if (iron_generics_is_template(tc_objects(&ctx), d)) {
-            if (!od->is_threadsafe && !iron_thread_interface(od, outer)) continue;
-            ctx.global_scope = iron_scope_create(arena, outer, IRON_SCOPE_BLOCK);
-            for (int k = 0; k < od->generic_param_count; k++) {
-                Iron_Ident *gp = (Iron_Ident *)od->generic_params[k];
-                Iron_Symbol *sym = iron_symbol_create(arena, gp->name, IRON_SYM_TYPE, NULL, gp->span);
-                sym->type = generic_parameter_type(arena, gp);
-                iron_scope_define(ctx.global_scope, arena, sym);
-            }
-        }
-        for (int fi = 0; fi < od->field_count; fi++) {
-            Iron_Field *f = (Iron_Field *)od->fields[fi];
-            /* (An ERROR from an earlier round names a generic instance
-             * that did not exist yet, also inside a tuple or a list: resolve
-             * again.) */
-            if (f && f->type_ann &&
-                (!f->resolved_type || stale_signature_type(f->resolved_type, 0)))
-                f->resolved_type = resolve_type_annotation(&ctx, f->type_ann);
-        }
-        ctx.global_scope = outer;
-    }
+    record_field_types(&ctx, program, global_scope, arena);
 
     enter_decl(&ctx, global_scope, NULL);
     /* Forward references and fields of aggregate types are resolved now. */

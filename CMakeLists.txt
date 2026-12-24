@@ -2204,6 +2204,21 @@ if(NOT WIN32)
             LABELS "integration;codegen;memcheck" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "closure_handle_matrix (OK|SKIPPED)")
     endif()
+    # A copy of a value that holds or keeps a nocopy part (#2612): kinds of
+    # value by ways a second owner is asked for (get() of a lock guard,
+    # copy(), a binding, an insertion, a shared allocation). Every cell is
+    # an error in the three modes or names the open issue that holds it;
+    # the same copies of values that can be copied run under valgrind.
+    if(NOT WIN32)
+        add_test(
+            NAME test_nocopy_copy_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/nocopy_copy_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_nocopy_copy_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "nocopy_copy_matrix OK")
+    endif()
     # An element that leaves its bounded vector under a call that was given
     # its address (#2483): the program stops, under valgrind.
     if(NOT WIN32)

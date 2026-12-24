@@ -1,0 +1,38 @@
+// A lock that holds a map of sessions. A session is nocopy, so the map
+// keeps `shared` handles to them: `get()` on the guard copies the map and
+// its handles, never a session, and each session is closed once, when its
+// last holder ends (#2612).
+nocopy object Session {
+    val id: Int
+    val peer: String
+    drop { println("session {self.id} closed") }
+}
+
+func open(n: Int) -> Map[Int, shared Session] {
+    var m: Map[Int, shared Session] = Map()
+    for i in range(n) {
+        m.put(i + 1, shared Session(i + 1, "peer number {i + 1} of the morning session"))
+    }
+    return m
+}
+
+func main() {
+    val sessions = Mutex(open(2))
+    println("{sessions.lock().get().len()}")
+
+    val reader = spawn("reader") {
+        val g = sessions.lock()
+        val snapshot = g.get()
+        return snapshot.get(2).peer.len()
+    }
+    println("{await reader}")
+
+    val first = sessions.lock().get().get(1)
+    println("{first.id} {first.peer}")
+
+    val g = sessions.lock()
+    var next = g.get()
+    next.remove(2)
+    g.set(next.take())
+    println("{g.get().len()}")
+}
