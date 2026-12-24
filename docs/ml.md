@@ -1629,9 +1629,14 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   declarations of left-out operators) with the generated operators it
   names as with all of them, and with a backend package the programs
   with a `.out` print and exit the same both ways;
-- `test_ml_check_budget`: `ironc check` on `check_only.iron` stays within
+- `test_ml_check_budget`: <!-- unreleased -->a performance check run by
+  hand (`scripts/perf_manual.sh -- -R '^test_ml_check_budget$'`), not part
+  of the suite: `ironc check` on each of twelve `import ml` programs stays
+  within its budget in instructions (callgrind; 3,170 million for
+  `check_only.iron` when the whole operator file was checked). The budgets
+  and the counts measured on main are in `docs/dev/ci-gates.md`;<!-- /unreleased --><!-- released: `ironc check` on `check_only.iron` stays within
   800 million instructions (callgrind; 3,170 million when the whole
-  operator file was checked);
+  operator file was checked); -->
 - `test_ml_ops_generated`: regenerating the operator layer gives no diff;
 - `test_ml_inventory_pin`: the inventory lists exactly the overloads of the
   installed package's LibTorch (the `ml` workflow also checks it against

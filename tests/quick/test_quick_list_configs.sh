@@ -32,7 +32,7 @@ configure() { # name, then cmake options
 
 # 1. The sanitizer configuration of ci.yml configures and names what it left out.
 if configure asan -DCMAKE_BUILD_TYPE=Debug -DIRON_ENABLE_SANITIZERS=ON; then
-    grep -q "passed over: .*test_diagnostic_budget" "$work/asan.flat" || {
+    grep -q "passed over: .*test_check_field_scaling" "$work/asan.flat" || {
         echo "FAIL: the sanitizer configuration does not name the tests it passed over"; fail=1; }
     "$python_bin" "$src/scripts/ci/quick_tools.py" check "$src/tests/quick/times.txt" \
         "$ctest_bin" "$work/asan" > "$work/asan.budget" 2>&1 || {
@@ -54,7 +54,7 @@ fi
 if configure strict -DCMAKE_BUILD_TYPE=Debug -DIRON_ENABLE_SANITIZERS=ON -DIRON_QUICK_STRICT=ON; then
     echo "FAIL: IRON_QUICK_STRICT=ON accepted a list that names unregistered tests"; fail=1
 else
-    grep -q "names tests that are not registered: .*test_diagnostic_budget" "$work/strict.flat" || {
+    grep -q "names tests that are not registered: .*test_check_field_scaling" "$work/strict.flat" || {
         echo "FAIL: IRON_QUICK_STRICT=ON failed for another reason"; tail -20 "$work/strict.log"; fail=1; }
 fi
 

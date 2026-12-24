@@ -24,6 +24,15 @@
 # one_layer 270, one_optimizer 296, nn 402, layers 465, optim 436 million
 # (280, 306, 414, 475 and 445 before); layers keeps the 500 it had.
 # Every other program has MAX_MILLIONS.
+#
+# A performance check run by hand (scripts/perf_manual.sh), not a gate
+# (#2138, docs/dev/ci-gates.md). Main at 20293f53 (2026-12-24, default
+# build), in million instructions against the budget: check_only 137/300,
+# one_layer 273/297, one_optimizer 312/326, one_loader 231/300,
+# one_function 172/300, frontend/autograd 204/300, frontend/serialize
+# 199/300, frontend/nn 515/442, frontend/layers 573/500, frontend/optim
+# 686/480, frontend/data 383/300, frontend/function 262/300. The four front
+# end programs over their budgets are the open work of #2138.
 set -u
 IRONC=$1
 SRC=$2

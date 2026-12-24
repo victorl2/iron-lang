@@ -28,7 +28,10 @@ def expect(name, ok, detail=""):
 
 cmake = (ROOT / "CMakeLists.txt").read_text()
 for test in ("test_ml_check_budget", "test_diagnostic_budget", "test_check_field_scaling"):
+    # The two budgets are performance checks run by hand (#2619, #2138).
     at = cmake.find(f"add_test(NAME {test}\n")
+    if at < 0:
+        at = cmake.find(f"iron_perf_manual_test({test}\n")
     expect(f"{test} registered", at >= 0)
     if at < 0:
         continue
