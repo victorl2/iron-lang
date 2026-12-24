@@ -1,0 +1,465 @@
+// jit.iron -- TorchScript modules exported from Python: MlScriptModule and
+// MlIValue (#2815).
+//
+//   jit pytorch DIR DEVICE        the archives fixtures/make_jit_fixtures.py
+//                                 wrote with PyTorch 2.15.0 (in DIR), run on
+//                                 DEVICE (cpu or cuda); every line must equal
+//                                 what PyTorch printed (jit_pytorch.out,
+//                                 gpu/jit_pytorch_cuda.out)
+//   jit checks DIR DEVICE WORK    the rest of the surface: errors, copies,
+//                                 saving, freezing, attributes, values (jit.out)
+//
+// The parameters and inputs have few binary digits, so every result is
+// exact and the same on every machine and device (see the script).
+import io
+import ml
+import os
+
+func ok[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.kind} {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return ok(r)
+}
+
+// ok for a list result.
+func all[T](r: MlResult[[T]]) -> [T] {
+    match r {
+        MlResult.Ok(v) -> return v.copy()
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.kind} {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return all(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.kind} {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+// The kind of the error r holds and whether its message names want.
+func refused[T](label: String, r: MlResult[T], want: String) {
+    match r {
+        MlResult.Ok(v) -> println("{label}: no error")
+        MlResult.Err(e) -> println("{label}: {e.kind} {e.op} names '{want}': {e.message.contains(want)}")
+    }
+}
+
+func refused_status(label: String, e: MlError?, want: String) {
+    if e == null {
+        println("{label}: no error")
+    } else {
+        println("{label}: {e.kind} {e.op} names '{want}': {e.message.contains(want)}")
+    }
+}
+
+func lower(b: Bool) -> String {
+    if b {
+        return "true"
+    }
+    return "false"
+}
+
+// Python's float(((r * cols + c) * 5 + salt) % 7 - 3) / den.
+func dyadic(rows: Int, cols: Int, salt: Int, den: Float) -> [Float] {
+    var out: [Float] = []
+    var r = 0
+    while r < rows {
+        var c = 0
+        while c < cols {
+            out.push(Float(((r * cols + c) * 5 + salt) % 7 - 3) / den)
+            c += 1
+        }
+        r += 1
+    }
+    return out.take()
+}
+
+func input(values: [Float], sizes: [Int], device: MlDevice) -> Tensor {
+    return ok(ok(Ml.from_floats(values, sizes, MlDevice.cpu())).to_device(device, MlDtype.Float32))
+}
+
+func show(t: Tensor) -> String {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var vals: [String] = []
+    val name = t.dtype_name()
+    if name == "Long" or name == "Bool" {
+        for v in all(ok(t.to_dtype(MlDtype.Int64)).to_ints()) {
+            vals.push("{v}")
+        }
+    } else {
+        for v in all(t.to_floats()) {
+            vals.push("{v.to_bits()}")
+        }
+    }
+    return "{name} [{",".join(sizes)}] {" ".join(vals)}"
+}
+
+func shows(ts: [Tensor]) -> String {
+    var parts: [String] = []
+    for t in ts {
+        parts.push(show(t))
+    }
+    return " | ".join(parts)
+}
+
+func load(dir: String, name: String, device: MlDevice) -> MlScriptModule {
+    if device.is_cuda() {
+        return ok(MlScriptModule.load_to(IO.join_path(dir, name), device))
+    }
+    return ok(MlScriptModule.load(IO.join_path(dir, name)))
+}
+
+func tv(t: Tensor) -> MlIValue {
+    return MlIValue.from_tensor(t)
+}
+
+// ── jit pytorch ─────────────────────────────────────────────────────────
+
+func pytorch(dir: String, device: MlDevice) {
+    val m = load(dir, "jit_model_2_15.pt", device)
+    println("type {m.type_name()}")
+    println("training {lower(m.is_training())}")
+    for p in m.named_parameters() {
+        println("parameter {p.name}: {show(p.tensor)} requires_grad {lower(p.tensor.requires_grad())}")
+    }
+    for b in m.named_buffers() {
+        println("buffer {b.name}: {show(b.tensor)}")
+    }
+    for c in m.named_children() {
+        println("child {c.name}: {c.module.type_name()}")
+    }
+    for c in m.named_modules() {
+        println("module {c.name}")
+    }
+    val label = ok(ok(m.attr("label")).to_string_ref())
+    val steps = ok(ok(m.attr("steps")).to_int())
+    val scale = ok(ok(m.attr("scale")).to_double())
+    println("attributes: label {label} steps {steps} scale {scale.to_bits()}")
+
+    val x = input(dyadic(2, 4, 3, 4.0), [2, 4], device)
+    println("forward train: {show(ok(m.forward_tensors([x])))}")
+    expect_ok(m.eval())
+    var body0 = false
+    for c in m.named_modules() {
+        if c.name == "body.0" {
+            body0 = c.module.is_training()
+        }
+    }
+    println("training {lower(m.is_training())} body.0 {lower(body0)}")
+    println("forward eval: {show(ok(ok(m.forward([tv(x)])).to_tensor()))}")
+
+    val summary = all(ok(m.run_method("summary", [tv(x), MlIValue.from_int(3), MlIValue.from_double(0.5), MlIValue.from_string("abc")])).to_tuple())
+    val s = ok(summary[0].to_tensor())
+    val k = ok(summary[1].to_int())
+    val w = ok(summary[2].to_double())
+    val tag = ok(summary[3].to_string_ref())
+    val big = ok(summary[4].to_bool())
+    println("summary: {show(s)} {k} {w.to_bits()} {tag} {lower(big)}")
+    println("split: {shows(all(ok(m.run_method("split", [tv(x)])).to_tensor_list()))}")
+    var named: [String] = []
+    for p in all(ok(m.run_method("named", [tv(x)])).to_generic_dict()) {
+        named.push("{ok(p.key.to_string_ref())} {show(ok(p.value.to_tensor()))}")
+    }
+    println("named: {" | ".join(named)}")
+    val x2 = ok(x.mul_scalar(MlScalar.float(2.0)))
+    val xs = ok(MlIValue.tensor_list([x, x2, ok(x.neg())]))
+    println("total: {show(ok(ok(m.run_method("total", [xs])).to_tensor()))}")
+    val d = ok(MlIValue.dict([MlIValue.from_string("a"), MlIValue.from_string("b")], [tv(x), tv(ok(x.mul_scalar(MlScalar.float(0.5))))]))
+    println("lookup: {show(ok(ok(m.run_method("lookup", [d, MlIValue.from_string("b")])).to_tensor()))}")
+    val counts_in = ok(MlIValue.dict([MlIValue.from_string("b"), MlIValue.from_string("a"), MlIValue.from_string("c")], [MlIValue.from_int(2), MlIValue.from_int(1), MlIValue.from_int(3)]))
+    var counts: [String] = []
+    val count_items: [MlIValue] = all(ok(m.run_method("counts", [counts_in])).to_list())
+    for c in count_items {
+        val n: Int = ok(c.to_int())
+        counts.push("{n}")
+    }
+    println("counts: [{", ".join(counts)}]")
+    val b1 = ok(ok(m.run_method("bump", [])).to_int())
+    val b2 = ok(ok(m.run_method("bump", [])).to_int())
+    println("bump: {b1} {b2} steps {ok(ok(m.attr("steps")).to_int())}")
+    println("maybe None: {show(ok(ok(m.run_method("maybe", [MlIValue.none()])).to_tensor()))}")
+    val x0 = ok(x.select_int(0, 0))
+    println("maybe x: {show(ok(ok(m.run_method("maybe", [tv(x0)])).to_tensor()))}")
+    val nested = all(ok(m.run_method("nested", [tv(x)])).to_tuple())
+    val dims = all(nested[1].to_generic_dict())
+    var rows = 0
+    var cols = 0
+    for p in dims {
+        if ok(p.key.to_string_ref()) == "rows" {
+            rows = ok(p.value.to_int())
+        } else {
+            cols = ok(p.value.to_int())
+        }
+    }
+    println("nested: {shows(all(nested[0].to_tensor_list()))} rows {rows} cols {cols} none {nested[2].is_none()}")
+    println("argmax_rows: {show(ok(ok(m.run_method("argmax_rows", [tv(x)])).to_tensor()))}")
+
+    // One training step's gradients, of the loaded parameters.
+    expect_ok(m.train())
+    val xg = ok(ok(x.clone()).requires_grad_())
+    expect_ok(ok(ok(m.forward_tensors([xg])).sum()).backward())
+    for p in m.named_parameters() {
+        val g = p.tensor.grad()
+        if g == null {
+            println("grad {p.name}: none")
+        } else {
+            println("grad {p.name}: {show(g)}")
+        }
+    }
+    val gx = xg.grad()
+    if gx == null {
+        println("grad x: none")
+    } else {
+        println("grad x: {show(gx)}")
+    }
+
+    val t = load(dir, "jit_traced_2_15.pt", device)
+    val xt = ok(input(dyadic(2, 6, 5, 4.0), [2, 6], device).view([1, 2, 6]))
+    println("traced type {t.type_name()}")
+    for p in t.named_parameters() {
+        println("traced parameter {p.name}: {show(p.tensor)}")
+    }
+    println("traced forward: {show(ok(t.forward_tensors([xt])))}")
+    expect_ok(t.eval())
+    val frozen = ok(t.freeze())
+    println("frozen forward: {show(ok(frozen.forward_tensors([xt])))} parameters {frozen.parameters().len()}")
+}
+
+// ── jit checks ──────────────────────────────────────────────────────────
+
+func values() {
+    val i = MlIValue.from_int(7)
+    val f = MlIValue.from_double(0.25)
+    val b = MlIValue.from_bool(true)
+    val s = MlIValue.from_string("text")
+    val n = MlIValue.none()
+    val t = MlIValue.from_tensor(ok(Ml.from_floats([1.0, 2.0], [2], MlDevice.cpu())))
+    for v in [i, f, b, s, n, t] {
+        println("value {v.kind()} tag {v.tag_kind()} type {v.type_str()}")
+    }
+    // The predicates of each kind, against kind().
+    for v in [i, f, b, s, n, t] {
+        val k: MlIValueKind = v.kind()
+        println("{k}: none {lower(v.is_none())} bool {lower(v.is_bool())} int {lower(v.is_int())} double {lower(v.is_double())} string {lower(v.is_string())} tensor {lower(v.is_tensor())} tuple {lower(v.is_tuple())} list {lower(v.is_list())} dict {lower(v.is_generic_dict())}")
+    }
+    println("int {ok(i.to_int())} double {ok(f.to_double())} bool {ok(b.to_bool())} string {ok(s.to_string_ref())} none {n.is_none()} tensor {t.is_tensor()}")
+    println("printed: {i.to_string()} {f.to_string()} {b.to_string()} {s.to_string()} {n.to_string()}")
+    refused("to_int of a string", s.to_int(), "not a Int")
+    refused("to_double of an int", i.to_double(), "not a Double")
+    refused("to_bool of an int", i.to_bool(), "not a Bool")
+    refused("to_string_ref of a tensor", t.to_string_ref(), "not a String")
+    refused("to_tensor of none", n.to_tensor(), "not a Tensor")
+
+    val tup = ok(MlIValue.tuple([i, s, t]))
+    println("tuple {tup.kind()} tag {tup.tag_kind()} type {tup.type_str()} elements {all(tup.to_tuple()).len()}")
+    refused("to_list of a tuple", tup.to_list(), "not a List")
+    refused("to_tensor_list of a mixed tuple", tup.to_tensor_list(), "not a Tensor")
+    val ints = ok(MlIValue.list([i, MlIValue.from_int(8)]))
+    println("list {ints.kind()} tag {ints.tag_kind()} type {ints.type_str()} printed {ints.to_string()}")
+    refused("to_tuple of a list", ints.to_tuple(), "not a Tuple")
+    refused("to_generic_dict of a list", ints.to_generic_dict(), "not a Dict")
+    val empty = ok(MlIValue.list([]))
+    println("empty list type {empty.type_str()} items {all(empty.to_list()).len()}")
+    val sizes = ok(MlIValue.tensor_list([ok(Ml.from_floats([1.0], [1], MlDevice.cpu())), ok(Ml.from_floats([1.0, 2.0, 3.0], [3], MlDevice.cpu()))]))
+    println("tensors of two sizes: type {sizes.type_str()} items {all(sizes.to_tensor_list()).len()}")
+    refused("a list of an int and a string", MlIValue.list([i, s]), "no common type")
+    val d = ok(MlIValue.dict([MlIValue.from_string("x"), MlIValue.from_string("y")], [i, MlIValue.from_int(9)]))
+    println("dict {d.kind()} tag {d.tag_kind()} type {d.type_str()} printed {d.to_string()}")
+    refused("to_tensor_dict of a dict of ints", d.to_tensor_dict(), "not a Tensor")
+    refused("a key given twice", MlIValue.dict([s, s], [i, i]), "given twice")
+    refused("keys and values of other lengths", MlIValue.dict([s], [i, i]), "as many keys as values")
+    refused("a None key", MlIValue.dict([n], [i]), "a dict key is")
+    for v in [tup, ints, d] {
+        println("{v.kind()}: tuple {lower(v.is_tuple())} list {lower(v.is_list())} dict {lower(v.is_generic_dict())}")
+    }
+    val pairs: [MlIValuePair] = all(d.to_generic_dict())
+    println("dict entries: {pairs[0].key.to_string()}={pairs[0].value.to_string()} {pairs[1].key.to_string()}={pairs[1].value.to_string()}")
+    val nest = ok(MlIValue.tuple([ints, d, n]))
+    println("nested type {nest.type_str()}")
+}
+
+func errors(dir: String, device: MlDevice, work: String) {
+    refused("missing file", MlScriptModule.load(IO.join_path(work, "missing.pt")), "open file failed")
+    val garbage = IO.join_path(work, "garbage.pt")
+    IO.write_file(garbage, "this is not an archive").expect("the garbage file is written")
+    refused("not a zip archive", MlScriptModule.load(garbage), "PytorchStreamReader failed")
+    refused("a torch.save state_dict", MlScriptModule.load(IO.join_path(dir, "state_dict_2_15.pt")), "constants.pkl")
+    refused("a damaged archive", MlScriptModule.load(IO.join_path(work, "damaged.pt")), "is damaged: the record")
+    refused("an empty path", MlScriptModule.load(""), "the path is empty")
+    if not device.is_cuda() {
+        refused("load_to cuda:0 with the CPU package", MlScriptModule.load_to(IO.join_path(dir, "jit_model_2_15.pt"), MlDevice.cuda(0)), "CUDA is not available")
+    }
+    refused("load_to cuda:7", MlScriptModule.load_to(IO.join_path(dir, "jit_model_2_15.pt"), MlDevice.cuda(7)), "CUDA")
+
+    val m = load(dir, "jit_model_2_15.pt", device)
+    val x = input(dyadic(2, 4, 3, 4.0), [2, 4], device)
+    refused("a method the module does not define", m.run_method("nope", []), "is not defined")
+    refused("forward with two inputs", m.forward([tv(x), tv(x)]), "argument")
+    refused("forward with an int", m.forward([MlIValue.from_int(1)]), "Tensor")
+    refused("forward_tensors of a list result", m.run_method("split", [MlIValue.from_int(1)]), "Tensor")
+    refused("summary with a string for an int", m.run_method("summary", [tv(x), MlIValue.from_string("3"), MlIValue.from_double(0.5), MlIValue.from_string("abc")]), "int")
+    refused("an attribute the module does not have", m.attr("nope"), "nope")
+    println("hasattr label {m.hasattr("label")} nope {m.hasattr("nope")} offset {m.hasattr("offset")}")
+    expect_ok(m.setattr("label", MlIValue.from_string("changed")))
+    println("label after setattr: {ok(ok(m.attr("label")).to_string_ref())}")
+    refused_status("setattr of another type", m.setattr("label", MlIValue.from_int(3)), "label")
+    refused_status("setattr of an unknown name", m.setattr("nope", MlIValue.from_int(3)), "nope")
+    expect_ok(m.train())
+    refused("freeze in training mode", m.freeze(), "eval")
+}
+
+func methods(dir: String, device: MlDevice) {
+    val m = load(dir, "jit_model_2_15.pt", device)
+    val names = m.method_names()
+    println("methods: {" ".join(names)}")
+    println("has forward {m.has_method("forward")} summary {m.has_method("summary")} nope {m.has_method("nope")}")
+    val x = input(dyadic(2, 4, 3, 4.0), [2, 4], device)
+
+    // Grad mode is the thread's, as for every operator.
+    val out = ok(m.forward_tensors([x]))
+    println("output requires_grad {out.requires_grad()} on the device {out.device().to_string() == device.to_string()}")
+    var under_no_grad = true
+    {
+        val g = MlNoGradGuard.new()
+        under_no_grad = ok(m.forward_tensors([x])).requires_grad()
+    }
+    println("output requires_grad under MlNoGradGuard {under_no_grad}")
+
+    // A child is the same module object: changing its mode changes the
+    // parent's submodule.
+    val children: [MlNamedScriptModule] = m.named_children()
+    for c in children {
+        if c.name == "head" {
+            expect_ok(c.module.eval())
+            println("head's own parameters: {c.module.named_parameters().len()} first {c.module.named_parameters()[0].name}")
+        }
+    }
+    for c in m.named_modules() {
+        if c.name == "head" or c.name == "head.fc" or c.name == "body" {
+            println("after head.eval: {c.name} training {lower(c.module.is_training())}")
+        }
+    }
+    expect_ok(m.set_training(true))
+    println("parameters {m.parameters().len()} buffers {m.buffers().len()} training {lower(m.is_training())}")
+    for p in m.parameters() {
+        if p.device().to_string() != device.to_string() {
+            println("a parameter is on {p.device().to_string()}")
+        }
+    }
+
+    // The executor's switch: off, every run takes the first runs' path.
+    println("graph executor optimize: {Ml.graph_executor_optimize()}")
+    Ml.set_graph_executor_optimize(false)
+    val first = show(ok(m.forward_tensors([x])))
+    var same = true
+    var n = 0
+    while n < 4 {
+        if show(ok(m.forward_tensors([x]))) != first {
+            same = false
+        }
+        n += 1
+    }
+    println("off: {Ml.graph_executor_optimize()}, five runs agree {same}")
+    Ml.set_graph_executor_optimize(true)
+    n = 0
+    while n < 4 {
+        if show(ok(m.forward_tensors([x]))) != first {
+            same = false
+        }
+        n += 1
+    }
+    println("on again: {Ml.graph_executor_optimize()}, four more runs agree {same}")
+}
+
+func copies(dir: String, device: MlDevice, work: String) {
+    val m = load(dir, "jit_model_2_15.pt", device)
+    val x = input(dyadic(2, 4, 3, 4.0), [2, 4], device)
+    val before = show(ok(m.forward_tensors([x])))
+    val c = ok(m.clone())
+    val d = ok(m.deepcopy())
+    val p = m.parameters()[0]
+    println("clone shares the parameters {c.parameters()[0].is_alias_of(p)}, deepcopy {d.parameters()[0].is_alias_of(p)}")
+    val shared_copy = m
+    val b = ok(ok(shared_copy.run_method("bump", [])).to_int())
+    println("a copy of the value is the module: steps {ok(ok(m.attr("steps")).to_int())}; clone {ok(ok(c.attr("steps")).to_int())} deepcopy {ok(ok(d.attr("steps")).to_int())}")
+
+    // Save and load back: the same outputs and attributes.
+    val path = IO.join_path(work, "saved.pt")
+    expect_ok(m.save(path))
+    val back = load(work, "saved.pt", device)
+    println("saved and loaded: forward agrees {show(ok(back.forward_tensors([x]))) == before} steps {ok(ok(back.attr("steps")).to_int())} type {back.type_name()}")
+    refused_status("save into a directory that does not exist", m.save(IO.join_path(work, "no/such/dir.pt")), "cannot write")
+
+    // Element type.
+    val dm = ok(m.deepcopy())
+    expect_ok(dm.to_dtype(MlDtype.Float64))
+    val xd = ok(x.to_dtype(MlDtype.Float64))
+    println("to_dtype Float64: parameter {dm.parameters()[0].dtype_name()} forward {ok(dm.forward_tensors([xd])).dtype_name()} agrees {show(ok(ok(dm.forward_tensors([xd])).to_dtype(MlDtype.Float32))) == before}")
+
+    // A frozen copy and an optimized one compute the same; the module
+    // keeps its parameters.
+    val t = load(dir, "jit_traced_2_15.pt", device)
+    expect_ok(t.eval())
+    val xt = ok(input(dyadic(2, 6, 5, 4.0), [2, 6], device).view([1, 2, 6]))
+    val tb = show(ok(t.forward_tensors([xt])))
+    val fz = ok(t.freeze())
+    println("frozen: agrees {show(ok(fz.forward_tensors([xt]))) == tb} parameters {fz.parameters().len()} module keeps {t.parameters().len()}")
+    if not device.is_cuda() {
+        val oi = ok(t.optimize_for_inference())
+        println("optimize_for_inference: agrees {show(ok(oi.forward_tensors([xt]))) == tb} module keeps {t.parameters().len()}")
+    }
+
+    // A module trained after a copy of it was frozen still trains: every
+    // parameter of the scripted LSTM takes a gradient (upstream freeze of
+    // the module itself leaves its LSTM weights without one).
+    val lstm = load(dir, "jit_lstm_2_15.pt", device)
+    expect_ok(lstm.eval())
+    val lf = ok(lstm.freeze())
+    expect_ok(lstm.train())
+    val seq = ok(ok(Ml.ones([3, 5, 4])).to_device(device, MlDtype.Float32))
+    expect_ok(ok(ok(lstm.forward_tensors([seq])).sum()).backward())
+    var with_grad = 0
+    for p in lstm.parameters() {
+        if p.grad() != null {
+            with_grad += 1
+        }
+    }
+    println("trained after freeze: {with_grad} of {lstm.parameters().len()} parameters have a gradient; the frozen copy has {lf.parameters().len()}")
+
+    // Moved to the CPU, the module runs on CPU inputs.
+    expect_ok(t.to(MlDevice.cpu()))
+    val xc = ok(xt.to(MlDevice.cpu()))
+    println("moved to the cpu: agrees {show(ok(t.forward_tensors([xc]))) == tb}")
+}
+
+func main(args: [String]) {
+    if args.len() < 3 {
+        println("usage: jit pytorch|checks DIR DEVICE [WORK]")
+        OS.exit(2)
+    }
+    var device = MlDevice.cpu()
+    if args[2] == "cuda" {
+        device = MlDevice.cuda(0)
+    }
+    if args[0] == "pytorch" {
+        pytorch(args[1], device)
+    } else {
+        values()
+        errors(args[1], device, args[3])
+        methods(args[1], device)
+        copies(args[1], device, args[3])
+        println("live tensors at exit: {Ml.live_tensors()}")
+    }
+}

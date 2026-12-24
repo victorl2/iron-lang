@@ -1,0 +1,132 @@
+// jit.iron -- a TorchScript model trained elsewhere, run here (#2815).
+//
+//   jit write PATH [DEVICE]   load fixtures/jit_lstm_2_15.pt (an LSTM,
+//                             LayerNorm and Linear in PyTorch's random
+//                             initialization, scripted and saved by PyTorch
+//                             2.15.0), print its parameters, an evaluation
+//                             forward, a training step's gradients and a
+//                             frozen copy's forward, and save it to PATH
+//   jit read PATH [DEVICE]    load PATH and print the same lines
+//
+// DEVICE is cpu (the default) or cuda:N: the module is loaded to it and the
+// input moved there. The fixtures directory is $IRON_ML_FIXTURES
+// (run_frontend.sh sets it). jit_ref.cpp does the same through LibTorch's
+// C++ API (torch::jit::load). Every reading prints what writing prints:
+// run_frontend.sh compares the two sides bit for bit on the CPU, and with
+// --gpu on cuda:0.
+import io
+import ml
+import os
+
+func ok[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return ok(r)
+}
+
+// ok for a list result.
+func all[T](r: MlResult[[T]]) -> [T] {
+    match r {
+        MlResult.Ok(v) -> return v.copy()
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return all(r)
+}
+
+func check(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var bits: [String] = []
+    for v in all(t.to_floats()) {
+        bits.push("{v.to_bits()}")
+    }
+    var on = ""
+    if t.device().is_cuda() {
+        on = " device={t.device().to_string()}"
+    }
+    println("{label}: dtype={t.dtype_name()}{on} sizes=[{",".join(sizes)}] values=[{" ".join(bits)}]")
+}
+
+// The input: batch 3, 5 steps, 4 features, ((i * 37) % 17 - 8) / 8 for
+// element i in row-major order.
+func input(device: MlDevice) -> Tensor {
+    var vs: [Float] = []
+    var i = 0
+    while i < 60 {
+        vs.push(Float((i * 37) % 17 - 8) / 8.0)
+        i += 1
+    }
+    return ok(ok(Ml.from_floats(vs, [3, 5, 4], MlDevice.cpu())).to_device(device, MlDtype.Float32))
+}
+
+func run(m: MlScriptModule, device: MlDevice) {
+    println("type {m.type_name()}")
+    for p in m.named_parameters() {
+        show("parameter {p.name}", p.tensor)
+    }
+    val x = input(device)
+    check(m.eval())
+    show("forward eval", ok(m.forward_tensors([x])))
+
+    check(m.train())
+    val xg = ok(ok(x.clone()).requires_grad_())
+    val out = ok(m.forward_tensors([xg]))
+    show("forward train", out)
+    check(ok(ok(out.mul_tensor(out)).sum()).backward())
+    for p in m.named_parameters() {
+        val g = p.tensor.grad()
+        if g == null {
+            println("grad {p.name}: none")
+        } else {
+            show("grad {p.name}", g)
+        }
+    }
+    val gx = xg.grad()
+    if gx != null {
+        show("grad input", gx)
+    }
+
+    check(m.eval())
+    val frozen = ok(m.freeze())
+    show("frozen forward", ok(frozen.forward_tensors([x])))
+}
+
+func main(args: [String]) {
+    if args.len() < 2 {
+        println("usage: jit write|read PATH [DEVICE]")
+        OS.exit(2)
+    }
+    var device = MlDevice.cpu()
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> device = MlDevice.cuda(index)
+            Result.Err(e) -> device = MlDevice.cpu()
+        }
+    }
+    check(Ml.set_num_threads(1))
+    if args[0] == "write" {
+        val dir = OS.env_or("IRON_ML_FIXTURES", "")
+        val m = ok(MlScriptModule.load_to(IO.join_path(dir, "jit_lstm_2_15.pt"), device))
+        run(m, device)
+        check(m.save(args[1]))
+    } else {
+        run(ok(MlScriptModule.load_to(args[1], device)), device)
+    }
+}

@@ -125,7 +125,9 @@ if [ $TSAN = 1 ]; then
     export IRON_CFLAGS TSAN_OPTIONS
 fi
 OMP_NUM_THREADS=1
-export OMP_NUM_THREADS
+# The archives PyTorch wrote that a program loads (jit: fixtures/jit_*.pt).
+IRON_ML_FIXTURES="$SRC/tests/integration/ml/fixtures"
+export OMP_NUM_THREADS IRON_ML_FIXTURES
 # An empty kernel cache of the test's own, as run_parity.sh (#2451).
 PYTORCH_KERNEL_CACHE_PATH="$WORK/kernels"
 export PYTORCH_KERNEL_CACHE_PATH

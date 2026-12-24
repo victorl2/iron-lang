@@ -1,0 +1,680 @@
+// ml_jit.iron -- TorchScript (#2815): a module exported from Python with
+// torch.jit.script or torch.jit.trace and saved with torch.jit.save (or
+// saved by C++ Module::save), loaded with upstream's torch::jit::load and
+// run from Iron, and the values its methods take and return (upstream
+// c10::IValue). Prepended with ml.iron and pruned like ml_ops.iron, so a
+// program that names none of these does not check them. See
+// docs/ml.md#torchscript.
+
+nocopy object MlIValueOwner {
+    val raw: Int
+
+    drop {
+        MlNative.ivalue_release(self.raw)
+    }
+}
+
+nocopy object MlScriptModuleOwner {
+    val raw: Int
+
+    drop {
+        MlNative.script_release(self.raw)
+    }
+}
+
+// What an MlIValue holds (upstream IValue's tags; Dict is a GenericDict).
+// Other is any tag this API does not name: an object, a device, a
+// future, ...
+enum MlIValueKind {
+    None,
+    Bool,
+    Int,
+    Double,
+    String,
+    Tensor,
+    Tuple,
+    List,
+    Dict,
+    Other,
+}
+
+// One entry of a dict value.
+object MlIValuePair {
+    val key: MlIValue
+    val value: MlIValue
+}
+
+// A value a TorchScript method takes or returns (upstream c10::IValue):
+// None, a Bool, an Int, a Double (Float), a String, a Tensor, a tuple, a
+// list or a dict of these. Copies share the value; a tensor in it is the
+// same tensor (no copy of its data).
+object MlIValue {
+    val owner: shared MlIValueOwner
+
+    static func none() -> MlIValue {
+        return MlJitSupport.plain(0, 0, 0.0, "", 0, "MlIValue.none")
+    }
+
+    static func from_bool(v: Bool) -> MlIValue {
+        var i = 0
+        if v {
+            i = 1
+        }
+        return MlJitSupport.plain(1, i, 0.0, "", 0, "MlIValue.from_bool")
+    }
+
+    static func from_int(v: Int) -> MlIValue {
+        return MlJitSupport.plain(2, v, 0.0, "", 0, "MlIValue.from_int")
+    }
+
+    static func from_double(v: Float) -> MlIValue {
+        return MlJitSupport.plain(3, 0, v, "", 0, "MlIValue.from_double")
+    }
+
+    static func from_string(v: String) -> MlIValue {
+        return MlJitSupport.plain(4, 0, 0.0, v, 0, "MlIValue.from_string")
+    }
+
+    static func from_tensor(t: Tensor) -> MlIValue {
+        return MlJitSupport.plain(5, 0, 0.0, "", t.owner.raw, "MlIValue.from_tensor")
+    }
+
+    // A tuple of items (upstream ivalue::Tuple).
+    static func tuple(items: [MlIValue]) -> MlResult[MlIValue] {
+        val (h, code, message) = MlNative.ivalue_new_sequence(6, MlJitSupport.raws(items))
+        return MlJitSupport.value(h, code, message, "MlIValue.tuple")
+    }
+
+    // A list (upstream c10::List): its items have one TorchScript type, the
+    // type they unify to (a list of tensors of any sizes is a List[Tensor]);
+    // items with no common type are InvalidArgument. An empty list is a
+    // List[Tensor].
+    static func list(items: [MlIValue]) -> MlResult[MlIValue] {
+        val (h, code, message) = MlNative.ivalue_new_sequence(7, MlJitSupport.raws(items))
+        return MlJitSupport.value(h, code, message, "MlIValue.list")
+    }
+
+    // A dict (upstream c10::Dict) of keys[i] to values[i], in this order:
+    // keys of one type among String, Int, Double, Bool and Tensor, values
+    // of one unified type. A key given twice, or lists of other lengths,
+    // are InvalidArgument.
+    static func dict(keys: [MlIValue], values: [MlIValue]) -> MlResult[MlIValue] {
+        val (h, code, message) = MlNative.ivalue_new_dict(MlJitSupport.raws(keys), MlJitSupport.raws(values))
+        return MlJitSupport.value(h, code, message, "MlIValue.dict")
+    }
+
+    // A list of tensors (a List[Tensor]).
+    static func tensor_list(ts: [Tensor]) -> MlResult[MlIValue] {
+        var items: [MlIValue] = []
+        for t in ts {
+            items.push(MlIValue.from_tensor(t))
+        }
+        return MlIValue.list(items)
+    }
+
+    readonly func kind() -> MlIValueKind {
+        val k = MlNative.ivalue_kind(self.owner.raw)
+        if k == 0 {
+            return MlIValueKind.None
+        }
+        if k == 1 {
+            return MlIValueKind.Bool
+        }
+        if k == 2 {
+            return MlIValueKind.Int
+        }
+        if k == 3 {
+            return MlIValueKind.Double
+        }
+        if k == 4 {
+            return MlIValueKind.String
+        }
+        if k == 5 {
+            return MlIValueKind.Tensor
+        }
+        if k == 6 {
+            return MlIValueKind.Tuple
+        }
+        if k == 7 {
+            return MlIValueKind.List
+        }
+        if k == 8 {
+            return MlIValueKind.Dict
+        }
+        return MlIValueKind.Other
+    }
+
+    readonly func is_none() -> Bool {
+        return MlNative.ivalue_kind(self.owner.raw) == 0
+    }
+
+    readonly func is_bool() -> Bool {
+        return MlNative.ivalue_kind(self.owner.raw) == 1
+    }
+
+    readonly func is_int() -> Bool {
+        return MlNative.ivalue_kind(self.owner.raw) == 2
+    }
+
+    readonly func is_double() -> Bool {
+        return MlNative.ivalue_kind(self.owner.raw) == 3
+    }
+
+    readonly func is_string() -> Bool {
+        return MlNative.ivalue_kind(self.owner.raw) == 4
+    }
+
+    readonly func is_tensor() -> Bool {
+        return MlNative.ivalue_kind(self.owner.raw) == 5
+    }
+
+    readonly func is_tuple() -> Bool {
+        return MlNative.ivalue_kind(self.owner.raw) == 6
+    }
+
+    readonly func is_list() -> Bool {
+        return MlNative.ivalue_kind(self.owner.raw) == 7
+    }
+
+    readonly func is_generic_dict() -> Bool {
+        return MlNative.ivalue_kind(self.owner.raw) == 8
+    }
+
+    // The value of each kind; a value of another kind is MlErrorKind.Type.
+    readonly func to_bool() -> MlResult[Bool] {
+        val (i, f, s, code, message) = MlNative.ivalue_scalar(self.owner.raw, 1)
+        return MlSupport.bool_result(i != 0, code, message, "MlIValue.to_bool")
+    }
+
+    readonly func to_int() -> MlResult[Int] {
+        val (i, f, s, code, message) = MlNative.ivalue_scalar(self.owner.raw, 2)
+        return MlSupport.int_result(i, code, message, "MlIValue.to_int")
+    }
+
+    readonly func to_double() -> MlResult[Float] {
+        val (i, f, s, code, message) = MlNative.ivalue_scalar(self.owner.raw, 3)
+        return MlSupport.float_result(f, code, message, "MlIValue.to_double")
+    }
+
+    // The string a String value holds (upstream toStringRef).
+    readonly func to_string_ref() -> MlResult[String] {
+        val (i, f, s, code, message) = MlNative.ivalue_scalar(self.owner.raw, 4)
+        if code != 0 {
+            val err: MlResult[String] = MlResult.Err(MlSupport.error(code, "MlIValue.to_string_ref", message))
+            return err
+        }
+        val ok: MlResult[String] = MlResult.Ok(s)
+        return ok
+    }
+
+    readonly func to_tensor() -> MlResult[Tensor] {
+        val (h, code, message) = MlNative.ivalue_tensor(self.owner.raw)
+        return MlSupport.tensor(h, code, message, "MlIValue.to_tensor")
+    }
+
+    // The elements of a tuple (upstream toTupleRef().elements()).
+    readonly func to_tuple() -> MlResult[[MlIValue]] {
+        if not self.is_tuple() {
+            return MlJitSupport.wrong_kind(self, "Tuple", "MlIValue.to_tuple")
+        }
+        return MlJitSupport.elements(self, "MlIValue.to_tuple")
+    }
+
+    // The items of a list (upstream toList()).
+    readonly func to_list() -> MlResult[[MlIValue]] {
+        if not self.is_list() {
+            return MlJitSupport.wrong_kind(self, "List", "MlIValue.to_list")
+        }
+        return MlJitSupport.elements(self, "MlIValue.to_list")
+    }
+
+    // The tensors of a list or a tuple whose elements are all tensors
+    // (upstream toTensorList, which also takes a tuple here).
+    readonly func to_tensor_list() -> MlResult[[Tensor]] {
+        var items: [MlIValue] = []
+        match MlJitSupport.elements(self, "MlIValue.to_tensor_list") {
+            MlResult.Ok(vs) -> items = vs.copy()
+            MlResult.Err(e) -> {
+                val err: MlResult[[Tensor]] = MlResult.Err(e)
+                return err
+            }
+        }
+        var out: [Tensor] = []
+        for item in items {
+            match item.to_tensor() {
+                MlResult.Ok(t) -> out.push(t)
+                MlResult.Err(e) -> {
+                    val err: MlResult[[Tensor]] = MlResult.Err(MlError(e.kind, "MlIValue.to_tensor_list", e.message))
+                    return err
+                }
+            }
+        }
+        val ok: MlResult[[Tensor]] = MlResult.Ok(out.take())
+        return ok
+    }
+
+    // The entries of a dict in its order (upstream toGenericDict()).
+    readonly func to_generic_dict() -> MlResult[[MlIValuePair]] {
+        return MlJitSupport.dict_items(self, "MlIValue.to_generic_dict")
+    }
+
+    // The entries of a dict of String keys to tensors, by name (a
+    // state_dict): any other key or value is MlErrorKind.Type.
+    readonly func to_tensor_dict() -> MlResult[[MlNamedTensor]] {
+        val op = "MlIValue.to_tensor_dict"
+        var pairs: [MlIValuePair] = []
+        match self.to_generic_dict() {
+            MlResult.Ok(ps) -> pairs = ps.copy()
+            MlResult.Err(e) -> {
+                val err: MlResult[[MlNamedTensor]] = MlResult.Err(MlError(e.kind, op, e.message))
+                return err
+            }
+        }
+        var out: [MlNamedTensor] = []
+        for p in pairs {
+            var name = ""
+            match p.key.to_string_ref() {
+                MlResult.Ok(n) -> name = n
+                MlResult.Err(e) -> {
+                    val err: MlResult[[MlNamedTensor]] = MlResult.Err(MlError(e.kind, op, "a key: {e.message}"))
+                    return err
+                }
+            }
+            match p.value.to_tensor() {
+                MlResult.Ok(t) -> out.push(MlNamedTensor(name, t))
+                MlResult.Err(e) -> {
+                    val err: MlResult[[MlNamedTensor]] = MlResult.Err(MlError(e.kind, op, "the value of '{name}': {e.message}"))
+                    return err
+                }
+            }
+        }
+        val ok: MlResult[[MlNamedTensor]] = MlResult.Ok(out.take())
+        return ok
+    }
+
+    // Upstream tagKind(): "None", "Bool", "Int", "Double", "String",
+    // "Tensor", "Tuple", "GenericList", "GenericDict", "Object", ...
+    readonly func tag_kind() -> String {
+        return MlNative.ivalue_describe(self.owner.raw, 0)
+    }
+
+    // The value's TorchScript type ("Tensor", "Tuple[Tensor, int]",
+    // "Dict[str, Tensor]", ...).
+    readonly func type_str() -> String {
+        return MlNative.ivalue_describe(self.owner.raw, 2)
+    }
+
+    // The value as upstream prints it.
+    readonly func to_string() -> String {
+        return MlNative.ivalue_describe(self.owner.raw, 1)
+    }
+}
+
+// A submodule of a TorchScript module with its dotted name (`encoder.0`).
+object MlNamedScriptModule {
+    val name: String
+    val module: MlScriptModule
+}
+
+// A TorchScript module (upstream torch::jit::Module): the methods,
+// parameters, buffers, attributes and submodules of a module scripted or
+// traced in Python and saved with torch.jit.save, or saved by save here.
+// Copies share the module, as upstream's Module does; clone and deepcopy
+// make another.
+object MlScriptModule {
+    val owner: shared MlScriptModuleOwner
+
+    // The module in path, its tensors where they were saved (upstream
+    // torch::jit::load(path)). A missing file, a file that is not a
+    // TorchScript archive (torch.save of a state_dict is not) and a damaged
+    // one are errors; the stored records are checked against their
+    // checksums first, as for MlInputArchive.
+    static func load(path: String) -> MlResult[MlScriptModule] {
+        val (h, code, message) = MlNative.script_load(path, -1, -1)
+        return MlJitSupport.module(h, code, message, "MlScriptModule.load")
+    }
+
+    // The module in path with its tensors on device (upstream
+    // torch::jit::load(path, device)).
+    static func load_to(path: String, device: MlDevice) -> MlResult[MlScriptModule] {
+        val (h, code, message) = MlNative.script_load(path, MlSupport.device_type(device), device.index)
+        return MlJitSupport.module(h, code, message, "MlScriptModule.load_to")
+    }
+
+    // Run forward on inputs (upstream forward(inputs)). Inputs the method's
+    // schema refuses (their number or a type) are errors.
+    readonly func forward(inputs: [MlIValue]) -> MlResult[MlIValue] {
+        return self.run_method("forward", inputs)
+    }
+
+    // forward on tensors whose result is one tensor; another result is
+    // MlErrorKind.Type.
+    readonly func forward_tensors(inputs: [Tensor]) -> MlResult[Tensor] {
+        val op = "MlScriptModule.forward_tensors"
+        var values: [MlIValue] = []
+        for t in inputs {
+            values.push(MlIValue.from_tensor(t))
+        }
+        val (h, code, message) = MlNative.script_run_method(self.owner.raw, "forward", MlJitSupport.raws(values))
+        if code != 0 {
+            val err: MlResult[Tensor] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val v = MlJitSupport.adopt(h)
+        if not v.is_tensor() {
+            val err: MlResult[Tensor] = MlResult.Err(MlError(MlErrorKind.Type, op, "forward returned a {v.type_str()}, not a Tensor"))
+            return err
+        }
+        val (t, tcode, tmessage) = MlNative.ivalue_tensor(v.owner.raw)
+        return MlSupport.tensor(t, tcode, tmessage, op)
+    }
+
+    // Run the method name on inputs (upstream run_method). A name the
+    // module does not define is an error.
+    readonly func run_method(name: String, inputs: [MlIValue]) -> MlResult[MlIValue] {
+        val (h, code, message) = MlNative.script_run_method(self.owner.raw, name, MlJitSupport.raws(inputs))
+        return MlJitSupport.value(h, code, message, "MlScriptModule.{name}")
+    }
+
+    // The names of the module's methods (upstream get_methods()).
+    readonly func method_names() -> [String] {
+        val (joined, code, message) = MlNative.script_method_names(self.owner.raw)
+        assert(code == 0, "MlScriptModule.method_names: {message}")
+        return MlNnSupport.lines(joined)
+    }
+
+    // Whether the module defines the method (upstream find_method).
+    readonly func has_method(name: String) -> Bool {
+        for m in self.method_names() {
+            if m == name {
+                return true
+            }
+        }
+        return false
+    }
+
+    // The attribute name: a parameter, a buffer, a submodule (an Other
+    // value) or any other attribute the module's class declares (upstream
+    // attr(name)).
+    readonly func attr(name: String) -> MlResult[MlIValue] {
+        val (h, code, message) = MlNative.script_attr(self.owner.raw, name, false)
+        return MlJitSupport.value(h, code, message, "MlScriptModule.attr")
+    }
+
+    readonly func hasattr(name: String) -> Bool {
+        val (h, code, message) = MlNative.script_attr(self.owner.raw, name, true)
+        if code != 0 or h == 0 {
+            return false
+        }
+        MlNative.ivalue_release(h)
+        return true
+    }
+
+    // Set an attribute the module's class declares to a value of its type
+    // (upstream setattr); a constant, an unknown name or another type is
+    // an error.
+    readonly func setattr(name: String, v: MlIValue) -> MlError? {
+        val (code, message) = MlNative.script_setattr(self.owner.raw, name, v.owner.raw)
+        return MlSupport.status(code, message, "MlScriptModule.setattr")
+    }
+
+    // The parameters of the module and of its submodules (upstream
+    // parameters()).
+    readonly func parameters() -> [Tensor] {
+        return MlNnSupport.tensors(self.named_tensors(false, true))
+    }
+
+    readonly func named_parameters() -> [MlNamedTensor] {
+        return self.named_tensors(false, true)
+    }
+
+    readonly func buffers() -> [Tensor] {
+        return MlNnSupport.tensors(self.named_tensors(true, true))
+    }
+
+    readonly func named_buffers() -> [MlNamedTensor] {
+        return self.named_tensors(true, true)
+    }
+
+    // The direct submodules (upstream named_children()).
+    readonly func named_children() -> [MlNamedScriptModule] {
+        return self.named_modules_of(false)
+    }
+
+    // Every submodule at any depth, the module itself left out (upstream
+    // named_modules() without its first entry).
+    readonly func named_modules() -> [MlNamedScriptModule] {
+        return self.named_modules_of(true)
+    }
+
+    readonly func train() -> MlError? {
+        return self.set_training(true)
+    }
+
+    readonly func eval() -> MlError? {
+        return self.set_training(false)
+    }
+
+    // Training mode of the module and of every submodule (upstream
+    // train(on)).
+    readonly func set_training(on: Bool) -> MlError? {
+        val (code, message) = MlNative.script_train(self.owner.raw, on)
+        return MlSupport.status(code, message, "MlScriptModule.set_training")
+    }
+
+    readonly func is_training() -> Bool {
+        return MlNative.script_is_training(self.owner.raw)
+    }
+
+    // Move the parameters and buffers to device (upstream to(device)).
+    readonly func to(device: MlDevice) -> MlError? {
+        val (code, message) = MlNative.script_to(self.owner.raw, true, MlSupport.device_type(device), device.index, false, 0)
+        return MlSupport.status(code, message, "MlScriptModule.to")
+    }
+
+    // Convert the floating point parameters and buffers to dtype.
+    readonly func to_dtype(dtype: MlDtype) -> MlError? {
+        val (code, message) = MlNative.script_to(self.owner.raw, false, 0, -1, true, MlSupport.dtype_code(dtype))
+        return MlSupport.status(code, message, "MlScriptModule.to_dtype")
+    }
+
+    // Save the module to path (upstream save(path)); torch.jit.load in
+    // Python and MlScriptModule.load read it. A failed save leaves no
+    // partial file and leaves a file already there as it was.
+    readonly func save(path: String) -> MlError? {
+        val (code, message) = MlNative.script_save(self.owner.raw, path)
+        return MlSupport.status(code, message, "MlScriptModule.save")
+    }
+
+    // Another module with copies of the parameters and buffers (upstream
+    // clone()).
+    readonly func clone() -> MlResult[MlScriptModule] {
+        return MlJitSupport.transform(self, 0, "MlScriptModule.clone")
+    }
+
+    // Another module with copies of every value, aliases kept (upstream
+    // deepcopy()).
+    readonly func deepcopy() -> MlResult[MlScriptModule] {
+        return MlJitSupport.transform(self, 1, "MlScriptModule.deepcopy")
+    }
+
+    // A frozen copy for inference (upstream torch::jit::freeze): the
+    // parameters and attributes become constants of the methods, which
+    // are then optimized; the module must be in evaluation mode.
+    // Folding (a convolution and its batch norm, for example) can change
+    // the last bits of a result. A deep copy is frozen: upstream freeze
+    // changes the attribute lists of the module it is given (a scripted
+    // LSTM would train no more), and the receiver stays as it was.
+    readonly func freeze() -> MlResult[MlScriptModule] {
+        return MlJitSupport.transform(self, 2, "MlScriptModule.freeze")
+    }
+
+    // A frozen copy with the inference passes of upstream
+    // torch::jit::optimize_for_inference; the module itself is left as it
+    // was.
+    readonly func optimize_for_inference() -> MlResult[MlScriptModule] {
+        return MlJitSupport.transform(self, 3, "MlScriptModule.optimize_for_inference")
+    }
+
+    // The module's class, as TorchScript names it
+    // ("__torch__.model.Model").
+    readonly func type_name() -> String {
+        return MlNative.script_type_name(self.owner.raw)
+    }
+
+    readonly func named_tensors(buffers: Bool, recurse: Bool) -> [MlNamedTensor] {
+        val (hs, names, code, message) = MlNative.script_named_tensors(self.owner.raw, buffers, recurse)
+        assert(code == 0, "MlScriptModule.named_tensors: {message}")
+        var out: [MlNamedTensor] = []
+        val ns = MlNnSupport.lines(names)
+        var i = 0
+        for h in hs {
+            out.push(MlNamedTensor(ns[i], MlSupport.adopt(h)))
+            i += 1
+        }
+        return out.take()
+    }
+
+    readonly func named_modules_of(recurse: Bool) -> [MlNamedScriptModule] {
+        val (hs, names, code, message) = MlNative.script_named_children(self.owner.raw, recurse)
+        assert(code == 0, "MlScriptModule.named_modules: {message}")
+        var out: [MlNamedScriptModule] = []
+        val ns = MlNnSupport.lines(names)
+        var i = 0
+        for h in hs {
+            out.push(MlNamedScriptModule(ns[i], MlJitSupport.adopt_module(h)))
+            i += 1
+        }
+        return out.take()
+    }
+}
+
+patch object Ml {
+    // Whether TorchScript's executor optimizes a method after its first
+    // runs (upstream torch::jit::setGraphExecutorOptimize): on by default.
+    // The optimized method can fuse operations, whose results can differ
+    // in the last bits from the first runs'; off, every run takes the
+    // first runs' path. For the whole process.
+    static func set_graph_executor_optimize(on: Bool) {
+        MlNative.set_graph_executor_optimize(on)
+    }
+
+    static func graph_executor_optimize() -> Bool {
+        return MlNative.graph_executor_optimize()
+    }
+}
+
+// Not part of the API.
+//iron:caps none
+object MlJitSupport {
+    static func plain(kind: Int, i: Int, f: Float, s: String, t: Int, op: String) -> MlIValue {
+        val (h, code, message) = MlNative.ivalue_new(kind, i, f, s, t)
+        assert(code == 0, "{op}: {message}")
+        return MlJitSupport.adopt(h)
+    }
+
+    static func adopt(h: Int) -> MlIValue {
+        return MlIValue(shared MlIValueOwner(h))
+    }
+
+    static func adopt_module(h: Int) -> MlScriptModule {
+        return MlScriptModule(shared MlScriptModuleOwner(h))
+    }
+
+    static func dict_items(v: MlIValue, op: String) -> MlResult[[MlIValuePair]] {
+        val (ks, vs, code, message) = MlNative.ivalue_dict_items(v.owner.raw)
+        if code != 0 {
+            val err: MlResult[[MlIValuePair]] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        var out: [MlIValuePair] = []
+        var i = 0
+        for k in ks {
+            out.push(MlIValuePair(MlJitSupport.adopt(k), MlJitSupport.adopt(vs[i])))
+            i += 1
+        }
+        val ok: MlResult[[MlIValuePair]] = MlResult.Ok(out.take())
+        return ok
+    }
+
+    static func raws(items: [MlIValue]) -> [Int] {
+        var out: [Int] = []
+        for v in items {
+            out.push(v.owner.raw)
+        }
+        return out
+    }
+
+    static func value(h: Int, code: Int, message: String, op: String) -> MlResult[MlIValue] {
+        if code != 0 {
+            val err: MlResult[MlIValue] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val ok: MlResult[MlIValue] = MlResult.Ok(MlIValue(shared MlIValueOwner(h)))
+        return ok
+    }
+
+    static func module(h: Int, code: Int, message: String, op: String) -> MlResult[MlScriptModule] {
+        if code != 0 {
+            val err: MlResult[MlScriptModule] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val ok: MlResult[MlScriptModule] = MlResult.Ok(MlScriptModule(shared MlScriptModuleOwner(h)))
+        return ok
+    }
+
+    static func transform(m: MlScriptModule, what: Int, op: String) -> MlResult[MlScriptModule] {
+        val (h, code, message) = MlNative.script_transform(m.owner.raw, what)
+        return MlJitSupport.module(h, code, message, op)
+    }
+
+    static func wrong_kind(v: MlIValue, want: String, op: String) -> MlResult[[MlIValue]] {
+        val err: MlResult[[MlIValue]] = MlResult.Err(MlError(MlErrorKind.Type, op, "the value is a {v.tag_kind()}, not a {want}"))
+        return err
+    }
+
+    static func elements(v: MlIValue, op: String) -> MlResult[[MlIValue]] {
+        val (hs, code, message) = MlNative.ivalue_elements(v.owner.raw)
+        if code != 0 {
+            val err: MlResult[[MlIValue]] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        var out: [MlIValue] = []
+        for h in hs {
+            out.push(MlIValue(shared MlIValueOwner(h)))
+        }
+        val ok: MlResult[[MlIValue]] = MlResult.Ok(out.take())
+        return ok
+    }
+}
+
+patch object MlNative {
+    static func ivalue_new(kind: Int, i: Int, f: Float, s: String, t: Int) -> (Int, Int, String) {}
+    static func ivalue_new_sequence(kind: Int, items: [Int]) -> (Int, Int, String) {}
+    static func ivalue_new_dict(keys: [Int], values: [Int]) -> (Int, Int, String) {}
+    static func ivalue_release(v: Int) {}
+    static func ivalue_kind(v: Int) -> Int {}
+    static func ivalue_describe(v: Int, what: Int) -> String {}
+    static func ivalue_scalar(v: Int, want: Int) -> (Int, Float, String, Int, String) {}
+    static func ivalue_tensor(v: Int) -> (Int, Int, String) {}
+    static func ivalue_elements(v: Int) -> ([Int], Int, String) {}
+    static func ivalue_dict_items(v: Int) -> ([Int], [Int], Int, String) {}
+    //iron:caps io
+    static func script_load(path: String, device_type: Int, device_index: Int) -> (Int, Int, String) {}
+    static func script_release(m: Int) {}
+    static func script_run_method(m: Int, name: String, inputs: [Int]) -> (Int, Int, String) {}
+    static func script_method_names(m: Int) -> (String, Int, String) {}
+    static func script_attr(m: Int, name: String, try_: Bool) -> (Int, Int, String) {}
+    static func script_setattr(m: Int, name: String, v: Int) -> (Int, String) {}
+    static func script_named_tensors(m: Int, buffers: Bool, recurse: Bool) -> ([Int], String, Int, String) {}
+    static func script_named_children(m: Int, recurse: Bool) -> ([Int], String, Int, String) {}
+    static func script_train(m: Int, on: Bool) -> (Int, String) {}
+    static func script_is_training(m: Int) -> Bool {}
+    static func script_to(m: Int, has_device: Bool, device_type: Int, device_index: Int, has_dtype: Bool, dtype: Int) -> (Int, String) {}
+    //iron:caps io
+    static func script_save(m: Int, path: String) -> (Int, String) {}
+    static func script_transform(m: Int, what: Int) -> (Int, Int, String) {}
+    static func script_type_name(m: Int) -> String {}
+    static func graph_executor_optimize() -> Bool {}
+    static func set_graph_executor_optimize(on: Bool) {}
+}
