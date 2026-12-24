@@ -1,0 +1,50 @@
+a list in an object behind a handle made here
+small 11
+big 22 big 10 with a name that is long enough for the heap
+empty
+drop 2
+a list in an element of a literal
+small 21
+big 42 big 20 with a name that is long enough for the heap
+empty
+drop 3
+an element of a literal of lists
+small 31
+empty
+drop 4
+drop 5
+a literal
+small 41
+empty
+wide 83
+drop 6
+drop 7
+an array of fixed size a call returns
+small 51
+wide 101
+drop 8
+drop 9
+no match in the body
+area 56
+area 111
+drop 10
+drop 11
+an array of interface values in a temporary
+area 61
+area 121
+drop 14
+drop 12
+drop 13
+a bounded vector in a temporary
+small 67
+drop 17
+drop 15
+drop 16
+an array of fixed size behind a handle a call returns
+small 71
+big 142 big 70 with a name that is long enough for the heap
+drop 18
+drop 19
+left by return: 81
+end 19
+drop 1

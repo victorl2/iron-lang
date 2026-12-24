@@ -7467,11 +7467,24 @@ that match is a value the function was given by value, a temporary
 index that is computed (`match ss[at(k)] { ... }`) or a field of a local
 read as one of its implementors.
 
-Not every such subject is lent yet. A part of a parameter of a lambda that
-is not an object given by value (a list, or an interface value read
-through the arm of a `match` on it) is still read into a copy of the bytes
-that is dropped when the match ends: a `nocopy` object in such a value is
-dropped a second time.<!-- /unreleased --><!-- released: Not every such subject is lent yet. A part of an optional narrowed by a
+A part of any other parameter of a lambda (a list, an interface value read
+through the arm of a `match` on it, a `nocopy` object) is lent as it is in
+a named function, and so is the subject of a `match` in a `defer` block of
+the body of a `for` loop.
+
+A `for` loop over a list or an array that is a part of a temporary, or
+that lies behind a handle a call returns (`for s in feed()` with `feed()`
+returning a `shared` list, `for s in make().row`), keeps the temporary
+until the loop is left when the elements cannot be copied, and reads them
+where they lie: each object in them is dropped once. The same holds for a
+list in a value built where the loop is written
+(`for s in (shared Bag(0)).rows`), for an array of fixed size that a call
+returns and for a literal.
+
+A value also cannot be copied when an implementor keeps the `nocopy`
+object in a list, a map or a set of its own (`object Row impl Group` with
+a field `xs: [Shape]`): a `match` on a place of such a type is lent the
+value in the same way.<!-- /unreleased --><!-- released: Not every such subject is lent yet. A part of an optional narrowed by a
 null check (`o.h.shape` with `o.h` optional), a part of an object or an
 enum that the function was given by value and a part of a parameter of a
 function value are still read into a copy of the bytes that is dropped

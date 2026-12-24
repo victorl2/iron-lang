@@ -486,3 +486,5 @@ tests/integration/operand_kept/stopped_lent_nocopy_implementor_object.iron | E03
 tests/integration/operand_kept/stopped_lent_nocopy_implementor_type_match.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_stage_view_lambda.iron | E0377 | correct-rejection
 tests/integration/type_match_lent/default_enum_param.iron | E0377 | correct-rejection
+tests/integration/type_match_lent/default_for_defer.iron | E0377 | correct-rejection
+tests/integration/type_match_lent/default_param_lambda_kinds.iron | E0377 | correct-rejection

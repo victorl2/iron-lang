@@ -1,0 +1,21 @@
+a global list; the round replaces every element before the block runs
+drop 2
+small 2
+drop 1
+big 20 big 9 with a name that is long enough for the heap
+big 20 big 9 with a name that is long enough for the heap
+big 20 big 9 with a name that is long enough for the heap
+a temporary list
+round
+small 21
+round
+wide 41
+round
+drop 3
+drop 4
+deferred small 31
+deferred wide 61
+drop 5
+drop 6
+a local list, left by return: 61
+end 6

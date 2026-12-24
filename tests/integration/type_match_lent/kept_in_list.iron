@@ -1,0 +1,203 @@
+var made: Int = 0
+nocopy object Token {
+    var n: Int
+    var id: Int
+    var xs: [String]
+    init(n: Int) {
+        made = made + 1
+        self.n = n
+        self.id = made
+        self.xs = ["a string of token {n} that is long enough for the heap"]
+    }
+    readonly func read() -> Int { return self.n + self.xs.len() }
+    drop { println("drop {self.id}") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) {
+        self.xs = [i, i + 1, i + 2]
+        self.name = "big {i} with a name that is long enough for the heap"
+    }
+    readonly func area() -> Int { return self.xs[0] + self.xs.len() }
+}
+object Wide impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var tok: Token
+    init(i: Int) {
+        self.a = i
+        self.b = i
+        self.c = i
+        self.d = i
+        self.e = i
+        self.f = i
+        self.tok = Token(i)
+    }
+    readonly func area() -> Int { return self.a + self.tok.read() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func make(k: Int, i: Int) -> Shape {
+    if k == 0 { return Small(i) }
+    if k == 1 { return Big(i) }
+    if k == 2 { return Wide(i) }
+    return Dot(i)
+}
+object Holder {
+    var sh: Shape
+    init(k: Int, i: Int) { self.sh = make(k, i) }
+    func swap(k: Int, i: Int) { self.sh = make(k, i) }
+}
+enum Slot { Empty, Full(Holder) }
+// A type match on a place whose value cannot be copied because one
+// implementor keeps the `nocopy` object in a list or in a map of its own
+// (#2433). The match was lent its subject only where an implementor holds
+// the object in a field; here it read a copy, which clones the list
+// element by element and the token with it as the bytes it is, and the
+// `drop` block ran for the copy and for the place. The subject is lent as
+// for the other kind (`iron_type_kept_nocopy_part`).
+interface Group {
+    readonly func count() -> Int
+}
+object Row impl Group {
+    var xs: [Shape]
+    init(i: Int) { self.xs = [make(0, i), make(1, i), make(2, i)] }
+    readonly func count() -> Int { return self.xs.len() }
+}
+object Table impl Group {
+    var m: Map[Int, Holder]
+    init(i: Int) {
+        self.m = Map()
+        self.m.put(1, Holder(0, i))
+        self.m.put(2, Holder(3, i))
+    }
+    readonly func count() -> Int { return self.m.len() }
+}
+object None impl Group {
+    readonly func count() -> Int { return 0 }
+}
+func group(j: Int, i: Int) -> Group {
+    if j == 0 { return Row(i) }
+    if j == 1 { return Table(i) }
+    return None()
+}
+object Top {
+    var g: Group
+    init(j: Int, i: Int) { self.g = group(j, i) }
+}
+var gg: Group = None()
+var gt: Top = Top(2, 0)
+var gl: [Group] = []
+var gm: Map[Int, Top] = Map()
+var gh: shared Top = shared Top(2, 0)
+func rep_global() { gg = None() }
+func rep_field() { gt.g = None() }
+func rep_elem() { gl[0] = None() }
+func rep_handle() { gh.g = None() }
+func shape(sh: Shape) {
+    match sh {
+        Small(sm) -> { println("small {sm.tok.read()}") }
+        Big(b) -> { println("big {b.xs[0] + b.xs[2]} {b.name}") }
+        Wide(w) -> { println("wide {w.a + w.tok.read()}") }
+        Dot(d) -> { println("dot {d.n}") }
+    }
+}
+func look(p: Top) {
+    match p.g {
+        Row(r) -> { for sh in r.xs { shape(sh) } }
+        Table(t) -> { println("table {t.m.len()} {t.m.get(1).sh.area()}") }
+        None(n) -> { println("none") }
+    }
+}
+
+func main() {
+    for j in range(3) {
+        println("a global, kind {j}")
+        gg = group(j, 10 + j)
+        match gg {
+            Row(r) -> {
+                rep_global()
+                for sh in r.xs { shape(sh) }
+            }
+            Table(t) -> {
+                rep_global()
+                println("table {t.m.len()} {t.m.get(1).sh.area()}")
+            }
+            None(n) -> { println("none") }
+        }
+        println("a field of a global, kind {j}")
+        gt = Top(j, 20 + j)
+        match gt.g {
+            Row(r) -> {
+                rep_field()
+                for sh in r.xs { shape(sh) }
+            }
+            Table(t) -> {
+                rep_field()
+                println("table {t.m.len()} {t.m.get(1).sh.area()}")
+            }
+            None(n) -> { println("none") }
+        }
+        println("an element, kind {j}")
+        gl.clear()
+        gl.push(group(j, 30 + j))
+        match gl[0] {
+            Row(r) -> {
+                rep_elem()
+                for sh in r.xs { shape(sh) }
+            }
+            Table(t) -> {
+                rep_elem()
+                println("table {t.m.len()} {t.m.get(1).sh.area()}")
+            }
+            None(n) -> { println("none") }
+        }
+        println("a field behind a handle, kind {j}")
+        gh.g = group(j, 40 + j)
+        match gh.g {
+            Row(r) -> {
+                rep_handle()
+                for sh in r.xs { shape(sh) }
+            }
+            Table(t) -> {
+                rep_handle()
+                println("table {t.m.len()} {t.m.get(1).sh.area()}")
+            }
+            None(n) -> { println("none") }
+        }
+        println("a field of a local, kind {j}")
+        var t0 = Top(j, 50 + j)
+        match t0.g {
+            Row(r) -> { for sh in r.xs { shape(sh) } }
+            Table(t) -> { println("table {t.m.len()} {t.m.get(1).sh.area()}") }
+            None(n) -> { println("none") }
+        }
+        println("what a map lends, kind {j}")
+        gm.put(j, Top(j, 60 + j))
+        match gm.get(j).g {
+            Row(r) -> { for sh in r.xs { shape(sh) } }
+            Table(t) -> { println("table {t.m.len()} {t.m.get(1).sh.area()}") }
+            None(n) -> { println("none") }
+        }
+        println("a parameter, kind {j}")
+        look(gt)
+        look(Top(j, 70 + j))
+    }
+    println("end {made}")
+}

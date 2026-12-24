@@ -1945,6 +1945,57 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 }
             }
 
+            /* A list or an array that is a part of a temporary, or that
+             * lies behind a temporary handle (`for s in get()` with a
+             * `shared` list, `for s in make().row`, `for s in grid()[0]`),
+             * whose elements cannot be copied: the loop keeps the temporary
+             * in a binding of a block of its own and runs over the part of
+             * that binding, as `val t = get()` followed by `for s in t`
+             * does (#2433). Read out of the temporary, the list was cloned
+             * or the bytes of the array were copied, the temporary was
+             * dropped, and what the loop then read owned each `nocopy`
+             * object, lock or `Box` of an element a second time, or not
+             * any more (#2664). Elements that can be copied are read out of
+             * a copy the loop owns, as before. */
+            if (!it_map && !it_set && iterable && iterable->type &&
+                iterable->type->kind == IRON_TYPE_ARRAY && iterable->type->array.elem &&
+                (iron_type_kept_nocopy_part(iterable->type->array.elem) ||
+                 iron_type_lent_part(iterable->type->array.elem)) &&
+                !iron_hir_expr_is_place(iterable)) {
+                IronHIR_Expr **owner = &iterable;
+                for (;;) {
+                    IronHIR_Expr *e = *owner;
+                    if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) owner = &e->field_access.object;
+                    else if (e->kind == IRON_HIR_EXPR_INDEX) owner = &e->index.array;
+                    else if (e->kind == IRON_HIR_EXPR_CAST) owner = &e->cast.value;
+                    else break;
+                    if (!*owner) break;
+                }
+                /* What is bound is a value of its own: the result of a
+                 * call, or a value that is built here (`(shared Bag(0)).l`,
+                 * `[mk(0), mk(1)][0]`). A list a call returns is the loop's
+                 * own as a temporary and is released by it; an array of fixed
+                 * size or a bounded vector keeps its elements in its bytes
+                 * and is bound as a part of a temporary is. */
+                IronHIR_Expr *root = *owner;
+                bool owned = root &&
+                    (iron_hir_expr_is_owned_temporary(root) || root->kind == IRON_HIR_EXPR_HEAP ||
+                     root->kind == IRON_HIR_EXPR_RC || root->kind == IRON_HIR_EXPR_CONSTRUCT ||
+                     root->kind == IRON_HIR_EXPR_ARRAY_LIT);
+                /* (A list written as a literal is bound as well: the loop
+                 * then keeps its variable as it does over a `val`.) */
+                bool inline_elems = iterable->type->array.size >= 0 || iterable->type->array.is_bounded ||
+                                    (root && root->kind == IRON_HIR_EXPR_ARRAY_LIT);
+                if (owned && (owner != &iterable || inline_elems) && root->type) {
+                    const char *on = for_temp_name(mod, "__for_owner", ctx->lift_counter++);
+                    Iron_Type *own_t = (*owner)->type;
+                    IronHIR_VarId ov = iron_hir_alloc_var(mod, on, own_t, false);
+                    loop_blk = iron_hir_block_create(mod);
+                    iron_hir_block_add_stmt(loop_blk, iron_hir_stmt_let(mod, ov, own_t, *owner, false, span));
+                    *owner = iron_hir_expr_ident(mod, ov, on, own_t, span);
+                }
+            }
+
             push_scope(ctx);
             declare_var(ctx, fs->var_name, loop_var);
             IronHIR_Block *body_blk = iron_hir_block_create(mod);
@@ -2013,7 +2064,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 subj = iron_hir_alloc_var(mod, subj_name, scrut_ty, false);
                 IronHIR_Expr *sv = lower_expr_hir(ctx, ms->subject);
                 IronHIR_Stmt *let = iron_hir_stmt_let(mod, subj, scrut_ty, sv, false, span);
-                if (iron_hir_expr_is_place(sv) && iron_type_nocopy_part(scrut_ty) &&
+                if (iron_hir_expr_is_place(sv) && iron_type_kept_nocopy_part(scrut_ty) &&
                     !iron_hir_map_get_lends(sv)) {
                     /* A value that cannot be copied, read where another
                      * owner keeps it (a field, an element, a global): the
