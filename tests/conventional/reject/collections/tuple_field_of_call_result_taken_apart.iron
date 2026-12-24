@@ -1,0 +1,27 @@
+// expect: E0286 every build
+// The tuple is a field of the report a call returns. Taking it apart
+// copies it out of the report, which then closes the sessions the new
+// bindings hold as well (#2611).
+nocopy object Session {
+    val id: Int
+    val peer: String
+    drop { println("close {self.id}") }
+}
+
+object Report {
+    val open: ([Session], Int)
+    val day: Int
+}
+
+func sessions_of(day: Int) -> [Session] {
+    var xs: [Session] = []
+    xs.push(Session(day, "peer number {day} of the trading desk"))
+    return xs
+}
+
+func report(day: Int) -> Report { return Report((sessions_of(day), 1), day) }
+
+func main() {
+    val (sessions, n) = report(3).open
+    println("{sessions.len()} {n}")
+}

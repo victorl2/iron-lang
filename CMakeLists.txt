@@ -3589,6 +3589,18 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 6
         PASS_REGULAR_EXPRESSION "view_part_matrix (OK|SKIPPED)")
 
+    # The matrix of #2611: what a tuple holds by how the tuple is reached,
+    # taken apart or copied with copy(). A nocopy object the value holds or
+    # keeps in a list, a map or a set has no copy: E0286. The cells that
+    # are accepted run under valgrind and drop each object once.
+    add_test(NAME test_tuple_apart_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/tuple_apart_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_tuple_apart_matrix PROPERTIES
+        LABELS "integration" TIMEOUT 1500 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "tuple_apart_matrix (OK|SKIPPED)")
+
     # The matrix of #2745: every method that changes a list by how the list
     # is reached, under a view that is read afterwards. The methods are read
     # out of borrow_builtins.c, so one that is added there needs a cell.

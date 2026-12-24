@@ -915,14 +915,28 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             if (vd->binding_count == 0) require_fresh_list(c, vd->init, vd->declared_type);
             else if (iron_report_lent_use(c->arena, c->diags, vd->init, "destructuring", "copy")) break;
             /* `val (a, b) = t` copies each element of a tuple that has an
-             * owner: a nocopy element would get a second one (#1313). A
-             * tuple that nothing else owns (`= f()`, `= mk().t`) moves. */
-            else if (vd->init && !field_of_temporary(vd->init) &&
+             * owner: a nocopy element would get a second one (#1313), and
+             * so would one the tuple keeps in a list, a map or a set, whose
+             * copy is made element by element (#2611). A tuple that nothing
+             * else owns (`= f()`) moves. A field of a call's result
+             * (`= mk().t`) is copied out of the result, which then drops
+             * what it holds: the same error, also for an interface value
+             * whose implementor keeps the nocopy part. */
+            else if (vd->init &&
                      (vd->init->kind == IRON_NODE_IDENT || vd->init->kind == IRON_NODE_FIELD_ACCESS ||
                       vd->init->kind == IRON_NODE_INDEX || iron_is_lending_getter(vd->init)) &&
-                     iron_type_held_nocopy_part(((Iron_ExprNode *)vd->init)->resolved_type))
-                require_fresh_nocopy(c, vd->init, false, "destructuring",
-                                     "take the tuple apart where it is made (`val (a, b) = f()`)");
+                     (field_of_temporary(vd->init)
+                          ? iron_type_kept_nocopy_part(((Iron_ExprNode *)vd->init)->resolved_type)
+                          : iron_type_held_nocopy_part(((Iron_ExprNode *)vd->init)->resolved_type))) {
+                const Iron_Type *tt = ((Iron_ExprNode *)vd->init)->resolved_type;
+                const Iron_Type *nc = iron_type_held_nocopy_part(tt);
+                if (!nc) nc = iron_type_kept_nocopy_part(tt);
+                iron_report_nocopy(c->diags, c->arena, vd->init, vd->init->span, false, nc,
+                                   "destructuring",
+                                   field_of_temporary(vd->init)
+                                       ? "bind the call's result first and read its parts in place"
+                                       : "take the tuple apart where it is made (`val (a, b) = f()`)");
+            }
             /* `val (a, b) = t` with t a binding, parameter, field or element
              * holding a list: the bindings would own the list t owns (a
              * parameter's list was freed by the callee, #670). A field of a

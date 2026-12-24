@@ -1,0 +1,25 @@
+// expect: E0286 every build
+// copy() of an object copies its map entry by entry. The sessions in it
+// are nocopy: the copy would close each of them a second time (#2611).
+nocopy object Session {
+    val id: Int
+    val peer: String
+    drop { println("close {self.id}") }
+}
+
+object Desk {
+    val sessions: Map[Int, Session]
+    val name: String
+}
+
+func open(i: Int) -> Map[Int, Session] {
+    var m: Map[Int, Session] = Map()
+    m.put(i, Session(i, "peer number {i} of the trading desk"))
+    return m
+}
+
+func main() {
+    val d = Desk(open(1), "front desk")
+    val backup = d.copy()
+    println("{d.sessions.len()} {backup.sessions.len()}")
+}
