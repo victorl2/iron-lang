@@ -9,6 +9,8 @@ accept/closures/pricer_adapters.iron rejected:on:E0377 #1540
 accept/closures/pricer_adapters.iron rejected:strict:E0377 #1540
 accept/collections/merge_accounts.iron rejected:on:E0377 #1540
 accept/collections/merge_accounts.iron rejected:strict:E0377 #1540
+accept/generated/closures_func.iron rejected:on:E0377 #2648
+accept/generated/closures_func.iron rejected:strict:E0377 #2648
 accept/objects/try_feed_session.iron rejected:on:E0376 #2062
 accept/objects/try_feed_session.iron rejected:strict:E0376 #2062
 accept/closures/pub_callback_field.iron rejected:default:E0280 #1835

@@ -69,11 +69,10 @@ func hold_after(q: func(func() -> Void) -> Void, x: shared Book, y: shared Book)
 func hold_other(q: func(func() -> Void) -> Void, x: shared Book, k: shared Counter) {
     q(func() { x.flush(func() { k.bump() }) })
 }
--- Given to a function value read out of a global.
-func hold_stored(x: shared Book, y: shared Book) {
-    val q = gq
-    q(func() { x.both(y) })
-}
+-- (Given to a function value read out of a global, with two objects: the
+-- rule of #2570 rejects it, since the function behind the value may hold a
+-- view of what the closure changes behind a handle. It is
+-- compile_fail/borrow/view_may_hold_closure_given_to_stored_value.iron.)
 -- Handed on with the parameters in the other order.
 func mid(q: func(func() -> Void) -> Void, x: shared Book, y: shared Book) { hold(q, y, x) }
 
@@ -89,7 +88,6 @@ func main() {
     hold_reads(run, a, b)
     hold_after(run, a, b)
     hold_other(run, a, gc)
-    hold_stored(a, b)
     mid(run, a, gb)
     println("{gb.count()} {a.count()} {b.count()} {gc.n} {a.notes.len()}")
 }

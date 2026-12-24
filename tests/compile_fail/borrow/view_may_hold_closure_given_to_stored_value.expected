@@ -1,0 +1,1 @@
+error[E0377]: cannot call `hold_stored` here: it gives this closure, which adds to or removes from `b.items`, to a function value read out of storage: the function behind the value may hold a view of `b.items` while it runs it

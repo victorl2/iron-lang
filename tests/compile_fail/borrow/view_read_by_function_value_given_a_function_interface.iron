@@ -1,0 +1,30 @@
+-- B3 (#2570): a function value whose function holds a view while it runs the
+-- function it is given: the call is in an implementation of an interface
+-- method, and the function value is what the method is given.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func nop() { }
+func apply(f: func() -> Void) {
+    val v = xs.view()
+    f()
+    println(v[0].upper())
+}
+func hand(g: func() -> Void) { apply(g) }
+func plain(g: func() -> Void) { g() }
+object K {
+    var h: func(func() -> Void) -> Void
+    init(h: func(func() -> Void) -> Void) { self.h = h }
+}
+interface Runner { func each(r: func(func() -> Void) -> Void) -> Void }
+object A impl Runner { init() { }
+  func each(r: func(func() -> Void) -> Void) -> Void { r(grow) } }
+object B impl Runner { init() { }
+  func each(r: func(func() -> Void) -> Void) -> Void { r(nop) } }
+//iron:borrow
+func main() {
+    var rs: [Runner] = [A(), B()]
+    for i in range(rs.len()) { rs[i].each(apply) }
+}

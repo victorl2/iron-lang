@@ -1,0 +1,29 @@
+-- B3 (#2570): a function value whose function holds a view while it runs the
+-- function it is given: a function value read out of a field is given
+-- another one.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func nop() { }
+func apply(f: func() -> Void) {
+    val v = xs.view()
+    f()
+    println(v[0].upper())
+}
+func hand(g: func() -> Void) { apply(g) }
+func plain(g: func() -> Void) { g() }
+object K {
+    var h: func(func() -> Void) -> Void
+    init(h: func(func() -> Void) -> Void) { self.h = h }
+}
+func go(r: func(func() -> Void) -> Void) { r(grow) }
+object K2 {
+    var h: func(func(func() -> Void) -> Void) -> Void
+    init(h: func(func(func() -> Void) -> Void) -> Void) { self.h = h }
+}
+//iron:borrow
+func main() { val k = K2(go)
+  val k1 = K(hand)
+  k.h(k1.h) }

@@ -1,0 +1,1 @@
+error[E0377]: cannot call `S.rename` here: it gives this closure, which replaces `gs.name`, to a function value read out of storage: the function behind the value may hold a view of `gs.name` while it runs it

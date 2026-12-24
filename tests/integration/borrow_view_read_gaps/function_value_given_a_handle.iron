@@ -1,0 +1,31 @@
+-- B3 (#2570), not followed (#2645): the function behind `k.h` is given a
+-- `shared` handle beside a lambda, and holds a view of a list behind the
+-- handle while it runs the lambda, which changes that list. The change is
+-- under a local handle the lambda captured, which is no Effect of `main`,
+-- and the hold is under a parameter of a function no call names.
+-- `holdh(b, func() { b.more() })` by name is E0377. Accepted, and the view
+-- is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+}
+func holdh(b: shared Book, f: func() -> Void) { b.flush(f) }
+object KH {
+    var h: func(shared Book, func() -> Void) -> Void
+    init(h: func(shared Book, func() -> Void) -> Void) { self.h = h }
+}
+//iron:borrow
+func main() {
+    val b = shared Book()
+    val k = KH(holdh)
+    k.h(b, func() { b.more() })
+}

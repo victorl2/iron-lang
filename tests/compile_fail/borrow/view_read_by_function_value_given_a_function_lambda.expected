@@ -1,0 +1,1 @@
+error[E0377]: cannot give this closure, which adds to or removes from `xs`, to a function value read out of storage: the function behind the value may hold a view of `xs` while it runs it

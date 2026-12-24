@@ -1,0 +1,18 @@
+-- B3 (#2570): a function value whose function holds a view while it runs the
+-- function it is given: the function value is a parameter of a lambda
+-- bound to a `val`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func apply(f: func() -> Void) {
+    val v = xs.view()
+    f()
+    println(v[0].upper())
+}
+//iron:borrow
+func main() {
+    val q = func(r: func(func() -> Void) -> Void) { r(grow) }
+    q(apply)
+}
