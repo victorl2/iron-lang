@@ -968,40 +968,12 @@ void ternary(torch::nn::Module *m, Call &c, Tensors &out) {
     out.push_back(as<Impl>(m).forward(c.in[0], c.in[1], c.in[2]));
 }
 
-// log_probs, targets, input_lengths, target_lengths. Upstream's kernel
-// reads log_probs at each target label without checking the label, so one
-// outside [0, classes) reads outside the tensor: it is refused here. Only
-// the labels the lengths count are looked at, as upstream ignores the
-// padding of a row.
+// log_probs, targets, input_lengths, target_lengths. A target label
+// outside the classes is refused, as by the operator (check_ctc_labels).
 void ctc_loss(torch::nn::Module *m, Call &c, Tensors &out) {
     c.plain();
     c.expect(4, 4);
-    const at::Tensor &log_probs = c.in[0], &targets = c.in[1], &lengths = c.in[3];
-    if (log_probs.dim() >= 1 && at::isIntegralType(targets.scalar_type(), false) &&
-        at::isIntegralType(lengths.scalar_type(), false) &&
-        (targets.dim() == 1 || targets.dim() == 2)) {
-        int64_t classes = log_probs.size(-1);
-        at::Tensor t = targets.detach().to(at::kCPU, at::kLong).contiguous();
-        at::Tensor n = lengths.detach().to(at::kCPU, at::kLong).reshape({-1}).contiguous();
-        const int64_t *labels = t.data_ptr<int64_t>();
-        const int64_t *counts = n.data_ptr<int64_t>();
-        auto check = [&](const int64_t *row, int64_t have, int64_t want) {
-            for (int64_t k = 0; k < std::min(have, std::max<int64_t>(want, 0)); k++)
-                if (row[k] < 0 || row[k] >= classes)
-                    throw ArgumentError{"CTCLoss: the target label " + std::to_string(row[k]) +
-                                        " is outside [0, " + std::to_string(classes) + ")"};
-        };
-        if (t.dim() == 2) {
-            for (int64_t r = 0; r < std::min<int64_t>(t.size(0), n.numel()); r++)
-                check(labels + r * t.size(1), t.size(1), counts[r]);
-        } else {
-            int64_t at_label = 0;
-            for (int64_t r = 0; r < n.numel() && at_label < t.numel(); r++) {
-                check(labels + at_label, t.numel() - at_label, counts[r]);
-                at_label += std::max<int64_t>(counts[r], 0);
-            }
-        }
-    }
+    check_ctc_labels("CTCLoss: ", c.in[0], c.in[1], c.in[3]);
     out.push_back(as<torch::nn::CTCLossImpl>(m).forward(c.in[0], c.in[1], c.in[2], c.in[3]));
 }
 

@@ -768,11 +768,11 @@ IronMlStatus iron_ml_op_crow_indices_copy_out(const IronMlTensor *self_, const I
 }
 
 IronMlStatus iron_ml_op_ctc_loss_intlist(const IronMlTensor *log_probs, const IronMlTensor *targets, const int64_t *input_lengths, int64_t input_lengths_len, const int64_t *target_lengths, int64_t target_lengths_len, int64_t blank, int64_t reduction, int32_t zero_infinity, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::ctc_loss_IntList::call(tensor_ref(log_probs, "log_probs"), tensor_ref(targets, "targets"), int_list(input_lengths, input_lengths_len), int_list(target_lengths, target_lengths_len), blank, reduction, (zero_infinity != 0))); });
+    return produce(out, message, [&] { return at::Tensor((check_ctc_loss(tensor_ref(log_probs, "log_probs"), tensor_ref(targets, "targets"), int_list(input_lengths, input_lengths_len), int_list(target_lengths, target_lengths_len), blank, reduction, (zero_infinity != 0)), at::_ops::ctc_loss_IntList::call(tensor_ref(log_probs, "log_probs"), tensor_ref(targets, "targets"), int_list(input_lengths, input_lengths_len), int_list(target_lengths, target_lengths_len), blank, reduction, (zero_infinity != 0)))); });
 }
 
 IronMlStatus iron_ml_op_ctc_loss_tensor(const IronMlTensor *log_probs, const IronMlTensor *targets, const IronMlTensor *input_lengths, const IronMlTensor *target_lengths, int64_t blank, int64_t reduction, int32_t zero_infinity, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::ctc_loss_Tensor::call(tensor_ref(log_probs, "log_probs"), tensor_ref(targets, "targets"), tensor_ref(input_lengths, "input_lengths"), tensor_ref(target_lengths, "target_lengths"), blank, reduction, (zero_infinity != 0))); });
+    return produce(out, message, [&] { return at::Tensor((check_ctc_loss(tensor_ref(log_probs, "log_probs"), tensor_ref(targets, "targets"), tensor_ref(input_lengths, "input_lengths"), tensor_ref(target_lengths, "target_lengths"), blank, reduction, (zero_infinity != 0)), at::_ops::ctc_loss_Tensor::call(tensor_ref(log_probs, "log_probs"), tensor_ref(targets, "targets"), tensor_ref(input_lengths, "input_lengths"), tensor_ref(target_lengths, "target_lengths"), blank, reduction, (zero_infinity != 0)))); });
 }
 
 IronMlStatus iron_ml_op_cudnn_affine_grid_generator(const IronMlTensor *theta, int64_t N, int64_t C, int64_t H, int64_t W, IronMlTensor **out, char **message) {

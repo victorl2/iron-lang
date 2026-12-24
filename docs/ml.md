@@ -528,6 +528,26 @@ tuple holding a list can be taken apart only where it is made (manual
 2.4). An in-place or out overload returns the tensor it wrote (the same
 storage).
 
+<!-- unreleased -->
+### Checked arguments
+
+An operator gets the arguments as LibTorch's kernels take them, and
+LibTorch's own checks report a bad one. Where a kernel uses an argument as
+an index without checking it, the bridge checks it before the call (a
+`check` line of `src/ml/gen/policy.txt`). LibTorch's CTC kernels read
+`log_probs` at each target label, so a target label of
+`Ml.ctc_loss_tensor`, `Ml.ctc_loss_intlist` or `MlCTCLoss` outside
+`[0, classes)` (the size of the last dimension of `log_probs`) is an
+`InvalidArgument` error that names the label, where native LibTorch
+reads outside the tensor (a loss computed from other memory, or a
+crash). The labels a row's target length does not count are padding and
+are not looked at, as upstream ignores them. The other losses that take
+class indices (`nll_loss`, `nll_loss2d`, `cross_entropy_loss`,
+`multi_margin_loss`, `multilabel_margin_loss`, their forms and their
+modules) refuse a label outside the classes in LibTorch itself, as an
+`Index` or `Torch` error.
+<!-- /unreleased -->
+
 ### Inventory and coverage
 
 `src/ml/gen/inventory.tsv` lists every overload LibTorch 2.15.0 registers
@@ -1714,7 +1734,10 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   step as `amp_pytorch.py` does and must equal what PyTorch 2.15.0 printed
   (`amp_pytorch.out`; `gpu/amp_pytorch_cuda.out` on `cuda:0`), and
   `amp.iron checks` the scaler's errors, copies, checkpoints and the early
-  exits from a region;<!-- /unreleased -->
+  exits from a region;
+  `class_labels.iron` passes target labels outside the classes to the
+  CTC operators and module (refused, padding ignored) and to the other
+  losses that take class indices;<!-- /unreleased -->
 - `test_ml_backend_asan`: the same programs under AddressSanitizer, with
   leak checking on;
 - `test_ml_backend_tsan`: `data_workers.iron` and `hook_threads.iron` under

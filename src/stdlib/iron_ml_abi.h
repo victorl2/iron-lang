@@ -46,7 +46,10 @@
  * 13 and 14 were used by packages built from branches. 17 adds the
  * CUDA memory counters (#2498); 16 was used by packages built from its
  * branch. 19 adds the gradient scaler and the options of an autocast
- * region (#2814); 18 is taken by the branch of #2811. */
+ * region (#2814); 18 is taken by the branch of #2811. 22 refuses a CTC
+ * target label outside the classes of log_probs (#2844), and a program
+ * built for it must not get a bridge that reads outside the tensor for
+ * one; 20 and 21 are taken by the branches of #2811 and #2815. */
 
 #include <stdint.h>
 
@@ -54,7 +57,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 19
+#define IRON_ML_ABI_VERSION 22
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
