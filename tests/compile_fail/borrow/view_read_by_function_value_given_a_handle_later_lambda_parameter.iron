@@ -1,0 +1,32 @@
+-- B3 (#2645): a lambda that runs later gives its parameter, a handle, and a
+-- function to a function value, both parameters of the function that
+-- returns it.
+-- `holdh(b, func() { b.more() })` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var title: String
+    init() {
+        self.items = [name(30), name(31)]
+        self.title = name(3)
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+}
+func holdh(b: shared Book, f: func() -> Void) { b.flush(f) }
+//iron:borrow
+func bind(h: func(shared Book, func() -> Void) -> Void, f: func() -> Void) -> func(shared Book) -> Void {
+    return func(x: shared Book) { h(x, f) }
+}
+func main() {
+    val b = shared Book()
+    val c = bind(holdh, func() { b.more() })
+    c(b)
+}

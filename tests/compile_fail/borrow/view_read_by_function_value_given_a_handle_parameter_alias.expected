@@ -1,0 +1,1 @@
+error[E0377]: cannot give `holdh` here: `go` gives it this closure, which adds to or removes from `b.items`, while `holdh` holds a view of it

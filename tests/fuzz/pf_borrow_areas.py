@@ -252,6 +252,9 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
   viewgivenfn `viewread` with the view held by a function that runs a
            function it is given, reached through a function value (#2570).
            See area_viewgivenfn.
+  viewbeside a function value that is given a `shared` handle beside a
+           function, with the view of what lies behind the handle held by
+           the function behind the value (#2645). See area_viewbeside.
 
   elemunpinned a loop over an array of fixed size or a bounded vector
            (as a global, in a global object, in an element of a list) whose
@@ -5317,6 +5320,326 @@ def area_viewgivenfn(g):
     (`stored`). The near miss `idle` gives a function that changes nothing.
     See area_viewread."""
     return area_viewread(g, routes='given')
+
+
+def area_viewbeside(g):
+    """A function value that is given a `shared` handle beside a function,
+    with a view of what lies behind the handle held by the function behind
+    the value while it runs that function (#2645). A view is not taken
+    through a handle (E0370), so it is taken in a method of the object.
+
+    `src` is what the view is of: a list field (`list`), the bytes of a
+    String field (`text`), a list in an object in a field (`nested`).
+    `hr` is how the holder is reached: the function value is a parameter of
+    the function that makes the call (`param`) or of one further up
+    (`chain`), is read out of a field, a list, a `var` or the result of a
+    call (`field`, `elem`, `var`, `result`), is a parameter that is given
+    one read out of a field (`param_stored`); or the holder is what is
+    given, to a function that gives it the handle and a lambda (`giver`),
+    which may itself be read out of a field (`giver_stored`) and may make
+    the handle (`holder_stored`, and `giver_only` with the giver a
+    parameter); or the call is in a lambda that runs later, with the handle
+    its parameter (`later`); or the handle is a global that reaches the
+    call as a parameter of the function that names the holder
+    (`through`); or the holder is bound to a `val` in a function that
+    hands its own handle and function parameter to it (`val`); or the
+    holder gives its view to the function it runs, a lambda written at the
+    call (`giveview`) or one that runs a function parameter of the function
+    around it (`giveview_param`). `hk` is the handle: a local, a second
+    name of one (`alias`), a global, a parameter, one made by the function
+    that makes the call (`made`). `gk` is what is given: a `lambda`, one
+    `bound` to a `val`, a lambda that gives the handle to a function that
+    changes behind it (`lambda_fn`), a function by name that changes
+    behind a global handle (`named`), a function the function around the
+    call was given (`param`).
+
+    Near misses: what is given changes another object (`other`), only reads
+    (`read`), changes a number behind the handle (`inplace`) or nothing
+    (`idle`); the holder reads the view before it runs the function
+    (`before`) or holds none (`plain`); for a holder that gives its view,
+    the lambda reads the view before the change or not at all. Exact where a caller names the
+    holder. A function value read out of storage is taken to hold a view
+    of everything behind the handle it is given, and a function that holds
+    a view behind a handle it is given while it runs a function it is given
+    is not given to one at all: those near misses are rejected and run
+    clean (`g.stale_only`)."""
+    g.family = 'elemwrite'
+    src = g.pick('list', 'list', 'text', 'nested')
+    hr = g.pick('param', 'param', 'chain', 'field', 'field', 'elem', 'var', 'result',
+                'param_stored', 'giver', 'giver_stored', 'holder_stored', 'giver_only', 'later',
+                'through')
+    hk = g.pick('local', 'local', 'alias', 'global', 'param', 'made')
+    gk = g.pick('lambda', 'lambda', 'bound', 'lambda_fn', 'named', 'param')
+    near = g.pick(None, None, None, None, None, None, 'other', 'read', 'inplace', 'idle',
+                  'before', 'plain')
+    stored = hr in ('field', 'elem', 'var', 'result')
+    givers = hr in ('giver', 'giver_stored', 'holder_stored', 'giver_only')
+    # what the shapes allow
+    if hr == 'later':
+        gk = 'param'
+        hk = g.pick('local', 'alias', 'global')
+    if hr == 'through':
+        gk = 'named'
+    if givers:
+        gk = 'lambda'
+        hk = 'made' if hr in ('holder_stored', 'giver_only') else g.pick('local', 'global')
+        if near == 'other':
+            near = 'read'
+    elif hr == 'chain':
+        gk = 'param'
+    if not givers:
+        if gk == 'named':
+            hk = 'global'
+        if hk == 'made':
+            # only the function that makes the handle can change behind it
+            if gk == 'param':
+                gk = 'lambda'
+            if stored or hr == 'param_stored':
+                hr = 'param'
+                stored = False
+        if hk == 'param' and (stored or gk == 'param'):
+            hk = 'local'
+        if stored and gk == 'param':
+            gk = 'lambda'
+    # Three more routes, drawn from a copy of the stream, so the programs
+    # of the other seeds are the ones they were before it was drawn.
+    side = random.Random()
+    side.setstate(g.rng.getstate())
+    twist = side.choice((None, None, None, None, None, 'val', 'giveview', 'giveview_param'))
+    if twist:
+        hr = twist
+        stored = False
+        givers = False
+        if hk in ('param', 'made'):
+            hk = 'local'
+        if gk == 'param' or twist == 'giveview':
+            gk = 'lambda'
+        if gk == 'named':
+            hk = 'global'
+        if twist != 'val' and src == 'text':
+            src = 'list'
+    g.tag('viewbeside', hr, hk, gk, src, near or 'breaks')
+
+    ft = 'func() -> Void'
+    ht = f'func(shared VHBook, {ft}) -> Void'
+    take, read, change = {
+        'list': ('self.items.view()', 'println(v[0].upper())',
+                 'for k in range(64) {\n            self.items.push(vhname(k))\n        }'),
+        'text': ('self.title.bytes()', 'println("{v[0]}")', 'self.title = vhname(4)'),
+        'nested': ('self.inner.rows.view()', 'println(v[0].upper())', 'self.inner = VHInner(5)'),
+    }[src]
+    top(g, 'func vhname(i: Int) -> String {\n'
+           '    return "name number {i} long enough for the heap"\n}')
+    top(g, 'object VHInner {\n    var rows: [String]\n    init(i: Int) {\n'
+           '        self.rows = [vhname(i), vhname(i + 1)]\n    }\n}')
+    flush = ['        val v = ' + take]
+    if near == 'before':
+        flush += ['        ' + read, '        f()']
+    else:
+        flush += ['        f()', '        ' + read]
+    top(g, 'object VHBook {\n    var items: [String]\n    var title: String\n'
+           '    var inner: VHInner\n    var count: Int\n    init() {\n'
+           '        self.items = [vhname(30), vhname(31)]\n        self.title = vhname(3)\n'
+           '        self.inner = VHInner(1)\n        self.count = 0\n    }\n'
+           f'    func flush(f: {ft}) {{\n' + '\n'.join(flush) + '\n    }\n'
+           + (f'    func give(f: func(View[String]) -> Void) {{\n        val v = {take}\n'
+              '        f(v)\n    }\n' if hr in ('giveview', 'giveview_param') else '') +
+           f'    func change() {{\n        {change}\n    }}\n'
+           '    func bump() {\n        self.count += 1\n    }\n'
+           '    func peek() {\n        println("{self.items.len()} {self.count}")\n    }\n}')
+    if near == 'plain':
+        top(g, f'func vhhold(b: shared VHBook, f: {ft}) {{\n    f()\n    b.peek()\n}}')
+    else:
+        top(g, f'func vhhold(b: shared VHBook, f: {ft}) {{\n    b.flush(f)\n}}')
+    top(g, f'func vhplain(b: shared VHBook, f: {ft}) {{\n    f()\n    b.peek()\n}}')
+    top(g, 'func vhchg(b: shared VHBook) {\n    b.change()\n}')
+    if hk == 'global' or gk == 'named':
+        top(g, 'val vhg: shared VHBook = shared VHBook()')
+        top(g, 'val vhg2: shared VHBook = shared VHBook()')
+
+    far = []
+
+    def does(name):
+        """What the function that is given does, with the handle `name`."""
+        if near == 'other':
+            if name == 'vhg':
+                far.append(True)
+            return 'vhg2.change()' if name == 'vhg' else 'vhc.change()'
+        if near == 'read':
+            return f'{name}.peek()'
+        if near == 'inplace':
+            return f'{name}.bump()'
+        if near == 'idle':
+            return 'println("idle")'
+        return f'vhchg({name})' if gk == 'lambda_fn' else f'{name}.change()'
+
+    def given(name, pre):
+        """The function argument, written where the handle is `name`."""
+        if gk == 'named':
+            top(g, 'func vhwork() {\n    ' + does('vhg') + '\n}')
+            return 'vhwork'
+        if gk == 'bound':
+            pre.line('val vhf = func() {\n    ' + does(name) + '\n}')
+            return 'vhf'
+        return 'func() {\n    ' + does(name) + '\n}'
+
+    b = Body()
+    # the handle where the program starts, and its second name
+    if hk in ('local', 'alias', 'param'):
+        b.line('val vhb = shared VHBook()')
+    if hk == 'alias':
+        b.line('val vhb2 = vhb')
+    if near == 'other' and hk != 'global':
+        b.line('val vhc = shared VHBook()')
+    mine = 'vhg' if hk == 'global' else 'vhb'
+    second = 'vhb2' if hk == 'alias' else mine
+    if givers:
+        # the holder is what is given, and the giver changes behind the
+        # handle it hands it
+        gt = f'func(shared VHBook, {ht}) -> Void'
+        if hr in ('holder_stored', 'giver_only'):
+            mt = f'func({ht}) -> Void'
+            top(g, f'func vhmk(h: {ht}) {{\n    val b = shared VHBook()\n    h(b, func() {{\n'
+                   f'        {does("b")}\n    }})\n}}')
+            if hr == 'giver_only':
+                top(g, f'func vhgg(m: {mt}) {{\n    m(vhhold)\n}}')
+                b.line('vhgg(vhmk)')
+            else:
+                top(g, f'object VHKeep3 {{\n    var h: {mt}\n    init(h: {mt}) {{\n'
+                       '        self.h = h\n    }\n}')
+                b.line('val vhk3 = VHKeep3(vhmk)')
+                b.line('vhk3.h(vhhold)')
+        else:
+            top(g, f'func vhgiver(b: shared VHBook, h: {ht}) {{\n    h(b, func() {{\n'
+                   f'        {does("b")}\n    }})\n}}')
+            if hr == 'giver':
+                top(g, f'func vhgo2(r: {gt}, b: shared VHBook) {{\n    r(b, vhhold)\n}}')
+                b.line(f'vhgo2(vhgiver, {mine})')
+            else:
+                top(g, f'object VHKeep2 {{\n    var h: {gt}\n    init(h: {gt}) {{\n'
+                       '        self.h = h\n    }\n}')
+                b.line('val vhk2 = VHKeep2(vhgiver)')
+                b.line(f'vhk2.h({mine}, vhhold)')
+    elif stored:
+        if hr == 'field':
+            top(g, f'object VHKeep {{\n    var h: {ht}\n    init(h: {ht}) {{\n'
+                   '        self.h = h\n    }\n}')
+            b.line('val vhk = VHKeep(vhhold)')
+            value = 'vhk.h'
+        elif hr == 'elem':
+            b.line(f'val vhs: [{ht}] = [vhhold]')
+            value = 'vhs[0]'
+        elif hr == 'var':
+            b.line(f'var vhv: {ht} = vhplain')
+            b.line('vhv = vhhold')
+            value = 'vhv'
+        else:
+            top(g, f'func vhpick() -> {ht} {{\n    return vhhold\n}}')
+            value = 'vhpick()'
+        fn = given(second, b)
+        b.line(f'{value}({mine}, {fn})')
+    elif hr == 'later':
+        # the call is in a lambda that runs later: its parameter is the
+        # handle, and the function is one the function around it was given
+        top(g, f'func vhgo(r: {ht}, b: shared VHBook, f: {ft}) {{\n    r(b, f)\n}}')
+        top(g, f'func vhbind(f: {ft}) -> func(shared VHBook) -> Void {{\n'
+               '    return func(x: shared VHBook) {\n        vhgo(vhhold, x, f)\n    }\n}')
+        fn = given(second, b)
+        b.line(f'val vhl = vhbind({fn})')
+        b.line(f'vhl({mine})')
+    elif hr == 'val':
+        top(g, f'func vhw(x: shared VHBook, f: {ft}) {{\n    val vhh = vhhold\n    vhh(x, f)\n}}')
+        fn = given(second, b)
+        b.line(f'vhw({mine}, {fn})')
+    elif hr in ('giveview', 'giveview_param'):
+        vt = 'func(View[String]) -> Void'
+        top(g, f'func vhshow(b: shared VHBook, f: {vt}) {{\n    b.give(f)\n}}')
+        top(g, f'func vhgov(r: func(shared VHBook, {vt}) -> Void, b: shared VHBook, f: {vt}) {{\n'
+               '    r(b, f)\n}')
+        act = does(second) if hr == 'giveview' else 'g()'
+        if near == 'before':
+            steps = [read, act]
+        elif near == 'plain':
+            steps = [act]
+        else:
+            steps = [act, read]
+        if hr == 'giveview':
+            b.line(f'vhgov(vhshow, {mine}, func(v: View[String]) {{\n    '
+                   + '\n    '.join(steps) + '\n})')
+        else:
+            top(g, f'func vhz(x: shared VHBook, g: {ft}) {{\n'
+                   '    vhgov(vhshow, x, func(v: View[String]) {\n        '
+                   + '\n        '.join(steps) + '\n    })\n}')
+            fn = given(second, b)
+            b.line(f'vhz({mine}, {fn})')
+    elif hr == 'through':
+        top(g, f'func vhgo(r: {ht}, b: shared VHBook, f: {ft}) {{\n    r(b, f)\n}}')
+        fn = given('vhg', b)
+        top(g, f'func vhwith(x: shared VHBook) {{\n    vhgo(vhhold, x, {fn})\n}}')
+        b.line('vhwith(vhg)')
+    else:
+        # the function value is a parameter of `vhgo`
+        inner = Body()
+        if hk == 'made':
+            inner.line('val b = shared VHBook()')
+            if near == 'other':
+                inner.line('val vhc = shared VHBook()')
+            fn = given('b', inner)
+            inner.line(f'r(b, {fn})')
+            top(g, f'func vhgo(r: {ht}) {{\n' + '\n'.join(inner.lines) + '\n}')
+            call = 'vhgo({R})'
+        elif gk == 'param':
+            inner.line('r(b, f)')
+            top(g, f'func vhgo(r: {ht}, b: shared VHBook, f: {ft}) {{\n'
+                   + '\n'.join(inner.lines) + '\n}')
+            fn = given(second, b)
+            call = f'vhgo({{R}}, {mine}, {fn})'
+            if hr == 'chain':
+                top(g, f'func vhmid(q: {ht}, b: shared VHBook, f: {ft}) {{\n'
+                       '    vhgo(q, b, f)\n}')
+                call = f'vhmid({{R}}, {mine}, {fn})'
+        else:
+            # the lambda is written in `vhgo`, on its parameter
+            if near == 'other' and gk != 'named':
+                inner.line('val vhc = shared VHBook()')
+            fn = given('vhg' if gk == 'named' else 'b', inner)
+            inner.line(f'r(b, {fn})')
+            top(g, f'func vhgo(r: {ht}, b: shared VHBook) {{\n' + '\n'.join(inner.lines) + '\n}')
+            call = f'vhgo({{R}}, {mine})'
+        if hr == 'param_stored':
+            top(g, f'object VHKeep {{\n    var h: {ht}\n    init(h: {ht}) {{\n'
+                   '        self.h = h\n    }\n}')
+            b.line('val vhk = VHKeep(vhhold)')
+            b.line(call.replace('{R}', 'vhk.h'))
+        else:
+            b.line(call.replace('{R}', 'vhhold'))
+    b.line('println("done")')
+
+    harmless_given = near in ('other', 'read', 'inplace', 'idle')
+    harmless_holder = near in ('before', 'plain')
+    if hr in ('giver_stored', 'holder_stored'):
+        # the holder is given to a function value read out of storage: not
+        # at all when it holds a view behind a handle while it runs what it
+        # is given
+        g.safe = harmless_holder
+    elif hr == 'later':
+        # the lambda is read with what the function around it was given;
+        # only a change of another global is taken for one of the handle
+        g.safe = near is not None and not far
+    elif stored or hr == 'param_stored':
+        # everything behind the handle is taken to be held; a change of a
+        # global is one the function behind the value may hold a view of
+        # by itself (#2570)
+        g.safe = harmless_given and not far
+    else:
+        g.safe = near is not None
+    coarse = near is not None and not g.safe
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    g.loop_stops = False
+    g.stale_only = coarse
+    return b
 
 
 def area_elemunpinned(g):
@@ -11157,6 +11480,7 @@ OWN['viewlater'] = area_viewlater
 OWN['viewgiven'] = area_viewgiven
 OWN['viewfn'] = area_viewfn
 OWN['viewgivenfn'] = area_viewgivenfn
+OWN['viewbeside'] = area_viewbeside
 OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum

@@ -6339,6 +6339,62 @@ func main() {
 }
 ```
 
+A function value may be given a `shared` handle beside the function. The
+function behind it can then hold a view of what lies behind the handle,
+taken in a method of the object, while it runs the function. Where a
+caller names the function for a parameter, the call is read as that
+function's call with the handle and the function it is given: with
+`func each(run: func(shared Book, func() -> Void) -> Void, b: shared
+Book, f: func() -> Void) { run(b, f) }`, `each(walk, book, refresh)` is
+`E0377` when `walk(book, refresh)` is. A function value whose function
+the code cannot see is taken to hold a view of everything behind the
+handle it is given: a closure given beside the handle that adds to,
+removes from or replaces a list or a String behind it is `E0377`, and a
+closure that only reads it, changes a number in it or changes another
+object is accepted. A function that holds a view behind a handle it is
+given while it runs a function it is given is not given to such a value,
+which could give it any handle and any function. In a closure that is
+kept and runs later, a function parameter is such a value too: no caller
+is asked which function it is when the closure runs.
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+object Book {
+    var orders: [String]
+    init() {
+        self.orders = ["buy 100 at 101.25", "sell 50 at 101.50"]
+    }
+    func each(f: func() -> Void) {
+        val seen = self.orders.view()
+        f()
+        println(seen[0])
+    }
+    func add(line: String) {
+        self.orders.push(line)
+    }
+}
+
+func walk(b: shared Book, f: func() -> Void) {
+    b.each(f)
+}
+
+object Hooks {
+    var on_tick: func(shared Book, func() -> Void) -> Void
+    init(h: func(shared Book, func() -> Void) -> Void) {
+        self.on_tick = h
+    }
+}
+
+//iron:borrow
+func main() {
+    val book = shared Book()
+    val hooks = Hooks(walk)
+    hooks.on_tick(book, func() {
+        book.add("buy 10 at 101.30")
+    })
+}
+```
+
 <!-- doctest-expect-error: E0377 -->
 ```iron
 var quotes: [String] = ["bid 101.25 for 300 shares", "ask 101.50 for 200 shares"]

@@ -1,0 +1,25 @@
+-- B3 (#2645): the view is of the bytes of a String behind the handle, which the lambda assigns.
+-- `holdh(b, func() { b.more() })` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Doc {
+    var title: String
+    init() { self.title = name(7) }
+    func show(f: func() -> Void) {
+        val v = self.title.bytes()
+        f()
+        println("{v[0]}")
+    }
+    func rename() { self.title = name(9) }
+}
+func holdt(d: shared Doc, f: func() -> Void) { d.show(f) }
+object KD {
+    var h: func(shared Doc, func() -> Void) -> Void
+    init(h: func(shared Doc, func() -> Void) -> Void) { self.h = h }
+}
+//iron:borrow
+func main() {
+    val d = shared Doc()
+    val k = KD(holdt)
+    k.h(d, func() { d.rename() })
+}

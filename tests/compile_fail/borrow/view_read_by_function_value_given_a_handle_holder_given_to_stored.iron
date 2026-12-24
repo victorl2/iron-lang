@@ -1,0 +1,36 @@
+-- B3 (#2645): the holder is given to a function value read out of a field, and the
+-- function behind that makes a handle and gives the holder the handle and
+-- a lambda that changes behind it.
+-- `holdh(b, func() { b.more() })` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var title: String
+    init() {
+        self.items = [name(30), name(31)]
+        self.title = name(3)
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+}
+func holdh(b: shared Book, f: func() -> Void) { b.flush(f) }
+func make(h: func(shared Book, func() -> Void) -> Void) {
+    val b = shared Book()
+    h(b, func() { b.more() })
+}
+object KM {
+    var h: func(func(shared Book, func() -> Void) -> Void) -> Void
+    init(h: func(func(shared Book, func() -> Void) -> Void) -> Void) { self.h = h }
+}
+//iron:borrow
+func main() {
+    val k = KM(make)
+    k.h(holdh)
+}

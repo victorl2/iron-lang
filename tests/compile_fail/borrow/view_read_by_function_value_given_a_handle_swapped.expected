@@ -1,0 +1,1 @@
+error[E0377]: cannot give `hold2` here: `go2` gives it this closure, which adds to or removes from `a.items`, while `hold2` holds a view of it

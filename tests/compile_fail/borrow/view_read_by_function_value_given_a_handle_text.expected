@@ -1,0 +1,1 @@
+error[E0377]: cannot give this closure, which replaces `d.title`, to a function value read out of storage that is given `d` as well: the function behind the value may hold a view of `d.title` while it runs it

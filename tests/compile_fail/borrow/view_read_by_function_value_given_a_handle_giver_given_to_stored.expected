@@ -1,0 +1,1 @@
+error[E0377]: cannot give `giver` to a function value read out of storage: it hands a function on to a function it is given, and what the function behind the value gives it may be one that holds a view of what that changes
