@@ -2378,6 +2378,85 @@ static void emit_receiver_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
     emit_place_addr(sb, fn, ctx, vid, use_block_id, false);
 }
 
+/* The type of the bytes a guard of a lent value is taken on
+ * (`$lent_guard(place, key)`, #2390): that of `place`, and for a place
+ * that is the object behind a `shared` handle or a pointer, which the
+ * handle names (#2580), that of the object. `*behind_rc`: the handle is a
+ * `shared` one, whose value is the address of the object. */
+static Iron_Type *emit_lent_guard_type(IronLIR_Func *fn, IronLIR_ValueId place, bool *behind_rc) {
+    Iron_Type *gt = emit_get_value_type(fn, place);
+    *behind_rc = false;
+    if (gt && gt->kind == IRON_TYPE_RC && gt->rc.inner) {
+        *behind_rc = true;
+        return gt->rc.inner;
+    }
+    if (gt && gt->kind == IRON_TYPE_PTR && gt->ptr.pointee) return gt->ptr.pointee;
+    return gt;
+}
+
+/* The read of the element of a list that may be kept in columns which the
+ * guarded place `v` is, or lies in through fields: NULL for any other
+ * place. `*whole`: the place is the element itself. */
+static IronLIR_Instr *emit_lent_guard_columns(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId v,
+                                              bool *whole) {
+    *whole = true;
+    /* The object behind a handle or a pointer lies in no list, wherever
+     * the handle was read from. */
+    Iron_Type *vt = emit_get_value_type(fn, v);
+    if (vt && (vt->kind == IRON_TYPE_RC || vt->kind == IRON_TYPE_PTR)) return NULL;
+    for (int depth = 0; depth < 64; depth++) {
+        IronLIR_Instr *d = emit_def_instr(fn, v);
+        if (!d) return NULL;
+        if (d->kind == IRON_LIR_GET_FIELD) {
+            Iron_Type *ot = emit_get_value_type(fn, d->field.object);
+            if (!ot || ot->kind == IRON_TYPE_PTR || ot->kind == IRON_TYPE_RC) return NULL;
+            *whole = false;
+            v = d->field.object;
+        } else if (d->kind == IRON_LIR_GET_INDEX) {
+            Iron_Type *lt = emit_get_value_type(fn, d->index.array);
+            if (!lt || lt->kind != IRON_TYPE_ARRAY) return NULL;
+            if (lt->array.size < 0 && !lt->array.is_bounded) {
+                if (!emit_list_has_columns(ctx, lt) ||
+                    get_stack_array_origin(ctx, d->index.array) != IRON_LIR_VALUE_INVALID)
+                    return NULL;
+                return d;
+            }
+            *whole = false;
+            v = d->index.array;
+        } else if (emit_is_optional_unwrap(fn, d)) {
+            *whole = false;
+            v = d->cast.value;
+        } else {
+            return NULL;
+        }
+    }
+    return NULL;
+}
+
+/* The same for the end of a guard, by its key: the guard that names the
+ * key says which place it was taken on. */
+static IronLIR_Instr *emit_lent_unguard_columns(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId key) {
+    if (!ctx->soa_object_types || shlen(ctx->soa_object_types) == 0) return NULL;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (!in || in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 2 ||
+                in->call.args[1] != key)
+                continue;
+            IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+            if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
+                strcmp(ref->func_ref.func_name, "$lent_guard") != 0)
+                continue;
+            bool behind_rc = false, whole = false;
+            Iron_Type *gt = emit_lent_guard_type(fn, in->call.args[0], &behind_rc);
+            if (!gt || !emit_type_lent_unkept(ctx, gt)) return NULL;
+            return emit_lent_guard_columns(ctx, fn, in->call.args[0], &whole);
+        }
+    }
+    return NULL;
+}
+
 /* True when `vid` names storage emit_receiver_addr can address without
  * falling back to `&<expr>`: a LOAD from a value-typed alloca, or a
  * GET_FIELD chain rooted in one (or in a pointer). */
@@ -8843,7 +8922,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * the part may be all of it, and nothing parks a value
                  * that is replaced as a whole. The second operand is the
                  * slot whose address names the guard. */
-                Iron_Type *gt = emit_get_value_type(fn, instr->call.args[0]);
+                bool behind_rc = false;
+                Iron_Type *gt = emit_lent_guard_type(fn, instr->call.args[0], &behind_rc);
                 IronLIR_Instr *gk = emit_def_instr(fn, instr->call.args[1]);
                 if (!gt || !gk || gk->kind != IRON_LIR_ALLOCA) {
                     /* A guard that silently does nothing is a read of a
@@ -8853,12 +8933,54 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     break;
                 }
                 if (!emit_type_lent_unkept(ctx, gt)) break;
+                /* A place in an element of a list that may be kept in
+                 * columns (#2580): each member of the element has its own
+                 * address there, in its column, and the columns move as
+                 * one block when the list grows. The list is pinned for
+                 * the operation where it is in columns (a list in rows
+                 * grows, and the guard follows the element), and the
+                 * element as a whole is guarded member by member. */
+                bool whole_row = false;
+                IronLIR_Instr *col_el = emit_lent_guard_columns(ctx, fn, instr->call.args[0], &whole_row);
+                if (col_el) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "if ((");
+                    emit_expr_to_buf(sb, col_el->index.array, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ").soa) iron_list_iter_pin((const void *)(");
+                    emit_expr_to_buf(sb, col_el->index.array, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ").items);\n");
+                }
+                if (col_el && whole_row) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "%s_lent_guard(",
+                                        emit_type_to_c(emit_get_value_type(fn, col_el->index.array), ctx));
+                    emit_expr_to_buf(sb, col_el->index.array, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ", ");
+                    emit_column_index(sb, fn, ctx, col_el, ctx->current_block_id, NULL);
+                    iron_strbuf_appendf(sb, ", (const void *)");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
+                    break;
+                }
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "iron_lent_guard_object((const void *)");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", (const void *)");
-                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                if (behind_rc)
+                    emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
+                else
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(gt, ctx));
+                /* The object behind a `shared` handle: the key holds the
+                 * handle, which is retained until the guard has ended
+                 * (the last release of the handle drops the object, and
+                 * that is no release under the operation, #2580). */
+                if (gk->alloca.alloc_type && gk->alloca.alloc_type->kind == IRON_TYPE_RC) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "iron_rc_retain((void *)");
+                    emit_val(sb, instr->call.args[1]);
+                    iron_strbuf_appendf(sb, ");\n");
+                }
                 /* A value that is given as its bytes (it holds no `nocopy`
                  * object, lock, channel or file of its own, which would
                  * make it one that is borrowed) and holds an interface
@@ -8880,7 +9002,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_appendf(sb, "{ const void *_gk = (const void *)");
                         emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
                         iron_strbuf_appendf(sb, "; %s *_gp = (%s *)", gtc, gtc);
-                        emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                        if (behind_rc)
+                            emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
+                        else
+                            emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                         iron_strbuf_appendf(sb, ";\n%s", iron_strbuf_get(&walk));
                         /* The bytes of the value itself, for an array in
                          * them whose elements change places (#2420). */
@@ -8934,6 +9059,27 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "iron_lent_unguard((const void *)");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ");\n");
+                /* The handle the key of the guard holds is let go
+                 * (#2580). */
+                IronLIR_Instr *uk = emit_def_instr(fn, instr->call.args[0]);
+                if (uk && uk->kind == IRON_LIR_ALLOCA && uk->alloca.alloc_type &&
+                    uk->alloca.alloc_type->kind == IRON_TYPE_RC) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "iron_rc_release((void *)");
+                    emit_val(sb, instr->call.args[0]);
+                    iron_strbuf_appendf(sb, ");\n");
+                }
+                /* The pin of the list in columns the place lies in ends
+                 * with the guard (#2580). */
+                IronLIR_Instr *col_el = emit_lent_unguard_columns(ctx, fn, instr->call.args[0]);
+                if (col_el) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "if ((");
+                    emit_expr_to_buf(sb, col_el->index.array, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ").soa) iron_list_iter_unpin((const void *)(");
+                    emit_expr_to_buf(sb, col_el->index.array, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ").items);\n");
+                }
                 break;
             }
             if (gname && strcmp(gname, "$adopt") == 0 && instr->call.arg_count == 1) {

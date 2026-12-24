@@ -1,0 +1,34 @@
+-- #2580: the handle of the receiver is read from an element of a list.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func read_res(r: Res, f: func() -> Void) -> Int {
+    f()
+    return r.n
+}
+var ns: [shared Holder] = []
+func change() { ns[0].r = Res(9) }
+func main() {
+    ns.push(shared Holder(1))
+    println("before")
+    println("{ns[0].peek(change)}")
+    println("not reached")
+}

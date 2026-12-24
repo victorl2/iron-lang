@@ -1,0 +1,37 @@
+-- #2580: what `get` lends at a computed index is the receiver of a
+-- method that does not change it.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func read_res(r: Res, f: func() -> Void) -> Int {
+    f()
+    return r.n
+}
+var hs: [Holder] = []
+func change() { hs[1].r = Res(7) }
+func main() {
+    hs.push(Holder(1))
+    hs.push(Holder(2))
+    val i = 0
+    println("before")
+    println("{hs.get(i + 1).peek(change)}")
+    println("not reached")
+}

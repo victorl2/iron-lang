@@ -5297,6 +5297,18 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_operand_beside_address_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "operand_beside_address_matrix (OK|SKIPPED)")
+        # The places a value lent by value is guarded in (#2390, #2580): a
+        # part with a drop block, a nocopy object or a lock, by the place
+        # the value lies in and the way the operand reaches it, by the
+        # operation, by what a function value changes under it. One
+        # program in thirteen here; the whole matrix (matrix.py without
+        # --stride) when the guard of an operand changes.
+        add_test(NAME test_lent_guard_places_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/lent_guard_places/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_guard_places_matrix -j 4 --stride 13)
+        set_tests_properties(test_lent_guard_places_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "lent_guard_places_matrix (OK|SKIPPED)")
     endif()
     # The copy a loop over an array of fixed size or a bounded vector reads
     # owns what it copied (#2136): every kind of element such a copy is

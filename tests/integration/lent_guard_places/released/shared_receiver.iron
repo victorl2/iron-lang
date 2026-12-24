@@ -1,0 +1,36 @@
+-- #2580: a method that does not change its receiver is called through a
+-- `shared` handle and is given the bytes of the object behind it. The
+-- object is an operand of the call: the cell the handle points at is
+-- guarded.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func read_res(r: Res, f: func() -> Void) -> Int {
+    f()
+    return r.n
+}
+var gn: shared Holder = shared Holder(1)
+func change() { gn.r = Res(9) }
+func main() {
+    println("before")
+    println("{gn.peek(change)}")
+    println("not reached")
+}

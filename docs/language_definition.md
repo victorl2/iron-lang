@@ -7095,14 +7095,18 @@ keeps an operand that is in use by value, in every mode:
   (its copy runs no `copy` block and counts what it shares) is not
   guarded: the operation reads the copy, which is dropped after it. What
   `get` and `get_unchecked` lend from a list is guarded as the element
-  `xs[i]`. Not guarded: a value bound with `heap`, an element of a list
-  that is laid out in columns (`layout: soa`, and every list of an object
-  that some list of the program lays out so), what `get` lends at an
-  index that is computed (`xs.get(i + 1)`; `xs[i + 1]` is guarded), the
-  object behind a `shared` handle or a pointer when it is the receiver
-  itself (a field of it is guarded), an element read through a view, and
-  an element of a list of the function's own that a view of the list
-  changes.
+  `xs[i]`, whatever the index is. A value bound with `heap` or kept in an
+  arena is guarded where its handle points, the object behind a `shared`
+  handle or a pointer when it is the receiver itself, an element read
+  through a view (`v[0]`, `xs.view()[0]`) in the list or the array the
+  view is of, and a field read through a pointer a call returns
+  (`at().part`) behind that pointer. An element of a list that is laid
+  out in columns (`layout: soa`) is guarded in its columns, and such a
+  list is pinned for the operation: growing it past its capacity or
+  removing an element while the value is lent stops the program as under
+  the pin of a `for` loop, where a list in rows grows and the guard
+  follows the element. Not guarded: a part read through a `shared`
+  handle a call returns (`make().part`).
 - A value of these types whose only such part lies in an interface value
   it holds (it holds no object with a `drop` block, `nocopy` object, lock
   or channel in its own bytes) is given to the operation as its bytes, and

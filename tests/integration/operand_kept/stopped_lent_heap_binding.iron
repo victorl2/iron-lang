@@ -1,0 +1,26 @@
+-- #2580: an object that owns a list is bound with `heap` and lent by
+-- value beside itself, the receiver of a method that changes it. Nothing
+-- was kept for a `heap` binding (it is its handle in the generated code),
+-- and the method read the buffer it had freed by growing the list. The
+-- object is read through the handle and what it owns is kept like that
+-- of any other operand: the method stops at the pin.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object E {
+    var log: [String]
+    var n: Int
+    init(i: Int) {
+        self.log = [name(i)]
+        self.n = i
+    }
+    func absorb(o: E) -> Int {
+        for k in range(40) { self.log.push(name(k)) }
+        return o.log[0].upper().len()
+    }
+}
+func main() {
+    var h = heap E(1)
+    defer free h
+    println("before")
+    println("{h.absorb(h)}")
+    println("not reached")
+}

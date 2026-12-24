@@ -99,7 +99,13 @@
 #       through a handle, in an element of a list (also after the list
 #       grew), of a bounded vector, in the variable of a `for` loop.
 #       released_lent_get_*: the operand is what `get` or `get_unchecked`
-#       lends. handed_out_guarded_*: the lent element of a list is taken
+#       lends, also at a computed index and as a receiver (#2580).
+#       The places of #2580 (a value behind the handle of its binding,
+#       an element of a list laid out in columns, the object behind a
+#       handle or a pointer as the receiver, an element of a view, a field
+#       behind a pointer a call returns) are in
+#       lent_guard_places/released/, run with the matrix there.
+#       handed_out_guarded_*: the lent element of a list is taken
 #       out with pop() or remove(). released_lent_bounded_shifted: the
 #       element was shifted inside a bounded vector first.
 #       *_lent_type_method: the method is written `Type.method(x)`; its

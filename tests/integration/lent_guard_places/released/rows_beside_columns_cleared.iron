@@ -1,0 +1,41 @@
+-- #2580: a list in rows of an object that another list of the program
+-- lays out in columns, cleared while one of its elements is lent. The
+-- generated list type is the one that may have columns, and its `clear`
+-- ended a copy of each element, which the guard of the element did not
+-- see: the elements of a list in rows end where they lie.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func read_res(r: Res, f: func() -> Void) -> Int {
+    f()
+    return r.n
+}
+var cs: [Holder, layout: soa] = []
+var hs: [Holder] = []
+func change() { hs.clear() }
+func main() {
+    cs.push(Holder(5))
+    hs.push(Holder(1))
+    hs.push(Holder(2))
+    println("before")
+    println("{read(hs[0], change)}")
+    println("not reached")
+}

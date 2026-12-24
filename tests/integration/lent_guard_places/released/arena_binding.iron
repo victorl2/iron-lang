@@ -1,0 +1,33 @@
+-- #2580: the value lies in an arena, behind the handle of its binding.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func read_res(r: Res, f: func() -> Void) -> Int {
+    f()
+    return r.n
+}
+func main() {
+    val arena = Arena(4096)
+    var h = heap(in: arena, allow_drop_skip: true) Holder(1)
+    println("before")
+    println("{read(h, func() { h.r = Res(2) })}")
+    println("not reached")
+}

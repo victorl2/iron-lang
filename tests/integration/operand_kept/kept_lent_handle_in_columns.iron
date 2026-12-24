@@ -1,0 +1,46 @@
+-- #2580: a method that does not change its receiver, called through a
+-- `shared` handle that is a field of an element of a list in columns.
+-- The object behind the handle lies in no list: the list may grow and be
+-- cleared under the method (no pin is taken on it), and the handle is
+-- kept for the call when the list lets go of it.
+-- (With --borrow-check=on the checker takes the element for borrowed,
+-- E0377: listed in borrow_corpora/rejections.txt.)
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func noop() { }
+object Slot {
+    var h: shared Holder
+    var k: Int
+    init(i: Int) {
+        self.h = shared Holder(i)
+        self.k = i
+    }
+}
+var slots: [Slot, layout: soa] = []
+func grow_slots() { for k in range(20) { slots.push(Slot(80 + k)) } }
+func clear_slots() { slots.clear() }
+func main() {
+    -- The handle is a field of an element of a list in columns: the
+    -- object lies in no list, so the list may change under the method,
+    -- and the handle is kept for the call when the list lets go of it.
+    slots.push(Slot(71))
+    slots.push(Slot(72))
+    println("handle in columns, grown: {slots[1].h.peek(grow_slots)} {slots.len()}")
+    println("handle in columns, cleared: {slots[1].h.peek(clear_slots)} {slots.len()}")
+    println("end")
+}

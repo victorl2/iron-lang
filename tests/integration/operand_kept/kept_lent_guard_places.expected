@@ -1,0 +1,76 @@
+heap: 1 1
+drop 2
+drop 3
+heap, another: 1 1
+drop 1
+heap, afterwards: 5
+drop 4
+drop 5
+columns: 11 11 11
+drop 10
+drop 12
+columns, another: 11 11
+drop 12
+drop 12
+columns, another: 11 11
+drop 11
+columns, afterwards: 13 22
+drop 12
+columns, round 0: 13
+drop 12
+columns, round 1: 100
+drop 12
+columns, round 2: 101
+get: 21 21
+drop 20
+drop 22
+get, another: 21 21
+get, grown: 21 3
+drop 21
+get, afterwards: 24
+drop 61
+handle: 60 60
+drop 60
+handle, replaced: 60 63
+drop 70
+handle, temporary: 70
+drop 51
+pointer: 50 50
+drop 52
+pointer from a call: 50 50
+drop 50
+pointer, afterwards: 53
+view: 24 24 24
+drop 22
+drop 22
+view, another: 24 24
+end
+drop 62
+drop 63
+drop 52
+drop 53
+drop 22
+drop 24
+drop 23
+drop 12
+drop 13
+drop 100
+drop 101
+drop 102
+drop 103
+drop 104
+drop 105
+drop 106
+drop 107
+drop 108
+drop 109
+drop 110
+drop 111
+drop 112
+drop 113
+drop 114
+drop 115
+drop 116
+drop 117
+drop 118
+drop 119

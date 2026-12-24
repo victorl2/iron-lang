@@ -282,8 +282,6 @@ def held(kind, place, change):
     (and by the argument, which is the element). Where the method grows
     or replaces the list of such a value the program stops since #2420:
     the argument is lent as its bytes and the list it owns is pinned.
-    #2580: a value bound with `heap` is lowered to its handle and nothing
-    is kept for it.
     #2358: a list laid out in columns whose element has an interface
     field does not compile."""
     if kind in ('nocopy_string', 'nocopy_part_list') and change != 'none':
@@ -291,10 +289,6 @@ def held(kind, place, change):
         if (place in ('get_elem', 'get_get') and not stops) or \
                 (place == 'map_get' and change == 'string'):
             return '#1832', 'invalid'
-    if place == 'heap' and change != 'none':
-        if kind in ('list', 'map') or (kind == 'interface_list' and change != 'element') or \
-                kind == 'drop_block':
-            return '#2580', 'invalid'
     if kind == 'part_interface' and place in ('soa_elem', 'soa_get'):
         return '#2358', 'no-build'
     return None

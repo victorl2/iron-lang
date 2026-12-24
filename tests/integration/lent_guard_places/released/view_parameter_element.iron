@@ -1,0 +1,36 @@
+-- #2580: an element of a view parameter, as the receiver of a method
+-- that does not change it.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func read_res(r: Res, f: func() -> Void) -> Int {
+    f()
+    return r.n
+}
+var hs: [Holder] = []
+func change() { hs[0].r = Res(9) }
+func through(v: View[Holder]) -> Int { return v[0].peek(change) }
+func main() {
+    hs.push(Holder(1))
+    println("before")
+    println("{through(hs.view())}")
+    println("not reached")
+}

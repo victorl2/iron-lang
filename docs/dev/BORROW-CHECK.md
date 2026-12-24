@@ -5832,8 +5832,9 @@ change 20 do, and `held()` in the script names the open issue of each
 and fails when one ends another way: 10 with a receiver that is `get` of
 an element with a `nocopy` part and no interface value (#1832; with this
 change on the branch of #1832, a38bf798, none of them reads freed
-memory), 10 with a value bound with `heap` (#2580: the binding is its
-handle and nothing is kept for it). 12 more do not compile (#2358, an
+memory), 10 with a value bound with `heap` (the binding is its handle and
+nothing was kept for it; closed by #2580, which reads the object through
+the handle and keeps it). 12 more do not compile (#2358, an
 interface field in a list in columns). No program that ran to its end
 built by main is stopped: 108 of the 150 now stop at the pin and 42 run.
 The suite runs one program in nine
@@ -6366,8 +6367,8 @@ Not covered: a method that is not marked `readonly` and does not change
 its receiver is given the place, as it is for an object that owns no
 `Box`; an object that owns no `Box` behind a handle or a pointer is given
 to a method that takes it by value as the bytes it has when the call is
-made, with nothing kept (#2864; the guard of a part with a `drop`
-block there is #2580).
+made, with nothing kept (#2864; a part with a `drop` block there is
+guarded since #2580).
 
 **A value that holds a part nothing keeps (#2420, operator decisions of
 2026-12-18 and 2026-12-22).** The same parameter, a pointer, for a value
@@ -8562,7 +8563,7 @@ hold, so it counts until it is taken back.
 |---|---|
 | Which operands | Those `operand_needs_hold_for` keeps: `operand_lent_guarded` makes a value of kind `HOLD_NONE` go through the same questions (private place, later operands that run code, a function value beside it, what the callee changes) instead of leaving at once. Not the round of a `for` loop and not the subject of a match (`HIR_to_LIR_Ctx.no_lent_guard`), which are no operations. Not a value that is copied for the operation (`HOLD_COPY` that stays a copy): the operation reads the copy |
 | Which types | `type_lent_unkept`: 2 when the bytes hold an object with a `drop` block (`IronLIR_Module.user_glue`), a `nocopy` object, a `Mutex`, `RWLock`, `Channel` or `FileHandle`; 1 when only an interface value in them may. The emitter decides the second kind with the implementors in hand (`emit_type_lent_unkept`): `settle_lent_guards` (`emit_settle_lent_holds`) takes out a guard with nothing to guard, with its ends, so the C of such a call is what it was. Parts behind a list, a table, a handle or a `Box` are not in the bytes |
-| Which places | `lent_guard_place`: a place with one address (`operand_place_has_address`); what `get` lends from a list, as the element `xs[i]` read again where that only reads (`match_hold_place`); what `get_unchecked` lends, which is lowered to the element where it is. Not guarded: a `heap` or arena binding (`fat_handle_value_source`), `get` at a computed index, and a place in an element of a list that may be kept in columns (`settle_place_in_columns`: the address of such an element is a copy of the row) |
+| Which places | `lent_guard_place`: a place with one address (`operand_place_has_address`); what `get` lends from a list, as the element `xs[i]` read again where that only reads (`match_hold_place`); what `get_unchecked` lends, which is lowered to the element where it is; and the places of #2580, below |
 | `Type.method(x)` | The receiver of a method that does not change it, written as the first argument, is noted as an operand of the call (`ufcs_static` in the lowering of a method call), as the receiver of `x.method()` is. Before, nothing was kept for it: a receiver that owns a list was read after the list was freed, and a temporary receiver was never dropped. Fixtures `released_lent_type_method`, `stopped_lent_type_method`, `kept_lent_type_method` |
 | Handed out | `pop()` and `remove(i)` of a growable list ask `IRON_LENT_HANDOUT_CHECK` as those of a bounded vector do (`Iron_List_<T>_pop`, `_remove` in iron_runtime.h and emit_structs.c): the new owner would drop the element where no guard looks. `remove`, `insert` and `reverse` of a bounded vector take the guards along (`IRON_MATCH_SHIFTED`, `IRON_MATCH_REVERSED`) when the element holds such a part, not only when it holds a held place |
 | When it is removed | `prune_iter_pins`, with the fact that removes `$hold_pin`: nothing between the guard and its end changes a place that is not the function's own (shared_change.h). A release of such a part is the drop of a value that is not a local's, a `drop` block, a `take()` or a list changed by the runtime, each of which that table counts |
@@ -8580,6 +8581,58 @@ replaced: the callee would read the new part, and whatever it had read
 out of the old one before. Fixtures:
 `tests/integration/operand_kept/released_lent_*.iron`,
 `kept_lent_guarded.iron`, and `*_guard_*` in `operand_kept_cost.iron`.
+
+**The places the guard did not reach (#2580).** #2390 guards a place the
+lowering can name with one address. Six ways of reaching a value had none,
+and the operation read the part after its `drop` block had run; each is
+now a place of `lent_guard_place` or of the emitter.
+
+| Place | What it is now |
+|---|---|
+| A value bound with `heap` or in an arena | The binding is lowered to its handle (`fat_handle_value_source`), and `note_operand` kept nothing for it. The guard is taken with the handle as its place (`guard_at`): the emitter guards the cell the handle points at (`emit_lent_guard_type` gives the type of the object behind a handle or a pointer, `emit_receiver_addr` its address). An object in such a binding that is kept by what it owns or by a copy (`HOLD_LENT`, `HOLD_COPY`) is read through the handle, with its check, and those bytes are kept like any other operand (what #2419 did for an object that owns a `Box`): `h.absorb(h)` with a method that grows a list of the object read the buffer it had freed, and now stops at the pin (the 10 cells `heap` of `operand_beside_address/matrix.py`, fixture `stopped_lent_heap_binding`) |
+| An element of a list laid out in columns, or a part of one | `settle_place_in_columns` took the guard out: the address of such an element is that of a copy of its row. A part of the element has an address, in its column (`emit_column_field_addr`), and the element is guarded member by member (`Iron_List_<T>_lent_guard`, as the round of a `for` loop is by `_guard`, #2382). The columns are one block that is freed when the list grows, and nothing moves a guard with a column, so the emitter pins the list for the operation where it is in columns at run time (`if (xs.soa) iron_list_iter_pin(xs.items)` before the guard, the unpin after `iron_lent_unguard`; `emit_lent_guard_columns`, `emit_lent_unguard_columns`, which finds the place by the key of the guard). A list in rows of the same object (every list of an object some list of the program lays out as `soa` has the generated type with columns) is guarded by the address of the element, as any list, and grows under the guard: it was not guarded at all |
+| What `get` lends at a computed index | `argument_lent_place` (#2542) writes `xs.get(i)` as the element `xs[i]`, with the index evaluated once, for an element that lends (an interface value or a `nocopy` part). It now does so for an element with a part whose release runs code (`type_lent_unkept` is 2) as well, and for the receiver of a method of the program that is given its value (`by_value_receiver`) when the element is not lent where it lies. The receiver of a method that changes it, and a receiver with a `nocopy` part, are as they were (#1832) |
+| The object behind a `shared` handle or a pointer, as the receiver | The receiver expression has the type of the handle, so nothing was asked about the object. For a method that does not change its receiver (`receiver_object_behind`, not `pointer_receiver_callee`, and not the `Box` case of #2419, which keeps the whole object) the object is an operand written as the read through the handle (`iron_hir_expr_deref`), `operand_needs_hold` is asked about it, and the guard is taken with the handle as its place. The key of the guard of a `shared` handle is a slot that holds the handle, and the emitter retains it there with the guard and releases it after `iron_lent_unguard`, so a guard that is settled or pruned takes the pair with it: the last release of a temporary handle, or of one the method replaced where it was read from, drops the object after the call, which is no release under the method (`kept_lent_guard_places`: `handle, replaced`, `handle, temporary`) |
+| An element read through a view, a field read through a pointer a call returns | `place_behind_value`: the bytes lie at one address behind a value the operation evaluates once (the buffer the view is of, the pointee), so the read of the operand names the place and it is not read again. Not an element of a view of interface values |
+| An element of a local list that a writable view changes | Not here: #2426 (PR #2895) made the place one the callee reaches when it is given the view or a function value that captured it, and the guard follows from that. Its cells are in the matrix (`local_under_view`, `local_object_under_view`) |
+
+Two things a probing round found after the first version (2,241 programs
+with both compilers). A method through a handle that is a field of an
+element of a list in columns pinned the list, although the object behind
+a handle lies in no list (`emit_lent_guard_columns` now answers no for a
+place of a handle or pointer type). And `clear` of a list in rows whose
+generated type may have columns ended a copy of each element
+(`@_read` into a local), which no guard sees: it ends an element in rows
+where it lies (`if (!_walk.soa) $_drop(&_walk.items[i])`), so clearing or
+assigning the list under a call that was lent an element stops like a
+list of any other type.
+
+The pin of a list in columns stops more than the release of the part:
+`pop`, `remove`, `insert` and growth of the list under the call stop the
+program where a list in rows runs, as they have for an element with a
+hold since #2310 (#2917: the guards would have to follow the values per
+member).
+
+Still open, each named in `held()` of the matrix: the receiver that is
+`get` of an element with a `nocopy` part or a lock (#1832: the method
+runs on a copy of the bytes), a part read through a `shared` handle a call
+returns (#2579: `geth().r` is taken for a temporary and dropped), a
+value whose part with a `drop` block owns a String (#2907: the call drops
+a copy, in every place), and a receiver with a `nocopy` part or a lock
+behind a handle that is an element of a list, which pins the list it was
+read from (#2916: growing or clearing the list stops a correct program,
+as before).
+
+`tests/integration/lent_guard_places/matrix.py` writes the kinds of part
+(an object with a `drop` block, a `nocopy` object, one with a `drop` block
+that owns a list, a lock, a `drop` block in a value that owns a list) by
+the places (32: the four #2390 guards and the ones above, each reached
+the ways it can be) by the operation (argument, receiver, the part itself
+as the argument) by the change a function value makes under the operation
+(nothing, the part, the whole value, another value, the list grown past
+its capacity, the list cleared, the list assigned, the handle replaced). Fixtures:
+`lent_guard_places/released/{heap_binding,heap_binding_receiver,arena_binding,columns_element,columns_part,columns_receiver,rows_beside_columns,rows_beside_columns_cleared,get_computed,get_computed_receiver,shared_receiver,shared_receiver_element,pointer_receiver,pointer_call_field,view_element,view_parameter_element}`,
+`operand_kept/stopped_lent_heap_binding`, `kept_lent_guard_places`, `kept_lent_handle_in_columns`.
 
 **A `nocopy` object changed where it is (#2391, operator decision
 of 2026-12-18).** The guard of #2320 stops a part that is replaced, dropped
