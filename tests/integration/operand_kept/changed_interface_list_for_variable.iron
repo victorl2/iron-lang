@@ -1,0 +1,78 @@
+-- #2384: the variable of a `for` loop over a list of interface values is
+-- given to a call that changes the element where the list keeps it. A
+-- round that hands the variable to nobody reads what the method left
+-- (#2218) and goes on.
+func text(i: Int) -> String { return "text number {i} long enough for the heap" }
+interface Shape {
+    readonly func first() -> Int
+    readonly func count() -> Int
+    func replace_row()
+    func set_number()
+    func push_number()
+    func set_name()
+    func step() -> Int
+}
+-- Small enough to lie in the interface value.
+object Grid impl Shape {
+    var r: Int
+    var rows: [[Int]]
+    var names: [String]
+    init(r: Int) {
+        self.r = r
+        self.rows = [[r, r + 1, r + 2]]
+        self.names = [text(r)]
+    }
+    readonly func first() -> Int { return self.rows[0][0] + self.r }
+    readonly func count() -> Int { return self.rows[0].len() + self.names[0].len() + self.r }
+    func replace_row() {
+        self.r += 100
+        self.rows[0] = [70, 71, 72, 73, 74, 75, 76, 77, 78]
+    }
+    func set_number() {
+        self.r += 100
+        self.rows[0][0] = 50
+    }
+    func push_number() {
+        self.r += 100
+        self.rows[0].push(9)
+    }
+    func set_name() {
+        self.r += 100
+        self.names[0] = text(self.r)
+    }
+    func step() -> Int {
+        self.set_number()
+        return 1
+    }
+}
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func first() -> Int { return self.n }
+    readonly func count() -> Int { return self.n }
+    func replace_row() {}
+    func set_number() {}
+    func push_number() {}
+    func set_name() {}
+    func step() -> Int { return 1 }
+}
+var xs: [Shape] = [Grid(3), Dot(4)]
+func element_changed(s: Shape, i: Int) -> Int {
+    xs[i].replace_row()
+    return s.first()
+}
+func main() {
+    var k = 0
+    for y in xs {
+        xs[k].set_number()
+        println("round {y.first()}")
+        k += 1
+    }
+    println("before")
+    var i = 0
+    for x in xs {
+        println("{element_changed(x, i)}")
+        i += 1
+    }
+    println("not reached")
+}

@@ -40,7 +40,10 @@ func go(a: Shape, f: func() -> Void) {
 }
 func main() {
     var sh: Shape = Circle(3)
-    go(sh, func() { sh.quiet(7) })
+    -- (A write inside what the value owns while the callee reads it is
+    -- stopped in the method: #2384, changed_interface_list_*.)
+    sh.quiet(7)
+    go(sh, func() {})
     println("before")
     go(sh, func() {
         for i in range(100) { sh.change(i) }

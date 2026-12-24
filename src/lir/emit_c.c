@@ -34,6 +34,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <ctype.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -2648,7 +2649,14 @@ static void emit_lent_guard_element(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func 
     emit_receiver_addr(&ks, fn, ctx, key, ctx->current_block_id);
     for (int j = 0; j < e->impl_count; j++) {
         Iron_IfaceImpl *im = &e->impls[j];
-        if (!emit_impl_lent_unkept(ctx, im)) continue;
+        bool unkept = emit_impl_lent_unkept(ctx, im);
+        /* The operation reads a copy the function keeps, which nothing
+         * makes again: the element is not changed where the list keeps it
+         * while the operation runs, when it is or holds an object declared
+         * nocopy (#2391) or a list, a map, a set or a `Box`, which the
+         * copy does not copy (#2384). */
+        bool changed = copy && (emit_impl_lent_single(ctx, im) || emit_impl_lent_listed(ctx, im));
+        if (!unkept && !changed) continue;
         if (inline_only && iface_variant_is_indirect(ctx, ic, im->type_name)) continue;
         /* Kept whole in the array of its implementor: a reduced object
          * and one kept field by field own nothing that is released. */
@@ -2659,22 +2667,20 @@ static void emit_lent_guard_element(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func 
             continue;
         const char *ln = emit_c_lower_user_identifier(im->type_name, ctx->arena);
         for (int k = 0; k < ind + 1; k++) iron_strbuf_appendf(&arms, "    ");
-        iron_strbuf_appendf(&arms,
-            "case %d: iron_lent_guard_object((const void *)%s, (const void *)&(%s).%s_items[(%s)._order[%s].idx], "
-            "sizeof((%s).%s_items[0]));%s",
-            im->tag, iron_strbuf_get(&ks), iron_strbuf_get(&ls), ln, iron_strbuf_get(&ls),
-            iron_strbuf_get(&xs), iron_strbuf_get(&ls), ln, copy ? "" : " break;\n");
-        /* The operation reads a copy the function keeps, which nothing
-         * makes again: the element is not changed where the list keeps it
-         * while the operation runs (#2391). */
-        if (copy && !emit_impl_lent_single(ctx, im))
-            iron_strbuf_appendf(&arms, " break;\n");
-        else if (copy)
+        iron_strbuf_appendf(&arms, "case %d:", im->tag);
+        if (unkept)
             iron_strbuf_appendf(&arms,
-                " iron_lent_copy_guard((const void *)%s, (const void *)&(%s).%s_items[(%s)._order[%s].idx], "
-                "sizeof((%s).%s_items[0])); break;\n",
+                " iron_lent_guard_object((const void *)%s, (const void *)&(%s).%s_items[(%s)._order[%s].idx], "
+                "sizeof((%s).%s_items[0]));",
                 iron_strbuf_get(&ks), iron_strbuf_get(&ls), ln, iron_strbuf_get(&ls),
                 iron_strbuf_get(&xs), iron_strbuf_get(&ls), ln);
+        if (changed)
+            iron_strbuf_appendf(&arms,
+                " iron_lent_copy_guard((const void *)%s, (const void *)&(%s).%s_items[(%s)._order[%s].idx], "
+                "sizeof((%s).%s_items[0]));",
+                iron_strbuf_get(&ks), iron_strbuf_get(&ls), ln, iron_strbuf_get(&ls),
+                iron_strbuf_get(&xs), iron_strbuf_get(&ls), ln);
+        iron_strbuf_appendf(&arms, " break;\n");
     }
     if (arms.len > 0) {
         emit_split_note_order_use(ctx, ic);
@@ -2758,6 +2764,566 @@ static void emit_note_held_elements(EmitCtx *ctx, IronLIR_Func *fn) {
             hmput(ctx->held_split_keys, key->id, el->id);
         }
     }
+}
+
+/* May the method `fn` change, where it is, what a list, a map, a set or a
+ * `Box` of its receiver holds (#2384)? Asked for a method that changes its
+ * receiver, of an object type a copy of an interface value can hold the
+ * bytes of (emit_type_lent_change_listed). A call that was lent the value
+ * reads the bytes as they were and such a part as it is, so a method that
+ * may write inside one asks at its head whether its receiver is being read
+ * (IRON_LENT_LIST_CHANGE_CHECK). A method that only replaces parts of the
+ * receiver (a number, a String, a handle, an enum, an object held by
+ * value, also a whole list) does not: what it releases is kept for the
+ * call or pinned (#2032), and the call goes on reading the value as it
+ * was (#2088).
+ *
+ * The answer is "no" only where every use of the receiver is one of the
+ * forms below; anything else is a method that may. A value is `derived`
+ * when it is computed from the receiver and can name a place in it (not a
+ * number, a Bool or a String); it is on the `path` when it is the receiver
+ * or an object, an array of fixed size or a bounded vector that the
+ * receiver holds by value, reached by fields and elements of such arrays
+ * alone.
+ *   - a read: a field, an element, a load, a comparison, a count taken or
+ *     given back;
+ *   - a store into a variable of the method;
+ *   - an assignment of a field of an object on the path, or of an
+ *     element of an array of fixed size or a bounded vector on it, of a
+ *     value that is not derived;
+ *   - the release of the value an assignment replaces (`$drop`), the
+ *     count of a function value (`$copy`);
+ *   - a method of a list, a map or a set that reads it
+ *     (emit_name_reads_collection), on a derived value;
+ *   - a derived value given by value to a function of the program (not
+ *     to a `var` parameter, not as the receiver of a method that changes
+ *     it): the parameter cannot be written through;
+ *   - a call of a method on an object on the path: that method asks for
+ *     itself, and its receiver lies in the bytes that were recorded; the
+ *     same for an interface value on the path whose implementors with
+ *     such a part all lie in its bytes;
+ *   - a call that is given an object, an interface value or an array on
+ *     the path that neither is nor holds a list, a map, a set or a `Box`.
+ * A number, a Bool, a String and a function value name no place, but an
+ * element of a list of the receiver, or a field of such an element, given
+ * to a `var` parameter is a write inside the list.
+ * A call that is given nothing derived reaches the receiver only by a
+ * name of its own, through a method that asks for itself. */
+static bool emit_type_names_no_place(const Iron_Type *t) {
+    /* (A function value: a lambda cannot capture the receiver, E0328, so
+     * it reaches the receiver only by a name of its own.) */
+    return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL ||
+                 t->kind == IRON_TYPE_STRING || t->kind == IRON_TYPE_VOID ||
+                 t->kind == IRON_TYPE_FUNC);
+}
+
+static const Iron_Type *emit_value_type(IronLIR_Func *fn, IronLIR_ValueId v) {
+    if (v != IRON_LIR_VALUE_INVALID && (int)v >= 1 && (int)v <= fn->param_count)
+        return fn->params[v - 1].type;
+    IronLIR_Instr *def = emit_def_instr(fn, v);
+    return def ? def->type : NULL;
+}
+
+typedef struct { IronLIR_ValueId key; bool value; } EmitValueSet;
+
+/* A method of a list, a map or a set that reads it (the C names
+ * hir_to_lir.c gives the calls: `Iron_List_<elem>_<method>`,
+ * `__hash.<method>`). A method that is not named here is one that may
+ * write: a new method that only reads is added here, with a cell of the
+ * matrix. */
+static bool emit_name_reads_collection(const char *name) {
+    static const char *const list_reads[] = { "_len", "_get", "_contains", "_copy", "_clone", "_sum" };
+    static const char *const hash_reads[] = { "get", "get_or", "find", "lookup", "lend", "pin", "has", "contains", "len",
+                                              "keys", "values", "copy", "clone" };
+    size_t n = strlen(name);
+    if (strncmp(name, "__hash.", 7) == 0) {
+        for (size_t i = 0; i < sizeof(hash_reads) / sizeof(hash_reads[0]); i++)
+            if (strcmp(name + 7, hash_reads[i]) == 0) return true;
+        return false;
+    }
+    /* (The same methods once the call names the type of the map or the
+     * set: `Iron_Map_<key>_<value>_<method>`, `Iron_Set_<key>_<method>`.) */
+    if (strncmp(name, "Iron_Map_", 9) == 0 || strncmp(name, "Iron_Set_", 9) == 0) {
+        for (size_t i = 0; i < sizeof(hash_reads) / sizeof(hash_reads[0]); i++) {
+            size_t m = strlen(hash_reads[i]);
+            if (n > 10 + m && name[n - m - 1] == '_' && strcmp(name + n - m, hash_reads[i]) == 0)
+                return true;
+        }
+        return false;
+    }
+    /* The cell of a `Box`, read: what is written through the pointer is a
+     * statement of its own. */
+    if (strncmp(name, "Iron_Box_", 9) == 0)
+        return (n > 16 && strcmp(name + n - 7, "_unwrap") == 0) || (n > 17 && strcmp(name + n - 8, "_is_null") == 0);
+    /* (A list of interface values is an `Iron_SplitList_`.) */
+    if (strncmp(name, "Iron_List_", 10) != 0 && strncmp(name, "Iron_SplitList_", 15) != 0) return false;
+    for (size_t i = 0; i < sizeof(list_reads) / sizeof(list_reads[0]); i++) {
+        size_t m = strlen(list_reads[i]);
+        if (n > 10 + m && strcmp(name + n - m, list_reads[i]) == 0) return true;
+    }
+    return false;
+}
+
+/* Is `t` an interface each of whose implementors that is or holds a list,
+ * a map, a set or a `Box` lies in the bytes of the value (none behind a
+ * pointer)? A method of such an implementor asks for itself, with a
+ * receiver inside the bytes that were recorded for the value around it. */
+static bool emit_iface_parts_inline(EmitCtx *ctx, const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_INTERFACE || !t->interface.decl || !ctx->iface_reg) return false;
+    Iron_IfaceEntry *e = iron_iface_lookup(ctx->iface_reg, t->interface.decl->name);
+    if (!e || e->library_abi) return false;
+    const char *ic = emit_type_to_c((Iron_Type *)t, ctx);
+    for (int j = 0; j < e->impl_count; j++) {
+        Iron_IfaceImpl *im = &e->impls[j];
+        if (emit_impl_lent_listed(ctx, im) && iface_variant_is_indirect(ctx, ic, im->type_name))
+            return false;
+    }
+    return true;
+}
+
+/* 0: the method changes nothing of that kind. 2: it may, at the statements
+ * collected in ctx->lent_change_sites (an assignment or a call, which are
+ * statements of the C that is written), and asks before each of them, so
+ * that a path of the method that reaches none of them goes on. 1: it may
+ * somewhere else, and asks at its head. 3: as 1, in a method that lends
+ * something itself: its head and each of its statements ask. */
+static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId root, bool collect);
+static int g_lent_scan_depth;
+static bool g_lent_scan_assumed;
+
+/* A list, a map or a set of numbers, Bools and Strings, or of lists of
+ * them: a copy of it shares nothing with what it was copied from. (One
+ * of objects or pointers is taken to: a pointer in it still names the
+ * same cell.) */
+static bool emit_type_plain_collection(const Iron_Type *t, int depth) {
+    if (!t || depth > 8) return false;
+    if (t->kind == IRON_TYPE_ARRAY) {
+        const Iron_Type *el = t->array.elem;
+        return el && ((iron_type_is_numeric(el) || el->kind == IRON_TYPE_BOOL || el->kind == IRON_TYPE_STRING) ||
+                      emit_type_plain_collection(el, depth + 1));
+    }
+    if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+        (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0)) {
+        const Iron_Type *parts[2] = { t->object.elem, t->object.elem2 };
+        if (!parts[0]) return false;
+        for (int i = 0; i < 2; i++) {
+            const Iron_Type *el = parts[i];
+            if (!el) continue;
+            if (!(iron_type_is_numeric(el) || el->kind == IRON_TYPE_BOOL || el->kind == IRON_TYPE_STRING ||
+                  emit_type_plain_collection(el, depth + 1)))
+                return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+/* May the function `callee` write inside a list, a map, a set or the cell
+ * of a `Box` that it reaches through its parameter `k`, which it is given
+ * by value? (It cannot assign the parameter, but `unwrap()` of a `Box` in
+ * it hands out a pointer to the cell.) The answer is kept; a function
+ * that is being looked at (it calls itself) is one that may. */
+static bool emit_param_writes(EmitCtx *ctx, IronLIR_Func *callee, int k) {
+    if (!callee || k < 0 || k >= callee->param_count || callee->is_extern || callee->block_count == 0)
+        return true;
+    uintptr_t key = (uintptr_t)callee + (uintptr_t)k;
+    ptrdiff_t at = hmgeti(ctx->lent_param_scans, key);
+    if (at >= 0) {
+        /* A function that is being looked at (it calls itself, or two
+         * call each other): it writes only where one of its statements
+         * does, and those are looked at by the scan that is running. What
+         * is concluded on that assumption (3) holds if the outermost scan
+         * finds no write: then every function that was being looked at
+         * wrote nothing. If it finds one, those conclusions are dropped. */
+        int v = ctx->lent_param_scans[at].value;
+        if (v == 0 || v == 3) g_lent_scan_assumed = true;
+        return v == 2;
+    }
+    hmput(ctx->lent_param_scans, key, 0);
+    /* (The definitions kept for the function that is being written are
+     * not this function's.) */
+    IronLIR_Instr **defs = g_def_instrs;
+    g_def_instrs = NULL;
+    bool outer_assumed = g_lent_scan_assumed;
+    bool outermost = g_lent_scan_depth == 0;
+    g_lent_scan_assumed = false;
+    g_lent_scan_depth++;
+    int how = emit_fn_change_scan(ctx, callee, (IronLIR_ValueId)(k + 1), false);
+    g_lent_scan_depth--;
+    g_def_instrs = defs;
+    hmput(ctx->lent_param_scans, key, how ? 2 : (g_lent_scan_assumed && !outermost) ? 3 : 1);
+    if (outermost) {
+        for (ptrdiff_t i = hmlen(ctx->lent_param_scans) - 1; i >= 0; i--) {
+            if (ctx->lent_param_scans[i].value != 3) continue;
+            if (how)
+                (void)hmdel(ctx->lent_param_scans, ctx->lent_param_scans[i].key);
+            else
+                ctx->lent_param_scans[i].value = 1;
+        }
+    }
+    g_lent_scan_assumed = outer_assumed || (g_lent_scan_assumed && !outermost);
+    return how != 0;
+}
+
+/* May the method `name` of the interface `t` (the call names the
+ * dispatcher, `<interface>_<method>`) write inside such a part of its
+ * receiver? No, when every implementor's method is readonly (it is given
+ * the receiver by value) and writes nothing through it. */
+static bool emit_iface_method_writes(EmitCtx *ctx, const Iron_Type *t, const char *name, int k) {
+    if (!t || t->kind != IRON_TYPE_INTERFACE || !t->interface.decl || !ctx->iface_reg || !name) return true;
+    Iron_IfaceEntry *e = iron_iface_lookup(ctx->iface_reg, t->interface.decl->name);
+    if (!e || e->library_abi || !t->interface.decl->name) return true;
+    if (strncmp(name, "Iron_", 5) == 0) name += 5;
+    size_t il = strlen(t->interface.decl->name);
+    if (strncasecmp(name, t->interface.decl->name, il) != 0 || name[il] != '_') return true;
+    const char *method = name + il + 1;
+    for (int j = 0; j < e->impl_count; j++) {
+        Iron_IfaceImpl *im = &e->impls[j];
+        if (!im->type_name) return true;
+        size_t tl = strlen(im->type_name);
+        IronLIR_Func *f = NULL;
+        for (int i = 0; !f && i < ctx->module->func_count; i++) {
+            IronLIR_Func *c = ctx->module->funcs[i];
+            const char *cn = c && c->name ? c->name : NULL;
+            if (!cn) continue;
+            if (strncmp(cn, "Iron_", 5) == 0) cn += 5;
+            if (strncasecmp(cn, im->type_name, tl) == 0 && cn[tl] == '_' && strcmp(cn + tl + 1, method) == 0)
+                f = c;
+        }
+        if (!f) {
+            if (!im->is_alive) continue;
+            return true;
+        }
+        /* (The receiver: of a readonly method. Another parameter: one
+         * that is given by value.) */
+        if (k == 0 && f->is_mut_receiver_method && !f->is_readonly) return true;
+        if (k > 0 && (k >= f->param_count || (f->param_is_var && f->param_is_var[k]))) return true;
+        if (emit_param_writes(ctx, f, k)) return true;
+    }
+    return false;
+}
+
+static int emit_fn_change_sites(EmitCtx *ctx, IronLIR_Func *fn) {
+    return emit_fn_change_scan(ctx, fn, (IronLIR_ValueId)1, true);
+}
+
+/* `collect`: the method itself, `root` its receiver (the sites are
+ * collected). Otherwise a function a derived value is given to by value,
+ * `root` that parameter: 1 when a statement of it may write, else 0, and
+ * nothing of `ctx` is changed. */
+/* Is `v` derived, and of a type whose copy still shares something with
+ * what it was read from? (A derived value of another type is a place when
+ * it is written through, and a plain copy when it is given away.) */
+#define LENT_SHARES(v) (hmgeti(derived, (v)) >= 0 && !emit_type_shares_nothing(emit_value_type(fn, (v))))
+static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId root, bool collect) {
+    EmitValueSet *derived = NULL, *path = NULL;
+    bool head = false, any = false;
+    if (collect) {
+        hmfree(ctx->lent_change_sites);
+        ctx->lent_change_sites = NULL;
+        ctx->lent_change_cached = true;
+        hmput(path, root, true);
+    }
+    hmput(derived, root, true);
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->kind == IRON_LIR_STORE) {
+                    /* A variable that is given a derived value is one
+                     * (not one given a copy that shares nothing: an enum,
+                     * an optional number, an object of numbers). */
+                    if (LENT_SHARES(in->store.value) && hmgeti(derived, in->store.ptr) < 0) {
+                        hmput(derived, in->store.ptr, true);
+                        grew = true;
+                    }
+                    continue;
+                }
+                if (in->id == IRON_LIR_VALUE_INVALID || hmgeti(derived, in->id) >= 0) continue;
+                if (emit_type_names_no_place(in->type)) continue;
+                /* A copy of a list, a map or a set is a value of its own. */
+                if (in->kind == IRON_LIR_CALL) {
+                    IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+                    const char *nm = ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
+                    size_t nl = nm ? strlen(nm) : 0;
+                    if (nm && emit_type_plain_collection(in->type, 0) &&
+                        (strncmp(nm, "Iron_List_", 10) == 0 || strncmp(nm, "Iron_Map_", 9) == 0 ||
+                               strncmp(nm, "Iron_Set_", 9) == 0 || strncmp(nm, "__hash.", 7) == 0) &&
+                        ((nl > 6 && strcmp(nm + nl - 6, "_clone") == 0) ||
+                         (nl > 5 && strcmp(nm + nl - 5, "_copy") == 0) || strcmp(nm, "__hash.copy") == 0 ||
+                         strcmp(nm, "__hash.clone") == 0))
+                        continue;
+                }
+                IronLIR_Operands ops = iron_lir_operands(in);
+                IronLIR_ValueId o;
+                bool from = false;
+                while (!from && iron_lir_next_operand(&ops, &o)) from = hmgeti(derived, o) >= 0;
+                if (!from) continue;
+                hmput(derived, in->id, true);
+                grew = true;
+                /* On the path: an object or an interface value held by
+                 * value, or an array of fixed size or a bounded vector
+                 * (their elements lie in the bytes of their owner), read
+                 * from a field of an object on the path or from an
+                 * element of such an array. */
+                /* (An optional of such an object or interface value
+                 * lies there too, and what a null test narrows it to is
+                 * the same bytes.) */
+                const Iron_Type *pt = in->type;
+                bool optional = pt && pt->kind == IRON_TYPE_NULLABLE;
+                if (optional) pt = pt->nullable.inner;
+                bool inline_part = pt &&
+                    ((pt->kind == IRON_TYPE_OBJECT && pt->object.decl &&
+                      hmgeti(ctx->lent_part_decls, (void *)pt->object.decl) >= 0) ||
+                     (pt->kind == IRON_TYPE_ARRAY && pt->array.size >= 0) ||
+                     pt->kind == IRON_TYPE_INTERFACE);
+                if (inline_part && !optional && in->kind == IRON_LIR_CAST &&
+                    hmgeti(path, in->cast.value) >= 0) {
+                    const Iron_Type *from_t = emit_value_type(fn, in->cast.value);
+                    if (from_t && from_t->kind == IRON_TYPE_NULLABLE && from_t->nullable.inner &&
+                        from_t->nullable.inner->kind == in->type->kind)
+                        hmput(path, in->id, true);
+                }
+                if (inline_part && in->kind == IRON_LIR_GET_FIELD &&
+                    hmgeti(path, in->field.object) >= 0) {
+                    const Iron_Type *ot = emit_value_type(fn, in->field.object);
+                    if (ot && ot->kind == IRON_TYPE_PTR) ot = ot->ptr.pointee;
+                    if (ot && ot->kind == IRON_TYPE_OBJECT) hmput(path, in->id, true);
+                } else if (inline_part && in->kind == IRON_LIR_GET_INDEX &&
+                           hmgeti(path, in->index.array) >= 0) {
+                    hmput(path, in->id, true);
+                }
+            }
+        }
+    }
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            bool may = false;
+            /* A method that waits for another task, or starts one, asks
+             * anew each time: what is lent may have changed meanwhile. */
+            if (collect && (in->kind == IRON_LIR_AWAIT || in->kind == IRON_LIR_SPAWN ||
+                            in->kind == IRON_LIR_PARALLEL_FOR))
+                ctx->lent_change_cached = false;
+            /* So does a method that lends something itself (a hold, a
+             * pin, a keep: every `$` call but the release and the count
+             * of a value): `show(g, change(self))` in a method of `g`. */
+            if (collect && in->kind == IRON_LIR_FUNC_REF && in->func_ref.func_name &&
+                in->func_ref.func_name[0] == '$' && strcmp(in->func_ref.func_name, "$drop") != 0 &&
+                strcmp(in->func_ref.func_name, "$copy") != 0)
+                ctx->lent_change_cached = false;
+            IronLIR_Operands ops = iron_lir_operands(in);
+            IronLIR_ValueId o;
+            bool from = false;
+            while (!from && iron_lir_next_operand(&ops, &o)) from = hmgeti(derived, o) >= 0;
+            /* (A call is looked at whatever it is given: a number read
+             * from a list of the receiver is not derived, and a `var`
+             * parameter writes it back.) */
+            if (!from && in->kind != IRON_LIR_CALL) continue;
+            /* (Every kind that is not named is one that may.) */
+            switch ((int)in->kind) {
+            case IRON_LIR_LOAD: case IRON_LIR_GET_FIELD: case IRON_LIR_GET_INDEX:
+            case IRON_LIR_PHI: case IRON_LIR_IS_NULL: case IRON_LIR_IS_NOT_NULL:
+            case IRON_LIR_EQ: case IRON_LIR_NEQ: case IRON_LIR_LT: case IRON_LIR_LTE:
+            case IRON_LIR_GT: case IRON_LIR_GTE: case IRON_LIR_BRANCH: case IRON_LIR_SWITCH:
+            case IRON_LIR_RC_RETAIN: case IRON_LIR_RC_RELEASE: case IRON_LIR_CAST:
+            case IRON_LIR_SLICE:
+                break;
+            case IRON_LIR_RETURN:
+                /* (What a scanned function returns is derived where it
+                 * was called.) */
+                may = collect && !in->ret.is_void && LENT_SHARES(in->ret.value);
+                break;
+            case IRON_LIR_STORE: {
+                /* (A global is named by a slot of its own in each
+                 * function: what is stored there outlives the method, a
+                 * pointer `unwrap()` gave among them.) */
+                IronLIR_Instr *slot = emit_def_instr(fn, in->store.ptr);
+                may = ((!slot || slot->kind != IRON_LIR_ALLOCA) &&
+                       (hmgeti(derived, in->store.ptr) >= 0 || LENT_SHARES(in->store.value))) ||
+                      (emit_vid_global_slot(fn, in->store.ptr) && LENT_SHARES(in->store.value));
+                break;
+            }
+            /* (Written through a place that is derived and not on the
+             * path, or given a value that goes on sharing.) */
+            case IRON_LIR_SET_FIELD:
+                may = (hmgeti(derived, in->field.object) >= 0 && hmgeti(path, in->field.object) < 0) ||
+                      LENT_SHARES(in->field.value);
+                break;
+            case IRON_LIR_SET_INDEX:
+                may = (hmgeti(derived, in->index.array) >= 0 && hmgeti(path, in->index.array) < 0) ||
+                      LENT_SHARES(in->index.value);
+                break;
+            case IRON_LIR_CALL: {
+                IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+                const char *name = ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
+                IronLIR_Func *callee = name ? emit_find_lir_func_by_name(ctx, name) : NULL;
+                if (callee && callee->is_extern) callee = NULL;
+                /* The release of what an assignment replaces, the count
+                 * of a function value, a method of a list, a map or a set
+                 * that reads it. */
+                bool reader = name && (strcmp(name, "$drop") == 0 || strcmp(name, "$copy") == 0 ||
+                                       emit_name_reads_collection(name));
+                /* A pin, a hold, a guard or a view the method takes for a
+                 * call or a loop of its own writes in none. */
+                if (name && strcmp(name, "$match_moved") != 0 &&
+                    (strncmp(name, "$is:", 4) == 0 || strcmp(name, "__hash.pin") == 0 ||
+                     strcmp(name, "iron_list_iter_pin") == 0 || strcmp(name, "iron_list_iter_unpin") == 0 ||
+                     strncmp(name, "$lent_", 6) == 0 || strncmp(name, "$hold_", 6) == 0 ||
+                     strncmp(name, "$iter_", 6) == 0 || strncmp(name, "$loop_", 6) == 0 ||
+                     strncmp(name, "$match_", 7) == 0 || strncmp(name, "$parts_", 7) == 0 ||
+                     strncmp(name, "$round_", 7) == 0))
+                    break;
+                bool safe = true;
+                for (int k = 0; safe && k < in->call.arg_count; k++) {
+                    IronLIR_ValueId arg = in->call.args[k];
+                    bool marked = in->call.args_by_addr && in->call.args_by_addr[k];
+                    bool var_param = callee && callee->param_is_var && k < callee->param_count &&
+                                     callee->param_is_var[k];
+                    if (hmgeti(derived, arg) < 0) {
+                        /* A number, a Bool or a String names no place,
+                         * unless it is given by address: an element of a
+                         * list of the receiver given to a `var`
+                         * parameter is written where the list keeps it. */
+                        IronLIR_Instr *def = (marked || var_param) ? emit_def_instr(fn, arg) : NULL;
+                        if (def && def->kind == IRON_LIR_GET_INDEX &&
+                            hmgeti(derived, def->index.array) >= 0 && hmgeti(path, def->index.array) < 0)
+                            safe = false;
+                        if (def && def->kind == IRON_LIR_GET_FIELD &&
+                            hmgeti(derived, def->field.object) >= 0 && hmgeti(path, def->field.object) < 0)
+                            safe = false;
+                        continue;
+                    }
+                    bool on_path = hmgeti(path, arg) >= 0;
+                    const Iron_Type *at = emit_value_type(fn, arg);
+                    /* A copy that shares nothing, given by value (not the
+                     * receiver of a method of the runtime, which may be
+                     * a place in a list). */
+                    if (!marked && !var_param && (callee || k > 0) &&
+                        !(k == 0 && callee && callee->is_mut_receiver_method && !callee->is_readonly) &&
+                        emit_type_shares_nothing(at))
+                        continue;
+                    if (at && at->kind == IRON_TYPE_PTR) at = at->ptr.pointee;
+                    /* A part on the path that neither is nor holds a
+                     * list, a map, a set or a `Box`: whatever the callee
+                     * does with it, there is none to write in. */
+                    if (on_path && !emit_type_lent_listed(ctx, at) && !emit_type_holds_pointer(ctx, at)) continue;
+                    /* Given by value to a function of the program (the
+                     * receiver of a readonly method is): the parameter
+                     * cannot be assigned, nor a method that changes it
+                     * called on it, but a pointer can be had from it
+                     * (`unwrap()` of a `Box` in it, `Ptr.of`), or it is
+                     * one, and the function can write through that: the
+                     * function is looked at. */
+                    bool receiver = k == 0 && callee && callee->is_mut_receiver_method && !callee->is_readonly;
+                    if (callee && !var_param && !receiver) {
+                        if (!emit_param_writes(ctx, callee, k)) continue;
+                        safe = false;
+                        continue;
+                    }
+                    /* A method of an interface value that no implementor
+                     * writes such a part in. */
+                    if (!callee && k == 0 && at && at->kind == IRON_TYPE_INTERFACE &&
+                        !emit_iface_method_writes(ctx, at, name, 0))
+                        continue;
+                    /* A value given by value to a method of an interface
+                     * value that is not the receiver's: no implementor's
+                     * method writes through that parameter. */
+                    if (!callee && k > 0 && !marked && in->call.arg_count > 0 &&
+                        hmgeti(derived, in->call.args[0]) < 0) {
+                        const Iron_Type *rt = emit_value_type(fn, in->call.args[0]);
+                        if (rt && rt->kind == IRON_TYPE_PTR) rt = rt->ptr.pointee;
+                        if (rt && rt->kind == IRON_TYPE_INTERFACE && !emit_iface_method_writes(ctx, rt, name, k))
+                            continue;
+                    }
+                    /* A stage over a list of values that share nothing:
+                     * its function is given each by value. */
+                    if (k == 0 && name && strncmp(name, "Iron_List_", 10) == 0 && at &&
+                        at->kind == IRON_TYPE_ARRAY && emit_type_shares_nothing(at->array.elem)) {
+                        size_t nl = strlen(name);
+                        if ((nl > 4 && strcmp(name + nl - 4, "_map") == 0) ||
+                            (nl > 7 && strcmp(name + nl - 7, "_filter") == 0) ||
+                            (nl > 7 && strcmp(name + nl - 7, "_reduce") == 0) ||
+                            (nl > 8 && strcmp(name + nl - 8, "_forEach") == 0))
+                            continue;
+                    }
+                    /* An interface value on the path whose implementors
+                     * that hold such a part all lie in its bytes: their
+                     * methods ask for themselves (a readonly method does
+                     * not, so not one that reaches a `Box`). */
+                    if (on_path && emit_iface_parts_inline(ctx, at) && !emit_type_holds_pointer(ctx, at))
+                        continue;
+                    if (k == 0 && reader) continue;
+                    /* The receiver of a method of an object on the path,
+                     * which asks for itself. */
+                    if (receiver && on_path && at && at->kind == IRON_TYPE_OBJECT) {
+                        if (emit_type_lent_change_listed(ctx, at)) continue;
+                        /* (A part with a pointer and no list is not
+                         * asked: its method is looked at.) */
+                        if (!emit_param_writes(ctx, callee, 0)) continue;
+                    }
+                    safe = false;
+                }
+                may = !safe;
+                break;
+            }
+            default: {
+                /* (A value built from copies that share nothing, a list
+                 * literal of them among others, is no use of the
+                 * receiver.) */
+                IronLIR_Operands dops = iron_lir_operands(in);
+                IronLIR_ValueId d;
+                while (!may && iron_lir_next_operand(&dops, &d)) may = LENT_SHARES(d);
+                break;
+            }
+            }
+            if (!may) continue;
+            any = true;
+            if (!collect) continue;
+            if (in->kind == IRON_LIR_STORE || in->kind == IRON_LIR_SET_FIELD ||
+                in->kind == IRON_LIR_SET_INDEX || in->kind == IRON_LIR_CALL)
+                hmput(ctx->lent_change_sites, in, false);
+            else
+                head = true;
+        }
+    }
+    hmfree(derived);
+    hmfree(path);
+    if (!collect) return any ? 1 : 0;
+    if (head && !ctx->lent_change_cached) {
+        /* The head is passed before a lend the method starts itself
+         * exists: every statement of it asks as the head does. */
+        hmfree(ctx->lent_change_sites);
+        ctx->lent_change_sites = NULL;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->kind == IRON_LIR_STORE) {
+                    IronLIR_Instr *slot = emit_def_instr(fn, in->store.ptr);
+                    if (slot && slot->kind == IRON_LIR_ALLOCA) continue;
+                } else if (in->kind == IRON_LIR_CALL) {
+                    IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+                    if (ref && ref->kind == IRON_LIR_FUNC_REF && ref->func_ref.func_name &&
+                        ref->func_ref.func_name[0] == '$')
+                        continue;
+                } else if (in->kind != IRON_LIR_SET_FIELD && in->kind != IRON_LIR_SET_INDEX) {
+                    continue;
+                }
+                hmput(ctx->lent_change_sites, in, false);
+            }
+        }
+        return 3;
+    }
+    if (head || hmlen(ctx->lent_change_sites) == 0) {
+        hmfree(ctx->lent_change_sites);
+        ctx->lent_change_sites = NULL;
+        return head ? 1 : 0;
+    }
+    return 2;
 }
 
 static void emit_note_view_places(EmitCtx *ctx, IronLIR_Func *fn) {
@@ -5453,6 +6019,23 @@ static void emit_line_directive(Iron_StrBuf *sb, unsigned line, const char *file
 static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx) {
     int ind = ctx->indent;
+
+    /* A statement of a method that may write inside a list, a map, a set
+     * or a `Box` of its receiver (#2384, emit_fn_change_sites): the
+     * program stops here when an operation is reading a copy of the
+     * receiver's bytes. */
+    if (ctx->lent_change_sites) {
+        ptrdiff_t site = hmgeti(ctx->lent_change_sites, instr);
+        if (site >= 0) {
+            const char *self_c = emit_vname(1);
+            ctx->lent_change_sites[site].value = true;
+            emit_indent(sb, ind);
+            if (ctx->lent_change_cached)
+                iron_strbuf_appendf(sb, "IRON_LENT_LIST_CHANGE_AT(_iron_lent_hit);\n");
+            else
+                iron_strbuf_appendf(sb, "IRON_LENT_LIST_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+        }
+    }
 
     /* Expression inlining: skip emission of inlineable values — they will be
      * reconstructed inline at their single use site by emit_expr_to_buf().
@@ -8491,6 +9074,27 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     bool take = emit_hold_takes(fn, ka);
                     emit_ensure_iface_lent_glue(ctx, kit, take);
                     const char *ktc = emit_type_to_c(kt, ctx);
+                    /* The cell of a large implementor that is about to be
+                     * copied for the operation: when it is or holds a
+                     * list, a map, a set or a `Box`, the copy reads those
+                     * as they are and the rest as it was, so the cell is
+                     * recorded for the hold and a method that changes the
+                     * object there stops the program (#2384,
+                     * IRON_LENT_LIST_CHANGE_CHECK). */
+                    if (hold && take && !instr->call.subject_hold &&
+                        emit_ensure_iface_lent_cells(ctx, kit)) {
+                        emit_indent(sb, ind);
+                        if (kt != kit) {
+                            iron_strbuf_appendf(sb, "if ((*(const %s *)", ktc);
+                            emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                            iron_strbuf_appendf(sb, ").has_value) ");
+                        }
+                        iron_strbuf_appendf(sb, "%s_lent_cells((const void *)", kc);
+                        emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ", &(*(const %s *)", ktc);
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ")%s);\n", kt != kit ? ".value" : "");
+                    }
                     emit_indent(sb, ind);
                     if (hold) {
                         iron_strbuf_appendf(sb, "*(%s *)", ktc);
@@ -8527,6 +9131,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ", (const void *)");
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
+                    bool copy_guarded = false;
                     if (iface && emit_type_lent_unkept(ctx, kit)) {
                         /* The operation reads the bytes in the key. A part
                          * of the value that the keep does not keep (an
@@ -8550,6 +9155,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                          * that changes its receiver): the implementor
                          * where the value keeps it inline. */
                         if (emit_type_lent_single(ctx, kit) && !instr->call.subject_hold) {
+                        copy_guarded = true;
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "iron_lent_copy_guard((const void *)");
                         emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
@@ -8559,6 +9165,24 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         if (kt != kit) iron_strbuf_appendf(sb, ").value");
                         iron_strbuf_appendf(sb, ").data, sizeof(((%s *)0)->data));\n", kc);
                         }
+                    }
+                    /* Nor is a value that is or holds a list, a map, a set
+                     * or a `Box` changed there (#2384): the copy the
+                     * operation reads does not copy those, and it would
+                     * read the plain fields as they were and the list as
+                     * it is now. The implementor where the value keeps it
+                     * inline; the cell of a large one was recorded above,
+                     * where it is copied. */
+                    if (iface && !copy_guarded && !instr->call.subject_hold &&
+                        emit_type_lent_listed(ctx, kit)) {
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "iron_lent_copy_guard((const void *)");
+                        emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ", (const void *)&(*(%s *)", kc);
+                        if (kt != kit) iron_strbuf_appendf(sb, "&(*");
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                        if (kt != kit) iron_strbuf_appendf(sb, ").value");
+                        iron_strbuf_appendf(sb, ").data, sizeof(((%s *)0)->data));\n", kc);
                     }
                     if (iron_lir_hold_yields(fn, instr)) {
                         /* The value the operation is given: the key, or
@@ -16165,6 +16789,31 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
              * (a debug build names it). */
             const char *self_c = emit_vname(1);
             iron_strbuf_appendf(sb, "IRON_LENT_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+        } else if (self_t && emit_type_lent_change_listed(ctx, self_t)) {
+            /* The same for an implementor of an interface, or an object
+             * one holds by value, that is or holds a list, a map, a set
+             * or a `Box` (#2384): the copy the operation reads does not
+             * copy those, so it would read the plain fields as they were
+             * and the list as the method left it. Asked before each
+             * statement that may write inside such a part
+             * (emit_fn_change_sites); a method that only replaces parts
+             * of its receiver is not asked, and the operation goes on
+             * reading the whole value as it was (#2088). */
+            int how = emit_fn_change_sites(ctx, fn);
+            const char *self_c = emit_vname(1);
+            ctx->lent_change_head_pos = sb->len;
+            if (how == 1 || how == 3) {
+                emit_indent(sb, 1);
+                iron_strbuf_appendf(sb, "IRON_LENT_LIST_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+            } else if (how == 2 && ctx->lent_change_cached) {
+                /* What is lent while a statement of this method runs was
+                 * lent when the method was entered: asked once, here, and
+                 * each statement tests the answer (a loop that assigns
+                 * elements tests a local). */
+                emit_indent(sb, 1);
+                iron_strbuf_appendf(sb, "const bool _iron_lent_hit = IRON_LENT_HIT(%s, sizeof(*%s)); (void)_iron_lent_hit;\n",
+                                    self_c, self_c);
+            }
         }
     }
 
@@ -17102,6 +17751,26 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     if (blk_reachable) free(blk_reachable);
 
     ctx->indent = 0;
+    /* A statement that was to ask (emit_fn_change_sites) and was not
+     * written as one (a block nothing reaches, a loop written out another
+     * way): the method asks at its head instead. */
+    if (ctx->lent_change_sites) {
+        bool missed = false;
+        for (ptrdiff_t si = 0; si < hmlen(ctx->lent_change_sites); si++)
+            missed = missed || !ctx->lent_change_sites[si].value;
+        if (missed && ctx->lent_change_head_pos <= sb->len) {
+            const char *self_c = emit_vname(1);
+            Iron_StrBuf tail = iron_strbuf_create(sb->len - ctx->lent_change_head_pos + 1);
+            iron_strbuf_appendf(&tail, "%s", sb->data + ctx->lent_change_head_pos);
+            sb->len = ctx->lent_change_head_pos;
+            sb->data[sb->len] = '\0';
+            iron_strbuf_appendf(sb, "    IRON_LENT_LIST_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+            iron_strbuf_appendf(sb, "%s", iron_strbuf_get(&tail));
+            iron_strbuf_free(&tail);
+        }
+        hmfree(ctx->lent_change_sites);
+        ctx->lent_change_sites = NULL;
+    }
     iron_strbuf_appendf(sb, "}\n");
     emit_set_lent_parameters(NULL);
     /* The value names of boxed slots (#210) are function-local macros. */

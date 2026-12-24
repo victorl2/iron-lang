@@ -129,6 +129,29 @@
 #       a list lends as an argument (the element where the list keeps it),
 #       an element of a list laid out in columns. The whole of it is
 #       operand_beside_address/matrix.py.
+#   operand_kept/changed_interface_list_*.iron   an interface value lent
+#       by value that owns a list, a map or a set (#2384). The list is
+#       not copied for the call, so a method that writes inside it where
+#       the caller keeps the value would leave the callee reading the
+#       plain fields as they were and the list as it is now (73 for a
+#       value that was 6 and is 173). The method stops before the
+#       statement that writes, after "before", with `a value that is in
+#       use was changed`, in four builds and without a memory error: an inner
+#       list replaced, a number in it assigned, a number added to it, a
+#       String in a list replaced, a map written; by the callee, a
+#       function value, a later argument, a `var` parameter; the value
+#       in a global, a local, a field of an element, an element of a
+#       list (small and large implementor), the variable of a `for`
+#       loop; the list in an object the implementor holds by value.
+#       kept_interface_list_contents: what goes on running, each callee
+#       reading the value as it was at the call (a method that replaces
+#       a number, a String, an enum, a part of an object held by value,
+#       an element of an array of fixed size and writes in no list; a
+#       method that does not change its receiver; a change before or
+#       after the call or of another value; the whole value assigned),
+#       and the two rows that are not interface values.
+#       tests/integration/lent_list_changed/matrix.py holds the whole
+#       table (test_lent_list_changed_matrix).
 #   operand_kept_cost.iron              where nothing can free the operand
 #       the generated C has no retain and no pin (functions quiet_*), and
 #       where something can it has one (functions kept_*).
@@ -235,8 +258,23 @@ run() {
 no_memory_error() {
     ! grep -qE '^==[0-9]+== ' "${work}/$1.vg"
 }
+# The fixtures whose change is made by a method that writes inside a list,
+# a map or a set of an interface value lent by value: the method is
+# stopped before the statement that writes, before the pin is asked (#2384).
+LENT_LIST_MESSAGE='^iron: a value that is in use was changed'
+LENT_LIST_CHANGED='stopped_interface_inner_list_replaced stopped_interface_large_variant_list_grows \
+    stopped_interface_list_element_large_part_grows stopped_interface_list_element_part_grows \
+    stopped_interface_list_grows stopped_interface_list_of_interface_values \
+    stopped_interface_map_grows \
+    stopped_interface_object_list stopped_interface_set_grows \
+    stopped_interface_vector_of_lists'
+LENT_LIST_REJECTED='operand_interface_changed_in_place'
 stopped_by_pin() {
-    [ "${rc}" -eq 134 ] && grep -q "${PIN_MESSAGE}" "${work}/$1.vg" && no_memory_error "$1"
+    [ "${rc}" -eq 134 ] && no_memory_error "$1" || return 1
+    case " ${LENT_LIST_CHANGED} " in
+    *" $1 "*) grep -q "${LENT_LIST_MESSAGE}" "${work}/$1.vg" ;;
+    *) grep -q "${PIN_MESSAGE}" "${work}/$1.vg" ;;
+    esac
 }
 # The stop of a list one of whose elements is lent by value (#2310): the
 # list may grow, so the text is not the one of a pointer into it.
@@ -260,6 +298,7 @@ kept=0
 pinned=0
 guarded=0
 changed_stops=0
+lent_list_stops=0
 unkept=0
 for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
     name="$(basename "${f}" .iron)"
@@ -285,6 +324,13 @@ for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
             cat "${work}/${name}.vg"; fail "stopped by the guard of a lent value, and not expected to: ${f}" ;;
         esac
         guarded=$((guarded + 1))
+    elif stopped_by_message "${name}" "${LENT_LIST_MESSAGE}"; then
+        # A method writes inside a list of an interface value that a call
+        # still reads by value (#2384): only the fixtures named here.
+        case " ${LENT_LIST_REJECTED} " in *" ${name} "*) ;; *)
+            cat "${work}/${name}.vg"; fail "stopped where a lent value is changed, and not expected to: ${f}" ;;
+        esac
+        lent_list_stops=$((lent_list_stops + 1))
     elif stopped_by_message "${name}" "${CHANGED_MESSAGE}"; then
         case " ${CHANGED} " in *" ${name} "*) ;; *)
             cat "${work}/${name}.vg"; fail "stopped where a collection is changed by its own elements, and not expected to: ${f}" ;;
@@ -300,6 +346,8 @@ done
 [ "${rejected}" -ge 30 ] || fail "only ${rejected} rejected fixtures found"
 [ "${guarded}" -eq "$(wc -w <<< "${GUARDED}")" ] ||
     fail "${guarded} fixtures stopped by the guard of a lent value, expected: ${GUARDED}"
+[ "${lent_list_stops}" -eq "$(wc -w <<< "${LENT_LIST_REJECTED}")" ] ||
+    fail "${lent_list_stops} fixtures stopped where a lent value is changed, expected: ${LENT_LIST_REJECTED}"
 [ "${changed_stops}" -eq "$(wc -w <<< "${CHANGED}")" ] ||
     fail "${changed_stops} fixtures stopped where a collection is changed by its own elements, expected: ${CHANGED}"
 listed="$(grep -c '^operand_' "${UNKEPT}")"
@@ -440,7 +488,11 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
         (cd "${work}" && "${IRONC}" build "${f}" ${flag} -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${flag:-default}): ${f}"; }
         run "${name}"
-        { [ "${rc}" -eq 134 ] && grep -q "^iron: an object that is in use was changed" "${work}/${name}.vg" &&
+        case "${name}" in
+        changed_interface_list_*) message="${LENT_LIST_MESSAGE}" ;;
+        *) message='^iron: an object that is in use was changed' ;;
+        esac
+        { [ "${rc}" -eq 134 ] && grep -q "${message}" "${work}/${name}.vg" &&
             no_memory_error "${name}"; } ||
             { cat "${work}/${name}.vg"; fail "not stopped where the object is changed (${flag:-default}, exit ${rc}): ${f}"; }
         # The last line: the callee read nothing after the change.
@@ -449,7 +501,7 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
     done
     changed=$((changed + 1))
 done
-[ "${changed}" -ge 11 ] || fail "only ${changed} changed fixtures found"
+[ "${changed}" -ge 26 ] || fail "only ${changed} changed fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"

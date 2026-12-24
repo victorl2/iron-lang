@@ -42,6 +42,11 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 ulimit -c 0
 
+LENT_LIST_CHANGED='stops_argument_of_method_list stops_by_value_list stops_by_value_map \
+    stops_drop_by_value_list stops_drop_receiver_list stops_function_value_list \
+    stops_generic_list stops_later_argument_list stops_lock_by_value_list \
+    stops_nested_loop_list stops_passed_on_list stops_receiver_list \
+    stops_receiver_map stops_recursion_list'
 reads=0
 stops=0
 for f in "${TESTS}"/integration/for_round_iface_handed/*.iron; do
@@ -78,6 +83,10 @@ for f in "${TESTS}"/integration/for_round_iface_handed/*.iron; do
             stops_nocopy_*) why='^iron: an object that is in use was changed' ;;
             *) why='^iron: list changed while a pointer to one of its elements is in use' ;;
             esac
+            # The method that changes the element writes inside a list the
+            # element owns: it is stopped before the statement that
+            # writes, before the pin of the list is asked (#2384).
+            case " ${LENT_LIST_CHANGED} " in *" ${name} "*) why='^iron: a value that is in use was changed' ;; esac
             grep -q "${why}" "${work}/${name}.vg" ||
                 { cat "${work}/${name}.vg"; fail "stopped for another reason (${flavor:-default}): ${f}"; }
             ;;

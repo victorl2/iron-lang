@@ -13,10 +13,6 @@ area 12
 8
 circle 12 3 circle-3
 area 3
-poly 20 5 5 poly-5
-area 10
-circle 12 3 circle-3
-area 3
 after 3
 poly 20 5 5 poly-5
 area 10

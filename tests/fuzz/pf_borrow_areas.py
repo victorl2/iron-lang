@@ -8469,7 +8469,11 @@ def area_ifaceowned(g):
 
     Near misses (`g.safe`, run to the end): the change is of another place
     of the same type (`other`), or of a buffer it leaves where it is
-    (`within`, a list: an element is written).
+    (`within`, a list: an element is written). Since #2384 the second is
+    stopped where the operation reads a copy of the value (`a value that
+    is in use was changed`: the copy would show the number as it was and
+    the list as it is), and so is a change that grows a list, a map or a
+    set, before the pin is asked.
 
     `size` (#2088): the variant that owns the part is `small`, or `large`
     beside the other implementor and so kept behind a pointer. The callee
@@ -11350,13 +11354,27 @@ def settle(g, res):
         # leak, a run past a moved buffer and a stop where nothing moved
         # all fail.
         # (the element that is lent, handed to a new owner by remove(): #2310)
-        stopped = res.get('panic') in ('list changed while', 'of an element that is in use')
+        # (a method that grows a list, a map or a set of the value writes
+        # inside it: where the operation reads a copy of the value, it is
+        # stopped at that statement, before the pin is asked, #2384. So is
+        # the near miss that writes an element and leaves the buffer where
+        # it is, `within`; where the operation reads the value in place, a
+        # type match, it runs on.)
+        lent_stop = res.get('panic') == 'a value that is in use was changed'
+        stopped = lent_stop or res.get('panic') in ('list changed while', 'of an element that is in use')
         if getattr(g, 'expect', None) == 'stop':
             if stopped:
                 st = res['status'] = 'agree'
             elif st != 'missed':
                 res['detail'] = f'built to stop at the pin of what the value owns and did not ({",".join(g.tags)}): {st}: {res.get("detail", "")}'
                 st = res['status'] = 'missed'
+        elif lent_stop and g.family == 'ifaceowned' and 'within' in g.tags:
+            st = res['status'] = 'agree'
+        elif (g.family == 'ifaceowned' and 'within' in g.tags and ('arg' in g.tags or 'later' in g.tags) and
+              st != 'missed'):
+            # the value is an argument: the callee reads a copy of it
+            res['detail'] = f'an element written in a list of a value a call reads by value, built to stop and did not ({",".join(g.tags)}): {st}: {res.get("detail", "")}'
+            st = res['status'] = 'missed'
         elif st in ('clean', 'reject_ran', 'false_reject'):
             st = res['status'] = 'agree'
         elif st != 'missed':

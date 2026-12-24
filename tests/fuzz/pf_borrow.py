@@ -128,6 +128,9 @@ PANICS = ('dangling stack pointer to frame', 'stale pointer dereference',
           'key not found in map',
           # the element lent by value, handed to a new owner (#2310)
           'of an element that is in use',
+          # a method that writes inside a list, a map or a set of an
+          # interface value that a call reads by value (#2384)
+          'a value that is in use was changed',
           # an object with a `drop` block in the element a round of a `for`
           # loop reads, released under the round (#2382)
           'an element that a for loop is reading was released',

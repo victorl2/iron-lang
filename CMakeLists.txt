@@ -4733,6 +4733,21 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_view_param_route_matrix (OK|SKIPPED)")
     endif()
+    # An interface value lent by value that owns a list, a map, a set or a
+    # Box is not written inside while the call reads its copy (#2384): the
+    # size of the implementor, what it owns, where the value is kept, the
+    # route of the change and the change. A method that writes inside the
+    # list stops the program; every other program runs and the callee
+    # reads the value as it was at the call. One program in thirteen here;
+    # the whole matrix (matrix.py without --stride) when the hold of an
+    # interface value, the record of the lent bytes or
+    # emit_fn_change_sites changes.
+    add_test(NAME test_lent_list_changed_matrix
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/lent_list_changed/matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_list_changed_matrix -j 4 --stride 13)
+    set_tests_properties(test_lent_list_changed_matrix PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "lent_list_changed_matrix OK")
     # The variable of a `for` loop is kept for the round where the round
     # may run code that replaces its element (#2287): every kind of
     # element by where the list is, the route of the change (a function

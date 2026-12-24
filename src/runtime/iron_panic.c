@@ -1416,6 +1416,31 @@ void iron_lent_changed_panic(void) {
     abort();
 }
 
+/* A method is about to write inside a list, a map, a set or a Box of a
+ * value, where its owner keeps it, that an operation still running was
+ * given a copy of the bytes of (#2384): the operation would read the
+ * plain fields as they were and the list as the method left it. */
+void iron_lent_list_changed_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("a value that is in use was changed", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"changed_in_use\"}\n", stderr);
+    } else {
+        fputs("iron: a value that is in use was changed\n", stderr);
+        fputs("  a call that was given this value is still running and reads its plain\n"
+              "  fields as they were; a list, a map, a set or a Box it owns is not\n"
+              "  copied, so a method cannot write inside one where the value is kept\n"
+              "  until the call is done (change it before the call or afterwards)\n", stderr);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* remove(i) or pop() on a bounded vector, or on a list one of whose
  * elements is lent by value (#2310), hands out an element that an
  * operation in progress reads where it was (#2045): as for take(), the

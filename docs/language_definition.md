@@ -6833,7 +6833,7 @@ keeps an operand that is in use by value, in every mode:
   a change that would move or free the buffer (growing it past its
   capacity, removing from it, clearing it, replacing it or what holds it)
   stops the program with the same panic, and replacing an element where it
-  is, or adding within the capacity, is not stopped. This reaches the
+  is, or adding within the capacity, is not stopped<!-- unreleased --> by the pin (a method of the value that writes inside one is stopped for a reason of its own, below)<!-- /unreleased -->. This reaches the
   parts inside an object, a tuple, an optional, a fixed array, an enum
   and another interface value that the value holds. A value in an element
   that `remove` or `insert` shifts inside a bounded vector stays held
@@ -6936,6 +6936,35 @@ keeps an operand that is in use by value, in every mode:
   (below) is not stopped: the operation reads the object that is there.
   An interface value whose type holds no such part is read as it was at
   the call and is not stopped either.
+- Nor can a method write inside a list, a map, a set or a `Box` of a lent
+  interface value while the operation reads the value. The operation reads
+  a copy of the bytes of the value, and a list, a map, a set and a `Box`
+  the value owns are not copied: after such a write the operation would
+  read the plain fields as they were and the list as it is now, two
+  answers in one value. With `func f(s: Shape) -> Int` that calls
+  `g.grow()` and then returns `s.area()`, where `grow` adds 100 to a
+  number of the value and assigns an element of a list the value owns,
+  `f(g)` would return a sum the value never had. So a method of the value,
+  or of an object the value holds by value, called where the value is
+  kept while the value is lent (also by a later operand of the same call,
+  as in `show(g, g.step())`: write `val n = g.step()` before the call),
+  stops the program with `a value that is in use was changed` when it
+  reaches a statement that may write inside such a part: an element
+  assigned, a method that changes it called on the list or on an element
+  of it, the list handed on to a function. A method that only replaces
+  parts of the value is not stopped, and the operation reads the value as
+  it was at the call: a number, a `String`, an enum, a field of an object
+  held by value, an element of an array of fixed size (replacing a whole
+  list, map, set or `Box` is stopped by the pin, as above). Nor is a
+  method that does not change its receiver, a path of a method that
+  reaches no such statement, a change made before the call or when it is
+  done, a change of another value, or assigning the whole value. This
+  holds for an interface value in a variable, a field, an element of an
+  array or of a list of interface values, small or large, and for the
+  variable of a `for` loop over such a list that is given to a call; the
+  loop itself reads what the method left. It does not reach an object
+  that is not an interface value: lent by value, it is read with its
+  numbers as they were and its lists as they are.
 <!-- /unreleased -->
 - The operation reads the lent interface value as it was when the operand
   was evaluated, whatever type the value holds and however large that type
@@ -6954,7 +6983,7 @@ keeps an operand that is in use by value, in every mode:
   a set and a `Box`
   the value owns are not copied: what the operation reads in them is what
   they hold when it reads, and a change that would move or free them is
-  stopped, as described above.)
+  stopped, as described above.)<!-- unreleased --> A method of the value that writes inside one while the operation runs is stopped as well, as described above.<!-- /unreleased -->
 - A function holds what it was lent for as long as it runs when its own
   body may change a place that is not its own (it assigns a global, a
   field or an element of something it did not create, or calls a function
