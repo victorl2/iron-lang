@@ -1,0 +1,76 @@
+value Int tag Int type int
+value Double tag Double type float
+value Bool tag Bool type bool
+value String tag String type str
+value None tag None type NoneType
+value Tensor tag Tensor type Tensor
+Int: none false bool false int true double false string false tensor false tuple false list false dict false
+Double: none false bool false int false double true string false tensor false tuple false list false dict false
+Bool: none false bool true int false double false string false tensor false tuple false list false dict false
+String: none false bool false int false double false string true tensor false tuple false list false dict false
+None: none true bool false int false double false string false tensor false tuple false list false dict false
+Tensor: none false bool false int false double false string false tensor true tuple false list false dict false
+int 7 double 0.25 bool true string text none true tensor true
+printed: 7 0.25 True text None
+to_int of a string: Type MlIValue.to_int names 'not a Int': true
+to_double of an int: Type MlIValue.to_double names 'not a Double': true
+to_bool of an int: Type MlIValue.to_bool names 'not a Bool': true
+to_string_ref of a tensor: Type MlIValue.to_string_ref names 'not a String': true
+to_tensor of none: Type MlIValue.to_tensor names 'not a Tensor': true
+tuple Tuple tag Tuple type Tuple[int, str, Tensor] elements 3
+to_list of a tuple: Type MlIValue.to_list names 'not a List': true
+to_tensor_list of a mixed tuple: Type MlIValue.to_tensor_list names 'not a Tensor': true
+list List tag GenericList type List[int] printed [7, 8]
+to_tuple of a list: Type MlIValue.to_tuple names 'not a Tuple': true
+to_generic_dict of a list: Type MlIValue.to_generic_dict names 'not a Dict': true
+empty list type List[Tensor] items 0
+tensors of two sizes: type List[Tensor] items 2
+a list of an int and a string: InvalidArgument MlIValue.list names 'no common type': true
+dict Dict tag GenericDict type Dict[str, int] printed {x: 7, y: 9}
+to_tensor_dict of a dict of ints: Type MlIValue.to_tensor_dict names 'not a Tensor': true
+a key given twice: InvalidArgument MlIValue.dict names 'given twice': true
+keys and values of other lengths: InvalidArgument MlIValue.dict names 'as many keys as values': true
+a None key: InvalidArgument MlIValue.dict names 'a dict key is': true
+Tuple: tuple true list false dict false
+List: tuple false list true dict false
+Dict: tuple false list false dict true
+dict entries: x=7 y=9
+nested type Tuple[List[int], Dict[str, int], NoneType]
+missing file: Torch MlScriptModule.load names 'open file failed': true
+not a zip archive: Torch MlScriptModule.load names 'PytorchStreamReader failed': true
+a torch.save state_dict: Torch MlScriptModule.load names 'constants.pkl': true
+a damaged archive: Torch MlScriptModule.load names 'is damaged: the record': true
+an empty path: InvalidArgument MlScriptModule.load names 'the path is empty': true
+load_to cuda:7: DeviceUnavailable MlScriptModule.load_to names 'CUDA': true
+a method the module does not define: Torch MlScriptModule.nope names 'is not defined': true
+forward with two inputs: Torch MlScriptModule.forward names 'argument': true
+forward with an int: Torch MlScriptModule.forward names 'Tensor': true
+forward_tensors of a list result: Torch MlScriptModule.split names 'Tensor': true
+summary with a string for an int: Torch MlScriptModule.summary names 'int': true
+an attribute the module does not have: Torch MlScriptModule.attr names 'nope': true
+hasattr label true nope false offset true
+label after setattr: changed
+setattr of another type: Torch MlScriptModule.setattr names 'label': true
+setattr of an unknown name: Torch MlScriptModule.setattr names 'nope': true
+freeze in training mode: Torch MlScriptModule.freeze names 'eval': true
+methods: forward argmax_rows bump counts lookup maybe named nested split summary total
+has forward true summary true nope false
+output requires_grad true on the device true
+output requires_grad under MlNoGradGuard false
+head's own parameters: 2 first fc.weight
+after head.eval: body training true
+after head.eval: head training false
+after head.eval: head.fc training false
+parameters 4 buffers 1 training true
+graph executor optimize: true
+off: false, five runs agree true
+on again: true, four more runs agree true
+clone shares the parameters false, deepcopy false
+a copy of the value is the module: steps 1; clone 0 deepcopy 0
+saved and loaded: forward agrees true steps 1 type __torch__.Model
+save into a directory that does not exist: Torch MlScriptModule.save names 'cannot write': true
+to_dtype Float64: parameter Double forward Double agrees true
+frozen: agrees true parameters 0 module keeps 4
+trained after freeze: 8 of 8 parameters have a gradient; the frozen copy has 0
+moved to the cpu: agrees true
+live tensors at exit: 0
