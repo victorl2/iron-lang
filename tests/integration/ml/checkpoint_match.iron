@@ -567,9 +567,10 @@ func optimizers(dir: String, device: MlDevice) {
     train(m3, 4, o3, f32, device)
     println("the second steps as one loaded alone: {holds(m2.module(), snapshot(m3.module()))}")
 
-    // One tensor twice in an optimizer: LibTorch can give its state to
-    // one of the two only, and the step after such a load read an empty
-    // state. The load is refused.
+    // One tensor under two names is in parameters() once (#2839), so its
+    // optimizer state saves and loads. LibTorch lists it twice, gives the
+    // state of a load to one of the two only, and the step after such a
+    // load read an empty state.
     val tied = MlModule.new("Tied")
     val t1 = must(tied.register_parameter("a", must(Ml.ones([3]))))
     must(tied.register_parameter("b", t1))
@@ -579,7 +580,7 @@ func optimizers(dir: String, device: MlDevice) {
     expect_ok(tied_opt.step())
     val tied_path = IO.join_path(dir, "match_tied.pt")
     expect_ok(tied_opt.save_to(tied_path))
-    println("one tensor twice in an optimizer: {outcome(tied_opt.load_from(tied_path))}")
+    println("one tensor under two names in an optimizer: {tied.parameters().len()} parameter, {outcome(tied_opt.load_from(tied_path))}")
     expect_ok(tied_opt.zero_grad())
     expect_ok(must(must(t1.square()).sum()).backward())
     println("and it steps on: {outcome(tied_opt.step()) == "loaded"}")

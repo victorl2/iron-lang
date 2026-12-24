@@ -32,7 +32,7 @@
 # standard library and the tests and, with a backend package, against the
 # installed headers.
 surface	upstream	iron	status	evidence	repro	notes	cuda
-nn.module	torch::nn::Module	MlModule	verified	test_ml_frontend frontend/nn			test_ml_frontend_gpu
+nn.module	torch::nn::Module	MlModule	verified	test_ml_frontend frontend/nn frontend/tied		a tensor registered under two names is listed once, under its first name, as PyTorch lists it (LibTorch lists it under each name; #2839)	test_ml_frontend_gpu
 nn.module	torch::nn::AdaptiveAvgPool1d	MlAdaptiveAvgPool1d	verified	test_ml_frontend frontend/containers		bit for bit against the C++ module: output, input and parameter gradients, buffers, training and evaluation mode, save and load	test_ml_frontend_gpu
 nn.module	torch::nn::AdaptiveAvgPool2d	MlAdaptiveAvgPool2d	verified	test_ml_frontend frontend/pools		bit for bit against the C++ module: output, input and parameter gradients, buffers, training and evaluation mode, save and load	test_ml_frontend_gpu
 nn.module	torch::nn::AdaptiveAvgPool3d	MlAdaptiveAvgPool3d	verified	test_ml_frontend frontend/pools		bit for bit against the C++ module: output, input and parameter gradients, buffers, training and evaluation mode, save and load	test_ml_frontend_gpu
@@ -229,7 +229,7 @@ autograd	torch::autograd::Node::register_hook / register_prehook		missing			hook
 autograd	torch::Tensor::register_post_accumulate_grad_hook		missing			a hook on the leaf sees the gradient before accumulation	
 autograd	torch::autograd::Engine::queue_callback		missing			run code after backward returns	
 autograd	torch::autograd::Function<T>::setup_context		missing			forward saves what backward needs	
-optim	torch::optim::Optimizer	MlOptimizer.step, step_with, zero_grad, save, load, save_to, load_from	verified	test_ml_frontend frontend/optim		zero_grad, step, step_with, param groups, save and load	test_ml_frontend_gpu
+optim	torch::optim::Optimizer	MlOptimizer.step, step_with, zero_grad, save, load, save_to, load_from	verified	test_ml_frontend frontend/optim frontend/tied		zero_grad, step, step_with, param groups, save and load; a list holding one tensor twice is refused (#2839)	test_ml_frontend_gpu
 optim	torch::optim::OptimizerParamGroup	MlOptimizer.add_param_group_sgd, group_count, lr	verified	test_ml_frontend frontend/optim		a group with SGD options; the learning rates read back per group	test_ml_frontend_gpu
 optim	torch::optim::OptimizerParamGroup (other options, set_lr, params)	MlOptimizer.add_param_group, add_param_group_adam, add_param_group_adagrad, add_param_group_rmsprop, set_lr, group_params	verified	test_ml_backend param_groups			test_ml_gpu
 optim	torch::optim::SGD	MlOptimizer.sgd, MlSGDOptions	verified	test_ml_frontend frontend/optim			test_ml_frontend_gpu

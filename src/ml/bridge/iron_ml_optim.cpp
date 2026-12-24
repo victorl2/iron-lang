@@ -13,6 +13,7 @@
 #include <torch/optim/schedulers/step_lr.h>
 
 #include <deque>
+#include <map>
 #include <mutex>
 
 using namespace iron_ml;
@@ -139,6 +140,23 @@ std::shared_ptr<torch::optim::Optimizer> make_optimizer(int32_t kind, std::vecto
         case IRON_ML_OPTIM_LBFGS:
             return std::make_shared<o::LBFGS>(params, static_cast<o::LBFGSOptions &>(*opts));
         default: throw ArgumentError{"unknown optimizer kind " + std::to_string(kind)};
+    }
+}
+
+// A tensor that is twice in a list of parameters would be stepped twice,
+// and its state updated twice, at every step (#2839): LibTorch's C++
+// optimizers take the list as it is. MlModule.parameters() lists a tensor
+// registered under two names once, as PyTorch does; a list that still
+// holds one tensor twice is refused where it is given. what names the
+// list in the message ("the list", "the new group").
+void refuse_repeated(const std::vector<at::Tensor> &ps, const char *what) {
+    std::map<const c10::TensorImpl *, size_t> first;
+    for (size_t i = 0; i < ps.size(); i++) {
+        auto seen = first.emplace(ps[i].unsafeGetTensorImpl(), i);
+        if (!seen.second)
+            throw ArgumentError{"parameter " + std::to_string(i) + " of " + what + " is parameter " +
+                                std::to_string(seen.first->second) +
+                                " again: an optimizer holds a tensor once"};
     }
 }
 
@@ -299,7 +317,8 @@ std::string state_difference(int32_t kind, torch::optim::Optimizer &optimizer) {
             // LibTorch gives the state of the archive to the first of two
             // parameters that name it and leaves the second an empty one,
             // which the next step would read: two parameters of the
-            // archive with one key, or one tensor twice in the optimizer.
+            // archive with one key. (An optimizer holds a tensor once
+            // since #2839, so its own parameters cannot be the cause.)
             if (!it->second)
                 return "parameter " + std::to_string(i) + " of group " + std::to_string(g) +
                        " is in the optimizer or in the archive more than once, and its state cannot be loaded";
@@ -381,9 +400,11 @@ IronMlStatus iron_ml_optimizer_new(int32_t kind, IronMlTensor *const *params, in
         check_buffer(nums, n_nums);
         check_buffer(ints, n_ints);
         Numbers num{nums, n_nums, ints, n_ints};
+        std::vector<at::Tensor> ps = tensor_list(params, n);
+        refuse_repeated(ps, "the list");
         made.reset(new IronMlOptimizer());
         made->kind = kind;
-        made->optimizer = make_optimizer(kind, tensor_list(params, n), num);
+        made->optimizer = make_optimizer(kind, std::move(ps), num);
     });
     if (st == IRON_ML_OK) *out = made.release();
     return st;
@@ -402,7 +423,9 @@ IronMlStatus iron_ml_optimizer_add_param_group(IronMlOptimizer *o, IronMlTensor 
         std::vector<at::Tensor> ps = tensor_list(params, n);
         // A parameter already in a group would be stepped once for each
         // group it is in. LibTorch's C++ optimizers do not look; PyTorch's
-        // add_param_group refuses it, and so does the bridge.
+        // add_param_group refuses it, and so does the bridge. A tensor
+        // twice in the new group is refused as it is in the constructor.
+        refuse_repeated(ps, "the new group");
         for (const auto &group : o->optimizer->param_groups()) {
             for (const auto &have : group.params()) {
                 for (size_t i = 0; i < ps.size(); i++) {

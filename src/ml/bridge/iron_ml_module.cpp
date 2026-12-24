@@ -347,8 +347,8 @@ IronMlStatus iron_ml_module_register_module(IronMlModule *m, const char *name, i
 }
 
 IronMlStatus iron_ml_module_named_tensors(IronMlModule *m, int32_t buffers, int32_t recurse,
-                                          char **names, IronMlTensor ***out, int64_t *count,
-                                          char **message) {
+                                          int32_t every_name, char **names, IronMlTensor ***out,
+                                          int64_t *count, char **message) {
     if (names) *names = nullptr;
     std::vector<std::pair<std::string, at::Tensor>> items;
     IronMlStatus st = checked(message, [&] {
@@ -356,7 +356,18 @@ IronMlStatus iron_ml_module_named_tensors(IronMlModule *m, int32_t buffers, int3
         if (!names) throw ArgumentError{"no output slot"};
         auto dict = buffers ? m->module->named_buffers(recurse != 0)
                             : m->module->named_parameters(recurse != 0);
-        for (const auto &item : dict) items.emplace_back(item.key(), item.value());
+        // A tensor registered under two names (a tied weight, or a
+        // submodule registered under two parents) is listed once, under
+        // the first of its names in LibTorch's order, as PyTorch's
+        // named_parameters and named_buffers list it (#2839). LibTorch's
+        // C++ Module lists it under each name, and an optimizer made from
+        // that list steps it once for each. every_name lists every name,
+        // for a lookup by name; save and load go through every name too.
+        std::set<const c10::TensorImpl *> seen;
+        for (const auto &item : dict) {
+            if (!every_name && !seen.insert(item.value().unsafeGetTensorImpl()).second) continue;
+            items.emplace_back(item.key(), item.value());
+        }
     });
     if (st != IRON_ML_OK) {
         if (out) *out = nullptr;

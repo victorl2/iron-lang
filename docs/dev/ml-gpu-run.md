@@ -32,7 +32,7 @@ The run of a release goes into the table at the end of this file.
 
 | step | what | ctest name |
 |---|---|---|
-| `gpu` | the programs of `tests/integration/ml/gpu`, `repro.iron`, `checkpoint_errors.iron`, `param_groups.iron` and `hook_panic.iron` on `cuda:0`; `gpu/nvrtc.iron` (the operators LibTorch compiles on the device, against the CPU) once more against a copy of the package without `libnvrtc-builtins` (#2835) | `test_ml_gpu` |
+| `gpu` | the programs of `tests/integration/ml/gpu`, `repro.iron`, `checkpoint_errors.iron`, `param_groups.iron`, `tied.iron` and `hook_panic.iron` on `cuda:0`; `gpu/nvrtc.iron` (the operators LibTorch compiles on the device, against the CPU) once more against a copy of the package without `libnvrtc-builtins` (#2835) | `test_ml_gpu` |
 | `gpu-asan` | the same under AddressSanitizer with leak checking | `test_ml_gpu_asan` |
 | `gpu-tsan` | the same under ThreadSanitizer | `test_ml_gpu_tsan` |
 | `backend-asan` | the CPU programs under AddressSanitizer against the CUDA package | `test_ml_backend_asan` with `IRON_ML_BACKEND` naming the package |

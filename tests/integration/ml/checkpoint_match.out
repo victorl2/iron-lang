@@ -79,7 +79,7 @@ a module's file into an optimizer: InvalidArgument: the archive does not hold th
 an optimizer's file into a module: InvalidArgument: the archive does not match the module: 'weight' (parameter [3, 4] Float) is missing from the archive; 'bias' (parameter [3] Float) is missing from the archive; 'state' is a submodule of the archive and not in the module; 'param_groups' is a submodule of the archive and not in the module
 -- two optimizers from one archive
 the second steps as one loaded alone: true
-one tensor twice in an optimizer: InvalidArgument: the archive does not match the optimizer: parameter 0 of group 0 is in the optimizer or in the archive more than once, and its state cannot be loaded
+one tensor under two names in an optimizer: 1 parameter, loaded
 and it steps on: true
 loaded in an inference mode region: loaded, loaded, the next step is the same: true
 live tensors: 0

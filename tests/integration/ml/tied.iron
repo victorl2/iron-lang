@@ -1,0 +1,298 @@
+// A tensor registered in a module under two names (#2839): a tied weight,
+// a submodule registered under two parents, and a buffer on two modules.
+// parameters(), named_parameters(), own_parameters(), buffers(),
+// named_buffers() and MlLayer's parameters() list each tensor once, under
+// its first name, as PyTorch does; a lookup by name finds every name; save
+// writes every name and load reads every name back into the one tensor;
+// an optimizer made from parameters() saves and loads its state; and every
+// optimizer constructor and add_param_group refuse a list that holds one
+// tensor twice. Run by run_ml_tests.sh on the CPU and on the GPU:
+// `tied cpu|cuda DIR`. The training numbers are compared with PyTorch and
+// with native C++ by frontend/tied.iron.
+import io
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("FAIL {e.to_string()}")
+        OS.exit(1)
+    }
+}
+
+func outcome(e: MlError?) -> String {
+    if e == null {
+        return "ok"
+    }
+    return "{e.kind}: {e.op}: {e.message}"
+}
+
+func made(r: MlResult[MlOptimizer]) -> String {
+    match r {
+        MlResult.Ok(o) -> return "made, {o.group_count()} group"
+        MlResult.Err(e) -> return outcome(e)
+    }
+    return ""
+}
+
+func names(items: [MlNamedTensor]) -> String {
+    var out: [String] = []
+    for p in items {
+        out.push(p.name)
+    }
+    return " ".join(out)
+}
+
+func param(m: MlModule, name: String) -> Tensor {
+    val t = m.parameter(name)
+    if t != null {
+        return t
+    }
+    println("FAIL no parameter {name}")
+    OS.exit(1)
+    return param(m, name)
+}
+
+func buffer(m: MlModule, name: String) -> Tensor {
+    val t = m.buffer(name)
+    if t != null {
+        return t
+    }
+    println("FAIL no buffer {name}")
+    OS.exit(1)
+    return buffer(m, name)
+}
+
+func f32(values: [Float], sizes: [Int], device: MlDevice) -> Tensor {
+    var vs: [Float32] = []
+    for v in values {
+        vs.push(Float32(v))
+    }
+    return must(Ml.from_float32s(vs, sizes, device))
+}
+
+// head.weight is embed.weight; one module is encoder.norm and
+// decoder.norm; the buffer table is on the model and on head. start: the
+// first value of every tensor.
+func model(device: MlDevice, start: Float) -> MlModule {
+    val m = MlModule.new("Tied")
+    val table = must(m.register_buffer("table", f32([start, 0.5, -0.5, 0.25, 0.0], [5], device)))
+    val embed = MlModule.new("Embed")
+    var w: [Float] = []
+    for i in range(20) {
+        w.push(start + 0.125 * Float(i % 7) - 0.375)
+    }
+    val weight = must(embed.register_parameter("weight", f32(w, [5, 4], device)))
+    expect_ok(m.register_module("embed", embed))
+    val norm = MlModule.new("Norm")
+    must(norm.register_parameter("gain", f32([start + 1.0, 0.75, 1.25, 0.5], [4], device)))
+    must(norm.register_buffer("offset", f32([start, -0.25, 0.0, 0.25], [4], device)))
+    val encoder = MlModule.new("Encoder")
+    expect_ok(encoder.register_module("norm", norm))
+    expect_ok(m.register_module("encoder", encoder))
+    val decoder = MlModule.new("Decoder")
+    expect_ok(decoder.register_module("norm", norm))
+    expect_ok(m.register_module("decoder", decoder))
+    val head = MlModule.new("Head")
+    must(head.register_parameter("weight", weight))
+    must(head.register_parameter("bias", f32([start, -0.125, 0.0, 0.375, -0.25], [5], device)))
+    must(head.register_buffer("table", table))
+    expect_ok(m.register_module("head", head))
+    return m
+}
+
+func loss_of(m: MlModule, device: MlDevice) -> Tensor {
+    val idx = must(Ml.from_ints([0, 3, 1, 4, 2, 3], [6], device))
+    val target = must(Ml.from_ints([1, 2, 4, 0, 3, 1], [6], device))
+    val e = must(Ml.embedding(param(m, "embed.weight"), idx))
+    val h1 = must(must(must(e.mul_tensor(param(m, "encoder.norm.gain"))).add_tensor(buffer(m, "encoder.norm.offset"))).tanh())
+    val h2 = must(must(h1.mul_tensor(param(m, "decoder.norm.gain"))).add_tensor(buffer(m, "decoder.norm.offset")))
+    val logits = must(must(must(h2.matmul(must(param(m, "head.weight").t()))).add_tensor(param(m, "head.bias"))).add_tensor(buffer(m, "table")))
+    return must(Ml.cross_entropy_loss(logits, target))
+}
+
+func train(m: MlModule, opt: MlOptimizer, steps: Int, device: MlDevice) {
+    for i in range(steps) {
+        expect_ok(opt.zero_grad())
+        expect_ok(loss_of(m, device).backward())
+        expect_ok(opt.step())
+    }
+}
+
+// Whether every parameter and buffer of a, under every name, holds the
+// values of b's under that name.
+func same_values(a: MlModule, b: MlModule) -> Bool {
+    for p in a.named_tensors(false, true, true) {
+        if not must(p.tensor.equal(param(b, p.name))) {
+            return false
+        }
+    }
+    for p in a.named_tensors(true, true, true) {
+        if not must(p.tensor.equal(buffer(b, p.name))) {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether the names that share a tensor in the model still do.
+func still_tied(m: MlModule) -> Bool {
+    return must(param(m, "head.weight").is_set_to(param(m, "embed.weight"))) and
+        must(param(m, "decoder.norm.gain").is_set_to(param(m, "encoder.norm.gain"))) and
+        must(buffer(m, "decoder.norm.offset").is_set_to(buffer(m, "encoder.norm.offset"))) and
+        must(buffer(m, "head.table").is_set_to(buffer(m, "table")))
+}
+
+func keys(a: MlInputArchive) -> String {
+    match a.keys() {
+        MlResult.Ok(ks) -> return " ".join(ks)
+        MlResult.Err(e) -> return "FAIL {e.to_string()}"
+    }
+    return ""
+}
+
+func first(t: Tensor) -> Float {
+    match t.to_floats() {
+        MlResult.Ok(vs) -> return vs[0]
+        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+    }
+    return 0.0
+}
+
+object TiedNet impl MlLayer {
+    val core: MlModule
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return x.tanh()
+    }
+}
+
+// An optimizer of kind over params.
+func optimizer(kind: String, params: [Tensor]) -> MlResult[MlOptimizer] {
+    if kind == "SGD" {
+        return MlOptimizer.sgd(params, MlSGDOptions(0.125, 0.5, 0.0, 0.0, false))
+    }
+    if kind == "Adam" {
+        return MlOptimizer.adam(params, MlAdamOptions(0.1, 0.9, 0.75, 0.00000001, 0.0, false))
+    }
+    if kind == "AdamW" {
+        return MlOptimizer.adamw(params, MlAdamOptions.adamw_defaults())
+    }
+    if kind == "Adagrad" {
+        return MlOptimizer.adagrad(params, MlAdagradOptions.defaults())
+    }
+    if kind == "RMSprop" {
+        return MlOptimizer.rmsprop(params, MlRMSpropOptions.defaults())
+    }
+    return MlOptimizer.lbfgs(params, MlLBFGSOptions.defaults())
+}
+
+func main(args: [String]) {
+    if args.len() != 2 {
+        println("usage: tied cpu|cuda DIR")
+        OS.exit(2)
+    }
+    var device = MlDevice.cpu()
+    if args[0] == "cuda" {
+        device = MlDevice.cuda(0)
+    }
+    val dir = args[1]
+
+    // What the module lists.
+    val m = model(device, 0.5)
+    println("parameters: {m.parameters().len()}: {names(m.named_parameters())}")
+    println("buffers: {m.buffers().len()}: {names(m.named_buffers())}")
+    println("every name: {names(m.named_tensors(false, true, true))} / {names(m.named_tensors(true, true, true))}")
+    println("head.weight is embed.weight, decoder.norm is encoder.norm: {still_tied(m)}")
+    val pair = MlModule.new("Pair")
+    val one = must(pair.register_parameter("a", must(must(Ml.ones([3])).to(device))))
+    must(pair.register_parameter("b", one))
+    must(pair.register_buffer("c", one))
+    must(pair.register_buffer("d", one))
+    println("own parameters of a module with one tensor as a and b: {names(pair.own_parameters())}; buffers c and d: {names(pair.named_buffers())}")
+    val found_b = pair.parameter("b") != null
+    val found_d = pair.buffer("d") != null
+    println("found by the second name: parameter b {found_b}, buffer d {found_d}")
+    val net = TiedNet(m)
+    println("MlLayer parameters: {net.parameters().len()}: {names(net.named_parameters())}")
+    val parent = MlModule.new("Parent")
+    expect_ok(parent.register_module("first", m))
+    expect_ok(parent.register_module("second", m))
+    println("the model under two names of a parent: {names(parent.named_parameters())}")
+
+    // save writes every name; load reads every name into the one tensor.
+    val path = IO.join_path(dir, "tied_model.pt")
+    expect_ok(m.save_to(path))
+    val a = must(MlInputArchive.load_from(path))
+    println("archive: {keys(a)}; head: {keys(must(a.read_archive("head")))}; decoder.norm: {keys(must(must(a.read_archive("decoder")).read_archive("norm")))}")
+    val loaded = model(device, 2.0)
+    println("same values before the load: {same_values(loaded, m)}")
+    println("load: {outcome(loaded.load_from(path))}, same values: {same_values(loaded, m)}, still tied: {still_tied(loaded)}")
+
+    // An optimizer made from parameters() saves and loads its state, and
+    // the loaded one steps as the saved one goes on.
+    for kind in ["SGD", "Adam", "AdamW", "Adagrad", "RMSprop"] {
+        val trained = model(device, 0.5)
+        val opt = must(optimizer(kind, trained.parameters()))
+        train(trained, opt, 2, device)
+        val model_path = IO.join_path(dir, "tied_{kind}.pt")
+        val opt_path = IO.join_path(dir, "tied_{kind}.opt")
+        expect_ok(trained.save_to(model_path))
+        expect_ok(opt.save_to(opt_path))
+        val resumed = model(device, 2.0)
+        expect_ok(resumed.load_from(model_path))
+        val opt2 = must(optimizer(kind, resumed.parameters()))
+        val e = opt2.load_from(opt_path)
+        train(trained, opt, 2, device)
+        train(resumed, opt2, 2, device)
+        println("{kind}: state load {outcome(e)}, the resumed model steps as the saved one goes on: {same_values(resumed, trained)}, still tied: {still_tied(resumed)}")
+    }
+
+    // A list that holds one tensor twice is refused by every constructor:
+    // LibTorch would step the tensor twice a step.
+    val w = param(m, "embed.weight")
+    val b = param(m, "head.bias")
+    val w2 = param(m, "head.weight")
+    for kind in ["SGD", "Adam", "AdamW", "Adagrad", "RMSprop", "LBFGS"] {
+        println("{kind} over embed.weight, head.bias and head.weight: {made(optimizer(kind, [w, b, w2]))}")
+    }
+    var every: [Tensor] = []
+    for p in m.named_tensors(false, true, true) {
+        every.push(p.tensor)
+    }
+    println("SGD over every name of the model: {made(optimizer("SGD", every))}")
+    println("SGD over parameters(): {made(optimizer("SGD", m.parameters()))}")
+
+    // And by add_param_group, within the new group as across groups.
+    val g = must(optimizer("Adam", [b]))
+    println("add_param_group with a tensor twice: {outcome(g.add_param_group([w, w2]))}")
+    println("add_param_group_adam with a tensor twice: {outcome(g.add_param_group_adam([w, w], MlAdamOptions.defaults()))}")
+    println("add_param_group with a tensor of another group: {outcome(g.add_param_group([w, b]))}")
+    println("groups after the refusals: {g.group_count()}")
+    println("add_param_group with each tensor once: {outcome(g.add_param_group([w]))}, groups: {g.group_count()}")
+
+    // The program of the issue: one step of SGD at a rate of 0.5 on a
+    // gradient of 1 moves the tied weight by 0.5, not by 1.
+    val issue = MlModule.new("Tied")
+    val t = must(issue.register_parameter("a", must(must(Ml.ones([3])).to(device))))
+    must(issue.register_parameter("b", t))
+    val sgd = must(MlOptimizer.sgd(issue.parameters(), MlSGDOptions.of(0.5)))
+    expect_ok(must(t.sum()).backward())
+    expect_ok(sgd.step())
+    println("after one SGD step of rate 0.5 on a gradient of 1: {first(t)}")
+}

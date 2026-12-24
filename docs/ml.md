@@ -794,6 +794,30 @@ C++ after `torch::manual_seed(s)`, and its archive has the same layout.
 | `to_string()` | `operator<<` |
 
 <!-- unreleased -->
+A tensor registered under two names is listed once. When one tensor is a
+parameter of two modules (a tied weight: an output projection that uses
+the embedding's weight), or one submodule is registered under two parents,
+`parameters()`, `named_parameters()`, `own_parameters()` and `MlLayer`'s
+`parameters()` and `named_parameters()` give the tensor once, under the
+first of its names in registration order; `buffers()` and
+`named_buffers()` do the same for a buffer. This is what PyTorch's
+`named_parameters()` and `named_buffers()` do, and it is a deliberate
+difference from LibTorch's C++ frontend, whose `Module::parameters()`
+lists such a tensor under each name: an optimizer made from that list
+steps the tensor twice a step and updates its state twice, so a tied model
+trains to other numbers than in PyTorch, without an error. In Iron a tied
+model made from `parameters()` trains as in PyTorch, bit for bit on the
+same kernels (`tests/integration/ml/frontend/tied.iron` against PyTorch
+2.15.0 and against C++ that removes the duplicates itself).
+
+Everything that goes by name still sees every name: `parameter(name)` and
+`buffer(name)` find a tied tensor under each of its names, `save` writes
+it under each (an archive LibTorch writes and reads), and `load` reads
+each name back into the one tensor, which stays shared. A program that
+needs LibTorch's list with every name builds it from those names.
+`named_children()` and `named_modules()` are not changed: a submodule
+registered under two parents is listed under each.
+
 `load` and `load_from` compare the archive with the module before they
 change anything, and then copy the archive's values into the module's own
 parameters and buffers. The module keeps its tensors, so an optimizer made
@@ -1102,6 +1126,19 @@ A parameter belongs to one group. `add_param_group` and its variants
 return an `InvalidArgument` error for a tensor that is already in a group
 of the optimizer, as PyTorch's `add_param_group` does; LibTorch's C++
 optimizers would step it once for each group.
+<!-- unreleased -->
+A tensor is in an optimizer once. Every constructor (`sgd`, `adam`,
+`adamw`, `adagrad`, `rmsprop`, `lbfgs`) and every `add_param_group`
+returns an `InvalidArgument` error for a list that holds one tensor twice,
+where LibTorch's C++ optimizers take the list as it is and step the tensor
+twice a step (PyTorch warns and steps it twice too). The `parameters()` of
+a module list a tied tensor once (see [Modules](#modules)), so this
+concerns a list a program builds itself:
+
+```text
+MlOptimizer.sgd: parameter 2 of the list is parameter 0 again: an optimizer holds a tensor once
+```
+<!-- /unreleased -->
 
 <!-- unreleased -->
 `load` and `load_from` compare the archive with the optimizer before they
@@ -1130,10 +1167,9 @@ AdamW are the same. The format LibTorch wrote before version 1.5 (a file
 without the key `pytorch_version`) is refused: LibTorch's reader of it
 reads past the parameters when the file holds more buffers than the
 optimizer has parameters. LBFGS keeps vectors as long as all its
-parameters together, so its state is compared by that length only. An
-optimizer that holds one tensor twice (the `parameters()` of a module that
-registers a tensor under two names) cannot load a state: LibTorch gives
-the state to one of the two and the next step would read an empty one.
+parameters together, so its state is compared by that length only. The
+state of an optimizer over a tied model saves and loads: its parameters
+hold each tensor once.
 <!-- /unreleased -->
 
 `step_with` takes a loss closure, `func() -> MlResult[Tensor]`: it zeroes
@@ -1730,6 +1766,12 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   a tensor that cannot be written in place, the state of another
   optimizer), each refused with nothing changed, and
   an Adam state written by C++ (`fixtures/optimizer_2_15.pt`);
+  `tied.iron` lists a tied weight, a submodule under two parents and a
+  buffer on two modules once, finds them under every name, saves every
+  name and loads it back into the one tensor, saves and loads the state
+  of each optimizer over the tied model and goes on as the saved one, and
+  refuses a list holding one tensor twice in every constructor and in
+  `add_param_group`;
   `amp.iron pytorch` prints the scaler's and the autocast regions' every
   step as `amp_pytorch.py` does and must equal what PyTorch 2.15.0 printed
   (`amp_pytorch.out`; `gpu/amp_pytorch_cuda.out` on `cuda:0`), and
@@ -1756,7 +1798,8 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   CPU and GPU tolerance), `gpu/switches_gpu.iron` (the cuBLAS setting
   before and after the first CUDA work, the CUDA generator, autocast) and
   `gpu/determinism.iron` (the table above)<!-- unreleased -->, `amp.iron` on `cuda:0`, and
-  `frontend/amp.iron` against its C++ twin on `cuda:0`. `gpu/nvrtc.iron`:
+  `frontend/amp.iron` against its C++ twin on `cuda:0`, and `tied.iron` on
+  `cuda:0`. `gpu/nvrtc.iron`:
   the operators LibTorch compiles on the device against the CPU, and the
   same program against the package without `libnvrtc-builtins` (each of
   them returns a short error that says how to install it, the rest
@@ -1810,7 +1853,15 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   parameters, its buffers, and training and evaluation mode where they
   differ. <!-- unreleased -->`amp` trains under autocast with `MlGradScaler`, clipping and a
   batch holding an inf, against a C++ transcription of PyTorch's
-  `torch.amp.GradScaler` and `torch.autocast` (`amp_ref.cpp`).<!-- /unreleased --> Every comparison is of bits, without a tolerance: both sides
+  `torch.amp.GradScaler` and `torch.autocast` (`amp_ref.cpp`). `tied`
+  trains a model with a tied weight and a submodule under two parents with
+  Adam and SGD, saves it and its optimizer, and goes on in a second process
+  from both files; `tied_ref.cpp` removes LibTorch's duplicate names from
+  its parameter list itself, and the writing must also print what PyTorch
+  2.15.0 printed (`tied_pytorch.out`, recorded by `tied_pytorch.py` on an
+  Intel processor with the CPU kernels pinned to AVX2, and compared under
+  those pins on such a processor only; the `--gpu` run compares the two
+  sides on `cuda:0` only).<!-- /unreleased --> Every comparison is of bits, without a tolerance: both sides
   run the same LibTorch kernels on one thread from the same seeds.
   For `serialize`, each side writes an archive and reads both, so a C++
   archive reads in Iron and the reverse. `nn` builds an Iron-defined model

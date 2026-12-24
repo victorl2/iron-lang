@@ -245,6 +245,25 @@ for src in "$HERE"/*.iron; do
         if grep -q 'reading prints what writing prints' "$src"; then
             same "$name.ref.write" "$name.ref.read.ref"
         fi
+        # NAME_pytorch.out: what PyTorch 2.15.0 printed for the writing on
+        # the CPU (NAME_pytorch.py), recorded on an Intel processor with
+        # the CPU kernels pinned to AVX2 as the repro golden is (ATen's
+        # dispatch, MKL's code path and oneDNN's ISA each change the bits,
+        # and processors of other vendors give their own bits under the
+        # same pins, #1556). The writing runs again on the CPU under those
+        # pins and must print exactly those lines; on other processors the
+        # comparison is skipped, and a --gpu run does not make it.
+        if [ $GPU = 0 ] && [ -f "$HERE/${name}_pytorch.out" ]; then
+            vendor=$(sed -n 's/^vendor_id[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -1)
+            if [ "$(uname -m)" = x86_64 ] && [ "$vendor" = GenuineIntel ] && grep -qw avx2 /proc/cpuinfo; then
+                run "$name.iron.pinned" env ATEN_CPU_CAPABILITY=avx2 MKL_CBWR=AVX2,STRICT ONEDNN_MAX_CPU_ISA=AVX2 \
+                    "$WORK/$name" write "$WORK/$name.pinned.pt"
+                { cat "$HERE/${name}_pytorch.out"; echo "exit 0"; } >"$WORK/$name.pytorch.out"
+                same "$name.pytorch" "$name.iron.pinned"
+            else
+                echo "ok $name: the comparison with PyTorch skipped (recorded on GenuineIntel with AVX2; this is $(uname -m) ${vendor:-of an unknown vendor})"
+            fi
+        fi
     else
         # shellcheck disable=SC2086
         run "$name.iron" "$WORK/$name" $DEV

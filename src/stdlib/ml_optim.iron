@@ -202,7 +202,10 @@ object MlLBFGSOptions {
 }
 
 // An optimizer (upstream torch::optim::Optimizer): SGD, Adam, AdamW,
-// Adagrad, RMSprop or LBFGS over parameter groups. Copies share it.
+// Adagrad, RMSprop or LBFGS over parameter groups. Copies share it. A
+// tensor is in an optimizer once: a list that holds one tensor twice, or
+// a group with a tensor already in the optimizer, is an InvalidArgument
+// error (LibTorch would step it twice).
 object MlOptimizer {
     val owner: shared MlOptimizerOwner
     val kind: Int
