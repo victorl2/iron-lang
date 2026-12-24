@@ -5,7 +5,7 @@
 # changes; do not edit by hand. docs/dev/quick-tests.md has the rule.
 jobs 8
 wall_seconds 125.8
-test_seconds 794.9
+test_seconds 792.8
 test build_no_main 0.06
 test cg_bvec_pop_discard 0.22
 test cg_c_warning_free 0.31
@@ -225,7 +225,6 @@ test test_defer_form_unsupported 0.06
 test test_defer_general 0.03
 test test_diag_error_fixture_is_one_error 0.04
 test test_diag_suggestion_seeded 0.05
-test test_diagnostic_budget 2.06
 test test_diagnostics 0.03
 test test_doc_examples_directives_smoke 0.54
 test test_document_highlight 0.15

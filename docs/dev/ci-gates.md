@@ -145,9 +145,15 @@ quick subset and every test a workflow runs:
    times the calibration loop", not "the GPU is faster than the CPU". A
    lower bound on a wait that must not return early ("not before 50 ms of
    its 100") is fine: no load makes a wait shorter. A cost that must be
-   held is counted in instructions, as `test_ml_check_budget`,
-   `test_check_field_scaling`, `test_diagnostic_budget` and
-   `lsp_edit_budget` do; a count does not move with load.
+   held is counted in instructions, as a ratio of two runs of one binary,
+   as `test_check_field_scaling` and `test_borrow_loop_paths_scaling` do: a
+   count does not move with load, and a ratio does not move with the
+   layout of the binary either. **No absolute instruction budget either.**
+   A count moves by about 0.1% with where the linker put the compiler's
+   data and with the path of the checkout, so a budget held to that margin
+   passed on the hosted runner and failed in a work container for the same
+   commit, and then failed on main itself (#2619, #2138). The budgets are
+   performance checks run by hand, below.
 2. **No ordering by `sleep`.** Two threads, or a test and a server, are
    ordered by something that waits for the other side: a channel, a latch,
    a join, the port being open, the line in the log, the response to a
@@ -245,6 +251,42 @@ scripts/perf_manual.sh -- -R '^test_borrow_why_time$'
 | `reflection_hash_benchmark` | the derived hash at most twice as slow as the hand-written one |
 | `benchmark_smoke`, `benchmark_full` (`--full`), `benchmark_process_regressions` | Iron against C per benchmark problem, and the harness that times them |
 | `perf_test_runtime_deadline`, `perf_test_runtime_elastic_pool`, `perf_test_stdlib_net_dns`, `perf_test_stdlib_net_udp`, `perf_test_stdlib_net_tcp` | a timed wait returns no later than a few hundred milliseconds after its time |
+| `test_diagnostic_budget` | `ironc check` of a file with 512 undefined names in at most 150 million instructions (#1421, #2619) |
+| `test_ml_check_budget` | `ironc check` of twelve `import ml` programs, each within its budget in million instructions (#1250, #2138) |
+| `lsp_edit_budget` | the instructions of one edit in the language server, for an `import ml` document and one importing several modules (#1284, #2619) |
+
+The last three count instructions under callgrind instead of timing, and
+need valgrind (they are skipped without it). Until 2026-12-24 they were
+in the default suite, and `test_diagnostic_budget` in the quick subset as
+well: an absolute count moves by about 0.1% with the layout of the
+binary and the path of the checkout, and `test_diagnostic_budget` passed on
+the hosted runner while it failed in work containers for the same commit,
+then failed on main itself (#2619); `test_ml_check_budget` had failed on
+main since 2026-12-18 (#2138). What they measured on main at 20293f53
+(2026-12-24, Linux x86-64, default build type, millions of instructions;
+over the budget in bold):
+
+| Test | Program | Budget | Main at 20293f53 |
+|---|---|---|---|
+| `test_diagnostic_budget` | 512 undefined names | 150 | **150.25** (150,253,971 and 150,271,536 in two runs) |
+| `test_ml_check_budget` | `check_only.iron` | 300 | 137 |
+| | `one_layer.iron` | 297 | 273 |
+| | `one_optimizer.iron` | 326 | 312 |
+| | `one_loader.iron` | 300 | 231 |
+| | `one_function.iron` | 300 | 172 |
+| | `frontend/autograd.iron` | 300 | 204 |
+| | `frontend/serialize.iron` | 300 | 199 |
+| | `frontend/nn.iron` | 442 | **515** |
+| | `frontend/layers.iron` | 500 | **573** |
+| | `frontend/optim.iron` | 480 | **686** |
+| | `frontend/data.iron` | 300 | **383** |
+| | `frontend/function.iron` | 300 | 262 |
+| `lsp_edit_budget` | `check_only.iron`, per edit | 300 | 136 |
+| | `edit_budget_modules.iron`, per edit | 450 | 284 |
+
+The budgets are left where they were: the five programs over them are the
+open cost work of #2138 and #2619, not a new limit. Run one by name:
+`scripts/perf_manual.sh -- -R '^test_ml_check_budget$'`.
 
 A script that has both kinds of check keeps its time limits behind
 `IRON_PERF_ASSERT=1`, which these tests set: without it the same script

@@ -122,20 +122,19 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
 
     # What one edit costs (#1284, #1288): an `import ml` document and one
     # importing several modules, in instructions (callgrind), not time:
-    # 2,839 and 470 million before, 130 and 194 million after (Debug).
-    # Not measured on a sanitizer build.
+    # 2,839 and 470 million before, 130 and 194 million after (Debug);
+    # 136 and 284 million on main at 20293f53 (2026-12-24, default build).
+    # Not measured on a sanitizer build. An absolute instruction budget is a
+    # performance check run by hand, not a gate (#2619, docs/dev/ci-gates.md):
+    # scripts/perf_manual.sh -- -R '^lsp_edit_budget$'.
     if(NOT IRON_ENABLE_SANITIZERS)
-        add_test(
-            NAME lsp_edit_budget
+        iron_perf_manual_test(lsp_edit_budget
+            LABELS smoke lsp_smoke ml
+            PASS "edit_budget OK" SKIP_RETURN_CODE 77
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/edit_budget.py
                 $<TARGET_FILE:ironls>
                 ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_only.iron=300
                 ${CMAKE_SOURCE_DIR}/tests/lsp/fixtures/edit_budget_modules.iron=450)
-        set_tests_properties(lsp_edit_budget PROPERTIES
-            LABELS "smoke;lsp_smoke;ml"
-            PASS_REGULAR_EXPRESSION "edit_budget OK"
-            SKIP_RETURN_CODE 77
-            TIMEOUT 1800)
     endif()
 
     # Probe whether pytest-lsp is importable. If not, register a SKIP

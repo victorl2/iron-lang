@@ -2,6 +2,10 @@
 # #1421: a file with many independent errors exercises both file-marker
 # lookup and the three-line excerpt. The default build takes 87M instructions
 # with an index. Rescanning for every line cost over 1,000M even in Release.
+# Main at 20293f53 (2026-12-24, default build) takes 150.25M, over the
+# budget: a performance check run by hand (scripts/perf_manual.sh), not a
+# gate, since the count moves by about 0.1% with the layout of the binary
+# and the path of the checkout (#2619, docs/dev/ci-gates.md).
 set -eu
 command -v valgrind >/dev/null 2>&1 || exit 77
 work=$(mktemp -d)

@@ -87,6 +87,14 @@ The subset is chosen for what it covers per second:
 - the part of the Windows job that costs seconds (`test_windows_syntax`,
   `test_fixture_tmp_paths`; see below).
 
+No absolute instruction budget is in it. `test_diagnostic_budget` was, and
+on 2026-12-24 main itself was over its 150 million instructions by the
+length of the checkout's path and the layout of the binary (#2619), so the
+subset failed locally for every change. It and the other budgets are
+performance checks run by hand now ([ci-gates.md](ci-gates.md)). A ratio of
+two counts of one binary, as `test_check_field_scaling` takes, does not
+move that way and stays.
+
 ## What the subset knows about Windows
 
 The subset runs on Linux. On 2026-12-14 four pull requests passed it and
@@ -192,15 +200,15 @@ for it.
 ## A skipped test is not a failed one
 
 A test that cannot check anything where it runs says so and is skipped
-(exit status 77 under `SKIP_RETURN_CODE`, as `test_check_field_scaling` and
-`test_diagnostic_budget` do without valgrind). `quick.sh` does not count it
-as failed (#1792). Its report says how many tests were skipped and gives
-each with its reason, the line of its output that says `SKIP`:
+(exit status 77 under `SKIP_RETURN_CODE`, as `test_check_field_scaling`
+does without valgrind). `quick.sh` does not count it as failed (#1792). Its
+report says how many tests were skipped and gives each with its reason, the
+line of its output that says `SKIP`, or `SKIP_RETURN_CODE=77` when it
+printed none:
 
 ```
-quick: skipped 2 of 670, which checked nothing here:
+quick: skipped 1 of 669, which checked nothing here:
 quick:   test_check_field_scaling: check_field_scaling SKIP: no valgrind
-quick:   test_diagnostic_budget: SKIP_RETURN_CODE=77
 ```
 
 A test that was not run for any other reason (its program is not built, it
@@ -208,7 +216,7 @@ is missing from the run) is a failure, as before. A run that skipped a test
 is not recorded by `--record`: the time of that test was not measured. Read
 the skipped lines of a passing run: a test skipped on the hosted runner
 checks nothing there, and the pull request check installs valgrind so that
-these two run.
+it runs.
 
 ## The file list comes first
 

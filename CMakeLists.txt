@@ -543,15 +543,19 @@ endfunction()
 # subset or of a developer selects them by accident. scripts/perf_manual.sh
 # is the one command that runs them. A script that has both kinds of check
 # keeps its time limits behind IRON_PERF_ASSERT=1, which these tests set.
+# The absolute instruction budgets are performance checks too (#2619,
+# #2138): a count moves by about 0.1% with the layout of the binary and the
+# path of the checkout, so a budget held to that margin fails correct
+# changes. They are here, beside the time limits.
 option(IRON_PERF_TESTS
     "Register the performance checks of the CTest label perf-manual (not a gate)" OFF)
 # iron_perf_manual_test(<name> [LABELS l...] [TIMEOUT s] [PASS re] [FAIL re]
-#                       [ENVIRONMENT e...] COMMAND cmd...)
+#                       [SKIP_RETURN_CODE n] [ENVIRONMENT e...] COMMAND cmd...)
 function(iron_perf_manual_test name)
     if(NOT IRON_PERF_TESTS)
         return()
     endif()
-    cmake_parse_arguments(_pm "" "TIMEOUT;PASS;FAIL" "LABELS;ENVIRONMENT;COMMAND" ${ARGN})
+    cmake_parse_arguments(_pm "" "TIMEOUT;PASS;FAIL;SKIP_RETURN_CODE" "LABELS;ENVIRONMENT;COMMAND" ${ARGN})
     if(NOT _pm_COMMAND)
         message(FATAL_ERROR "iron_perf_manual_test(${name}): no COMMAND")
     endif()
@@ -572,6 +576,9 @@ function(iron_perf_manual_test name)
     endif()
     if(_pm_FAIL)
         set_tests_properties(${name} PROPERTIES FAIL_REGULAR_EXPRESSION "${_pm_FAIL}")
+    endif()
+    if(_pm_SKIP_RETURN_CODE)
+        set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE ${_pm_SKIP_RETURN_CODE})
     endif()
 endfunction()
 
@@ -2672,14 +2679,14 @@ if(NOT WIN32)
     # Not in a coverage build either (#1726): valgrind 3.22 stops on a binary
     # built with -fprofile-instr-generate (Assertion 'in_rx' failed in
     # m_debuginfo/readelf.c), and an instruction budget means nothing for an
-    # instrumented compiler.
+    # instrumented compiler. A performance check run by hand, not a gate
+    # (#2138): scripts/perf_manual.sh -- -R '^test_ml_check_budget$'.
     if(NOT IRON_ENABLE_SANITIZERS AND NOT IRON_ENABLE_COVERAGE)
-        add_test(NAME test_ml_check_budget
-                 COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_budget.sh
-                         $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} 300)
-        set_tests_properties(test_ml_check_budget PROPERTIES
-            LABELS "integration;ml" PASS_REGULAR_EXPRESSION "check_budget OK"
-            SKIP_RETURN_CODE 77 TIMEOUT 600)
+        iron_perf_manual_test(test_ml_check_budget
+            LABELS integration ml
+            PASS "check_budget OK" SKIP_RETURN_CODE 77
+            COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_budget.sh
+                    $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} 300)
     endif()
     # Installing the backend on first use (#1168), from a local mirror of
     # fake archives: no network, no LibTorch, no CMake build.
@@ -3452,13 +3459,14 @@ if(UNIX)
     # Not in a coverage build (#1726): valgrind 3.22 stops on a binary
     # built with -fprofile-instr-generate (Assertion 'in_rx' failed in
     # m_debuginfo/readelf.c), and an instruction budget means nothing for an
-    # instrumented compiler.
+    # instrumented compiler. A performance check run by hand, not a gate
+    # (#2619): scripts/perf_manual.sh -- -R '^test_diagnostic_budget$'.
     if(NOT IRON_ENABLE_SANITIZERS AND NOT IRON_ENABLE_COVERAGE AND UNIX)
-        add_test(NAME test_diagnostic_budget
+        iron_perf_manual_test(test_diagnostic_budget
+            LABELS integration
+            SKIP_RETURN_CODE 77
             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/diagnostic_budget.sh
-                       $<TARGET_FILE:ironc>)
-        set_tests_properties(test_diagnostic_budget PROPERTIES
-            LABELS "integration" SKIP_RETURN_CODE 77 TIMEOUT 600)
+                    $<TARGET_FILE:ironc>)
     endif()
 
     # The cost of `ironc check` grows about linearly with the field accesses

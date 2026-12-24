@@ -176,7 +176,6 @@ diag_var_list_alias
 test_compile_fail
 test_diag_error_fixture_is_one_error
 test_diag_suggestion_seeded
-test_diagnostic_budget
 test_diagnostics
 test_enum_eq_positions
 test_interface_name_positions
