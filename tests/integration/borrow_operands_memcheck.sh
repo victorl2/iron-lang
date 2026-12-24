@@ -218,8 +218,7 @@
 #       runs, the callee is given the address of the bytes the value had
 #       when the operand was evaluated (an argument, the receiver of a
 #       method that does not change it), and the cell of the Box is
-#       pinned. kept_lent_box_beside_nocopy records what is lent where the
-#       caller keeps it as before.
+#       pinned.
 #       kept_lent_box_receiver_routes.iron, kept_lent_box_receiver_behind_handle.iron,
 #       kept_box_receiver_arena_binding.iron,
 #       kept_lent_box_receiver_handle_replaced_by_callee.iron,
@@ -231,6 +230,24 @@
 #       Box by each way of reaching the receiver.
 #       kept_lent_box_type_method_temporary.iron (#2870): `T.m(make())`
 #       drops its temporary after the call.
+#   operand_kept/kept_lent_box_beside_nocopy.iron,
+#   kept_lent_guarded_copy_ways.iron, changed_lent_nocopy_part_*.iron,
+#   released_lent_copy_lock_replaced.iron   a value that holds, in its own
+#       bytes, a lock, an object declared `nocopy`, an object with a `drop`
+#       block or an interface value, and that a parameter borrows through
+#       a pointer (#2420): it is lent as the bytes it had at the call,
+#       under the guard of the bytes it was read from. kept_*: a plain
+#       field changed under the call is read as it was, by kind and by the
+#       way the value reaches the parameter, and what goes on running
+#       beside the stops. changed_*: the object declared `nocopy` in it is
+#       changed where the caller keeps it, by a method, by an assignment
+#       to a field or an element, through a `var` parameter, by a method
+#       of a part, by a list in it that grows; the value as an argument,
+#       a receiver, an element of a list and the variable of a `for` loop.
+#       released_*: the value is replaced under the call and its lock
+#       would be destroyed. operand_kept_cost.iron,
+#       kept_stage_array_lock_summing: the keep stays where the function
+#       writes a global, and is taken out where it writes nothing.
 #   operand_kept/*_lent_nocopy_implementor*.iron   a value that holds an
 #       interface value one of whose implementors is or holds a `nocopy`
 #       object, and no such part in its own bytes (#2431, #2576): it is
@@ -509,7 +526,7 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
     done
     changed=$((changed + 1))
 done
-[ "${changed}" -ge 26 ] || fail "only ${changed} changed fixtures found"
+[ "${changed}" -ge 47 ] || fail "only ${changed} changed fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"
@@ -559,7 +576,7 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     grep -qE "${pat}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 61 ] && [ "${costly}" -ge 56 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 61 ] && [ "${costly}" -ge 57 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.

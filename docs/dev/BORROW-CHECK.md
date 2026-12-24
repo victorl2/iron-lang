@@ -6248,8 +6248,7 @@ was when the operand was evaluated.
   (pinned). Not a value that holds a lock, a channel, a file, an object
   declared `nocopy`, an object with a `copy` or a `drop` block or an
   interface value: a second set of bytes of such a part is what #2320 is
-  about, and the question is #2420. That value is lent where the caller
-  keeps it, as before (`kept_lent_box_beside_nocopy`).
+  about, and that value is lent as a guarded copy (#2420, below).
 - How: `hold_kind` answers `HOLD_LENT`, so the operand is kept by what it
   owns (above) under the conditions of `operand_needs_hold_for`, and the
   keep yields the bytes: `$lent_pin(slot, value)` with a result, the form
@@ -6369,6 +6368,194 @@ its receiver is given the place, as it is for an object that owns no
 to a method that takes it by value as the bytes it has when the call is
 made, with nothing kept (#2864; the guard of a part with a `drop`
 block there is #2580).
+
+**A value that holds a part nothing keeps (#2420, operator decisions of
+2026-12-18 and 2026-12-22).** The same parameter, a pointer, for a value
+that holds in its own bytes a lock, a channel, a file, an object declared
+`nocopy`, an object with a `copy` or a `drop` block or an interface value,
+beside a `Box` or without one. It was lent where the caller keeps it, and
+the callee read what a function value it ran left there: `read(w, func() {
+w.set(2) })` returned 2 for an object with a `Mutex` and 1 for one with a
+`Box`. The decision is option 2 of the issue: such a value is lent as the
+bytes it had when the operand was evaluated, under the guard of #2320, and
+the objects declared `nocopy` in it are recorded as #2391 records them. A
+value that is itself an object declared `nocopy`, a lock, a channel or a
+file (or an optional one) stays borrowed.
+
+- Which values: `iron_lir_lent_by_guarded_copy` (`shared_change.c`), the
+  walk of `iron_lir_lent_by_copy` with those parts let through. Never
+  true together with it. `hold_kind` is not changed (the round of a loop,
+  the stage of a list and the subject of a match ask it and keep such a
+  value as before): the operand paths ask `operand_guarded_copy`
+  (`operand_needs_hold_for`, `note_operand`, the receiver of a method that
+  does not change it, written `h.m()` or `H.m(h)`: the second spelling was
+  left lent where it lies by the first version, found by probing).
+- Where: only where the bytes the value is read from are guarded for the
+  operation (`operand_lent_guarded`: the place has an address the guard
+  can name), or the value has no part to guard (`type_lent_unkept` is 0:
+  only a `copy` block). The keep is `$lent_pin(slot, value)` with a
+  result, as for #2319, and `note_lent_guard` takes the guard with the
+  key of that keep. The variable of a `for` loop goes the same way (the
+  bytes kept are those the variable read; the guard is on the element). A
+  `heap` or arena binding has no keep and is lent where it lies. Where
+  the keep of a part of a `for` variable yields nothing, the place it
+  stands for is the variable (#2388): `ssa_mark_kept_for_variable` keeps
+  the slot of the variable in memory when the value of a yielding keep
+  is read out of it, as a part given by its address does. Without it
+  `slot_len(x.slot)` read the element as it was by then
+  (`borrow_accept/for_round_nocopy_parts`, the `slot` kind of
+  `for_round/matrix.py`).
+- The list of an element: a value that holds an object declared `nocopy`
+  and is read out of an element of a growable list has its record in the
+  buffer of that list. `note_operand` pins the lists the place is read
+  out of (`hold_subject_lists`) with the pin under which a list may grow
+  and its other elements may come and go (`pin_grows`, #2310; the record
+  follows the element). Clearing, replacing or freeing the list stops
+  the program (`list changed while one of its elements is lent by
+  value`), as it did when the element was lent where it lies. Without
+  the pin `hs.clear()` and `hs = []` under `use(hs[1], f)` ran, and the
+  callee read an object the caller no longer had (found by probing).
+  A list that is not a place to read again cannot be pinned by its name
+  (`rs[next()].hs[1]`: the element of `rs` at an index that runs code).
+  Such a value is not lent as a copy (`place_lists_pinned_by_name` in
+  `operand_guarded_copy`): it is lent where it lies, as before, and the
+  emitter pins the buffer it lies in by its address.
+- The guard may be taken out by the emitter (`settle_lent_guards`: a place
+  in a list that may be kept in columns has no address). The keep then
+  yields nothing (`emit_settle_lent_holds` asks `settle_key_guarded`) and
+  the operation is given the place, as before; what the value owns stays
+  kept, which is new for such an operand and stops a program that frees a
+  buffer of it under the call.
+- Pruning (`prune_iter_pins`): the keep goes by the table of writes, as
+  for #2319. So does its guard while the keep stays, since the guard
+  carries the record against a change of a `nocopy` object, which frees
+  nothing.
+- The record: where the keep yields (`emit_hold_takes` on the key of the
+  guard), the `$lent_guard` writes `iron_lent_copy_guard` for every object
+  declared `nocopy` in the place (`emit_copy_guard_value`, the walk of
+  #2431). A method that changes such an object stops at its head
+  (`IRON_LENT_CHANGE_CHECK`, #2391). An object in a variable can also be
+  changed without entering one of its methods, which an implementor behind
+  an interface value could not be, so the same question is asked:
+  - before a store to a field (`SET_FIELD`) or to an element of an array
+    of fixed size or of a bounded vector (`SET_INDEX`) that lies in the
+    bytes of an object declared `nocopy` (`emit_nocopy_change_check` in
+    `emit_c.c`: the walk goes up the read of the place through fields and
+    such elements, and ends at a list, a table, a handle or a `Box`, whose
+    contents are shared with the copy). Not for a store through the
+    receiver of the method itself (its head has asked) or of an init or a
+    `drop` block;
+  - where a place in such an object is handed by address to code that may
+    write it: a `var` argument (`lower_var_argument`), the receiver of a
+    method that changes it, `push`, `pop`, `insert`, `remove`, `clear`
+    and `take` of a list in it, whose length lies in the object, `set`,
+    `sort` and `reverse` of an array of fixed size or of a bounded vector
+    in it, whose elements do, and the intrinsics `spare` and `commit` of
+    a list in it. The lowering writes `$lent_changed(place)`
+    (`note_nocopy_change`) where a step above the place has such a type;
+    the emitter finds the object and writes nothing where there is none;
+  - where a handle that writes unasked is taken into such an object:
+    `Ptr.of(place)` and `view_mut()` of an array of fixed size or of a
+    bounded vector in it. Taking it is the change (a pointer to the
+    object itself is not: a store through it is a `SET_FIELD` and asks);
+  - for a `StringBuilder` that lies in a value (a field, an element): its
+    methods are intrinsics with no head, and they move its buffer, so a
+    copy of its bytes read freed memory after a push (found by probing).
+    The intrinsics that change it, a `var` argument and `Ptr.of` write
+    `$lent_changed_self(place)`: the place itself is the object. A
+    builder in a variable of its own is borrowed and is not asked;
+  - after an assignment that replaces a value which holds such an object
+    as a whole (`h.c = Conn()`, `h = Holder()`, an optional set to
+    `null`): no store lies in the object, the object lies in the store.
+    Asked when the store is done and the old value is released, so that
+    a part with a `drop` block stops with the panic of #2390 as it did,
+    and only for a target that runs no code (it is named a second time:
+    `hs[next()].c = Conn()` has its index kept: `asked_indexes` in
+    `hir_to_lir.c` notes the value each index that runs code was lowered
+    to by the store, and the second reading of the target is given those
+    values, so no index runs twice. An index the store did not lower as
+    one value, and a target read out of a call, are not asked).
+    Not asked for a store an init makes into its own object: no call
+    has been given that value yet, and where it is built over a place
+    that held one, the assignment that put it there asks.
+    An element reached through a writable view is asked like an element
+    of an array (`v[1] = H(5)`, `v[1].c = Conn(5)`).
+    The read made for the question is never written as a value
+    (`asked_only` in `iron_lir_compute_inline_eligible`): the question
+    writes the address from the operands of the read.
+  - for the methods of an array of fixed size or of a bounded vector whose
+    elements are or hold such an object, which store with no instruction
+    the emitter sees. `set` and `set_unchecked` are lowered as the
+    assignment `xs[i] = v`, as for a list (the element they replace is
+    dropped, which it was not: #2373 for these element types), with the
+    index lowered first, so that it is evaluated before the value as
+    `set` of an array always did, and the indexes of the receiver that
+    run code before it (`ws[one()].xs.set(two(), v)`: `one`, `two`, then
+    the value; `place_indexes_lowered`). A receiver that is read out of
+    a call keeps the method; `set_unchecked` is checked there, as
+    it is for a list of values that own something (#2796). `clear`
+    asks `$lent_changed_whole` for the bytes of the array. `reverse`,
+    `sort`, `pop`, `remove`, `insert` and `take` ask
+    `$lent_changed_order`: `IRON_LENT_REARRANGE_CHECK` is true where the
+    array lies in the bytes of a value a call reads a copy of, recorded as
+    a whole beside its objects (`iron_lent_copy_guard_place`; such an
+    entry answers no other question). An array that only holds the lent
+    value in one element is not asked for more: the element moves as a
+    whole and its records follow it, and one that is removed stops as the
+    element of a list does.
+    `note_nocopy_replace` writes `$lent_changed_whole(place)` for a
+    target whose type holds one in its bytes (`type_holds_declared_nocopy`),
+    and the emitter asks `IRON_LENT_REPLACE_CHECK` for the bytes of the
+    target: `iron_lent_copy_replaced` is true where a record made for an
+    object declared `nocopy` (`iron_lent_copy_guard_object`) lies in
+    them. The record of an interface value (`iron_lent_copy_guard`) does
+    not answer: a replaced interface value is parked or stopped by its
+    own hold. Not asked for an element of a list that may be kept in
+    columns.
+  The three names are one glue for the passes (`strncmp` on
+  `$lent_changed`): it takes, releases and writes nothing, and its
+  operand is marked as an address. It is no use of the read it names
+  (`instr_is_place_question` in `lir_optimize.c`: left out of the use
+  counts, of the use sites and of the instructions a folded read may not
+  cross), so the read the program makes is written as without the
+  question. Counted, the read became a statement of its own, which for
+  an element of a captured array of fixed size does not compile (#1768).
+  The check is one relaxed load where nothing is recorded. It is written
+  in every program that stores into an object declared `nocopy` from
+  outside its methods, whether or not the program lends one: a library
+  built on its own may be called under such a call.
+- Not stopped: a write to a field of the object through a writable view
+  or a pointer taken into it before the call (nothing names the object at
+  the store); a lock or a channel in the value replaced by another (the
+  callee goes on with the one it was given, which the caller no longer
+  holds); the contents of a list, a map or a set the value owns (shared
+  with the copy, #2876); an element of a list kept in columns (lent where
+  it lies, as before, #2580); an interface value in the lent value that
+  is replaced as a whole (`h.sh = Sq(8)`): the callee goes on with the
+  implementor it was given, also one that is an object declared `nocopy`,
+  as it does for a lent interface value (#2431, #2577).
+- A stop that is not needed: a method that may change its receiver, of an
+  object whose only field is the object declared `nocopy` (or a chain of
+  such objects), stops at its head although it changes nothing, since the
+  bytes of its receiver are the recorded bytes (the check of #2569).
+- What a program pays: a value of this kind replaced under the call, or a
+  list or a `Box` of it freed there, stops at the pin of #2027 where the
+  callee read the new value before (the same price #2319 paid); the stops
+  of the record above.
+
+Fixtures: `operand_kept/kept_lent_box_beside_nocopy` (the kinds),
+`kept_lent_guarded_copy_ways` (the ways, and what goes on running),
+`changed_lent_nocopy_part_*` (19), `released_lent_copy_lock_replaced`,
+the `guarded_copy_*` kinds of `lent_parts/matrix.py`, and
+`lent_parts/nocopy_change_matrix.py` (the ways of changing, replacing,
+moving or releasing the object by the place the value is lent from; the
+cells that must go on running beside the ones that stop, and the
+receiver in both spellings). Two matrices of other features meet the
+record and know its stop: `stage_keep/matrix.py` (the element a stage
+hands to its function holds an object declared `nocopy` and the function
+changes it where the list keeps it: 24 cells of the whole matrix) and
+`for_round/array_pins_matrix.py` (an array of such objects given by
+value while a function changes, replaces or removes one: 22 cells).
 
 **An interface value (#2023).** It is lent as the bytes of the place, like
 an object, and may not be copied implicitly, so before #2023 nothing kept

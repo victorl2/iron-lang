@@ -1,0 +1,26 @@
+-- #2420: an object that holds a lock is lent as the bytes it had at the
+-- call. The lock is still the caller's where the value lies: replacing
+-- the value there under the call would destroy the lock the callee was
+-- given, so the program stops at the guard of the bytes it was read from
+-- (#2390), as it did when the value was lent where it lies. A plain field
+-- changed under the call (the first call) is read as it was.
+object WithLock {
+    var n: Int
+    val m: Mutex[Int]
+    init(n: Int) {
+        self.n = n
+        self.m = Mutex[Int](n)
+    }
+    func set(i: Int) { self.n = i }
+}
+func read(x: WithLock, f: func() -> Void) -> Int {
+    f()
+    return x.n
+}
+func main() {
+    var w = WithLock(1)
+    println("{read(w, func() { w.set(2) })}")
+    println("before")
+    println("{read(w, func() { w = WithLock(3) })}")
+    println("not reached")
+}

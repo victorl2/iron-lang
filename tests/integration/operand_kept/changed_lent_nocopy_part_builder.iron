@@ -1,0 +1,28 @@
+-- #2420: an object that holds a `StringBuilder` (an object declared
+-- `nocopy`) is lent to a by-value parameter as the bytes it had at the
+-- call. The methods of a builder are intrinsics: none has a head that asks
+-- whether a running call reads a copy of the builder. Pushed to under the
+-- call, the builder grew and freed the buffer the copy still named: the
+-- callee read freed memory. The program stops with `an object that is in
+-- use was changed` before the push, after printing "before". A plain field
+-- of the holder changed under the call (the first call) goes on running.
+object Log {
+    var sb: StringBuilder
+    var n: Int
+    init() {
+        self.sb = StringBuilder.new()
+        self.n = 0
+        self.sb.push_str("abc")
+    }
+}
+func use(x: Log, f: func() -> Void) -> String {
+    f()
+    return "len={x.sb.len()} first={x.sb.bytes()[0]} n={x.n}"
+}
+func main() {
+    var h = Log()
+    println(use(h, func() { h.n = 4 }))
+    println("before")
+    println(use(h, func() { for i in range(300) { h.sb.push_str("more text to force growth") } }))
+    println("not reached")
+}

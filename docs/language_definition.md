@@ -7218,11 +7218,44 @@ keeps an operand that is in use by value, in every mode:
   operation: replacing or freeing the `Box`, or assigning the variable,
   the field or the element that holds the value, stops the program with
   the same panic. What lies in the cell is not copied: the operation reads
-  what the cell holds when it reads. A value that also holds a lock, a
+  what the cell holds when it reads. <!-- released: A value that also holds a lock, a
   channel, a file, a `nocopy` object other than a `Box`, an object with a
   `copy` or a `drop` block or an interface value is the exception: it is
   lent where the variable keeps it, and the operation sees a change made
-  to the variable there.
+  to the variable there. --><!-- unreleased --> A value that also holds, in its own
+  bytes, a lock, a channel, a file, an object declared `nocopy` other than
+  a `Box`, an object with a `copy` or a `drop` block or an interface value
+  is lent in the same way: the operation reads the value as it was when
+  the operand was evaluated, a plain field of it included, whether the
+  value is read from a variable, a global, a field, an element of a list,
+  of an array of fixed size or of a bounded vector, or the variable of a
+  `for` loop. Such a part is still the caller's where the value lies.
+  Releasing it there while the operation runs (assigning the variable or
+  the part, when the part is a lock, a channel or has a `drop` block)
+  stops the program with `a part of a value that is in use was released`.
+  Changing an object declared `nocopy` there stops it with `an object that
+  is in use was changed`: there is one such
+  object, and the operation would go on reading it as it was. That is a
+  method that changes it, an assignment to a field or to an element of an
+  array in it, a field of it given to a `var` parameter, a method that
+  changes a part of it, a list in it that grows or shrinks, an array of
+  fixed size or a bounded vector in it that is sorted or reversed, and an
+  assignment that replaces the object, alone or with the value that holds
+  it, also through a writable view. So is a method of an array of fixed
+  size or of a bounded vector of such objects, or of values that hold
+  one, when the array lies in the value: `set` and `clear` replace or
+  release them, and `reverse`, `sort`, `pop`, `remove`, `insert` and
+  `take` move them. When the value is an element of a list, the list may
+  grow and its other elements may be inserted and removed; clearing,
+  replacing or freeing the list stops the program with `list changed
+  while one of its elements is lent by value`. A `StringBuilder` is such an object: pushing to it, reserving,
+  clearing or finishing it is a change. Taking a pointer to a place in
+  the object (`Ptr.of`) or a writable view of an array in it counts as
+  the change, since what is written through them is written unasked. A
+  plain field of the value beside that object may be changed. A value that is itself an
+  object declared `nocopy`, a lock, a channel or a file is borrowed
+  (section 6.7), and so is a value behind a `heap` binding: the operation
+  reads it where it is kept and sees a change made there.<!-- /unreleased -->
 - The element that `forEach`, `map`, `filter` or `reduce` hands to its
   function is an operand of a call of that function, and is kept for the
   call as the variable of a `for` loop given to the function would be: a

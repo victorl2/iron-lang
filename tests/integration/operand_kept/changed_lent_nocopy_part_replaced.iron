@@ -1,0 +1,45 @@
+-- #2420: an object that holds an object declared `nocopy` is lent to a
+-- by-value parameter as the bytes it had at the call (operator decision of
+-- 2026-12-18 and 2026-12-22), so the callee reads a second set of bytes of
+-- an object there is one of. The `nocopy` object is replaced where the caller
+-- keeps it, by an assignment to the field that holds it.
+-- No store lies in the `nocopy` object: the object lies in the store. The
+-- callee would go on reading the object that was replaced, so the program
+-- stops with `an object that is in use was changed`, after printing
+-- "before". (An object that owns a list or has a `drop` block is stopped
+-- where the old value is released, with the panic of that release.) The
+-- same assignments made while no call reads the value go on running, and
+-- so does a plain field of the holder changed under the call.
+nocopy object Flag {
+    var up: Bool
+    var n: Int
+    init(n: Int) {
+        self.up = true
+        self.n = n
+    }
+}
+object Session {
+    var c: Flag
+    var maybe: Flag?
+    var n: Int
+    init(n: Int) {
+        self.c = Flag(n)
+        self.maybe = Flag(n)
+        self.n = 0
+    }
+    func bump() { self.n = self.n + 1 }
+}
+func use(s: Session, f: func() -> Void) -> String {
+    f()
+    return "{s.c.up} {s.c.n} {s.n}"
+}
+func main() {
+    var s = Session(1)
+    println(use(s, func() { s.bump() }))
+    s.c = Flag(2)
+    s = Session(3)
+    println(use(s, func() { }))
+    println("before")
+    println(use(s, func() { s.c = Flag(5) }))
+    println("not reached")
+}

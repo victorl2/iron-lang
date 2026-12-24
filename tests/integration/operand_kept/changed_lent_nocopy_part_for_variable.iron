@@ -1,0 +1,57 @@
+-- #2420: an object that holds an object declared `nocopy` is lent to a
+-- by-value parameter as the bytes it had at the call (operator decision of
+-- 2026-12-18 and 2026-12-22), so the callee reads a second set of bytes of
+-- an object there is one of. The holder is the variable of a `for` loop, and the
+-- element it stands for is changed in the list.
+-- The callee would read the object as it was (a connection usable after
+-- it was closed): the program stops with `an object that is in use was
+-- changed` before anything is written, after printing "before". A plain
+-- field of the holder changed under the call (the first call) goes on
+-- running, and the callee reads it as it was.
+nocopy object Conn {
+    var open: Bool
+    var inner: Inner
+    var arr: [Int; 2]
+    var items: [Int]
+    init() {
+        self.open = true
+        self.inner = Inner()
+        self.arr = [0, 0]
+        self.items = [1, 2]
+    }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+object Inner {
+    var k: Int
+    init() { self.k = 0 }
+    func set(i: Int) { self.k = i }
+}
+object Session {
+    var c: Conn
+    var n: Int
+    init() {
+        self.c = Conn()
+        self.n = 0
+    }
+    func bump() { self.n = self.n + 1 }
+    readonly func peek(f: func() -> Void) -> String {
+        f()
+        return "{self.c.usable()} {self.c.inner.k} {self.c.arr[0]} {self.c.items.len()} {self.n}"
+    }
+}
+func use(s: Session, f: func() -> Void) -> String {
+    f()
+    return "{s.c.usable()} {s.c.inner.k} {s.c.arr[0]} {s.c.items.len()} {s.n}"
+}
+func main() {
+    var xs: [Session] = [Session(), Session()]
+    for x in xs {
+        println(use(x, func() { xs[0].bump() }))
+    }
+    println("before")
+    for x in xs {
+        println(use(x, func() { xs[0].c.close() }))
+    }
+    println("not reached")
+}

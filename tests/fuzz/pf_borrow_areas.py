@@ -367,6 +367,10 @@ from pf_borrow import Body
 # The stop of a part with a `drop` block, a `nocopy` object, a lock or a
 # channel that would be released where a lent value lies (#2320, #2390).
 LENT_GUARD_STOP = 'a part of a value that is in use was released'
+# The stop of an object declared `nocopy` (a StringBuilder is one) that is
+# changed where it lies while a call reads a copy of the value it is in
+# (#2391, #2420).
+LENT_CHANGE_STOP = 'an object that is in use was changed'
 
 # ------------------------------------------------------------------ declarations
 
@@ -12450,6 +12454,11 @@ def settle(g, res):
             # that is lent holds a part nothing keeps (a StringBuilder is a
             # `nocopy` object), its bytes are guarded for the call, and
             # replacing the part there stops the program (#2390)
+            st = res['status'] = 'agree'
+        elif st == 'other_exit' and LENT_CHANGE_STOP in str(res.get('detail', '')):
+            # the same value is lent as the bytes it had at the call
+            # (#2420), and the push to the builder where it lies stops the
+            # program before its buffer moves
             st = res['status'] = 'agree'
         elif getattr(g, 'builder_stops', False):
             # the round pins the buffer of the builder (area_builder): a run

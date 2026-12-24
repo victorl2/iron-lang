@@ -722,6 +722,10 @@ static struct {
      * where they are (iron_lent_copy_guard, #2391). Such an entry does
      * not answer for a release. */
     bool copy;
+    /* With `copy`: the bytes of the whole value the operation reads a copy
+     * of (iron_lent_copy_guard_place, #2420). Such an entry answers only
+     * for the order of the elements of an array inside it. */
+    bool place;
     /* The slot of the round's keep, which the keys of the holds of that
      * round lie in (iron_lent_guard_round_held), else 0 and 0. */
     uintptr_t slot; size_t slot_size;
@@ -826,8 +830,8 @@ static bool guards_hit(uintptr_t lo, size_t size, bool drops, bool round_only, b
 
 bool iron_lent_guard_hit_round(void) { return s_guard_hit_round; }
 
-static void guard_add(const void *key, const void *addr, size_t size, bool whole, bool copy,
-                      bool round, const void *slot, size_t slot_size) {
+static void guard_add_kind(const void *key, const void *addr, size_t size, bool whole, bool copy,
+                           bool place, bool round, const void *slot, size_t slot_size) {
     if (!addr || size == 0) return;
     pin_lock();
     if (s_nguards == s_guardcap) {
@@ -842,6 +846,7 @@ static void guard_add(const void *key, const void *addr, size_t size, bool whole
     s_guards[s_nguards].size = size;
     s_guards[s_nguards].whole = whole;
     s_guards[s_nguards].copy = copy;
+    s_guards[s_nguards].place = place;
     s_guards[s_nguards].round = round;
     s_guards[s_nguards].slot = (uintptr_t)slot;
     s_guards[s_nguards].slot_size = slot ? slot_size : 0;
@@ -850,6 +855,11 @@ static void guard_add(const void *key, const void *addr, size_t size, bool whole
     /* The moves the holds follow are followed by the guards as well. */
     atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
     pin_unlock();
+}
+
+static void guard_add(const void *key, const void *addr, size_t size, bool whole, bool copy,
+                      bool round, const void *slot, size_t slot_size) {
+    guard_add_kind(key, addr, size, whole, copy, false, round, slot, slot_size);
 }
 
 void iron_lent_guard(const void *key, const void *addr, size_t size) {
@@ -864,6 +874,52 @@ void iron_lent_copy_guard(const void *key, const void *addr, size_t size) {
     guard_add(key, addr, size, false, true, false, NULL, 0);
 }
 
+void iron_lent_copy_guard_object(const void *key, const void *addr, size_t size) {
+    guard_add(key, addr, size, true, true, false, NULL, 0);
+}
+
+void iron_lent_copy_guard_place(const void *key, const void *addr, size_t size) {
+    guard_add_kind(key, addr, size, false, true, true, false, NULL, 0);
+}
+
+/* Do the `size` bytes at `place`, an array of fixed size or a bounded
+ * vector whose elements are about to change places, lie in the bytes of a
+ * value an operation reads a copy of (iron_lent_copy_guard_place, in
+ * force)? An array that only holds such a value in one of its elements
+ * does not: the element moves as a whole and its records follow it. */
+bool iron_lent_copy_rearranged(const void *place, size_t size) {
+    if (!place || size == 0) return false;
+    uintptr_t lo = (uintptr_t)place;
+    bool hit = false;
+    pin_lock();
+    for (size_t g = 0; g < s_nguards && !hit; g++) {
+        if (!s_guards[g].copy || !s_guards[g].place) continue;
+        uintptr_t at = s_guards[g].at;
+        if (lo < at || lo - at >= s_guards[g].size || size > s_guards[g].size - (lo - at)) continue;
+        hit = guard_armed(g);
+    }
+    pin_unlock();
+    return hit;
+}
+
+/* Do the `size` bytes at `place` hold an object declared `nocopy` that an
+ * operation reads a copy of (iron_lent_copy_guard_object, in force)? The
+ * value in them is about to be replaced as a whole. */
+bool iron_lent_copy_replaced(const void *place, size_t size) {
+    if (!place || size == 0) return false;
+    uintptr_t lo = (uintptr_t)place;
+    bool hit = false;
+    pin_lock();
+    for (size_t g = 0; g < s_nguards && !hit; g++) {
+        if (!s_guards[g].copy || !s_guards[g].whole) continue;
+        uintptr_t at = s_guards[g].at;
+        if (at < lo || at - lo >= size || s_guards[g].size > size - (at - lo)) continue;
+        hit = guard_armed(g);
+    }
+    pin_unlock();
+    return hit;
+}
+
 /* Do the `size` bytes at `place` lie inside bytes an operation reads a
  * copy of (a copy guard in force)? Bytes that only hold such a value, with
  * more around it, do not: an object the value is a field of is changed
@@ -874,7 +930,7 @@ bool iron_lent_copy_holds(const void *place, size_t size) {
     bool hit = false;
     pin_lock();
     for (size_t g = 0; g < s_nguards && !hit; g++) {
-        if (!s_guards[g].copy) continue;
+        if (!s_guards[g].copy || s_guards[g].place) continue;
         uintptr_t at = s_guards[g].at;
         if (lo < at || lo - at >= s_guards[g].size || size > s_guards[g].size - (lo - at)) continue;
         hit = guard_armed(g);

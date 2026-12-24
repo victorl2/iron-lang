@@ -5661,6 +5661,79 @@ static bool emit_hold_takes(IronLIR_Func *fn, IronLIR_ValueId key) {
 static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx);
 
+/* ── An object declared `nocopy` that is written where it lies (#2420) ────
+ * A value that holds such an object is lent as a copy of its bytes, and
+ * the object where the caller keeps it is recorded for the call
+ * (iron_lent_copy_guard). A method that changes it asks at its head
+ * (IRON_LENT_CHANGE_CHECK, #2391). The other ways to change it are a
+ * store to a field or an element in its bytes, and handing a place in its
+ * bytes to code that may write it (a `var` argument, the receiver of a
+ * method that changes it): the same question is asked there, for the
+ * innermost object declared `nocopy` the place lies in. The walk goes up
+ * the read of the place for as long as it stays in the bytes of one
+ * value: a field of an object or of a tuple, an element of an array of
+ * fixed size or of a bounded vector. A list, a table, a handle and the
+ * cell of a `Box` end it: what lies behind them is shared with the copy.
+ * `self_too` says that `v` itself may be the object (a store to a field
+ * of `v`). The receiver of a method is left out: its head has asked, and
+ * an init and a `drop` block write a value nothing reads. */
+static bool emit_type_declared_nocopy(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->is_nocopy) return false;
+    const char *n = t->object.decl->name;
+    if (!n) return false;
+    if (t->object.elem && (strcmp(n, "Box") == 0 || strcmp(n, "Mutex") == 0 ||
+                           strcmp(n, "RWLock") == 0 || strcmp(n, "Channel") == 0 ||
+                           strcmp(n, "Map") == 0 || strcmp(n, "Set") == 0))
+        return false;
+    return strcmp(n, "FileHandle") != 0;
+}
+
+static void emit_nocopy_change_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                                     IronLIR_ValueId v, bool self_too, int ind) {
+    IronLIR_ValueId cur = v;
+    bool ask = self_too;
+    for (int depth = 0; depth < 64 && cur != IRON_LIR_VALUE_INVALID; depth++) {
+        Iron_Type *t = emit_get_value_type(fn, cur);
+        if (ask && emit_type_declared_nocopy(t)) {
+            /* The receiver of the method this is: param 1, or the load of
+             * its slot. */
+            IronLIR_Instr *rd = emit_def_instr(fn, cur);
+            IronLIR_ValueId root = rd && rd->kind == IRON_LIR_LOAD ? rd->load.ptr : cur;
+            bool is_self = (fn->is_mut_receiver_method || ctx->in_init_method || ctx->in_drop_method) &&
+                           fn->param_count > 0 &&
+                           (cur == 1 || root == 1 || root == (IronLIR_ValueId)(fn->param_count + 1));
+            if (is_self) return;
+            const Iron_Type *ot = t->kind == IRON_TYPE_PTR ? t->ptr.pointee : t;
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "IRON_LENT_CHANGE_CHECK(");
+            emit_receiver_addr(sb, fn, ctx, cur, ctx->current_block_id);
+            iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c((Iron_Type *)ot, ctx));
+            return;
+        }
+        ask = true;
+        IronLIR_Instr *d = emit_def_instr(fn, cur);
+        if (!d) return;
+        if (d->kind == IRON_LIR_GET_FIELD) {
+            Iron_Type *ot = emit_get_value_type(fn, d->field.object);
+            if (ot && ot->kind == IRON_TYPE_PTR) ot = ot->ptr.pointee;
+            if (!ot || (ot->kind != IRON_TYPE_OBJECT && ot->kind != IRON_TYPE_TUPLE)) return;
+            if (ot->kind == IRON_TYPE_OBJECT && ot->object.decl && ot->object.decl->name &&
+                ot->object.elem && !emit_type_declared_nocopy(ot) && ot->object.decl->is_nocopy)
+                return;      /* a Box, a lock: what is behind it is not in the bytes */
+            cur = d->field.object;
+        } else if (d->kind == IRON_LIR_GET_INDEX) {
+            Iron_Type *at = emit_get_value_type(fn, d->index.array);
+            if (at && at->kind == IRON_TYPE_PTR) at = at->ptr.pointee;
+            if (!at || at->kind != IRON_TYPE_ARRAY || (at->array.size < 0 && !at->array.is_bounded))
+                return;
+            cur = d->index.array;
+        } else {
+            return;
+        }
+    }
+}
+
 /* Whether instr stores an interface value (or a concrete one into an
  * interface slot): the storage it overwrites may be the receiver of a
  * method call in progress (#650). */
@@ -7363,6 +7436,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
 
     case IRON_LIR_SET_FIELD: {
         const char *field_c = emit_c_user_member_path(instr->field.field, ctx->arena);
+        emit_nocopy_change_check(sb, fn, ctx, instr->field.object, true, ind);
         /* `ps[i].field = v` on a list that may hold columns writes the
          * field's column. */
         if (ctx->soa_object_types) {
@@ -7932,6 +8006,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
     }
 
     case IRON_LIR_SET_INDEX: {
+        {
+            /* An element of an array of fixed size or of a bounded vector
+             * lies in the bytes of what holds the array (#2420). */
+            Iron_Type *sat = emit_get_value_type(fn, instr->index.array);
+            if (sat && sat->kind == IRON_TYPE_PTR) sat = sat->ptr.pointee;
+            if (sat && sat->kind == IRON_TYPE_ARRAY && (sat->array.size >= 0 || sat->array.is_bounded))
+                emit_nocopy_change_check(sb, fn, ctx, instr->index.array, false, ind);
+        }
         /* ARR-02: Check if the target array is stack-represented */
         IronLIR_ValueId sa_origin = get_stack_array_origin(ctx, instr->index.array);
         if (sa_origin != IRON_LIR_VALUE_INVALID) {
@@ -8468,7 +8550,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * the operation reads a second set of bytes of that
                  * object, which is not changed where it lies while the
                  * operation runs (#2431, #2391). */
-                if (!iron_type_lent_part(gt) && emit_type_lent_single(ctx, gt)) {
+                /* The same for a value a parameter borrows through a
+                 * pointer whose keep yields the kept bytes (#2420): the
+                 * operation is given the address of a copy. Where the
+                 * value is lent where it lies nothing is recorded. */
+                if ((!iron_type_lent_part(gt) || emit_hold_takes(fn, instr->call.args[1])) &&
+                    emit_type_lent_single(ctx, gt)) {
                     Iron_StrBuf walk = iron_strbuf_create(256);
                     emit_copy_guard_value(ctx, &walk, gt, "(*_gp)", "_gk");
                     if (walk.len > 0) {
@@ -8479,11 +8566,51 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_appendf(sb, "; %s *_gp = (%s *)", gtc, gtc);
                         emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                         iron_strbuf_appendf(sb, ";\n%s", iron_strbuf_get(&walk));
+                        /* The bytes of the value itself, for an array in
+                         * them whose elements change places (#2420). */
+                        if (iron_type_lent_part(gt)) {
+                            emit_indent(sb, ind + 1);
+                            iron_strbuf_appendf(sb, "iron_lent_copy_guard_place(_gk, (const void *)_gp, sizeof(*_gp));\n");
+                        }
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "}\n");
                     }
                     iron_strbuf_free(&walk);
                 }
+                break;
+            }
+            if (gname && strcmp(gname, "$lent_changed_whole") == 0 && instr->call.arg_count == 1) {
+                /* The target of an assignment that replaces a value which
+                 * holds an object declared `nocopy` (#2420): asked for the
+                 * bytes of the target. */
+                Iron_Type *wt = instr->type;
+                if (wt) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_LENT_REPLACE_CHECK(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(wt, ctx));
+                }
+                break;
+            }
+            if (gname && strcmp(gname, "$lent_changed_order") == 0 && instr->call.arg_count == 1) {
+                /* An array of fixed size or a bounded vector whose
+                 * elements are about to change places (#2420): asked
+                 * whether it lies in a value a call reads a copy of. */
+                Iron_Type *wt = instr->type;
+                if (wt) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_LENT_REARRANGE_CHECK(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(wt, ctx));
+                }
+                break;
+            }
+            if (gname && strncmp(gname, "$lent_changed", 13) == 0 && instr->call.arg_count == 1) {
+                /* A place handed by address to code that may write it
+                 * (#2420): asked for the object declared `nocopy` it lies
+                 * in (`_self`: or is), if there is one. */
+                emit_nocopy_change_check(sb, fn, ctx, instr->call.args[0],
+                                         strcmp(gname, "$lent_changed_self") == 0, ind);
                 break;
             }
             if (gname && strcmp(gname, "$lent_unguard") == 0 && instr->call.arg_count == 1) {

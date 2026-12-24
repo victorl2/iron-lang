@@ -459,7 +459,8 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
                 return false;
             /* The guard on the bytes a lent value lies in, and its end
              * (#2390): nothing is taken, released or written. */
-            if (strcmp(name, "$lent_guard") == 0 || strcmp(name, "$lent_unguard") == 0)
+            if (strcmp(name, "$lent_guard") == 0 || strcmp(name, "$lent_unguard") == 0 ||
+                strncmp(name, "$lent_changed", 13) == 0)
                 return false;
             /* A handed-over value's lists are trimmed to their elements
              * (#2315): no count moves and nothing the program wrote runs. */
@@ -745,6 +746,15 @@ bool iron_lir_drop_runs_code(IronLIR_Module *module, const Iron_Type *t) {
     return !module || !module->user_glue_known || type_glue_runs_code(module, t, false);
 }
 
+/* A `Mutex`, an `RWLock`, a `Channel` or a `FileHandle`. */
+static bool lent_part_is_resource(const Iron_Type *t) {
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    if (!od || !od->name) return false;
+    if (strcmp(od->name, "FileHandle") == 0) return true;
+    return t->object.elem && (strcmp(od->name, "Mutex") == 0 || strcmp(od->name, "RWLock") == 0 ||
+                              strcmp(od->name, "Channel") == 0);
+}
+
 /* Whether every part a value of type `t` holds by value is one the keep
  * of a lent value answers for (emit_lent_value): a counted part it
  * retains, a buffer or the cell of a `Box` it pins, or plain bytes.
@@ -752,8 +762,13 @@ bool iron_lir_drop_runs_code(IronLIR_Module *module, const Iron_Type *t) {
  * here, for a lock, a channel, a file, an object declared `nocopy` other
  * than a `Box`, an object with a `copy` or a `drop` block, an interface
  * value and a type that is not resolved (an instance of a generic object
- * is an object of its own, with the types of its fields). */
-static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, int depth) {
+ * is an object of its own, with the types of its fields).
+ * With `guarded` (#2420) a lock, a channel, a file, an object declared
+ * `nocopy`, an object with a `copy` or a `drop` block and an interface
+ * value pass as well, and `*guarded` says that one was met: the keep
+ * reaches what such a part owns, and the guard on the bytes the value was
+ * read from (`$lent_guard`, #2390) answers for its release there. */
+static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, bool *guarded, int depth) {
     if (!t || depth > TYPE_DEPTH) return false;
     if (type_is_scalar(t)) return true;
     switch ((int)t->kind) {
@@ -764,16 +779,16 @@ static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, int dept
     case IRON_TYPE_PTR:
         return true;
     case IRON_TYPE_NULLABLE:
-        return lent_parts_kept(w, t->nullable.inner, box, depth + 1);
+        return lent_parts_kept(w, t->nullable.inner, box, guarded, depth + 1);
     case IRON_TYPE_TUPLE:
         for (int i = 0; i < t->tuple.elem_count; i++)
-            if (!t->tuple.elem_types || !lent_parts_kept(w, t->tuple.elem_types[i], box, depth + 1))
+            if (!t->tuple.elem_types || !lent_parts_kept(w, t->tuple.elem_types[i], box, guarded, depth + 1))
                 return false;
         return true;
     case IRON_TYPE_ARRAY:
         /* A list is pinned and its elements stay where they are. */
         if (t->array.size < 0 && !t->array.is_bounded) return true;
-        return lent_parts_kept(w, t->array.elem, box, depth + 1);
+        return lent_parts_kept(w, t->array.elem, box, guarded, depth + 1);
     case IRON_TYPE_ENUM: {
         const Iron_EnumDecl *ed = t->enu.decl;
         if (!ed) return false;
@@ -788,7 +803,7 @@ static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, int dept
                 if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] &&
                     t->enu.payload_is_boxed[j][k])
                     continue;
-                if (!lent_parts_kept(w, t->enu.variant_payload_types[j][k], box, depth + 1))
+                if (!lent_parts_kept(w, t->enu.variant_payload_types[j][k], box, guarded, depth + 1))
                     return false;
             }
         }
@@ -803,21 +818,40 @@ static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, int dept
             *box = true;
             return true;
         }
-        if (od->is_nocopy || !object_is_plain_decl(od) || t->object.elem || t->object.elem2 ||
-            od->field_count == 0)
+        /* A lock, a channel or a file: the keep takes a count of the first
+         * two and a file owns no memory (emit_lent_stmt); the guard
+         * answers for its release where the value lies. */
+        if (guarded && lent_part_is_resource(t)) {
+            *guarded = true;
+            return true;
+        }
+        if (!object_is_plain_decl(od) || t->object.elem || t->object.elem2 || od->field_count == 0)
             return false;
         if (!w->module || !w->module->user_glue_known) return false;
-        if (shgeti(w->module->user_glue, od->name) >= 0) return false;
+        /* An object declared `nocopy`, or one with a `copy` or a `drop`
+         * block: its fields are kept like any other's, and the guard
+         * answers for the block. */
+        if (od->is_nocopy || shgeti(w->module->user_glue, od->name) >= 0) {
+            if (!guarded) return false;
+            *guarded = true;
+        }
         for (int i = 0; i < w->open_count; i++)
             if (w->open[i] == od) return true;
         if (w->open_count >= TYPE_DEPTH + 2) return false;
         w->open[w->open_count++] = od;
         bool kept = true;
         for (int i = 0; i < od->field_count && kept; i++)
-            kept = lent_parts_kept(w, field_type(od->fields[i]), box, depth + 1);
+            kept = lent_parts_kept(w, field_type(od->fields[i]), box, guarded, depth + 1);
         w->open_count--;
         return kept;
     }
+    case IRON_TYPE_INTERFACE:
+        /* An interface value is kept by its own walk (the pin or the take
+         * of its implementors), and guarded for the parts of them that
+         * are not kept. */
+        if (!guarded || !t->interface.decl) return false;
+        *guarded = true;
+        return true;
     default:
         return false;
     }
@@ -827,7 +861,21 @@ bool iron_lir_lent_by_copy(IronLIR_Module *module, const Iron_Type *t) {
     if (!module || !t || !iron_type_lent_part(t)) return false;
     GlueWalk w = { module, { NULL }, 0 };
     bool box = false;
-    return lent_parts_kept(&w, t, &box, 0) && box;
+    return lent_parts_kept(&w, t, &box, NULL, 0) && box;
+}
+
+bool iron_lir_lent_by_guarded_copy(IronLIR_Module *module, const Iron_Type *t) {
+    if (!module || !t || !iron_type_lent_part(t)) return false;
+    /* A value that is itself an object declared `nocopy`, a lock, a
+     * channel or a file (or an optional one) stays borrowed. */
+    const Iron_Type *v = t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t;
+    if (!v || v->kind == IRON_TYPE_INTERFACE) return false;
+    if (v->kind == IRON_TYPE_OBJECT &&
+        (!v->object.decl || v->object.decl->is_nocopy || lent_part_is_resource(v)))
+        return false;
+    GlueWalk w = { module, { NULL }, 0 };
+    bool box = false, guarded = false;
+    return lent_parts_kept(&w, t, &box, &guarded, 0) && guarded;
 }
 
 static void emit_glue(IronLIR_Func *fn, IronLIR_Block *blk, const char *name, IronLIR_ValueId slot) {

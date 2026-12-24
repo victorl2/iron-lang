@@ -1,0 +1,60 @@
+-- `set` and `set_unchecked` of an array of fixed size or of a bounded
+-- vector whose elements hold an object declared `nocopy` (#2420): the
+-- index is evaluated before the value, as for an array of plain objects,
+-- the element that is replaced is dropped once, and an index out of
+-- range stops the program like `xs[i] = v`.
+nocopy object Conn {
+    var v: Int
+    init(n: Int) { self.v = n }
+    drop { println("drop {self.v}") }
+}
+object H {
+    var c: Conn
+    var n: Int
+    init(n: Int) { self.c = Conn(n)  self.n = n }
+}
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var tr: [Int] = [2, 0]
+func pp() -> Int {
+    val k = tr.pop()
+    return k
+}
+func refill(var xs: [H; 3]) {
+    xs.set(1, H(8))
+}
+object Shelf {
+    var xs: [H; 3]
+    init() { self.xs = [H(1), H(2), H(3)] }
+}
+func at(k: Int) -> Int {
+    println("index {k}")
+    return k
+}
+func made(k: Int) -> H {
+    println("value {k}")
+    return H(k)
+}
+func main() {
+    var ps: [P; 3] = [P(1), P(2), P(3)]
+    ps.set(pp(), P(pp()))
+    println("{ps[0].n} {ps[1].n} {ps[2].n}")
+    tr = [2, 0]
+    var hs: [H; 3] = [H(1), H(2), H(3)]
+    hs.set(pp(), H(pp()))
+    println("{hs[0].n} {hs[1].n} {hs[2].n}")
+    tr = [2, 0]
+    var bs: [H; <=4] = [H(1), H(2), H(3)]
+    bs.set(pp(), H(pp()))
+    println("{bs[0].n} {bs[1].n} {bs[2].n}")
+    hs.set_unchecked(2, H(7))
+    bs.set_unchecked(2, H(9))
+    refill(hs)
+    println("{hs[0].n} {hs[1].n} {hs[2].n} and {bs[0].n} {bs[1].n} {bs[2].n}")
+    var shelves: [Shelf] = [Shelf(), Shelf()]
+    shelves[at(1)].xs.set(at(2), made(6))
+    println("{shelves[1].xs[2].n}")
+    println("end")
+}

@@ -100,6 +100,20 @@ bool iron_lir_drop_runs_code(IronLIR_Module *module, const Iron_Type *t);
  * Needs IronLIR_Module.user_glue. */
 bool iron_lir_lent_by_copy(IronLIR_Module *module, const Iron_Type *t);
 
+/* The same question for a value that holds, in its own bytes, a part the
+ * keep does not retain or pin: a lock, a channel, a file, an object
+ * declared `nocopy`, an object with a `copy` or a `drop` block, an
+ * interface value (#2420, operator decision of 2026-12-18 and 22). Such a
+ * value is lent as the bytes it had when the operand was evaluated where
+ * the bytes it was read from are guarded for the operation (`$lent_guard`
+ * with the key of the keep: a part released there stops the program,
+ * #2320, and so does an object declared `nocopy` changed there, #2391).
+ * Where the place has no address a guard can name, the value is lent
+ * where the caller keeps it, as before. False for a value that is itself
+ * an object declared `nocopy`, a lock, a channel or a file: its parameter
+ * borrows it. Never true together with iron_lir_lent_by_copy. */
+bool iron_lir_lent_by_guarded_copy(IronLIR_Module *module, const Iron_Type *t);
+
 /* A function is lent its by-value arguments. Where its body may change a
  * place that is not its own (the table above), each parameter marked in
  * IronLIR_Func.param_hold is held for the body: a handle is retained on

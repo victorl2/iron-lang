@@ -1460,6 +1460,16 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
                 /* The view of a `for` variable is held at the element the
                  * variable copied (#2192), named by the second operand. */
                 chain = in->call.args[1];
+            else if (in->kind == IRON_LIR_CALL && !in->call.func_decl && in->call.arg_count == 1 &&
+                     in->call.func_ptr != IRON_LIR_VALUE_INVALID &&
+                     (ptrdiff_t)in->call.func_ptr < arrlen(fn->value_table) &&
+                     fn->value_table[in->call.func_ptr] &&
+                     fn->value_table[in->call.func_ptr]->kind == IRON_LIR_FUNC_REF &&
+                     fn->value_table[in->call.func_ptr]->func_ref.func_name &&
+                     strncmp(fn->value_table[in->call.func_ptr]->func_ref.func_name, "$lent_changed", 13) == 0)
+                /* The question asked of a place that is handed out to be
+                 * written names the place itself (#2420). */
+                chain = in->call.args[0];
             else if (in->kind == IRON_LIR_SET_FIELD)
                 chain = in->field.object;
             else if (in->kind == IRON_LIR_SET_INDEX &&
@@ -2802,6 +2812,24 @@ static void compute_func_purity(IronLIR_Module *module, IronLIR_OptimizeInfo *in
     }
 }
 
+/* The question asked of a place that is about to be written
+ * (`$lent_changed`, `$lent_changed_self`, `$lent_changed_whole`, #2420).
+ * It names the place by the read the program makes of it and is written
+ * from that read's operands (emit_receiver_addr), so it is no use of the
+ * read for what follows: a read that had one use keeps it and is written
+ * where it is used, as without the question. (Counted, the read was
+ * written out as a statement of its own, which changes the C of every
+ * such site and does not compile for an element of a captured array of
+ * fixed size, #1768.) */
+static bool instr_is_place_question(IronLIR_Func *fn, const IronLIR_Instr *in) {
+    if (!in || in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 1) return false;
+    IronLIR_ValueId fp = in->call.func_ptr;
+    if (fp == IRON_LIR_VALUE_INVALID || fp >= (IronLIR_ValueId)arrlen(fn->value_table)) return false;
+    const IronLIR_Instr *ref = fn->value_table[fp];
+    return ref && ref->kind == IRON_LIR_FUNC_REF && ref->func_ref.func_name &&
+           strncmp(ref->func_ref.func_name, "$lent_changed", 13) == 0;
+}
+
 /* Compute use-count map for one function.
  * Counts how many times each ValueId is referenced as an operand (including terminators).
  * Populates info->use_counts. */
@@ -2811,6 +2839,7 @@ void iron_lir_compute_use_counts(IronLIR_Func *fn, IronLIR_OptimizeInfo *info) {
         IronLIR_Block *blk = fn->blocks[bi];
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
+            if (instr_is_place_question(fn, in)) continue;
             IronLIR_Operands operands = iron_lir_operands(in);
             IronLIR_ValueId vid;
             while (iron_lir_next_operand(&operands, &vid)) {
@@ -2822,6 +2851,17 @@ void iron_lir_compute_use_counts(IronLIR_Func *fn, IronLIR_OptimizeInfo *info) {
                     hmput(info->use_counts, vid, 1);
                 }
             }
+        }
+    }
+    /* A place that only its question names has that one use. */
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (!instr_is_place_question(fn, in)) continue;
+            IronLIR_ValueId ops[2] = { in->call.func_ptr, in->call.args[0] };
+            for (int k = 0; k < 2; k++)
+                if (hmgeti(info->use_counts, ops[k]) < 0) hmput(info->use_counts, ops[k], 1);
         }
     }
 }
@@ -3095,7 +3135,10 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                     hmput(excluded, in->make_closure.captures[ci], true);
             }
 
-            /* Record use-site block/position for all operands; mark cross-block uses */
+            /* Record use-site block/position for all operands; mark cross-block uses.
+             * (The question asked of a place is the use site of a value
+             * only where the value has no other, below.) */
+            if (instr_is_place_question(fn, in)) continue;
             IronLIR_Operands operands = iron_lir_operands(in);
             IronLIR_ValueId op;
             while (iron_lir_next_operand(&operands, &op)) {
@@ -3112,6 +3155,24 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                     /* Multiple uses in same block → not single-use, already caught
                      * by use_count check in Pass 2 */
                 }
+            }
+        }
+    }
+
+    /* The reads that only a question names (the place read a second
+     * time, after an assignment that replaced it). */
+    IronLIR_ValueId *asked_only = NULL;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (!instr_is_place_question(fn, in)) continue;
+            IronLIR_ValueId ops[2] = { in->call.func_ptr, in->call.args[0] };
+            for (int k = 0; k < 2; k++) {
+                if (hmgeti(use_site_block, ops[k]) >= 0) continue;
+                hmput(use_site_block, ops[k], blk->id);
+                hmput(use_site_pos, ops[k], ii);
+                if (k == 1) arrput(asked_only, ops[k]);
             }
         }
     }
@@ -3204,6 +3265,9 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                     bool hazard = false;
                     for (int ki = ii + 1; ki < use_pos && !hazard; ki++) {
                         IronLIR_Instr *k = blk->instrs[ki];
+                        /* (it writes nothing, and where it stops the
+                         * program the value is not read) */
+                        if (instr_is_place_question(fn, k)) continue;
                         if (instr_mutates_memory(k->kind)) {
                             hazard = true;
                         } else if (may_stop &&
@@ -3291,6 +3355,26 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             }
         }
     }
+    /* A read that only a question names is never written as a value: the
+     * question writes the address of the place from the operands of the
+     * read (emit_receiver_addr). So the read is no statement of its own,
+     * whatever its type, and neither are the reads below it that have no
+     * other use: a statement would copy the value out for nothing, and
+     * for a part of a captured array of fixed size it does not compile
+     * (#1768). */
+    for (ptrdiff_t ai = 0; ai < arrlen(asked_only); ai++) {
+        IronLIR_ValueId v = asked_only[ai];
+        for (int depth = 0; depth < 64 && v != IRON_LIR_VALUE_INVALID &&
+                            v < (IronLIR_ValueId)arrlen(fn->value_table); depth++) {
+            IronLIR_Instr *d = fn->value_table[v];
+            ptrdiff_t uc = hmgeti(info->use_counts, v);
+            if (!d || uc < 0 || info->use_counts[uc].value != 1) break;
+            if (d->kind != IRON_LIR_GET_FIELD && d->kind != IRON_LIR_GET_INDEX) break;
+            hmput(info->inline_eligible, v, true);
+            v = d->kind == IRON_LIR_GET_FIELD ? d->field.object : d->index.array;
+        }
+    }
+    arrfree(asked_only);
     hmfree(use_site_block);
     hmfree(use_site_pos);
     hmfree(excluded);
@@ -8003,6 +8087,10 @@ static const char *iter_pin_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
      * place that is not the function's own. */
     if (n && in->call.arg_count == 2 && !in->type && strcmp(n, "$lent_guard") == 0) return n;
     if (n && in->call.arg_count == 1 && strcmp(n, "$lent_unguard") == 0) return n;
+    /* The question asked before a place in an object declared `nocopy` is
+     * handed out to be written (#2420): it takes, releases and writes
+     * nothing. */
+    if (n && in->call.arg_count == 1 && strncmp(n, "$lent_changed", 13) == 0) return n;
     if (in->call.arg_count != 1 && !iron_lir_hold_yields(fn, in)) return NULL;
     if (n && (strcmp(n, "$iter_pin") == 0 || strcmp(n, "$iter_unpin") == 0 ||
               strcmp(n, "$hold_pin") == 0 || strcmp(n, "$hold_unpin") == 0 ||
@@ -8090,6 +8178,17 @@ static bool lent_copy_may_be_written(IronLIR_Module *module, IronLIR_Func *fn, I
     case IRON_LIR_CALL: {
         if (iter_pin_glue(fn, in)) return false;
         const char *cname = call_callee_name(fn, in);
+        /* A call of a function value this function made right here (the
+         * call a list stage is lowered to, #2266) runs the body of that
+         * lambda and nothing else, and a store of that body to a variable
+         * it shares with this function counts in the lambda's own entry
+         * (iter_instr_may_change_list reads the pins the same way). */
+        if (!cname && !in->call.func_decl) {
+            IronLIR_ValueId fp = in->call.func_ptr;
+            IronLIR_Instr *fd = fp != IRON_LIR_VALUE_INVALID && fp < (IronLIR_ValueId)arrlen(fn->value_table)
+                                ? fn->value_table[fp] : NULL;
+            if (fd && fd->kind == IRON_LIR_MAKE_CLOSURE) cname = fd->make_closure.lifted_func_name;
+        }
         IronLIR_Func *cf = gencheck_find_func(module, cname);
         if (!cf || cf->is_extern || cf->block_count == 0)
             return iron_lir_instr_writes_shared(module, fn, in, writes, false);
@@ -8230,10 +8329,37 @@ static void prune_iter_pins(IronLIR_Module *module) {
                 bool by_copy = false;
                 IronLIR_ValueId copy_root = IRON_LIR_VALUE_INVALID;
                 if (!map_pin && strcmp(g, "$lent_pin") == 0 && iron_lir_hold_yields(fn, pin) &&
-                    iron_lir_lent_by_copy(module, pin->type)) {
+                    (iron_lir_lent_by_copy(module, pin->type) ||
+                     iron_lir_lent_by_guarded_copy(module, pin->type))) {
                     by_copy = true;
                     copy_root = lent_place_root(fn, pin->call.args[1]);
                     if (!writes) writes = iron_lir_shared_write_compute(module);
+                }
+                /* The guard beside such a keep also records the objects
+                 * declared `nocopy` in the bytes the copy was made from
+                 * (#2420, #2391): a method or a store that changes one
+                 * where it lies frees nothing, so the guard stays while
+                 * the keep stays, by the same table of writes. */
+                if (guard) {
+                    IronLIR_Instr *keep = NULL;
+                    for (int kb = 0; kb < fn->block_count && !keep; kb++) {
+                        IronLIR_Block *kblk = fn->blocks[kb];
+                        for (int ki = 0; ki < kblk->instr_count; ki++) {
+                            IronLIR_Instr *k = kblk->instrs[ki];
+                            const char *kg = iter_pin_glue(fn, k);
+                            if (kg && strcmp(kg, "$lent_pin") == 0 && k->call.args[0] == list &&
+                                iron_lir_hold_yields(fn, k) && hmgeti(dead, k) < 0 &&
+                                iron_lir_lent_by_guarded_copy(module, k->type)) {
+                                keep = k;
+                                break;
+                            }
+                        }
+                    }
+                    if (keep) {
+                        by_copy = true;
+                        copy_root = lent_place_root(fn, keep->call.args[1]);
+                        if (!writes) writes = iron_lir_shared_write_compute(module);
+                    }
                 }
                 /* (A guard, #2390, answers the release of a part whose
                  * release runs code: the drop of a value that is not a

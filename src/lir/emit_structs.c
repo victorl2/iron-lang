@@ -2624,6 +2624,21 @@ static void settle_lent_guards(EmitCtx *ctx, IronLIR_Func *fn) {
     hmfree(idle);
 }
 
+/* Whether a guard keyed by the slot `key` is left in `fn`. */
+static bool settle_key_guarded(IronLIR_Func *fn, IronLIR_ValueId key) {
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            const char *n = settle_glue_name(fn, in);
+            if (n && strcmp(n, "$lent_guard") == 0 && in->call.arg_count == 2 &&
+                in->call.args[1] == key)
+                return true;
+        }
+    }
+    return false;
+}
+
 void emit_settle_lent_holds(EmitCtx *ctx) {
     if (!ctx || !ctx->module) return;
     for (int fi = 0; fi < ctx->module->func_count; fi++) {
@@ -2641,6 +2656,17 @@ void emit_settle_lent_holds(EmitCtx *ctx) {
                                      ? fn->value_table[ka] : NULL;
                 Iron_Type *kt = kin && kin->kind == IRON_LIR_ALLOCA ? kin->alloca.alloc_type : NULL;
                 if (in->call.arg_count == 2) {
+                    /* The keep of a value that is lent as a guarded copy
+                     * (#2420) yields the bytes only under its guard: one
+                     * that was taken out above (a place in a list kept in
+                     * columns has no address to guard) leaves a part the
+                     * keep does not keep, and the value is lent where it
+                     * lies, as it was before. */
+                    if (kt && iron_lir_lent_by_guarded_copy(ctx->module, kt) &&
+                        emit_type_lent_unkept(ctx, kt) && !settle_key_guarded(fn, ka)) {
+                        iron_lir_hold_yield_place(fn, in);
+                        continue;
+                    }
                     /* The keep of a value that holds an interface value. */
                     if (kt && emit_lent_value_takes(ctx, kt)) continue;
                 } else {

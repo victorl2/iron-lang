@@ -531,6 +531,31 @@ void   iron_lent_guard_object(const void *key, const void *addr, size_t size);
  * pointer is read where it is and is not recorded. The entry ends with
  * the guards of its key. */
 void   iron_lent_copy_guard(const void *key, const void *addr, size_t size);
+/* The same for the bytes of an object declared `nocopy`: an assignment
+ * that replaces a value which holds such an object asks whether recorded
+ * bytes of one lie in its target (IRON_LENT_REPLACE_CHECK, #2420). */
+void   iron_lent_copy_guard_object(const void *key, const void *addr, size_t size);
+bool   iron_lent_copy_replaced(const void *place, size_t size);
+#define IRON_LENT_REPLACE_CHECK(place, size)                                        \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+            iron_lent_copy_replaced((const void *)(place), (size)))                 \
+            iron_lent_changed_panic();                                              \
+    } while (0)
+/* The bytes of the whole value an operation reads a copy of, when it
+ * holds an object declared `nocopy`: a method of an array of fixed size
+ * or of a bounded vector that lies in them and moves or removes its
+ * elements (`reverse`, `sort`, `pop`, `remove`, `insert`, `take`) would
+ * leave the operation reading the array as it was arranged
+ * (IRON_LENT_REARRANGE_CHECK, #2420). */
+void   iron_lent_copy_guard_place(const void *key, const void *addr, size_t size);
+bool   iron_lent_copy_rearranged(const void *place, size_t size);
+#define IRON_LENT_REARRANGE_CHECK(place, size)                                      \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+            iron_lent_copy_rearranged((const void *)(place), (size)))               \
+            iron_lent_changed_panic();                                              \
+    } while (0)
 bool   iron_lent_copy_holds(const void *place, size_t size);
 void   iron_lent_changed_panic(void);
 #define IRON_LENT_CHANGE_CHECK(place, size)                                         \

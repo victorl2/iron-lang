@@ -4893,6 +4893,18 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "lent_parts_matrix (OK|SKIPPED)")
     endif()
+    # The ways of changing, replacing or releasing an object declared
+    # `nocopy` in a value that a call reads a copy of (#2420), by the place
+    # the value is lent from: each stops the program, and a change beside
+    # the object runs with the value read as it was.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_nocopy_change_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/lent_parts/nocopy_change_matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/nocopy_change_matrix -j 4)
+        set_tests_properties(test_nocopy_change_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "nocopy_change_matrix (OK|SKIPPED)")
+    endif()
     # A built-in operation that runs the glue of the elements of a list, a
     # map or a set while a `drop` or `copy` block of an element reaches the
     # same collection (#2009): every kind of collection by every operation

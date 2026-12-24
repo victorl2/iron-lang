@@ -1,0 +1,19 @@
+variable: 1 1 1
+afterwards: 2 2 2
+assigned field: 2 2
+global: 1 1
+field: 1 1
+field of self: 1 1
+list element: 1 1
+array element: 5 5
+for variable, lock: 1
+for variable, lock: 2
+for variable, nocopy: 1
+for variable, nocopy: 2
+handed on: 1 1
+receiver: 1 1
+plain field beside a nocopy part: 1 then 4
+another object changed: 11 6
+changed after the call: 81
+element of its list assigned: 13
+drop res 1

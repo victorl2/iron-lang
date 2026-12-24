@@ -81,6 +81,7 @@ LIST_KINDS['ioptshape'] = (SHAPES + '''func osz(s: Shape?) -> Int {
 
 N = 3
 BOUND = 'bounded vector access out of bounds'
+CHANGED = 'an object that is in use was changed'
 GUARD = ('a part of a value that is in use was released', 'of an element that is in use')
 
 # kind -> (what the release of a whole element does, {change: effect}).
@@ -172,10 +173,14 @@ def effect_of(kind, change, place='global', container='fixed'):
         # `clear()` the next round is stopped by the bound)
         if kind == 'locked' and (change in ('all', 'pop', 'clear') or changes.get(change) == 'drop'):
             return 'guard'
-        if kind == 'named' and (change == 'pop' or changes.get(change) == 'drop'):
+        if kind == 'named' and changes.get(change) == 'drop':
             return 'guard'
-        if kind == 'named' and change == 'clear':
-            return 'bounds'
+        # (an array of objects declared `nocopy` is lent as the bytes it
+        # had at the call, #2420, and its objects are recorded where the
+        # caller keeps them: one that is changed there, or replaced or
+        # released with the whole array, stops the program)
+        if kind == 'named' and change in ('label', 'all', 'clear', 'pop'):
+            return 'changed'
         return 'keep'
     if change == 'pop' and kind in HELD:
         return 'guard'
@@ -318,7 +323,7 @@ def expected(kind, change, target, exit_, place='global', container='fixed'):
             return lines, True
         # the change of this round, before anything is printed
         t = None if whole else target_of(target, r)
-        if effect in ('held', 'guard') and (whole or t is not None):
+        if effect in ('held', 'guard', 'changed') and (whole or t is not None):
             return lines, True
         if effect in ('stop', 'taken'):
             # what the copy has pinned: the elements no round has ended for
@@ -385,7 +390,7 @@ def run_one(ironc, work, case, expect_unkept):
     if p.returncode != 0:
         return tag, 'fail', f'does not build:\n{p.stdout[-600:]}{p.stderr[-600:]}'
     want, stops = expected(kind, change, target, exit_, place, container)
-    said = {'guard': GUARD, 'bounds': (BOUND,), 'taken': (TAKEN,)}.get(effect_of(kind, change, place, container), (PIN,))
+    said = {'guard': GUARD, 'bounds': (BOUND,), 'taken': (TAKEN,), 'changed': (CHANGED,)}.get(effect_of(kind, change, place, container), (PIN,))
     leaks = 'none' if kind in LOCK_NEVER_DESTROYED or stops else 'definite,indirect'
     p = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full',
                         f'--errors-for-leak-kinds={leaks}', exe],

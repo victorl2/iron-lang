@@ -80,6 +80,7 @@ trap 'rm -rf "${work}"' EXIT
 
 called=0
 kept_round=0
+stopped_builder=0
 for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
@@ -107,12 +108,24 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
                 { cat "${work}/${name}.vg"; fail "the round keeps the element, and a failure at run time (exit ${rc}): ${f}"; }
             kept_round=$((kept_round + 1))
             continue ;;
+        # A value that holds a builder and is lent as the bytes it had at
+        # the call (#2420): the push through the global stops the program
+        # before the builder moves its buffer, where it read freed memory.
+        # (A builder that is lent itself is borrowed and still reads it.)
+        view_read_by_builder_*)
+            if [ "${rc}" -eq 134 ] && grep -q 'an object that is in use was changed' "${work}/${name}.vg"; then
+                grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
+                    { cat "${work}/${name}.vg"; fail "stopped after the freed buffer was read: ${f}"; }
+                stopped_builder=$((stopped_builder + 1))
+                continue
+            fi ;;
     esac
     grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
     called=$((called + 1))
 done
 [ "${kept_round}" -eq 1 ] || fail "${kept_round} fixtures kept by the round of a loop over a view, expected 1"
+[ "${stopped_builder}" -eq 5 ] || fail "${stopped_builder} fixtures stopped at the push to a lent builder, expected 5"
 [ "${called}" -ge 455 ] || fail "only ${called} fixtures of a view read after a call"
 
 # A pointer to an element reached through a view that is kept after the
