@@ -4866,6 +4866,23 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_no_one_name_matrix (OK|SKIPPED)")
     endif()
+    # A value lent to a call beside a writable view of the list it lies in
+    # (#2426): the kinds of value by the place of the list by the ways the
+    # view reaches the code that writes (given beside the value, captured
+    # by a lambda, written through by a later operand) by the change. Each
+    # program is checked in the three modes, built in the default mode and
+    # run under valgrind: none reads freed memory, one that runs prints the
+    # value the operand held, and the checker rejects the ones whose write
+    # comes before the read. One program in nine here; the whole matrix is
+    # run by hand when the keep of an operand is changed.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_operand_beside_view_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/operand_beside_view/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/operand_beside_view_matrix -j 4 --stride 9)
+        set_tests_properties(test_operand_beside_view_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "operand_beside_view_matrix (OK|SKIPPED)")
+    endif()
     # The programs of test_for_view_route_matrix without the marker, built
     # and run under valgrind
     # (#2759): a default build of a loop over a view whose bytes stay where

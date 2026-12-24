@@ -1,0 +1,24 @@
+-- #2426: a String of an element is the left side of a concatenation, and
+-- the right side is a call that runs a lambda written there, which replaces
+-- the element through a writable view of the list it captures. The walk of
+-- the later operands did not read a lambda written in a call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+func runs(f: func() -> Void) -> String {
+    f()
+    return name(8)
+}
+
+//iron:borrow
+func main() {
+    var gs = [In(1), In(2)]
+    val m = gs.view_mut()
+    println(gs[0].label + runs(func() { m[0] = In(7) }))
+}

@@ -1,0 +1,25 @@
+-- #2426: the callee hands a slice of its view parameter to a function
+-- that replaces the element, and then reads the list it was lent. What a
+-- function writes through a slice of its view parameter, or gives to a
+-- function that does, it writes in the list of its caller.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+func wr(m: ViewMut[In]) { m[0] = In(9) }
+func cl(l: [String], m: ViewMut[In]) -> Int {
+    val w = m.slice(0, 1)
+    wr(w)
+    return l[0].upper().len()
+}
+
+//iron:borrow
+func main() {
+    var gs = [In(1), In(2)]
+    println("{cl(gs[0].items, gs.view_mut())}")
+}

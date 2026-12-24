@@ -205,9 +205,11 @@ GAPS = {
     # parameter that is read by its own name.
     # A later operand that writes through a view parameter of the function:
     # the write is placed on the parameter, whose list is the caller's
-    # (the operand is kept by a default build, which runs clean).
-    'operand_later-param_copy': '#2426',
-    'operand_later-lambda_param': '#2426',
+    # (the operand is kept by a default build, which runs clean). Left by
+    # #2426 to the issue of the other values of this kind: both need what
+    # a function holds while it changes a parameter handed to its callers.
+    'operand_later-param_copy': '#2734',
+    'operand_later-lambda_param': '#2734',
     'lent_list_grow-param_copy': '#2734',
     'lent_list_grow-lambda_param': '#2734',
     'lent_interface_replace-param_copy': '#2734',

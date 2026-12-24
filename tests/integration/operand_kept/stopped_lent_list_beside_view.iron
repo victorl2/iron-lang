@@ -1,0 +1,30 @@
+-- #2426: a list in an element, lent by value beside a writable view of
+-- the list the element is in, is pinned for the call. The method reached
+-- through the interface replaces the element through the view: freeing
+-- the list stops the program.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+interface User { func use(l: [String], m: ViewMut[In]) -> Int }
+object U impl User {
+    var k: Int
+    init() { self.k = 0 }
+    func use(l: [String], m: ViewMut[In]) -> Int {
+        self.k += 1
+        m[0] = In(9)
+        return l[0].upper().len()
+    }
+}
+func main() {
+    var gs = [In(1), In(2)]
+    var u: User = U()
+    println("before")
+    println("{u.use(gs[0].items, gs.view_mut())}")
+    println("not reached")
+}

@@ -1,0 +1,38 @@
+-- #2426: an element that is a `shared` handle is read for the call, and a
+-- later operand replaces the element through a writable view of the list.
+-- A view of handles is a view of elements that are released by a write:
+-- the handle that was read is kept for the call, and the object it names
+-- is printed. Also as the receiver of a method that does not change it,
+-- in an array of fixed size, and with the write made by a lambda the
+-- later operand runs.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Cr {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20)]
+    }
+    readonly func peek(t: String) -> String { return self.label + " / " + self.items[0] + " / " + t }
+}
+func show(p: shared Cr, t: String) { println(p.label + " / " + p.items[0] + " / " + t) }
+func repl(m: ViewMut[shared Cr]) -> String {
+    m[0] = shared Cr(7)
+    return name(8)
+}
+func runs(f: func() -> Void) -> String {
+    f()
+    return name(9)
+}
+func main() {
+    var xs = [shared Cr(1), shared Cr(2)]
+    val m = xs.view_mut()
+    show(xs[0], repl(m))
+    println(xs[0].label)
+    println(xs[0].peek(repl(m.slice(0, 1))))
+    show(xs[0], runs(func() { m[0] = shared Cr(5) }))
+    println(xs[0].label)
+    var ys: [shared Cr; 2] = [shared Cr(3), shared Cr(4)]
+    show(ys[0], repl(ys.view_mut()))
+    println(ys[0].label)
+}

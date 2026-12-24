@@ -7070,7 +7070,10 @@ keeps an operand that is in use by value, in every mode:
   any of them stops the program when that would free a list, a map or a
   set the element owns. A stage over a temporary list, or
   over a local list that no closure shares, keeps nothing: no function
-  can name its elements.<!-- unreleased --> An element that holds an interface value one of
+  can name its elements.<!-- unreleased --> A function that captures a writable view names the
+  elements of the list the view is of: a stage over a local list that is
+  given such a function keeps its elements as it does for a list a
+  closure shares. An element that holds an interface value one of
   whose implementors holds a `Box`, a lock, a channel or a `nocopy`
   object is kept for its turn by what it owns, as the variable of a `for`
   loop over the list is: the function reads the element it was handed
@@ -7122,7 +7125,15 @@ its receiver stops the program, as it does when `xs` is a global. What
 is an argument, as `xs[i]` is: `xs[0].absorb(xs.get(0))` is the call
 above. What `get` of a map lends, and an element of a list laid out in
 columns, is given as a copy of its bytes, and what that copy owns is kept
-for the call.<!-- /unreleased -->
+for the call. A writable view is a second way to the list it is a view of:
+beside an operand that is a writable view of elements that own memory, or
+a lambda that captures one, and before a later operand that names one,
+such a part is kept as it is when it is read from a global. With
+`func cl(g: In, m: ViewMut[In])` that assigns `m[0]` and then reads `g`,
+where `In` owns a `String` and a list, `cl(gs[0], gs.view_mut())` stops
+with the panic of a list in use when the assignment would free the list
+`g` owns; when `cl` assigns only `m[0].label`, the `String`, it runs and
+reads the label `gs[0]` had when the call was made.<!-- /unreleased -->
 
 Not kept, and so not protected where the checker does not run: an operand
 in use by address (a `var` argument, the receiver of a method that changes

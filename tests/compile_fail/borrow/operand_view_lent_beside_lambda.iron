@@ -1,0 +1,25 @@
+-- #2426: an object that owns a list is lent by value beside a lambda that
+-- captures a writable view of the list it is an element of, and the
+-- callee runs the lambda before it reads what it was lent. A default
+-- build pins what the value owns and stops at the write
+-- (operand_kept/stopped_lent_beside_view_lambda).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+func cl(g: In, f: func() -> Void) -> Int {
+    f()
+    return g.items[0].upper().len() + g.label.upper().len()
+}
+
+//iron:borrow
+func main() {
+    var gs = [In(1), In(2)]
+    val m = gs.view_mut()
+    println("{cl(gs[0], func() { m[0] = In(9) })}")
+}

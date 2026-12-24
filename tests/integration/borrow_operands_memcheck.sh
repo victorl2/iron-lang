@@ -44,6 +44,14 @@
 #       interface value and is not copied for a call (an object that owns
 #       a list, an optional list or map, a set, a fixed array of interface
 #       values, the receiver of a `readonly` method, a `for` variable).
+#       stopped_lent_*beside_view*.iron (#2426): a value of this kind,
+#       or a list, lent beside a writable view of the list it lies in, or
+#       beside a lambda that captures the view, is pinned as one read from
+#       a global is (kept_lent_beside_view: the callee that frees nothing
+#       the value owns runs on).
+#       stopped_stage_view_lambda, kept_stage_view_lambda: a list stage
+#       whose function captures a writable view of the list.
+#       kept_view_later_handle: an element that is a `shared` handle.
 #       stopped_interface_list_element_*.iron, stopped_interface_in_element_*.iron
 #       (#2033, #2310): an element of a list of interface values, or an
 #       interface value in an element of a list, lent by value. The list

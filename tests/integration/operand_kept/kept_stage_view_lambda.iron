@@ -1,0 +1,29 @@
+-- #2426: list stages over a local list whose function captures a
+-- writable view of that list and replaces a String of the element it was
+-- handed, or reads through the view: the function reads the element it
+-- was handed.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+func main() {
+    var gs = [In(1), In(2)]
+    val m = gs.view_mut()
+    gs.forEach(func(g: In) {
+        m[0].label = name(7)
+        m[1].label = name(8)
+        println(g.label + " / " + g.items[0])
+    })
+    val ls = gs.map(func(g: In) -> String {
+        m[0].label = name(5)
+        return g.label + " / " + m[1].items[0]
+    })
+    println(ls[0])
+    println(ls[1])
+    println(gs[0].label)
+}

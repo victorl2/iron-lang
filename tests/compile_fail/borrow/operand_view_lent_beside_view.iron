@@ -1,9 +1,9 @@
--- #2426, not kept: an object that owns a list is lent by value beside a
--- writable view of the list it is an element of, and the callee replaces
--- the element through the view. What a value owns is pinned, and a pin is
--- never taken because of what the callee is given beside it (it would stop
--- a callee that writes when it is done reading), as beside an operand
--- given by address: listed in borrow_operands_unkept.txt.
+-- #2426: an object that owns a list is lent by value beside a writable
+-- view of the list it is an element of, and the callee replaces the
+-- element through the view. Rejected where the checker runs. A default
+-- build keeps what the value owns as it does for a value read from a
+-- global: the list is pinned and the write stops the program
+-- (operand_kept/stopped_lent_beside_view).
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object In {
     var label: String

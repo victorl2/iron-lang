@@ -1,0 +1,28 @@
+-- #2426: a list in an element, lent by value to a method that changes its
+-- receiver, which is that element reached through a writable view of the
+-- list. The list is pinned for the call, and the method that replaces it
+-- stops the program where it read the list it had freed.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object M {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i), name(i + 1)]
+    }
+    func absorb(l: [String]) -> Int {
+        self.items = [name(5)]
+        return l[0].upper().len() + l[1].upper().len()
+    }
+}
+func fabs(l: [String], var w: M) -> Int {
+    w.items = [name(5)]
+    return l[0].upper().len() + l[1].upper().len()
+}
+func main() {
+    var ms = [M(1), M(2)]
+    var m = ms.view_mut()
+    println("before")
+    println("{m[0].absorb(ms[0].items)}")
+    println("not reached")
+}
