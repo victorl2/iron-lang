@@ -4375,10 +4375,13 @@ static const Iron_Node *given_place(const Iron_Node *arg) {
  * elsewhere meanwhile, unless it is the caller's own `self` (`own_self`),
  * which is the same object for the whole call. */
 static bool under_place(const Iron_Node *base, const UnderLoop *own, bool own_self, Place *out) {
-    if ((!own_self && is_handle(expr_type(base))) || !place_of(base, out) ||
+    bool fixed = false;
+    if ((!own_self && is_handle(expr_type(base))) || !arg_place(base, false, out, &fixed) ||
         out->depth + own->depth > PLACE_MAX)
         return false;
-    if (own->stored > 0) out->stored = out->depth + own->stored;
+    /* (Under an element of a view parameter: what the argument is a view
+     * of says whether that element lies in the buffer of a list.) */
+    effect_stored(out, own->stored, fixed);
     for (int i = 0; i < own->depth; i++) out->path[out->depth++] = own->path[i];
     return true;
 }
@@ -4434,8 +4437,12 @@ static bool under_of_place(const Iron_Node *decl, const Place *p, UnderLoop *out
     if (has_own_self(decl) && strcmp(p->root_name, "self") == 0) {
         out->root = UNDER_SELF;
     } else {
+        /* A parameter that is not `var` is lent for the call or a copy,
+         * unless it is a view: its elements are the caller's, where they
+         * lie (#2607). */
         const Iron_Node *d = p->root ? p->root->decl_node : NULL;
-        if (!d || d->kind != IRON_NODE_PARAM || !((const Iron_Param *)d)->is_var || p->root_is_handle)
+        if (!d || d->kind != IRON_NODE_PARAM || p->root_is_handle) return false;
+        if (!((const Iron_Param *)d)->is_var && !is_view(((const Iron_Param *)d)->resolved_type))
             return false;
         out->root = param_slot(decl, d);
         if (out->root < 0) return false;

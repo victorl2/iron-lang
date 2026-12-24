@@ -9216,9 +9216,9 @@ where it is written runs there (#2696,
 `compile_fail/borrow/for_element_by_callee_loop_immediate_lambda.iron`,
 which was the pinned gap `callee_loop_immediate_lambda`). Over a global list they are accepted
 and stop at the pin of the loop at run time. A loop under an element of a view
-parameter (`for s in v[0].arr`) is not a loop under a parameter, since
-only the receiver and a `var` parameter root a path (#2607, pinned in
-`callee_loop_under_view_element.iron`); a call in the initializer of a
+parameter (`for s in v[0].arr`) was not a loop under a parameter, since
+only the receiver and a `var` parameter rooted a path: it is one since
+#2607 ("A loop under an element of a view parameter", below); a call in the initializer of a
 global is not checked by B3 at all (#2608); a list behind a field of
 interface type that an `is` test narrowed gives no place (#2609).
 
@@ -9772,9 +9772,59 @@ or `copy` block as the route with the variable read before it. A lambda bound to
 parameter: the parameter is not placed on the argument where the lambda is
 run (`run_bound`), by name or through an interface (#2696; the cells are
 in `KNOWN_GAPS` of the matrix). A loop under an element of a view
-parameter (`for s in v[0].arr`) with a function parameter run in it
-(#2607): that route is `iter_during_visit`, which roots a path at the
-receiver and a `var` parameter only.
+parameter (`for s in v[0].arr`) with a function parameter run in it was
+left here and is closed by #2607 (next section).
+
+### A loop under an element of a view parameter (#2607)
+
+`func first(v: View[HF], f: func() -> Void) { for s in v[0].arr { f(); read s } }`
+called as `first(hfs.view(), change)`, with `change` replacing
+`hfs[0].arr[1]`, was accepted in every mode. What a function loops over
+while it runs a function it is given (`loops_during`) is a parameter, a
+global, or a path from a root the caller can name (`under_of_place`), and
+the roots were the receiver and a `var` parameter. A parameter that is not
+`var` was left out because it is lent for the call or is a copy: true of a
+list or an object given by value, false of a `View` or a `ViewMut`, whose
+elements are the caller's where they lie.
+
+**The rule.** A parameter of a view type roots the path of a loop as the
+receiver and a `var` parameter do: `v[0].arr`, `v.slice(a, b)[0].arr`, a
+`val` bound to the parameter, the part of the variable of a loop over it
+(`for h in v { for s in h.arr`), a view of the part
+(`v[0].arr.view()`), such a view handed on with the function
+(`inner(v[0].arr.view(), f)`, by `loop_relay`), a method of the element
+that loops over a list of its receiver (`v[0].rw(f)`). The call that gives
+the view places the path under what the view is of (`under_place`, by
+`arg_place`), and the hold is the one a loop under a `var` parameter
+gives: nothing else is new. The function sees a view parameter as a view
+of a growable list (`view_list`), so the element step of its path counts
+as lying in the buffer of a list (`Place.stored`); the call knows better
+when the argument is a view of an array of fixed size or a bounded
+vector, and drops that count as `effect_place` does for an effect on a
+view parameter (`effect_stored`, #2749).
+
+**What stays accepted**, as for the same loop under a `var` parameter,
+under the receiver or in the function that owns the list: with a growable
+list as the part, the list the view is of may grow (a loop over a list
+holds the buffer of that list, and `push` on a list on the way to it
+releases nothing, manual 4.6) unless a loop over the view itself is
+running, and an element replaced through an interface is the round's to
+keep unless the loop is over a view of the part.
+
+**The cache.** `iron_borrow_param_loops_hash` reads the same `Loops`, so a
+callee that gains such a loop changes the hash of its callers' facts. The
+rules version is raised.
+
+**Tests.** `tests/compile_fail/borrow/for_element_by_callee_loop_under_view_*`
+(14, rejected in the three modes; 12 were accepted by main, `_list_pop`
+and `_nested` were rejected by other holds and are kept as guards; the
+first was the pinned gap `callee_loop_under_view_element`);
+`borrow_accept/for_view_element_route_near_misses.iron`, accepted in the
+three modes and clean with leak checking in both builds;
+`tests/integration/for_view_element_route/matrix.py`, the matrix of the
+kind of part and of element, how the function loops, who it is, what the
+view is of, the change and its route (4,210 programs;
+`test_for_view_element_route_matrix` runs one in seventeen).
 
 **One report.** A change of the source of a live view that names the
 source is E0370 on every build (`view_check.c`, which runs first). The
