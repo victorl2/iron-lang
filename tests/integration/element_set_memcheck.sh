@@ -69,6 +69,6 @@ for f in "${dir}"/kept_*.iron; do
     done
     kept=$((kept + 1))
 done
-[ "${kept}" -ge 3 ] || fail "only ${kept} kept fixtures found"
+[ "${kept}" -ge 4 ] || fail "only ${kept} kept fixtures found"
 
 echo "element_set_memcheck OK (${stopped} stopped, ${rejected} of them rejected with the checker on, ${kept} kept)"

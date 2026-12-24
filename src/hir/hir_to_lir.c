@@ -492,6 +492,10 @@ typedef struct {
     struct TryHoist *try_hoists;
     IronHIR_Expr    *try_root;       /* the expression whose `try`s are being evaluated ahead */
     StatementTemp   *try_carried;
+    /* The statement about to be lowered was written here out of an
+     * expression (`xs.set(i, v)` as `xs[i] = v`), and the statement that
+     * holds the expression has evaluated its `try`s ahead already. */
+    bool             try_ahead_done;
 
     /* Current function state */
     IronLIR_Func    *current_func;
@@ -8264,8 +8268,12 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                         }
                         IronHIR_Expr *tgt = iron_hir_expr_index(ctx->hir, recv, at, se, span);
                         tgt->index.unchecked = is_setu && inline_elems;
+                        /* (A `try` in the operands was evaluated ahead of
+                         * the statement this call stands in.) */
+                        ctx->try_ahead_done = true;
                         lower_stmt(ctx, iron_hir_stmt_assign(ctx->hir, tgt,
                             expr->method_call.args[1], span));
+                        ctx->try_ahead_done = false;
                         return IRON_LIR_VALUE_INVALID;
                     }
                 }
@@ -11814,7 +11822,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     /* The `try` expressions of the statement are evaluated before it. */
     ptrdiff_t try_mark = arrlen(ctx->try_hoists);
     StatementTemp *outer_try_carried = ctx->try_carried;
-    if (ctx->hir->try_count) {
+    bool try_ahead_done = ctx->try_ahead_done;
+    ctx->try_ahead_done = false;
+    if (ctx->hir->try_count && !try_ahead_done) {
         ctx->try_carried = stmt->temps_to_next ? carried : NULL;
         IronHIR_Expr *try_root = try_stmt_root(ctx, stmt);
         if (try_root && expr_has_try(try_root)) {
