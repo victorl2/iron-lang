@@ -1,0 +1,133 @@
+// The initializer of a global is held to the view rules of every build as
+// a function body is (#2639): a view kept in a list, a tuple, an optional
+// or the payload of a generic enum (E0369), and a view read after its
+// source was changed by name (E0370), in a lambda written in the
+// initializer and in the initializer itself; and a lambda that returns a
+// view, there and in a function, is held to the rule of a function that
+// returns one (E0369). Every marked line is an error with the checker
+// off, on and strict; no other line is.
+func name(i: Int) -> String {
+    return "name number {i} long enough for the heap"
+}
+
+var xs: [String] = [name(1), name(2)]
+
+func use(n: Int) -> Int {
+    return n
+}
+
+enum Opt[T] {
+    Some(T),
+    Nothing,
+}
+
+// A lambda bound to a global `val`.
+val direct: func() -> String = func() -> String {
+    val v = xs.view()
+    xs.push(name(3)) // E0370
+    return v[0].upper()
+}
+
+val kept_optional: func() -> Int = func() -> Int {
+    val t: View[String]? = xs.view() // E0369
+    return xs.len()
+}
+
+val kept_tuple: func() -> String = func() -> String {
+    val t = (xs.view(), 1) // E0369
+    return "{xs.len()}"
+}
+
+val kept_list: func() -> String = func() -> String {
+    val t = [xs.view()] // E0369
+    return t[0][0].upper()
+}
+
+val kept_enum: func() -> String = func() -> String {
+    match Opt.Some(xs.view()) { // E0369
+        Opt.Some(v) -> {
+            return v[0].upper()
+        }
+        Opt.Nothing -> {
+            return ""
+        }
+    }
+    return ""
+}
+
+// A lambda bound to a global `var`, an element of a global list of
+// functions, a lambda in a lambda, and one given to a call.
+var rebound: func() -> String = func() -> String {
+    val v = xs.view()
+    xs.clear() // E0370
+    return "{v.len()}"
+}
+
+val table: [func() -> String] = [
+    func() -> String {
+        return xs[0]
+    },
+    func() -> String {
+        val v = xs.view()
+        xs.push(name(4)) // E0370
+        return v[0].upper()
+    },
+]
+
+val maker: func() -> func() -> String = func() -> func() -> String {
+    return func() -> String {
+        val v = xs.view()
+        xs.push(name(5)) // E0370
+        return v[0].upper()
+    }
+}
+
+func run(f: func() -> String) -> String {
+    return f()
+}
+
+val ran: String = run(func() -> String {
+    val v = xs.view()
+    xs.push(name(6)) // E0370
+    return v[0].upper()
+})
+
+// The initializer itself.
+val count: Int = use([xs.view()].len()) // E0369
+
+// A lambda that returns a view is held to the rule of a function that
+// does: exactly one view, String or list parameter, and the result comes
+// from it. The caller of a function value takes the result to borrow
+// from the one such argument it gave, and from nothing when it gave none.
+val window: func() -> View[String] = func() -> View[String] { // E0369
+    return xs.view()
+}
+
+val other: func(View[String]) -> View[String] = func(v: View[String]) -> View[String] {
+    return xs.view() // E0369
+}
+
+val head: func(View[String]) -> View[String] = func(v: View[String]) -> View[String] {
+    return v.slice(0, 1)
+}
+
+func in_a_function() -> Int {
+    val own: [String] = [name(7), name(8)]
+    val whole = func(l: [String], m: [String]) -> View[String] { // E0369
+        return l.view()
+    }
+    val front = func(l: [String]) -> View[String] {
+        return l.view().slice(0, 1)
+    }
+    return whole(own, own).len() + front(own).len()
+}
+
+func main() {
+    println(direct())
+    println("{kept_optional()} {kept_tuple()} {kept_list()} {kept_enum()}")
+    println(table[1]())
+    println(maker()())
+    println("{ran} {count}")
+    val own: [String] = [name(9)]
+    println("{window().len()} {other(own.view()).len()} {head(own.view()).len()} {in_a_function()}")
+}

@@ -2293,6 +2293,42 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "borrow_view_read_memcheck (OK|SKIPPED)")
     endif()
+    # The initializer of a global is held to the view rules (#2639): the
+    # marked error on each marked line of tests/integration/view_global and
+    # nothing else; shapes*.iron in every mode (E0369, E0370), held*.iron
+    # with the checker on and strict (E0377) and accepted with it off.
+    if(NOT WIN32)
+        add_test(
+            NAME test_view_global_positions
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/view_global_positions.sh $<TARGET_FILE:ironc>
+        )
+        set_tests_properties(test_view_global_positions PROPERTIES
+            LABELS "integration;borrow")
+    endif()
+    # The programs of #2608 (98: a call written in the initializer of a
+    # global): each is accepted or rejected as its twin with the call moved
+    # into main is, and rejected with the checker on unless listed.
+    if(NOT WIN32)
+        add_test(
+            NAME test_view_global_calls
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_global_calls.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_global_calls
+        )
+        set_tests_properties(test_view_global_calls PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 900)
+    endif()
+    # Lambdas called inside lambdas under a live view (#2639): the memory of
+    # the check does not grow with the depth, in the initializer of a
+    # global and in a function. Compares the peak at two depths.
+    if(NOT WIN32)
+        add_test(
+            NAME test_view_lambda_depth_memory
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_lambda_depth_memory.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_lambda_depth_memory
+        )
+        set_tests_properties(test_view_lambda_depth_memory PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 600)
+    endif()
     # An arm of a type match whose subject, a local binding other code can
     # reach, is replaced while the arm runs (#2019): the arm reads the value
     # it matched through a view of its own. A default build accepts the
@@ -4768,6 +4804,23 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_borrow_viewparam PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewparam;PF_BORROW_MEMCHECK=1")
+    endif()
+    # The initializer of a global is held to the view rules as a function
+    # body is (#2639): a lambda written in it and a call written in it,
+    # and a function that holds a view or loops while it calls a global
+    # `val` bound to a lambda. A view kept in a container (E0369) and a
+    # view read after a change by name (E0370) are errors of every build;
+    # a change made by a callee is E0377 with the checker, and the run
+    # reads freed memory under valgrind or stops; the near misses are
+    # accepted in every mode and run clean. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewglobal
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewglobal 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewglobal_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewglobal PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewglobal;PF_BORROW_MEMCHECK=1")
     endif()
     # An interface value lent by value to an operation that runs code which
     # replaces the place it was read from (#2023): an argument, a receiver,

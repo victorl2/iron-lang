@@ -1,0 +1,30 @@
+// expect: E0370 every build
+// A table of handlers kept in a global list. One of them takes a window
+// over the orders and adds an order before it reads the window: the list
+// is changed by name while its view is live, which is an error of every
+// build in a function body and in a lambda of a global initializer alike
+// (#2639).
+func order(i: Int) -> String {
+    return "order number {i} with enough text to live on the heap"
+}
+
+var orders: [String] = [order(1), order(2)]
+
+val handlers: [func() -> String] = [
+    func() -> String {
+        return orders[0]
+    },
+    func() -> String {
+        val window = orders.view()
+        for i in range(100) {
+            orders.push(order(i))
+        }
+        return window[0].upper()
+    },
+]
+
+func main() {
+    for h in handlers {
+        println(h())
+    }
+}
