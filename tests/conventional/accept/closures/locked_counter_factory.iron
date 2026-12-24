@@ -1,0 +1,27 @@
+-- A counter behind a lock, handed out as two closures: the function that
+-- made the lock has returned when they are called.
+object Counter {
+    val bump: func(Int) -> Void
+    val read: func() -> Int
+}
+
+func make_counter(start: Int) -> Counter {
+    val total = Mutex(start)
+    return Counter(
+        func(by: Int) -> Void {
+            val g = total.lock()
+            g.set(g.get() + by)
+        },
+        func() -> Int { return total.lock().get() })
+}
+
+func main() {
+    val fills = make_counter(0)
+    val rejects = make_counter(100)
+    for i in range(5) {
+        fills.bump(i)
+    }
+    rejects.bump(-1)
+    println("fills {fills.read()}")
+    println("rejects {rejects.read()}")
+}
