@@ -24,3 +24,15 @@ macos-arm64 cpu 2.15.0 https://download.pytorch.org/libtorch/cpu/libtorch-macos-
 # under conditions an open source toolchain's release cannot meet), checks
 # it against the SHA-256 and puts its libraries beside LibTorch's.
 cudnn linux-x86_64 cu132 9.26.0.51 https://files.pythonhosted.org/packages/ac/1b/ea72dd62f26ce3e0a7870b85148b75a5987507629b712deebeb87f7cce9a/nvidia_cudnn_cu13-9.26.0.51-py3-none-manylinux_2_27_x86_64.whl 9c976d539786698c71d6bcdbe2053b7485fae062ff7e1215d2f2ff67b1a2149a 519150073
+# NVRTC's builtins for a CUDA flavor (#2835), one line per host and flavor:
+#   nvrtc  host  flavor  version  url  sha256  size
+# LibTorch compiles the CUDA kernels of some operators (prod, det, lgamma,
+# the special functions) on the device at first use, with the libnvrtc.so.13
+# in its archive, and that library loads libnvrtc-builtins.so.13.2 by name
+# from its own directory; the archive does not hold it. ironc downloads
+# NVIDIA's wheel of the NVRTC the archive's libnvrtc.so.13 is (the same
+# build id, CUDA 13.2.86), from PyPI, where NVIDIA publishes it (never
+# re-hosted), checks it against the SHA-256 and puts libnvrtc-builtins
+# beside LibTorch's libraries. The version names the library:
+# libnvrtc-builtins.so.<major>.<minor>.
+nvrtc linux-x86_64 cu132 13.2.86 https://files.pythonhosted.org/packages/1e/39/c58835ec8392a91b8d7bad83760eafc3085f64788b722ec2b44a27b3ca3e/nvidia_cuda_nvrtc-13.2.86-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl 8111c5130e967b78222ea2124145f8efe9ce201b752b2579a2513100a53be1c5 47018468

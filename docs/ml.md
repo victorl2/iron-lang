@@ -71,7 +71,7 @@ iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi11 (
 Each `downloading` line is followed by the URL and a progress bar.
 
 <!-- unreleased -->
-Two downloads make a package, three for a CUDA package, each checked
+Two downloads make a package, four for a CUDA package, each checked
 before it is used:
 <!-- /unreleased -->
 <!-- released:
@@ -89,7 +89,16 @@ Two downloads make a package, each checked before it is used:
   publishes it, checked against the SHA-256 pinned in the same file. Its
   libraries go beside LibTorch's in `libtorch/lib`, and NVIDIA's licence
   beside them as `libtorch/cudnn-License.txt`; the manifest records
-  `cudnn 9.26.0.51`. See [cuDNN](#cudnn) for what it changes.
+  `cudnn 9.26.0.51`. See [cuDNN](#cudnn) for what it changes;
+- for `cu132`, the builtins of NVRTC 13.2.86, from NVIDIA's
+  `nvidia-cuda-nvrtc` wheel on PyPI, checked the same way. LibTorch's
+  archive holds `libnvrtc.so.13`, which compiles the CUDA kernels of some
+  operators on the device, and not the library it loads to do so; the
+  wheel's NVRTC is the archive's (the same build id), and only
+  `libnvrtc-builtins.so.13.2` is taken from it, into `libtorch/lib`, with
+  NVIDIA's licence as `libtorch/nvrtc-License.txt`; the manifest records
+  `nvrtc 13.2.86`. See [Operators compiled on the
+  device](#operators-compiled-on-the-device).
 <!-- /unreleased -->
 <!-- released:
 - the bridge, a few megabytes, from the GitHub release of the compiler's
@@ -110,7 +119,13 @@ functionality", "only accessed by your application", under terms
 would make it subject to an open source licence. A toolchain's release
 that anyone may download and build on meets none of that cleanly, so each
 installation fetches cuDNN from NVIDIA's own channel, exactly as LibTorch
-is fetched from PyTorch's.
+is fetched from PyTorch's. NVRTC's builtins come under the [End User
+License Agreement of the CUDA
+Toolkit](https://docs.nvidia.com/cuda/eula/index.html), which lists
+`libnvrtc-builtins.so` as distributable, under like conditions (as part of
+an application with material additional functionality); they are fetched
+from NVIDIA's channel in the same way, and the install names the licence
+before it downloads them.
 <!-- /unreleased -->
 <!-- released:
 Both are kept in `~/.iron/cache/downloads` (`$IRON_CACHE_DIR/downloads`),
@@ -134,7 +149,7 @@ others wait for it. Nothing besides `curl` (or `wget`), `tar` and `unzip`
 | Host | Flavor | LibTorch | Archive |
 | --- | --- | --- | --- |
 | Linux x86-64 | `cpu` | 2.15.0 | `libtorch-shared-with-deps-2.15.0+cpu.zip` (C++11 ABI, glibc 2.28), 129 MB |
-| Linux x86-64 | `cu132` | 2.15.0 | `libtorch-shared-with-deps-2.15.0+cu132.zip` (CUDA 13.2), 2.0 GB, and `nvidia_cudnn_cu13-9.26.0.51-py3-none-manylinux_2_27_x86_64.whl` (cuDNN 9.26.0.51), 519 MB |
+| Linux x86-64 | `cu132` | 2.15.0 | `libtorch-shared-with-deps-2.15.0+cu132.zip` (CUDA 13.2), 2.0 GB, and `nvidia_cudnn_cu13-9.26.0.51-py3-none-manylinux_2_27_x86_64.whl` (cuDNN 9.26.0.51), 519 MB, and `nvidia_cuda_nvrtc-13.2.86-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl` (NVRTC 13.2.86), 47 MB |
 | macOS arm64 | `cpu` | 2.15.0 | `libtorch-macos-arm64-2.15.0.zip` (macOS 14 or later), 114 MB |
 <!-- /unreleased -->
 <!-- released:
@@ -172,8 +187,8 @@ containing `/`): a package directory used as it is and never installed into
 <!-- unreleased -->
 The compiler checks the package's `manifest.txt` before every build: the
 bridge ABI, the operator table digest, the host, the flavor, the
-LibTorch version and, for a CUDA flavor, the cuDNN version must be this
-compiler's. A package that does not fit, for
+LibTorch version and, for a CUDA flavor, the versions of cuDNN and of
+NVRTC's builtins must be this compiler's. A package that does not fit, for
 example one left by an older compiler, is reinstalled. The manifest also
 records the CUDA version the package was built for, the CUDA toolkit used,
 the target triple, the C++ standard library ABI, the compiler, the library
@@ -193,7 +208,7 @@ paths and where the bridge came from.
 
 <!-- unreleased -->
 ```sh
-iron ml status                  # the selected flavor and why, its cuDNN, the installed packages
+iron ml status                  # the selected flavor and why, its cuDNN and NVRTC builtins, the installed packages
 iron ml install                 # install the selected flavor now
 iron ml install cu132           # install a given flavor (or auto)
 iron ml install --force         # reinstall
@@ -289,6 +304,10 @@ or `cuda`, and `Ml.backend_version()` the LibTorch build (`2.15.0+cpu`).
 <!-- unreleased -->
 The `cu132` package runs cuDNN: it installs cuDNN's libraries beside
 LibTorch's (see [cuDNN](#cudnn)).
+The operators LibTorch compiles on the device at their first use (`prod`,
+`det`, `lgamma`, the `special_` functions) work too: the package installs
+the library that compilation needs (see [Operators compiled on the
+device](#operators-compiled-on-the-device)).
 <!-- /unreleased -->
 <!-- released:
 LibTorch's CUDA archive ships the front library of cuDNN without the
@@ -1489,6 +1508,40 @@ The consequences:
 `gpu/determinism.iron` calls every entry point that picks cuDNN by its own switch, on `cuda:0`.
 -->
 
+<!-- unreleased -->
+#### Operators compiled on the device
+
+LibTorch has no kernel compiled ahead for some operators on CUDA: it
+compiles one on the device, through NVRTC, the first time the operator
+runs for an element type. These are `prod`, `det`, `logdet`, `slogdet`,
+`linalg_det`, `linalg_slogdet`, `lgamma`, `mvlgamma`, `digamma`,
+`polygamma`, `erfc`, `erfinv`, `exp2`, `sinc`, `i0`, `kaiser_window` and
+the `special_` functions (the Bessel functions, the orthogonal
+polynomials, `gammaln`, `psi`, `zeta`, `entr`, `erfcx`, `ndtri`,
+`log_ndtr`, `i0e`, `i1`, `i1e` and the rest), and the gradients that use
+them (the gradient of `lgamma` is `digamma`). The `cu132` package installs
+the library NVRTC loads to compile, `libnvrtc-builtins.so.13.2`, beside
+LibTorch's `libnvrtc.so.13`, so they work on a CUDA tensor as on the CPU:
+`gpu/nvrtc.iron` holds 54 of them to 5e-6 of the CPU's result in Float32
+(1.9e-7 at most was measured on an RTX 4080) and to 1e-12 in Float64.
+
+The first call compiles, which takes about a second per kernel, and
+LibTorch keeps the compiled kernel in `~/.cache/torch/kernels`
+(`PYTORCH_KERNEL_CACHE_PATH` names another directory), where later
+processes find it.
+
+`iron ml status` says whether these operators are available in the
+selected package. In a package without the library (LibTorch's archive
+alone, or a package installed before bridge ABI 20, which the compiler
+reinstalls) each of them returns an `Err` of kind `Torch` on a CUDA tensor
+that quotes NVRTC (`failed to open libnvrtc-builtins.so.13.2`) and says to
+reinstall the package with `iron ml install --force`; the other operators
+run. (Before bridge ABI 20 the message was the whole source of the kernel,
+12 to 34 kB, before NVRTC's lines.) Because of the kernel cache such a
+package can seem to work on a machine where the library was once present,
+for the kernels compiled then.
+<!-- /unreleased -->
+
 #### AddressSanitizer
 
 A program that uses CUDA and is built with AddressSanitizer must run with `ASAN_OPTIONS=protect_shadow_gap=0`. Without it, the CUDA driver fails to start: `cudaGetDeviceCount` reports an out-of-memory error, because AddressSanitizer has reserved the address range the driver maps. `run_parity.sh --asan` sets it.
@@ -1620,14 +1673,10 @@ CPU and an error on `cuda:0` except those listed with their cause in
 `tests/integration/ml/gpu/cuda_gaps.txt`. It is a step of every release
 (`docs/dev/ml-gpu-run.md`).
 
-Operators that raise on CUDA today: LibTorch compiles the kernels of
-`prod`, `det`, `logdet`, `slogdet`, `lgamma`, `mvlgamma`, `digamma`,
-`polygamma`, `erfc`, `erfinv`, `exp2`, `sinc`, `i0`, `kaiser_window` and
-the `special_` functions on the device at first use, and the `cu132`
-package lacks the library that compilation loads
-(`libnvrtc-builtins.so.13.2`), so on a CUDA tensor they return an `Err`
-whose message ends with `failed to open libnvrtc-builtins.so.13.2`. They
-work on the CPU. A program built with AddressSanitizer for a CUDA device
+The ml test scripts run with a kernel cache of their own that starts
+empty, so the operators LibTorch compiles on the device ([Operators
+compiled on the device](#operators-compiled-on-the-device)) are compiled
+in every run. A program built with AddressSanitizer for a CUDA device
 needs `ASAN_OPTIONS=protect_shadow_gap=0`. Under AddressSanitizer or
 ThreadSanitizer the sanitizer's `dlopen` searches from the program rather
 than from the library that calls it, so cuDNN cannot load its own
@@ -1696,7 +1745,11 @@ the package's `libtorch/lib` is on `LD_LIBRARY_PATH`.
   without cuDNN's libraries: `gpu/cudnn_absent.iron` (each of cuDNN's own
   operators returns an error and the process goes on; the operators that
   would pick cuDNN agree with the CPU), `gpu/switches_gpu.iron`,
-  `gpu/determinism.iron` and `gpu/gpu_train.iron` again<!-- /unreleased -->. Set `IRON_ML_EXPECT_GPU` to
+  `gpu/determinism.iron` and `gpu/gpu_train.iron` again. `gpu/nvrtc.iron`:
+  the operators LibTorch compiles on the device against the CPU, and the
+  same program against the package without `libnvrtc-builtins` (each of
+  them returns a short error that says how to install it, the rest
+  runs)<!-- /unreleased -->. Set `IRON_ML_EXPECT_GPU` to
   require a device name;
 <!-- unreleased -->
 - `test_ml_gpu_asan`, `test_ml_gpu_tsan`: the programs of `test_ml_gpu`

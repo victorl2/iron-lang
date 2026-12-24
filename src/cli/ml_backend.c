@@ -54,16 +54,46 @@ typedef struct {
     long long size;
 } Download;
 
+/* What a CUDA package installs beside LibTorch's libraries from a wheel
+ * NVIDIA publishes: the libraries LibTorch's archive holds only the front
+ * of. One line of libtorch.pin per host and flavor,
+ * <key> host flavor version url sha256 size, and one line of the
+ * package's manifest, <key> version. */
+typedef struct {
+    const char *key;      /* the word of the pin line and of the manifest line */
+    const char *name;     /* as messages name it */
+    const char *wheel;    /* the directory of the libraries in the wheel */
+    const char *prefix;   /* the libraries taken: file names that start so */
+    const char *licence;  /* whose licence it comes under */
+    const char *licence_url;
+} Extra;
+
+enum { EXTRA_CUDNN, EXTRA_NVRTC, EXTRA_COUNT };
+
+static const Extra k_extras[EXTRA_COUNT] = {
+    /* cuDNN (#2811): the archive ships only libcudnn.so.9, which loads the
+     * rest of cuDNN by name from its own directory at first use. */
+    { "cudnn", "cuDNN", "nvidia/cudnn/lib", "libcudnn", "cuDNN",
+      "https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html" },
+    /* NVRTC's builtins (#2835): the archive ships libnvrtc.so.13, which
+     * compiles a kernel on the device at an operator's first use (prod,
+     * det, lgamma, the special functions) and loads
+     * libnvrtc-builtins.so.13.2 from its own directory to do it. Only
+     * that library is taken; libnvrtc itself stays the archive's. */
+    { "nvrtc", "NVRTC builtins", "nvidia/cu13/lib", "libnvrtc-builtins", "CUDA",
+      "https://docs.nvidia.com/cuda/eula/index.html" },
+};
+
 /* A flavor pinned for this host: host flavor version url sha256 size,
- * and the cuDNN its package installs with it, if any: a line
- * cudnn host flavor version url sha256 size (#2811). */
+ * and what its package installs with it, if anything (cuDNN, #2811;
+ * NVRTC's builtins, #2835). */
 typedef struct {
     char flavor[32];
     char version[64];
     char url[1024];
     char sha[65];
     long long size;
-    Download cudnn;  /* cudnn.version is empty for a flavor without cuDNN */
+    Download extra[EXTRA_COUNT];  /* version is empty for a flavor without it */
 } Pin;
 
 static int read_pins(const char *lib_dir, const char *host, Pin *pins, int cap) {
@@ -73,22 +103,32 @@ static int read_pins(const char *lib_dir, const char *host, Pin *pins, int cap) 
     if (!f) return 0;
     int n = 0;
     char line[2048];
-    /* cuDNN lines, matched with their flavor once every line is read. */
-    struct { char flavor[32]; Download d; } extra[8];
+    /* Extra lines, matched with their flavor once every line is read. */
+    struct { char flavor[32]; int kind; Download d; } extra[16];
     int nextra = 0;
     while (fgets(line, sizeof(line), f)) {
         char h[64];
         Pin p;
         memset(&p, 0, sizeof(p));
         if (line[0] == '#') continue;
-        if (strncmp(line, "cudnn ", 6) == 0) {
+        int kind = -1;
+        size_t kl = 0;
+        for (int k = 0; k < EXTRA_COUNT; k++) {
+            kl = strlen(k_extras[k].key);
+            if (strncmp(line, k_extras[k].key, kl) == 0 && line[kl] == ' ') {
+                kind = k;
+                break;
+            }
+        }
+        if (kind >= 0) {
             Download d;
             char fl[32];
             memset(&d, 0, sizeof(d));
-            int got = sscanf(line + 6, "%63s %31s %63s %1023s %64s %lld", h, fl, d.version, d.url, d.sha,
+            int got = sscanf(line + kl + 1, "%63s %31s %63s %1023s %64s %lld", h, fl, d.version, d.url, d.sha,
                              &d.size);
-            if (got < 5 || strcmp(h, host) != 0 || nextra >= 8) continue;
+            if (got < 5 || strcmp(h, host) != 0 || nextra >= 16) continue;
             snprintf(extra[nextra].flavor, sizeof(extra[nextra].flavor), "%s", fl);
+            extra[nextra].kind = kind;
             extra[nextra++].d = d;
             continue;
         }
@@ -100,7 +140,7 @@ static int read_pins(const char *lib_dir, const char *host, Pin *pins, int cap) 
     fclose(f);
     for (int i = 0; i < nextra; i++)
         for (int j = 0; j < n; j++)
-            if (strcmp(pins[j].flavor, extra[i].flavor) == 0) pins[j].cudnn = extra[i].d;
+            if (strcmp(pins[j].flavor, extra[i].flavor) == 0) pins[j].extra[extra[i].kind] = extra[i].d;
     return n;
 }
 
@@ -239,7 +279,7 @@ typedef struct {
     char flavor[32];
     char bridge[1024];
     char installed[1100];
-    char cudnn[64];  /* the cuDNN installed with the package, empty for none */
+    char extra[EXTRA_COUNT][64];  /* the version of each extra installed with the package, empty for none */
 } Manifest;
 
 static bool read_manifest(const char *root, Manifest *m) {
@@ -264,7 +304,9 @@ static bool read_manifest(const char *root, Manifest *m) {
         else if (strcmp(key, "flavor") == 0) snprintf(m->flavor, sizeof(m->flavor), "%s", val);
         else if (strcmp(key, "bridge") == 0) snprintf(m->bridge, sizeof(m->bridge), "%s", val);
         else if (strcmp(key, "installed") == 0) snprintf(m->installed, sizeof(m->installed), "%s", val);
-        else if (strcmp(key, "cudnn") == 0) snprintf(m->cudnn, sizeof(m->cudnn), "%s", val);
+        else
+            for (int k = 0; k < EXTRA_COUNT; k++)
+                if (strcmp(key, k_extras[k].key) == 0) snprintf(m->extra[k], sizeof(m->extra[k]), "%s", val);
     }
     fclose(f);
     return true;
@@ -279,9 +321,9 @@ enum { PKG_OK = 0, PKG_MISSING = 1, PKG_WRONG = 2, PKG_OTHER_OPS = 3 };
 
 /* Check the package in root against what this compiler needs (pin NULL:
  * a package directory given by the user, whose LibTorch version, flavor
- * and cuDNN are not checked; with_cudnn false: a package being installed,
- * before its cuDNN). Says what is wrong in why. */
-static int check_package_parts(const char *root, const Pin *pin, bool with_cudnn, char *why, size_t cap) {
+ * and extras are not checked; with_extras false: a package being
+ * installed, before its extras). Says what is wrong in why. */
+static int check_package_parts(const char *root, const Pin *pin, bool with_extras, char *why, size_t cap) {
     Manifest m;
     why[0] = '\0';
     if (!read_manifest(root, &m)) {
@@ -308,15 +350,18 @@ static int check_package_parts(const char *root, const Pin *pin, bool with_cudnn
                  pin->flavor);
         return PKG_WRONG;
     }
-    /* A CUDA package installs cuDNN with it (#2811); one installed before,
-     * or with another cuDNN, is reinstalled. */
-    if (pin && with_cudnn && strcmp(m.cudnn, pin->cudnn.version) != 0) {
-        if (!m.cudnn[0])
-            snprintf(why, cap, "the package in %s has no cuDNN; this compiler installs cuDNN %s with it", root,
-                     pin->cudnn.version);
+    /* A CUDA package installs cuDNN (#2811) and NVRTC's builtins (#2835)
+     * with it; one installed before, or with another version of either,
+     * is reinstalled. */
+    for (int k = 0; pin && with_extras && k < EXTRA_COUNT; k++) {
+        const char *name = k_extras[k].name, *want = pin->extra[k].version;
+        if (strcmp(m.extra[k], want) == 0) continue;
+        if (!m.extra[k][0])
+            snprintf(why, cap, "the package in %s has no %s; this compiler installs %s %s with it", root, name,
+                     name, want);
         else
-            snprintf(why, cap, "the package in %s holds cuDNN %s; this compiler pins cuDNN %s", root, m.cudnn,
-                     pin->cudnn.version[0] ? pin->cudnn.version : "none");
+            snprintf(why, cap, "the package in %s holds %s %s; this compiler pins %s %s", root, name,
+                     m.extra[k], name, want[0] ? want : "none");
         return PKG_WRONG;
     }
     char bridge[4200];
@@ -352,13 +397,17 @@ static void size_text(char *out, size_t cap, long long bytes) {
     else snprintf(out, cap, ", %lld kB", (bytes + 500) / 1000);
 }
 
-/* ", cuDNN 9.26.0.51, 519 MB" for a flavor that installs cuDNN, else "". */
-static void cudnn_text(char *out, size_t cap, const Pin *p) {
-    char size[32];
+/* ", cuDNN 9.26.0.51, 519 MB, NVRTC builtins 13.2.86, 47 MB" for a flavor
+ * that installs both, else what it installs, else "". */
+static void extras_text(char *out, size_t cap, const Pin *p) {
     out[0] = '\0';
-    if (!p->cudnn.version[0]) return;
-    size_text(size, sizeof(size), p->cudnn.size);
-    snprintf(out, cap, ", cuDNN %s%s", p->cudnn.version, size);
+    for (int k = 0; k < EXTRA_COUNT; k++) {
+        char size[32];
+        size_t l = strlen(out);
+        if (!p->extra[k].version[0] || l >= cap) continue;
+        size_text(size, sizeof(size), p->extra[k].size);
+        snprintf(out + l, cap - l, ", %s %s%s", k_extras[k].name, p->extra[k].version, size);
+    }
 }
 
 /* ── Installing ─────────────────────────────────────────────────────────── */
@@ -513,49 +562,68 @@ static void append_line(const char *root, const char *line) {
     fclose(f);
 }
 
-/* cuDNN for a CUDA package (#2811). LibTorch's CUDA archive ships only
- * cuDNN's front library, libcudnn.so.9, which loads the rest of cuDNN by
- * name from its own directory at first use. NVIDIA publishes the rest in
- * its nvidia-cudnn wheel on PyPI (the build PyTorch pins for the same
- * LibTorch; its front is byte for byte the archive's). The wheel is
- * downloaded from there, never re-hosted, checked against the pin, and its
- * libraries go beside the front in libtorch/lib, with NVIDIA's licence
- * as libtorch/cudnn-License.txt. Returns 0, or 1 after printing why. */
-static int install_cudnn(const Pin *p, const char *dl, const char *stage) {
-    const Download *c = &p->cudnn;
-    char name[512], wheel[4700], label[400], size[32];
+/* The library an extra must hold for the package to work: the part of
+ * cuDNN its front loads first, and the builtins of the CUDA version
+ * libnvrtc asks for by name (libnvrtc-builtins.so.13.2 for 13.2.86). */
+static void extra_required(char *out, size_t cap, int kind, const char *version) {
+    if (kind == EXTRA_NVRTC) {
+        int major = 0, minor = 0;
+        sscanf(version, "%d.%d", &major, &minor);
+        snprintf(out, cap, "libnvrtc-builtins.so.%d.%d", major, minor);
+    } else {
+        snprintf(out, cap, "libcudnn_graph.so.9");
+    }
+}
+
+/* An extra of a CUDA package: cuDNN (#2811) or NVRTC's builtins (#2835).
+ * LibTorch's CUDA archive ships only the front library of each
+ * (libcudnn.so.9, libnvrtc.so.13), which loads the rest by name from its
+ * own directory at first use. NVIDIA publishes the rest in a wheel on PyPI
+ * (the build PyTorch pins for the same LibTorch; cuDNN's front is byte
+ * for byte the archive's, and NVRTC's has the archive's build id). The
+ * wheel is downloaded from there, never re-hosted, checked against the
+ * pin, and its libraries go beside the front in libtorch/lib, with
+ * NVIDIA's licence as libtorch/<key>-License.txt. Of NVRTC's wheel only
+ * the builtins are taken: libnvrtc itself stays the archive's. Returns
+ * 0, or 1 after printing why. */
+static int install_extra(const Pin *p, int kind, const char *dl, const char *stage) {
+    const Extra *x = &k_extras[kind];
+    const Download *c = &p->extra[kind];
+    char name[512], wheel[4700], label[400], size[32], required[64];
     url_file_name(name, sizeof(name), c->url);
     snprintf(wheel, sizeof(wheel), "%s/%s", dl, name);
     size_text(size, sizeof(size), c->size);
-    fprintf(stderr, "iron: the %s package installs cuDNN %s, NVIDIA's, under NVIDIA's cuDNN licence "
-                    "(https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html)\n",
-            p->flavor, c->version);
-    snprintf(label, sizeof(label), "cuDNN %s for %s %s from NVIDIA's wheel%s, once", c->version, p->flavor,
+    extra_required(required, sizeof(required), kind, c->version);
+    fprintf(stderr, "iron: the %s package installs %s %s, NVIDIA's, under NVIDIA's %s licence "
+                    "(%s)\n",
+            p->flavor, x->name, c->version, x->licence, x->licence_url);
+    snprintf(label, sizeof(label), "%s %s for %s %s from NVIDIA's wheel%s, once", x->name, c->version, p->flavor,
              iron_toolchain_host(), size);
     if (iron_toolchain_download(c->url, wheel, c->sha, NULL, label) != 0) return 1;
 
     char unpack[4700], lib[4800], dest[4800];
-    snprintf(unpack, sizeof(unpack), "%s/.cudnn", stage);
-    snprintf(lib, sizeof(lib), "%s/nvidia/cudnn/lib", unpack);
+    snprintf(unpack, sizeof(unpack), "%s/.%s", stage, x->key);
+    snprintf(lib, sizeof(lib), "%s/%s", unpack, x->wheel);
     snprintf(dest, sizeof(dest), "%s/libtorch/lib", stage);
     iron_toolchain_remove_tree(unpack);
     if (mkdir_p(unpack) != 0) {
         fprintf(stderr, "error: cannot create %s: %s\n", unpack, strerror(errno));
         return 1;
     }
-    fprintf(stderr, "iron: unpacking cuDNN %s ...\n", c->version);
+    fprintf(stderr, "iron: unpacking %s %s ...\n", x->name, c->version);
     int rc = 1;
     if (unzip_into(wheel, unpack) != 0) goto out;
     DIR *d = opendir(lib);
     if (!d) {
-        fprintf(stderr, "error: %s is not NVIDIA's cuDNN wheel (no nvidia/cudnn/lib)\n", wheel);
+        fprintf(stderr, "error: %s is not NVIDIA's %s wheel (no %s)\n", wheel, x->name, x->wheel);
         goto out;
     }
     struct dirent *e;
     int moved = 0;
-    bool graph = false;
+    bool found = false;
+    size_t pl = strlen(x->prefix);
     while ((e = readdir(d)) != NULL) {
-        if (strncmp(e->d_name, "libcudnn", 8) != 0) continue;
+        if (strncmp(e->d_name, x->prefix, pl) != 0) continue;
         char from[5200], to[5200];
         snprintf(from, sizeof(from), "%s/%s", lib, e->d_name);
         snprintf(to, sizeof(to), "%s/%s", dest, e->d_name);
@@ -564,31 +632,37 @@ static int install_cudnn(const Pin *p, const char *dl, const char *stage) {
             closedir(d);
             goto out;
         }
-        graph |= strcmp(e->d_name, "libcudnn_graph.so.9") == 0;
+        found |= is_file(to) && strcmp(e->d_name, required) == 0;
         moved++;
     }
     closedir(d);
-    if (!graph) {
-        fprintf(stderr, "error: %s holds no libcudnn_graph.so.9: it is not the cuDNN 9 this package needs\n",
-                wheel);
+    if (!found) {
+        fprintf(stderr, "error: %s holds no %s: it is not the %s this package needs\n", wheel, required,
+                kind == EXTRA_CUDNN ? "cuDNN 9" : x->name);
         goto out;
     }
     /* NVIDIA's licence, from <name>.dist-info/licenses/License.txt. */
+    bool licence = false;
     d = opendir(unpack);
     while (d && (e = readdir(d)) != NULL) {
         size_t l = strlen(e->d_name);
         if (l < 10 || strcmp(e->d_name + l - 10, ".dist-info") != 0) continue;
         char from[5200], to[5200];
         snprintf(from, sizeof(from), "%s/%s/licenses/License.txt", unpack, e->d_name);
-        snprintf(to, sizeof(to), "%s/libtorch/cudnn-License.txt", stage);
-        if (rename(from, to) != 0 && errno != ENOENT)
-            fprintf(stderr, "warning: cannot keep cuDNN's licence %s: %s\n", from, strerror(errno));
+        snprintf(to, sizeof(to), "%s/libtorch/%s-License.txt", stage, x->key);
+        if (rename(from, to) == 0) licence = true;
+        else if (errno != ENOENT)
+            fprintf(stderr, "warning: cannot keep the licence of %s %s: %s\n", x->name, from, strerror(errno));
     }
     if (d) closedir(d);
+    if (!licence)
+        fprintf(stderr, "warning: %s holds no licence text (<name>.dist-info/licenses/License.txt); %s "
+                        "comes under NVIDIA's %s licence (%s)\n", wheel, x->name, x->licence, x->licence_url);
     char line[128];
-    snprintf(line, sizeof(line), "cudnn %s", c->version);
+    snprintf(line, sizeof(line), "%s %s", x->key, c->version);
     append_line(stage, line);
-    fprintf(stderr, "iron: cuDNN %s: %d libraries beside LibTorch's\n", c->version, moved);
+    fprintf(stderr, "iron: %s %s: %d %s beside LibTorch's\n", x->name, c->version, moved,
+            moved == 1 ? "library" : "libraries");
     rc = 0;
 out:
     iron_toolchain_remove_tree(unpack);
@@ -704,7 +778,8 @@ static int install(const char *lib_dir, const Pin *p, InstallFrom from, bool for
             goto done;
         }
     }
-    if (p->cudnn.version[0] && install_cudnn(p, dl, stage) != 0) goto done;
+    for (int k = 0; k < EXTRA_COUNT; k++)
+        if (p->extra[k].version[0] && install_extra(p, k, dl, stage) != 0) goto done;
     append_line(stage, source);
 
     /* Publish: a package in use by a running program is moved aside, not
@@ -801,8 +876,8 @@ int iron_ml_backend_find(const char *lib_dir, IronMlBackend *out) {
     fprintf(stderr, "error: the ml module has no backend for Windows yet\n");
     return -1;
 #else
-    char cudnn[96];
-    cudnn_text(cudnn, sizeof(cudnn), p);
+    char cudnn[224];
+    extras_text(cudnn, sizeof(cudnn), p);
     fprintf(stderr, "iron: `import ml` needs the ml backend package (LibTorch %s %s%s%s, bridge ABI %d); "
                     "%s, so it is installed now\n",
             p->version, p->flavor, size, cudnn, IRON_ML_ABI_VERSION,
@@ -857,12 +932,37 @@ static int cmd_status(const char *lib_dir, const Pin *pins, int npins) {
     /* cuDNN of the selected package: on where its libraries are installed
      * (the bridge checks them again when it loads, #2810). */
     Manifest sm;
-    if (selected[0] && read_manifest(selected, &sm) && strcmp(sm.flavor, "cpu") != 0 && sm.flavor[0]) {
-        if (sm.cudnn[0])
-            printf("cudnn: %s, installed with the package (on)\n", sm.cudnn);
+    if (selected[0] && read_manifest(selected, &sm) && flavor_cuda_major(sm.flavor) > 0) {
+        if (sm.extra[EXTRA_CUDNN][0])
+            printf("cudnn: %s, installed with the package (on)\n", sm.extra[EXTRA_CUDNN]);
         else
             printf("cudnn: not installed with the package, so cuDNN is off (reinstall with "
                    "`iron ml install %s --force`)\n", sm.flavor);
+        /* NVRTC's builtins of the selected package (#2835): without them
+         * every operator whose kernel LibTorch compiles on the device at
+         * first use raises on a CUDA tensor. A package made by hand may
+         * hold the library without the manifest saying so. */
+        char builtins[64] = "";
+        char libs[4600];
+        snprintf(libs, sizeof(libs), "%s/libtorch/lib", selected);
+        DIR *d = opendir(libs);
+        struct dirent *e;
+        while (d && (e = readdir(d)) != NULL)
+            if (strncmp(e->d_name, "libnvrtc-builtins.so", 20) == 0)
+                snprintf(builtins, sizeof(builtins), "%s", e->d_name);
+        if (d) closedir(d);
+        if (sm.extra[EXTRA_NVRTC][0] && builtins[0])
+            printf("nvrtc: builtins %s, installed with the package (operators compiled on the device "
+                   "are available)\n", sm.extra[EXTRA_NVRTC]);
+        else if (builtins[0])
+            printf("nvrtc: %s is in the package (operators compiled on the device are available)\n",
+                   builtins);
+        else
+            printf("nvrtc: builtins not %s, so the operators LibTorch compiles on the device "
+                   "(prod, det, lgamma, the special functions) raise on CUDA (reinstall with "
+                   "`iron ml install %s --force`)\n",
+                   sm.extra[EXTRA_NVRTC][0] ? "in the package any more" : "installed with the package",
+                   sm.flavor);
     }
     printf("packages for this compiler:\n");
     for (int i = 0; i < npins; i++) {
@@ -870,13 +970,16 @@ static int cmd_status(const char *lib_dir, const Pin *pins, int npins) {
         package_dir(root, sizeof(root), dir, &pins[i]);
         int c = check_package(root, &pins[i], why, sizeof(why));
         size_text(size, sizeof(size), pins[i].size);
-        char cudnn[96];
-        cudnn_text(cudnn, sizeof(cudnn), &pins[i]);
+        char cudnn[224];
+        extras_text(cudnn, sizeof(cudnn), &pins[i]);
         if (c == PKG_OK) {
             Manifest m;
             read_manifest(root, &m);
-            char with[96] = "";
-            if (m.cudnn[0]) snprintf(with, sizeof(with), ", cuDNN %s", m.cudnn);
+            char with[224] = "";
+            for (int k = 0; k < EXTRA_COUNT; k++) {
+                size_t l = strlen(with);
+                if (m.extra[k][0]) snprintf(with + l, sizeof(with) - l, ", %s %s", k_extras[k].name, m.extra[k]);
+            }
             printf("  %-6s %s (LibTorch %s%s, %s)\n", pins[i].flavor, root, m.libtorch, with,
                    strncmp(m.installed, "prebuilt", 8) == 0 ? "prebuilt bridge"
                    : strncmp(m.installed, "source", 6) == 0 ? "bridge built from source"
@@ -1013,8 +1116,9 @@ int iron_ml_cmd(const char *lib_dir, int argc, char **argv) {
             bridge_asset(name, sizeof(name), &pins[i]);
             snprintf(file, sizeof(file), "%s/%s", dl, name);
             if (unlink(file) == 0) printf("removed %s\n", file);
-            if (pins[i].cudnn.version[0]) {
-                url_file_name(name, sizeof(name), pins[i].cudnn.url);
+            for (int k = 0; k < EXTRA_COUNT; k++) {
+                if (!pins[i].extra[k].version[0]) continue;
+                url_file_name(name, sizeof(name), pins[i].extra[k].url);
                 snprintf(file, sizeof(file), "%s/%s", dl, name);
                 if (unlink(file) == 0) printf("removed %s\n", file);
             }
