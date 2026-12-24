@@ -189,6 +189,8 @@ serialize	torch::save(std::vector<Tensor>)	Ml.save_tensors	verified	test_ml_fron
 serialize	torch::load(std::vector<Tensor>)	Ml.load_tensors	verified	test_ml_frontend frontend/serialize			test_ml_frontend_gpu
 serialize	torch::save(Module)	MlModule.save_to	verified	test_ml_frontend frontend/nn			test_ml_frontend_gpu
 serialize	torch::load(Module)	MlModule.load_from	verified	test_ml_frontend frontend/nn			test_ml_frontend_gpu
+serialize	torch::pickle_load (torch.save in Python)	Ml.pickle_load, pickle_load_to	verified	test_ml_backend pickle frontend/pickle	repro	files torch.save wrote with PyTorch 2.15.0 (fixtures/make_pickle_fixtures.py): tensors of eight element types with their strides and shared storage, a state_dict, an optimizer's state, nested containers; every value equals what torch.load printed on the CPU and cuda:0; pickle_load_to is map_location; the stored records are checked against their checksums first; the legacy format and pickled Python objects are errors	test_ml_frontend_gpu
+serialize	torch::pickle_save	Ml.pickle_save, MlIValue.tensor_dict	verified	test_ml_backend pickle frontend/pickle	repro	what it writes torch.load reads (frontend/pickle reads it with torch::pickle_load in C++; pickle checks reads back a state_dict saved here); written through a temporary file renamed over the target	test_ml_frontend_gpu
 data	torch::data::Example<>	MlExample	verified	test_ml_frontend frontend/data			host
 data	torch::data::datasets::Dataset	MlDataset	verified	test_ml_frontend frontend/data		a threadsafe interface; get_batch defaults to get per index	host
 data	torch::data::datasets::TensorDataset	MlTensorDataset	verified	test_ml_frontend frontend/data		takes a target; no NoTarget form	host

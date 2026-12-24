@@ -1,0 +1,159 @@
+// pickle.iron -- values written as torch.save writes them (#2815).
+//
+//   pickle write PATH [DEVICE]   write a value with Ml.pickle_save and print it
+//   pickle read PATH [DEVICE]    read PATH with Ml.pickle_load_to and print it
+//
+// DEVICE is cpu (the default) or cuda:N, where the value's tensors are made
+// and read to. pickle_ref.cpp does the same with torch::pickle_save and
+// torch::pickle_load in C++, and every reading prints what writing prints:
+// run_frontend.sh has each side read both files.
+import ml
+import os
+
+func ok[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return ok(r)
+}
+
+func all[T](r: MlResult[[T]]) -> [T] {
+    match r {
+        MlResult.Ok(v) -> return v.copy()
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return all(r)
+}
+
+func ints(xs: [Int]) -> String {
+    var parts: [String] = []
+    for x in xs {
+        parts.push("{x}")
+    }
+    return ",".join(parts)
+}
+
+func show_tensor(t: Tensor) -> String {
+    var on = ""
+    if t.device().is_cuda() {
+        on = " device={t.device().to_string()}"
+    }
+    val name = t.dtype_name()
+    var vals: [String] = []
+    if name == "Long" or name == "Bool" {
+        val xs: [Int] = all(ok(t.to_dtype(MlDtype.Int64)).to_ints())
+        for v in xs {
+            vals.push("{v}")
+        }
+    } else {
+        val fs: [Float] = all(t.to_floats())
+        for v in fs {
+            vals.push("{v.to_bits()}")
+        }
+    }
+    return "Tensor {name}{on} [{ints(t.sizes())}] strides [{ints(t.strides())}] {" ".join(vals)}"
+}
+
+func pad(n: Int) -> String {
+    var s = ""
+    var i = 0
+    while i < n {
+        s = s + "  "
+        i += 1
+    }
+    return s
+}
+
+func show(v: MlIValue, depth: Int, label: String) {
+    val p = "{pad(depth)}{label}"
+    match v.kind() {
+        MlIValueKind.None -> println("{p}None")
+        MlIValueKind.Bool -> println("{p}Bool {ok(v.to_bool())}")
+        MlIValueKind.Int -> println("{p}Int {ok(v.to_int())}")
+        MlIValueKind.Double -> println("{p}Double {ok(v.to_double()).to_bits()}")
+        MlIValueKind.String -> println("{p}String {ok(v.to_string_ref())}")
+        MlIValueKind.Tensor -> println("{p}{show_tensor(ok(v.to_tensor()))}")
+        MlIValueKind.Tuple -> {
+            val items: [MlIValue] = all(v.to_tuple())
+            println("{p}Tuple {items.len()} {v.type_str()}")
+            for x in items {
+                show(x, depth + 1, "")
+            }
+        }
+        MlIValueKind.List -> {
+            val items: [MlIValue] = all(v.to_list())
+            println("{p}List {items.len()} {v.type_str()}")
+            for x in items {
+                show(x, depth + 1, "")
+            }
+        }
+        MlIValueKind.Dict -> {
+            val entries: [MlIValuePair] = all(v.to_generic_dict())
+            println("{p}Dict {entries.len()} {v.type_str()}")
+            for e in entries {
+                show(e.value, depth + 1, "{e.key.to_string()}: ")
+            }
+        }
+        MlIValueKind.Other -> println("{p}{v.tag_kind()}")
+    }
+}
+
+// The value both sides write: a dict of a state_dict-like dict of tensors
+// (a view and a slice of one storage among them), a tuple, a list of ints,
+// a dict with Int keys, a Bool and None.
+func value(device: MlDevice) -> MlIValue {
+    var vs: [Float] = []
+    var i = 0
+    while i < 12 {
+        vs.push(Float((i * 5 + 2) % 7 - 3) / 8.0)
+        i += 1
+    }
+    val base = ok(ok(Ml.from_floats(vs, [3, 4], MlDevice.cpu())).to_device(device, MlDtype.Float32))
+    val weights = ok(MlIValue.tensor_dict([
+        MlNamedTensor("base", base),
+        MlNamedTensor("view", ok(base.t())),
+        MlNamedTensor("row", ok(base.select_int(0, 1))),
+        MlNamedTensor("steps", ok(ok(Ml.from_ints([3, -1, 4], [3], MlDevice.cpu())).to(device)))
+    ]))
+    val pair = ok(MlIValue.tuple([MlIValue.from_int(7), MlIValue.from_string("seven"), MlIValue.from_double(0.375)]))
+    val counts = ok(MlIValue.list([MlIValue.from_int(1), MlIValue.from_int(2), MlIValue.from_int(3)]))
+    val by_id = ok(MlIValue.dict([MlIValue.from_int(1), MlIValue.from_int(2)], [MlIValue.from_string("one"), MlIValue.from_string("two")]))
+    val keys = [MlIValue.from_string("weights"), MlIValue.from_string("pair"), MlIValue.from_string("counts"),
+                MlIValue.from_string("by_id"), MlIValue.from_string("flag"), MlIValue.from_string("nothing")]
+    val values = [weights, pair, counts, by_id, MlIValue.from_bool(true), MlIValue.none()]
+    // Values of no common type: a Dict[str, Any], as torch.load makes of a
+    // Python dict.
+    return ok(MlIValue.dict(keys, values))
+}
+
+func main(args: [String]) {
+    if args.len() < 2 {
+        println("usage: pickle write|read PATH [DEVICE]")
+        OS.exit(2)
+    }
+    var device = MlDevice.cpu()
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> device = MlDevice.cuda(index)
+            Result.Err(e) -> device = MlDevice.cpu()
+        }
+    }
+    if args[0] == "write" {
+        val v = value(device)
+        val e = Ml.pickle_save(args[1], v)
+        if e != null {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+        show(v, 0, "")
+    } else {
+        show(ok(Ml.pickle_load_to(args[1], device)), 0, "")
+    }
+}
