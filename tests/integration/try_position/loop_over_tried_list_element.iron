@@ -1,0 +1,14 @@
+-- A loop over a part of an element of the list a tried call returned keeps
+-- that list until the loop is left (#2550): the scope of the loop would be
+-- opened after the `try` had run.
+object Row {
+    var names: [String]
+    init() { self.names = ["first", "second"] }
+}
+func load() -> Result[[Row], String] { return Result.Ok([Row()]) }
+func f() -> Result[Int, String] {
+    var n = 0
+    for s in (try load()).get(0).names { n += s.len() }
+    return Result.Ok(n)
+}
+func main() { f() }

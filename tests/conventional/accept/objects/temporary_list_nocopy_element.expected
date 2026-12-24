@@ -1,0 +1,81 @@
+index 31
+drop res 31
+drop res 32
+get 31
+drop res 31
+drop res 32
+unchecked 31
+drop res 31
+drop res 32
+field 32 32 32
+drop res 31
+drop res 32
+drop res 31
+drop res 32
+drop res 31
+drop res 32
+peek 31 31
+drop res 31
+drop res 32
+drop res 31
+drop res 32
+sum 63
+drop res 31
+drop res 32
+drop res 31
+drop res 32
+rows 32 32
+drop res 31
+drop res 32
+drop res 31
+drop res 32
+holder 77 77 77
+drop res 77
+drop res 77
+drop res 77
+map 101 101
+drop res 101
+drop res 101
+loop 31
+loop 32
+drop res 31
+drop res 32
+loop 31
+loop 32
+drop res 31
+drop res 32
+k 101
+drop res 101
+some 55
+drop res 55
+some 55
+drop res 55
+drop res 56
+not null
+drop res 56
+not null
+drop res 31
+drop res 32
+drop res 31
+drop res 32
+fixed 42 41
+drop res 41
+drop res 42
+drop res 41
+drop res 42
+loop 43
+loop 44
+drop res 43
+drop res 44
+some 45
+drop res 45
+lists 32 32
+drop res 31
+drop res 32
+drop res 31
+drop res 32
+drop res 31
+drop res 32
+drop res 31
+drop res 32
+end

@@ -5178,6 +5178,15 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_operand_beside_address_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "operand_beside_address_matrix (OK|SKIPPED)")
+        # An element read from a list that is a temporary (#2550): every
+        # seventh program here; the whole matrix (matrix.py without
+        # --stride) when the keep of a temporary changes.
+        add_test(NAME test_temporary_list_element_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/temporary_list_element/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/temporary_list_element_matrix -j 4 --stride 7)
+        set_tests_properties(test_temporary_list_element_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "temporary_list_element_matrix (OK|SKIPPED)")
     endif()
     # The copy a loop over an array of fixed size or a bounded vector reads
     # owns what it copied (#2136): every kind of element such a copy is

@@ -479,6 +479,9 @@ struct IronHIR_Expr {
              * is used where the list keeps it, and the list lives until
              * the statement ends (#1832). */
             bool lend_place;
+            /* The element is lent to a loop or a match (iron_hir_index_lends):
+             * the temporary list is kept for their scope (#2550). */
+            bool scoped_loan;
         } index;
 
         /* IRON_HIR_EXPR_SLICE */
@@ -790,6 +793,13 @@ bool iron_hir_expr_is_owned_temporary(const IronHIR_Expr *e);
 /* Keeps every table that lends on the way to `e` pinned until the scope
  * its lowering runs in ends; whether there is one. */
 bool iron_hir_scope_map_loans(IronHIR_Expr *e);
+/* `mk()[i]` on a list that is a temporary, with an element that cannot be
+ * copied (it is or holds a `nocopy` object, or is a list of interface
+ * values): the element is read where the
+ * list keeps it, and the list lives until the statement ends, as for
+ * `mk().get(i)`. Taken out of the list by its bytes it was dropped with
+ * the list and once more by its reader (#2550). */
+bool iron_hir_index_lends(const IronHIR_Expr *e);
 /* The temporary of a destructuring `val (a, b) = expr` (hir_lower.c names
  * it `__tuple_mv_`). It owns the tuple, moved in when the tuple belongs to
  * nothing else and copied in otherwise: its elements move into the

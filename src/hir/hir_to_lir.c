@@ -5403,7 +5403,26 @@ static IronLIR_ValueId intr_call(HIR_to_LIR_Ctx *ctx, const char *base, const ch
  * match subject it is the scope containing the body. */
 static void keep_getter_temps(HIR_to_LIR_Ctx *ctx, TempOwned *temps, bool scoped, Iron_Span span) {
     for (int i = 0; i < (int)arrlen(temps); i++) {
-        if (temps[i].statement_lifetime) continue;
+        if (temps[i].statement_lifetime) {
+            /* A temporary that lends a part of its own bytes was given to
+             * the statement when it was noted (note_owned_temp). A loop or
+             * a match that reads its element keeps it for their scope
+             * instead: it ended with the header, before the body ran
+             * (#2550). */
+            if (!scoped || !temps[i].is_slot) continue;
+            for (ptrdiff_t k = arrlen(ctx->statement_temps); k-- > 0;) {
+                StatementTemp st = ctx->statement_temps[k];
+                if (st.slot != temps[i].value || st.active != IRON_LIR_VALUE_INVALID) continue;
+                arrdel(ctx->statement_temps, k);
+                IronLIR_DropEntry owner = {0};
+                owner.alloca_id = temps[i].value;
+                owner.object_type = temps[i].type;
+                owner.is_direct_value = false;
+                arrput(ctx->drop_stacks[ctx->defer_depth - 1], owner);
+                break;
+            }
+            continue;
+        }
         if (scoped) {
             IronLIR_DropEntry owner = {0};
             owner.alloca_id = temps[i].value;
@@ -5414,6 +5433,34 @@ static void keep_getter_temps(HIR_to_LIR_Ctx *ctx, TempOwned *temps, bool scoped
             register_statement_temp(ctx, temps[i].type, temps[i].value, span);
         }
         temps[i].statement_lifetime = true;
+    }
+}
+
+/* `get` and `get_unchecked` of a list lend the element where the list
+ * keeps it. A list that is a temporary (`mk().get(1)`, `mk()[0].ss.get(1)`)
+ * was released as soon as `get` had returned, before the statement had
+ * used the element (#2550); after `get_unchecked` it was never released.
+ * The list lives as long as its loan, like the temporary a map's `get`
+ * or the `get` of a list of interface values lends from. Only the owned
+ * temporaries among `temps` are kept: a pin, a hold or a guard taken for
+ * the call ends with the call. */
+static bool list_get_lends(const IronHIR_Expr *expr) {
+    return iron_hir_expr_is_borrowed_elem(expr) && expr->method_call.object &&
+           expr->method_call.object->type &&
+           expr->method_call.object->type->kind == IRON_TYPE_ARRAY;
+}
+
+static void keep_lending_list(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *expr, TempOwned *temps,
+                              Iron_Span span) {
+    if (!list_get_lends(expr)) return;
+    for (int i = 0; i < (int)arrlen(temps); i++) {
+        TempOwned *t = &temps[i];
+        if (!t->is_slot || t->pin || t->place || t->lent || t->guard || t->for_callee) continue;
+        TempOwned *one = NULL;
+        arrput(one, *t);
+        keep_getter_temps(ctx, one, expr->method_call.scoped_loan, span);
+        t->statement_lifetime = true;
+        arrfree(one);
     }
 }
 
@@ -8086,7 +8133,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     u_get->index.bounds_unchecked = strcmp(expr->method_call.method, "get_unchecked") == 0;
                     /* The element is used where the list keeps it: a list
                      * that is a temporary lives until the statement ends. */
-                    if (iron_type_holds_interface(type) || expr->method_call.lend_place) {
+                    {
                         TempOwned *temps = NULL;
                         note_owned_temp(ctx, &temps, expr->method_call.object, u_arr, span);
                         keep_getter_temps(ctx, temps, expr->method_call.scoped_loan, span);
@@ -8135,6 +8182,12 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     IronLIR_ValueId b_idx = lower_expr(ctx, expr->method_call.args[0]);
                     IronLIR_Instr *b_get = iron_lir_get_index(ctx->current_func,
                         ctx->current_block, b_arr, b_idx, type, span);
+                    /* A temporary is kept as long as its element is lent:
+                     * it was never released (#2550). */
+                    TempOwned *b_temps = NULL;
+                    note_owned_temp(ctx, &b_temps, expr->method_call.object, b_arr, span);
+                    keep_getter_temps(ctx, b_temps, expr->method_call.scoped_loan, span);
+                    arrfree(b_temps);
                     return b_get->id;
                 }
                 if (obj_type->array.is_bounded && expr->method_call.method &&
@@ -8340,6 +8393,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     uint8_t wp = whole_param_index(ctx, expr->method_call.object);
                     if (wp && coll_args[0] == (IronLIR_ValueId)wp) coll_call->call.param_copy = wp;
                 }
+                if (!is_static_call) keep_lending_list(ctx, expr, coll_temps, span);
                 release_owned_temps(ctx, &coll_temps, span);
                 arrfree(coll_args);
                 arrfree(coll_ops);
@@ -8962,8 +9016,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * temporary keeps it: a copy taken out of the list shared the
          * `nocopy` parts the list then dropped, and the method dropped
          * them again (#1832). The list lives until the statement ends. */
-        if (expr->index.lend_place && arrlen(temps) > 0) {
-            keep_getter_temps(ctx, temps, false, span);
+        if ((expr->index.lend_place || iron_hir_index_lends(expr)) && arrlen(temps) > 0) {
+            keep_getter_temps(ctx, temps, expr->index.scoped_loan, span);
             arrfree(temps);
             return ev;
         }
@@ -9950,8 +10004,17 @@ static IronHIR_Expr *try_stmt_root(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     case IRON_HIR_STMT_FOR: {
         IronHIR_Expr *e = stmt->kind == IRON_HIR_STMT_MATCH ? stmt->match_stmt.scrutinee
                                                             : stmt->for_loop.iterable;
-        /* A loan kept for the arms or the body belongs to their scope. */
-        if (expr_has_try(e) && iron_hir_scope_map_loans(e)) { try_unsupported(ctx, stmt->span); return NULL; }
+        /* A loan kept for the arms or the body belongs to their scope. A
+         * subject with no payload to view is a copy once it is evaluated:
+         * its loan ends with the statement (lower_stmt, MATCH). */
+        const Iron_Type *st = stmt->kind == IRON_HIR_STMT_MATCH && e ? e->type : NULL;
+        bool subject_is_copy = st &&
+            (st->kind == IRON_TYPE_BOOL || iron_type_is_numeric(st) ||
+             (st->kind == IRON_TYPE_ENUM && st->enu.decl && !st->enu.decl->has_payloads));
+        if (!subject_is_copy && expr_has_try(e) && iron_hir_scope_map_loans(e)) {
+            try_unsupported(ctx, stmt->span);
+            return NULL;
+        }
         return e;
     }
     default: return NULL;

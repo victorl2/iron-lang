@@ -1,0 +1,114 @@
+// An element that cannot be copied, read from a list that a call returned
+// (#2550, from #2543): the element is read where the list keeps it, and the
+// list is released when the statement ends, once. `mk()[0]` took the bytes
+// of the element out of the list, which dropped it before it was read, and
+// the reader dropped it again; `mk().get(0)` released the list before the
+// element was read; `mk().get_unchecked(0)` never released the list.
+nocopy object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func peek() -> Int { return self.n }
+    drop { println("drop res {self.n}") }
+}
+
+object Holder {
+    var r: Res
+    init(i: Int) { self.r = Res(i) }
+}
+
+enum Option[T] { Some(T), None }
+
+func show(o: Res) -> Int { return o.n }
+
+func two() -> [Res] {
+    var r: [Res] = []
+    r.push(Res(31))
+    r.push(Res(32))
+    return r.take()
+}
+
+func rows() -> [[Res]] {
+    var r: [[Res]] = []
+    r.push(two())
+    return r.take()
+}
+
+func holders() -> [Holder] {
+    var r: [Holder] = []
+    r.push(Holder(77))
+    return r.take()
+}
+
+func maybe() -> [Option[Res]] {
+    var r: [Option[Res]] = []
+    r.push(Option.Some(Res(55)))
+    return r.take()
+}
+
+func nullable() -> [Res?] {
+    var r: [Res?] = []
+    r.push(Res(56))
+    return r.take()
+}
+
+func by_name() -> [Map[String, Res]] {
+    var m = Map[String, Res]()
+    m.put("k", Res(101))
+    var r: [Map[String, Res]] = []
+    r.push(m.take())
+    return r.take()
+}
+
+func fixed() -> [Res; 2] { return [Res(41), Res(42)] }
+func fixed_rows() -> [[Res; 2]; 1] { return [[Res(43), Res(44)]] }
+func fixed_lists() -> [[Res]; 2] { return [two(), two()] }
+func fixed_maybe() -> [Option[Res]; 1] { return [Option.Some(Res(45))] }
+
+func main() {
+    // The three arguments measured on the issue.
+    println("index {show(two()[0])}")
+    println("get {show(two().get(0))}")
+    println("unchecked {show(two().get_unchecked(0))}")
+
+    // A field and a method of the element.
+    println("field {two()[1].n} {two().get(1).n} {two().get_unchecked(1).n}")
+    println("peek {two()[0].peek()} {two().get(0).peek()}")
+    println("sum {show(two()[0]) + show(two()[1])}")
+
+    // A list in the list, and an object that holds the element.
+    println("rows {show(rows()[0][1])} {show(rows().get(0).get(1))}")
+    println("holder {holders()[0].r.n} {show(holders()[0].r)} {show(holders().get(0).r)}")
+    println("map {by_name()[0].get("k").n} {by_name().get(0).get("k").n}")
+
+    // Loops keep the list while they run.
+    for e in rows()[0] { println("loop {e.n}") }
+    for e in rows().get(0) { println("loop {e.n}") }
+    for (k, v) in by_name()[0] { println("{k} {v.n}") }
+
+    // A match and a null test.
+    match maybe()[0] {
+        Option.Some(e) -> println("some {e.n}")
+        Option.None -> println("none")
+    }
+    match maybe().get(0) {
+        Option.Some(e) -> println("some {e.n}")
+        Option.None -> println("none")
+    }
+    if nullable()[0] != null { println("not null") }
+    if nullable().get(0) != null { println("not null") }
+
+    // An expression statement.
+    two()[0]
+    two().get(0)
+
+    // An array of fixed size.
+    println("fixed {fixed().get(1).n} {show(fixed().get(0))}")
+    for e in fixed_rows().get(0) { println("loop {e.n}") }
+    match fixed_maybe().get(0) {
+        Option.Some(e) -> println("some {e.n}")
+        Option.None -> println("none")
+    }
+    // A list in an array of fixed size: the array is kept as a whole.
+    println("lists {fixed_lists()[1][1].peek()} {show(fixed_lists().get(1).get(1))}")
+    println("end")
+}

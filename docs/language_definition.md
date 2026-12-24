@@ -3745,7 +3745,11 @@ change the method makes is made there, nothing is copied, and the
 temporary lives until the full expression is done, since what the call
 returns may still read it. A value read through several steps
 (`make().desk.lead.id`) is read where it lies too: only that value is
-copied out.<!-- /unreleased --> A `match` subject that is a temporary (`match make() { ... }`,
+copied out. An element that `get` lends from a list that is a temporary
+(`make().get(1).name`, `show(make().get(1))`) is read in that list, which
+lives until the full expression is done; a `for` loop over a part of such
+an element (`for o in make().get(0).orders`) keeps the list until the loop
+is left.<!-- /unreleased --> A `match` subject that is a temporary (`match make() { ... }`,
 `match make().res { ... }`) is the exception: it lives until the match is
 done, so the arm's pattern bindings can view its payload, and is dropped
 when the arm ends or leaves the match with `return`, `break` or

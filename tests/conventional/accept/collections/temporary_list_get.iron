@@ -1,0 +1,219 @@
+// `get` on a list that a call returned lends the element where the list
+// keeps it, and the list lives until the statement ends, or until the loop
+// or the match that reads the element is left (#2550, #2861). The list was
+// released as soon as `get` had returned: the statement read freed memory,
+// printed empty lines and wrong numbers. After `get_unchecked` the list was
+// never released.
+interface Counter {
+    func bump() -> Int
+    func see() -> Int
+}
+
+object Tick impl Counter {
+    var n: Int
+    init() { self.n = 0 }
+    func bump() -> Int {
+        self.n += 1
+        return self.n
+    }
+    readonly func see() -> Int { return self.n + 7 }
+}
+
+enum Option[T] { Some(T), None }
+
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+object Bag {
+    var hs: [Counter]
+    var ns: [Int]
+    var ss: [String]
+    var first: Option[String]
+    init() {
+        self.hs = [Tick(), Tick()]
+        self.ns = [11, 12]
+        self.ss = [name(1), name(2)]
+        self.first = Option.Some(name(3))
+    }
+    func total() -> Int { return self.ns.len() + self.ss.len() }
+}
+
+object Tagged {
+    var tag: String
+    init(i: Int) { self.tag = name(i) }
+}
+
+object Holder {
+    var s: String
+    var t: Tagged
+    init(s: String, t: Tagged) {
+        self.s = s
+        self.t = t
+    }
+}
+
+func bags() -> [Bag] { return [Bag()] }
+func names() -> [String] { return [name(31), name(32)] }
+func tagged() -> [Tagged] { return [Tagged(41), Tagged(42)] }
+func grid() -> [[String]] { return [[name(51), name(52)], [name(53)]] }
+func numbers() -> [Int] { return [5, 6, 7] }
+func maybe() -> [Option[String]] { return [Option.Some(name(61)), Option.None] }
+func pairs() -> [String; 2] { return [name(91), name(92)] }
+func pair_rows() -> [[String; 2]] { return [[name(95), name(96)]] }
+
+func tag_len(t: Tagged) -> Int { return t.tag.len() }
+func both(a: String, b: String) -> Int { return a.len() + b.len() }
+func same[T](x: T) -> T { return x }
+
+func picked() -> String { return names().get(1) }
+func picked_tag() -> String { return tagged().get(1).tag }
+func first_long() -> String {
+    for s in grid().get(0) {
+        if s.len() > 3 { return s }
+    }
+    return ""
+}
+
+func load() -> Result[[Int], String] { return Result.Ok(numbers()) }
+func index_of(i: Int) -> Result[Int, String] { return Result.Ok(i) }
+
+// A match on a number is a copy of the element once it is read: the list
+// ends with the statement and a `try` in the subject stays where it is.
+func tried() -> Result[Int, String] {
+    var n = 0
+    match (try load()).get(0) {
+        5 -> n += 1
+        else -> n += 100
+    }
+    match numbers().get(try index_of(1)) {
+        6 -> n += 1
+        else -> n += 100
+    }
+    return Result.Ok(n + (try load()).get(2))
+}
+
+func main() {
+    // The programs of #2861.
+    println(names().get(1))
+    println(names().get(1).upper())
+    println(names().get_unchecked(0))
+
+    // The program of #2550 and the rows measured on it.
+    val e = bags().get(0).hs.get(1).bump()
+    println("bump {e}")
+    println("bump {bags().get(0).hs[1].bump()}")
+    println("see {bags().get(0).hs.get(1).see()}")
+    println("ns {bags().get(0).ns.get(1)} {bags().get(0).ns[1]}")
+    println(bags().get(0).ss.get(1))
+    println(bags().get(0).ss[1])
+    println(bags()[0].ss.get(1))
+    println(bags()[0].ss[1])
+    println("bump {bags()[0].hs[1].bump()}")
+    println("total {bags().get(0).total()}")
+
+    // A list of objects that hold a String.
+    println(tagged().get(1).tag)
+    println("tag {tag_len(tagged().get(1))} {tag_len(tagged()[1])}")
+
+    // The element is copied for a new owner before the list ends.
+    val s = names().get(1)
+    println(s)
+    var t = "short"
+    t = names().get(0)
+    println(t)
+    val p = tagged().get(1)
+    println(p.tag)
+    var q = Tagged(1)
+    q.tag = tagged().get(0).tag
+    println(q.tag)
+    val xs = [names().get(0), names().get(1)]
+    println(xs.get(1))
+    var ys: [String] = []
+    ys.push(names().get(1))
+    ys.insert(0, names().get(0))
+    ys[1] = tagged().get(0).tag
+    println("{ys.get(0)} {ys.get(1)}")
+    val h = Holder(names().get(0), tagged().get(1))
+    println("{h.s} {h.t.tag}")
+    var m = Map[String, String]()
+    m.put(names().get(0), names().get(1))
+    println(m.get(names().get(0)))
+    println(picked())
+    println(picked_tag())
+    println(same(names().get(1)))
+    println(same(tagged().get(1)).tag)
+
+    // Several temporaries in one statement, and one inside another.
+    println("a {names().get(1)} b {names().get(0)}")
+    println(names().get(0) + names().get(1))
+    println("{names().get(0) == names().get(0)} {both(names().get(0), names().get(1))}")
+    println(names().get(numbers().get(0) - 5))
+    println(grid().get(0).get(1))
+    println(grid()[0].get(1))
+    println(grid().get(0)[1])
+    println(grid().get(0).get(1).upper().lower())
+    println(names().get(0).replace(names().get(1), "x"))
+    println("{names().contains(names().get(1))} {names().get(0).bytes()[0]}")
+
+    // Conditions.
+    if names().get(1).len() > 3 and names().get(0).len() > 3 { println("long") }
+    val either = numbers().get(0) > 9 or names().get(1).len() > 3
+    val neither = numbers().get(0) > 9 and names().get(1).len() > 3
+    println("{either} {neither}")
+    var i = 0
+    while names().get(1).len() > i { i += 20 }
+    println("while {i}")
+
+    // A loop over a part of the element keeps the list while it runs.
+    for x in bags().get(0).ss { println(x) }
+    for n in bags().get(0).ns { println("n {n}") }
+    for c in bags().get(0).hs { println("c {c.see()}") }
+    for x in grid().get(0) {
+        for y in grid().get_unchecked(1) { println(x + y) }
+    }
+    var seen = 0
+    for x in bags().get(0).ss {
+        if seen == 0 {
+            seen += 1
+            continue
+        }
+        seen += x.len()
+        break
+    }
+    println("seen {seen}")
+    println(first_long())
+    val count = func() -> Int {
+        var n = 0
+        for x in bags().get(0).ss { n += x.len() }
+        return n + names().get(1).len()
+    }
+    println("count {count()}")
+
+    // A match on the element, and on a part of it.
+    match maybe().get(0) {
+        Option.Some(x) -> println(x)
+        Option.None -> println("none")
+    }
+    match bags().get(0).first {
+        Option.Some(x) -> {
+            for y in grid().get(1) { println(x + y) }
+        }
+        Option.None -> println("none")
+    }
+    val width = match maybe().get(0) {
+        Option.Some(x) -> x.len()
+        Option.None -> 0
+    }
+    println("width {width}")
+
+    // An array of fixed size that a call returned.
+    println(pairs().get(1))
+    println(pairs().get_unchecked(0))
+    println(pair_rows().get(0).get(1))
+    println(pair_rows().get(0)[1])
+    for x in pair_rows().get(0) { println(x) }
+    match tried() {
+        Result.Ok(n) -> println("tried {n}")
+        Result.Err(why) -> println(why)
+    }
+    println("end")
+}
