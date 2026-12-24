@@ -1,0 +1,35 @@
+// expect: E0346 every build
+// The loop lends each desk to its body, and the body renames a desk where
+// the map keeps it: the label the loop variable has would be released
+// under it.
+// for (k, v) in m: the loop variable reads the value where the map keeps it,
+// and m.get(k).m() changes that value in place while the round still holds it.
+// Accepted in the three modes; reads freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Strategy { func on_bar(c: Int) }
+object Flat impl Strategy {
+    var bars: Int
+    init() { self.bars = 0 }
+    func on_bar(c: Int) { self.bars += 1 }
+}
+object Desk {
+    var s: Strategy
+    var label: String
+    init(i: Int) {
+        self.s = Flat()
+        self.label = name(i)
+    }
+    func rename(i: Int) {
+        self.label = name(i)
+    }
+}
+func main() {
+    var desks = Map[String, Desk]()
+    desks.put("a", Desk(0))
+    var n = 0
+    for (k, d) in desks {
+        desks.get(k).rename(7)
+        n += d.label.upper().len()
+    }
+    println("{n} {desks.get("a").label}")
+}

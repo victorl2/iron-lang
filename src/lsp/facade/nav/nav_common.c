@@ -631,7 +631,7 @@ Iron_Symbol *ilsp_nav_symbol_of_decl(const Iron_Program *program, const Iron_Nod
      * (the package's other files): a declaration only other files use
      * still has a symbol. */
     for (int i = 0; i < all_decl_count(program) && !f.sym; i++) {
-        if (program->decls[i]) iron_ast_walk(program->decls[i], &v);
+        if (program->decls[i]) iron_ast_walk_source(program->decls[i], &v);
     }
     return f.sym;
 }
@@ -999,7 +999,7 @@ IronLsp_NameOcc *ilsp_nav_name_occurrences(const IronLsp_Document *doc,
     OccCtx c = { .doc = doc, .program = program, .arena = arena };
     Iron_Visitor v = { .ctx = &c, .visit_node = occ_visit, .post_visit = NULL };
     for (int i = 0; i < program->decl_count; i++) {
-        if (program->decls[i]) iron_ast_walk(program->decls[i], &v);
+        if (program->decls[i]) iron_ast_walk_source(program->decls[i], &v);
     }
     hmfree(c.seen);
     if (out_n) *out_n = c.n;

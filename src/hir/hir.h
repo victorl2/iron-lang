@@ -453,6 +453,14 @@ struct IronHIR_Expr {
             int            arg_count;
             int            intrinsic;  /* Iron_Intrinsic (analyzer/intrinsics.h), 0 = none */
             bool scoped_loan; /* getter lent to a loop binding or match arm */
+            /* The `get` that gives the value variable of `for (k, v) in m`
+             * its bytes for a round: nothing else keeps what they name, so
+             * the values of the table are pinned for the round (#1832). */
+            bool round_value;
+            /* A `get` that lends, read as the receiver of a method that
+             * changes it or as what a part of that receiver is in: the
+             * value is used where the collection keeps it (#1832). */
+            bool lend_place;
         } method_call;
 
         /* IRON_HIR_EXPR_FIELD_ACCESS */
@@ -466,6 +474,11 @@ struct IronHIR_Expr {
             IronHIR_Expr *array;
             IronHIR_Expr *index;
             bool unchecked;   /* stands for a get_unchecked */
+            /* The receiver of a method that changes it, or what a part of
+             * that receiver is in: an element of a list that is a temporary
+             * is used where the list keeps it, and the list lives until
+             * the statement ends (#1832). */
+            bool lend_place;
         } index;
 
         /* IRON_HIR_EXPR_SLICE */

@@ -1303,24 +1303,6 @@ static bool copy_shares_nothing(const Iron_Type *t, int depth) {
     }
 }
 
-/* Is `node` a `get` or a `get_unchecked` of a list, or a `get` of a map,
- * that lends its result where the collection keeps it: a value with an
- * interface value or a `nocopy` part in it (manual 6.8, 9.10)? */
-static bool lending_lookup(const Iron_Node *node) {
-    if (!node || node->kind != IRON_NODE_METHOD_CALL) return false;
-    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
-    if (!mc->method || !mc->object) return false;
-    bool get = strcmp(mc->method, "get") == 0;
-    if (!get && strcmp(mc->method, "get_unchecked") != 0) return false;
-    const Iron_Type *t = ((const Iron_ExprNode *)mc->object)->resolved_type;
-    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
-    if (!t) return false;
-    if (t->kind == IRON_TYPE_ARRAY) return iron_type_map_value_lends(t->array.elem);
-    return get && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
-           strcmp(t->object.decl->name, "Map") == 0 && t->object.elem2 &&
-           iron_type_map_value_lends(t->object.elem2);
-}
-
 /* What to write instead of a change to the temporary `root`. */
 static const char *temporary_write_help(const Iron_Node *root) {
     switch (copying_lookup(root)) {
@@ -6962,6 +6944,15 @@ static const char *readonly_hint(TypeCtx *ctx, Iron_Type *t, const char *method)
  * mutating calls through `val` bindings and read-only params, and for
  * bounded vectors, whose `val` push reached lowering as a poison
  * instruction. */
+/* A `get` or `get_unchecked` that lends, on the way to the receiver, gives
+ * the value where its list or map keeps it, which is what `xs[i].m()`
+ * says: it is read as that subscript from here on (the node is replaced
+ * as the walk passes it), so that every rule about a method that changes
+ * an element (a view of the collection in use, the turns of a parallel
+ * `for`, a task, the operands of the call) holds for both forms, wherever
+ * the collection is: a local, a field, behind a handle (#1832). A map has
+ * no subscript a program can write; the node made for its `get` says so
+ * (`map_get`) and the lowering lowers the call it keeps (`lent_get`). */
 static void check_mutating_receiver(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                     Iron_Node *receiver) {
     if (reject_narrowed_view_write(ctx, receiver, mc->span)) return;
@@ -6979,6 +6970,11 @@ static void check_mutating_receiver(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     Iron_Node *cur = receiver;
     bool via_element = false;
     const Iron_MethodCallExpr *via_lent = NULL;
+    /* Where the walk stands in the tree, and the list `get`s that lend on
+     * the way (see the end of the function). */
+    Iron_Node **slot = mc->object == receiver ? &mc->object : NULL;
+    for (int i = 0; !slot && i < mc->arg_count; i++)
+        if (mc->args[i] == receiver) slot = &mc->args[i];
 walk:
     for (;;) {
         /* Past a pointer, its checked or unchecked type decides, not the binding
@@ -6996,11 +6992,13 @@ walk:
          * decide, as for field assignment, not the binding holding it. */
         if (ct && (ct->kind == IRON_TYPE_RC || ct->kind == IRON_TYPE_WEAK_RC)) return;
         if (cur && cur->kind == IRON_NODE_FIELD_ACCESS) {
+            slot = slot ? &((Iron_FieldAccess *)cur)->object : NULL;
             cur = ((Iron_FieldAccess *)cur)->object;
-        } else if (cur && cur->kind == IRON_NODE_INDEX) {
+        } else if (cur && cur->kind == IRON_NODE_INDEX && !((Iron_IndexExpr *)cur)->lent_get) {
             /* `cs[0].bump()` changes an element: the list must be mutable,
              * as for `cs[0].n = 1`. */
             via_element = true;
+            slot = slot ? &((Iron_IndexExpr *)cur)->object : NULL;
             cur = ((Iron_IndexExpr *)cur)->object;
         } else {
             break;
@@ -7013,7 +7011,17 @@ walk:
      * interface or a `nocopy` part is lent, not copied (#1832). A method
      * called on any other temporary is left alone: a chain on a fresh
      * value (`Builder().add(1).build()`) is ordinary code. */
-    if (cur && copying_lookup(cur) &&
+    /* The subscript an earlier check of this body made of a `get` that
+     * lends (a generic function is checked once more for each use of it):
+     * the rule is the one of the call it stands for. */
+    Iron_IndexExpr *made = cur && cur->kind == IRON_NODE_INDEX ? (Iron_IndexExpr *)cur : NULL;
+    Iron_Node *lend = cur;
+    if (made) {
+        made->lent_get->object = made->object;
+        made->lent_get->args[0] = made->index;
+        lend = (Iron_Node *)made->lent_get;
+    }
+    if (!made && cur && copying_lookup(cur) &&
         copy_shares_nothing(((Iron_ExprNode *)receiver)->resolved_type, 0)) {
         char mmsg[256];
         snprintf(mmsg, sizeof(mmsg),
@@ -7028,8 +7036,67 @@ walk:
     /* A value that `get` lends where the collection keeps it (#1832): the
      * method changes what the collection holds, so the collection is held
      * to the rule of `xs[i].m()`. */
-    if (cur && lending_lookup(cur)) {
-        via_lent = (const Iron_MethodCallExpr *)cur;
+    if (lend && iron_ast_get_lends(lend)) {
+        via_lent = (const Iron_MethodCallExpr *)lend;
+        {
+            /* A map whose value is itself a bounded vector or an array of
+             * fixed size: the generated code has no address for an element
+             * of it, the method would run on a copy and what it replaced
+             * would be released twice. */
+            const Iron_Type *vt = via_lent->resolved_type;
+            if (copying_lookup(lend) == 'M' && cur != receiver && vt &&
+                vt->kind == IRON_TYPE_ARRAY && vt->array.size >= 0) {
+                char amsg[256];
+                snprintf(amsg, sizeof(amsg),
+                         "cannot call mutable method '%s' on an element of the array that "
+                         "get() lends", mc->method ? mc->method : "?");
+                emit_error(ctx, IRON_ERR_MUT_CALL_ON_VAL, mc->span, amsg,
+                           "the change would not reach the map: keep the array in a field "
+                           "of an object and store the object in the map");
+                return;
+            }
+        }
+        /* `for (k, v) in m` lends each value to the body: the loop variable
+         * has its bytes, and a method that changes a value of `m` where the
+         * table keeps it would release what they name. What the compiler
+         * cannot see (a call, a closure) stops at run time on the loop's
+         * pin of the values. */
+        if (copying_lookup(lend) == 'M' && via_lent->object &&
+            via_lent->object->kind == IRON_NODE_IDENT && ctx->iterable_count > 0) {
+            Iron_Symbol *msym = ((Iron_Ident *)via_lent->object)->resolved_sym;
+            for (int i = 0; msym && i < ctx->iterable_count; i++) {
+                if (ctx->iterables[i].symbol != msym || !ctx->iterables[i].is_map) continue;
+                char lmsg[256];
+                const char *mname = ((Iron_Ident *)via_lent->object)->name;
+                snprintf(lmsg, sizeof(lmsg),
+                         "cannot call mutable method '%s' on a value of map '%s' inside a for "
+                         "loop over it", mc->method ? mc->method : "?", mname ? mname : "?");
+                emit_error(ctx, IRON_ERR_LIST_CHANGED_IN_LOOP, mc->span, lmsg,
+                           "the loop lends each value to its body: loop over `m.keys()` and "
+                           "reach each value with `m.get(k)`");
+                return;
+            }
+        }
+        if (!made && slot && via_lent->arg_count == 1) {
+            Iron_MethodCallExpr *get = (Iron_MethodCallExpr *)cur;
+            const Iron_Type *lt = ((Iron_ExprNode *)get->object)->resolved_type;
+            if (lt && lt->kind == IRON_TYPE_RC) lt = lt->rc.inner;
+            made = ARENA_ALLOC(ctx->arena, Iron_IndexExpr);
+            if (made) {
+                memset(made, 0, sizeof(*made));
+                made->span = get->span;
+                made->kind = IRON_NODE_INDEX;
+                made->resolved_type = get->resolved_type;
+                made->object = get->object;
+                made->index = get->args[0];
+                made->unchecked = get->method && strcmp(get->method, "get_unchecked") == 0;
+                made->lent_get = get;
+                made->map_get = !lt || lt->kind != IRON_TYPE_ARRAY;
+                *slot = (Iron_Node *)made;
+            }
+        }
+        /* (the walk goes on in the node that is in the tree) */
+        slot = made ? &made->object : slot ? &((Iron_MethodCallExpr *)cur)->object : NULL;
         cur = via_lent->object;
         goto walk;
     }
@@ -14611,6 +14678,19 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     emit_error(ctx, IRON_ERR_TYPE_MISMATCH, idx_e->span, msg, NULL);
                 }
                 result = idx_e->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
+            if (idx_e->lent_get) {
+                /* Made of a `get` by check_mutating_receiver when this body
+                 * was checked before: checked as that call, with what is
+                 * in the tree now. */
+                Iron_MethodCallExpr *get = idx_e->lent_get;
+                get->object = idx_e->object;
+                get->args[0] = idx_e->index;
+                result = check_expr(ctx, (Iron_Node *)get);
+                idx_e->object = get->object;
+                idx_e->index = get->args[0];
+                idx_e->resolved_type = result;
                 break;
             }
             rc_list_unwrap_expr(ctx, &idx_e->object);

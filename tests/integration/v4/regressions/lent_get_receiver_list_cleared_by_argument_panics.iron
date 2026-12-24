@@ -1,0 +1,36 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- A method that does not change its receiver, called on what `get` lends of
+-- an element with a `nocopy` part, beside an argument that clears the list:
+-- the element is the receiver where the list keeps it, so the list is held
+-- for the call and the clear stops, where it used to free the element under
+-- the method (#1832, #2542).
+nocopy object Tok {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    drop {
+        println("drop tok {self.n}")
+    }
+}
+object E {
+    var name: String
+    var tok: Tok
+    init(i: Int) {
+        self.name = "element number {i} long enough for the heap"
+        self.tok = Tok(i)
+    }
+    readonly func peek(k: Int) -> Int {
+        return self.name.len() + k
+    }
+}
+func clear(var xs: [E]) -> Int {
+    xs.clear()
+    return 7
+}
+func main() {
+    var xs: [E] = []
+    xs.push(E(1))
+    val r = xs.get(0).peek(clear(xs))
+    println("{r} {xs.len()}")
+}

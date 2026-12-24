@@ -1,0 +1,27 @@
+-- A method that changes its receiver, called on what `get` lends of a list
+-- of interface values, given the same element as its argument: the receiver
+-- is the element where the list keeps it, and the argument reads the name
+-- as it is at the call (#1832, #2542). Under `--borrow-check=on|strict` the
+-- call is `E0377`.
+interface S {
+    func take_h(o: S) -> Int
+    readonly func text() -> String
+}
+object W impl S {
+    var name: String
+    init(i: Int) {
+        self.name = "worker number {i} long enough for the heap"
+    }
+    func take_h(o: S) -> Int {
+        self.name = "renamed worker long enough for the heap"
+        return o.text().len()
+    }
+    readonly func text() -> String {
+        return self.name
+    }
+}
+func main() {
+    var ss: [S] = [W(1), W(2)]
+    val n = ss.get(0).take_h(ss[0])
+    println("{n} {ss[0].text()}")
+}

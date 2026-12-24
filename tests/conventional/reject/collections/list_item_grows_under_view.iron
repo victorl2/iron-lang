@@ -1,0 +1,24 @@
+// expect: E0370 every build
+// A view of the items of the first batch is kept while the batch, reached
+// through `get`, grows: the view would read the buffer the list left.
+nocopy object Batch {
+    var items: [Int]
+
+    init() {
+        self.items = [1]
+    }
+
+    func add(k: Int) {
+        self.items.push(k)
+    }
+}
+
+func main() {
+    var batches: [Batch] = []
+    batches.push(Batch())
+    val first = batches[0].items.view()
+    for i in range(100) {
+        batches.get(0).add(i)
+    }
+    println("{first[0]}")
+}

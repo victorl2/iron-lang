@@ -4388,6 +4388,9 @@ static bool turn_counts(const Iron_ForStmt *fs) {
  * a list that lends its elements is that element (#2410). */
 static bool turn_own_element(const TurnWrites *t, const Iron_Node *place) {
     if (!place || !turn_counts(t->loop)) return false;
+    /* (a subscript made of a map's `get`: the values of a map are in one
+     * table the turns share, #1832) */
+    if (place->kind == IRON_NODE_INDEX && ((const Iron_IndexExpr *)place)->map_get) return false;
     const Iron_Node *index = place->kind == IRON_NODE_INDEX
                                  ? ((const Iron_IndexExpr *)place)->index
                                  : iron_ast_lent_item_index(place);

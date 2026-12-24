@@ -1,0 +1,25 @@
+// A method that changes its receiver, called on what `get` lends of a map
+// of interface values inside an interpolation, changes the value in the
+// map: each call sees the one before it (#1832).
+interface Handler {
+    func run() -> Int
+}
+object Adder impl Handler {
+    var total: Int
+    var log: String
+    init() {
+        self.total = 0
+        self.log = "a log long enough to live on the heap"
+    }
+    func run() -> Int {
+        self.total += 1
+        self.log = "a log long enough to live on the heap, run {self.total}"
+        return self.total
+    }
+}
+func main() {
+    var hm = Map[String, Handler]()
+    hm.put("a", Adder())
+    println("first {hm.get("a").run()} then {hm.get("a").run()}")
+    println("now {hm.get("a").run()}")
+}

@@ -1,0 +1,80 @@
+// A map of values that are lent (an interface value in each) is changed
+// value by value through `get`: over a snapshot of the keys, with the
+// result of a changing call on another value as the argument, and while a
+// loop runs over another map.
+func name(i: Int) -> String {
+    return "desk number {i} with a name long enough for the heap"
+}
+
+interface Strategy {
+    func on_bar(close: Int)
+    readonly func bars() -> Int
+}
+
+object Flat impl Strategy {
+    var seen: Int
+
+    init() {
+        self.seen = 0
+    }
+
+    func on_bar(close: Int) {
+        self.seen += 1
+    }
+
+    readonly func bars() -> Int {
+        return self.seen
+    }
+}
+
+object Desk {
+    var strategy: Strategy
+    var label: String
+    var n: Int
+
+    init(i: Int) {
+        self.strategy = Flat()
+        self.label = name(i)
+        self.n = i
+    }
+
+    func next() -> Int {
+        self.n += 1
+        self.label = name(self.n)
+        self.strategy.on_bar(self.n)
+        return self.n
+    }
+
+    func add(k: Int) {
+        self.n += k
+        self.label = name(self.n)
+    }
+}
+
+func main() {
+    var desks = Map[String, Desk]()
+    desks.put("a", Desk(0))
+    desks.put("b", Desk(10))
+    var limits = Map[String, Desk]()
+    limits.put("a", Desk(100))
+    limits.put("b", Desk(200))
+
+    for k in ["a", "b"] {
+        val n = desks.get(k).next()
+        println("{k} {n} {desks.get(k).label}")
+    }
+    for k in desks.keys() {
+        desks.get(k).add(2)
+    }
+    println("{desks.get("a").n} {desks.get("b").n}")
+
+    desks.get("a").add(desks.get("b").next())
+    println("{desks.get("a").n} {desks.get("b").n} {desks.get("b").strategy.bars()}")
+
+    var total = 0
+    for (k, limit) in limits {
+        desks.get(k).add(limit.n)
+        total += limit.label.len() + desks.get(k).n
+    }
+    println("{total} {desks.get("a").n} {desks.get("b").n}")
+}

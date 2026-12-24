@@ -3355,6 +3355,12 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
     typedef struct NAME { K *keys; V *vals; uint8_t *st; int64_t count; int64_t used; int64_t cap; } NAME;
 #define IRON_HMAP_FUNCS(NAME, K, V) \
     IRON_HT_FN uint8_t *NAME##_pin(const NAME *m) { iron_list_iter_pin(m->st); return m->st; } \
+    /* The pin of the round of a `for` over the map, whose value variable \
+     * has the bytes of a value: until it is let go a method does not \
+     * change a value where the table keeps it (NAME##_lend_ref_at). */ \
+    IRON_HT_FN uint8_t *NAME##_pin_lent(const NAME *m) { \
+        iron_list_iter_pin(m->vals); return (uint8_t *)m->vals; \
+    } \
     IRON_HT_FN NAME NAME##_create(void) { NAME m; iron_mem_set(&m, 0, sizeof m); return m; } \
     IRON_HT_FN int64_t NAME##_find(const NAME *m, const K *k) { \
         if (m->cap == 0) return -1; \
@@ -3405,6 +3411,12 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         int64_t at = NAME##_find(m, &key); \
         if (at < 0) iron_panic_key_missing(site_file, site_line); \
         return m->vals[at]; \
+    } \
+    IRON_HT_CHECK_FN V *NAME##_lend_ref_at(const NAME *m, K key, const char *site_file, int site_line) { \
+        IRON_LIST_PIN_CHECK(m->vals); \
+        int64_t at = NAME##_find(m, &key); \
+        if (at < 0) iron_panic_key_missing(site_file, site_line); \
+        return &m->vals[at]; \
     } \
     IRON_HT_FN V NAME##_get_or(const NAME *m, K key, V dflt) { \
         int64_t at = NAME##_find(m, &key); \

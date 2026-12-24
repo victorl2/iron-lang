@@ -1,0 +1,59 @@
+// A method that changes an element of a list a call returned runs on the
+// element in the list, and the list lives until the statement ends (#2543,
+// #1832): every `Res` is dropped once, after the statement. The element was
+// copied out of the list before: the list dropped it, the method ran on the
+// copy of an object already dropped, and the copy was dropped again.
+nocopy object Res {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func bump() -> Int {
+        self.n += 1
+        return self.n
+    }
+    drop { println("drop res {self.n}") }
+}
+
+object Pair {
+    var a: Res
+    var by: Map[String, Res]
+    init(i: Int) {
+        self.a = Res(i)
+        self.by = Map[String, Res]()
+        self.by.put("k", Res(i * 10))
+    }
+}
+
+func one() -> [Res] {
+    var r: [Res] = []
+    r.push(Res(5))
+    return r.take()
+}
+
+func two() -> [Res] {
+    var r: [Res] = []
+    r.push(Res(5))
+    r.push(Res(6))
+    return r.take()
+}
+
+func pairs() -> [Pair] {
+    var r: [Pair] = []
+    r.push(Pair(1))
+    return r.take()
+}
+
+func grid() -> [[Res]] {
+    var r: [[Res]] = []
+    r.push(two())
+    return r.take()
+}
+
+func main() {
+    val b = one()[0].bump()
+    println("b {b}")
+    println("get {two().get(1).bump()}")
+    println("nested {grid()[0][1].bump()}")
+    println("field {pairs()[0].a.bump()}")
+    println("map {pairs()[0].by.get("k").bump()}")
+    println("end")
+}

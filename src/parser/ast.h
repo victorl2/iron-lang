@@ -1223,6 +1223,17 @@ typedef struct {
     Iron_Node        **type_args;
     int                type_arg_count;
     bool               is_var_arg; /* given to a `var` parameter (see Iron_Ident) */
+    /* Written by typecheck.c and never by a program: the subscript stands
+     * for the `get` or `get_unchecked` in `lent_get`, whose value a method
+     * changes where the list or map keeps it (#1832). The analyses read
+     * it as an element of the collection. `unchecked`: a `get_unchecked`,
+     * not checked against the length. `map_get`: the collection is a map,
+     * which has no subscript: the lowering lowers the call, with the
+     * object and the key of this node. The call keeps the tree it was
+     * written with for the editor. */
+    Iron_MethodCallExpr *lent_get;
+    bool               unchecked;
+    bool               map_get;
 } Iron_IndexExpr;
 
 typedef struct {
@@ -1394,6 +1405,12 @@ void iron_ast_walk(Iron_Node *root, Iron_Visitor *v);
  * not resolved counts when it is spelled `name`. */
 struct Iron_Symbol;
 bool iron_ast_names_binding(Iron_Node *root, const struct Iron_Symbol *sym, const char *name);
+
+/* iron_ast_walk over the program as it is written: the `get` call a
+ * subscript was made of after the type check (Iron_IndexExpr.lent_get) is
+ * visited in place of the subscript, also by a walk a visitor starts.
+ * For the editor; the analyses read the subscript. */
+void iron_ast_walk_source(Iron_Node *root, Iron_Visitor *v);
 
 /* True when a type annotation names `Self` anywhere (`Self`, `Self?`,
  * `[Self]`, `Map[String, Self]`, `func(Self) -> Int`, ...). */

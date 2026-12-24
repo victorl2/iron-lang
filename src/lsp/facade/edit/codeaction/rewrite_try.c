@@ -285,7 +285,7 @@ static bool edited_document_checks(const Finder *f, size_t start, size_t end,
         TryAt t = { line, col, operand_kind, false };
         Iron_Visitor v = { .ctx = &t, .visit_node = try_at_visit, .post_visit = NULL };
         for (int i = 0; i < program->decl_count && !t.found; i++) {
-            if (program->decls[i]) iron_ast_walk(program->decls[i], &v);
+            if (program->decls[i]) iron_ast_walk_source(program->decls[i], &v);
         }
         ok = t.found;
     }
@@ -456,7 +456,7 @@ size_t ilsp_try_rewrites(const Iron_Program      *program,
             !ilsp_nav_same_file(d->span.filename, doc->uri, arena))
             continue;
         f->depth = 0;
-        iron_ast_walk(d, &v);
+        iron_ast_walk_source(d, &v);
     }
     size_t n = f->n;
     free(f);

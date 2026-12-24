@@ -1,0 +1,49 @@
+// expect: E0379
+// Order books by venue, each a list of levels, in a `var`: a task fills
+// one level, reached by one `get` after another, while the starter fills
+// the same level.
+nocopy object Ticket {
+    var id: Int
+    init(id: Int) {
+        self.id = id
+    }
+}
+
+object Level {
+    var price: Int
+    var filled: Int
+    var fills: [Int]
+    var last: Ticket
+
+    init(price: Int) {
+        self.price = price
+        self.filled = 0
+        self.fills = []
+        self.last = Ticket(0)
+    }
+
+    func fill(qty: Int) {
+        self.filled += qty
+        self.fills.push(qty)
+        self.last = Ticket(self.filled)
+    }
+}
+
+func main() {
+    var books = Map[String, [Level]]()
+    var levels: [Level] = []
+    levels.push(Level(100))
+    levels.push(Level(101))
+    books.put("nyse", levels.take())
+    val buys = spawn("buys") {
+        for i in range(100000) {
+            books.get("nyse").get(0).fill(1)
+        }
+        return 100000
+    }
+    for i in range(100000) {
+        books.get("nyse").get(0).fill(2)
+    }
+    val n = await buys
+    println("{n} buys, filled {books.get("nyse").get(0).filled}")
+}

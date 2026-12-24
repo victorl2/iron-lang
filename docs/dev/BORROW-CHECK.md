@@ -13693,6 +13693,81 @@ change is named at an element of `g`, one level above where it is).
 A default build accepts every one of these, as it accepts every program
 that only the hold of a view rejects: #2840.
 
+### A `get` under a changing method is an element of its collection (#1832)
+
+`xs.get(i).m()` and `m.get(k).m()`, with `m` a method that changes its
+receiver and a value that `get` lends (an interface value or a `nocopy`
+part in it, a `StringBuilder`, a `Box`), change the value where the list
+or the map keeps it. No rule was added for this. `check_mutating_receiver`
+(`typecheck.c`) replaces each such `get` or `get_unchecked` on the way to
+the receiver, as its walk passes it, by an `Iron_IndexExpr` that keeps
+the call (`lent_get`). Every pass after the type check then reads the
+place `xs[i]`: the element rules of the parallel `for` (E0208), the view
+in use (E0370), the thread rule (E0379, E0380), the operand rule. One
+`get` after another (`g.get(0).get(1).m()`) is replaced at each step.
+
+- *A map* has no subscript in the language. Its node says so (`map_get`):
+  the passes read an element of the map, and, as #2410 has it for the
+  call ("What `get` lends is a part of its collection"), what a map lends
+  is no step of a place and no turn's own element (`is_item` in
+  `concurrency.c`, `turn_own_element` in `borrow_threads.c`): the values
+  are in one table the turns share. `hir_lower.c` lowers the node as the
+  call it keeps, with the object and the key that are in the tree then,
+  and `mark_lent_receiver_place` (`hir_to_lir.c`) makes the call give the
+  address of the value in the table (`__hash.lend_ref`), which is pinned
+  for the statement as for any `get` that lends.
+- *Checked twice.* A program that uses a generic function has its bodies
+  checked once more. The INDEX case of `check_expr` checks a made node
+  as its call (with the operands of the node), and the walk of
+  `check_mutating_receiver` reads it as the `get` it stands for, so both
+  checks give one verdict and one set of messages.
+- *The editor* shows the program as it is written: `iron_ast_walk_source`
+  (`ast.c`) visits the call in place of the node made of it, and every
+  walk in `src/lsp` is that one (`lsp_lent_get_method`).
+- *A temporary.* The element a method changes is used in place also when
+  its list is a temporary (`mk()[0].m()`, `mk().get(0)[1].m()`): the
+  subscripts on the way to the receiver are marked (`index.lend_place`),
+  count as places (`iron_hir_expr_is_place`), and the list lives until
+  the statement ends. A copy taken out of the list shared the `nocopy`
+  parts the list then dropped, and the method dropped them again; main
+  did so for the subscript form.
+- *The turns of a parallel `for`.* #2410 reads `xs.get(i)` of a list that
+  lends its elements as the place `xs[i]`. The element rule
+  (`turn_elements_visit`, `concurrency.c`) reads the `get(i)` and
+  `get_unchecked(i)` of any other list as that place too, for a use: a
+  turn that writes `xs[i]` may read `xs.get(i)`, and `xs.get(0)` beside
+  such a write is E0208 like `xs[0]`.
+- *W0604.* A `spawn` body that changes a value through such a node is a
+  write of the collection (`through_lent_get`).
+- *The value variable of a loop over the map.* The variable of
+  `for (k, v) in m` is given the bytes of the value (`__hash.lend`), not
+  its address, and nothing keeps what they name (the list form keeps the
+  parts of the element for the round; an arm of a `match` holds its
+  payload; a loop over a list in the value pins that list). A method
+  that changed a value of that table in place would release it. The
+  `get` of the round (`round_value`) pins the values of the table beside
+  the table itself (`__hash.pin_lent`, on `vals`; the table's own pin is
+  on `st`), and `lend_ref_at` looks at that pin before it gives the
+  address: the call stops with the panic of a pinned list. Every other
+  pin of a map is on the table only, so `m.get(a).add(m.get(b).next())`
+  runs, and so does a changing call in an arm of `match m.get(k).state`.
+  In the body of a loop over a map the type checker knows as the one of
+  the loop (a local, a parameter) the call is E0346
+  (`check_mutating_receiver`, beside the loop's `iterables`). The value
+  pin is not removed by the pass that removes the table's pin when
+  nothing changes the table.
+
+Not closed here: a `for` over a map that lends its values, with a value
+of the map changed in its body through a function, a closure or a map
+named by a field, and a `for` over a part of what a map's `get` lends
+with the map's value changed in its body (`for x in m.get(k).items {
+m.get(k).grow() }`), are accepted in the checked modes and stop at run
+time; the list form is E0377. A turn may not change a part of its own
+element, whatever the form (`maps[i].get(k).m()` is E0208 like
+`xs[i].f.m()`, #2649). A method on an interface value in a global
+is no write of the global for the thread rule, whatever the form (#2445,
+#2603).
+
 ### Globals of a library in its consumers (#1612)
 
 A stub declares the `pub` globals of its library, so a consumer names

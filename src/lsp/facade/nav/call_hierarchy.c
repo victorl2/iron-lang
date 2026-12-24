@@ -152,11 +152,11 @@ static bool may_call(const IronLsp_IndexEntry *entry, const Iron_Node *target) {
     CallProbe probe = {.program = entry->program, .name = callable_name(target)};
     if (target->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)target)->is_static)
         probe.static_owner = ((const Iron_MethodDecl *)target)->type_name;
-    Iron_Visitor visitor = {.ctx = &probe, .visit_node = probe_call};
+    Iron_Visitor visitor = {.ctx = &probe, .visit_node = probe_call };
     for (int i = 0; i < entry->program->decl_count && !probe.found; i++) {
         Iron_Node *d = entry->program->decls[i];
         if (callable_name(d) && d->span.filename && !strcmp(d->span.filename, entry->canonical_path))
-            iron_ast_walk(d, &visitor);
+            iron_ast_walk_source(d, &visitor);
     }
     return probe.found;
 }
@@ -228,7 +228,7 @@ yyjson_mut_val *ilsp_call_hierarchy(IronLsp_Server *server, const char *method, 
                 q.caller = p->decls[j];
                 if (callable_name(q.caller) && q.caller->span.filename &&
                     strcmp(q.caller->span.filename, e->canonical_path) == 0)
-                    iron_ast_walk(q.caller, &visitor);
+                    iron_ast_walk_source(q.caller, &visitor);
             }
             hmfree(q.groups);
             iron_arena_free(&candidate);
@@ -236,7 +236,7 @@ yyjson_mut_val *ilsp_call_hierarchy(IronLsp_Server *server, const char *method, 
         free(paths);
     } else {
         q.caller = q.selected;
-        iron_ast_walk(q.selected, &visitor);
+        iron_ast_walk_source(q.selected, &visitor);
     }
     hmfree(q.groups);
     return q.result;

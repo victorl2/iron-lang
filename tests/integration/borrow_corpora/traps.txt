@@ -107,6 +107,7 @@ tests/integration/v4/regressions/interface_replaced_by_own_method.iron | in-use 
 tests/integration/v4/regressions/interface_replaced_by_own_method_callee.iron | in-use | missed: checker-gap
 tests/integration/v4/regressions/keeper_runs_list_change.iron | list-changed | E0377
 tests/integration/v4/regressions/keeper_runs_reset.iron | stale | E0376
+tests/integration/v4/regressions/lent_get_receiver_list_cleared_by_argument_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/list_elem_auto_address.iron | list-changed | E0377
 tests/integration/v4/regressions/list_elem_ptr_escape_stale.iron | stale | E0376
 tests/integration/v4/regressions/list_elem_ptr_global.iron | list-changed | E0377
@@ -116,6 +117,7 @@ tests/integration/v4/regressions/list_elem_receiver_grow.iron | list-changed | E
 tests/integration/v4/regressions/list_held_through_pointer_field.iron | list-changed | E0377
 tests/integration/v4/regressions/list_held_through_var_pointer_field.iron | list-changed | E0377
 tests/integration/v4/regressions/map_lend_field_payload_match_panics.iron | list-changed | E0377
+tests/integration/v4/regressions/map_loop_value_changed_by_method_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/nocopy_enum_value_lend_field_match_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/nocopy_enum_value_lend_match_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/nocopy_list_value_lend_call_panics.iron | list-changed | E0377

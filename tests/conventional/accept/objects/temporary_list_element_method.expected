@@ -1,0 +1,15 @@
+drop res 6
+b 6
+get 7
+drop res 5
+drop res 7
+nested 7
+drop res 5
+drop res 7
+field 2
+drop res 10
+drop res 2
+map 11
+drop res 11
+drop res 1
+end

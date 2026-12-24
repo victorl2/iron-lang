@@ -1,0 +1,31 @@
+// A method that changes an element of an array of fixed size inside a value
+// a map lends runs on that element in the table (#1832; the program of the
+// comment of 2026-12-22 on #2655). Run on a copy, the method released the
+// string the table still held, and the next read was of freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+interface Shape {
+    readonly func label() -> String
+    func rename(i: Int)
+}
+
+object Circle impl Shape {
+    var tag: String
+    init(i: Int) { self.tag = name(i) }
+    readonly func label() -> String { return self.tag.upper() }
+    func rename(i: Int) { self.tag = name(i) }
+}
+
+object Shelf {
+    var xs: [Shape; 3]
+    init(b: Int) { self.xs = [Circle(b + 1), Circle(b + 2), Circle(b + 3)] }
+}
+
+var m: Map[String, Shelf] = Map()
+
+func main() {
+    m.put("a", Shelf(0))
+    m.get("a").xs[0].rename(50)
+    println(m.get("a").xs[0].label())
+    println(m.get("a").xs[1].label())
+}

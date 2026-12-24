@@ -67,13 +67,13 @@ static inline void ilsp_nav_walk_type_inner(Iron_Node *type_annotation, Iron_Vis
     Iron_Node *single[] = { ta->pointer_pointee, ta->rc_inner, ta->weak_rc_inner,
                             ta->array_elem_ann, ta->func_return };
     for (size_t i = 0; i < sizeof(single) / sizeof(single[0]); i++) {
-        if (single[i]) iron_ast_walk(single[i], v);
+        if (single[i]) iron_ast_walk_source(single[i], v);
     }
     for (int i = 0; ta->func_params && i < ta->func_param_count; i++) {
-        if (ta->func_params[i]) iron_ast_walk(ta->func_params[i], v);
+        if (ta->func_params[i]) iron_ast_walk_source(ta->func_params[i], v);
     }
     for (int i = 0; ta->tuple_elems && i < ta->tuple_elem_count; i++) {
-        if (ta->tuple_elems[i]) iron_ast_walk(ta->tuple_elems[i], v);
+        if (ta->tuple_elems[i]) iron_ast_walk_source(ta->tuple_elems[i], v);
     }
 }
 
