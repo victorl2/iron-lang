@@ -2244,6 +2244,20 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 3000
             PASS_REGULAR_EXPRESSION "bounded_pin_matrix (OK|SKIPPED)")
     endif()
+    # `set` and `set_unchecked` replace an element as `xs[i] = v` does on
+    # an array of fixed size, a bounded vector and a list (#2373): every
+    # kind of element, the replaced one released once and at the same
+    # point, under valgrind where it is installed.
+    if(NOT WIN32)
+        add_test(
+            NAME test_element_set_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/element_set_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_element_set_matrix PROPERTIES
+            LABELS "integration;codegen;memcheck" PROCESSORS 4 TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "element_set_matrix OK")
+    endif()
     # Elements of a bounded vector shifted or handed out under a reader
     # that holds one by its address (#2045): every sequence of one or two
     # operations against each kind of reader, the output a model predicts

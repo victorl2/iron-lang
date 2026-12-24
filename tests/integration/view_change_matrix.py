@@ -54,8 +54,6 @@ OPS = {
 HELD = {}
 for _row in ("fixed", "bounded"):
     HELD[(_row, "free", "")] = "#2442"   # passes check, fails in the C compiler
-    for _op in ("set", "set_unchecked"):
-        HELD[(_row, _op, "String")] = "#2373"   # the replaced element leaks
 NOT_FIXED = {"push", "pop", "insert", "remove", "clear", "take"}   # they change the length
 NOT_BOUNDED = {"take"}                                              # E0211: a plain value
 

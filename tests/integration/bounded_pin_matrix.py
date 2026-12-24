@@ -51,6 +51,7 @@ that is in the second slot when it reads.
           wholelong what the vector lies in is replaced by a value
                     whose vector has two elements                    runs
           value     the element is assigned another value            runs
+          valueset  the same with set(1, v) (#2373)                  runs
           push      push                                             runs
           other     another vector of the same type is cleared       runs
           none      nothing                                          runs
@@ -82,14 +83,14 @@ INDEX_MESSAGE = 'index out of bounds'
 PLACES = ('global', 'field', 'selffield', 'elem', 'nested', 'optional')
 USES = ('recv', 'vararg', 'part', 'ptr', 'optptr', 'later', 'recvlater')
 STOPS = ('pop2', 'clear', 'remove2', 'poppush', 'empty', 'short', 'whole', 'outer', 'null')
-RUNS = ('pop1', 'removeit', 'before', 'insert', 'reverse', 'long', 'wholelong', 'value', 'push',
-        'other', 'none', 'after')
+RUNS = ('pop1', 'removeit', 'before', 'insert', 'reverse', 'long', 'wholelong', 'value', 'valueset',
+        'push', 'other', 'none', 'after')
 CHANGES = STOPS + RUNS
 KINDS = ('plain', 'owning')
 TEXT = 'name number long enough for the heap: '
 # The number of the element in the second slot once the change is made.
 SLOT = {'pop1': 4, 'removeit': 5, 'before': 5, 'insert': 3, 'reverse': 4, 'long': 8, 'wholelong': 8,
-        'value': 10, 'push': 4, 'other': 4, 'none': 4, 'after': 4}
+        'value': 10, 'valueset': 10, 'push': 4, 'other': 4, 'none': 4, 'after': 4}
 
 
 def program(place, use, change, kind):
@@ -191,6 +192,7 @@ def program(place, use, change, kind):
                 'insert': 'val fresh = Part(9)',
                 'long': 'val fresh: [Part; <=4] = [Part(7), Part(8)]',
                 'value': 'val fresh = Part(10)',
+                'valueset': 'val fresh = Part(10)',
                 'push': 'val fresh = Part(6)'}.get(change)
 
     def steps(v, other):
@@ -208,6 +210,7 @@ def program(place, use, change, kind):
                 'reverse': [f'{v}.reverse()'],
                 'long': [f'{v} = fresh'],
                 'value': [f'{v}[1] = fresh.copy()'],
+                'valueset': [f'{v}.set(1, fresh.copy())'],
                 'push': [f'{v}.push(fresh.copy())'],
                 'other': [f'{other}.clear()'],
                 'none': [], 'after': []}.get(change)

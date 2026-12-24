@@ -962,6 +962,21 @@ scenario('list_replace', '''
     return xs.len() + use(xs[1])
 ''', when=listable)
 
+# An element of an array of fixed size and of a bounded vector replaced
+# with an index, with `set` and with `set_unchecked`: the vector owns what
+# it is given and releases the element it replaces (#2373).
+scenario('inline_replace', '''
+    var xs: [$T; 2] = [mk(i), mk(i + 1)]
+    xs[0] = mk(i + 2)
+    xs.set(1, mk(i + 3))
+    xs.set_unchecked(0, mk(i + 4))
+    var bv: [$T; <=3] = [mk(i), mk(i + 1)]
+    bv.set(0, mk(i + 5))
+    bv.set_unchecked(1, mk(i + 6))
+    bv.set(0, $DUP(xs[1]))
+    return xs.len() + bv.len() + use(xs[0]) + use(bv[0]) + use(bv[1])
+''', when=listable)
+
 # An element handed to a `var` parameter is replaced where it is. For a
 # list of interface values the new element can be of another implementor,
 # which moves it between the list's per-type arrays (#2114). An element
