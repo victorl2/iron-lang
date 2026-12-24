@@ -888,6 +888,27 @@ bool iron_hir_map_get_lends(const IronHIR_Expr *e) {
            iron_type_map_value_lends(t->object.elem2);
 }
 
+bool iron_hir_index_lends(const IronHIR_Expr *e) {
+    if (!e || e->kind != IRON_HIR_EXPR_INDEX || !e->index.array || !e->type) return false;
+    const Iron_Type *lt = e->index.array->type;
+    if (!lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size >= 0 || lt->array.is_bounded)
+        return false;
+    /* The list itself is what an expression made. A list that is a part of
+     * a temporary (`make().items[1]`, `mkf()[1][0]`) lies in the bytes of
+     * that temporary, which is kept as a whole for the statement
+     * (place_temp_root in hir_to_lir.c, #2655); one that is a part of an
+     * element is where that element is. */
+    IronHIR_ExprKind ak = e->index.array->kind;
+    if (ak == IRON_HIR_EXPR_FIELD_ACCESS || ak == IRON_HIR_EXPR_INDEX || ak == IRON_HIR_EXPR_CAST)
+        return false;
+    /* A list of interface values in the list is not copied either: it was
+     * handed out with nothing to release it or the list it is in. */
+    if (e->type->kind == IRON_TYPE_ARRAY && e->type->array.size < 0 && !e->type->array.is_bounded &&
+        e->type->array.elem && e->type->array.elem->kind == IRON_TYPE_INTERFACE)
+        return true;
+    return iron_type_held_nocopy_part(e->type) != NULL;
+}
+
 /* A match subject, or the receiver of an expect() that moves, whose value
  * nothing else owns: a call, an await or an
  * enum construction, or a field or element read off one (`wrap().res`,
@@ -906,6 +927,7 @@ bool iron_hir_expr_is_owned_temporary(const IronHIR_Expr *e) {
             ((e->kind == IRON_HIR_EXPR_FIELD_ACCESS && base->type->kind == IRON_TYPE_PTR) ||
              (e->kind == IRON_HIR_EXPR_INDEX && base->type->kind == IRON_TYPE_VIEW)))
             return false;
+        if (iron_hir_index_lends(e)) return false;   /* lent where the list keeps it */
         e = base;
     }
     if (!e) return false;
@@ -943,9 +965,22 @@ bool iron_hir_scope_map_loans(IronHIR_Expr *e) {
     bool any = false;
     while (e) {
         if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
-        else if (e->kind == IRON_HIR_EXPR_INDEX) e = e->index.array;
-        else if (e->kind == IRON_HIR_EXPR_METHOD_CALL && iron_hir_expr_is_borrowed_elem(e)) {
+        else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            if (iron_hir_index_lends(e) && !iron_hir_expr_is_place(e->index.array)) {
+                e->index.scoped_loan = true;
+                any = true;
+            }
+            e = e->index.array;
+        } else if (e->kind == IRON_HIR_EXPR_METHOD_CALL && iron_hir_expr_is_borrowed_elem(e)) {
             if (iron_hir_map_get_lends(e)) {
+                e->method_call.scoped_loan = true;
+                any = true;
+            } else if (e->method_call.object && e->method_call.object->type &&
+                       e->method_call.object->type->kind == IRON_TYPE_ARRAY &&
+                       !iron_hir_expr_is_place(e->method_call.object)) {
+                /* The element of a list that is a temporary
+                 * (`for s in mk().get(0).names`): the list is kept for the
+                 * same scope (#2550). */
                 e->method_call.scoped_loan = true;
                 any = true;
             }
@@ -980,6 +1015,9 @@ bool iron_hir_expr_is_place(const IronHIR_Expr *e) {
         /* The element a method changes where a temporary list keeps it:
          * the lowering keeps the list until the statement ends (#1832). */
         if (e->kind == IRON_HIR_EXPR_INDEX && e->index.lend_place) return true;
+        /* An element that cannot be copied, of a list that is a temporary:
+         * the lowering keeps the list as well (#2550). */
+        if (iron_hir_index_lends(e)) return true;
         e = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
           : e->kind == IRON_HIR_EXPR_INDEX        ? e->index.array
                                                    : e->cast.value;
