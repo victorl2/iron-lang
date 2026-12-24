@@ -6,28 +6,9 @@
 #
 # program<TAB>label<TAB>cause
 #
-# nvrtc-builtins   #2835: the kernel is compiled on the device at first use
-#                  and the CUDA package lacks libnvrtc-builtins.so.13.2
-#                  (as the same cause in gpu/cuda_gaps.txt).
 # no-cuda-kernel   LibTorch 2.15.0 has no CUDA kernel for the step: a
 #                  matrix product of integers ("addmm_cuda" not
 #                  implemented for 'Int'); native C++ raises the same.
-dtypes	BFloat16 prod	nvrtc-builtins
-dtypes	Bool prod	nvrtc-builtins
-dtypes	Complex128 prod	nvrtc-builtins
-dtypes	Complex64 prod	nvrtc-builtins
-dtypes	Float16 prod	nvrtc-builtins
-dtypes	Float32 prod	nvrtc-builtins
-dtypes	Float64 prod	nvrtc-builtins
-dtypes	Int16 prod	nvrtc-builtins
-dtypes	Int32 prod	nvrtc-builtins
-dtypes	Int64 prod	nvrtc-builtins
-dtypes	Int8 prod	nvrtc-builtins
-dtypes	UInt8 prod	nvrtc-builtins
-dtypes	Complex128 abs	nvrtc-builtins
-dtypes	Complex128 neg	nvrtc-builtins
-dtypes	Complex64 abs	nvrtc-builtins
-dtypes	Complex64 neg	nvrtc-builtins
 dtypes	Int16 matmul	no-cuda-kernel
 dtypes	Int32 matmul	no-cuda-kernel
 dtypes	Int64 matmul	no-cuda-kernel

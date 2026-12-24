@@ -99,6 +99,31 @@ struct CallbackError : std::exception {
     const char *what() const noexcept override { return text.c_str(); }
 };
 
+// LibTorch compiles the CUDA kernel of some operators on the device at
+// their first use, through NVRTC (prod, det, lgamma, the special
+// functions), and when NVRTC fails it raises the whole source of the
+// kernel, 12 to 34 kB, followed by NVRTC's own lines. Only NVRTC's lines
+// cross (#2835), and when they name libnvrtc-builtins, which LibTorch's
+// archive does not hold and the CUDA package installs beside libnvrtc,
+// the message says how to find out whether the package has it, how to
+// repair the package, and what a sanitizer build needs (a sanitizer's
+// dlopen searches from the program, not from libnvrtc). Any other
+// message crosses as it is.
+inline std::string without_kernel_source(const char *what) {
+    std::string text(what ? what : "");
+    size_t at = text.find("\nnvrtc: error: ");
+    if (at == std::string::npos) return text;
+    std::string log = text.substr(at + 1);
+    while (!log.empty() && (log.back() == '\n' || log.back() == ' ')) log.pop_back();
+    std::string out = "LibTorch compiles the CUDA kernel of this operator on the device at its first use, "
+                      "and NVRTC could not compile it:\n" + log;
+    if (log.find("libnvrtc-builtins") != std::string::npos)
+        out += "\nThe CUDA package installs that library beside libnvrtc: `iron ml status` says whether it "
+               "is there, and `iron ml install --force` reinstalls the package. A program built with a "
+               "sanitizer finds it only with the package's libtorch/lib on LD_LIBRARY_PATH";
+    return out;
+}
+
 template <typename F>
 IronMlStatus guarded(char **message, F &&body) {
     if (message) *message = nullptr;
@@ -118,11 +143,11 @@ IronMlStatus guarded(char **message, F &&body) {
     } catch (const c10::OutOfMemoryError &e) {
         return fail(message, IRON_ML_ERR_OUT_OF_MEMORY, e.what_without_backtrace());
     } catch (const c10::Error &e) {
-        return fail(message, IRON_ML_ERR_TORCH, e.what_without_backtrace());
+        return fail(message, IRON_ML_ERR_TORCH, without_kernel_source(e.what_without_backtrace()));
     } catch (const std::bad_alloc &) {
         return fail(message, IRON_ML_ERR_OUT_OF_MEMORY, "out of memory");
     } catch (const std::exception &e) {
-        return fail(message, IRON_ML_ERR_BACKEND, e.what());
+        return fail(message, IRON_ML_ERR_BACKEND, without_kernel_source(e.what()));
     } catch (...) {
         return fail(message, IRON_ML_ERR_BACKEND, "unknown exception in the ml backend");
     }

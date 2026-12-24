@@ -9,3 +9,8 @@
 # from memory the bridge or the Iron side allocated.
 leak:libgomp.so
 leak:mm_set_tinfo
+# The same block reached through MKL's per-thread thread count
+# (pthread_setspecific called by mkl_serv_set_num_threads_local in
+# libtorch_cpu.so): seen once, 512 bytes, in the CPU training run of
+# repro.iron on 2026-12-24, in one of three runs of the step that day.
+leak:mkl_serv_set_num_threads_local

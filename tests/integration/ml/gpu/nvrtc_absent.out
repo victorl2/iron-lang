@@ -1,0 +1,57 @@
+prod: Torch, under 600 bytes: true, names the library and how to install it: true
+prod over a dimension: Torch, under 600 bytes: true, names the library and how to install it: true
+prod, Float64: Torch, under 600 bytes: true, names the library and how to install it: true
+det: Torch, under 600 bytes: true, names the library and how to install it: true
+logdet: Torch, under 600 bytes: true, names the library and how to install it: true
+slogdet: Torch, under 600 bytes: true, names the library and how to install it: true
+linalg_det: Torch, under 600 bytes: true, names the library and how to install it: true
+linalg_slogdet: Torch, under 600 bytes: true, names the library and how to install it: true
+det, Float64: Torch, under 600 bytes: true, names the library and how to install it: true
+lgamma: Torch, under 600 bytes: true, names the library and how to install it: true
+lgamma, Float64: Torch, under 600 bytes: true, names the library and how to install it: true
+mvlgamma: Torch, under 600 bytes: true, names the library and how to install it: true
+digamma: Torch, under 600 bytes: true, names the library and how to install it: true
+polygamma: Torch, under 600 bytes: true, names the library and how to install it: true
+special_gammaln: Torch, under 600 bytes: true, names the library and how to install it: true
+special_multigammaln: Torch, under 600 bytes: true, names the library and how to install it: true
+special_psi: Torch, under 600 bytes: true, names the library and how to install it: true
+special_zeta: Torch, under 600 bytes: true, names the library and how to install it: true
+erfc: Torch, under 600 bytes: true, names the library and how to install it: true
+erfinv: Torch, under 600 bytes: true, names the library and how to install it: true
+special_erfcx: Torch, under 600 bytes: true, names the library and how to install it: true
+special_ndtri: Torch, under 600 bytes: true, names the library and how to install it: true
+special_log_ndtr: Torch, under 600 bytes: true, names the library and how to install it: true
+special_entr: Torch, under 600 bytes: true, names the library and how to install it: true
+exp2: Torch, under 600 bytes: true, names the library and how to install it: true
+exp2, Float64: Torch, under 600 bytes: true, names the library and how to install it: true
+sinc: Torch, under 600 bytes: true, names the library and how to install it: true
+i0: Torch, under 600 bytes: true, names the library and how to install it: true
+special_i0e: Torch, under 600 bytes: true, names the library and how to install it: true
+special_i1: Torch, under 600 bytes: true, names the library and how to install it: true
+special_i1e: Torch, under 600 bytes: true, names the library and how to install it: true
+special_airy_ai: Torch, under 600 bytes: true, names the library and how to install it: true
+special_bessel_j0: Torch, under 600 bytes: true, names the library and how to install it: true
+special_bessel_j1: Torch, under 600 bytes: true, names the library and how to install it: true
+special_bessel_y0: Torch, under 600 bytes: true, names the library and how to install it: true
+special_bessel_y1: Torch, under 600 bytes: true, names the library and how to install it: true
+special_modified_bessel_i0: Torch, under 600 bytes: true, names the library and how to install it: true
+special_modified_bessel_i1: Torch, under 600 bytes: true, names the library and how to install it: true
+special_modified_bessel_k0: Torch, under 600 bytes: true, names the library and how to install it: true
+special_modified_bessel_k1: Torch, under 600 bytes: true, names the library and how to install it: true
+special_scaled_modified_bessel_k0: Torch, under 600 bytes: true, names the library and how to install it: true
+special_scaled_modified_bessel_k1: Torch, under 600 bytes: true, names the library and how to install it: true
+special_spherical_bessel_j0: Torch, under 600 bytes: true, names the library and how to install it: true
+special_chebyshev_polynomial_t: Torch, under 600 bytes: true, names the library and how to install it: true
+special_chebyshev_polynomial_u: Torch, under 600 bytes: true, names the library and how to install it: true
+special_chebyshev_polynomial_v: Torch, under 600 bytes: true, names the library and how to install it: true
+special_chebyshev_polynomial_w: Torch, under 600 bytes: true, names the library and how to install it: true
+special_shifted_chebyshev_polynomial_t: Torch, under 600 bytes: true, names the library and how to install it: true
+special_hermite_polynomial_h: Torch, under 600 bytes: true, names the library and how to install it: true
+special_hermite_polynomial_he: Torch, under 600 bytes: true, names the library and how to install it: true
+special_laguerre_polynomial_l: Torch, under 600 bytes: true, names the library and how to install it: true
+special_legendre_polynomial_p: Torch, under 600 bytes: true, names the library and how to install it: true
+kaiser_window: Torch, under 600 bytes: true, names the library and how to install it: true
+backward through lgamma: Torch, under 600 bytes: true, names the library and how to install it: true
+ok   exp (compiled ahead): within 0.000005 of the cpu
+ok   sum (compiled ahead): within 0.000005 of the cpu
+the process goes on: done

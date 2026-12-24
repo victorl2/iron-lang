@@ -305,7 +305,6 @@ INVENTORY_HEADER = """# The LibTorch operator inventory of the ml module (#1100)
 #                  cuda:0 and on the CPU (only an error path is checked)
 #   unrun          a case has no record of a run on cuda:0 yet
 #   CAUSE is a word of tests/integration/ml/gpu/cuda_gaps.txt:
-#   nvrtc-builtins (#2835, the CUDA package lacks a library),
 #   no-cuda-kernel (upstream has none), cpu-generator (the case gives a
 #   CPU generator to a factory on the device).
 # Totals: {totals}
