@@ -204,6 +204,11 @@ typedef struct {
      * (`$match_hold`, #2033), each with the read of its element
      * (emit_note_held_elements) */
     struct { IronLIR_ValueId key; IronLIR_ValueId value; } *held_split_keys;
+    /* the keys of the holds whose place is reached through a pointer that
+     * may be a descriptor of the place (a `var` parameter of interface
+     * type, a captured one), each with that place (#2585;
+     * emit_note_held_refs) */
+    struct { IronLIR_ValueId key; IronLIR_ValueId value; } *held_ref_keys;
     /* Set by a branch emitter just before it emits `if (cond)`: the top
      * comparison of cond may skip its own parentheses (they would read
      * `if ((a == b))`, -Wparentheses-equality). Consumed on entry to
@@ -461,6 +466,14 @@ void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take);
  * pointer, itself or in an interface value it holds by value: the callee
  * of a held call is then given the key of the hold, not the place. */
 bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it);
+/* Is `place` a pointer to an interface value that may be a descriptor of
+ * the place instead (#2585): the slot of a parameter given by reference
+ * (also the view of a type match arm, whose subject may be one), or a
+ * variable the lambda `fn` captured by reference? A `var` parameter is
+ * given the list and the position of an element of a list of interface
+ * values (IRON_IFACE_ROW), or the object of a concrete type it was bound
+ * to (IRON_IFACE_REF). */
+bool emit_place_may_be_iface_ref(IronLIR_Func *fn, IronLIR_ValueId place);
 /* Whether a value of type `t` holds, by value, a part that the keep of a
  * lent value neither retains nor pins and whose release runs code or gives
  * a resource back (a lock, a channel, a file, a `nocopy` object other than

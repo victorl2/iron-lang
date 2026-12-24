@@ -1,0 +1,36 @@
+-- #2585 (#2587): as changed_interface_nocopy_var_row with an implementor
+-- that owns memory. The callee read the String after `close()` had
+-- released it (6 invalid reads and an invalid free under valgrind).
+nocopy object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+}
+interface Link {
+    readonly func state() -> String
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+    readonly func state() -> String { return self.c.name }
+    func close() { self.c.name = "closed {self.c.name}" }
+}
+object Udp impl Link {
+    var n: Int
+    init() { self.n = 0 }
+    readonly func state() -> String { return "udp {self.n}" }
+    func close() { self.n = self.n + 1 }
+}
+func use(l: Link, f: func() -> Void) -> String {
+    f()
+    return l.state()
+}
+func inner(var l: Link) -> String {
+    return use(l, func() { l.close() })
+}
+func main() {
+    var xs: [Link] = [Udp(), Tcp(1)]
+    println("before")
+    println(inner(xs[1]))
+    println("not reached")
+}

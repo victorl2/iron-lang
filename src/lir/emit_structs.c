@@ -2674,6 +2674,13 @@ void emit_settle_lent_holds(EmitCtx *ctx) {
                     if (kit && kit->kind == IRON_TYPE_INTERFACE && kit->interface.decl &&
                         iface_needs_glue(ctx, kit, false) && emit_iface_lent_takes(ctx, kit))
                         continue;
+                    /* A place that may be a descriptor (#2585): the
+                     * operation is given the key, which holds the value
+                     * behind the descriptor with what it owns kept. */
+                    if (kit && kit == kt && kit->kind == IRON_TYPE_INTERFACE && kit->interface.decl &&
+                        iface_needs_glue(ctx, kit, false) &&
+                        emit_place_may_be_iface_ref(fn, in->call.args[0]))
+                        continue;
                 }
                 iron_lir_hold_yield_place(fn, in);
             }

@@ -1,0 +1,40 @@
+-- #2585: an element of a list of interface values is given to a `var`
+-- parameter, which is the list and the position and not an interface
+-- value, and the function lends it on by value. The keep recorded the
+-- bytes of that descriptor, so the callee read the connection as usable
+-- after the lambda had closed it where the list keeps it.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+object Udp impl Link {
+    var up: Bool
+    init() { self.up = true }
+    readonly func usable() -> Bool { return self.up }
+    func close() { self.up = false }
+}
+func use(l: Link, f: func() -> Void) -> Bool {
+    f()
+    return l.usable()
+}
+func inner(var l: Link) -> Bool {
+    return use(l, func() { l.close() })
+}
+func main() {
+    var xs: [Link] = [Udp(), Tcp()]
+    println("before")
+    println("{inner(xs[1])}")
+    println("not reached")
+}

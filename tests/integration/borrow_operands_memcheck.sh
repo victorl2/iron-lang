@@ -123,6 +123,15 @@
 #       the same call that changes the value, a plain part beside
 #       the object (an element of an array of fixed size assigned, an
 #       element taken out of a bounded vector).
+#       changed_interface_nocopy_var_row, _var_row_owning, _var_concrete,
+#       changed_interface_list_var_row (#2585; the other shapes are in
+#       var_iface_ref/matrix.py): the value is a `var` parameter that was given a
+#       descriptor of its place (an element of a list of interface
+#       values by its position, an object of the implementor's type) and
+#       is lent on by value from there; the keep recorded the descriptor.
+#       kept_interface_var_ref_lent, kept_interface_var_ref_lambda: what
+#       goes on running, and a lambda that reads and assigns the captured
+#       parameter.
 #       kept_interface_nocopy_changed_elsewhere: what goes on running (a
 #       large value read where it is kept, an implementor without such a
 #       part, a change after the call or of another value, the whole

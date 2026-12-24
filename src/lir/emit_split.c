@@ -95,6 +95,31 @@ static void note_held_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *cal
     shput(ctx->iface_elem_held, name, true);
 }
 
+/* The hold of an interface value lent to an operation whose place is a
+ * `var` parameter, or a variable a lambda captured by reference (#2585):
+ * the place may be an element of a list of interface values given by its
+ * position, and the hold is then on the element's entry in the order of
+ * the list (emit_c.c, `<I>_lent_ref_place`), where an assignment of the
+ * element parks it. */
+static void note_held_ref(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call) {
+    if (call->kind != IRON_LIR_CALL || call->call.func_decl ||
+        (call->call.arg_count != 2 && call->call.arg_count != 3) ||
+        (size_t)call->call.func_ptr >= (size_t)arrlen(fn->value_table))
+        return;
+    IronLIR_Instr *ref = fn->value_table[call->call.func_ptr];
+    if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
+        strcmp(ref->func_ref.func_name, "$match_hold") != 0 ||
+        (size_t)call->call.args[0] >= (size_t)arrlen(fn->value_table))
+        return;
+    if (!emit_place_may_be_iface_ref(fn, call->call.args[0]) ||
+        (size_t)call->call.args[1] >= (size_t)arrlen(fn->value_table))
+        return;
+    IronLIR_Instr *key = fn->value_table[call->call.args[1]];
+    Iron_Type *t = key && key->kind == IRON_LIR_ALLOCA ? key->alloca.alloc_type : NULL;
+    if (!t || t->kind != IRON_TYPE_INTERFACE || !t->interface.decl) return;
+    shput(ctx->iface_elem_held, emit_mangle_name(t->interface.decl->name, ctx->arena), true);
+}
+
 /* An element of a list of interface values held for a round of the `for`
  * loop over the list (`$round_hold(element, key, variable)`, #2218): the hold is on
  * the element's entry in the order of the list, where an assignment of
@@ -170,6 +195,7 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
                     note_lent_element(ctx, fn, in2->addr_of.target);
                 note_viewed_element(ctx, fn, in2);
                 note_held_element(ctx, fn, in2);
+                note_held_ref(ctx, fn, in2);
                 note_round_element(ctx, fn, in2);
                 if (in2->kind == IRON_LIR_CALL && in2->call.args_by_addr)
                     for (int i = 0; i < in2->call.arg_count; i++)
