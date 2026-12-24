@@ -1,0 +1,27 @@
+-- B3 (#2775, under #2677): a lambda bound to a `val` takes a view, holds the
+-- bytes of an element of it and calls a function that replaces the
+-- elements of the list; a second lambda calls it with its own view
+-- parameter, and is called with a view of that list. Read with its
+-- arguments, each lambda is the function of its body.
+-- Without the hint the default mode accepts, and the bytes are read after
+-- the element was freed.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+func chg() {
+    xs[0] = Holder(8)
+    xs[1] = Holder(9)
+}
+//iron:borrow
+func main() {
+    val g = func(v: View[Holder]) {
+        val b = v[0].note.bytes()
+        chg()
+        println("{b[0]}")
+    }
+    val h = func(p: View[Holder]) { g(p) }
+    h(xs.view())
+}

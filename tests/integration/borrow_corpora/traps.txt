@@ -70,7 +70,7 @@ tests/integration/v4/regressions/for_list_soa_grown_by_callee.iron | list-change
 tests/integration/v4/regressions/for_nested_string_list_cleared_through_var_parameter_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/for_string_list_cleared_by_callee.iron | list-changed | E0377
 tests/integration/v4/regressions/for_string_list_cleared_through_var_parameter_panics.iron | list-changed | E0377
-tests/integration/v4/regressions/for_val_lambda_changes_parameter.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/for_val_lambda_changes_parameter.iron | list-changed | E0377
 tests/integration/v4/regressions/for_view_list_cleared_by_function_value_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/for_view_list_grown_by_function_value_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/for_view_list_popped_by_function_value_panics.iron | list-changed | missed: checker-gap

@@ -1,0 +1,30 @@
+-- B3 (#2677, the bound lambda of #2646): a lambda that is given to a holder
+-- calls a bound lambda with the handle the holder has a view behind.
+-- `holdh(b, func() { grow(b) })` with `func grow(x: shared Book) { x.more() }`
+-- is E0377. Without the hint the default mode accepts, and the view is read
+-- in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+func holdh(b: shared Book, f: func() -> Void) { b.flush(f) }
+//iron:borrow
+func main() {
+    val b = shared Book()
+    val g = func(x: shared Book) { x.more() }
+    holdh(b, func() { g(b) })
+}

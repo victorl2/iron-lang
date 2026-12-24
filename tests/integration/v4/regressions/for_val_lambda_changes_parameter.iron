@@ -1,9 +1,10 @@
 -- @expect-panic: list changed
 -- A lambda bound to a `val` clears the list it is given, and the loop over
 -- that list calls it with the list. The rule on loops reads the body of
--- such a lambda where it is called (#1763), under the holds in force; what
--- the lambda does through its own parameters is not tied to the arguments
--- of the call (docs/dev/BORROW-CHECK.md, gap table): a known gap.
+-- such a lambda where it is called (#1763), under the holds in force, and
+-- since #2677 with its parameters standing for the places of the arguments
+-- of the call: E0377 with the checker on. The default build runs it, and
+-- the loop stops at its pin.
 object Cell {
     val v: Int
 }

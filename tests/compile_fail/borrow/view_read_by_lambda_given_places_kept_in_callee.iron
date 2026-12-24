@@ -1,0 +1,49 @@
+-- B3 (#2677): a lambda is given to a function that puts it in a local `var`
+-- and calls it from there with one object twice. That call has no record,
+-- so the function keeps what it is given (#2666) and the runs of the
+-- lambda are not all read: its handle parameters may be one object
+-- (#2646). Built without the checker it reads the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    var count: Int
+    init() {
+        self.items = [name(30), name(31)]
+        self.count = 0
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func bump() { self.count += 1 }
+    func both(o: shared Shop) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    func h0(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func hc(q: func(shared Shop) -> Void, o: shared Shop) {
+        val v = self.items.view()
+        q(o)
+        println(v[0].upper())
+    }
+}
+val gs: shared Shop = shared Shop()
+func w2(x: shared Shop, y: shared Shop) { x.both(y) }
+func grow(o: shared Shop) { o.more() }
+func look(o: shared Shop) { println("{o.items.len()} {o.count}") }
+func hg(f: func() -> Void) { gs.h0(f) }
+func holdh(b: shared Shop, f: func() -> Void) { b.h0(f) }
+func ap0(f: func() -> Void) { f() }
+func ap1(q: func(shared Shop) -> Void, o: shared Shop) { q(o) }
+func ap2(q: func(shared Shop, shared Shop) -> Void, x: shared Shop, y: shared Shop) { q(x, y) }
+func apxx(q: func(shared Shop, shared Shop) -> Void, x: shared Shop) { q(x, x) }
+func kp(q: func(shared Shop, shared Shop) -> Void, x: shared Shop) { var h = q
+ h(x, x) }
+//iron:borrow
+func main() {
+    val b = shared Shop()
+    val l = func(x: shared Shop, y: shared Shop) { x.both(y) }
+    kp(l, b)
+}
