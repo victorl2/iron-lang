@@ -1,0 +1,178 @@
+func main() {
+    println("-- method")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+        match x {
+            Limit(l) -> {
+                val b = l.tag.bytes()
+                bump(os, i)
+                println("limit {b.to_string()}")
+            }
+            Market(m) -> {
+                val b = m.tag.bytes()
+                bump(os, i)
+                println("market {b.to_string()}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- other implementor")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+        match x {
+            Limit(l) -> {
+                val b = l.tag.bytes()
+                cancel(os, i)
+                println("limit {b.to_string()}")
+            }
+            Market(m) -> {
+                val b = m.tag.bytes()
+                cancel(os, i)
+                println("market {b.to_string()}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- same implementor")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+        match x {
+            Limit(l) -> {
+                val b = l.tag.bytes()
+                renew(os, i)
+                println("limit {b.to_string()}")
+            }
+            Market(m) -> {
+                val b = m.tag.bytes()
+                renew(os, i)
+                println("market {b.to_string()}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- var parameter changed")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+        match x {
+            Limit(l) -> {
+                val b = l.tag.bytes()
+                tweak(os[i])
+                println("limit {b.to_string()}")
+            }
+            Market(m) -> {
+                val b = m.tag.bytes()
+                tweak(os[i])
+                println("market {b.to_string()}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- var parameter replaced")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+        match x {
+            Limit(l) -> {
+                val b = l.tag.bytes()
+                put(os[i])
+                println("limit {b.to_string()}")
+            }
+            Market(m) -> {
+                val b = m.tag.bytes()
+                put(os[i])
+                println("market {b.to_string()}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- method, another element")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+        match x {
+            Limit(l) -> {
+                val b = l.tag.bytes()
+                bump(os, 3 - i)
+                println("limit {b.to_string()}")
+            }
+            Market(m) -> {
+                val b = m.tag.bytes()
+                bump(os, 3 - i)
+                println("market {b.to_string()}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- other implementor, another element")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+        match x {
+            Limit(l) -> {
+                val b = l.tag.bytes()
+                cancel(os, 3 - i)
+                println("limit {b.to_string()}")
+            }
+            Market(m) -> {
+                val b = m.tag.bytes()
+                cancel(os, 3 - i)
+                println("market {b.to_string()}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- same implementor, another element")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+        match x {
+            Limit(l) -> {
+                val b = l.tag.bytes()
+                renew(os, 3 - i)
+                println("limit {b.to_string()}")
+            }
+            Market(m) -> {
+                val b = m.tag.bytes()
+                renew(os, 3 - i)
+                println("market {b.to_string()}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+}

@@ -1,0 +1,54 @@
+-- method
+one 101
+201
+six 102 102
+412
+one 103
+203
+six 104 104
+424
+-- small implementor
+one 1
+1
+six 2 2
+12
+one 3
+3
+six 4 4
+24
+-- large implementor
+one 1
+1
+six 2 2
+12
+one 3
+3
+six 4 4
+24
+-- method, another element
+one 1
+1
+six 2 2
+12
+one 203
+203
+six 204 204
+424
+-- small implementor, another element
+one 1
+1
+six 2 2
+12
+one 1002
+1002
+one 1003
+1003
+-- large implementor, another element
+one 1
+1
+six 2 2
+12
+six 2002 2002
+12012
+six 2003 2003
+12018

@@ -1,0 +1,44 @@
+func main() {
+    println("-- method")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            var j = 0
+            for y in os {
+                if i == j { bump(os, j) }
+                println("{x.label()} / {y.label()}")
+                j += 1
+            }
+            i += 1
+        }
+    }
+    println("-- other implementor")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            var j = 0
+            for y in os {
+                if i == j { cancel(os, j) }
+                println("{x.label()} / {y.label()}")
+                j += 1
+            }
+            i += 1
+        }
+    }
+    println("-- same implementor")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            var j = 0
+            for y in os {
+                if i == j { renew(os, j) }
+                println("{x.label()} / {y.label()}")
+                j += 1
+            }
+            i += 1
+        }
+    }
+}

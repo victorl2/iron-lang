@@ -1,0 +1,72 @@
+-- method
+L:name number 40 long enough for the heap
+M:name number 41 long enough for the heap 51 4
+L:name number 42 long enough for the heap
+M:name number 43 long enough for the heap 53 4
+L:name number 40 long enough for the heap
+M:name number 41 long enough for the heap 51 4
+L:name number 42 long enough for the heap
+M:name number 43 long enough for the heap 53 4
+-- other implementor
+L:name number 1 long enough for the heap
+M:name number 2 long enough for the heap 10 3
+L:name number 3 long enough for the heap
+M:name number 4 long enough for the heap 10 3
+M:name number 700 long enough for the heap 10 3
+M:name number 701 long enough for the heap 10 3
+M:name number 702 long enough for the heap 10 3
+M:name number 703 long enough for the heap 10 3
+-- same implementor
+L:name number 1 long enough for the heap
+M:name number 2 long enough for the heap 10 3
+L:name number 3 long enough for the heap
+M:name number 4 long enough for the heap 10 3
+L:name number 800 long enough for the heap
+L:name number 801 long enough for the heap
+L:name number 802 long enough for the heap
+L:name number 803 long enough for the heap
+-- var parameter changed
+L:name number 50 long enough for the heap
+M:name number 50 long enough for the heap 60 4
+L:name number 50 long enough for the heap
+M:name number 50 long enough for the heap 60 4
+L:name number 50 long enough for the heap
+M:name number 50 long enough for the heap 60 4
+L:name number 50 long enough for the heap
+M:name number 50 long enough for the heap 60 4
+-- var parameter replaced
+L:name number 1 long enough for the heap
+M:name number 2 long enough for the heap 10 3
+L:name number 3 long enough for the heap
+M:name number 4 long enough for the heap 10 3
+L:name number 60 long enough for the heap
+L:name number 60 long enough for the heap
+L:name number 60 long enough for the heap
+L:name number 60 long enough for the heap
+-- method, another element
+L:name number 1 long enough for the heap
+M:name number 2 long enough for the heap 10 3
+L:name number 42 long enough for the heap
+M:name number 43 long enough for the heap 53 4
+L:name number 40 long enough for the heap
+M:name number 41 long enough for the heap 51 4
+L:name number 42 long enough for the heap
+M:name number 43 long enough for the heap 53 4
+-- other implementor, another element
+L:name number 1 long enough for the heap
+M:name number 2 long enough for the heap 10 3
+M:name number 702 long enough for the heap 10 3
+M:name number 703 long enough for the heap 10 3
+M:name number 700 long enough for the heap 10 3
+M:name number 701 long enough for the heap 10 3
+M:name number 702 long enough for the heap 10 3
+M:name number 703 long enough for the heap 10 3
+-- same implementor, another element
+L:name number 1 long enough for the heap
+M:name number 2 long enough for the heap 10 3
+L:name number 802 long enough for the heap
+L:name number 803 long enough for the heap
+L:name number 800 long enough for the heap
+L:name number 801 long enough for the heap
+L:name number 802 long enough for the heap
+L:name number 803 long enough for the heap

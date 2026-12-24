@@ -2289,6 +2289,31 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_match_view_for_memcheck (OK|SKIPPED)")
     endif()
+    # An element of a list of interface values read on one side of a
+    # library boundary (the variable of a `for` loop, the binding of an arm
+    # of a type match, a value lent to a call) while the other side changes
+    # or replaces it (#2546): tests/integration/library_iface_elements,
+    # each program in four builds under valgrind.
+    if(NOT WIN32)
+        add_test(
+            NAME test_library_iface_elements_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/library_iface_elements_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_library_iface_elements_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "library_iface_elements_memcheck (OK|SKIPPED)")
+        # The same boundary with generated programs compared with a model:
+        # the library changes and replaces elements and the program
+        # reverses the list under its loop, where the one-source build is
+        # no oracle (it lends elements itself and stops at the reverse).
+        add_test(
+            NAME test_library_iface_elements_model
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/library_iface_elements_model.py $<TARGET_FILE:ironc> 1 120
+        )
+        set_tests_properties(test_library_iface_elements_model PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "library_iface_elements_model (OK|SKIPPED)")
+    endif()
     # A type match on a field, an element or a global whose value cannot be
     # copied (#2397): the match is lent the value where the place keeps it,
     # so each object is dropped once and an arm that replaces the subject

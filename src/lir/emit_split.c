@@ -11,6 +11,7 @@
 #include "lir/shared_change.h"
 #include "lir/emit_split.h"
 #include "lir/emit_c.h"
+#include "lir/lir_optimize.h"
 #include "parser/ast.h"
 #include "vendor/stb_ds.h"
 
@@ -31,6 +32,7 @@ static void note_lent_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId id
     if (!elem || elem->kind != IRON_TYPE_INTERFACE || !elem->interface.decl) return;
     const char *name = emit_mangle_name(elem->interface.decl->name, ctx->arena);
     shput(ctx->iface_elem_lent, name, true);
+    shput(ctx->iface_elem_lent_here, name, true);
     shput(ctx->iface_elem_assigned, name, true);
 }
 
@@ -125,6 +127,36 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
     iron_vr_analyze(&ctx->value_range, ctx->module, ctx->iface_reg);
 
     if (!ctx->iface_reg) return;
+
+    /* An interface a library and the program that links it both know
+     * (#2546). The facts below are read from the code of this build, and
+     * the other build may do to an element of such a list what this one
+     * does not: assign it, lend it by address to a method that changes
+     * it, hold it for a round of a `for` loop or for an arm of a type
+     * match. So this build has, for such an interface, everything it
+     * would have if its own code did all of that: the assignment helper
+     * with its parking text, elements lent by position, the round's copy
+     * and hold, and the refresh after a method that changed an element
+     * where it is. Before, a library that changed or replaced an element
+     * under the program's loop left the loop variable and the binding of
+     * an arm on freed memory.
+     *
+     * One thing stays with what this build's own code lends
+     * (iface_elem_lent_here): the stop of a push or a reverse of a list
+     * that is pinned (emit_c.c). A program that lends no element may push
+     * within the capacity of a list, and reverse it, under a loop over
+     * it, and the checker accepts the reverse; stopping those because a
+     * library might lend an element would stop programs that are right. */
+    for (int ri = 0; ri < (int)shlen(ctx->iface_reg->map); ri++) {
+        Iron_IfaceEntry *entry = &ctx->iface_reg->map[ri].value;
+        if (!entry->iface_decl ||
+            !(entry->library_abi || iron_lir_iface_crosses_library(entry->iface_decl)))
+            continue;
+        const char *name = emit_mangle_name(entry->iface_decl->name, ctx->arena);
+        shput(ctx->iface_elem_assigned, name, true);
+        shput(ctx->iface_elem_lent, name, true);
+        shput(ctx->iface_elem_round, name, true);
+    }
 
     /* Iterate ALL functions to find interface-typed ARRAY_LITs */
     for (int fi = 0; fi < ctx->module->func_count; fi++) {

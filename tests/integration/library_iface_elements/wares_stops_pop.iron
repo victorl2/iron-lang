@@ -1,0 +1,10 @@
+-- A library takes an element out of the list the program loops over: the
+-- pin of the loop stops it, as it does within one build.
+func main() {
+    var os: [Order] = [Limit(name(1)), Market(name(2))]
+    for x in os {
+        println(x.label())
+        drop_last(os)
+        println(x.label())
+    }
+}

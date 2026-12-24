@@ -1,0 +1,10 @@
+-- The program of #2546.
+func main() {
+    var os: [Order] = [Limit(name(1)), Market(name(2))]
+    var i = 0
+    for x in os {
+        bump(os, i)
+        println(x.label())
+        i += 1
+    }
+}

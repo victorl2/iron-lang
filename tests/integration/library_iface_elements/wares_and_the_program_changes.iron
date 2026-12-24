@@ -1,0 +1,96 @@
+-- The library changes the element where it is and the program's own
+-- function replaces it in the same round (the last note of #2546).
+func mine(var xs: [Order], i: Int) { xs[i] = Market(name(900 + i)) }
+func grown(var xs: [Order], i: Int) { xs[i].grow(90 + i) }
+func main() {
+    println("-- method")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+        match x {
+            Limit(l) -> {
+                bump(os, i)
+                println(x.label())
+                grown(os, i)
+                println(x.label())
+                mine(os, i)
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                bump(os, i)
+                println(x.label())
+                grown(os, i)
+                println(x.label())
+                mine(os, i)
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            println(x.label())
+            bump(os, i)
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- other implementor")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+        match x {
+            Limit(l) -> {
+                cancel(os, i)
+                println(x.label())
+                grown(os, i)
+                println(x.label())
+                mine(os, i)
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                cancel(os, i)
+                println(x.label())
+                grown(os, i)
+                println(x.label())
+                mine(os, i)
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            println(x.label())
+            cancel(os, i)
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- same implementor")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+        match x {
+            Limit(l) -> {
+                renew(os, i)
+                println(x.label())
+                grown(os, i)
+                println(x.label())
+                mine(os, i)
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                renew(os, i)
+                println(x.label())
+                grown(os, i)
+                println(x.label())
+                mine(os, i)
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            println(x.label())
+            renew(os, i)
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+}

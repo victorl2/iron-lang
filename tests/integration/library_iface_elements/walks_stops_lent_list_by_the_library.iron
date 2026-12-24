@@ -1,0 +1,6 @@
+-- The same where the library itself gives the element by value.
+var os: [Order] = [Market(name(1)), Limit(name(2))]
+func first() { os[0].grow(40) }
+func main() {
+    relay(os, first)
+}

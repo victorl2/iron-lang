@@ -1,0 +1,90 @@
+func main() {
+    println("-- method")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            bump(os, i)
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- other implementor")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            cancel(os, i)
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- same implementor")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            renew(os, i)
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- var parameter changed")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            tweak(os[i])
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- var parameter replaced")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            put(os[i])
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- method, another element")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            bump(os, 3 - i)
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- other implementor, another element")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            cancel(os, 3 - i)
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+    println("-- same implementor, another element")
+    if true {
+        var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+        var i = 0
+        for x in os {
+            renew(os, 3 - i)
+            println(x.label())
+            i += 1
+        }
+        for x in os { println(x.label()) }
+    }
+}

@@ -1,0 +1,39 @@
+-- method
+only name number 40 long enough for the heap
+O:name number 40 long enough for the heap
+only name number 41 long enough for the heap
+O:name number 41 long enough for the heap
+only name number 42 long enough for the heap
+O:name number 42 long enough for the heap
+only name number 43 long enough for the heap
+O:name number 43 long enough for the heap
+O:name number 40 long enough for the heap
+O:name number 41 long enough for the heap
+O:name number 42 long enough for the heap
+O:name number 43 long enough for the heap
+-- replaced
+only name number 1 long enough for the heap
+O:name number 1 long enough for the heap
+only name number 2 long enough for the heap
+O:name number 2 long enough for the heap
+only name number 3 long enough for the heap
+O:name number 3 long enough for the heap
+only name number 4 long enough for the heap
+O:name number 4 long enough for the heap
+O:name number 800 long enough for the heap
+O:name number 801 long enough for the heap
+O:name number 802 long enough for the heap
+O:name number 803 long enough for the heap
+-- var parameter changed
+only name number 50 long enough for the heap
+O:name number 50 long enough for the heap
+only name number 50 long enough for the heap
+O:name number 50 long enough for the heap
+only name number 50 long enough for the heap
+O:name number 50 long enough for the heap
+only name number 50 long enough for the heap
+O:name number 50 long enough for the heap
+O:name number 50 long enough for the heap
+O:name number 50 long enough for the heap
+O:name number 50 long enough for the heap
+O:name number 50 long enough for the heap

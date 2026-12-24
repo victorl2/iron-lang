@@ -1,0 +1,174 @@
+object Desk {
+    var orders: [Order]
+    init(orders: [Order]) { self.orders = orders.copy() }
+}
+func main() {
+    println("-- method")
+    if true {
+        var d = Desk([Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))])
+        var i = 0
+        for x in d.orders {
+            bump(d.orders, i)
+        match x {
+            Limit(l) -> {
+                bump(d.orders, i)
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                bump(d.orders, i)
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in d.orders { println(x.label()) }
+    }
+    println("-- other implementor")
+    if true {
+        var d = Desk([Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))])
+        var i = 0
+        for x in d.orders {
+            cancel(d.orders, i)
+        match x {
+            Limit(l) -> {
+                cancel(d.orders, i)
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                cancel(d.orders, i)
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in d.orders { println(x.label()) }
+    }
+    println("-- same implementor")
+    if true {
+        var d = Desk([Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))])
+        var i = 0
+        for x in d.orders {
+            renew(d.orders, i)
+        match x {
+            Limit(l) -> {
+                renew(d.orders, i)
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                renew(d.orders, i)
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in d.orders { println(x.label()) }
+    }
+    println("-- var parameter changed")
+    if true {
+        var d = Desk([Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))])
+        var i = 0
+        for x in d.orders {
+            tweak(d.orders[i])
+        match x {
+            Limit(l) -> {
+                tweak(d.orders[i])
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                tweak(d.orders[i])
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in d.orders { println(x.label()) }
+    }
+    println("-- var parameter replaced")
+    if true {
+        var d = Desk([Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))])
+        var i = 0
+        for x in d.orders {
+            put(d.orders[i])
+        match x {
+            Limit(l) -> {
+                put(d.orders[i])
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                put(d.orders[i])
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in d.orders { println(x.label()) }
+    }
+    println("-- method, another element")
+    if true {
+        var d = Desk([Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))])
+        var i = 0
+        for x in d.orders {
+            bump(d.orders, 3 - i)
+        match x {
+            Limit(l) -> {
+                bump(d.orders, 3 - i)
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                bump(d.orders, 3 - i)
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in d.orders { println(x.label()) }
+    }
+    println("-- other implementor, another element")
+    if true {
+        var d = Desk([Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))])
+        var i = 0
+        for x in d.orders {
+            cancel(d.orders, 3 - i)
+        match x {
+            Limit(l) -> {
+                cancel(d.orders, 3 - i)
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                cancel(d.orders, 3 - i)
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in d.orders { println(x.label()) }
+    }
+    println("-- same implementor, another element")
+    if true {
+        var d = Desk([Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))])
+        var i = 0
+        for x in d.orders {
+            renew(d.orders, 3 - i)
+        match x {
+            Limit(l) -> {
+                renew(d.orders, 3 - i)
+                println("limit {l.tag}")
+            }
+            Market(m) -> {
+                renew(d.orders, 3 - i)
+                println("market {m.tag} {m.pts.len()} {m.a}")
+            }
+        }
+            println(x.label())
+            i += 1
+        }
+        for x in d.orders { println(x.label()) }
+    }
+}

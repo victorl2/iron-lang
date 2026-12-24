@@ -1,0 +1,113 @@
+var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
+func lent0(o: Order, at: Int) {
+    relabel(os, at)
+    println(o.label())
+}
+func matched0(o: Order, at: Int) {
+    match o {
+        Limit(l) -> {
+            relabel(os, at)
+            println("limit {l.tag}")
+        }
+        Market(m) -> {
+            relabel(os, at)
+            println("market {m.tag} {m.pts.len()} {m.a}")
+        }
+    }
+}
+func lent1(o: Order, at: Int) {
+    cancel(os, at)
+    println(o.label())
+}
+func matched1(o: Order, at: Int) {
+    match o {
+        Limit(l) -> {
+            cancel(os, at)
+            println("limit {l.tag}")
+        }
+        Market(m) -> {
+            cancel(os, at)
+            println("market {m.tag} {m.pts.len()} {m.a}")
+        }
+    }
+}
+func lent2(o: Order, at: Int) {
+    renew(os, at)
+    println(o.label())
+}
+func matched2(o: Order, at: Int) {
+    match o {
+        Limit(l) -> {
+            renew(os, at)
+            println("limit {l.tag}")
+        }
+        Market(m) -> {
+            renew(os, at)
+            println("market {m.tag} {m.pts.len()} {m.a}")
+        }
+    }
+}
+func lent3(o: Order, at: Int) {
+    retweak(os[at])
+    println(o.label())
+}
+func matched3(o: Order, at: Int) {
+    match o {
+        Limit(l) -> {
+            retweak(os[at])
+            println("limit {l.tag}")
+        }
+        Market(m) -> {
+            retweak(os[at])
+            println("market {m.tag} {m.pts.len()} {m.a}")
+        }
+    }
+}
+func lent4(o: Order, at: Int) {
+    put(os[at])
+    println(o.label())
+}
+func matched4(o: Order, at: Int) {
+    match o {
+        Limit(l) -> {
+            put(os[at])
+            println("limit {l.tag}")
+        }
+        Market(m) -> {
+            put(os[at])
+            println("market {m.tag} {m.pts.len()} {m.a}")
+        }
+    }
+}
+func main() {
+    println("-- method")
+    lent0(os[0], 0)
+    lent0(os[1], 1)
+    matched0(os[2], 2)
+    matched0(os[3], 3)
+    for x in os { println(x.label()) }
+    println("-- other implementor")
+    lent1(os[0], 0)
+    lent1(os[1], 1)
+    matched1(os[2], 2)
+    matched1(os[3], 3)
+    for x in os { println(x.label()) }
+    println("-- same implementor")
+    lent2(os[0], 0)
+    lent2(os[1], 1)
+    matched2(os[2], 2)
+    matched2(os[3], 3)
+    for x in os { println(x.label()) }
+    println("-- var parameter changed")
+    lent3(os[0], 0)
+    lent3(os[1], 1)
+    matched3(os[2], 2)
+    matched3(os[3], 3)
+    for x in os { println(x.label()) }
+    println("-- var parameter replaced")
+    lent4(os[0], 0)
+    lent4(os[1], 1)
+    matched4(os[2], 2)
+    matched4(os[3], 3)
+    for x in os { println(x.label()) }
+}
