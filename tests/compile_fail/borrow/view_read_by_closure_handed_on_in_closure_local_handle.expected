@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Shop.more`, which adds to or removes from `x.items`, while a view of it is in use

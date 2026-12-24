@@ -1,0 +1,1 @@
+error[E0377]: cannot call `run_kept`, which runs a function value that may change `gs.items`, while a view of it is in use

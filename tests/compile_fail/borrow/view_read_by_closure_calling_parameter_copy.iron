@@ -1,0 +1,27 @@
+-- B3 (#2697): the closure calls a `val` the parameter was bound to.
+-- `r(func() { grow(gs) })` in `top` is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func h0(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+val gs: shared Shop = shared Shop()
+func grow(o: shared Shop) { o.more() }
+func hg(f: func() -> Void) { gs.h0(f) }
+func top(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void) {
+    val q2 = q
+    r(func() { q2(gs) })
+}
+//iron:borrow
+func main() {
+    top(hg, grow)
+}

@@ -11589,15 +11589,6 @@ it rejects nothing besides its fixtures.
 - *A `for` loop that is running while the parameter is called* (`for s
   in self.items { q(o) }`): no clash waits for a function there, since
   the pin of the list stops the run (#2688).
-- *A closure given to a function parameter that calls another function
-  parameter with a handle* (`func top(r, q) { r(func() { q(gs) }) }`,
-  `top(hg, grow)`): what a closure gives is listed without the arguments
-  of the calls its body makes, and a closure as an argument of a record
-  is nothing (#2697). With the holder called by name (`hg(func() { q(o)
-  })`) it is rejected. For the same cause a closure that is handed on
-  twice inside a closure the holder runs (`gs.h0(func() { t1(ap0, func()
-  { gs.more() }) })`) is accepted; one level (`ap0(func() { ... })`) and
-  the function by name are rejected.
 - *A function that holds a view behind its handle while it runs the
   function it is given* (`func hcy(x, q) { x.hc(q, x) }`) has no clash
   between its handle parameters, so it may be kept, and `[hcy][0](b,
@@ -11909,6 +11900,146 @@ one handle given twice are drawn with a capture: #2687.) Of the 300
 programs 185 read freed memory when built without the rule: the
 compiler before this change accepts 172 of them, this one none; the
 other 115 are accepted and run clean.
+### A closure that calls a function parameter with places (#2697)
+
+`func top(r, q) { r(func() { q(gs) }) }` with `top(hg, grow)`: `hg` holds
+a view of `gs.items` while it runs what it is given, and `grow` adds to
+the list behind its handle. What a closure gives to a function value was
+listed without the arguments of the calls its body makes
+(`lambda_givens`: "runs the parameter `q`"), so at the caller `grow`,
+which changes nothing by itself, met no view. Three things close the
+family; each only rejects programs that read freed memory, except what
+is listed under "Rejected and clean" below.
+
+- **The record on what is given** (`Given.with`, `Clash.given_with`). A
+  call of a function parameter of the function walked that the body of
+  the closure makes, itself (also in a lambda it wrote or bound, and
+  through a `val` copy of the parameter) or through a callee
+  (`ap1(q, o)`: the record of `ap1` placed in the closure, `param_sink`),
+  is listed with its arguments as a record of #2666. The clash "gives
+  this closure to what it was given for `r`" is made a second time with
+  the record; the clash without it still says that the closure runs the
+  parameter, and every reader but `given_placed` passes the one with the
+  record over. Where a call names something for `q` (`givens_with`):
+  a function by name is read as called with the arguments of the record
+  placed through the call (`value_fn_placed` with the change sink), and
+  each change is given on as a change the closure makes (`GIVEN_CHANGE`),
+  which the rules of #2570 and #2645 compare with the view of the
+  function named for `r`, or hand to the callers when `r`, the handle or
+  both are parameters there; a parameter of the caller makes the clash
+  the caller's, with the record as it says the arguments; a function it
+  calls in turn because it was given it is followed the same way. Where
+  the holder is named and what is given calls a parameter, the clash
+  that waits for that parameter carries the record (`run_with`).
+- **The holder named in the function, the parameter reached through a
+  callee** (`func top(q) { hg(func() { ap1(q, gs) }) }`, `top(grow)`):
+  the views a callee holds around a lambda are in force in the first
+  walk only, and the record of a callee that calls a parameter of the
+  function walked was put against the views that are held only in the
+  second (`call_record_meets`). It is put in the first walk too when the
+  call is written in a lambda.
+- **A closure handed on inside a closure a holder runs**
+  (`gs.h0(func() { t1(ap0, func() { gs.more() }) })` with `func t1(r, q)
+  { r(q) }`): a lambda given for a parameter the callee hands to a
+  function value was read under the views that are read after the call
+  and those the callee holds, and not under the views held around the
+  lambda the call is written in (`start_call`). They are held in it now,
+  when the callee may let a function value run the lambda before it
+  returns (`value_may_run_given`): it gives the parameter to a function
+  value read out of storage, or to a parameter for which this call gives
+  a lambda, a parameter of the function walked or a function that calls
+  what it is given there, hands it to a function value in turn or runs
+  function values read out of storage; or the callee itself runs function
+  values read out of storage (it may have put the lambda there). A callee
+  that only keeps the lambda (`keep(func() { gs.more() })`,
+  `t1(keep, ...)`), or hands it to a function that does nothing with it
+  (`t1(never, ...)`), runs it after the holder returned, if ever: the
+  views around are not held in it. A kept lambda that the closure of the
+  holder then runs (`run_kept()` in that closure) is the call of a
+  function that runs function values of an origin the code does not show,
+  which was rejected under a view before.
+
+A handle that has no name where the function is named for the parameter
+(read out of a field or an element) makes the change one "behind a
+handle" (`Given.far`), as a change written in the closure is.
+
+**A lambda for the function the closure calls, and a bound lambda in
+between** (the two programs that were left to #2677). Where a call names
+a lambda for `q` (`top(hg, func(o) { o.more() })`, also bound to a
+`val`), `givens_with` reads it as #2677 reads a lambda that is run with
+places: its parameters stand for the arguments of the record, placed
+through the call (`subst_push`), and `lambda_givens` lists what its body
+changes then, each a change the closure makes. The closure that calls a
+lambda the function bound, which calls the parameter with its own
+(`val k = func(h) { q(h) }`, `r(func() { k(gs) })`): the scan of what a
+closure gives (`given_scan_visit`) enters a bound lambda that is called
+by its name with places, with its parameters standing for them, so the
+call `q(h)` is recorded as `q(gs)`.
+
+**Not closed.**
+
+- *The closure gives a lambda that calls the parameter to a helper*
+  (`r(func() { ap1(func(h) { q(h) }, o) })`, also with the lambda bound
+  first): the scan enters a bound lambda that is called by its name, not
+  one that is an argument of a call (#2911; main accepts it too).
+- *A handle read out of a field* behind which the view is held
+  (`r(func() { q(d.shop) })`, `r(func() { grow(d.shop) })` with the
+  holder's view under a global handle that `d.shop` is too): accepted,
+  on main as well, with the function named in the closure or given. What
+  the closure changes there is behind some handle of the type
+  (`ROOT_BEHIND`), and `given_placed` drops such a change where the
+  caller names the holder. Comparing it with the holder's view as the
+  rule of #2646 does rejects these, and with them every near miss whose
+  function changes through a function it gives by name: such a function
+  carries the same "behind some handle" change beside the one its record
+  places, and nothing says that the two are one change (#2909).
+
+**Rejected and clean** (#2732; each is an over-rejection; 332 of the 15,312
+programs of the second probing round are accepted by the compiler before
+this change, rejected now and run clean):
+
+- A nested closure that calls the parameter counts as run when the
+  closure around it is given to a function parameter, whatever the
+  nested one is given to (`r(func() { keep(func() { q(gs) }) })`, and
+  `r(func() { r2(func() { q(gs) }) })` with a function for `r2` that
+  runs nothing: rejected as they are with `grow(gs)` written there); and
+  when it reaches the parameter through a callee under a holder the
+  function names (`gs.h0(func() { t1(keep, func() { ap1(q, gs) }) })`:
+  the scan of `lambda_givens` reads every lambda in the body; with
+  `q(gs)` written there it is accepted).
+- A function parameter that a closure is handed to may run it:
+  `hg(func() { t1(aa, func() { ap1(grow, gs) }) })` is rejected in the
+  function whatever the caller names for `aa`.
+- A holder named in a closure that is itself given to a function
+  parameter (`r(func() { gs.h0(func() { t1(ap0, func() { q(gs) }) }) })`):
+  the call of `q` is rejected there, also when the caller names a
+  function that only reads. No clash is handed to the callers from a
+  closure nested this deep.
+- A recursive function that swaps two function parameters, with the call
+  through a callee (`top(p, q, a, n - 1)` ... `a.h0(func() { ap1(q, a) })`):
+  rejected when either function changes, as the form with `q(a)` was.
+
+**Tests.** `tests/compile_fail/borrow/view_read_by_closure_calling_parameter_*.iron`
+(22; `*_given_a_lambda` is the first program above),
+`view_read_by_closure_calling_bound_lambda_that_calls_parameter.iron` and `view_read_by_closure_handed_on_in_closure_*.iron` (14): each
+E0377 in the three modes and a read of freed memory when built without
+the rule (`borrow_view_read_memcheck.sh`); the compiler before this
+change accepts 34 of the 37, the three with a closure that is kept and
+run under the view (`*_kept_and_run`, `*_kept_then_run_inside`,
+`*_handed_to_keeper_that_runs`) guard the test of who may run a closure.
+`borrow_accept/view_closure_near_misses.iron` is accepted in the three
+modes and runs clean; it holds the closures that are only kept. The generated area
+`viewclosure` (`prog_fuzz_borrow_viewclosure`, seeds 1 to 300) draws what
+the view is of, nine ways the closure reaches the call (one through a
+lambda the function bound), the holder named by the caller or in the
+function, three kinds of handle, five ways the functions and the handle
+are named or handed on, the function that changes named or written as a
+lambda where it is given, two kinds of function that changes and six
+near misses. Of the 300 programs 161 are rejected and read freed memory
+when built without the rule, and 139 are accepted and run clean. The near
+misses with another object that the "may" rule of #2646 rejects are
+drawn as rejected programs that run clean (`g.stale_only`; the end of
+`area_viewclosure` lists them).
 
 ### A pointer into the value of an interface place (#2124)
 

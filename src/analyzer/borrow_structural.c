@@ -298,6 +298,11 @@ typedef struct {
      * (run_bound), and whether the report that they are too many was made. */
     int               readings;
     bool              readings_told;
+    /* With it, not NULL: the calls of a function the function walked was
+     * given that the body of the lambda makes through a callee, each with
+     * its arguments (stb_ds): `func() { ap1(q, o) }` calls `q` with `o`
+     * (lambda_givens, #2697). */
+    struct ParamCall  **param_sink;
 } Structural;
 
 static bool already_e0370(const Structural *c, const Iron_Node *at);
@@ -5009,6 +5014,14 @@ typedef struct {
     int              beside;
     bool             beside_named;
     const char      *beside_name;
+    /* With `given` GIVEN_PARAM, not NULL: what is given is a closure that
+     * calls what the function was given for params[given_param - 1] with
+     * these arguments (#2697). What the function behind that parameter
+     * changes under its own parameters lands on them, and is a change the
+     * closure makes: only a caller that names that function knows
+     * (givens_with). The clash without a record says that the closure runs
+     * the parameter at all. */
+    const CallRec   *given_with;
     /* Not NULL: no view is held here. The function calls what it was given
      * for params[runs - 1] with these arguments (#2666): the function
      * behind the value may hold a list or a view under one of them while it
@@ -5541,6 +5554,7 @@ static bool same_clash(const Clash *a, const Clash *b) {
            a->given_fn == b->given_fn && a->given_lambda == b->given_lambda &&
            a->beside == b->beside && a->beside_named == b->beside_named &&
            a->calls == b->calls && a->run_with == b->run_with &&
+           a->given_with == b->given_with &&
            a->changed == b->changed && a->held == b->held &&
            (!a->changed || (a->change.text == b->change.text)) &&
            (a->beside_named || !a->beside ||
@@ -5556,6 +5570,7 @@ static void clash_put(ClashSet *set, const Clash *k) {
                    ((uint64_t)k->given_param << 48) ^ ((uint64_t)(uintptr_t)k->given_fn * 31u) ^
                    ((uint64_t)k->beside << 56) ^ (k->calls ? k->calls->hash : 0) ^
                    (k->run_with ? k->run_with->hash * 31u : 0) ^
+                   (k->given_with ? k->given_with->hash * 257u : 0) ^
                    (k->held ? k->held->hash * 131u : 0) ^ (k->changed ? 0x5bd1e995u : 0);
     ptrdiff_t at = hmgeti(set->heads, key);
     int head = at >= 0 ? set->heads[at].value : -1;
@@ -6732,6 +6747,12 @@ typedef struct {
      * handle is given beside (given_meets_beside). */
     bool             local;
     const Place     *beside;  /* that handle, for a message */
+    /* GIVEN_PARAM, of a lambda: the lambda calls the parameter with these
+     * arguments, as the function walked says them (#2697). */
+    const CallRec   *with;
+    /* GIVEN_CHANGE: the lambda makes it by calling this function, which a
+     * caller named for the parameter the lambda calls (givens_with). */
+    const Iron_Node *through;
 } Given;
 
 typedef enum { HOLDER_UNKNOWN, HOLDER_PARAM, HOLDER_FN, HOLDER_STAGE } HolderKind;
@@ -6772,13 +6793,39 @@ static bool beside_behind_place(const Effect *e, const Place *beside, Place *out
     return true;
 }
 
+/* A call of what the function walked was given for params[param], with the
+ * arguments `rec` as that function says them. */
+typedef struct ParamCall {
+    int            param;
+    const CallRec *rec;
+} ParamCall;
+
+static void param_call_put(ParamCall **list, int param, const CallRec *rec) {
+    if (!rec) return;
+    bool any = false;
+    for (int i = 0; !any && i < rec->count; i++) any = rec->args[i].kind != CARG_NONE;
+    if (!any) return;
+    for (int i = 0; i < (int)arrlen(*list); i++)
+        if ((*list)[i].param == param && (*list)[i].rec == rec) return;
+    ParamCall pc = { param, rec };
+    arrput(*list, pc);
+}
+
 typedef struct {
     Structural      *c;
     const Iron_Node *lambda;
     bool             runs_unknown;
     int             *params;    /* stb_ds: parameters of the function walked that it names */
     const Iron_Node **bound;    /* stb_ds: the bound lambdas whose bodies were read */
+    ParamCall       *calls;     /* stb_ds: the calls of those parameters that give something */
+    int              depth;     /* bound lambdas entered with what they are called with */
 } GivenScan;
+
+#define GIVEN_SCAN_DEPTH_MAX 8
+static int subst_args_push(const Iron_Node *decl, const Iron_Node *lambda, const Iron_Node *call,
+                           int env);
+
+static const CallRec *value_call_rec(Structural *c, const Iron_Node *call);
 
 static bool given_scan_visit(Iron_Visitor *v, Iron_Node *n) {
     GivenScan *s = (GivenScan *)v->ctx;
@@ -6800,6 +6847,28 @@ static bool given_scan_visit(Iron_Visitor *v, Iron_Node *n) {
         }
         return true;
     }
+    /* A call of a function the function walked was given: with these
+     * arguments (#2697). */
+    if (n->kind == IRON_NODE_CALL) {
+        int mine = fn_param_index(s->c->decl, ((const Iron_CallExpr *)n)->callee);
+        if (mine >= 0) param_call_put(&s->calls, mine, value_call_rec(s->c, n));
+        /* A lambda bound to a `val`, called by that name with places: the
+         * calls its body makes of those functions are made with the places
+         * its parameters stand for (`val k = func(o) { q(o) }`, `k(gs)`). */
+        const Iron_Node *called = mine >= 0 || ((const Iron_CallExpr *)n)->desugared
+                                      ? NULL : bound_lambda(((const Iron_CallExpr *)n)->callee);
+        if (called && called->kind == IRON_NODE_LAMBDA && called != s->lambda &&
+            ((const Iron_LambdaExpr *)called)->body && s->depth < GIVEN_SCAN_DEPTH_MAX) {
+            int had = (int)arrlen(g_subst);
+            int env = lambda_env_of(((const Iron_CallExpr *)n)->callee);
+            if (subst_args_push(s->c->decl, called, n, env) > 0) {
+                s->depth++;
+                iron_ast_walk(((const Iron_LambdaExpr *)called)->body, v);
+                s->depth--;
+            }
+            arrsetlen(g_subst, had);
+        }
+    }
     if (!is_call_node(n) || s->runs_unknown) return true;
     if (n->kind == IRON_NODE_CALL) {
         /* A parameter of the lambda itself: whoever runs the lambda gave
@@ -6814,7 +6883,7 @@ static bool given_scan_visit(Iron_Visitor *v, Iron_Node *n) {
 }
 
 static void lambda_value_changes(Structural *c, const Iron_Node *lambda, const Place *beside,
-                                 Effect **out);
+                                 Effect **out, ParamCall **calls);
 
 /* What the body of `lambda` does when it runs: the changes its callers can
  * name or a function reaches by itself, the function parameters of the
@@ -6845,8 +6914,11 @@ static void lambda_givens(Structural *c, const Iron_Node *lambda, const Place *b
     hmfree(w.run_by_value);
     hmfree(w.read_in_place);
     Effect *lists[2] = { effect_set_take(&w.found), effect_set_take(&w.routed) };
-    /* (And what it changes through functions it gives by name, #2666.) */
-    lambda_value_changes(c, lambda, beside, &lists[0]);
+    /* (And what it changes through functions it gives by name, #2666; the
+     * functions the function walked was given that a callee of the body
+     * calls for it, with their arguments, #2697.) */
+    ParamCall *through = NULL;
+    lambda_value_changes(c, lambda, beside, &lists[0], &through);
     for (int l = 0; l < 2; l++) {
         for (int i = 0; i < (int)arrlen(lists[l]); i++) {
             Given g;
@@ -6879,7 +6951,7 @@ static void lambda_givens(Structural *c, const Iron_Node *lambda, const Place *b
         }
         arrfree(lists[l]);
     }
-    GivenScan s = { c, lambda, false, NULL, NULL };
+    GivenScan s = { c, lambda, false, NULL, NULL, NULL, 0 };
     Iron_Visitor sv = { &s, given_scan_visit, NULL };
     iron_ast_walk(le->body, &sv);
     for (int i = 0; i < (int)arrlen(s.params); i++) {
@@ -6891,6 +6963,25 @@ static void lambda_givens(Structural *c, const Iron_Node *lambda, const Place *b
         g.param = s.params[i];
         arrput(*out, g);
     }
+    /* The lambda calls a parameter of the function walked with arguments,
+     * itself or through a callee: what the function behind the parameter
+     * changes under them the lambda changes, and the caller that names that
+     * function knows what (givens_with, #2697). Beside the given above,
+     * which says that the lambda runs the parameter. */
+    for (int i = 0; i < (int)arrlen(through); i++)
+        param_call_put(&s.calls, through[i].param, through[i].rec);
+    arrfree(through);
+    for (int i = 0; i < (int)arrlen(s.calls); i++) {
+        Given g;
+        memset(&g, 0, sizeof(g));
+        g.kind = GIVEN_PARAM;
+        g.lambda = true;
+        g.node = lambda;
+        g.param = s.calls[i].param;
+        g.with = s.calls[i].rec;
+        arrput(*out, g);
+    }
+    arrfree(s.calls);
     arrfree(s.params);
     arrfree(s.bound);
     if (s.runs_unknown) {
@@ -6942,6 +7033,10 @@ static void given_text(const Given *g, char *buf, size_t size) {
         char who[200];
         callee_text(g->fn, who, sizeof(who));
         snprintf(buf, size, "`%s`", who);
+    } else if (g->lambda && g->through) {
+        char who[200];
+        callee_text(g->through, who, sizeof(who));
+        snprintf(buf, size, "a closure that calls `%s`", who);
     } else if (g->lambda) {
         snprintf(buf, size, "this closure");
     } else {
@@ -7140,7 +7235,9 @@ static bool given_run_by_unknown(Structural *c, const Iron_Node *call, const Giv
     const Clash *theirs = clashes_of(g->fn);
     for (int i = 0; i < (int)arrlen(theirs); i++) {
         const Clash *kf = &theirs[i];
-        if (kf->calls) continue;
+        /* (A record of what a closure calls, #2697: the clash without the
+         * record stands for it where no caller names the function.) */
+        if (kf->calls || kf->given_with) continue;
         if (kf->given && kf->beside) {
             /* It gives a handle and something to a function value: to one
              * it was given, that may be a function that holds a view of
@@ -7247,7 +7344,10 @@ static void given_clash_put(Structural *c, int runs, int at, const Given *g, Iro
     n.given = (int)g->kind;
     n.given_at = at;
     if (g->kind == GIVEN_FN) n.given_fn = g->fn;
-    if (g->kind == GIVEN_PARAM) n.given_param = g->param + 1;
+    if (g->kind == GIVEN_PARAM) {
+        n.given_param = g->param + 1;
+        n.given_with = g->with;
+    }
     if (g->kind == GIVEN_CHANGE) {
         /* One that no caller can name is one a function value makes. */
         if (!g->named) {
@@ -7462,6 +7562,8 @@ static bool given_meets_hold(Structural *c, const Iron_Node *call, const Iron_No
             n.owns = h->owns;
             n.runs = g->param + 1;
             n.gives = kf->gives;
+            /* The lambda that is given calls the parameter with these. */
+            if (!kf->gives) n.run_with = g->with;
             clash_put(c->collect, &n);
             break;
         }
@@ -7585,7 +7687,9 @@ static bool given_meets(Structural *c, const Iron_Node *call, HolderKind kind, i
     const Clash *theirs = clashes_of(fn);
     for (int i = 0; i < (int)arrlen(theirs); i++) {
         const Clash *kf = &theirs[i];
-        if (kf->calls) continue;
+        /* (A record of what a closure calls, #2697: the clash without the
+         * record stands for it where no caller names the function.) */
+        if (kf->calls || kf->given_with) continue;
         if (kf->given && kf->beside) {
             /* It gives a handle beside what it gives: to `g`, which may
              * hold a view of what lies behind it (#2645). */
@@ -7739,6 +7843,7 @@ static void given_beside_put(Structural *c, int runs, int at, const Given *g, in
         case GIVEN_PARAM:
             if (!named) return;
             n.given_param = g->param + 1;
+            n.given_with = g->with;
             break;
         case GIVEN_UNKNOWN:
             break;
@@ -7824,7 +7929,7 @@ static bool given_meets_beside(Structural *c, const Iron_Node *call, HolderKind 
     const Clash *theirs = clashes_of(fn);
     for (int i = 0; i < (int)arrlen(theirs); i++) {
         const Clash *kf = &theirs[i];
-        if (kf->calls) continue;
+        if (kf->calls || kf->given_with) continue;
         if (kf->given) {
             if (giver_meets(c, call, fn, recv, kf, g, at, beside_at, beside, made, depth))
                 return true;
@@ -7854,6 +7959,12 @@ static void givens_at(Structural *c, const Iron_Node *arg, const Iron_Node *via,
     givens_beside(c, arg, beside, out);
     for (int i = before; i < (int)arrlen(*out); i++) (*out)[i].via = via;
 }
+
+static bool givens_with(Structural *c, const Iron_Node *call, const Iron_Node *callee,
+                        const Clash *k, const Iron_Node *arg, Given **out);
+static int subst_push(Structural *c, const Iron_Node *decl, const Iron_Node *lambda,
+                      const Av *av, int n, const Iron_Node *call, char *label,
+                      size_t label_size);
 
 /* A clash of the callee of `call` that gives a function to a function
  * value (Clash.given), placed in this function. True when a report was
@@ -7890,6 +8001,14 @@ static bool given_placed(Structural *c, const Iron_Node *call, const Iron_Node *
         arrput(given, g);
     } else if (k->given == GIVEN_UNKNOWN) {
         arrput(given, g);
+    } else if (k->given == GIVEN_PARAM && k->given_with) {
+        /* A closure that calls it with arguments (#2697). */
+        int at = k->given_param - 1 - recv;
+        if (at < 0 || at >= arg_count || !args[at]) return false;
+        if (givens_with(c, call, callee, k, args[at], &given)) {
+            arrfree(given);
+            return true;
+        }
     } else if (k->given == GIVEN_PARAM) {
         int at = k->given_param - 1 - recv;
         if (at < 0 || at >= arg_count || !args[at]) return false;
@@ -10727,11 +10846,16 @@ static bool call_record_meets(Structural *c, const Iron_Node *call, const Iron_N
                                    true, depth + 1);
         }
     } else if (target->kind == CARG_PARAM) {
+        if (c->param_sink)
+            param_call_put(c->param_sink, target->param, call_rec_from(c, next, rec->count));
         call_record_put(c, target->param + 1, next, rec->count, k->span, k->holder);
         /* The views this function reads after the call: read after the
-         * function it was given ran with these arguments. */
+         * function it was given ran with these arguments. The first walk
+         * has the views a callee holds around the lambda the call is
+         * written in (runs_holds: `hg(func() { ap1(q, gs) })`, #2697). */
         int held = (int)arrlen(c->holds);
-        const CallRec *with = c->view_pass ? call_rec_from(c, next, rec->count) : NULL;
+        const CallRec *with = c->view_pass || c->lambda_depth > 0
+                                  ? call_rec_from(c, next, rec->count) : NULL;
         for (int v = held - 1 + c->call_own_count; with && v >= 0; v--) {
             bool mine = v >= held;
             if (!mine && (v < c->barrier || c->lambda_depth == 0)) break;
@@ -10885,13 +11009,15 @@ static bool value_scan_visit(Iron_Visitor *v, Iron_Node *n) {
  * walked, appended to `out` (stb_ds) beside those its body makes itself.
  * Behind the handle `beside`, as lambda_givens() lists them. */
 static void lambda_value_changes(Structural *c, const Iron_Node *lambda, const Place *beside,
-                                 Effect **out) {
+                                 Effect **out, ParamCall **calls) {
     const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)lambda;
     SunkChange *sunk = NULL;
     SunkChange **was = c->change_sink;
+    ParamCall **was_calls = c->param_sink;
     const Hold *own = c->call_own;
     int own_count = c->call_own_count;
     c->change_sink = &sunk;
+    c->param_sink = calls;
     c->call_own = NULL;
     c->call_own_count = 0;
     ValueScan scan = { c, NULL };
@@ -10899,6 +11025,7 @@ static void lambda_value_changes(Structural *c, const Iron_Node *lambda, const P
     iron_ast_walk(le->body, &v);
     arrfree(scan.seen);
     c->change_sink = was;
+    c->param_sink = was_calls;
     c->call_own = own;
     c->call_own_count = own_count;
     for (int i = 0; i < (int)arrlen(sunk); i++) {
@@ -11000,6 +11127,196 @@ static const CallRec *call_rec_through(Structural *c, const Iron_Node *call,
     arrfree(av);
     arrfree(next);
     return mine;
+}
+
+/* Does `fn` change anything under its parameter `root` (as its effects
+ * count it), by itself or through a function it is given or gives? Asked
+ * for a handle that has no name where the function is called: whatever is
+ * changed behind it is changed where a function reaches by itself. */
+static bool fn_changes_under(const Iron_Node *fn, int root) {
+    const Effect *lists[2] = { effects_of(fn), routed_of(fn) };
+    for (int l = 0; l < 2; l++)
+        for (int i = 0; i < (int)arrlen(lists[l]); i++)
+            if (lists[l][i].root == root) return true;
+    const Clash *theirs = clashes_of(fn);
+    for (int i = 0; i < (int)arrlen(theirs); i++) {
+        const Clash *kf = &theirs[i];
+        if (kf->changed && kf->change.root == root) return true;
+        const CallRec *recs[2] = { kf->changed ? NULL : kf->calls, kf->given_with };
+        for (int w = 0; w < 2; w++)
+            for (int a = 0; recs[w] && a < recs[w]->count; a++)
+                if (recs[w]->args[a].kind == CARG_PLACE && recs[w]->args[a].named &&
+                    recs[w]->args[a].at.root == root)
+                    return true;
+    }
+    return false;
+}
+
+/* The clash `k` of the callee of `call` gives a closure to a function
+ * value, and the closure calls what the callee was given for
+ * params[k->given_param - 1] with the arguments of `k->given_with` (#2697).
+ * `arg` is what this call gives for that parameter:
+ *
+ *   - a function by name: what it changes when it is called with those
+ *     arguments, as they are here, the closure changes. Each change is
+ *     appended to `out` (stb_ds) as one a lambda makes (GIVEN_CHANGE), and is
+ *     compared with what the function behind the value holds as a change
+ *     written in the closure is. An argument that is a handle with no name
+ *     here (read out of a field or an element): what the function changes
+ *     behind it lies where a function reaches by itself;
+ *   - a parameter of the function walked: the closure calls that with the
+ *     arguments as this function says them, and its callers know;
+ *   - a lambda: read where it is written, with its parameters as handles
+ *     nobody names (#2677);
+ *   - a function value read out of storage: the clash without the record
+ *     says that the closure runs it.
+ *
+ * True when a report was made (a clash of the function named that the
+ * arguments make one place, as calls_placed reports it). */
+static bool givens_with(Structural *c, const Iron_Node *call, const Iron_Node *callee,
+                        const Clash *k, const Iron_Node *arg, Given **out) {
+    const CallRec *rec = k->given_with;
+    const Iron_Node *lam = lambda_given(arg);
+    Iron_Node **params, *body;
+    int count, recv;
+    decl_params(callee, &params, &count, &recv, &body);
+    Av self;
+    Av *av = av_of_call(c, call, &self);
+    int n = (int)arrlen(av);
+    if (count - recv != n) {
+        arrfree(av);
+        return false;
+    }
+    Av *next = NULL;
+    for (int i = 0; i < rec->count; i++) {
+        Av one;
+        av_through(&rec->args[i], recv, av, n, &self, &one);
+        arrput(next, one);
+    }
+    bool reported = false;
+    int mine = lam ? -1 : fn_param_index(c->decl, arg);
+    const Iron_Node *fn = mine >= 0 || lam ? NULL : iron_borrow_function_value(arg);
+    if (lam) {
+        /* A lambda written here for the function the closure calls: read
+         * with its parameters standing for the places the closure gives
+         * (#2677), what it changes is a change the closure makes. Behind a
+         * handle that has no name here it is some object of the type
+         * (ROOT_BEHIND), which a view the holder has behind a handle may
+         * be of. */
+        int had = (int)arrlen(g_subst);
+        int before = (int)arrlen(*out);
+        char label[8];
+        subst_restore(lam, lambda_env_of(arg));
+        (void)subst_push(c, c->decl, lam, next, rec->count, call, label, sizeof(label));
+        lambda_givens(c, lam, NULL, out);
+        arrsetlen(g_subst, had);
+        for (int i = before; i < (int)arrlen(*out); i++) {
+            Given *g = &(*out)[i];
+            g->via = callee;
+            if (g->kind == GIVEN_CHANGE && g->change.root == ROOT_BEHIND) {
+                g->far = true;
+                g->named = false;
+            }
+        }
+    } else if (mine >= 0) {
+        Given g;
+        memset(&g, 0, sizeof(g));
+        g.kind = GIVEN_PARAM;
+        g.lambda = k->given_lambda;
+        g.via = callee;
+        g.param = mine;
+        g.with = call_rec_from(c, next, rec->count);
+        if (g.with) arrput(*out, g);
+    } else if (fn && fn->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)fn)->body &&
+               effect_decl(fn)) {
+        Iron_Node **fparams, *fbody;
+        int fcount, frecv;
+        decl_params(fn, &fparams, &fcount, &frecv, &fbody);
+        SunkChange *sunk = NULL;
+        SunkChange **was = c->change_sink;
+        ParamCall **was_calls = c->param_sink;
+        ParamCall *calls = NULL;
+        const Hold *own = c->call_own;
+        int own_count = c->call_own_count;
+        c->change_sink = &sunk;
+        c->param_sink = &calls;
+        c->call_own = NULL;
+        c->call_own_count = 0;
+        reported = value_fn_placed(c, call, fn, k->holder ? k->holder : callee, next, rec->count, 1);
+        c->change_sink = was;
+        c->param_sink = was_calls;
+        c->call_own = own;
+        c->call_own_count = own_count;
+        for (int i = 0; !reported && i < (int)arrlen(sunk); i++) {
+            Given g;
+            memset(&g, 0, sizeof(g));
+            g.kind = GIVEN_CHANGE;
+            g.lambda = k->given_lambda;
+            g.via = callee;
+            g.through = fn;
+            g.place = sunk[i].place;
+            g.table = sunk[i].table;
+            g.has_place = true;
+            g.change = sunk[i].how;
+            g.change.root = ROOT_GLOBAL;
+            g.change.global = NULL;
+            g.change.depth = 0;
+            g.change.stored = 0;
+            g.change.whole = false;
+            g.change.is_table = g.table;
+            Effect named;
+            if (place_effect(&g.place, c->decl, &named)) {
+                named.replaced = sunk[i].how.replaced;
+                named.shrinks = sunk[i].how.shrinks;
+                named.owned = sunk[i].how.owned;
+                named.inside = sunk[i].how.inside;
+                named.text = sunk[i].how.text;
+                named.builder = sunk[i].how.builder;
+                named.handle = sunk[i].how.handle;
+                named.is_table = g.table;
+                named.cause = sunk[i].how.cause;
+                g.change = named;
+                g.named = true;
+            }
+            arrput(*out, g);
+        }
+        /* A function it calls in turn because it was given it, which is a
+         * parameter of the function walked. */
+        for (int i = 0; !reported && i < (int)arrlen(calls); i++) {
+            Given g;
+            memset(&g, 0, sizeof(g));
+            g.kind = GIVEN_PARAM;
+            g.lambda = k->given_lambda;
+            g.via = callee;
+            g.param = calls[i].param;
+            g.with = calls[i].rec;
+            arrput(*out, g);
+        }
+        /* A handle with no name here. */
+        bool far = false;
+        for (int i = 0; !reported && !far && fcount - frecv == rec->count && i < rec->count; i++) {
+            if (rec->args[i].kind != CARG_PLACE || rec->args[i].view) continue;
+            bool unnamed = next[i].kind == CARG_NONE ? is_handle(rec->args[i].type)
+                                                     : next[i].kind == CARG_PLACE && next[i].far;
+            far = unnamed && fn_changes_under(fn, frecv + i);
+        }
+        if (far) {
+            Given g;
+            memset(&g, 0, sizeof(g));
+            g.kind = GIVEN_CHANGE;
+            g.lambda = k->given_lambda;
+            g.via = callee;
+            g.through = fn;
+            g.change.root = ROOT_GLOBAL;
+            g.far = true;
+            arrput(*out, g);
+        }
+        arrfree(sunk);
+        arrfree(calls);
+    }
+    arrfree(av);
+    arrfree(next);
+    return reported;
 }
 
 /* `holder` reads the view `hold` after it ran `fn`, which this call names,
@@ -11599,6 +11916,57 @@ static void check_kept_body(Structural *c, Iron_Node *call, const Iron_BorrowSum
 static const Iron_Node *lambda_given(const Iron_Node *arg) {
     if (!arg) return NULL;
     return arg->kind == IRON_NODE_LAMBDA ? arg : bound_lambda(arg);
+}
+
+/* Does `decl` give what it is given for params[index] (the receiver
+ * counted) to a function value, itself or through a callee (Clash.given)? */
+static bool gives_param_to_value(const Iron_Node *decl, int index) {
+    if (!effect_decl(decl)) return false;
+    const Clash *theirs = clashes_of(decl);
+    for (int i = 0; i < (int)arrlen(theirs); i++)
+        if (theirs[i].given == (int)GIVEN_PARAM && theirs[i].given_param == index + 1) return true;
+    return false;
+}
+
+/* May the callee `runner` of `call` let a function value run what it is
+ * given for params[index] before it returns? It gives it to a function
+ * value (Clash.given): one read out of storage may run it, and so may a
+ * parameter of `runner` that this call gives a lambda, a parameter of the
+ * function walked or a function value for; a function this call names for
+ * that parameter does when it calls what it is given there, hands it on to
+ * a function value in turn or runs function values read out of storage. A
+ * callee that runs function values read out of storage may have put it
+ * there. One that only keeps it, or gives it to a function that does, runs
+ * it after it returned. */
+static bool value_may_run_given(Structural *c, const Iron_Node *call, const Iron_Node *runner,
+                                int index) {
+    if (!effect_decl(runner)) return true;
+    if (iron_borrow_operand_function_runs_unknown(c->summaries, runner)) return true;
+    Iron_Node **params, *body, **args;
+    int count, recv, arg_count;
+    const Iron_Node *receiver;
+    decl_params(runner, &params, &count, &recv, &body);
+    call_args(call, &receiver, &args, &arg_count);
+    const Clash *theirs = clashes_of(runner);
+    for (int i = 0; i < (int)arrlen(theirs); i++) {
+        const Clash *kf = &theirs[i];
+        if (kf->given != (int)GIVEN_PARAM || kf->given_param != index + 1) continue;
+        if (kf->runs == RUNS_UNKNOWN || kf->runs == RUNS_STAGE || count - recv != arg_count)
+            return true;
+        int at = kf->runs - 1 - recv;
+        const Iron_Node *arg = at >= 0 && at < arg_count ? args[at] : NULL;
+        if (!arg || lambda_given(arg) || fn_param_index(c->decl, arg) >= 0) return true;
+        const Iron_Node *fn = iron_borrow_function_value(arg);
+        if (!fn || fn->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)fn)->body ||
+            !effect_decl(fn))
+            return true;
+        int given = kf->given_at - 1;
+        if (given < 0 || given >= ((const Iron_FuncDecl *)fn)->param_count) return true;
+        if (param_called(c->summaries, fn, given) || gives_param_to_value(fn, given) ||
+            iron_borrow_operand_function_runs_unknown(c->summaries, fn))
+            return true;
+    }
+    return false;
 }
 
 static bool walk_visit(Iron_Visitor *v, Iron_Node *n);
@@ -12449,6 +12817,27 @@ static void start_call_read(Structural *c, Iron_Node *call) {
              * or read after it ran: a clash that waits for the lambda
              * (`func go(r, v, f) { r(v, f) }`, #2570). */
             if (effect_decl(runner)) runs_holds(c, call, runner, first + i, &views);
+            /* And the views that are held around the lambda this call is
+             * written in (the callee that runs that lambda reads them after
+             * it ran it): the function value may run this one meanwhile,
+             * as it may while a view of this function is read after the
+             * call (`gs.h0(func() { t1(ap0, func() { gs.more() }) })` with
+             * `func t1(r, q) { r(q) }`, #2697). A function given by name
+             * is compared with them in function_value_restructures. A
+             * callee that only keeps what it is given does not run it
+             * while they are held (value_may_run_given). */
+            bool may_run = value_may_run_given(c, call, runner, first + i);
+            for (int k = c->barrier;
+                 may_run && c->lambda_depth > 0 && k < (int)arrlen(c->holds); k++) {
+                if (c->holds[k].kind != HOLD_VIEW || !lbody ||
+                    !root_is_stable(&c->holds[k].place, lbody))
+                    continue;
+                bool listed = false;
+                for (int j = 0; !listed && j < (int)arrlen(views); j++)
+                    listed = views[j].view_of == c->holds[k].view_of &&
+                             same_place(&views[j].place, &c->holds[k].place);
+                if (!listed) arrput(views, c->holds[k]);
+            }
             /* And a view that function value is given by the function
              * behind another (`func w(f) { gos(show, f) }` with `show`
              * giving what it is given a view): the view parameter of the
@@ -12962,6 +13351,7 @@ static uint64_t clashes_hash(const Iron_Node *decl) {
         if (k->calls) h = (h ^ 0x63616c6cu ^ k->calls->hash) * 0x100000001b3ull;
         if (k->run_with) h = (h ^ 0x77697468u ^ k->run_with->hash) * 0x100000001b3ull;
         if (k->held) h = (h ^ 0x68656c64u ^ k->held->hash) * 0x100000001b3ull;
+        if (k->given_with) h = (h ^ 0x67776974u ^ k->given_with->hash) * 0x100000001b3ull;
         if (k->changed)
             h = (h ^ 0x6368616eu ^ (k->change.handle ? 2u : 0)) * 0x100000001b3ull;
         if (k->given_fn) {
@@ -13067,8 +13457,8 @@ static Clash *signature_clashes(const Iron_Node *sig) {
                 if (m.given_param - 1 < irecv || at >= scount) named = false;
                 m.given_param = at + 1;
             }
-            const CallRec **recs[3] = { &m.calls, &m.run_with, &m.held };
-            for (int w = 0; w < 3; w++) {
+            const CallRec **recs[4] = { &m.calls, &m.run_with, &m.held, &m.given_with };
+            for (int w = 0; w < 4; w++) {
                 /* The arguments of the record name parameters too (#2666). */
                 const CallRec *rec = *recs[w];
                 if (!rec || !named || irecv == srecv) continue;

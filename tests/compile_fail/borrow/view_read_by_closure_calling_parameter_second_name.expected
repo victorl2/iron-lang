@@ -1,0 +1,1 @@
+error[E0377]: cannot give `hg` here: `top` gives it a closure that calls `grow`, which adds to or removes from `gs.items`, while `hg` holds a view of it
