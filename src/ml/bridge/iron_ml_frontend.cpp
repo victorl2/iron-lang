@@ -33,6 +33,7 @@ struct IronMlAutocast {
     c10::DeviceType device;
     bool was_enabled;
     c10::ScalarType was_dtype;
+    bool was_cache_enabled;
 };
 
 struct IronMlGuard {
@@ -545,6 +546,7 @@ void iron_ml_guard_release(IronMlGuard *g) {
             if (at::autocast::decrement_nesting() == 0) at::autocast::clear_cache();
             at::autocast::set_autocast_enabled(g->autocast->device, g->autocast->was_enabled);
             at::autocast::set_autocast_dtype(g->autocast->device, g->autocast->was_dtype);
+            at::autocast::set_autocast_cache_enabled(g->autocast->was_cache_enabled);
         } catch (...) {
         }
     }
@@ -768,26 +770,35 @@ c10::DeviceType autocast_device(int32_t type) {
 
 }  // namespace
 
-IronMlStatus iron_ml_autocast_guard_new(int32_t device_type, int32_t dtype, IronMlGuard **out,
-                                        char **message) {
+IronMlStatus iron_ml_autocast_guard_new(int32_t device_type, int32_t has_dtype, int32_t dtype,
+                                        int32_t enabled, int32_t has_cache, int32_t cache_enabled,
+                                        IronMlGuard **out, char **message) {
     using namespace iron_ml;
     if (out) *out = nullptr;
     return checked(message, [&] {
         if (!out) throw ArgumentError{"no output slot"};
         c10::DeviceType dev = autocast_device(device_type);
-        if (dev == c10::DeviceType::CUDA) (void)device_of(device_type, 0);
-        c10::ScalarType st = dtype_of(dtype);
+        // Upstream turns a CUDA region off with a warning when there is no
+        // CUDA; here an enabled one is refused, as every CUDA request is.
+        if (dev == c10::DeviceType::CUDA && enabled) (void)device_of(device_type, 0);
+        // Without a dtype the region keeps the thread's (upstream
+        // torch.get_autocast_dtype).
+        c10::ScalarType st = has_dtype ? dtype_of(dtype) : at::autocast::get_autocast_dtype(dev);
         if (st != at::kHalf && st != at::kBFloat16)
             throw ArgumentError{std::string("autocast lowers precision to Float16 or BFloat16, not ") +
                                 c10::toString(st)};
+        bool cache = has_cache ? cache_enabled != 0 : at::autocast::is_autocast_cache_enabled();
         auto g = std::make_unique<IronMlGuard>();
         g->thread = std::this_thread::get_id();
         g->kind = -1;
-        g->autocast = std::make_unique<IronMlAutocast>(IronMlAutocast{
-            dev, at::autocast::is_autocast_enabled(dev), at::autocast::get_autocast_dtype(dev)});
-        at::autocast::set_autocast_enabled(dev, true);
+        g->autocast = std::make_unique<IronMlAutocast>(
+            IronMlAutocast{dev, at::autocast::is_autocast_enabled(dev), at::autocast::get_autocast_dtype(dev),
+                           at::autocast::is_autocast_cache_enabled()});
+        // Upstream autocast.__enter__, in its order.
+        at::autocast::set_autocast_enabled(dev, enabled != 0);
         at::autocast::set_autocast_dtype(dev, st);
         at::autocast::increment_nesting();
+        at::autocast::set_autocast_cache_enabled(cache);
         *out = g.release();
     });
 }
@@ -795,6 +806,22 @@ IronMlStatus iron_ml_autocast_guard_new(int32_t device_type, int32_t dtype, Iron
 int32_t iron_ml_autocast_enabled(int32_t device_type) {
     try {
         return at::autocast::is_autocast_enabled(autocast_device(device_type)) ? 1 : 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
+int32_t iron_ml_autocast_dtype(int32_t device_type) {
+    try {
+        return iron_ml::dtype_code(at::autocast::get_autocast_dtype(autocast_device(device_type)));
+    } catch (...) {
+        return IRON_ML_DTYPE_OTHER;
+    }
+}
+
+int32_t iron_ml_autocast_cache_enabled(void) {
+    try {
+        return at::autocast::is_autocast_cache_enabled() ? 1 : 0;
     } catch (...) {
         return 0;
     }

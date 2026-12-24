@@ -131,8 +131,11 @@ bool                  Iron_mlnative_anomaly_mode_enabled(void);
 void                  Iron_mlnative_anomaly_mode_set(bool on, bool check_nan);
 int64_t               Iron_mlnative_guard_new(int64_t kind, bool on);
 void                  Iron_mlnative_guard_release(int64_t g);
-Iron_MlHandleResult   Iron_mlnative_autocast_guard_new(int64_t device_type, int64_t dtype);
+Iron_MlHandleResult   Iron_mlnative_autocast_guard_new(int64_t device_type, bool has_dtype, int64_t dtype,
+                                                       bool enabled, bool has_cache, bool cache_enabled);
 bool                  Iron_mlnative_autocast_enabled(int64_t device_type);
+int64_t               Iron_mlnative_autocast_dtype(int64_t device_type);
+bool                  Iron_mlnative_autocast_cache_enabled(void);
 void Iron_mlnative_callback_fail(int64_t code, Iron_String message);
 Iron_MlHandleResult Iron_mlnative_register_hook(int64_t t, Iron_Closure hook);
 Iron_MlStatusResult Iron_mlnative_remove_hook(int64_t t, int64_t id);
@@ -217,6 +220,19 @@ Iron_MlHandleResult Iron_mlnative_step_lr_new(int64_t o, int64_t step_size, doub
 Iron_MlHandleResult Iron_mlnative_plateau_new(int64_t o, bool max_mode, double factor, int64_t patience, double threshold, bool absolute_threshold, int64_t cooldown, Iron_List_double min_lr, double eps);
 void Iron_mlnative_scheduler_release(int64_t s);
 Iron_MlStatusResult Iron_mlnative_scheduler_step(int64_t s, bool has_metric, double metric);
+Iron_MlHandleResult Iron_mlnative_grad_scaler_new(int64_t device_type, int64_t device_index, double init_scale,
+                                                  double growth_factor, double backoff_factor,
+                                                  int64_t growth_interval, bool enabled);
+void Iron_mlnative_grad_scaler_release(int64_t s);
+Iron_MlHandleResult Iron_mlnative_grad_scaler_scale(int64_t s, int64_t outputs);
+Iron_MlStatusResult Iron_mlnative_grad_scaler_unscale(int64_t s, int64_t o);
+Iron_MlBoolResult Iron_mlnative_grad_scaler_step(int64_t s, int64_t o);
+Iron_MlStatusResult Iron_mlnative_grad_scaler_update(int64_t s, bool has_new_scale, double new_scale);
+Iron_MlScalarResult Iron_mlnative_grad_scaler_get(int64_t s, int64_t field);
+void Iron_mlnative_grad_scaler_set(int64_t s, int64_t field, double f, int64_t i);
+Iron_MlStatusResult Iron_mlnative_grad_scaler_load_state(int64_t s, double scale, double growth_factor,
+                                                         double backoff_factor, int64_t growth_interval,
+                                                         int64_t growth_tracker);
 
 /* ml_data.iron */
 Iron_MlHandleResult Iron_mlnative_sampler_new(int64_t kind, int64_t size, int64_t replicas, int64_t rank, bool allow_duplicates);

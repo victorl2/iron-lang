@@ -3,6 +3,8 @@
 // a step, its state and its archive are upstream's. A loss closure (LBFGS,
 // or any optimizer's step_with) is an Iron function the bridge calls
 // through a C function pointer on the calling thread, during the step.
+// The gradient scaler is upstream's torch.amp.GradScaler, which exists in
+// Python only, followed line by line (see IronMlGradScaler).
 
 #include "iron_ml_bridge_internal.h"
 #include "iron_ml_module_internal.h"
@@ -11,6 +13,7 @@
 #include <torch/optim/schedulers/step_lr.h>
 
 #include <deque>
+#include <mutex>
 
 using namespace iron_ml;
 
@@ -604,6 +607,351 @@ IronMlStatus iron_ml_scheduler_step(IronMlScheduler *s, int32_t has_metric, doub
         } else {
             s->step_lr->step();
         }
+    });
+}
+
+}  // extern "C"
+
+// ── Gradient scaler ─────────────────────────────────────────────────────────
+//
+// Upstream torch.amp.GradScaler (torch/amp/grad_scaler.py of PyTorch
+// 2.15.0) in C++: the same states, checks, messages and order of tensor
+// operations, and the same ATen kernels for the work on the device
+// (_amp_foreach_non_finite_check_and_unscale_, _amp_update_scale_), so a
+// training loop takes the steps PyTorch takes and ends with the same
+// scale. The fused-optimizer branch of upstream's step has no C++
+// optimizer to serve and is left out. Calls are serialized by the lock.
+struct IronMlGradScaler {
+    std::atomic<int64_t> refs{1};
+    std::mutex lock;
+    c10::DeviceType device = c10::DeviceType::CUDA;
+    bool enabled = true;
+    double init_scale = 65536.0;
+    double growth_factor = 2.0;
+    double backoff_factor = 0.5;
+    int64_t growth_interval = 2000;
+    int64_t init_growth_tracker = 0;
+    // Made by the first scale(), on the device of its tensor.
+    at::Tensor scale;
+    at::Tensor growth_tracker;
+    // Upstream's _per_optimizer_states (a dict by id(optimizer), in the
+    // order of first use); the optimizer is kept so that its address is
+    // not reused while it is a key.
+    struct OptimizerState {
+        std::shared_ptr<torch::optim::Optimizer> optimizer;
+        int stage = 0;
+        std::vector<std::pair<c10::Device, at::Tensor>> found_inf_per_device;
+    };
+    std::vector<OptimizerState> per_optimizer;
+};
+
+namespace {
+
+// Upstream's OptState.
+enum { kReady = 0, kUnscaled = 1, kStepped = 2 };
+
+IronMlGradScaler *require_scaler(IronMlGradScaler *s) {
+    if (!s) throw ArgumentError{"the gradient scaler is not a gradient scaler"};
+    return s;
+}
+
+// The tensor of an upstream _MultiDeviceReplicator for device: a copy of
+// master made on the first request.
+at::Tensor replica(std::vector<std::pair<c10::Device, at::Tensor>> &copies, const at::Tensor &master,
+                   c10::Device device) {
+    for (auto &c : copies)
+        if (c.first == device) return c.second;
+    at::Tensor t = master.to(device, master.scalar_type(), /*non_blocking=*/true, /*copy=*/true);
+    copies.emplace_back(device, t);
+    return t;
+}
+
+void check_scale_growth_tracker(IronMlGradScaler *s, const char *funcname) {
+    const std::string fix =
+        "This may indicate your program did not use scaler.scale(loss) earlier in the iteration.";
+    if (!s->scale.defined())
+        throw ArgumentError{std::string("Attempted ") + funcname + " but the scale is not made yet.  " + fix};
+    if (!s->growth_tracker.defined())
+        throw ArgumentError{std::string("Attempted ") + funcname + " but the growth tracker is not made yet.  " +
+                            fix};
+}
+
+void lazy_init_scale_growth_tracker(IronMlGradScaler *s, c10::Device dev) {
+    if (s->growth_tracker.defined()) throw ArgumentError{"the growth tracker was made before the scale"};
+    s->scale = at::full(at::IntArrayRef(), s->init_scale, at::TensorOptions().dtype(at::kFloat).device(dev));
+    s->growth_tracker =
+        at::full(at::IntArrayRef(), s->init_growth_tracker, at::TensorOptions().dtype(at::kInt).device(dev));
+}
+
+IronMlGradScaler::OptimizerState &state_of(IronMlGradScaler *s, IronMlOptimizer *o) {
+    torch::optim::Optimizer *key = require(o)->optimizer.get();
+    for (auto &st : s->per_optimizer)
+        if (st.optimizer.get() == key) return st;
+    s->per_optimizer.emplace_back();
+    s->per_optimizer.back().optimizer = o->optimizer;
+    return s->per_optimizer.back();
+}
+
+// Upstream _unscale_grads_: the gradients by device and element type,
+// one _amp_foreach_non_finite_check_and_unscale_ for each, and the
+// found_inf of every device that had a gradient.
+std::vector<std::pair<c10::Device, at::Tensor>> unscale_grads(torch::optim::Optimizer &optimizer,
+                                                              const at::Tensor &inv_scale,
+                                                              const at::Tensor &found_inf, bool allow_fp16) {
+    std::vector<std::pair<c10::Device, at::Tensor>> per_device_inv_scale;
+    std::vector<std::pair<c10::Device, at::Tensor>> per_device_found_inf;
+    struct OfDtype {
+        c10::ScalarType dtype;
+        std::vector<at::Tensor> grads;
+    };
+    std::vector<std::pair<c10::Device, std::vector<OfDtype>>> per_device_and_dtype_grads;
+    torch::NoGradGuard no_grad;
+    for (auto &group : optimizer.param_groups()) {
+        for (auto &param : group.params()) {
+            if (!param.grad().defined()) continue;
+            if (!allow_fp16 && param.grad().scalar_type() == at::kHalf)
+                TORCH_CHECK_VALUE(false, "Attempting to unscale FP16 gradients.");
+            at::Tensor to_unscale;
+            if (param.grad().is_sparse()) {
+                // Values with duplicate indices are summed before the
+                // check (upstream: fp16 sums can overflow).
+                if (param.grad().scalar_type() == at::kHalf) param.mutable_grad() = param.grad().coalesce();
+                to_unscale = param.grad()._values();
+            } else {
+                to_unscale = param.grad();
+            }
+            std::vector<OfDtype> *of_device = nullptr;
+            for (auto &d : per_device_and_dtype_grads)
+                if (d.first == to_unscale.device()) of_device = &d.second;
+            if (!of_device) {
+                per_device_and_dtype_grads.emplace_back(to_unscale.device(), std::vector<OfDtype>{});
+                of_device = &per_device_and_dtype_grads.back().second;
+            }
+            OfDtype *of_dtype = nullptr;
+            for (auto &d : *of_device)
+                if (d.dtype == to_unscale.scalar_type()) of_dtype = &d;
+            if (!of_dtype) {
+                of_device->push_back(OfDtype{to_unscale.scalar_type(), {}});
+                of_dtype = &of_device->back();
+            }
+            of_dtype->grads.push_back(to_unscale);
+        }
+    }
+    for (auto &d : per_device_and_dtype_grads) {
+        for (auto &g : d.second) {
+            at::Tensor fi = replica(per_device_found_inf, found_inf, d.first);
+            at::Tensor is = replica(per_device_inv_scale, inv_scale, d.first);
+            at::_amp_foreach_non_finite_check_and_unscale_(g.grads, fi, is);
+        }
+    }
+    return per_device_found_inf;
+}
+
+void scaler_unscale(IronMlGradScaler *s, IronMlOptimizer *o) {
+    if (!s->enabled) return;
+    check_scale_growth_tracker(s, "unscale");
+    IronMlGradScaler::OptimizerState &state = state_of(s, o);
+    TORCH_CHECK(state.stage != kUnscaled,
+                "unscale() has already been called on this optimizer since the last update().");
+    TORCH_CHECK(state.stage != kStepped, "unscale() is being called after step().");
+    // Upstream takes the reciprocal in double: a float division can be
+    // imprecise under some compile options.
+    at::Tensor inv_scale = s->scale.to(at::kDouble).reciprocal().to(at::kFloat);
+    at::Tensor found_inf = at::full(at::IntArrayRef(), 0.0, at::TensorOptions().dtype(at::kFloat).device(s->scale.device()));
+    state.found_inf_per_device = unscale_grads(*o->optimizer, inv_scale, found_inf, false);
+    state.stage = kUnscaled;
+}
+
+void optimizer_step(IronMlOptimizer *o) {
+    if (o->kind == IRON_ML_OPTIM_LBFGS) throw ArgumentError{"LBFGS needs a loss closure: use step_with"};
+    o->optimizer->step();
+}
+
+}  // namespace
+
+extern "C" {
+
+IronMlStatus iron_ml_grad_scaler_new(int32_t device_type, int64_t device_index, double init_scale,
+                                     double growth_factor, double backoff_factor, int64_t growth_interval,
+                                     int32_t enabled, IronMlGradScaler **out, char **message) {
+    if (out) *out = nullptr;
+    std::unique_ptr<IronMlGradScaler> made;
+    IronMlStatus st = checked(message, [&] {
+        if (!out) throw ArgumentError{"no output slot"};
+        if (device_type != IRON_ML_DEVICE_CPU && device_type != IRON_ML_DEVICE_CUDA)
+            throw ArgumentError{"unknown device type " + std::to_string(device_type)};
+        // Upstream disables a CUDA scaler with a warning when there is no
+        // CUDA; here an enabled one is refused, as every CUDA request is.
+        if (enabled) (void)device_of(device_type, device_index);
+        made.reset(new IronMlGradScaler());
+        made->device = device_type == IRON_ML_DEVICE_CUDA ? c10::DeviceType::CUDA : c10::DeviceType::CPU;
+        made->enabled = enabled != 0;
+        made->init_scale = init_scale;
+        made->growth_factor = growth_factor;
+        made->backoff_factor = backoff_factor;
+        made->growth_interval = growth_interval;
+        if (made->enabled) {
+            // Upstream's two checks, as written (a NaN passes both).
+            if (growth_factor <= 1.0) throw ArgumentError{"The growth factor must be > 1.0."};
+            if (backoff_factor >= 1.0) throw ArgumentError{"The backoff factor must be < 1.0."};
+        }
+    });
+    if (st == IRON_ML_OK) *out = made.release();
+    return st;
+}
+
+void iron_ml_grad_scaler_release(IronMlGradScaler *s) {
+    if (s && s->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) delete s;
+}
+
+IronMlStatus iron_ml_grad_scaler_scale(IronMlGradScaler *s, IronMlTensor *outputs, IronMlTensor **out,
+                                       char **message) {
+    if (out) *out = nullptr;
+    OwnedHandle made;
+    IronMlStatus st = checked(message, [&] {
+        require_scaler(s);
+        if (!out) throw ArgumentError{"no output slot"};
+        if (!outputs) throw ArgumentError{"the outputs are not a tensor"};
+        if (!outputs->tensor.defined()) throw ArgumentError{"the outputs are an undefined tensor"};
+        std::lock_guard<std::mutex> hold(s->lock);
+        if (!s->enabled) {
+            made.reset(new_handle(outputs->tensor));
+            return;
+        }
+        if (!s->scale.defined()) lazy_init_scale_growth_tracker(s, outputs->tensor.device());
+        const at::Tensor &x = outputs->tensor;
+        made.reset(new_handle(x * s->scale.to(x.device(), s->scale.scalar_type(), /*non_blocking=*/true)));
+    });
+    if (st == IRON_ML_OK) *out = made.release();
+    return st;
+}
+
+IronMlStatus iron_ml_grad_scaler_unscale(IronMlGradScaler *s, IronMlOptimizer *o, char **message) {
+    return checked(message, [&] {
+        require_scaler(s);
+        require(o);
+        std::lock_guard<std::mutex> hold(s->lock);
+        scaler_unscale(s, o);
+    });
+}
+
+IronMlStatus iron_ml_grad_scaler_step(IronMlGradScaler *s, IronMlOptimizer *o, int32_t *stepped,
+                                      char **message) {
+    int32_t did = 0;
+    IronMlStatus st = checked(message, [&] {
+        require_scaler(s);
+        require(o);
+        if (!stepped) throw ArgumentError{"no output slot"};
+        std::lock_guard<std::mutex> hold(s->lock);
+        if (!s->enabled) {
+            optimizer_step(o);
+            did = 1;
+            return;
+        }
+        check_scale_growth_tracker(s, "step");
+        TORCH_CHECK(state_of(s, o).stage != kStepped, "step() has already been called since the last update().");
+        if (state_of(s, o).stage == kReady) scaler_unscale(s, o);
+        IronMlGradScaler::OptimizerState &state = state_of(s, o);
+        if (state.found_inf_per_device.empty())
+            throw ArgumentError{"No inf checks were recorded for this optimizer."};
+        // Upstream _maybe_opt_step: sum(v.item() for v in ...).
+        double found = 0.0;
+        for (auto &f : state.found_inf_per_device) found += f.second.item<double>();
+        if (found == 0.0) {
+            optimizer_step(o);
+            did = 1;
+        }
+        state.stage = kStepped;
+    });
+    if (st == IRON_ML_OK) *stepped = did;
+    return st;
+}
+
+IronMlStatus iron_ml_grad_scaler_update(IronMlGradScaler *s, int32_t has_new_scale, double new_scale,
+                                        char **message) {
+    return checked(message, [&] {
+        require_scaler(s);
+        std::lock_guard<std::mutex> hold(s->lock);
+        if (!s->enabled) return;
+        check_scale_growth_tracker(s, "update");
+        if (has_new_scale) {
+            s->scale.fill_(new_scale);
+        } else {
+            // The found_inf of every optimizer and device, on the scale's
+            // device, summed into the first.
+            std::vector<at::Tensor> found_infs;
+            for (auto &state : s->per_optimizer)
+                for (auto &f : state.found_inf_per_device)
+                    found_infs.push_back(
+                        f.second.to(s->scale.device(), f.second.scalar_type(), /*non_blocking=*/true));
+            if (found_infs.empty()) throw ArgumentError{"No inf checks were recorded prior to update."};
+            at::Tensor found_inf_combined = found_infs[0];
+            for (size_t i = 1; i < found_infs.size(); i++) found_inf_combined += found_infs[i];
+            at::_amp_update_scale_(s->scale, s->growth_tracker, found_inf_combined, s->growth_factor,
+                                   s->backoff_factor, s->growth_interval);
+        }
+        s->per_optimizer.clear();
+    });
+}
+
+IronMlStatus iron_ml_grad_scaler_get(IronMlGradScaler *s, int32_t field, double *f, int64_t *i,
+                                     char **message) {
+    double fv = 0.0;
+    int64_t iv = 0;
+    IronMlStatus st = checked(message, [&] {
+        require_scaler(s);
+        if (!f || !i) throw ArgumentError{"no output slot"};
+        std::lock_guard<std::mutex> hold(s->lock);
+        switch (field) {
+            case IRON_ML_SCALER_SCALE:
+                if (!s->enabled)
+                    fv = 1.0;
+                else
+                    fv = s->scale.defined() ? s->scale.item<double>() : s->init_scale;
+                break;
+            case IRON_ML_SCALER_GROWTH_TRACKER:
+                if (s->enabled)
+                    iv = s->growth_tracker.defined() ? s->growth_tracker.item<int64_t>() : s->init_growth_tracker;
+                break;
+            case IRON_ML_SCALER_GROWTH_FACTOR: fv = s->growth_factor; break;
+            case IRON_ML_SCALER_BACKOFF_FACTOR: fv = s->backoff_factor; break;
+            case IRON_ML_SCALER_GROWTH_INTERVAL: iv = s->growth_interval; break;
+            case IRON_ML_SCALER_ENABLED: iv = s->enabled ? 1 : 0; break;
+            default: throw ArgumentError{"unknown gradient scaler field " + std::to_string(field)};
+        }
+    });
+    if (st == IRON_ML_OK) {
+        *f = fv;
+        *i = iv;
+    }
+    return st;
+}
+
+void iron_ml_grad_scaler_set(IronMlGradScaler *s, int32_t field, double f, int64_t i) {
+    if (!s) return;
+    std::lock_guard<std::mutex> hold(s->lock);
+    switch (field) {
+        case IRON_ML_SCALER_GROWTH_FACTOR: s->growth_factor = f; break;
+        case IRON_ML_SCALER_BACKOFF_FACTOR: s->backoff_factor = f; break;
+        case IRON_ML_SCALER_GROWTH_INTERVAL: s->growth_interval = i; break;
+        default: break;
+    }
+}
+
+IronMlStatus iron_ml_grad_scaler_load_state(IronMlGradScaler *s, double scale, double growth_factor,
+                                            double backoff_factor, int64_t growth_interval,
+                                            int64_t growth_tracker, char **message) {
+    return checked(message, [&] {
+        require_scaler(s);
+        std::lock_guard<std::mutex> hold(s->lock);
+        if (!s->enabled) return;
+        s->init_scale = scale;
+        if (s->scale.defined()) s->scale.fill_(scale);
+        s->growth_factor = growth_factor;
+        s->backoff_factor = backoff_factor;
+        s->growth_interval = growth_interval;
+        s->init_growth_tracker = growth_tracker;
+        if (s->growth_tracker.defined()) s->growth_tracker.fill_(growth_tracker);
     });
 }
 

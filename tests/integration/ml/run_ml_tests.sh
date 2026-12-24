@@ -353,6 +353,58 @@ checkpoint_match() {
     fi
 }
 
+# amp_checks DEVICE: mixed-precision training (#2814). `amp pytorch`
+# prints what amp_pytorch.py printed under PyTorch 2.15.0 on DEVICE (the
+# recorded lines), `amp checks` the rest of the scaler and autocast
+# surface; frontend/amp trains a model with both and must print what
+# amp_ref.cpp, LibTorch's C++ API with a transcription of
+# torch.amp.GradScaler, prints on the same device and package (the CPU
+# run of that pair is in frontend/run_frontend.sh).
+amp_checks() {
+    build amp "$HERE/amp.iron" || return
+    if [ "$1" = cuda ]; then
+        set -- cuda "$HERE/gpu/amp_pytorch_cuda.out" "$HERE/gpu/amp_cuda.out"
+    else
+        set -- cpu "$HERE/amp_pytorch.out" "$HERE/amp.out"
+    fi
+    for mode in pytorch:"$2" checks:"$3"; do
+        (cd / && TMPDIR="$WORK" ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" \
+            "$WORK/elsewhere/amp" "${mode%%:*}" "$1") >"$WORK/amp.actual" 2>"$WORK/amp.stderr"
+        rc=$?
+        if [ $rc -eq 0 ] && diff -u "${mode#*:}" "$WORK/amp.actual"; then
+            echo "ok amp ${mode%%:*} $1"
+        else
+            echo "FAIL amp ${mode%%:*} $1: exit $rc"
+            cat "$WORK/amp.stderr"
+            fails=$((fails + 1))
+        fi
+    done
+    [ "$1" = cuda ] || return
+    build amp_frontend "$HERE/frontend/amp.iron" || return
+    L="$IRON_ML_BACKEND/libtorch"
+    if ! "${CXX:-c++}" -std=c++20 -O1 -w -I"$L/include" -I"$L/include/torch/csrc/api/include" \
+            -L"$L/lib" -Wl,--no-as-needed -ltorch -ltorch_cpu -lc10 -ltorch_cuda -lc10_cuda -ldl \
+            -Wl,-rpath,"$L/lib" "$HERE/frontend/amp_ref.cpp" -o "$WORK/elsewhere/amp_ref" \
+            >"$WORK/amp_ref.build.log" 2>&1; then
+        echo "FAIL amp frontend cuda: the native side does not build"
+        tail -n 40 "$WORK/amp_ref.build.log"
+        fails=$((fails + 1))
+        return
+    fi
+    (cd / && TMPDIR="$WORK" OMP_NUM_THREADS=1 ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" \
+        "$WORK/elsewhere/amp_frontend" cuda) >"$WORK/amp_frontend.actual" 2>"$WORK/amp_frontend.stderr"
+    rc=$?
+    (cd / && OMP_NUM_THREADS=1 "$WORK/elsewhere/amp_ref" cuda) >"$WORK/amp_ref.actual" 2>"$WORK/amp_ref.stderr"
+    ref_rc=$?
+    if [ $rc -eq 0 ] && [ $ref_rc -eq 0 ] && diff -u "$WORK/amp_ref.actual" "$WORK/amp_frontend.actual"; then
+        echo "ok amp frontend cuda: iron = native"
+    else
+        echo "FAIL amp frontend cuda: exit $rc, native exit $ref_rc"
+        cat "$WORK/amp_frontend.stderr" "$WORK/amp_ref.stderr"
+        fails=$((fails + 1))
+    fi
+}
+
 case "$MODE" in
 cpu)
     for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
@@ -378,6 +430,7 @@ cpu)
     fault_checks
     # Switches round-trip and fail where LibTorch fails.
     build switches "$HERE/switches.iron" && check switches
+    amp_checks cpu
     # Reproducible training and inference (#1449).
     if build repro "$HERE/repro.iron"; then
         # LibTorch's default thread count: two runs, a restart and a fresh
@@ -507,6 +560,7 @@ cpu)
     checkpoint_checks cpu
     checkpoint_match cpu
     param_groups cpu
+    amp_checks cpu
     ;;
 --tsan)
     # The Iron side (the loader, its workers and the channels between
@@ -705,6 +759,7 @@ cpu)
             fails=$((fails + 1))
         fi
     fi
+    amp_checks cuda
     # Which CUDA operations raise or repeat under deterministic
     # algorithms, the table docs/ml.md gives; each one, and every entry
     # point that would pick cuDNN by its own switch, runs on cuda:0.

@@ -1,0 +1,150 @@
+// amp.iron -- mixed-precision training with MlAutocastGuard and
+// MlGradScaler (#2814).
+//
+//   amp          on the CPU
+//   amp cuda     on cuda:0 (run by run_ml_tests.sh --gpu)
+//
+// A seeded model trains with Adam under a Float16 autocast region and an
+// enabled scaler: each step unscales, clips the gradient norm, steps and
+// updates, and one batch holds an inf, so that step is skipped and the
+// scale backs off. The scaler's state then goes through a checkpoint into
+// a new scaler, which goes on. A second model trains under a BFloat16
+// region with a disabled scaler, which passes everything through.
+//
+// amp_ref.cpp does the same through LibTorch's C++ API with its own
+// transcription of torch.amp.GradScaler and torch.autocast (PyTorch has
+// no C++ GradScaler); every line must be the same.
+import io
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> bits.push("error")
+    }
+    println("{label}: dtype={t.dtype_name()} values=[{" ".join(bits)}]")
+}
+
+func show_params(label: String, m: MlLayer) {
+    for p in m.named_parameters() {
+        show("{label} {p.name}", p.tensor)
+    }
+}
+
+func show_scaler(label: String, s: MlGradScaler) {
+    println("{label}: scale {must(s.get_scale()).to_bits()} tracker {must(s.get_growth_tracker())}")
+}
+
+func model(device: MlDevice) -> MlSequential {
+    var seq = MlSequential.new()
+    expect_ok(seq.push(must(MlLinear.new(4, 8))))
+    expect_ok(seq.push(must(MlReLU.new())))
+    expect_ok(seq.push(must(MlLinear.new(8, 2))))
+    expect_ok(seq.to(device))
+    return seq
+}
+
+// The loss of net on (x, t) in an autocast region of dtype.
+func forward(net: MlSequential, x: Tensor, t: Tensor, device: MlDevice, dtype: MlDtype) -> Tensor {
+    match MlAutocastGuard.new(device, dtype) {
+        MlResult.Ok(region) -> return must(Ml.mse_loss(must(net.forward(x)), t))
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return forward(net, x, t, device, dtype)
+}
+
+// One step: the scaled backward, unscale, clip to norm 1, step, update.
+func train_step(label: String, net: MlSequential, opt: MlOptimizer, s: MlGradScaler, x: Tensor, t: Tensor, device: MlDevice, dtype: MlDtype) {
+    expect_ok(opt.zero_grad())
+    val loss = forward(net, x, t, device, dtype)
+    expect_ok(must(s.scale(loss)).backward())
+    expect_ok(s.unscale(opt))
+    val norm = must(Ml.clip_grad_norm(net.parameters(), 1.0, 2.0))
+    val stepped = must(s.step(opt))
+    expect_ok(s.update())
+    show("{label} loss", loss)
+    println("{label} norm {norm.to_bits()} stepped {stepped}")
+    show_scaler("{label} scaler", s)
+}
+
+func main(args: [String]) {
+    var device = MlDevice.cpu()
+    if args.len() > 0 and args[0] == "cuda" {
+        device = MlDevice.cuda(0)
+    }
+    expect_ok(Ml.set_num_threads(1))
+
+    // Float16 with an enabled scaler.
+    Ml.manual_seed(0)
+    val net = model(device)
+    val x = must(must(Ml.randn([16, 4])).to(device))
+    val t = must(must(Ml.randn([16, 2])).to(device))
+    var holes: [Float32] = []
+    for i in range(64) {
+        holes.push(Float32(0.0))
+    }
+    holes[0] = Float32("inf".to_float_or(0.0))
+    val x_inf = must(x.add_tensor(must(Ml.from_float32s(holes, [16, 4], device))))
+    val opt = must(MlOptimizer.adam(net.parameters(), MlAdamOptions(0.01, 0.9, 0.999, 0.00000001, 0.0, false)))
+    val s = must(MlGradScaler.new_with(device, MlGradScalerOptions(65536.0, 2.0, 0.5, 2, true)))
+    for i in range(7) {
+        if i == 3 {
+            train_step("float16 {i}", net, opt, s, x_inf, t, device, MlDtype.Float16)
+        } else {
+            train_step("float16 {i}", net, opt, s, x, t, device, MlDtype.Float16)
+        }
+    }
+    show_params("float16 trained", net)
+
+    // The scaler's state through a checkpoint into a new scaler.
+    val path = "{OS.env_or("TMPDIR", "/tmp")}/amp-frontend-{OS.pid()}.pt"
+    expect_ok(s.save_to(path))
+    val resumed = must(MlGradScaler.new(device))
+    expect_ok(resumed.load_from(path))
+    val _ = IO.delete_file(path)
+    show_scaler("resumed", resumed)
+    println("resumed growth {resumed.get_growth_factor().to_bits()} backoff {resumed.get_backoff_factor().to_bits()} interval {resumed.get_growth_interval()}")
+    for i in range(2) {
+        train_step("resumed {i}", net, opt, resumed, x, t, device, MlDtype.Float16)
+    }
+    show_params("resumed trained", net)
+
+    // BFloat16 with a disabled scaler.
+    Ml.manual_seed(1)
+    val net2 = model(device)
+    val opt2 = must(MlOptimizer.sgd(net2.parameters(), MlSGDOptions(0.05, 0.9, 0.0, 0.0, false)))
+    var off = MlGradScalerOptions.defaults()
+    off.enabled = false
+    val pass = must(MlGradScaler.new_with(device, off))
+    for i in range(4) {
+        train_step("bfloat16 {i}", net2, opt2, pass, x, t, device, MlDtype.BFloat16)
+    }
+    show_params("bfloat16 trained", net2)
+}

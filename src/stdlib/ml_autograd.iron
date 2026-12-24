@@ -404,13 +404,38 @@ nocopy object MlAnomalyGuard {
     }
 }
 
+// Options of MlAutocastGuard.new_with (upstream torch.autocast's
+// arguments, with its defaults). dtype null keeps the thread's autocast
+// dtype for the device type (Ml.get_autocast_dtype: Float16 on CUDA and
+// BFloat16 on the CPU unless an outer region set another). enabled false
+// makes a region where autocast is off, inside an enabled one.
+// cache_enabled null keeps the weight cast cache's setting
+// (Ml.is_autocast_cache_enabled).
+object MlAutocastOptions {
+    var dtype: MlDtype?
+    var enabled: Bool
+    var cache_enabled: Bool?
+
+    init(dtype: MlDtype?, enabled: Bool, cache_enabled: Bool?) {
+        self.dtype = dtype
+        self.enabled = enabled
+        self.cache_enabled = cache_enabled
+    }
+
+    static func defaults() -> MlAutocastOptions {
+        return MlAutocastOptions(null, true, null)
+    }
+}
+
 // Automatic mixed precision (upstream torch.autocast(device_type, dtype)):
 // while the guard lives, operations on devices of this type that autocast
 // lists run in dtype (Float16 or BFloat16) and the precision-sensitive
 // ones in Float32. The state is per thread: the guard affects only the
-// thread that made it, and backward of what it recorded. There is no
-// gradient scaler: Float16 training needs its own loss scaling; BFloat16
-// needs none.
+// thread that made it, and backward of what it recorded. Regions nest; the
+// end of one, by any way out of its scope (a return, a break, an error
+// passed up), restores the region around it. Float16 training needs
+// MlGradScaler to keep small gradients from underflowing; BFloat16 needs
+// none.
 // Belongs to the thread that made it. Dropped on another thread (sent on a
 // channel, kept in a shared value, returned from a task; the compiler does
 // not stop that, since the guard holds no state the thread rule can see)
@@ -419,17 +444,43 @@ nocopy object MlAutocastGuard {
     val raw: Int
 
     static func new(device: MlDevice, dtype: MlDtype) -> MlResult[MlAutocastGuard] {
-        val (h, code, message) = MlNative.autocast_guard_new(MlSupport.device_type(device), MlSupport.dtype_code(dtype))
-        if code != 0 {
-            val err: MlResult[MlAutocastGuard] = MlResult.Err(MlSupport.error(code, "MlAutocastGuard.new", message))
-            return err
+        return MlAutocastSupport.guard(device, true, MlSupport.dtype_code(dtype), true, false, false, "MlAutocastGuard.new")
+    }
+
+    static func new_with(device: MlDevice, options: MlAutocastOptions) -> MlResult[MlAutocastGuard] {
+        val dtype = options.dtype
+        var has_dtype = false
+        var code = 0
+        if dtype != null {
+            has_dtype = true
+            code = MlSupport.dtype_code(dtype)
         }
-        val ok: MlResult[MlAutocastGuard] = MlResult.Ok(MlAutocastGuard(h))
-        return ok
+        val cache = options.cache_enabled
+        var has_cache = false
+        var cache_on = false
+        if cache != null {
+            has_cache = true
+            cache_on = cache
+        }
+        return MlAutocastSupport.guard(device, has_dtype, code, options.enabled, has_cache, cache_on, "MlAutocastGuard.new_with")
     }
 
     drop {
         MlNative.guard_release(self.raw)
+    }
+}
+
+// Not part of the API.
+//iron:caps none
+object MlAutocastSupport {
+    static func guard(device: MlDevice, has_dtype: Bool, dtype: Int, enabled: Bool, has_cache: Bool, cache_on: Bool, op: String) -> MlResult[MlAutocastGuard] {
+        val (h, code, message) = MlNative.autocast_guard_new(MlSupport.device_type(device), has_dtype, dtype, enabled, has_cache, cache_on)
+        if code != 0 {
+            val err: MlResult[MlAutocastGuard] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val ok: MlResult[MlAutocastGuard] = MlResult.Ok(MlAutocastGuard(h))
+        return ok
     }
 }
 

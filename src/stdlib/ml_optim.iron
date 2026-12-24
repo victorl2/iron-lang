@@ -11,6 +11,14 @@ nocopy object MlOptimizerOwner {
     }
 }
 
+nocopy object MlGradScalerOwner {
+    val raw: Int
+
+    drop {
+        MlNative.grad_scaler_release(self.raw)
+    }
+}
+
 nocopy object MlSchedulerOwner {
     val raw: Int
 
@@ -356,6 +364,250 @@ object MlScheduler {
     }
 }
 
+// Options of MlGradScaler.new_with (upstream torch.amp.GradScaler's
+// arguments, with its defaults): the first scale, the factor it grows by
+// after growth_interval steps in a row without inf or NaN gradients, the
+// factor it backs off by after a step with them, and whether the scaler
+// scales at all.
+object MlGradScalerOptions {
+    var init_scale: Float
+    var growth_factor: Float
+    var backoff_factor: Float
+    var growth_interval: Int
+    var enabled: Bool
+
+    init(init_scale: Float, growth_factor: Float, backoff_factor: Float, growth_interval: Int, enabled: Bool) {
+        self.init_scale = init_scale
+        self.growth_factor = growth_factor
+        self.backoff_factor = backoff_factor
+        self.growth_interval = growth_interval
+        self.enabled = enabled
+    }
+
+    static func defaults() -> MlGradScalerOptions {
+        return MlGradScalerOptions(65536.0, 2.0, 0.5, 2000, true)
+    }
+}
+
+// Gradient scaling for mixed-precision training (upstream
+// torch.amp.GradScaler, which LibTorch's C++ API does not have: the
+// algorithm, the checks and the ATen kernels are PyTorch's). scale
+// multiplies the loss so that small Float16 gradients do not underflow;
+// step divides the gradients back (unscale) and steps the optimizer only
+// when none of them is inf or NaN; update backs the scale off after a
+// skipped step and grows it after growth_interval clean ones. A disabled
+// scaler passes everything through, which is what BFloat16 needs. Copies
+// share the scaler.
+object MlGradScaler {
+    val owner: shared MlGradScalerOwner
+
+    // A scaler with PyTorch's defaults for device's type. An enabled CUDA
+    // scaler needs CUDA (DeviceUnavailable).
+    static func new(device: MlDevice) -> MlResult[MlGradScaler] {
+        return MlGradScaler.new_with(device, MlGradScalerOptions.defaults())
+    }
+
+    // InvalidArgument when enabled with a growth factor not above 1 or a
+    // backoff factor not below 1.
+    static func new_with(device: MlDevice, options: MlGradScalerOptions) -> MlResult[MlGradScaler] {
+        val (h, code, message) = MlNative.grad_scaler_new(MlSupport.device_type(device), device.index, options.init_scale, options.growth_factor, options.backoff_factor, options.growth_interval, options.enabled)
+        if code != 0 {
+            val err: MlResult[MlGradScaler] = MlResult.Err(MlSupport.error(code, "MlGradScaler.new", message))
+            return err
+        }
+        val ok: MlResult[MlGradScaler] = MlResult.Ok(MlGradScaler(shared MlGradScalerOwner(h)))
+        return ok
+    }
+
+    // outputs times the scale; backward of the result makes scaled
+    // gradients. The first call makes the scale on outputs' device. A
+    // disabled scaler returns outputs.
+    readonly func scale(outputs: Tensor) -> MlResult[Tensor] {
+        val (h, code, message) = MlNative.grad_scaler_scale(self.owner.raw, outputs.owner.raw)
+        return MlSupport.tensor(h, code, message, "MlGradScaler.scale")
+    }
+
+    // Divides the gradients of optimizer's parameters by the scale in
+    // place and records whether any is inf or NaN (upstream unscale_), so
+    // that they can be read or clipped before step. Once per optimizer
+    // between two updates, and not after step: both are errors (Torch), as
+    // is a call before any scale (InvalidArgument) or a Float16 gradient
+    // (Value).
+    readonly func unscale(optimizer: MlOptimizer) -> MlError? {
+        val (code, message) = MlNative.grad_scaler_unscale(self.owner.raw, optimizer.owner.raw)
+        return MlSupport.status(code, message, "MlGradScaler.unscale")
+    }
+
+    // Unscales the gradients unless unscale did, then steps optimizer if
+    // none of them is inf or NaN. True when the optimizer stepped, false
+    // when the step was skipped. A second step before update is an error
+    // (Torch). A disabled scaler steps the optimizer.
+    readonly func step(optimizer: MlOptimizer) -> MlResult[Bool] {
+        val (stepped, code, message) = MlNative.grad_scaler_step(self.owner.raw, optimizer.owner.raw)
+        return MlSupport.bool_result(stepped, code, message, "MlGradScaler.step")
+    }
+
+    // The scale for the next iteration, from the steps since the last
+    // update: times backoff_factor if any optimizer's gradients had an inf
+    // or NaN, times growth_factor after growth_interval clean steps in a
+    // row (unless that is not finite), else unchanged. Call it once per
+    // iteration, after step of every optimizer.
+    readonly func update() -> MlError? {
+        val (code, message) = MlNative.grad_scaler_update(self.owner.raw, false, 0.0)
+        return MlSupport.status(code, message, "MlGradScaler.update")
+    }
+
+    // update with the scale set to new_scale (upstream update(new_scale)).
+    readonly func update_to(new_scale: Float) -> MlError? {
+        val (code, message) = MlNative.grad_scaler_update(self.owner.raw, true, new_scale)
+        return MlSupport.status(code, message, "MlGradScaler.update_to")
+    }
+
+    // The current scale (the initial one before the first scale, 1.0 when
+    // disabled). Waits for the device.
+    readonly func get_scale() -> MlResult[Float] {
+        val (_, _, f, code, message) = MlNative.grad_scaler_get(self.owner.raw, 0)
+        return MlSupport.float_result(f, code, message, "MlGradScaler.get_scale")
+    }
+
+    // Clean steps in a row since the scale last changed (0 when
+    // disabled). Waits for the device.
+    readonly func get_growth_tracker() -> MlResult[Int] {
+        val (_, i, _, code, message) = MlNative.grad_scaler_get(self.owner.raw, 1)
+        return MlSupport.int_result(i, code, message, "MlGradScaler.get_growth_tracker")
+    }
+
+    readonly func get_growth_factor() -> Float {
+        val (_, _, f, _, _) = MlNative.grad_scaler_get(self.owner.raw, 2)
+        return f
+    }
+
+    readonly func set_growth_factor(new_factor: Float) {
+        MlNative.grad_scaler_set(self.owner.raw, 2, new_factor, 0)
+    }
+
+    readonly func get_backoff_factor() -> Float {
+        val (_, _, f, _, _) = MlNative.grad_scaler_get(self.owner.raw, 3)
+        return f
+    }
+
+    readonly func set_backoff_factor(new_factor: Float) {
+        MlNative.grad_scaler_set(self.owner.raw, 3, new_factor, 0)
+    }
+
+    readonly func get_growth_interval() -> Int {
+        val (_, i, _, _, _) = MlNative.grad_scaler_get(self.owner.raw, 4)
+        return i
+    }
+
+    readonly func set_growth_interval(new_interval: Int) {
+        MlNative.grad_scaler_set(self.owner.raw, 4, 0.0, new_interval)
+    }
+
+    readonly func is_enabled() -> Bool {
+        val (_, i, _, _, _) = MlNative.grad_scaler_get(self.owner.raw, 5)
+        return i != 0
+    }
+
+    // Writes the state into archive under upstream's state_dict keys
+    // ("scale", "growth_factor", "backoff_factor", "growth_interval",
+    // "_growth_tracker"); a disabled scaler writes nothing. Save after
+    // update.
+    readonly func save(archive: MlOutputArchive) -> MlError? {
+        if not self.is_enabled() {
+            return null
+        }
+        var scale = 0.0
+        match self.get_scale() {
+            MlResult.Ok(v) -> scale = v
+            MlResult.Err(e) -> return e
+        }
+        var tracker = 0
+        match self.get_growth_tracker() {
+            MlResult.Ok(v) -> tracker = v
+            MlResult.Err(e) -> return e
+        }
+        var e = archive.write_float("scale", scale)
+        if e == null {
+            e = archive.write_float("growth_factor", self.get_growth_factor())
+        }
+        if e == null {
+            e = archive.write_float("backoff_factor", self.get_backoff_factor())
+        }
+        if e == null {
+            e = archive.write_int("growth_interval", self.get_growth_interval())
+        }
+        if e == null {
+            e = archive.write_int("_growth_tracker", tracker)
+        }
+        return e
+    }
+
+    // Takes the state save wrote (upstream load_state_dict). An archive
+    // with no keys, as a disabled scaler saves, is an error (Torch); a
+    // disabled scaler loads nothing.
+    readonly func load(archive: MlInputArchive) -> MlError? {
+        if not self.is_enabled() {
+            return null
+        }
+        match archive.keys() {
+            MlResult.Ok(ks) -> {
+                if ks.len() == 0 {
+                    return MlError(MlErrorKind.Torch, "MlGradScaler.load", "The source state is empty, possibly because it was saved from a disabled MlGradScaler.")
+                }
+            }
+            MlResult.Err(e) -> return e
+        }
+        var scale = 0.0
+        var growth = 0.0
+        var backoff = 0.0
+        var interval = 0
+        var tracker = 0
+        match archive.read_float("scale") {
+            MlResult.Ok(v) -> scale = v
+            MlResult.Err(e) -> return e
+        }
+        match archive.read_float("growth_factor") {
+            MlResult.Ok(v) -> growth = v
+            MlResult.Err(e) -> return e
+        }
+        match archive.read_float("backoff_factor") {
+            MlResult.Ok(v) -> backoff = v
+            MlResult.Err(e) -> return e
+        }
+        match archive.read_int("growth_interval") {
+            MlResult.Ok(v) -> interval = v
+            MlResult.Err(e) -> return e
+        }
+        match archive.read_int("_growth_tracker") {
+            MlResult.Ok(v) -> tracker = v
+            MlResult.Err(e) -> return e
+        }
+        val (code, message) = MlNative.grad_scaler_load_state(self.owner.raw, scale, growth, backoff, interval, tracker)
+        return MlSupport.status(code, message, "MlGradScaler.load")
+    }
+
+    readonly func save_to(path: String) -> MlError? {
+        val a = MlOutputArchive.new()
+        val e = self.save(a)
+        if e != null {
+            return e
+        }
+        return a.save_to(path)
+    }
+
+    readonly func load_from(path: String) -> MlError? {
+        match MlInputArchive.load_from(path) {
+            MlResult.Ok(a) -> {
+                return self.load(a)
+            }
+            MlResult.Err(e) -> {
+                return e
+            }
+        }
+    }
+}
+
 enum MlPlateauMode {
     Min,
     Max,
@@ -494,4 +746,13 @@ patch object MlNative {
     static func plateau_new(o: Int, max_mode: Bool, factor: Float, patience: Int, threshold: Float, absolute_threshold: Bool, cooldown: Int, min_lr: [Float], eps: Float) -> (Int, Int, String) {}
     static func scheduler_release(s: Int) {}
     static func scheduler_step(s: Int, has_metric: Bool, metric: Float) -> (Int, String) {}
+    static func grad_scaler_new(device_type: Int, device_index: Int, init_scale: Float, growth_factor: Float, backoff_factor: Float, growth_interval: Int, enabled: Bool) -> (Int, Int, String) {}
+    static func grad_scaler_release(s: Int) {}
+    static func grad_scaler_scale(s: Int, outputs: Int) -> (Int, Int, String) {}
+    static func grad_scaler_unscale(s: Int, o: Int) -> (Int, String) {}
+    static func grad_scaler_step(s: Int, o: Int) -> (Bool, Int, String) {}
+    static func grad_scaler_update(s: Int, has_new_scale: Bool, new_scale: Float) -> (Int, String) {}
+    static func grad_scaler_get(s: Int, field: Int) -> (Int, Int, Float, Int, String) {}
+    static func grad_scaler_set(s: Int, field: Int, f: Float, i: Int) {}
+    static func grad_scaler_load_state(s: Int, scale: Float, growth_factor: Float, backoff_factor: Float, growth_interval: Int, growth_tracker: Int) -> (Int, String) {}
 }

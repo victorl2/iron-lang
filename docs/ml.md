@@ -1046,6 +1046,131 @@ definition); no C++ exception crosses the closure, since every ml call
 it makes reports failures as values. The result is the loss of the first
 evaluation.
 
+<!-- unreleased -->
+### Mixed precision
+
+`MlGradScaler` is PyTorch's `torch.amp.GradScaler`, which exists only in
+Python. It multiplies the loss by a scale before `backward`, so that small
+Float16 gradients do not round to zero, and divides the gradients by it
+before the step. A step whose gradients hold an inf or a NaN is skipped and
+the scale backs off; after `growth_interval` steps in a row without one the
+scale grows. It runs PyTorch's algorithm on the same ATen kernels, so
+every scale, skipped step and parameter is the one PyTorch gives
+(`tests/integration/ml/amp_pytorch.py` records them).
+
+| Iron | Upstream |
+| --- | --- |
+| `MlGradScaler.new(device)`, `new_with(device, MlGradScalerOptions)` | `GradScaler(device, init_scale, growth_factor, backoff_factor, growth_interval, enabled)` |
+| `scale(loss) -> MlResult[Tensor]` | `scale(outputs)` |
+| `unscale(optimizer) -> MlError?` | `unscale_(optimizer)` |
+| `step(optimizer) -> MlResult[Bool]` | `step(optimizer)` (true: the optimizer stepped) |
+| `update()`, `update_to(new_scale)` | `update()`, `update(new_scale)` |
+| `get_scale()`, `get_growth_tracker()` | `get_scale()`, `_get_growth_tracker()` |
+| `get_growth_factor()`, `set_growth_factor(f)`, and the same for the backoff factor and the growth interval | the same names |
+| `is_enabled()` | `is_enabled()` |
+| `save(archive)`, `load(archive)`, `save_to(path)`, `load_from(path)` | `state_dict()`, `load_state_dict(d)` |
+
+`MlGradScalerOptions.defaults()` holds PyTorch's: an initial scale of
+65536, a growth factor of 2, a backoff factor of 0.5, a growth interval of
+2000, enabled. The scale is made on the device of the first loss it scales.
+A disabled scaler passes everything through: `scale` returns the loss
+itself, `step` steps, `get_scale()` is 1. So one loop serves Float16, which
+needs the scaler, and BFloat16, which has Float32's range and needs none:
+
+```iron
+import ml
+import os
+
+func ok[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println(e.to_string())
+            OS.exit(1)
+        }
+    }
+    return ok(r)
+}
+
+func check(e: MlError?) {
+    if e != null {
+        println(e.to_string())
+        OS.exit(1)
+    }
+}
+
+// The loss in an autocast region; the region ends with the function.
+func forward(net: MlSequential, x: Tensor, y: Tensor, device: MlDevice, dtype: MlDtype) -> Tensor {
+    match MlAutocastGuard.new(device, dtype) {
+        MlResult.Ok(region) -> return ok(Ml.mse_loss(ok(net.forward(x)), y))
+        MlResult.Err(e) -> {
+            println(e.to_string())
+            OS.exit(1)
+        }
+    }
+    return forward(net, x, y, device, dtype)
+}
+
+func main() {
+    // Float16 and a scaler on a GPU, BFloat16 without one on the CPU.
+    var device = MlDevice.cpu()
+    var dtype = MlDtype.BFloat16
+    if Ml.cuda_is_available() {
+        device = MlDevice.cuda(0)
+        dtype = MlDtype.Float16
+    }
+    Ml.manual_seed(0)
+    var net = MlSequential.new()
+    check(net.push(ok(MlLinear.new(4, 8))))
+    check(net.push(ok(MlReLU.new())))
+    check(net.push(ok(MlLinear.new(8, 1))))
+    check(net.to(device))
+    val x = ok(ok(Ml.randn([32, 4])).to(device))
+    val y = ok(ok(Ml.randn([32, 1])).to(device))
+    val opt = ok(MlOptimizer.adam(net.parameters(), MlAdamOptions.defaults()))
+    var options = MlGradScalerOptions.defaults()
+    options.enabled = dtype == MlDtype.Float16
+    val scaler = ok(MlGradScaler.new_with(device, options))
+    var skipped = 0
+    for i in range(20) {
+        check(opt.zero_grad())
+        val loss = forward(net, x, y, device, dtype)
+        check(ok(scaler.scale(loss)).backward())
+        // Unscaled gradients, to clip them; step would unscale otherwise.
+        check(scaler.unscale(opt))
+        val _ = ok(Ml.clip_grad_norm(net.parameters(), 1.0, 2.0))
+        if not ok(scaler.step(opt)) {
+            skipped += 1
+        }
+        check(scaler.update())
+    }
+    println("{dtype}: {skipped} steps skipped, scale {ok(scaler.get_scale())}")
+}
+```
+
+The scaler follows PyTorch's rules and returns its errors:
+- `unscale` a second time before `update`, or after `step`, and `step` a
+  second time before `update`, are `Torch` errors;
+- `unscale`, `step` or `update` before any `scale`, `step` for an
+  optimizer none of whose parameters has a gradient, and `update` with no
+  step since the last one, are `InvalidArgument` errors;
+- Float16 gradients (of Float16 parameters) are a `Value` error: keep the
+  parameters in Float32 and let autocast lower the precision;
+- an enabled scaler with a growth factor of 1 or less, or a backoff factor
+  of 1 or more, is an `InvalidArgument` error, and an enabled scaler on
+  `cuda` without a CUDA device a `DeviceUnavailable` error (PyTorch warns
+  and disables it);
+- `step` of LBFGS is an `InvalidArgument` error: it needs a loss closure,
+  which PyTorch's scaler does not support either.
+
+`save` writes PyTorch's state_dict keys (`scale`, `growth_factor`,
+`backoff_factor`, `growth_interval`, `_growth_tracker`), and a disabled
+scaler writes none. `load` into an enabled scaler of an archive without
+them is a `Torch` error and changes nothing; a disabled scaler loads
+nothing. Copies of an `MlGradScaler` share it. A scaler keeps each
+optimizer it has unscaled or stepped alive until the next `update`.
+<!-- /unreleased -->
+
 ## Data
 
 `src/stdlib/ml_data.iron` follows upstream's `torch::data`. The samplers
@@ -1162,14 +1287,14 @@ With a backend package, `test_ml_frontend_inventory_pin` also checks that the mo
 | `autograd` | 12 |  | 4 | |
 | `optim` | 12 |  | | |
 | `device` | 6 | | 1 | 2 unavailable (MPS, XPU) |
-| `runtime` | 16 | | 1 | |
+| `runtime` | <!-- unreleased -->18<!-- /unreleased --><!-- released: 16 --> | | <!-- released: 1 --> | |
 | `other` | | | 5 | 2 operators, 2 outside |
 
 <!-- unreleased -->Every module row is verified by a program of `tests/integration/ml/frontend` and its C++ twin: output, input and parameter gradients, buffers, training and evaluation mode, save and load in both directions, compared as bits. A row's note says what the C++ frontend itself lacks beside Python (`batch_first` of the transformer modules, for example).<!-- /unreleased --><!-- released: For most missing modules, the functional form is a generated operator (`avg_pool1d`, `elu`, `huber_loss`), and an `MlLayer` object whose `forward` calls it stands in for the module. The composite ones have no single operator; their rows say what they are built from. These include the transformer modules, `MultiheadAttention` and `AdaptiveLogSoftmaxWithLoss`. -->
 
 ### Reproducibility
 
-Rows tagged `repro` are what a program needs for training and inference it can repeat. All of them are bound, except a gradient scaler for Float16 training.
+Rows tagged `repro` are what a program needs for training and inference it can repeat. <!-- unreleased -->All of them are bound.<!-- /unreleased --><!-- released: All of them are bound, except a gradient scaler for Float16 training. -->
 
 Call this first in `main`, before any tensor work:
 
@@ -1206,7 +1331,7 @@ The switches one by one, named after PyTorch's:
 | `Ml.set_num_threads`, `Ml.num_threads` | `torch.set_num_threads` | one per core |
 | `Ml.set_num_interop_threads`, `Ml.num_interop_threads` | `torch.set_num_interop_threads` | one per core |
 | `Ml.set_cublas_workspace_config(":4096:8")`, `Ml.cublas_workspace_config()` | the `CUBLAS_WORKSPACE_CONFIG` variable | unset |
-| `MlAutocastGuard.new(device, dtype)`, `Ml.is_autocast_enabled(device)` | `torch.autocast` | off |
+| `MlAutocastGuard.new(device, dtype)`, <!-- unreleased -->`MlAutocastGuard.new_with(device, MlAutocastOptions)`, <!-- /unreleased -->`Ml.is_autocast_enabled(device)`<!-- unreleased -->, `Ml.get_autocast_dtype(device)`, `Ml.is_autocast_cache_enabled()`<!-- /unreleased --> | `torch.autocast`<!-- unreleased -->, `torch.get_autocast_dtype`, `torch.is_autocast_cache_enabled`<!-- /unreleased --> | off<!-- unreleased -->; BFloat16 on the CPU, Float16 on CUDA<!-- /unreleased --> |
 | `Ml.cudnn_is_available()` | `torch.backends.cudnn.is_available` | |
 
 #### Ordering errors
@@ -1219,7 +1344,7 @@ LibTorch 2.15 no longer checks the variable itself, so a run that never sets it 
 
 #### Autocast and other guards
 
-`MlAutocastGuard` runs a region in Float16 or BFloat16 (upstream `torch.autocast`). Regions nest, and the guard's drop restores the outer region. There is no gradient scaler.
+`MlAutocastGuard` runs a region in Float16 or BFloat16 (upstream `torch.autocast`). Regions nest, and the guard's drop restores the outer region. <!-- unreleased -->`MlAutocastGuard.new_with(device, options)` takes the rest of `torch.autocast`'s arguments in `MlAutocastOptions` (`defaults()`: `dtype` null, `enabled` true, `cache_enabled` null). A null dtype is the thread's autocast dtype for the device (`Ml.get_autocast_dtype`), so a region inside another keeps the outer one's; `enabled = false` turns autocast off inside an enabled region, as `torch.autocast(enabled=False)` does; a null `cache_enabled` keeps the thread's setting. A region on `cuda` without a CUDA device is a `DeviceUnavailable` error where PyTorch warns and disables it; a disabled one is made anywhere. The dtype must be Float16 or BFloat16 even for a disabled region. Float16 training needs `MlGradScaler` (see "Mixed precision" under Optimizers).<!-- /unreleased --><!-- released: There is no gradient scaler. -->
 
 The guards (`MlNoGradGuard`, `MlGradModeGuard`, `MlInferenceModeGuard`, `MlAnomalyGuard`, `MlAutocastGuard`) set a mode for the thread that made them. A guard dropped on another thread restores nothing, and the thread that made it keeps the mode. The compiler does not prevent sending a guard to another thread: the guard holds no state the thread rule can see, only a handle.
 
@@ -1299,7 +1424,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->17<!-- /unreleased --><!-- released: 11 -->) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->19<!-- /unreleased --><!-- released: 11 -->) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
@@ -1387,7 +1512,12 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   module, another size, another element type, a value of another kind,
   a tensor that cannot be written in place, the state of another
   optimizer), each refused with nothing changed, and
-  an Adam state written by C++ (`fixtures/optimizer_2_15.pt`);<!-- /unreleased -->
+  an Adam state written by C++ (`fixtures/optimizer_2_15.pt`);
+  `amp.iron pytorch` prints the scaler's and the autocast regions' every
+  step as `amp_pytorch.py` does and must equal what PyTorch 2.15.0 printed
+  (`amp_pytorch.out`; `gpu/amp_pytorch_cuda.out` on `cuda:0`), and
+  `amp.iron checks` the scaler's errors, copies, checkpoints and the early
+  exits from a region;<!-- /unreleased -->
 - `test_ml_backend_asan`: the same programs under AddressSanitizer, with
   leak checking on;
 - `test_ml_backend_tsan`: `data_workers.iron` and `hook_threads.iron` under
@@ -1405,7 +1535,8 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   `repro.iron` on `cuda:0` (two runs, a restart, a fresh inference, and the
   CPU and GPU tolerance), `gpu/switches_gpu.iron` (the cuBLAS setting
   before and after the first CUDA work, the CUDA generator, autocast) and
-  `gpu/determinism.iron` (the table above). Set `IRON_ML_EXPECT_GPU` to
+  `gpu/determinism.iron` (the table above)<!-- unreleased -->, `amp.iron` on `cuda:0`, and
+  `frontend/amp.iron` against its C++ twin on `cuda:0`<!-- /unreleased -->. Set `IRON_ML_EXPECT_GPU` to
   require a device name;
 <!-- unreleased -->
 - `test_ml_gpu_asan`, `test_ml_gpu_tsan`: the programs of `test_ml_gpu`
@@ -1440,7 +1571,9 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   `modules` covers the remaining modules, initializations and parameter
   utilities: each layer's output, the gradients of its input and
   parameters, its buffers, and training and evaluation mode where they
-  differ. Every comparison is of bits, without a tolerance: both sides
+  differ. <!-- unreleased -->`amp` trains under autocast with `MlGradScaler`, clipping and a
+  batch holding an inf, against a C++ transcription of PyTorch's
+  `torch.amp.GradScaler` and `torch.autocast` (`amp_ref.cpp`).<!-- /unreleased --> Every comparison is of bits, without a tolerance: both sides
   run the same LibTorch kernels on one thread from the same seeds.
   For `serialize`, each side writes an archive and reads both, so a C++
   archive reads in Iron and the reverse. `nn` builds an Iron-defined model

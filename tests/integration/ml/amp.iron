@@ -1,0 +1,585 @@
+// amp.iron -- mixed-precision training: MlGradScaler and MlAutocastGuard
+// (#2814).
+//
+//   amp pytorch DEVICE   the scenarios of amp_pytorch.py on DEVICE (cpu or
+//                        cuda); every line must equal what PyTorch 2.15.0
+//                        printed (amp_pytorch.out, gpu/amp_pytorch_cuda.out)
+//   amp checks DEVICE    the rest of the surface: the errors of the scaler,
+//                        several optimizers, copies, checkpoints, and the
+//                        autocast options, nesting and early exits from a
+//                        region (amp.out, gpu/amp_cuda.out)
+import io
+import ml
+import os
+
+func ok[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.kind} {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return ok(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.kind} {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func status(label: String, e: MlError?) {
+    if e == null {
+        println("{label}: ok")
+    } else {
+        println("{label}: {e.kind} {e.to_string()}")
+    }
+}
+
+func bits(v: Float) -> String {
+    return "{v.to_bits()}"
+}
+
+func floats(t: Tensor) -> [Float] {
+    match t.to_floats() {
+        MlResult.Ok(vs) -> return vs.copy()
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.kind} {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return []
+}
+
+func vals(t: Tensor) -> String {
+    var parts: [String] = []
+    for v in floats(t) {
+        parts.push(bits(v))
+    }
+    return " ".join(parts)
+}
+
+func first(t: Tensor) -> Float {
+    return floats(t)[0]
+}
+
+func tensor(values: [Float], sizes: [Int], device: MlDevice) -> Tensor {
+    var f: [Float32] = []
+    for v in values {
+        f.push(Float32(v))
+    }
+    return ok(Ml.from_float32s(f, sizes, device))
+}
+
+// ── The scenarios of amp_pytorch.py ──────────────────────────────────────
+
+func w0() -> [Float] {
+    return [0.5, -0.25, 0.75, 0.125, -0.5, 0.25, 0.375, -0.75]
+}
+
+func b0() -> [Float] {
+    return [0.25, -0.125]
+}
+
+func x_of(kind: String, device: MlDevice) -> Tensor {
+    var x = [1.0, 0.5, -0.25, 2.0, -1.5, 0.75, 1.0, -0.5, 0.25, -2.0, 0.5, 1.5, 1.25, 1.0, -1.0, 0.25]
+    if kind == "inf" {
+        x[0] = "inf".to_float_or(0.0)
+    }
+    return tensor(x, [4, 4], device)
+}
+
+func t_of(kind: String, device: MlDevice) -> Tensor {
+    var t = [0.5, -1.0, 1.0, 0.25, -0.75, 0.5, 0.25, 1.5]
+    if kind == "nan" {
+        t[3] = "NaN".to_float_or(0.0)
+    }
+    return tensor(t, [4, 2], device)
+}
+
+// y = x w^T + b and the mean squared error, in an autocast region of dtype
+// when there is one. The guard ends with the function.
+func forward(x: Tensor, t: Tensor, w: Tensor, b: Tensor, device: MlDevice, dtype: MlDtype?) -> (Tensor, Tensor) {
+    if dtype != null {
+        match MlAutocastGuard.new(device, dtype) {
+            MlResult.Ok(region) -> {
+                val y = ok(Ml.linear_with(x, w, MlLinearOpOptions(b)))
+                return (y, ok(Ml.mse_loss(y, t)))
+            }
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.kind} {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+    }
+    val y = ok(Ml.linear_with(x, w, MlLinearOpOptions(b)))
+    return (y, ok(Ml.mse_loss(y, t)))
+}
+
+func reset(w: Tensor, b: Tensor, device: MlDevice) {
+    val no_grad = MlNoGradGuard.new()
+    val _ = ok(w.copy_(tensor(w0(), [2, 4], device)))
+    val _ = ok(b.copy_(tensor(b0(), [2], device)))
+}
+
+func train_step(name: String, label: String, kind: String, scaler: MlGradScaler, opt: MlOptimizer, w: Tensor, b: Tensor, device: MlDevice, dtype: MlDtype?) {
+    val x = x_of(kind, device)
+    val t = t_of(kind, device)
+    reset(w, b, device)
+    expect_ok(opt.zero_grad())
+    val (y, loss) = forward(x, t, w, b, device, dtype)
+    val scaled = ok(scaler.scale(loss))
+    expect_ok(scaled.backward())
+    println("{name} {label} {kind}: y {y.dtype_name()} loss {loss.dtype_name()} {bits(first(loss))} scaled {bits(first(scaled))} same tensor {scaled.is_alias_of(loss)}")
+    if kind == "unscale" {
+        expect_ok(scaler.unscale(opt))
+        val gw = w.grad()
+        val gb = b.grad()
+        if gw != null and gb != null {
+            println("{name} {label} unscaled grads: w {vals(gw)} b {vals(gb)}")
+        }
+    }
+    val stepped = ok(scaler.step(opt))
+    expect_ok(scaler.update())
+    println("{name} {label} stepped {stepped} scale {bits(ok(scaler.get_scale()))} tracker {ok(scaler.get_growth_tracker())}")
+    println("{name} {label} w {vals(w)} b {vals(b)}")
+}
+
+func scenario(name: String, device: MlDevice, dtype: MlDtype?, options: MlGradScalerOptions, plan: [String], dir: String) {
+    val w = ok(tensor(w0(), [2, 4], device).requires_grad_())
+    val b = ok(tensor(b0(), [2], device).requires_grad_())
+    val opt = ok(MlOptimizer.sgd([w, b], MlSGDOptions.of(0.125)))
+    val scaler = ok(MlGradScaler.new_with(device, options))
+    println("{name}: enabled {scaler.is_enabled()} scale {bits(ok(scaler.get_scale()))} tracker {ok(scaler.get_growth_tracker())}")
+    var i = 0
+    for kind in plan {
+        train_step(name, "{i}", kind, scaler, opt, w, b, device, dtype)
+        i += 1
+    }
+    // The checkpoint goes through a file, as a training run keeps it.
+    val path = "{dir}/amp-scaler-{name}-{OS.pid()}.pt"
+    expect_ok(scaler.save_to(path))
+    var nkeys = 0
+    match ok(MlInputArchive.load_from(path)).keys() {
+        MlResult.Ok(ks) -> nkeys = ks.len()
+        MlResult.Err(e) -> println("unexpected error: {e.kind} {e.to_string()}")
+    }
+    if nkeys == 0 {
+        println("{name} state: empty")
+    } else {
+        val a = ok(MlInputArchive.load_from(path))
+        println("{name} state: scale {bits(ok(a.read_float("scale")))} growth_factor {bits(ok(a.read_float("growth_factor")))} backoff_factor {bits(ok(a.read_float("backoff_factor")))} growth_interval {ok(a.read_int("growth_interval"))} growth_tracker {ok(a.read_int("_growth_tracker"))}")
+    }
+    var defaults = MlGradScalerOptions.defaults()
+    defaults.enabled = scaler.is_enabled()
+    val resumed = ok(MlGradScaler.new_with(device, defaults))
+    expect_ok(resumed.load_from(path))
+    val _ = IO.delete_file(path)
+    var growth = 0.0
+    var interval = 0
+    if resumed.is_enabled() {
+        growth = resumed.get_growth_factor()
+        interval = resumed.get_growth_interval()
+    }
+    println("{name} loaded: scale {bits(ok(resumed.get_scale()))} tracker {ok(resumed.get_growth_tracker())} growth_factor {bits(growth)} growth_interval {interval}")
+    train_step(name, "resumed", "clean", resumed, opt, w, b, device, dtype)
+    expect_ok(resumed.update_to(512.0))
+    println("{name} new scale: scale {bits(ok(resumed.get_scale()))} tracker {ok(resumed.get_growth_tracker())}")
+}
+
+func pytorch(device: MlDevice, dir: String) {
+    scenario("float32", device, null, MlGradScalerOptions(1024.0, 2.0, 0.5, 3, true),
+             ["clean", "clean", "clean", "inf", "clean", "unscale", "clean", "nan", "clean"], dir)
+    scenario("float16", device, MlDtype.Float16, MlGradScalerOptions(1048576.0, 2.0, 0.5, 2, true),
+             ["clean", "clean", "clean", "clean", "clean", "clean", "clean", "inf", "unscale", "clean", "clean"], dir)
+    scenario("bfloat16", device, MlDtype.BFloat16, MlGradScalerOptions(65536.0, 2.0, 0.5, 2000, false),
+             ["clean", "clean", "unscale", "clean"], dir)
+}
+
+// ── The rules of amp_pytorch.py: errors by kind, setters, several
+// optimizers, checkpoints, autocast state in nested regions ─────────────
+
+func attempt(label: String, e: MlError?) {
+    if e == null {
+        println("{label}: ok")
+    } else {
+        println("{label}: {e.kind}")
+    }
+}
+
+func step(label: String, s: MlGradScaler, opt: MlOptimizer) {
+    match s.step(opt) {
+        MlResult.Ok(v) -> println("{label}: stepped {v}")
+        MlResult.Err(e) -> println("{label}: {e.kind}")
+    }
+}
+
+func show_scale(label: String, s: MlGradScaler) {
+    println("{label}: scale {bits(ok(s.get_scale()))} tracker {ok(s.get_growth_tracker())}")
+}
+
+func rules(device: MlDevice) {
+    val w = ok(tensor(w0(), [2, 4], device).requires_grad_())
+    val b = ok(tensor(b0(), [2], device).requires_grad_())
+    val opt = ok(MlOptimizer.sgd([w, b], MlSGDOptions.of(0.125)))
+    val s = ok(MlGradScaler.new(device))
+    println("rules defaults: enabled {s.is_enabled()} scale {bits(ok(s.get_scale()))} tracker {ok(s.get_growth_tracker())} growth {bits(s.get_growth_factor())} backoff {bits(s.get_backoff_factor())} interval {s.get_growth_interval()}")
+    attempt("unscale before scale", s.unscale(opt))
+    step("step before scale", s, opt)
+    attempt("update before scale", s.update())
+    scaled_backward(s, opt, w, b, "clean", device)
+    attempt("update before any step", s.update())
+    attempt("unscale", s.unscale(opt))
+    attempt("unscale again", s.unscale(opt))
+    step("step after unscale", s, opt)
+    attempt("unscale after step", s.unscale(opt))
+    step("step again", s, opt)
+    attempt("update", s.update())
+    show_scale("after update", s)
+    val idle = ok(MlOptimizer.sgd([ok(tensor([1.0], [1], device).requires_grad_())], MlSGDOptions.of(0.1)))
+    step("step without gradients", s, idle)
+    attempt("update after it", s.update())
+    val h = ok(ok(tensor([1.0, 2.0], [2], device).to_dtype(MlDtype.Float16)).requires_grad_())
+    val hopt = ok(MlOptimizer.sgd([h], MlSGDOptions.of(0.1)))
+    expect_ok(ok(s.scale(ok(ok(h.sum()).to_dtype(MlDtype.Float32)))).backward())
+    attempt("unscale float16 gradients", s.unscale(hopt))
+    step("step float16 gradients", s, hopt)
+    println("float16 parameter: {vals(h)}")
+
+    val w1 = ok(tensor(w0(), [2, 4], device).requires_grad_())
+    val b1 = ok(tensor(b0(), [2], device).requires_grad_())
+    val opt1 = ok(MlOptimizer.sgd([w1, b1], MlSGDOptions.of(0.125)))
+    val g = ok(MlGradScaler.new_with(device, MlGradScalerOptions(256.0, 2.0, 0.5, 2, true)))
+    scaled_backward(g, opt1, w1, b1, "clean", device)
+    step("first step", g, opt1)
+    expect_ok(g.update())
+    show_scale("after it", g)
+    g.set_growth_factor(4.0)
+    g.set_backoff_factor(0.25)
+    g.set_growth_interval(1)
+    println("set: growth {bits(g.get_growth_factor())} backoff {bits(g.get_backoff_factor())} interval {g.get_growth_interval()}")
+    for kind in ["clean", "inf", "clean", "clean"] {
+        scaled_backward(g, opt1, w1, b1, kind, device)
+        step("step {kind}", g, opt1)
+        expect_ok(g.update())
+        show_scale("  after update", g)
+    }
+
+    val w2 = ok(tensor(w0(), [2, 4], device).requires_grad_())
+    val b2 = ok(tensor(b0(), [2], device).requires_grad_())
+    val opt2 = ok(MlOptimizer.sgd([w2, b2], MlSGDOptions.of(0.125)))
+    val two = ok(MlGradScaler.new_with(device, MlGradScalerOptions(256.0, 2.0, 0.5, 1, true)))
+    scaled_backward(two, opt1, w1, b1, "clean", device)
+    scaled_backward(two, opt2, w2, b2, "inf", device)
+    step("two optimizers, first", two, opt1)
+    step("two optimizers, second", two, opt2)
+    expect_ok(two.update())
+    show_scale("  after update", two)
+
+    val dir = OS.env_or("TMPDIR", "/tmp")
+    val path = "{dir}/amp-rules-{OS.pid()}.pt"
+    var off = MlGradScalerOptions.defaults()
+    off.enabled = false
+    val disabled = ok(MlGradScaler.new_with(device, off))
+    expect_ok(disabled.save_to(path))
+    attempt("load an empty state", g.load_from(path))
+    attempt("load into a disabled scaler", disabled.load_from(path))
+    val _ = IO.delete_file(path)
+    val fresh = ok(MlGradScaler.new_with(device, MlGradScalerOptions(8.0, 3.0, 0.125, 5, true)))
+    expect_ok(fresh.save_to(path))
+    val other = ok(MlGradScaler.new(device))
+    expect_ok(other.load_from(path))
+    val _ = IO.delete_file(path)
+    println("loaded before any scale: scale {bits(ok(other.get_scale()))} growth {bits(other.get_growth_factor())} backoff {bits(other.get_backoff_factor())} interval {other.get_growth_interval()}")
+    val one = ok(Ml.mse_loss(tensor([1.0], [1], device), tensor([0.0], [1], device)))
+    println("  first scaled loss: {bits(first(ok(other.scale(one))))}")
+}
+
+func show_region(label: String, device: MlDevice) {
+    val a = tensor([1.0, 2.0, 3.0, 4.0], [2, 2], device)
+    println("{label}: matmul {ok(a.matmul(a)).dtype_name()} enabled {Ml.is_autocast_enabled(device)} dtype {Ml.get_autocast_dtype(device)} cache {Ml.is_autocast_cache_enabled()}")
+}
+
+func regions(device: MlDevice) {
+    show_region("outside", device)
+    match MlAutocastGuard.new_with(device, MlAutocastOptions.defaults()) {
+        MlResult.Ok(outer) -> {
+            show_region("default region", device)
+            var off = MlAutocastOptions.defaults()
+            off.enabled = false
+            match MlAutocastGuard.new_with(device, off) {
+                MlResult.Ok(inner) -> show_region("  disabled region inside", device)
+                MlResult.Err(e) -> println("FAIL {e.to_string()}")
+            }
+            show_region("  back", device)
+        }
+        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+    }
+    // An inner region without a dtype takes the outer one's.
+    var other = MlDtype.Float16
+    if device.is_cuda() {
+        other = MlDtype.BFloat16
+    }
+    match MlAutocastGuard.new(device, other) {
+        MlResult.Ok(outer) -> {
+            match MlAutocastGuard.new_with(device, MlAutocastOptions.defaults()) {
+                MlResult.Ok(inner) -> show_region("inner region without a dtype", device)
+                MlResult.Err(e) -> println("FAIL {e.to_string()}")
+            }
+            show_region("  outer", device)
+        }
+        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+    }
+    var nocache = MlAutocastOptions.defaults()
+    nocache.cache_enabled = false
+    match MlAutocastGuard.new_with(device, nocache) {
+        MlResult.Ok(g) -> show_region("cache off", device)
+        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+    }
+    show_region("after the regions", device)
+}
+
+// ── The rest of the surface: messages, copies, early exits ───────────────
+
+// One backward of the scaled loss of the model in the scenarios.
+func scaled_backward(scaler: MlGradScaler, opt: MlOptimizer, w: Tensor, b: Tensor, kind: String, device: MlDevice) {
+    expect_ok(opt.zero_grad())
+    val (y, loss) = forward(x_of(kind, device), t_of(kind, device), w, b, device, null)
+    expect_ok(ok(scaler.scale(loss)).backward())
+}
+
+// What happened, when it is what the installed package and device should
+// give: made with a CUDA device, DeviceUnavailable without one.
+func as_reported(expected: Bool, what: String) -> String {
+    if expected {
+        return "as the installed package reports"
+    }
+    return "not as the installed package reports: {what}"
+}
+
+func scaler_errors(device: MlDevice) {
+    val w = ok(tensor(w0(), [2, 4], device).requires_grad_())
+    val b = ok(tensor(b0(), [2], device).requires_grad_())
+    val opt = ok(MlOptimizer.sgd([w, b], MlSGDOptions.of(0.125)))
+    val s = ok(MlGradScaler.new(device))
+    println("defaults: enabled {s.is_enabled()} scale {ok(s.get_scale())} tracker {ok(s.get_growth_tracker())} growth {s.get_growth_factor()} backoff {s.get_backoff_factor()} interval {s.get_growth_interval()}")
+    status("unscale before scale", s.unscale(opt))
+    match s.step(opt) {
+        MlResult.Ok(v) -> println("step before scale: {v}")
+        MlResult.Err(e) -> println("step before scale: {e.kind} {e.to_string()}")
+    }
+    status("update before scale", s.update())
+    scaled_backward(s, opt, w, b, "clean", device)
+    status("update before any step", s.update())
+    status("unscale", s.unscale(opt))
+    status("unscale again", s.unscale(opt))
+    println("step after unscale: {ok(s.step(opt))}")
+    status("unscale after step", s.unscale(opt))
+    match s.step(opt) {
+        MlResult.Ok(v) -> println("step again: {v}")
+        MlResult.Err(e) -> println("step again: {e.kind} {e.to_string()}")
+    }
+    status("update", s.update())
+    println("  scale {ok(s.get_scale())} tracker {ok(s.get_growth_tracker())}")
+
+    // An optimizer whose parameters have no gradients records no check.
+    val idle = ok(MlOptimizer.sgd([ok(tensor([1.0], [1], device).requires_grad_())], MlSGDOptions.of(0.1)))
+    match s.step(idle) {
+        MlResult.Ok(v) -> println("step without gradients: {v}")
+        MlResult.Err(e) -> println("step without gradients: {e.kind} {e.to_string()}")
+    }
+    status("update after it", s.update())
+
+    // Float16 gradients are refused before anything changes.
+    val h = ok(ok(tensor([1.0, 2.0], [2], device).to_dtype(MlDtype.Float16)).requires_grad_())
+    val hopt = ok(MlOptimizer.sgd([h], MlSGDOptions.of(0.1)))
+    expect_ok(ok(s.scale(ok(ok(h.sum()).to_dtype(MlDtype.Float32)))).backward())
+    status("unscale float16 gradients", s.unscale(hopt))
+    match s.step(hopt) {
+        MlResult.Ok(v) -> println("step float16 gradients: {v}")
+        MlResult.Err(e) -> println("step float16 gradients: {e.kind} {e.to_string()}")
+    }
+    println("  float16 parameter unchanged: {vals(h)}")
+
+    // LBFGS needs a closure, which a scaler's step does not take.
+    val lb = ok(MlOptimizer.lbfgs([w, b], MlLBFGSOptions.defaults()))
+    scaled_backward(s, lb, w, b, "clean", device)
+    match s.step(lb) {
+        MlResult.Ok(v) -> println("step lbfgs: {v}")
+        MlResult.Err(e) -> println("step lbfgs: {e.kind} {e.to_string()}")
+    }
+    expect_ok(s.update_to(65536.0))
+
+    match MlGradScaler.new_with(device, MlGradScalerOptions(1024.0, 1.0, 0.5, 10, true)) {
+        MlResult.Ok(v) -> println("growth factor 1: made")
+        MlResult.Err(e) -> println("growth factor 1: {e.kind} {e.to_string()}")
+    }
+    match MlGradScaler.new_with(device, MlGradScalerOptions(1024.0, 2.0, 1.0, 10, true)) {
+        MlResult.Ok(v) -> println("backoff factor 1: made")
+        MlResult.Err(e) -> println("backoff factor 1: {e.kind} {e.to_string()}")
+    }
+    match MlGradScaler.new_with(device, MlGradScalerOptions(1024.0, 1.0, 1.0, 10, false)) {
+        MlResult.Ok(v) -> println("bad factors, disabled: made, enabled {v.is_enabled()} scale {ok(v.get_scale())}")
+        MlResult.Err(e) -> println("bad factors, disabled: {e.kind} {e.to_string()}")
+    }
+    // An enabled CUDA scaler needs a device; a disabled one is made
+    // anywhere. Printed the same with the cpu and a CUDA package.
+    val cuda = Ml.cuda_is_available()
+    match MlGradScaler.new(MlDevice.cuda(0)) {
+        MlResult.Ok(v) -> println("cuda scaler: {as_reported(cuda, "made")}")
+        MlResult.Err(e) -> println("cuda scaler: {as_reported(not cuda, "{e.kind}")}")
+    }
+    var off = MlGradScalerOptions.defaults()
+    off.enabled = false
+    match MlGradScaler.new_with(MlDevice.cuda(0), off) {
+        MlResult.Ok(v) -> println("disabled cuda scaler: made, enabled {v.is_enabled()}")
+        MlResult.Err(e) -> println("disabled cuda scaler: {e.kind}")
+    }
+}
+
+func scaler_state(device: MlDevice, dir: String) {
+    val w = ok(tensor(w0(), [2, 4], device).requires_grad_())
+    val b = ok(tensor(b0(), [2], device).requires_grad_())
+    val opt = ok(MlOptimizer.sgd([w, b], MlSGDOptions.of(0.125)))
+    val s = ok(MlGradScaler.new_with(device, MlGradScalerOptions(256.0, 2.0, 0.5, 2, true)))
+    // Copies share the scaler.
+    val same = s
+    scaled_backward(s, opt, w, b, "clean", device)
+    println("step through a copy: {ok(same.step(opt))}")
+    expect_ok(same.update())
+    same.set_growth_interval(7)
+    println("copy and scaler: scale {ok(s.get_scale())} {ok(same.get_scale())} tracker {ok(s.get_growth_tracker())} interval {s.get_growth_interval()}")
+
+    // The state as a part of a larger checkpoint.
+    val path = "{dir}/amp-state-{OS.pid()}.pt"
+    val whole = MlOutputArchive.new()
+    val part = MlOutputArchive.new()
+    expect_ok(s.save(part))
+    expect_ok(whole.write_archive("scaler", part))
+    expect_ok(whole.save_to(path))
+    val back = ok(MlInputArchive.load_from(path))
+    val r = ok(MlGradScaler.new(device))
+    expect_ok(r.load(ok(back.read_archive("scaler"))))
+    println("from a part of a checkpoint: scale {ok(r.get_scale())} tracker {ok(r.get_growth_tracker())} interval {r.get_growth_interval()}")
+    // A state with a key missing is refused and changes nothing.
+    val partial = MlOutputArchive.new()
+    expect_ok(partial.write_float("scale", 4.0))
+    expect_ok(partial.save_to(path))
+    attempt("load a state without its other keys", r.load_from(path))
+    println("  unchanged: scale {ok(r.get_scale())} interval {r.get_growth_interval()}")
+    val _ = IO.delete_file(path)
+}
+
+// A region left by a return from inside a loop.
+func early_return(device: MlDevice) -> Int {
+    var n = 0
+    while n < 10 {
+        match MlAutocastGuard.new(device, MlDtype.Float16) {
+            MlResult.Ok(region) -> {
+                if n == 2 {
+                    show_region("  returning from the region", device)
+                    return n
+                }
+            }
+            MlResult.Err(e) -> println("FAIL {e.to_string()}")
+        }
+        n += 1
+    }
+    return -1
+}
+
+// A region left by an error passed up to the caller.
+func failing(device: MlDevice) -> MlResult[Tensor] {
+    match MlAutocastGuard.new(device, MlDtype.Float16) {
+        MlResult.Ok(region) -> {
+            val a = tensor([1.0, 2.0], [2], device)
+            match a.matmul(tensor([1.0, 2.0, 3.0], [3], device)) {
+                MlResult.Ok(t) -> {
+                    val r: MlResult[Tensor] = MlResult.Ok(t)
+                    return r
+                }
+                MlResult.Err(e) -> {
+                    val r: MlResult[Tensor] = MlResult.Err(e)
+                    return r
+                }
+            }
+        }
+        MlResult.Err(e) -> {
+            val r: MlResult[Tensor] = MlResult.Err(e)
+            return r
+        }
+    }
+}
+
+func autocast(device: MlDevice) {
+    println("default dtypes: cpu {Ml.get_autocast_dtype(MlDevice.cpu())} cuda {Ml.get_autocast_dtype(MlDevice.cuda(0))}")
+    println("early return: {early_return(device)}")
+    show_region("  after it", device)
+    match failing(device) {
+        MlResult.Ok(t) -> println("FAIL no error")
+        MlResult.Err(e) -> println("error from the region: {e.kind}")
+    }
+    show_region("  after it", device)
+    for i in [0, 1, 2] {
+        match MlAutocastGuard.new(device, MlDtype.Float16) {
+            MlResult.Ok(region) -> {
+                if i == 1 {
+                    break
+                }
+            }
+            MlResult.Err(e) -> println("FAIL {e.to_string()}")
+        }
+    }
+    show_region("after a break out of a region", device)
+    match MlAutocastGuard.new(device, MlDtype.Float64) {
+        MlResult.Ok(g) -> println("float64: no error")
+        MlResult.Err(e) -> println("float64: {e.kind} {e.to_string()}")
+    }
+    var f32 = MlAutocastOptions.defaults()
+    f32.dtype = MlDtype.Float32
+    f32.enabled = false
+    match MlAutocastGuard.new_with(device, f32) {
+        MlResult.Ok(g) -> println("float32, disabled: no error")
+        MlResult.Err(e) -> println("float32, disabled: {e.kind} {e.to_string()}")
+    }
+    val cuda = Ml.cuda_is_available()
+    match MlAutocastGuard.new(MlDevice.cuda(0), MlDtype.Float16) {
+        MlResult.Ok(g) -> println("cuda region: {as_reported(cuda, "made")}")
+        MlResult.Err(e) -> println("cuda region: {as_reported(not cuda, "{e.kind}")}")
+    }
+    var cuda_off = MlAutocastOptions.defaults()
+    cuda_off.enabled = false
+    match MlAutocastGuard.new_with(MlDevice.cuda(0), cuda_off) {
+        MlResult.Ok(g) -> println("disabled cuda region: enabled {Ml.is_autocast_enabled(MlDevice.cuda(0))}")
+        MlResult.Err(e) -> println("disabled cuda region: {e.kind}")
+    }
+}
+
+func main(args: [String]) {
+    if args.len() < 2 {
+        println("usage: amp pytorch|checks cpu|cuda")
+        OS.exit(2)
+    }
+    var device = MlDevice.cpu()
+    if args[1] == "cuda" {
+        if not Ml.cuda_is_available() {
+            println("SKIP: no CUDA device")
+            return
+        }
+        device = MlDevice.cuda(0)
+    }
+    expect_ok(Ml.set_num_threads(1))
+    val dir = OS.env_or("TMPDIR", "/tmp")
+    if args[0] == "pytorch" {
+        pytorch(device, dir)
+        rules(device)
+        regions(device)
+    } else {
+        scaler_errors(device)
+        scaler_state(device, dir)
+        autocast(device)
+        println("live tensors: {Ml.live_tensors()}")
+    }
+}
