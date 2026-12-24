@@ -65,7 +65,7 @@
  * the step (#1926). 27 saves an LBFGS that has stepped (#2829): a
  * program built for it must not get a bridge that refuses that save. 28 is
  * taken by the branch of #3245. 29 adds TorchScript modules and their
- * values (#2815). */
+ * values (#2815). 30 adds files torch.save wrote (#2815). */
 
 #include <stdint.h>
 
@@ -73,7 +73,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 29
+#define IRON_ML_ABI_VERSION 30
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -1061,6 +1061,18 @@ IRON_ML_API char *iron_ml_script_type_name(IronMlScriptModule *m);
  * first runs. Process-wide; on by default. */
 IRON_ML_API int32_t iron_ml_graph_executor_optimize(void);
 IRON_ML_API void    iron_ml_set_graph_executor_optimize(int32_t on);
+/* A value torch.save wrote in Python (the zip format of PyTorch 1.6 and
+ * later), or torch::pickle_save in C++: upstream torch::pickle_load, with
+ * the device of torch.load's map_location (device_type < 0 keeps every
+ * tensor where it was saved). The stored records are checked against
+ * their checksums first, as for MlInputArchive. */
+IRON_ML_API IronMlStatus iron_ml_pickle_load(const char *path, int64_t path_len, int32_t device_type,
+                                             int64_t device_index, IronMlIValue **out, char **message);
+/* upstream torch::pickle_save(v), written as the archives are (a temporary
+ * file renamed over the target, every write checked): torch.load reads it
+ * in Python. */
+IRON_ML_API IronMlStatus iron_ml_pickle_save(const IronMlIValue *v, const char *path, int64_t path_len,
+                                             char **message);
 
 /* ── Data (stdlib/ml_data.iron) ──────────────────────────────────────────────
  * upstream's torch::data samplers and MNIST reader. The data loader is
