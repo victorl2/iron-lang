@@ -1,0 +1,53 @@
+ctc_loss_tensor label 30: Ml.ctc_loss_tensor failed (InvalidArgument): the target label 30 is outside [0, 4)
+ctc_loss_intlist label 30: Ml.ctc_loss_intlist failed (InvalidArgument): the target label 30 is outside [0, 4)
+MlCTCLoss label 30: MlCTCLoss.forward failed (InvalidArgument): CTCLoss: the target label 30 is outside [0, 4)
+ctc_loss_tensor flat label 30: Ml.ctc_loss_tensor failed (InvalidArgument): the target label 30 is outside [0, 4)
+ctc_loss_intlist flat label 30: Ml.ctc_loss_intlist failed (InvalidArgument): the target label 30 is outside [0, 4)
+ctc_loss_tensor label -7: Ml.ctc_loss_tensor failed (InvalidArgument): the target label -7 is outside [0, 4)
+ctc_loss_intlist label -7: Ml.ctc_loss_intlist failed (InvalidArgument): the target label -7 is outside [0, 4)
+MlCTCLoss label -7: MlCTCLoss.forward failed (InvalidArgument): CTCLoss: the target label -7 is outside [0, 4)
+ctc_loss_tensor flat label -7: Ml.ctc_loss_tensor failed (InvalidArgument): the target label -7 is outside [0, 4)
+ctc_loss_intlist flat label -7: Ml.ctc_loss_intlist failed (InvalidArgument): the target label -7 is outside [0, 4)
+ctc_loss_tensor label 400000000: Ml.ctc_loss_tensor failed (InvalidArgument): the target label 400000000 is outside [0, 4)
+ctc_loss_intlist label 400000000: Ml.ctc_loss_intlist failed (InvalidArgument): the target label 400000000 is outside [0, 4)
+MlCTCLoss label 400000000: MlCTCLoss.forward failed (InvalidArgument): CTCLoss: the target label 400000000 is outside [0, 4)
+ctc_loss_tensor flat label 400000000: Ml.ctc_loss_tensor failed (InvalidArgument): the target label 400000000 is outside [0, 4)
+ctc_loss_intlist flat label 400000000: Ml.ctc_loss_intlist failed (InvalidArgument): the target label 400000000 is outside [0, 4)
+ctc_loss_tensor label 4: Ml.ctc_loss_tensor failed (InvalidArgument): the target label 4 is outside [0, 4)
+ctc_loss_intlist label 4: Ml.ctc_loss_intlist failed (InvalidArgument): the target label 4 is outside [0, 4)
+MlCTCLoss label 4: MlCTCLoss.forward failed (InvalidArgument): CTCLoss: the target label 4 is outside [0, 4)
+ctc_loss_tensor flat label 4: Ml.ctc_loss_tensor failed (InvalidArgument): the target label 4 is outside [0, 4)
+ctc_loss_intlist flat label 4: Ml.ctc_loss_intlist failed (InvalidArgument): the target label 4 is outside [0, 4)
+ctc_loss_tensor label -1: Ml.ctc_loss_tensor failed (InvalidArgument): the target label -1 is outside [0, 4)
+ctc_loss_intlist label -1: Ml.ctc_loss_intlist failed (InvalidArgument): the target label -1 is outside [0, 4)
+MlCTCLoss label -1: MlCTCLoss.forward failed (InvalidArgument): CTCLoss: the target label -1 is outside [0, 4)
+ctc_loss_tensor flat label -1: Ml.ctc_loss_tensor failed (InvalidArgument): the target label -1 is outside [0, 4)
+ctc_loss_intlist flat label -1: Ml.ctc_loss_intlist failed (InvalidArgument): the target label -1 is outside [0, 4)
+ctc_loss_tensor labels in [0, 4): ok
+ctc_loss_intlist labels in [0, 4): ok
+padding 30: tensor same loss true, intlist same loss true, module same loss true
+padding -7: tensor same loss true, intlist same loss true, module same loss true
+padding 400000000: tensor same loss true, intlist same loss true, module same loss true
+unbatched label 9: Ml.ctc_loss_intlist failed (InvalidArgument): the target label 9 is outside [0, 4)
+unbatched labels in [0, 4): ok
+target length past the row: Ml.ctc_loss_tensor failed (Torch): Expected tensor to have size at least 4 at dimension 1, but got size 3 for argument #2 'targets' (while checking arguments for ctc_loss_allocate_outputs)
+nll_loss label 30: Ml.nll_loss failed (Index): Target 30 is out of bounds.
+nll_loss2d label 30: Ml.nll_loss2d failed (Index): Target 30 is out of bounds.
+cross_entropy_loss label 30: Ml.cross_entropy_loss failed (Index): Target 30 is out of bounds.
+multi_margin_loss label 30: Ml.multi_margin_loss failed (Torch): target out of range
+multilabel_margin_loss label 30: Ml.multilabel_margin_loss failed (Torch): argument #2 'target' is out of range
+nll_loss label -7: Ml.nll_loss failed (Index): Target -7 is out of bounds.
+nll_loss2d label -7: Ml.nll_loss2d failed (Index): Target -7 is out of bounds.
+cross_entropy_loss label -7: Ml.cross_entropy_loss failed (Index): Target -7 is out of bounds.
+multi_margin_loss label -7: Ml.multi_margin_loss failed (Torch): target out of range
+multilabel_margin_loss label -7: Ml.multilabel_margin_loss failed (Torch): argument #2 'target' is out of range
+nll_loss label 400000000: Ml.nll_loss failed (Index): Target 400000000 is out of bounds.
+nll_loss2d label 400000000: Ml.nll_loss2d failed (Index): Target 400000000 is out of bounds.
+cross_entropy_loss label 400000000: Ml.cross_entropy_loss failed (Index): Target 400000000 is out of bounds.
+multi_margin_loss label 400000000: Ml.multi_margin_loss failed (Torch): target out of range
+multilabel_margin_loss label 400000000: Ml.multilabel_margin_loss failed (Torch): argument #2 'target' is out of range
+nll_loss label 4: Ml.nll_loss failed (Index): Target 4 is out of bounds.
+nll_loss2d label 4: Ml.nll_loss2d failed (Index): Target 4 is out of bounds.
+cross_entropy_loss label 4: Ml.cross_entropy_loss failed (Index): Target 4 is out of bounds.
+multi_margin_loss label 4: Ml.multi_margin_loss failed (Torch): target out of range
+multilabel_margin_loss label 4: Ml.multilabel_margin_loss failed (Torch): argument #2 'target' is out of range
