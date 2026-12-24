@@ -749,7 +749,46 @@ func quiet_guard_private(n: Int) -> Int {
 func kept_guard_to_writer(v: shared Vault) -> Int { return case_writes(v.box, 2) }
 func kept_guard_function_value(v: shared Vault, f: func() -> Void) -> Int { return case_after(v.box, f) }
 
+-- A list that is a parameter is one value wherever the function names it:
+-- a loop over it inside a loop over it, or an operand held inside a held
+-- operand, pins and unpins the same value, and the inner unpin is not
+-- the end of the outer pin (#2881). The pin of the outer loop, or of the
+-- outer operand, stays for the function that changes a list afterwards.
+var nested_list: [Int] = [1, 2]
+func nested_grow() -> Int {
+    nested_list.push(3)
+    return 0
+}
+var nested_k = 0
+func nested_zero() -> Int { return nested_k }
+func kept_nested_loop_parameter(xs: [Int]) -> Int {
+    var n = 0
+    for x in xs {
+        for y in xs {
+            n += 1
+        }
+        n += nested_grow() + x
+    }
+    return n
+}
+func kept_nested_loop_parameter_break(xs: [Int]) -> Int {
+    var n = 0
+    for x in xs {
+        for y in xs {
+            if y > 0 { break }
+            n += 1
+        }
+        if n > 100 { return n }
+        n += nested_grow() + x
+    }
+    return n
+}
+func kept_nested_hold_parameter(xs: [Int]) -> Int {
+    return xs[xs[nested_zero()] + nested_grow()]
+}
+
 func main() {
+    println("{kept_nested_loop_parameter([1, 2]) + kept_nested_loop_parameter_break([1, 2]) + kept_nested_hold_parameter([0, 1])}")
     val h = shared Shelf()
     var idx: Map[String, Int] = Map()
     idx.put("a", 1)

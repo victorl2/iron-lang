@@ -500,8 +500,9 @@ object Holder {
                  {'elem': ('{at} = Holder({v})', 'new'),
                   'shape': ('{at}.shape = Circle(name({v}))', 'part'),
                   'boxed': ('{at}.shape = Boxed(name({v}))', 'part')}),
-    # A value with a `nocopy` part given to a function is lent where it
-    # lies (LIVE): the call reads the element as it is now.
+    # A value with a `nocopy` part given to a function is lent as a part
+    # of the variable (#2388): the call reads what the element had when
+    # the round started, like any other read of the variable.
     'slot': ('''nocopy object Named {
     var label: String
     init(i: Int) { self.label = name(i) }
@@ -770,9 +771,6 @@ var spare_sink: Sink = Count()
 # The kinds whose `drop` blocks count in `drops`.
 COUNTED = ('tagged', 'res', 'holds', 'optres')
 
-# Kinds whose read is given the element where it lies.
-LIVE = ('slot',)
-
 # What an element reads after a part of it was replaced with the new id
 # `v` (effect 'part'), `base` being the id the rest of it still has.
 PARTS = {
@@ -967,7 +965,7 @@ def expected(kind, change, target, exit_, place='self'):
             state[t] = ((base, v), 'behind')
         # the variable reads the element as it was when the round started,
         # except behind a buffer it shares with the element
-        seen = state[r] if effect == 'behind' or kind in LIVE else at_start
+        seen = state[r] if effect == 'behind' else at_start
         i = r + 1
         if exit_ == 'continue' and i == 1:
             continue

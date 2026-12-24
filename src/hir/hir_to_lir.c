@@ -12418,6 +12418,28 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             (!blocks && (iter_scope_depth != 0 || arrlen(iter_temps) != 0) && source && source->type &&
              source->type->kind == IRON_TYPE_ARRAY && iron_hir_expr_is_owned_temporary(source)))
             hmput(ctx->for_vars_kept, stmt->for_loop.var_id, 1);
+        /* A part of the variable that is lent by its address is a part of
+         * the variable (#2388, alloca.for_variable) where something keeps
+         * what the variable's bytes own: the round, the hold of an
+         * interface value, the copy of the loop over an array, a `val` or
+         * a temporary that nothing can change. A variable that nothing
+         * keeps is lent as the element where it lies, with the keep the
+         * call takes on it: the variable of the loop a list stage is
+         * lowered to, which is read once, as the operand of the stage's
+         * function, is the element as it is by then (stage_keep/matrix.py:
+         * lent as the variable, a function that replaced a part of the
+         * element in place went on to read the part it had released).
+         *
+         * An element that owns nothing (a `nocopy` object of numbers) has
+         * no keep and needs none: the variable's bytes are all there is
+         * to it, so it is lent as the variable too. */
+        if ((keep_round || hmgeti(ctx->for_vars_kept, stmt->for_loop.var_id) >= 0 ||
+             (!stage_loop && elem_type && !type_needs_drop(elem_type, ctx->program))) &&
+            var_alloca != IRON_LIR_VALUE_INVALID &&
+            (ptrdiff_t)var_alloca < arrlen(ctx->current_func->value_table) &&
+            ctx->current_func->value_table[var_alloca] &&
+            ctx->current_func->value_table[var_alloca]->kind == IRON_LIR_ALLOCA)
+            ctx->current_func->value_table[var_alloca]->alloca.for_variable = true;
         struct HIR_LoopTarget flt = { exit_blk->id, inc_blk->id, for_base_depth };
         arrput(ctx->loops, flt);
         IronHIR_Block *round_body = stmt->for_loop.body;
@@ -13896,6 +13918,18 @@ static void ssa_mark_addr_taken(IronLIR_Func *fn, IronLIR_ValueId vid) {
     if (in && in->kind == IRON_LIR_ALLOCA) hmput(g_ssa_addr_taken, vid, true);
 }
 
+/* Capture `ci` of a lambda, a task or a parallel loop, when the env is
+ * given the address of the binding (a borrowed capture) and the binding
+ * is the variable of a `for` loop: the slot of the variable stays in
+ * memory (#2388). */
+static void ssa_mark_borrowed_for_variable(IronLIR_Func *fn, IronLIR_ValueId capture,
+                                           const Iron_CaptureEntry *meta, int ci) {
+    if (!meta || !meta[ci].is_borrowed) return;
+    IronLIR_ValueId root = ssa_root_alloca(fn, capture);
+    if (root != IRON_LIR_VALUE_INVALID && fn->value_table[root]->alloca.for_variable)
+        hmput(g_ssa_addr_taken, root, true);
+}
+
 static void ssa_collect_addr_taken(IronLIR_Func *fn) {
     hmfree(g_ssa_addr_taken);
     g_ssa_addr_taken = NULL;
@@ -13938,13 +13972,26 @@ static void ssa_collect_addr_taken(IronLIR_Func *fn) {
                      *
                      * A place made of fields only that is lent (read, not
                      * written) is addressed through the stored value and
-                     * stays promotable. */
+                     * stays promotable.
+                     *
+                     * Not so the variable of a `for` loop (#2388). The
+                     * value stored in it is the read of the element, whose
+                     * address is the element where it lies: promoted, the
+                     * callee was lent the part of whatever the list holds
+                     * there by now, and with any statement in the round
+                     * that keeps the variable in memory (a method called
+                     * on a part of it) the part of the variable. The
+                     * variable is the bytes the element had when the round
+                     * started (manual 6.9.7), which the round keeps, so
+                     * the callee is lent its part in both. */
                     if (in->call.args_by_addr && in->call.args_by_addr[ai]) {
                         bool through_element = false;
                         bool is_var = in->call.var_scopes && in->call.var_scopes[ai] >= 0;
                         IronLIR_ValueId root =
                             ssa_root_alloca_ex(fn, in->call.args[ai], &through_element);
-                        if (root != IRON_LIR_VALUE_INVALID && (through_element || is_var))
+                        if (root != IRON_LIR_VALUE_INVALID &&
+                            (through_element || is_var ||
+                             fn->value_table[root]->alloca.for_variable))
                             hmput(g_ssa_addr_taken, root, true);
                     }
                 }
@@ -13953,20 +14000,35 @@ static void ssa_collect_addr_taken(IronLIR_Func *fn) {
                     if (root != IRON_LIR_VALUE_INVALID) hmput(g_ssa_addr_taken, root, true);
                 }
                 break;
+            /* A capture that is borrowed (a value with a part that is
+             * never copied, an interface value: the env points at the
+             * binding) is the address of the binding too. For the
+             * variable of a `for` loop that is the variable, as for a
+             * part of it lent to a call (#2388): promoted, the lambda or
+             * the task read the element where it lies. */
             case IRON_LIR_MAKE_CLOSURE:
-                for (int ci = 0; ci < in->make_closure.capture_count; ci++)
+                for (int ci = 0; ci < in->make_closure.capture_count; ci++) {
                     ssa_mark_addr_taken(fn, in->make_closure.captures[ci]);
+                    ssa_mark_borrowed_for_variable(fn, in->make_closure.captures[ci],
+                                                   in->make_closure.capture_metadata, ci);
+                }
                 break;
             /* A `var` captured by a spawn or parallel for body is passed
              * as the address of its slot: promoted, the env took the
              * address of the stored constant (C compile error). */
             case IRON_LIR_SPAWN:
-                for (int ci = 0; ci < in->spawn.capture_count; ci++)
+                for (int ci = 0; ci < in->spawn.capture_count; ci++) {
                     ssa_mark_addr_taken(fn, in->spawn.captures[ci]);
+                    ssa_mark_borrowed_for_variable(fn, in->spawn.captures[ci],
+                                                   in->spawn.capture_metadata, ci);
+                }
                 break;
             case IRON_LIR_PARALLEL_FOR:
-                for (int ci = 0; ci < in->parallel_for.capture_count; ci++)
+                for (int ci = 0; ci < in->parallel_for.capture_count; ci++) {
                     ssa_mark_addr_taken(fn, in->parallel_for.captures[ci]);
+                    ssa_mark_borrowed_for_variable(fn, in->parallel_for.captures[ci],
+                                                   in->parallel_for.capture_metadata, ci);
+                }
                 break;
             case IRON_LIR_STORE:
                 ssa_mark_addr_taken(fn, in->store.value);

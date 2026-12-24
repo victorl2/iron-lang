@@ -1,0 +1,28 @@
+-- #2881: a list that is a parameter is one value wherever the function
+-- names it, so a loop over it inside a loop over it (or an operand held
+-- inside a held operand) pins and unpins the same value. The walk that
+-- removes a pin nothing can disturb ended at the inner unpin and never
+-- read what follows it: the outer pin went, and the list the rest of the
+-- round frees was read on. No loop: the list is held for a subscript inside a subscript of it.
+object Bag {
+    var items: [Int]
+    var k: Int
+    init() {
+        self.items = [0, 1]
+        self.k = 0
+    }
+    func quiet() -> Int { return self.k }
+    func grow() -> Int {
+        for i in range(200) { self.items.push(i) }
+        return 0
+    }
+    func pick(xs: [Int]) -> Int {
+        return xs[xs[self.quiet()] + self.grow()]
+    }
+}
+func main() {
+    var b = Bag()
+    println("before")
+    println("{b.pick(b.items)}")
+    println("not reached")
+}

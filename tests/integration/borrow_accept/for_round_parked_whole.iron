@@ -8,6 +8,7 @@
 --   optional   the element is an optional enum, replaced by a value and
 --              by null.
 -- Each `drop` of a value the round read comes after the round's last read.
+-- (#2388: `text(x.pay)` reads the enum of the variable, the parked one.)
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 nocopy object Res {
     var label: String

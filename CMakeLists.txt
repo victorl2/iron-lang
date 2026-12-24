@@ -4925,6 +4925,21 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_cell_matrix (OK|SKIPPED)")
     endif()
+    # A part of a `for` variable that is never copied and is lent to a
+    # callee is a part of the variable, whatever else the round does with
+    # the variable and with or without the optimization passes (#2388):
+    # the part by its kind and the way it is reached, what it is lent to,
+    # the other statement of the round, where the list is and what is
+    # replaced. One program in nine here; the whole matrix (lent_matrix.py
+    # without --stride) when the lowering of a loop variable changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_for_lent_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_lent_matrix -j 4 --stride 9)
+        set_tests_properties(test_for_lent_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_lent_matrix (OK|SKIPPED)")
+    endif()
     # A loop over a view is held as the loop over what it is a view of,
     # whoever makes the change (#2414): the kind of list, where it is, how
     # the loop names the view, the route of the change (a method through

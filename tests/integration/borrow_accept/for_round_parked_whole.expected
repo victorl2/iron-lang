@@ -1,24 +1,24 @@
 drop name number 101 long enough for the heap
-row 0 NAME NUMBER 102 LONG ENOUGH FOR THE HEAP
+row 0 NAME NUMBER 0 LONG ENOUGH FOR THE HEAP
 drop name number 0 long enough for the heap
 drop name number 103 long enough for the heap
-row 1 NAME NUMBER 104 LONG ENOUGH FOR THE HEAP
+row 1 NAME NUMBER 1 LONG ENOUGH FOR THE HEAP
 drop name number 1 long enough for the heap
 whole
 drop name number 105 long enough for the heap
-row 0 NAME NUMBER 106 LONG ENOUGH FOR THE HEAP
+row 0 NAME NUMBER 102 LONG ENOUGH FOR THE HEAP
 drop name number 102 long enough for the heap
 drop name number 107 long enough for the heap
-row 1 NAME NUMBER 108 LONG ENOUGH FOR THE HEAP
+row 1 NAME NUMBER 104 LONG ENOUGH FOR THE HEAP
 drop name number 104 long enough for the heap
 optional
-slot NAME NUMBER 109 LONG ENOUGH FOR THE HEAP
+slot NAME NUMBER 20 LONG ENOUGH FOR THE HEAP
 drop name number 20 long enough for the heap
-slot NAME NUMBER 110 LONG ENOUGH FOR THE HEAP
+slot NAME NUMBER 21 LONG ENOUGH FOR THE HEAP
 drop name number 21 long enough for the heap
-slot null
+slot NAME NUMBER 109 LONG ENOUGH FOR THE HEAP
 drop name number 109 long enough for the heap
-slot null
+slot NAME NUMBER 110 LONG ENOUGH FOR THE HEAP
 drop name number 110 long enough for the heap
 end
 drop name number 106 long enough for the heap

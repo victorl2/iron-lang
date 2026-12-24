@@ -1401,6 +1401,32 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
                         hmput(set, arg_load, true);
                 }
             }
+            /* A borrowed capture (the env points at the binding) of the
+             * variable of a `for` loop is the address of the variable:
+             * forwarded to the value stored in it, the read of the
+             * element, the lambda or the task was given the element
+             * where it lies (#2388). */
+            if (in->kind == IRON_LIR_MAKE_CLOSURE || in->kind == IRON_LIR_SPAWN ||
+                in->kind == IRON_LIR_PARALLEL_FOR) {
+                int n = in->kind == IRON_LIR_MAKE_CLOSURE ? in->make_closure.capture_count
+                      : in->kind == IRON_LIR_SPAWN ? in->spawn.capture_count
+                      : in->parallel_for.capture_count;
+                IronLIR_ValueId *caps = in->kind == IRON_LIR_MAKE_CLOSURE ? in->make_closure.captures
+                                      : in->kind == IRON_LIR_SPAWN ? in->spawn.captures
+                                      : in->parallel_for.captures;
+                const Iron_CaptureEntry *meta =
+                    in->kind == IRON_LIR_MAKE_CLOSURE ? in->make_closure.capture_metadata
+                    : in->kind == IRON_LIR_SPAWN ? in->spawn.capture_metadata
+                    : in->parallel_for.capture_metadata;
+                for (int ci = 0; meta && caps && ci < n; ci++) {
+                    if (!meta[ci].is_borrowed) continue;
+                    IronLIR_ValueId cap_load = IRON_LIR_VALUE_INVALID;
+                    IronLIR_ValueId root = lir_storage_chain_root(fn, caps[ci], &cap_load);
+                    if (root != IRON_LIR_VALUE_INVALID && cap_load != IRON_LIR_VALUE_INVALID &&
+                        fn->value_table[root]->alloca.for_variable)
+                        hmput(set, cap_load, true);
+                }
+            }
             if (in->kind == IRON_LIR_CALL && in->call.self_by_addr &&
                 in->call.arg_count > 0)
                 chain = in->call.args[0];
@@ -8217,19 +8243,46 @@ static void prune_iter_pins(IronLIR_Module *module) {
                  * list.) */
                 /* The region: everything reachable from the pin up to an
                  * unpin of the same list. */
+                /* A list that is a parameter, or a local that became a
+                 * value, is one value wherever it is named: a loop over it
+                 * inside this region (`for x in xs { for y in xs { } ...
+                 * }`) pins and unpins the same value, and that unpin is
+                 * not the end of this pin (#2881: the walk ended there and
+                 * what follows the inner loop was never read, so a list
+                 * the rest of the round frees lost its pin). `depth`
+                 * counts the pins of the same list that are open on the
+                 * way; a block reached with two different counts keeps
+                 * the pin. */
                 bool may = false;
                 IronLIR_Instr **unpins = NULL;
-                struct { IronLIR_BlockId key; bool value; } *seen = NULL;
-                struct { IronLIR_Block *blk; int from; } *work = NULL, item = { pb, pi + 1 };
+                struct { IronLIR_BlockId key; int value; } *seen = NULL;
+                struct { IronLIR_Block *blk; int from; int depth; } *work = NULL, item = { pb, pi + 1, 0 };
                 arrput(work, item);
                 while (arrlen(work) > 0 && !may) {
                     item = arrpop(work);
                     bool stopped = false;
+                    int depth = item.depth;
                     for (int ii = item.from; ii < item.blk->instr_count && !may; ii++) {
                         IronLIR_Instr *in = item.blk->instrs[ii];
                         const char *ug = map_pin ? (hash_pin_call(fn, in, unpin_name) ? unpin_name : NULL)
                                                  : iter_pin_glue(fn, in);
+                        /* The pin itself, reached again: what follows is
+                         * what this walk reads from its start. */
+                        if (in == pin) {
+                            if (depth != 0) may = true;   /* not nested as written */
+                            stopped = true;
+                            break;
+                        }
+                        if (!map_pin && ug && strcmp(ug, g) == 0 &&
+                            in->call.args[guard ? 1 : 0] == list) {
+                            depth++;
+                            continue;
+                        }
                         if (ug && strcmp(ug, unpin_name) == 0 && in->call.args[0] == list) {
+                            if (depth > 0) {
+                                depth--;
+                                continue;
+                            }
                             arrput(unpins, in);
                             stopped = true;
                             break;
@@ -8250,14 +8303,25 @@ static void prune_iter_pins(IronLIR_Module *module) {
                                 may = true;      /* not followed: keep the pin */
                             }
                             for (int k = 0; k < ns; k++) {
-                                if (hmgeti(seen, succ[k]) >= 0) continue;
-                                hmput(seen, succ[k], true);
+                                ptrdiff_t at = hmgeti(seen, succ[k]);
+                                if (at >= 0) {
+                                    if (seen[at].value != depth) may = true;
+                                    continue;
+                                }
+                                hmput(seen, succ[k], depth);
                                 IronLIR_Block *nb = find_block(fn, succ[k]);
                                 if (!nb) { may = true; break; }
                                 item.blk = nb;
                                 item.from = 0;
+                                item.depth = depth;
                                 arrput(work, item);
                             }
+                            /* The block ends here. (`item` now names the
+                             * successor pushed last: reading on would read
+                             * that block from the middle, past the unpin
+                             * it starts with, and keep a pin for what
+                             * comes after its end, #2881.) */
+                            break;
                         }
                     }
                     (void)stopped;
@@ -8934,6 +8998,14 @@ void iron_lir_settle_round_ends(IronLIR_Module *module) {
                             reads[in->id] = true;
                             changed = true;
                         }
+                        /* A task that was given the element as it was
+                         * (a borrowed capture is the address of the
+                         * variable, #2388) reads it until it is awaited,
+                         * which no operand of a later instruction shows:
+                         * the keep lasts for the round. It ended after
+                         * the last read the function itself made, and
+                         * the task read a lock the round had let go. */
+                        if (in->kind == IRON_LIR_SPAWN) escapes = true;
                         /* What it may write the value to. */
                         if (round_writes_nothing(in->kind)) continue;
                         /* The glue of the keep itself (`$lent_pin_round`,

@@ -4,6 +4,8 @@
 -- last time, and its `drop` block runs then. The guard of the round lets
 -- such a value go: nothing is dropped under the round that reads it. Each
 -- line `drop` below comes after the last read of the round it belongs to.
+-- (#2388: a function that is given the enum of the variable reads the
+-- parked value, as the method called on the interface value does.)
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 nocopy object Res {
     var label: String

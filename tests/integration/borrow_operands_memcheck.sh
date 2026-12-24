@@ -551,11 +551,15 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     b="$(body "${fn}")"
     [ -n "${b}" ] || fail "no C function for ${fn}"
     pat="${KEEPS}"
-    case "${fn}" in kept_stage_*) pat="${STAGE_KEEPS}" ;; esac
+    case "${fn}" in
+        kept_stage_*) pat="${STAGE_KEEPS}" ;;
+        # The pin of the list itself (#2881).
+        kept_nested_*) pat='iron_list_iter_pin|_hold_pin' ;;
+    esac
     grep -qE "${pat}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 61 ] && [ "${costly}" -ge 53 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 61 ] && [ "${costly}" -ge 56 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.

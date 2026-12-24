@@ -484,6 +484,11 @@ tests/integration/operand_kept/released_lent_nocopy_implementor_object.iron | E0
 tests/integration/operand_kept/stopped_lent_nocopy_implementor_large.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_nocopy_implementor_object.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_nocopy_implementor_type_match.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_nested_hold_parameter.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_nested_loop_parameter.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_nested_loop_parameter_break.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_nested_loop_parameter_later.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_nested_loop_var_parameter.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_stage_view_lambda.iron | E0377 | correct-rejection
 tests/integration/type_match_lent/default_enum_param.iron | E0377 | correct-rejection
 tests/integration/type_match_lent/default_for_defer.iron | E0377 | correct-rejection

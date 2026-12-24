@@ -1,0 +1,264 @@
+-- #2388: a part of a `for` variable that is never copied (a lock, a
+-- `nocopy` object, an interface value that holds a lock) and is lent to a
+-- function is a part of the variable: the bytes the element had when the
+-- round started, which the round keeps. A function value read out of a
+-- field (which the checker does not follow) replaces the element before
+-- the call. The callee read the element as it was by then (`lent 10`)
+-- unless another statement of the round kept the variable in memory, and
+-- then it read the variable (`lent 1`): each pair of loops below differs
+-- only in such a statement, and both lines of a pair read the same now.
+-- A lambda the callee runs and a task awaited in the round borrow the
+-- variable by its address, which went the same way; the task read a lock
+-- the round had let go once a lent call stood before it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+func mval(m: Mutex[Int]) -> Int {
+    val g = m.lock()
+    return g.get()
+}
+object Holder {
+    var m: Mutex[Int]
+    var note: String
+    init(i: Int) {
+        self.m = Mutex(i)
+        self.note = name(i)
+    }
+}
+func run_it(f: func() -> Int) -> Int { return f() }
+func hval(h: Holder) -> Int {
+    val g = h.m.lock()
+    return h.note.upper().len() * 1000 + g.get()
+}
+
+-- A `nocopy` object that owns a String, in a field and as the element.
+nocopy object Named {
+    var label: String
+    var id: Int
+    init(i: Int) {
+        self.label = name(i)
+        self.id = i
+    }
+    readonly func num() -> Int { return self.label.upper().len() * 1000 + self.id }
+}
+func nval(n: Named) -> Int { return n.label.upper().len() * 1000 + n.id }
+object Badge {
+    var who: Named
+    var n: Int
+    init(i: Int) {
+        self.who = Named(i)
+        self.n = i
+    }
+}
+
+-- An interface value whose implementor holds a lock.
+interface Gate {
+    readonly func peek() -> Int
+}
+object Latch impl Gate {
+    var m: Mutex[Int]
+    var tag: String
+    init(i: Int) {
+        self.m = Mutex(i)
+        self.tag = name(i)
+    }
+    readonly func peek() -> Int { return self.tag.upper().len() * 1000 + self.m.lock().get() }
+}
+func gval(g: Gate) -> Int { return g.peek() }
+object Gated {
+    var gate: Gate
+    var n: Int
+    init(i: Int) {
+        self.gate = Latch(i)
+        self.n = i
+    }
+}
+
+interface Clerk {
+    readonly func read(m: Mutex[Int]) -> Int
+}
+object Desk impl Clerk {
+    var calls: Int
+    init() { self.calls = 0 }
+    readonly func read(m: Mutex[Int]) -> Int { return mval(m) }
+}
+
+object Store {
+    var xs: [Holder]
+    var badges: [Badge]
+    var names: [Named]
+    var gated: [Gated]
+    var hook: func(Int) -> Void
+    var f: func(Mutex[Int]) -> Int
+    var clerk: Clerk
+    init() {
+        self.xs = [Holder(1), Holder(2)]
+        self.badges = [Badge(1), Badge(2)]
+        self.names = [Named(1), Named(2)]
+        self.gated = [Gated(1), Gated(2)]
+        self.hook = func(i: Int) {}
+        self.f = mval
+        self.clerk = Desk()
+    }
+    -- The first program of the issue: nothing else reads the variable.
+    func lent() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("lent {mval(x.m)}")
+            i = i + 1
+        }
+    }
+    -- The second: a method called on the same part keeps the variable in
+    -- memory.
+    func lent_and_direct() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("lent {mval(x.m)}")
+            println("direct {x.m.lock().get()}")
+            i = i + 1
+        }
+    }
+    -- The whole variable, lent because of its lock.
+    func whole() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("whole {hval(x)}")
+            i = i + 1
+        }
+    }
+    -- Lent to a function value, to a lambda and to a method reached
+    -- through an interface.
+    func by_value_and_interface() {
+        var i = 0
+        val g = func(m: Mutex[Int]) -> Int { return mval(m) }
+        for x in self.xs {
+            self.hook(i)
+            println("fnvalue {self.f(x.m)} lambda {g(x.m)} clerk {self.clerk.read(x.m)}")
+            i = i + 1
+        }
+    }
+    -- A loop over a view of the list.
+    func over_view() {
+        var i = 0
+        for x in self.xs.view() {
+            self.hook(i)
+            println("view {mval(x.m)}")
+            i = i + 1
+        }
+    }
+    -- Lent by a lambda that borrows the variable, alone and beside a
+    -- plain call.
+    func by_lambda() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("lambda {run_it(func() -> Int { return mval(x.m) })}")
+            i = i + 1
+        }
+    }
+    func by_lambda_and_lent() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("lambda {run_it(func() -> Int { return mval(x.m) })}")
+            println("lent {mval(x.m)}")
+            i = i + 1
+        }
+    }
+    -- Lent by a task that borrows the variable, after a plain call.
+    func by_task() {
+        var i = 0
+        for x in self.xs {
+            self.hook(i)
+            println("lent {mval(x.m)}")
+            val h = spawn("reader") { return mval(x.m) }
+            val r = await h
+            println("task {r}")
+            i = i + 1
+        }
+    }
+    func badge() {
+        var i = 0
+        for b in self.badges {
+            self.hook(i)
+            println("badge {nval(b.who)}")
+            i = i + 1
+        }
+    }
+    func badge_and_direct() {
+        var i = 0
+        for b in self.badges {
+            self.hook(i)
+            println("badge {nval(b.who)}")
+            println("direct {b.who.num()}")
+            i = i + 1
+        }
+    }
+    func named() {
+        var i = 0
+        for n in self.names {
+            self.hook(i)
+            println("named {nval(n)}")
+            i = i + 1
+        }
+    }
+    func gate() {
+        var i = 0
+        for x in self.gated {
+            self.hook(i)
+            println("gate {gval(x.gate)}")
+            i = i + 1
+        }
+    }
+}
+
+var store = Store()
+func change(i: Int) {
+    store.xs[i] = Holder(i + 10)
+    store.badges[i] = Badge(i + 10)
+    store.names[i] = Named(i + 10)
+    store.gated[i] = Gated(i + 10)
+}
+func restore(i: Int) {
+    store.xs[i] = Holder(i + 1)
+    store.badges[i] = Badge(i + 1)
+    store.names[i] = Named(i + 1)
+    store.gated[i] = Gated(i + 1)
+}
+
+func reset() {
+    restore(0)
+    restore(1)
+}
+
+func main() {
+    store.hook = change
+    store.lent()
+    reset()
+    store.lent_and_direct()
+    reset()
+    store.whole()
+    reset()
+    store.by_value_and_interface()
+    reset()
+    store.over_view()
+    reset()
+    store.by_lambda()
+    reset()
+    store.by_lambda_and_lent()
+    reset()
+    store.by_task()
+    reset()
+    store.badge()
+    reset()
+    store.badge_and_direct()
+    reset()
+    store.named()
+    reset()
+    store.gate()
+    -- The next loop reads the elements the list has by then.
+    store.hook = func(i: Int) {}
+    store.lent()
+}
