@@ -1,0 +1,19 @@
+-- B3 (#2547): the same in a function that was given a view of the list: the clash is
+-- placed at its call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var tags: [String]
+    init(i: Int) { self.tags = [name(i), name(i + 1)] }
+}
+var g: [Row] = [Row(1), Row(2)]
+func chg() { g[0].tags[0] = name(77) }
+func rows_of(p: [Row]) -> View[String] { return p[0].tags.view() }
+func rows_of_view(p: View[Row]) -> View[String] { return p[0].tags.view() }
+func hold(l: View[Row]) {
+    val r = rows_of_view(l)
+    val b = r[0].bytes()
+    chg()
+    println("{b[0]}")
+}
+//iron:borrow
+func main() { hold(g.view()) }

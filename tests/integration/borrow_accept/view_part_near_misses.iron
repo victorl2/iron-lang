@@ -1,0 +1,208 @@
+-- #2547: near misses of a view of something an element owns. Accepted in the three
+-- modes, and the program runs without a memory error.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var tags: [String]
+    init(i: Int) { self.tags = [name(i), name(i + 1)] }
+}
+var bv: [String; <=8] = [name(1), name(2)]
+var fx: [String; 2] = [name(3), name(4)]
+var other: [String; 2] = [name(5), name(6)]
+var rows: [Row] = [Row(10), Row(20)]
+var spare: [Row] = [Row(30), Row(40)]
+
+func push_bv() { bv.push(name(7)) }
+func set_other() { other[0] = name(8) }
+func set_fx() { fx[0] = name(9) }
+func grow_spare() { for i in range(50) { spare[0].tags.push(name(i)) } }
+func set_rows() { rows[0].tags[0] = name(11) }
+func rows_of(p: [Row]) -> View[String] { return p[0].tags.view() }
+func uses(q: View[String]) {
+    val b = q[0].bytes()
+    grow_spare()
+    println("{b.len()}")
+}
+func apply(v: View[String], f: func(View[String]) -> Void) { f(v) }
+func yes() -> Bool { return true }
+-- A `var` view that is the result of a function on one path, in a function with a view
+-- parameter: another list is changed.
+func either(q: View[Row]) {
+    var r = fx.view()
+    if yes() { r = tags_of_v(q) }
+    val b = r[0].bytes()
+    grow_spare()
+    println("{b.len()}")
+}
+func tags_of_v(q: View[Row]) -> View[String] { return q[0].tags.view() }
+
+object Shelf {
+    var tag: String
+    var arr: [String; 2]
+    init(i: Int) {
+        self.tag = name(i)
+        self.arr = [name(i), name(i + 1)]
+    }
+    -- A lambda of a method takes the bytes of a String of `self`: another object
+    -- is changed.
+    //iron:borrow
+    func hold() {
+        val k = func() {
+            val b = self.tag.bytes()
+            set_side()
+            println("{b.len()}")
+        }
+        k()
+    }
+    -- A lambda gives a view of an array of `self` to a second one.
+    //iron:borrow
+    func hold_arr() {
+        val f = func(q: View[String]) {
+            val b = q[0].bytes()
+            set_side()
+            println("{b.len()}")
+        }
+        val k = func() { f(self.arr.view()) }
+        k()
+    }
+    -- The object itself is changed before the lambda takes the view.
+    //iron:borrow
+    func before() {
+        val k = func() {
+            set_shelf()
+            val b = self.tag.bytes()
+            println("{b.len()}")
+        }
+        k()
+    }
+    -- A lambda the method returns takes the bytes of a String of `self` and changes
+    -- another object; one that a second lambda runs does the same.
+    //iron:borrow
+    func later() -> func() -> Void {
+        return func() {
+            val b = self.tag.bytes()
+            set_side()
+            println("{b.len()}")
+        }
+    }
+    //iron:borrow
+    func handed() {
+        val k = func() {
+            val b = self.tag.bytes()
+            set_side()
+            println("{b.len()}")
+        }
+        val r = func(f: func() -> Void) { f() }
+        r(k)
+    }
+    -- A view of the function is read after the lambda is written and before it
+    -- runs: the lambda holds nothing of it.
+    //iron:borrow
+    func outer_view(f: func() -> Void) {
+        val v = self.arr.view()
+        val k = func() { f() }
+        println("{v[0].len()}")
+        k()
+    }
+}
+var nums: [Int; 2] = [20, 22]
+var shelf = Shelf(12)
+var side = Shelf(14)
+func set_side() {
+    side.tag = name(15)
+    side.arr[0] = name(16)
+}
+func set_shelf() {
+    shelf.tag = name(17)
+    shelf.arr[0] = name(18)
+}
+//iron:borrow
+func hold(var l: [Row]) {
+    -- A lambda called inside a lambda bound to a `val`: the change is under another list.
+    val f = func(q: View[Row]) {
+        val t = q[0].tags.view()
+        func() { grow_spare() }()
+        val k = func() { set_other() }
+        k()
+        println(t[0])
+    }
+    f(l.view())
+}
+
+//iron:borrow
+func main() {
+    -- A bounded vector is stored where it sits: adding to it moves nothing.
+    val f = func(q: View[String]) {
+        val b = q[0].bytes()
+        push_bv()
+        println("{b.len()}")
+    }
+    f(bv.view())
+    -- Under a view of an array of fixed size: another array is changed.
+    val g = func(q: View[String]) {
+        val b = q[0].bytes()
+        set_other()
+        println("{b.len()}")
+    }
+    g(fx.view())
+    apply(fx.view(), uses)
+    -- The bytes are read before the change, and taken again after it.
+    val h = func(q: View[String]) {
+        val b = q[0].bytes()
+        println("{b.len()}")
+        set_fx()
+        val c = q[0].bytes()
+        println("{c.len()}")
+    }
+    h(fx.view())
+    -- Through a view a function returned: a change under another list, and a view taken
+    -- again after the change.
+    val r = rows_of(rows)
+    val b = r[0].bytes()
+    grow_spare()
+    println("{b.len()}")
+    set_rows()
+    val r2 = rows_of(rows)
+    val b2 = r2[0].bytes()
+    println("{b2.len()}")
+    uses(rows_of(rows))
+    hold(rows)
+    -- A lambda hands its view parameter to a second lambda: another array is changed.
+    val f2 = func(q: View[String]) {
+        val b = q[0].bytes()
+        set_other()
+        println("{b.len()}")
+    }
+    val k2 = func(q2: View[String]) { f2(q2) }
+    k2(fx.view())
+    -- Through three lambdas.
+    val k3 = func(q3: View[String]) { k2(q3) }
+    val k4 = func(q4: View[String]) { k3(q4) }
+    k4(fx.view())
+    -- A function value of an origin the code does not show is given a view of an
+    -- array of fixed size of numbers: nothing an element owns can be given back.
+    var total = func(q: View[Int]) { println("{q[0] + q[1]}") }
+    total(nums.view())
+    val late = shelf.later()
+    late()
+    shelf.handed()
+    shelf.hold()
+    shelf.hold_arr()
+    shelf.before()
+    shelf.outer_view(set_shelf)
+    -- A `var` view with two origins, one of them the result of a function, and a view
+    -- chosen by a `match`: another list is changed under the bytes of an element.
+    var tv = fx.view()
+    if yes() { tv = rows_of(rows) }
+    val tb = tv[0].bytes()
+    grow_spare()
+    println("{tb.len()}")
+    val pick = 1
+    val mv = match pick {
+        1 -> rows_of(rows)
+        else -> fx.view()
+    }
+    val mb = mv[0].bytes()
+    grow_spare()
+    println("{mb.len()}")
+    either(rows.view())
+}

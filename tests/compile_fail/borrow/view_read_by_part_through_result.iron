@@ -1,0 +1,18 @@
+-- B3 (#2547): a function returns a view of a list in an element, and the bytes of an
+-- element of that view are taken through it. Where the elements of the returned view lie
+-- is not known, only that it is under the list: a change anywhere under it ends the bytes.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var tags: [String]
+    init(i: Int) { self.tags = [name(i), name(i + 1)] }
+}
+var g: [Row] = [Row(1), Row(2)]
+func chg() { g[0].tags[0] = name(77) }
+func rows_of(p: [Row]) -> View[String] { return p[0].tags.view() }
+//iron:borrow
+func main() {
+    val r = rows_of(g)
+    val b = r[0].bytes()
+    chg()
+    println("{b[0]}")
+}

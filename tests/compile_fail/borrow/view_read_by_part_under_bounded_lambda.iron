@@ -1,0 +1,18 @@
+-- B3 (#2547): the same under a view of a bounded vector: the lambda takes a view of a
+-- list in a field of an element, and a function adds to that list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var tags: [String]
+    init(i: Int) { self.tags = [name(i), name(i + 1)] }
+}
+var g: [Row; <=4] = [Row(1), Row(2)]
+func chg() { for i in range(100) { g[0].tags.push(name(i)) } }
+//iron:borrow
+func main() {
+    val f = func(q: View[Row]) {
+        val b = q[0].tags.view()
+        chg()
+        println(b[0].upper())
+    }
+    f(g.view())
+}

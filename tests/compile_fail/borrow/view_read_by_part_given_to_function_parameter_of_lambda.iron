@@ -1,0 +1,16 @@
+-- B3 (#2547): a view of an array of fixed size is given to the function parameter of a lambda. No
+-- change ends a view of the array, but the function that is run may take the bytes
+-- of an element, as this one does.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String; 2] = [name(1), name(2)]
+func chg() { g[0] = name(77) }
+//iron:borrow
+func main() {
+    val f = func(q: View[String]) {
+        val b = q[0].bytes()
+        chg()
+        println("{b[0]}")
+    }
+    val r = func(v: View[String], h: func(View[String]) -> Void) { h(v) }
+    r(g.view(), f)
+}

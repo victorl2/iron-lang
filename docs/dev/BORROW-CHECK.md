@@ -966,7 +966,9 @@ view that is given stays good under its own give). Whether a result is
 such a view is asked of the types (`iron_borrow_part_yields`), which says
 yes for a function that returns a slice of its parameter when the element
 type holds an interface value or reaches itself: #2851. With the checker
-on, a change made by a callee under such a view is #2547.
+on, a change made by a callee under such a view is the hold of #2228
+(`VIEW_OF_PART`; the matrix of #2547, "A view of something an element
+owns, by how it is reached"); a default build accepts it (#2840).
 
 A writable view of a part that is taken through a view variable
 (`m[0].items.view_mut()`, written through in the statement or given to a
@@ -13189,6 +13191,223 @@ three near misses; of seeds 1 to 200, 124 are breaks, of which the
 compiler of 2026-12-22 accepted 59. A probing round of about 2,400
 programs with twins found the last two rows of the table and the two
 entries on lambdas above.
+
+### A view of something an element owns, by how it is reached (#2547)
+
+A function that is given a list, or a view of one, may hand back a view
+that is not of the list's own buffer but of something an element owns:
+the text of a String (`p[0].name.bytes()`), a list in the element
+(`p[0].view()`, `p[0].tags.view()`), the buffer of a StringBuilder
+(`p[0].sb.bytes()`). A function or a lambda with a view parameter may
+take such a view for itself and read it after a call. A change inside the
+element (the field is given another value, the inner list or the builder
+is added to, the element is replaced) leaves the list as it is and gives
+back what the view reads. The issue was filed when the result of a call
+was held as a view of the list (`VIEW_OF_LIST`), which only a change of
+the list itself ends; #2695 (`VIEW_OF_PART`, `Fact.part`) and #2721 (a
+part of an element of a view) closed that for the checked modes. What
+main still accepted with the checker on, found by the matrix below and by
+three probing passes, had eight causes:
+
+1. **A place that goes through a view a call returned.** `val r =
+   rows_of(g)` is held as a view of `g` or of something under it. A view
+   taken through it (`val b = r[0].bytes()`, `r[0].tags.view()`) was
+   named by the place of its source, and `place_of` names an element of
+   a view as the element of what the view is a view of: `g[..]`, a
+   String or a list that is not there (the element is `g[..].tags[..]`).
+   A change deeper in the element (`g[0].tags[0] = name(77)`) is no
+   change of `g[..]` and was accepted. This is the cause the issue
+   names, one step further: the view was held as a view of an element
+   of the list only. Where an element of a returned view lies is not
+   known, only that it is under the argument, so the hold of a view
+   whose source goes through such a view is on the argument of that
+   call and on everything under it (`part_view_on_way` in
+   `view_source_hold_of`, which every hold of a view is made by:
+   `VIEW_OF_PART`, or `VIEW_OF_PARAM_PART` when the argument is a view
+   parameter; the view nearest the root decides). The same for the
+   clash of a callee that holds a view of a place under its parameter
+   when the argument is such a view (`uses(rows_of(g))`, `val r =
+   rows_of(g)`, `uses(r)`: `clash_under_part` in `clash_hold`), for an
+   argument with no one name and a function given beside the view
+   (`hold_under_view`), and for the view parameter of a lambda
+   (`view_holds_of`). A change through such a view, and a loop or an
+   element lent through it, keep the place `place_of` gives: a
+   replacement named at a place around the real one ends what is held
+   under it, and a String or a list read out of the element by value is
+   a copy.
+2. **A place under a view parameter, when the view given is of an array
+   stored where it sits.** A view that a lambda or a callee takes of a
+   part of an element of its view parameter (`val b = q[0].bytes()`) has a
+   place under the parameter, which is put under what the given view is a
+   view of. `view_holds_of` (a lambda bound to a `val` or written at the
+   call, `lambda_views`) and `hold_under_view` (a clash of a callee:
+   an argument with no one name, and a function given beside the view to
+   one that calls it, `clash_given`) did that for a view of a growable
+   list, of a part and of a view parameter, and dropped the hold for a
+   view of an array of fixed size or of a bounded vector: `f(g.view())`
+   with `g: [String; 2]` and `apply(g.view(), uses)` were compared with
+   nothing. Both now go through `place_under_given`, which takes the
+   array as well. The first step of such a place is the element of the
+   view, which `place_of` counts as an element of a growable list
+   (`stored`: it knows no more of a parameter); under an array stored
+   where it sits the element is in the buffer of the list the array is
+   stored in, if any, so `stored` stays what the given place has (a view
+   of `gs[0].xs` with `gs` a list: what moves `gs` ends the bytes of a
+   short String in it, a push to the bounded vector does not).
+3. **A lambda called inside a lambda bound to a `val`, in a function
+   whose callers are asked.** The body of a bound lambda is read where
+   the lambda runs (`run_bound`), once for each set of holds in force
+   (`bound_enter`). A lambda called inside it (`func() { chg() }()`,
+   `val k = func() { chg() }` and `k()`) is first read while the outer
+   one is read where it is written: code that runs later, where a clash
+   is not handed to the callers (`c->later`). When the outer lambda was
+   then read where it runs, the inner one was "read already under these
+   holds" and skipped, so a function that was given the list (a `var`
+   parameter, `self.rows` in a method) handed its callers no clash for
+   it, while the same body in `main` was reported by the first reading.
+   The readings are now told apart by what they do beside comparing
+   (`BoundWalk.asks`: hand clashes to the callers, ask no caller,
+   neither), so the inner lambda is read again where it runs.
+4. **A view parameter that a lambda hands to a second lambda.** `val k
+   = func(q2: View[T]) { f(q2) }` gives `f` its own parameter. The view
+   parameter of a lambda is read as each view it is given
+   (`lambda_views`), and what `f` is given here is the parameter `q2`: a
+   view `f` takes of a part of an element (`q[0].bytes()`) was placed
+   under `q2`, a name no function changes, and not under what `k` is
+   given where it is called (`k(g.view())`). A hold whose root is such a
+   parameter is now placed under each view the parameter is given, and
+   so on through the lambdas that hand it on (`holds_under_given`, eight
+   through however many there are: a lambda bound to a `val` cannot call
+   itself, and a parameter met twice on the way is left as it is; the
+   hold under the parameter of the calling lambda stays beside them).
+   The parameter itself, read as each view it is given
+   (`view_holds_of` for the parameter as the origin: a function with a
+   name that is given `q2`, `uses(q2)`, `part(q2)`), is resolved the
+   same way.
+5. **A view a lambda takes itself, in a function whose callers are
+   asked.** The second walk (`view_round`) holds the views the flow says
+   are read after a call. A lambda bound to a `val` that is called with
+   nothing held (`val k = func() { val b = self.tag.bytes()  chg()
+   read(b) }`, `k()`) was read where it runs by the first walk, which
+   knows no view; the second walk met "read already with nothing held"
+   and skipped it, so the view the lambda takes was held only in the
+   reading where the lambda is written: code that runs later, which
+   hands the callers no clash. In `main`, over a global, that reading
+   reports; in a method, for a view of a part of `self`, nobody did. The
+   second walk now makes that reading too (`BoundWalk.asks`, bit 4). It
+   holds the views the lambda takes itself and no other
+   (`Structural.own_views`, `views_live_at`): the flow read the body
+   where it is written, so a view of the function that is read after the
+   lambda is written is live at every call in the body for the flow, but
+   is not read after the lambda ran unless the call that runs it holds
+   it, and then the reading is one with holds, as before. (Without that
+   filter `relay_two` of `borrow_accept/for_callee_chain_near_misses`
+   was rejected.)
+6. **A view of `self` in a lambda that runs later.** A lambda that is
+   returned, bound to a `var`, kept in a list or given to a function
+   value is read where it is written (`c->later`), and a hold and a
+   change of such code are a clash for the callers only under roots the
+   closure has as the function had them (`later_root`: a global, a
+   handle parameter). `self` was left out as "a copy in the closure".
+   It is not: a closure reaches the object the method runs on
+   (`gb.mk()` returns a lambda that prints `self.tag`; after `gb.tag =
+   ...` it prints the new text), so `val b = self.tag.bytes()`,
+   `chg()`, a read of `b` in such a lambda read freed memory when the
+   method ran on the global `chg` changes. `self` is now such a root,
+   and the call of the method that gives the global is the error ("in a
+   closure that it returns or keeps").
+7. **A view of an array of fixed size given to a function value of an
+   origin the code does not show.** A view of an array stored where it
+   sits is ended by no change of the array (`unknown_reaches`), so
+   giving one to a function value (`var k = uses`, `ks[0](g.view())`,
+   the function parameter of a lambda) was accepted, while a view of a
+   list was not ("cannot run a function value, which may change `g`").
+   But the function behind the value may be one that takes a view of
+   something an element owns and runs a change of the element, the
+   callee of this issue. A view that is given to such a value now
+   stands for the parts of its elements too (`unknown_given`:
+   `hold_part` on the hold before `unknown_held`). An array whose
+   elements own nothing (`[Int; 2]`) is given as before.
+8. **A view that is the result of a call on one path only.** `var r =
+   ss.view()`, `if c { r = tags_of(g) }`, or a view chosen by a `match`,
+   has no one name: a view taken through it (`r[0].bytes()`) is held
+   under each view the flow says `r` may be (`view_holds_named`,
+   `view_holds_read`, #2427 and #2721). Cause 1 was closed where the
+   view has one name (`part_view_on_way`) and not there. An element of a
+   view that is a view of a part had no place and was dropped
+   (`element_places`), so nothing was held for the result of the call;
+   it now has the hold of that view, on the place and on everything
+   under it (`Structural.element_parts`, `named_parts`). And where the
+   result came from a call that was given a view parameter, the flow
+   names the value by the parameter with the mark of a part
+   (`Fact.part`), which `Iron_ViewLive.named` and `.element` did not
+   hand on: `r` was read as the parameter itself, and the bytes were
+   held at an element of what the caller gave. Both callbacks now say
+   `part`; a name read as such a value is followed as the result of a
+   call is (`ViewPick.part`, `view_origin_of`), and an element of it is
+   an element of a view of a part (`Structural.part_elements`).
+
+`test_view_part_matrix` (`tests/integration/view_part_matrix.py`) holds
+the shapes. One step: what the element owns (5) by where the list lies
+(a list, an array of fixed size, a bounded vector, a field of a global,
+`self.rows`, a `var` parameter) by how the view of the part is reached
+(16: returned by a function of the list or of a view of it, by a lambda,
+a method, an interface method, a function value, through a slice; taken
+by a callee or a lambda of its view parameter, by a function given
+beside the view, by a lambda that a second lambda hands its view
+parameter to, or by a lambda that names the array itself; looped over;
+given on). Two steps (causes 1 and 8): what an
+element of the returned view owns (3) by the same six places by how the
+second view is taken through the first (10: by the holder, by a callee or
+a lambda that is given the returned view, by a function given beside it,
+by a second function, through a view of the list; and through a view
+that is the result on one path only: a `var` view that is assigned, a
+view chosen by a `match`, the same `var` in a function with a view
+parameter). Each by how the
+change is made (a named function, a method, a lambda in place, a stored
+function value, an interface method) by what is changed, as a break and
+as a near miss (the same change under another list of the type): 13,440
+programs. Main at e7c1f442 accepted 994 of the 6,000 breaks of the
+first 12,000 (600 of cause 1, 144 of cause 2, 34 of cause 3, 216 of
+cause 4), and main at 1ebc0099 504 of the 720 breaks of the three routes
+of cause 8; every break is
+now `E0377` in the three modes, and every near miss is accepted but
+where a function value of an origin the code does not show is called
+(`stored`, `fnparam`: #2376), and where a lambda bound to a `val` names
+a growable list or a `var` parameter (`E0328`, `E0271`: no view
+question). The ctest checks 3,312 of the cells and builds 394 of them
+without the rule: a break reads freed memory under valgrind, a near miss
+runs clean. `--full` checks the whole product. Causes 5 to 7 have no
+cell (the containers of the matrix are lists, and a lambda may not
+capture `self` when it owns one): they are held by fixtures, found by
+probing (2,744 more programs around lambdas, of which the checker with
+causes 1 to 5 accepted 112 that read freed memory: 96 of them closed by
+the unbounded resolution of cause 4 and by causes 6 and 7, 16 are
+#2898; then 1,252 programs of a third pass, which found the 14 of
+cause 8 and the 10 of #2906). Fixtures:
+`compile_fail/borrow/view_read_by_part_*` (23) and
+`borrow_accept/view_part_near_misses` (a bounded vector added to under a
+view of a part, a view read before the change and taken again after it,
+a lambda called in a lambda with the change under another list, a lambda
+that hands its view parameter on, a lambda of a method that takes a view
+of a part of `self` while another object is changed, or after the change,
+a view of the method read before a lambda it wrote runs, a lambda the
+method returns or hands to a second lambda that changes another object,
+a function value given a view of an array of numbers, and a view with
+two origins or out of a `match` with the change under another list).
+
+Still accepted with the checker on: a view given as an argument, read
+after a callee pointed the shared handle it was taken through elsewhere
+(#2674), and the result of a lambda that returns a view of a part of its
+view parameter, when the lambda is called in a second lambda with that
+one's view parameter (#2898: the flow of the view check gives the result
+the values of the argument without the mark of a part), and a write
+through a writable view that a function returned, one field into an
+element (`m[0].label = ...` with `m` out of `kids_mut(g)`, #2906: the
+change is named at an element of `g`, one level above where it is).
+
+A default build accepts every one of these, as it accepts every program
+that only the hold of a view rejects: #2840.
 
 ### Globals of a library in its consumers (#1612)
 

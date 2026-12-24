@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Shelf.hold` here: it replaces `gb.arr[..]` while a view of it that it holds is in use

@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Shelf.mk` here: it replaces `gb.tag` while a view of it that it holds is in use, in a closure that it returns or keeps

@@ -3483,6 +3483,22 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 6
         PASS_REGULAR_EXPRESSION "borrow_view_matrix (OK|SKIPPED)")
 
+    # The matrix of #2547: a view of something an element owns (the text of
+    # a String, a list or a StringBuilder in the element) by where the list
+    # lies (a list, an array of fixed size, a bounded vector, a field,
+    # self, a var parameter), how the view is reached (returned by a
+    # function, a lambda, a method, a function value; taken by a callee or
+    # a lambda of its view parameter; looped over; given on) and how the
+    # element is changed. A break is E0377 and reads freed memory without
+    # the rule; a near miss is accepted and runs clean.
+    add_test(NAME test_view_part_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/view_part_matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests)
+    set_tests_properties(test_view_part_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 6
+        PASS_REGULAR_EXPRESSION "view_part_matrix (OK|SKIPPED)")
+
     # The matrix of #2745: every method that changes a list by how the list
     # is reached, under a view that is read afterwards. The methods are read
     # out of borrow_builtins.c, so one that is added there needs a cell.

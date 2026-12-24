@@ -1,0 +1,17 @@
+-- B3 (#2547): a function takes the bytes of an element of its view parameter and reads them after
+-- a function gave the element another String. It is given the view parameter of a
+-- lambda, which is the view parameter of the lambda that calls that one.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String; 2] = [name(1), name(2)]
+func chg() { g[0] = name(77) }
+func uses(q: View[String]) {
+    val b = q[0].bytes()
+    chg()
+    println("{b[0]}")
+}
+//iron:borrow
+func main() {
+    val k = func(q2: View[String]) { uses(q2) }
+    val j = func(q3: View[String]) { k(q3) }
+    j(g.view())
+}

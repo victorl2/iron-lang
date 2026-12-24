@@ -1,0 +1,1 @@
+error[E0377]: cannot call `hold` here: it replaces `g[..]` while a view of it that it holds is in use

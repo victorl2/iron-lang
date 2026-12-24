@@ -1,0 +1,1 @@
+error[E0377]: cannot call `chg`, which adds to or removes from `g[..].tags`, while a view of it is in use

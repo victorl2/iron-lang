@@ -1,0 +1,22 @@
+-- B3 (#2547): a `var` view is a view of a list of Strings on one path and the result of a
+-- function that returns a view of a list in an element on the other. The bytes of an element
+-- taken through it are held under each: where the elements of the returned view lie is not
+-- known, only that it is under the list the function was given.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func flag() -> Bool { return true }
+object Row {
+    var tags: [String]
+    init(i: Int) { self.tags = [name(i), name(i + 1)] }
+}
+var g: [Row] = [Row(1), Row(2)]
+var ss: [String] = [name(5)]
+func chg() { g[0].tags[0] = name(77) }
+func tags_of(p: [Row]) -> View[String] { return p[0].tags.view() }
+//iron:borrow
+func main() {
+    var r = ss.view()
+    if flag() { r = tags_of(g) }
+    val b = r[0].bytes()
+    chg()
+    println("{b[0]}")
+}

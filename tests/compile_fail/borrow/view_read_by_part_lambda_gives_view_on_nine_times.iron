@@ -1,0 +1,23 @@
+-- B3 (#2547): a lambda bound to a `val` takes the bytes of an element of its view parameter and
+-- reads them after a function gave the element another String. The view goes through
+-- nine lambdas that each hand their view parameter on.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String; 2] = [name(1), name(2)]
+func chg() { g[0] = name(77) }
+//iron:borrow
+func main() {
+    val f = func(q: View[String]) {
+        val b = q[0].bytes()
+        chg()
+        println("{b[0]}")
+    }
+    val c2 = func(q2: View[String]) { f(q2) }
+    val c3 = func(q3: View[String]) { c2(q3) }
+    val c4 = func(q4: View[String]) { c3(q4) }
+    val c5 = func(q5: View[String]) { c4(q5) }
+    val c6 = func(q6: View[String]) { c5(q6) }
+    val c7 = func(q7: View[String]) { c6(q7) }
+    val c8 = func(q8: View[String]) { c7(q8) }
+    val c9 = func(q9: View[String]) { c8(q9) }
+    c9(g.view())
+}

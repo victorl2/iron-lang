@@ -1,0 +1,20 @@
+-- B3 (#2547): the same with the inner lambda bound to a `val`, in a method that holds
+-- a view of a part of `self.rows`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shelf {
+    var rows: [[Int]]
+    init() { self.rows = [[1, 2, 3], [4]] }
+    func hold() {
+        val f = func(q: View[[Int]]) {
+            val b = q[0].view()
+            val k = func() { chg() }
+            k()
+            println("{b[0]}")
+        }
+        f(self.rows.view())
+    }
+}
+var gb = Shelf()
+func chg() { for i in range(400) { gb.rows[0].push(i) } }
+//iron:borrow
+func main() { gb.hold() }
