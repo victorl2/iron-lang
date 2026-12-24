@@ -1,0 +1,180 @@
+var made: Int = 0
+nocopy object Token {
+    var n: Int
+    var id: Int
+    var xs: [String]
+    init(n: Int) {
+        made = made + 1
+        self.n = n
+        self.id = made
+        self.xs = ["a string of token {n} that is long enough for the heap"]
+    }
+    readonly func read() -> Int { return self.n + self.xs.len() }
+    drop { println("drop {self.id}") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) {
+        self.xs = [i, i + 1, i + 2]
+        self.name = "big {i} with a name that is long enough for the heap"
+    }
+    readonly func area() -> Int { return self.xs[0] + self.xs.len() }
+}
+object Wide impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var tok: Token
+    init(i: Int) {
+        self.a = i
+        self.b = i
+        self.c = i
+        self.d = i
+        self.e = i
+        self.f = i
+        self.tok = Token(i)
+    }
+    readonly func area() -> Int { return self.a + self.tok.read() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func make(k: Int, i: Int) -> Shape {
+    if k == 0 { return Small(i) }
+    if k == 1 { return Big(i) }
+    if k == 2 { return Wide(i) }
+    return Dot(i)
+}
+object Holder {
+    var sh: Shape
+    init(k: Int, i: Int) { self.sh = make(k, i) }
+    func swap(k: Int, i: Int) { self.sh = make(k, i) }
+}
+enum Slot { Empty, Full(Holder) }
+// A type match on a part of a parameter of a lambda that is an interface
+// value, a list or a `nocopy` object (#2433). What runs a lambda keeps such
+// an argument as the caller of a named function does: a call through a
+// function value holds the place of an interface value, pins a list and
+// guards a `nocopy` object for the call, so the match is lent the value and
+// each token is dropped once. The binding was a copy that is dropped, and
+// the `drop` block of the token ran twice.
+interface Outer {
+    readonly func rank() -> Int
+}
+object WS impl Outer {
+    var s: Slot
+    init(k: Int, i: Int) { self.s = Slot.Full(Holder(k, i)) }
+    readonly func rank() -> Int { return 1 }
+}
+object Nil impl Outer {
+    readonly func rank() -> Int { return 0 }
+}
+nocopy object Res {
+    var sh: Shape
+    var id: Int
+    init(k: Int, i: Int) {
+        self.sh = make(k, i)
+        self.id = i
+    }
+    drop { println("res drop {self.id}") }
+}
+var go: Outer = Nil()
+var gs: [Slot] = []
+func ix(i: Int) -> Int { return i }
+func run(f: func(Outer) -> Void, k: Int) {
+    val o: Outer = WS(k, 20 + k)
+    f(o)
+}
+
+func main() {
+    // An interface value, read through the arm of a type match on it.
+    val f = func(o: Outer) {
+        match o {
+            WS(ws) -> {
+                match ws.s {
+                    Slot.Full(h) -> {
+                        match h.sh {
+                            Small(sm) -> {
+                                println("small {sm.tok.read()}")
+                            }
+                            Big(b) -> {
+                                println("big {b.xs[0] + b.xs[2]} {b.name}")
+                            }
+                            Wide(w) -> {
+                                println("wide {w.a + w.tok.read()}")
+                            }
+                            Dot(d) -> {
+                                println("dot {d.n}")
+                            }
+                        }
+                    }
+                    Slot.Empty -> { }
+                }
+            }
+            Nil(n) -> { }
+        }
+    }
+    for k in range(4) {
+        go = WS(k, 10 + k)
+        f(go)
+        println("rank {go.rank()}")
+    }
+    // The same lambda given to a function that calls it.
+    for k in range(4) { run(f, k) }
+    // A list.
+    val g = func(xs: [Slot]) {
+        match xs[ix(0)] {
+            Slot.Full(h) -> {
+                match h.sh {
+                    Small(sm) -> {
+                        println("small {sm.tok.read()}")
+                    }
+                    Big(b) -> {
+                        println("big {b.xs[0] + b.xs[2]} {b.name}")
+                    }
+                    Wide(w) -> {
+                        println("wide {w.a + w.tok.read()}")
+                    }
+                    Dot(d) -> {
+                        println("dot {d.n}")
+                    }
+                }
+            }
+            Slot.Empty -> { }
+        }
+    }
+    for k in range(4) {
+        gs.clear()
+        gs.push(Slot.Full(Holder(k, 30 + k)))
+        g(gs)
+        println("len {gs.len()}")
+    }
+    // A `nocopy` object that holds the interface value.
+    val r = func(x: Res) {
+        match x.sh {
+            Small(sm) -> { println("small {sm.tok.read()}") }
+            Big(b) -> { println("big {b.xs[0] + b.xs[2]} {b.name}") }
+            Wide(w) -> { println("wide {w.a + w.tok.read()}") }
+            Dot(d) -> { println("dot {d.n}") }
+        }
+    }
+    for k in range(4) {
+        val x = Res(k, 40 + k)
+        r(x)
+    }
+    println("end {made}")
+}

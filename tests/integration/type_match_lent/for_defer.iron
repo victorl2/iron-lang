@@ -1,0 +1,145 @@
+var made: Int = 0
+nocopy object Token {
+    var n: Int
+    var id: Int
+    var xs: [String]
+    init(n: Int) {
+        made = made + 1
+        self.n = n
+        self.id = made
+        self.xs = ["a string of token {n} that is long enough for the heap"]
+    }
+    readonly func read() -> Int { return self.n + self.xs.len() }
+    drop { println("drop {self.id}") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) {
+        self.xs = [i, i + 1, i + 2]
+        self.name = "big {i} with a name that is long enough for the heap"
+    }
+    readonly func area() -> Int { return self.xs[0] + self.xs.len() }
+}
+object Wide impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var tok: Token
+    init(i: Int) {
+        self.a = i
+        self.b = i
+        self.c = i
+        self.d = i
+        self.e = i
+        self.f = i
+        self.tok = Token(i)
+    }
+    readonly func area() -> Int { return self.a + self.tok.read() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func make(k: Int, i: Int) -> Shape {
+    if k == 0 { return Small(i) }
+    if k == 1 { return Big(i) }
+    if k == 2 { return Wide(i) }
+    return Dot(i)
+}
+object Holder {
+    var sh: Shape
+    init(k: Int, i: Int) { self.sh = make(k, i) }
+    func swap(k: Int, i: Int) { self.sh = make(k, i) }
+}
+enum Slot { Empty, Full(Holder) }
+// A type match in a `defer` block of the body of a loop (#2433). The block
+// runs when the round ends and reads the variable as the statements of the
+// round do, but it was lowered after what is known of the variable had been
+// forgotten: its match was one on a variable nothing keeps, the binding a
+// copy that is dropped, and the `drop` block of the token ran twice.
+var gs: [Slot] = []
+func mks(i: Int) -> [Slot] {
+    var ss: [Slot] = []
+    ss.push(Slot.Full(Holder(0, i)))
+    ss.push(Slot.Full(Holder(2, i)))
+    ss.push(Slot.Empty)
+    return ss.take()
+}
+func scan(i: Int) -> Int {
+    val ss = mks(i)
+    for s in ss {
+        defer {
+            match s {
+                Slot.Full(h) -> {
+                    match h.sh {
+                        Small(sm) -> { println("deferred small {sm.tok.read()}") }
+                        Big(b) -> { println("deferred big {b.xs[0]}") }
+                        Wide(w) -> { println("deferred wide {w.a + w.tok.read()}") }
+                        Dot(d) -> { println("deferred dot {d.n}") }
+                    }
+                }
+                Slot.Empty -> { }
+            }
+        }
+        match s {
+            Slot.Full(h) -> {
+                if h.sh.area() > i + 1 { return h.sh.area() }
+            }
+            Slot.Empty -> { }
+        }
+    }
+    return 0
+}
+
+func main() {
+    for k in range(4) { gs.push(Slot.Full(Holder(k, 1))) }
+    println("a global list")
+    for s in gs {
+        defer {
+            match s {
+                Slot.Full(h) -> {
+                    match h.sh {
+                        Small(sm) -> { println("small {sm.tok.read()}") }
+                        Big(b) -> { println("big {b.xs[0] + b.xs[2]} {b.name}") }
+                        Wide(w) -> { println("wide {w.a + w.tok.read()}") }
+                        Dot(d) -> { println("dot {d.n}") }
+                    }
+                }
+                Slot.Empty -> { }
+            }
+        }
+    }
+    println("a temporary list")
+    for s in mks(20) {
+        defer {
+            match s {
+                Slot.Full(h) -> {
+                    match h.sh {
+                        Small(sm) -> { println("small {sm.tok.read()}") }
+                        Big(b) -> { println("big {b.xs[0] + b.xs[2]} {b.name}") }
+                        Wide(w) -> { println("wide {w.a + w.tok.read()}") }
+                        Dot(d) -> { println("dot {d.n}") }
+                    }
+                }
+                Slot.Empty -> { }
+            }
+        }
+        println("round")
+    }
+    println("a local list, left by return: {scan(30)}")
+    gs.clear()
+    println("end {made}")
+}

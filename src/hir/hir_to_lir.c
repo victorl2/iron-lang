@@ -538,15 +538,18 @@ typedef struct {
      * cannot be written a second time (hold_cover_place, #2433). */
     struct { IronHIR_VarId key; struct ViewSubjectPlace value; } *view_subject_places;
     /* The views of type match arms that are held (lower_type_view), and
-     * the parameters of a function of the program that it is given by
-     * value: see type_view_owner. */
+     * the parameters of a function of the program or of a lambda that it
+     * is given by value: see type_view_owner. */
     VarValEntry     *type_views;
     VarValEntry     *value_params;
     /* Parameters whose value nobody keeps for the call: given by value (or
-     * to a function value) and neither held by the caller (owned_vars), nor
-     * a list or a map, which the caller pins, nor an interface value, which
-     * every caller lends from a place it holds. What is read out of one is
-     * not lent to a type match (lower_lent_subject). */
+     * to a function the compiler makes that is not a lambda: the body of a
+     * `spawn` or of a parallel `for`) and neither held by the caller
+     * (owned_vars), nor a list or a map, which the caller pins, nor an
+     * interface value, which every caller lends from a place it holds. What
+     * is read out of one is not lent to a type match (lower_lent_subject).
+     * A lambda is called as a named function used as a value is, and its
+     * parameters are kept as those are (#2433). */
     VarValEntry     *unkept_params;
     /* While the arms of an enum match are lowered: whether the value the
      * bindings of its patterns view is kept for the arm, by the hold of
@@ -10811,9 +10814,9 @@ static bool lent_subject_index_holdable(const IronHIR_Expr *e) {
  *   - a place without an address (operand_place_has_address) that nothing
  *     below covers: a part of what a `get` at an index that cannot be
  *     written twice hands out;
- *   - a part of a parameter nobody keeps for the call (unkept_params: of
- *     a lambda, unless it is an object given by value, and of a function
- *     the compiler makes), or that a lambda has captured;
+ *   - a part of a parameter nobody keeps for the call (unkept_params: a
+ *     value that is copied, and every parameter of a function the compiler
+ *     makes that is not a lambda), or that a lambda has captured;
  *   - a part of a view nothing is known to keep (view_vars value 4).
  * Lent without a hold of its own, with what the value owns kept from its
  * bytes ($lent_pin): a part of what a map lends (`m.get(k).shape`), where
@@ -12448,7 +12451,6 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             lower_block_stmts(ctx, round_body);
         }
         arrpop(ctx->loops);
-        if (ctx->for_elements) (void)hmdel(ctx->for_elements, stmt->for_loop.var_id);
         if (view_round > 0) {
             struct ViewRound *vr = &ctx->view_rounds[view_round - 1];
             vr->open = false;
@@ -12458,14 +12460,21 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             (void)hmdel(ctx->view_keep_rounds, stmt->for_loop.var_id);
         }
         if (view_round_part) (void)hmdel(ctx->view_keep_rounds, stmt->for_loop.var_id);
-        if (ctx->for_var_elements) (void)hmdel(ctx->for_var_elements, stmt->for_loop.var_id);
-        if (ctx->for_vars_unkept) (void)hmdel(ctx->for_vars_unkept, stmt->for_loop.var_id);
-        if (ctx->for_vars_kept) (void)hmdel(ctx->for_vars_kept, stmt->for_loop.var_id);
+        /* The `defer` blocks of the round run here and read the variable as
+         * the statements of the round do: what is known of the variable
+         * (the element it is the bytes of, whether the round keeps it) is
+         * forgotten after them, not before. A type match in a `defer` block
+         * was lowered as one on a variable nothing keeps, and its binding
+         * was a copy that is dropped (#2433). */
         if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
             emit_scope_defers(ctx, for_base_depth - 1, span);
             if (!block_is_terminated(ctx->current_block))
                 iron_lir_jump(ctx->current_func, ctx->current_block, inc_blk->id, span);
         }
+        if (ctx->for_elements) (void)hmdel(ctx->for_elements, stmt->for_loop.var_id);
+        if (ctx->for_var_elements) (void)hmdel(ctx->for_var_elements, stmt->for_loop.var_id);
+        if (ctx->for_vars_unkept) (void)hmdel(ctx->for_vars_unkept, stmt->for_loop.var_id);
+        if (ctx->for_vars_kept) (void)hmdel(ctx->for_vars_kept, stmt->for_loop.var_id);
         pop_defer_scope(ctx);
 
         /* Increment: idx++ */
@@ -13679,7 +13688,8 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
             if (!by_value && !is_self && !is_lifted && lent_parameter(hir_func, p) &&
                 iron_lir_lent_by_copy(ctx->lir_module, pt))
                 hmput(ctx->lent_params, hir_func->params[p].var_id, 1);
-            if (by_value && !is_self && !is_lifted && !hir_func->is_extern)
+            bool is_lambda = is_lifted && strncmp(hir_func->name, "__lambda_", 9) == 0;
+            if (by_value && !is_self && (!is_lifted || is_lambda) && !hir_func->is_extern)
                 hmput(ctx->value_params, hir_func->params[p].var_id, 1);
             const Iron_Type *pv = pt && pt->kind == IRON_TYPE_NULLABLE ? pt->nullable.inner : pt;
             /* (A list or a map is pinned by the caller, and what is read
@@ -13688,17 +13698,26 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
              * of the program through a function value, which keeps its
              * operands as any call does, or a stage of a list, which keeps
              * the element for the round wherever something else can reach
-             * the list: lower_list_stage_loop, #2623.) */
-            bool is_lambda = is_lifted && strncmp(hir_func->name, "__lambda_", 9) == 0;
+             * the list: lower_list_stage_loop, #2623.)
+             *
+             * The other kinds a caller keeps (#2433): an interface value,
+             * whose place is held, a list or a map, which is pinned, and a
+             * value given by address, which is the caller's place. Those
+             * keeps are taken by the kind of the operand wherever the
+             * callee is a function value and the operand is read from a
+             * place that is not private (operand_needs_hold_for,
+             * `unknown_code`); a private place is one the lambda cannot
+             * name. So a parameter of a lambda is unkept only where the
+             * same parameter of a named function is. */
             if (by_value && !is_self && is_lambda && hk == HOLD_LENT && pv &&
                 pv->kind != IRON_TYPE_INTERFACE)
                 hmput(ctx->lambda_lent_params, hir_func->params[p].var_id, 1);
-            bool caller_keeps = (!is_lifted &&
+            bool caller_keeps = ((!is_lifted || is_lambda) &&
                                  ((pv && pv->kind == IRON_TYPE_INTERFACE) ||
                                   hk == HOLD_PIN || hk == HOLD_MAP ||
                                   hmgeti(ctx->lent_params, hir_func->params[p].var_id) >= 0)) ||
                                 hmgeti(ctx->lambda_lent_params, hir_func->params[p].var_id) >= 0;
-            if (!is_self && (by_value || is_lifted) && !caller_keeps &&
+            if (!is_self && (by_value || (is_lifted && !is_lambda)) && !caller_keeps &&
                 hmgeti(ctx->owned_vars, hir_func->params[p].var_id) < 0)
                 hmput(ctx->unkept_params, hir_func->params[p].var_id, 1);
         }

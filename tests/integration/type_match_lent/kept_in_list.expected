@@ -1,0 +1,81 @@
+a global, kind 0
+small 11
+big 22 big 10 with a name that is long enough for the heap
+wide 21
+drop 1
+drop 2
+a field of a global, kind 0
+small 21
+big 42 big 20 with a name that is long enough for the heap
+wide 41
+drop 3
+drop 4
+an element, kind 0
+small 31
+big 62 big 30 with a name that is long enough for the heap
+wide 61
+drop 5
+drop 6
+a field behind a handle, kind 0
+small 41
+big 82 big 40 with a name that is long enough for the heap
+wide 81
+drop 7
+drop 8
+a field of a local, kind 0
+small 51
+big 102 big 50 with a name that is long enough for the heap
+wide 101
+what a map lends, kind 0
+small 61
+big 122 big 60 with a name that is long enough for the heap
+wide 121
+a parameter, kind 0
+none
+small 71
+big 142 big 70 with a name that is long enough for the heap
+wide 141
+drop 13
+drop 14
+drop 9
+drop 10
+a global, kind 1
+table 2 12
+drop 15
+a field of a global, kind 1
+table 2 22
+drop 16
+an element, kind 1
+table 2 32
+drop 17
+a field behind a handle, kind 1
+table 2 42
+drop 18
+a field of a local, kind 1
+table 2 52
+what a map lends, kind 1
+table 2 62
+a parameter, kind 1
+none
+table 2 72
+drop 21
+drop 19
+a global, kind 2
+none
+a field of a global, kind 2
+none
+an element, kind 2
+none
+a field behind a handle, kind 2
+none
+a field of a local, kind 2
+none
+what a map lends, kind 2
+none
+a parameter, kind 2
+none
+none
+end 21
+drop 20
+drop 11
+drop 12

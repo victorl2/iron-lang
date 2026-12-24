@@ -1,0 +1,170 @@
+var made: Int = 0
+nocopy object Token {
+    var n: Int
+    var id: Int
+    var xs: [String]
+    init(n: Int) {
+        made = made + 1
+        self.n = n
+        self.id = made
+        self.xs = ["a string of token {n} that is long enough for the heap"]
+    }
+    readonly func read() -> Int { return self.n + self.xs.len() }
+    drop { println("drop {self.id}") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) {
+        self.xs = [i, i + 1, i + 2]
+        self.name = "big {i} with a name that is long enough for the heap"
+    }
+    readonly func area() -> Int { return self.xs[0] + self.xs.len() }
+}
+object Wide impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var tok: Token
+    init(i: Int) {
+        self.a = i
+        self.b = i
+        self.c = i
+        self.d = i
+        self.e = i
+        self.f = i
+        self.tok = Token(i)
+    }
+    readonly func area() -> Int { return self.a + self.tok.read() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func make(k: Int, i: Int) -> Shape {
+    if k == 0 { return Small(i) }
+    if k == 1 { return Big(i) }
+    if k == 2 { return Wide(i) }
+    return Dot(i)
+}
+object Holder {
+    var sh: Shape
+    init(k: Int, i: Int) { self.sh = make(k, i) }
+    func swap(k: Int, i: Int) { self.sh = make(k, i) }
+}
+enum Slot { Empty, Full(Holder) }
+// A loop over a list or an array that lies in a value built where the loop
+// is written, or that is itself an array a call returns (#2433, #2664,
+// #2579). `for s in (shared Bag(0)).l` and `for s in [mkl(0), mkl(3)][0]`
+// read their list out of a value nothing names: it was cloned and the value
+// was dropped, so each token was owned twice. `for h in pair(1)` and a loop
+// over a literal took the bytes of the array for a temporary of their own
+// that nothing kept for the round: a type match in the body read a copy and
+// dropped it. The loop binds the value for as long as it runs and reads the
+// elements where they lie, as a loop over a `val` does.
+object Bag {
+    var l: [Slot]
+    init(i: Int) { self.l = [Slot.Full(Holder(0, i)), Slot.Full(Holder(1, i)), Slot.Empty] }
+}
+object Desk {
+    var shapes: [Shape; 2]
+    var queue: [Holder; <=3]
+    init(i: Int) {
+        self.shapes = [make(0, i), make(2, i)]
+        self.queue = [Holder(0, i + 1)]
+    }
+}
+object Keep {
+    var hs: [Holder; 2]
+    init(i: Int) { self.hs = [Holder(0, i), Holder(1, i)] }
+}
+var gk: shared Keep = shared Keep(70)
+func keep() -> shared Keep { return gk }
+func mkl(i: Int) -> [Slot] {
+    var r: [Slot] = []
+    r.push(Slot.Full(Holder(0, i)))
+    r.push(Slot.Empty)
+    return r.take()
+}
+func desk(i: Int) -> Desk { return Desk(i) }
+func pair(i: Int) -> [Holder; 2] { return [Holder(0, i), Holder(2, i)] }
+func look(h: Holder) {
+    match h.sh {
+        Small(sm) -> { println("small {sm.tok.read()}") }
+        Big(b) -> { println("big {b.xs[0] + b.xs[2]} {b.name}") }
+        Wide(w) -> { println("wide {w.a + w.tok.read()}") }
+        Dot(d) -> { println("dot {d.n}") }
+    }
+}
+func show(s: Slot) {
+    match s {
+        Slot.Full(h) -> { look(h) }
+        Slot.Empty -> { println("empty") }
+    }
+}
+func first(i: Int) -> Int {
+    // Left from inside the loop: the value is released once.
+    for h in pair(i) {
+        match h.sh {
+            Small(sm) -> { return sm.tok.read() }
+            Big(b) -> { }
+            Wide(w) -> { }
+            Dot(d) -> { }
+        }
+    }
+    return 0
+}
+
+func main() {
+    println("a list in an object behind a handle made here")
+    for s in (shared Bag(10)).l { show(s) }
+    println("a list in an element of a literal")
+    for s in [Bag(20)][0].l { show(s) }
+    println("an element of a literal of lists")
+    for s in [mkl(30), mkl(31)][0] { show(s) }
+    println("a literal")
+    for s in [Slot.Full(Holder(0, 40)), Slot.Empty, Slot.Full(Holder(2, 41))] {
+        match s {
+            Slot.Full(h) -> {
+                match h.sh {
+                    Small(sm) -> { println("small {sm.tok.read()}") }
+                    Big(b) -> { println("big {b.xs[0] + b.xs[2]} {b.name}") }
+                    Wide(w) -> { println("wide {w.a + w.tok.read()}") }
+                    Dot(d) -> { println("dot {d.n}") }
+                }
+            }
+            Slot.Empty -> { println("empty") }
+        }
+    }
+    println("an array of fixed size a call returns")
+    for h in pair(50) {
+        match h.sh {
+            Small(sm) -> { println("small {sm.tok.read()}") }
+            Big(b) -> { println("big {b.xs[0] + b.xs[2]} {b.name}") }
+            Wide(w) -> { println("wide {w.a + w.tok.read()}") }
+            Dot(d) -> { println("dot {d.n}") }
+        }
+    }
+    println("no match in the body")
+    for h in pair(55) { println("area {h.sh.area()}") }
+    println("an array of interface values in a temporary")
+    for sh in desk(60).shapes { println("area {sh.area()}") }
+    println("a bounded vector in a temporary")
+    for h in desk(65).queue { look(h) }
+    println("an array of fixed size behind a handle a call returns")
+    for h in keep().hs { look(h) }
+    println("left by return: {first(80)}")
+    println("end {made}")
+}

@@ -1,0 +1,21 @@
+a global list
+small 2
+big 4 big 1 with a name that is long enough for the heap
+wide 3
+dot 1
+a temporary list
+round
+small 21
+round
+wide 41
+round
+drop 3
+drop 4
+deferred small 31
+deferred wide 61
+drop 5
+drop 6
+a local list, left by return: 61
+drop 1
+drop 2
+end 6

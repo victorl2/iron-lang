@@ -7202,8 +7202,9 @@ freed memory.
 
 **What is generated.** For a subject that is a place
 (`iron_hir_expr_is_place`), whose type has a `nocopy` part
-(`iron_type_nocopy_part`: an interface one of whose implementors is or
-holds a `nocopy` object, or an optional of one) and that is not itself what
+(`iron_type_kept_nocopy_part`: an interface one of whose implementors is or
+holds a `nocopy` object, also in a list, a map or a set of its own since
+#2433, or an optional of one) and that is not itself what
 a map lends, `hir_lower.c` marks the binding (`let.subject_lent`) and gives
 the match a block of its own. `hir_to_lir.c` (`lower_lent_subject`) lowers
 the binding as an operand that is kept for an operation (`note_operand`
@@ -7295,6 +7296,22 @@ the rest, which is then lowered as the copy it was:
     inside the function has captured (`place_in_unkept_param`): the lambda
     may run after the call. (A capture by value of such a parameter is
     E0286 today; the test is for a capture that is not a copy.)
+  - a part of a parameter of a lambda of any other kind a named function
+    is lent in the same way (#2433, the second change): an interface value
+    given by value (read through the arm of a type match on it,
+    `type_view_owner`), a list or a map, which the caller pins and whose
+    elements the function holds where they lie, and a `nocopy` object,
+    which is given by address and is the caller's place. A lambda has the
+    callers a named function has once it is used as a value, and those
+    keep an argument by its kind whoever is called: `operand_needs_hold_for`
+    answers `HOLD_YES` for every operand read from a place that is not
+    private when the callee is a function value (`unknown_code`), and a
+    stage of a list is lowered as its loop, with the same keeps, wherever
+    the list is not private (`list_stage_needs_loop`). A private place is
+    one the lambda cannot name: a variable it captured is shared and not
+    private. So `unkept_params` holds the parameters of a lambda only
+    where it holds those of a named function (a value that is copied,
+    whose copy nothing keeps), and `value_params` holds both.
 - *Lent with another place held in its stead* (`hold_cover_place`), where
   the subject is read through a binding that has no address the hold can
   be given and the place that binding views is one only a statement naming
@@ -7314,10 +7331,8 @@ the rest, which is then lowered as the copy it was:
   - a part of the binding of an arm of a type match on a local that owns
     its value (`type_view_owner`, 1): the local is held.
 - *Copied and dropped, as before the change:* a part of a parameter of a
-  lambda that is not an object or a tuple given by value (an interface
-  value read through the arm of a type match on it, an enum, a value that
-  is lent by address) or of another function the compiler makes (the body
-  of a `spawn` or of a parallel `for`); a part of the binding of a pattern
+  function the compiler makes that is not a lambda (the body of a `spawn`
+  or of a parallel `for`); a part of the binding of a pattern
   whose enum match keeps nothing for the arm (`match_arm_kept`, `view_vars` value 4:
   the variable of a loop that nothing keeps for its round, a subject read
   out of such a parameter) or of a view that is no pattern's; a part of
@@ -7349,6 +7364,61 @@ catches nothing by itself: the value is kept by the hold the enum match
 has on its subject, which is why the subject is lent only when that match
 keeps it (`match_arm_kept`). The pin that comes with the hold is what
 stops a change in place.
+
+**The `defer` blocks of a round (#2433).** A `defer` block in the body of
+a `for` loop is lowered where the round ends, and reads the variable as
+the statements of the round do. What is known of the variable
+(`for_elements`, `for_var_elements`, `for_vars_kept`, `for_vars_unkept`)
+was forgotten before those blocks were lowered, so a match in one was
+lowered as a match on a variable nothing keeps: the binding of the type
+match was a copy that is dropped. The entries are removed after the
+blocks. The keeps of the round are entries of the same scope that were
+pushed before the `defer` blocks and end after them.
+
+**A loop over a part of a temporary (#2433, #2664).** `for s in get()`
+with `get()` returning a `shared` list, `for s in make().row` behind a
+handle, `for s in grid()[0]` and `for h in mkshelf().xs` with an array of
+fixed size read their list out of a temporary. A list that cannot be moved
+out of where it lies was cloned (`take_from_owned_temp`) and the bytes of
+an array were copied, and the temporary was released before the first
+round. The copy glue leaves a `nocopy` implementor, a lock and a `Box` as
+they are, so the loop's copy owned each of them a second time: the `drop`
+block ran once for the copy and once for the list (with no match in the
+body at all), and the elements of the array were read after the temporary
+had released them. Where the element type cannot be copied
+(`iron_type_kept_nocopy_part`, `iron_type_lent_part`) `hir_lower.c` now
+binds the temporary at the root of the iterable in a block around the
+loop (`__for_owner`, as the loop over a map in a temporary does, #1572)
+and the loop runs over the part of that binding: the program
+`val t = get()` followed by `for s in t`, which pins the list, keeps the
+element for the round and releases the temporary once, on every way out
+of the loop. A body that grows or clears a shared list it loops over in
+this way stops at the pin of the loop, as it does for a loop over a
+binding; before, it ran on the clone and dropped the tokens twice.
+Elements that can be copied are read out of the copy as before.
+
+What is bound is the value at the root of the iterable when it is the
+result of a call or a value built where the loop is written (a `shared`
+or `heap` object, a constructor, a literal: `for s in (shared Bag(0)).l`,
+`for s in [mk(0), mk(1)][0]`). The iterable itself is bound when it keeps
+its elements in its bytes (an array of fixed size or a bounded vector a
+call returns, `for h in pair()`, #2664) or is a literal: the loop took the
+bytes for a temporary nothing kept for the round, and a type match under
+an enum match in the body read a copy and dropped it. A list a call
+returns stays the loop's own temporary. Not covered: what `get` on the
+guard of a lock lends (`for x in g.get().xs`, #2579), which is not a
+temporary and is not bound.
+
+**An implementor that keeps the object in a list (#2433).** The subject
+of a type match was lent only where `iron_type_nocopy_part` answered,
+which does not look into a list, a map or a set. An interface whose
+implementor owns a list of interface values that hold a `nocopy` object
+(`object Row impl Group { var xs: [Shape] }`) was matched through a copy:
+the copy cloned the list element by element, each token with it as the
+bytes it is, and the `drop` blocks ran for the clone and for the place.
+`hir_lower.c` asks `iron_type_kept_nocopy_part` instead, the question a
+capture asks (#2400). Nothing else changes: the subject is lent by the
+rules above, and one nothing keeps is copied as before.
 
 A part of the value that is replaced where it lies (a method of the
 interface that assigns a field holding the `nocopy` object) is the case of

@@ -1,0 +1,33 @@
+no match in the body
+round
+round
+round
+a list behind a handle a call returns; the arm replaces the elements
+drop 2
+small 2
+drop 1
+empty
+empty
+a list in an object behind a temporary handle
+small 11
+big 22 big 10 with a name that is long enough for the heap
+empty
+drop 3
+an element of a temporary list
+small 21
+wide 41
+drop 4
+drop 5
+a list in a list of a temporary list
+small 31
+wide 61
+drop 6
+drop 7
+an array of fixed size in a temporary
+small 41
+wide 81
+drop 8
+drop 9
+drop 10
+left by return: 51
+end 10

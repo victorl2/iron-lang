@@ -247,6 +247,22 @@ func grow() {
 }
 ''')
 
+G_WRAP = dict(
+    setup='gw = WS({K}, 7)',
+    acts={'replace': 'replace()'},
+    after='replace()',
+    owner='var gw: Wrapper = Nil()\nfunc replace() { gw = Nil() }\n')
+WRAP_MATCH = ('match o {\n        WS(ws) -> {\n            ' + enum_match('ws.s', '{A}')
+              + '\n        }\n        WW(ww) -> { }\n        Nil(n) -> { }\n    }')
+G_RES = dict(
+    setup='gr.swap({K}, 7)',
+    acts={'inplace': 'inplace()'},
+    after='inplace()\n    gr.swap(3, 0)',
+    owner='nocopy object Res {\n    var sh: Shape\n    var id: Int\n'
+          '    init(k: Int, i: Int) {\n        self.sh = make(k, i)\n        self.id = i\n    }\n'
+          '    func swap(k: Int, i: Int) { self.sh = make(k, i) }\n}\n'
+          'var gr: Res = Res(3, 0)\nfunc inplace() { gr.swap(3, 98) }\n')
+
 REACHES = {
     'param': dict(G_HOLDER, decls='func look(h: Holder) {\n    match h.sh {A}\n}\n', go='look(gh)'),
     'param_deep': dict(
@@ -354,6 +370,106 @@ func inplace() { go_.h.swap(3, 98) }
         go='var o: Wrapper = WW({K}, 7)\n    match o {\n        WS(ws) -> { }\n        WW(ww) -> {\n            '
            + enum_match('ww.s', '{A}') + '\n        }\n        Nil(n) -> { }\n    }\n'
            '    println("rank {o.rank()}")'),
+    # A parameter of a lambda that is not an object given by value: an
+    # interface value, a list, a `nocopy` object. What runs the lambda keeps
+    # the argument as the caller of a named function does.
+    'lambda_iface': dict(G_WRAP, decls='',
+                         go='val f = func(o: Wrapper) {\n    ' + WRAP_MATCH + '\n    }\n    f(gw)'),
+    'lambda_iface_given': dict(G_WRAP, decls='func run(f: func(Wrapper) -> Void) { f(gw) }\n',
+                               go='run(func(o: Wrapper) {\n    ' + WRAP_MATCH + '\n    })'),
+    'fnref_iface': dict(G_WRAP, decls='func look(o: Wrapper) {\n    ' + WRAP_MATCH + '\n}\n'
+                                      'func run(f: func(Wrapper) -> Void) { f(gw) }\n',
+                        go='run(look)'),
+    'lambda_iface_stage': dict(
+        setup='gws.push(WS({K}, 7))\n    gws.push(Nil())',
+        acts={'replace': 'replace()', 'grow': 'grow()'},
+        after='replace()\n    grow()\n    gws.clear()',
+        owner='var gws: [Wrapper] = []\nfunc replace() { gws[0] = Nil() }\n'
+              'func grow() {\n    for n in range(40) { gws.push(Nil()) }\n}\n',
+        decls='', go='gws.forEach(func(o: Wrapper) {\n    ' + WRAP_MATCH + '\n    })'),
+    'lambda_list': dict(G_SLOTS, decls='',
+                        go='val f = func(xs: [Slot]) {\n    ' + enum_match('xs[ix(0)]', '{A}')
+                           + '\n    }\n    f(gss)'),
+    'lambda_list_for': dict(G_SLOTS, decls='',
+                            go='val f = func(xs: [Slot]) {\n    for s in xs {\n    ' + enum_match('s', '{A}')
+                               + '\n    }\n    }\n    f(gss)'),
+    'lambda_list_given': dict(G_SLOTS, decls='func run(f: func([Slot]) -> Void) { f(gss) }\n',
+                              go='run(func(xs: [Slot]) {\n    ' + enum_match('xs[ix(0)]', '{A}') + '\n    })'),
+    'lambda_list_holders': dict(G_LIST, more=[], decls='',
+                                go='val f = func(xs: [Holder]) {\n    match xs[0].sh {A}\n    }\n    f(gl)'),
+    'param_nocopy': dict(G_RES, decls='func look(r: Res) {\n    match r.sh {A}\n}\n', go='look(gr)'),
+    'lambda_nocopy': dict(G_RES, decls='',
+                          go='val f = func(r: Res) {\n    match r.sh {A}\n    }\n    f(gr)'),
+    'lambda_nocopy_given': dict(G_RES, decls='func run(f: func(Res) -> Void) { f(gr) }\n',
+                                go='run(func(r: Res) {\n    match r.sh {A}\n    })'),
+    # A loop over a list or an array that is a part of a temporary or lies
+    # behind a temporary handle: the loop keeps the temporary.
+    'enum_for_shared_call': dict(
+        setup='gsl[0] = Slot.Full(Holder({K}, 7))',
+        acts={'replace': 'replace()', 'grow': 'grow()'},
+        after='replace()\n    grow()\n    gsl.clear()',
+        owner='var gsl: shared [Slot] = shared [Slot.Empty, Slot.Empty]\n'
+              'func get() -> shared [Slot] { return gsl }\n'
+              'func replace() { gsl[0] = Slot.Empty }\n'
+              'func grow() {\n    for n in range(40) { gsl.push(Slot.Full(Holder(3, 100 + n))) }\n}\n',
+        decls='', go='for s in get() {\n    ' + enum_match('s', '{A}') + '\n    }'),
+    'for_shared_call_holders': dict(
+        more=['read 8'],
+        setup='ghl[0] = Holder({K}, 7)',
+        acts={'replace': 'replace()', 'inplace': 'inplace()'},
+        after='replace()\n    inplace()\n    ghl.clear()',
+        owner='var ghl: shared [Holder] = shared [Holder(3, 0), Holder(3, 8)]\n'
+              'func get() -> shared [Holder] { return ghl }\n'
+              'func replace() { ghl[0] = Holder(3, 99) }\n'
+              'func inplace() { ghl[0].swap(3, 98) }\n',
+        decls='', go='for h in get() {\n    match h.sh {A}\n    }'),
+    'enum_for_temp_handle_part': dict(
+        setup='', owner='', after='', acts={},
+        decls='object Bag {\n    var l: [Slot]\n    init(k: Int, i: Int) { self.l = [Slot.Full(Holder(k, i)), Slot.Empty] }\n}\n'
+              'func mkb() -> shared Bag { return shared Bag({K}, 7) }\n',
+        go='for s in mkb().l {\n    ' + enum_match('s', '{A}') + '\n    }'),
+    'enum_for_temp_grid': dict(
+        setup='', owner='', after='', acts={},
+        decls='func grid() -> [[Slot]] {\n    var g: [[Slot]] = []\n'
+              '    g.push([Slot.Full(Holder({K}, 7)), Slot.Empty])\n    return g.take()\n}\n',
+        go='for s in grid()[0] {\n    ' + enum_match('s', '{A}') + '\n    }'),
+    'for_temp_fixed': dict(
+        more=['read 8'], setup='', owner='', after='', acts={},
+        decls='object Shelf {\n    var xs: [Holder; 2]\n'
+              '    init(k: Int, i: Int) { self.xs = [Holder(k, i), Holder(3, 8)] }\n}\n'
+              'func mkshelf() -> Shelf { return Shelf({K}, 7) }\n',
+        go='for h in mkshelf().xs {\n    match h.sh {A}\n    }'),
+    # The same matches in a `defer` block of the round.
+    'enum_for_global_defer': dict(G_SLOTS, decls='', noleave=True,
+                                  go='for s in gss {\n    defer {\n    ' + enum_match('s', '{A}')
+                                     + '\n    }\n    println("round")\n    }'),
+    'enum_for_local_defer': dict(
+        setup='', owner='', after='', runs=('replace',), noleave=True,
+        acts={'replace': 'chg(ss)'},
+        decls='func chg(var ss: [Slot]) { ss[0] = Slot.Empty }\n',
+        go='var ss: [Slot] = []\n    ss.push(Slot.Full(Holder({K}, 7)))\n    ss.push(Slot.Empty)\n'
+           '    for s in ss {\n    defer {\n    ' + enum_match('s', '{A}') + '\n    }\n    println("round")\n    }'),
+    'enum_for_temporary_defer': dict(
+        setup='', owner='', after='', acts={}, noleave=True,
+        decls='func mks() -> [Slot] {\n    var ss: [Slot] = []\n'
+              '    ss.push(Slot.Full(Holder({K}, 7)))\n    ss.push(Slot.Empty)\n    return ss.take()\n}\n',
+        go='for s in mks() {\n    defer {\n    ' + enum_match('s', '{A}') + '\n    }\n    println("round")\n    }'),
+    'for_local_holders': dict(
+        setup='', owner='', after='', runs=('replace', 'inplace'),
+        acts={'replace': 'chg(hs)', 'inplace': 'swp(hs)'},
+        decls='func chg(var hs: [Holder]) { hs[0] = Holder(3, 99) }\n'
+              'func swp(var hs: [Holder]) { hs[0].swap(3, 98) }\n',
+        go='var hs: [Holder] = []\n    hs.push(Holder({K}, 7))\n'
+           '    for h in hs {\n    match h.sh {A}\n    }\n    chg(hs)'),
+    'for_local_holders_defer': dict(
+        setup='', owner='', after='', runs=('replace', 'inplace'), noleave=True,
+        acts={'replace': 'chg(hs)', 'inplace': 'swp(hs)'},
+        decls='func chg(var hs: [Holder]) { hs[0] = Holder(3, 99) }\n'
+              'func swp(var hs: [Holder]) { hs[0].swap(3, 98) }\n',
+        go='var hs: [Holder] = []\n    hs.push(Holder({K}, 7))\n'
+           '    for h in hs {\n    defer {\n    match h.sh {A}\n    }\n    println("round")\n    }\n    chg(hs)'),
+    'for_holders_defer': dict(G_LIST, decls='', noleave=True,
+                              go='for h in gl {\n    defer {\n    match h.sh {A}\n    }\n    println("round")\n    }'),
 }
 
 
@@ -364,6 +480,8 @@ def programs():
             for act in ACTS:
                 if act in CHANGES and act not in r['acts']:
                     continue
+                if act == 'leave' and r.get('noleave'):
+                    continue        # a `defer` block cannot be left with `return`
                 stmt = 'other()' if act == 'other' else r['acts'].get(act, '')
                 a = arms(stmt, r.get('leave', 'return') if act == 'leave' else '')
                 src = prelude(heap) + r['owner'] + r['decls'].replace('{A}', a).replace('{K}', str(k))

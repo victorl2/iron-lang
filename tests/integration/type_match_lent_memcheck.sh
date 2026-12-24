@@ -36,6 +36,15 @@
 #       enum match on a temporary, on the variable of a loop, on an
 #       element at a computed index, and on a field of a local read as one
 #       of its implementors.
+#       param_lambda_kinds.iron, for_temporary.iron, for_defer.iron,
+#       for_built_value.iron and kept_in_list.iron are what #2433 listed
+#       after that: a part of a parameter of a lambda that is an interface
+#       value, a list or a nocopy object; a loop over a list or an array in
+#       a temporary, behind a handle a call returns, in a value built where
+#       the loop is written, or that is an array a call returns or a
+#       literal (also #2664 and the handle of #2579); a match in a `defer`
+#       block of a round; a match on a value one of whose implementors
+#       keeps the nocopy object in a list or a map of its own.
 #   type_match_lent/default_*.iron  accepted in the default mode only (the
 #       borrow checker rejects the call, E0377): a part of an enum
 #       parameter whose place the caller holds for the call (#2431). What
