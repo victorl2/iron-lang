@@ -1,0 +1,15 @@
+-- B3 (#2547): a view of an array of fixed size is given to a lambda bound to a `var`: a function
+-- value of an origin the code does not show, which may take the bytes of an element
+-- and run a change of it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String; 2] = [name(1), name(2)]
+func chg() { g[0] = name(77) }
+//iron:borrow
+func main() {
+    var k = func(q: View[String]) {
+        val b = q[0].bytes()
+        chg()
+        println("{b[0]}")
+    }
+    k(g.view())
+}

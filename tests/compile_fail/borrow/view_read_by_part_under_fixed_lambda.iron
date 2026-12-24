@@ -1,0 +1,15 @@
+-- B3 (#2547): a lambda bound to a `val` takes the bytes of an element of its view
+-- parameter, which is a view of an array of fixed size, and a function gives the
+-- element another String. The array is stored where it sits; the text is not.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String; 2] = [name(1), name(2)]
+func chg() { g[0] = name(77) }
+//iron:borrow
+func main() {
+    val f = func(q: View[String]) {
+        val b = q[0].bytes()
+        chg()
+        println("{b[0]}")
+    }
+    f(g.view())
+}

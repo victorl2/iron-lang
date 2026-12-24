@@ -1,0 +1,23 @@
+-- B3 (#2547): the same in a function with a view parameter: on one path the `var` view is
+-- the result of a function that was given the parameter and returns a view of a list in an
+-- element of it. The bytes of an element are held somewhere under what the caller gave a
+-- view of, and the caller is told.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func flag() -> Bool { return true }
+object Row {
+    var tags: [String]
+    init(i: Int) { self.tags = [name(i), name(i + 1)] }
+}
+var g: [Row] = [Row(1), Row(2)]
+var ss: [String] = [name(1), name(2)]
+func chg() { g[0].tags[0] = name(77) }
+func tags_of_v(q: View[Row]) -> View[String] { return q[0].tags.view() }
+func hold(q: View[Row]) {
+    var r = ss.view()
+    if flag() { r = tags_of_v(q) }
+    val b = r[0].bytes()
+    chg()
+    println("{b[0]}")
+}
+//iron:borrow
+func main() { hold(g.view()) }

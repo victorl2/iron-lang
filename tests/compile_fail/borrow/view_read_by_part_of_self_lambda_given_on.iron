@@ -1,0 +1,25 @@
+-- B3 (#2547): a lambda of a method takes the bytes of a String of `self` and is run by a second
+-- lambda it is given to. A closure reaches the object the method runs on, not a copy.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shelf {
+    var tag: String
+    var n: Int
+    init(i: Int) {
+        self.tag = name(i)
+        self.n = i
+    }
+    //iron:borrow
+    func hold() {
+        val k = func() {
+            val b = self.tag.bytes()
+            chg()
+            println("{b[0]}")
+        }
+        val r = func(f: func() -> Void) { f() }
+        r(k)
+    }
+}
+var gb = Shelf(1)
+func chg() { gb.tag = name(77) }
+//iron:borrow
+func main() { gb.hold() }

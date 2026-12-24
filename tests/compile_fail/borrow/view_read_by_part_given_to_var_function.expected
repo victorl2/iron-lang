@@ -1,0 +1,1 @@
+error[E0377]: cannot run a function value, which may change `g`, while a view of it is in use

@@ -1,0 +1,22 @@
+-- B3 (#2547): a lambda bound to a `val` in a method gives a view of an array of
+-- `self` to a second lambda, which takes the bytes of an element and reads them
+-- after a function gave that element of the global another String.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shelf {
+    var arr: [String; 2]
+    init(i: Int) { self.arr = [name(i), name(i + 1)] }
+    //iron:borrow
+    func hold() {
+        val f = func(q: View[String]) {
+            val b = q[0].bytes()
+            chg()
+            println("{b[0]}")
+        }
+        val k = func() { f(self.arr.view()) }
+        k()
+    }
+}
+var gb = Shelf(1)
+func chg() { gb.arr[0] = name(77) }
+//iron:borrow
+func main() { gb.hold() }

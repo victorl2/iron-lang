@@ -34,6 +34,7 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
  * iterable, may hold there was made. Once or more for a pair, on any pass
  * of the flow; the pairs of `at` are complete when the flow has settled,
  * which is before `live` and `given` are told anything (#2721).
+ * `element` and `named` are told `part` with each value too (#2547).
  * `part`: the value is the result of a call that was given the view taken
  * at `origin` (or the list or the String `origin` names): the function
  * may have returned a view of that source or of a list or a String stored
@@ -51,7 +52,7 @@ typedef struct Iron_ViewLive {
     bool (*may_change)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part);
     void (*live)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, bool held);
     void (*given)(void *ctx, Iron_Node *event, Iron_Node *operand, Iron_Node *origin, bool part);
-    void (*element)(void *ctx, Iron_Node *at, Iron_Node *origin);
+    void (*element)(void *ctx, Iron_Node *at, Iron_Node *origin, bool part);
     bool (*holds)(void *ctx, Iron_Node *event, Iron_Node *operand);
     /* May the result of the call `call` hold a pointer to what its operand
      * `operand` lends it (it returns the pointer it was given, or
@@ -72,7 +73,7 @@ typedef struct Iron_ViewLive {
      * flow. For the rules that name a view by one list and must be asked
      * once for each list a `var` view that is assigned may be a view of
      * (#2427). */
-    void (*named)(void *ctx, Iron_Node *at, Iron_Node *origin);
+    void (*named)(void *ctx, Iron_Node *at, Iron_Node *origin, bool part);
 } Iron_ViewLive;
 
 void iron_view_live_forget(void **memo);

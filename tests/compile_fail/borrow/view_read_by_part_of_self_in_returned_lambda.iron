@@ -1,0 +1,26 @@
+-- B3 (#2547): a method returns a lambda that takes the bytes of a String of `self` and reads them
+-- after a function gave the global another String. A closure reaches the object the
+-- method runs on, not a copy: the call of the method that gives the global is the
+-- error.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shelf {
+    var tag: String
+    var n: Int
+    init(i: Int) {
+        self.tag = name(i)
+        self.n = i
+    }
+    //iron:borrow
+    func mk() -> func() -> Void {
+        return func() {
+            val b = self.tag.bytes()
+            chg()
+            println("{b[0]}")
+        }
+    }
+}
+var gb = Shelf(1)
+func chg() { gb.tag = name(77) }
+//iron:borrow
+func main() { val k = gb.mk()
+    k() }

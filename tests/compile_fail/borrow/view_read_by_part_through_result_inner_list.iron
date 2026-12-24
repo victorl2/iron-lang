@@ -1,0 +1,21 @@
+-- B3 (#2547): a function returns a view of the rows of an element, and a view of a list
+-- in one of those rows is taken through it; a function adds to that list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var tags: [String]
+    init(i: Int) { self.tags = [name(i), name(i + 1)] }
+}
+object Deep {
+    var rows: [Row]
+    init() { self.rows = [Row(5), Row(6)] }
+}
+var d: [Deep] = [Deep()]
+func more() { for i in range(100) { d[0].rows[0].tags.push(name(i)) } }
+func deep_rows(p: [Deep]) -> View[Row] { return p[0].rows.view() }
+//iron:borrow
+func main() {
+    val r = deep_rows(d)
+    val t = r[0].tags.view()
+    more()
+    println(t[0])
+}

@@ -1809,7 +1809,7 @@ static void tell_named(FnCtx *f, Fact **state, Iron_Node *name) {
     if (!live || !live->named || !name || name->kind != IRON_NODE_IDENT) return;
     Fact **value = slot(f, state, iron_flow_ident_binding(name).decl);
     for (Fact *p = value ? *value : NULL; p; p = p->next)
-        if (!p->change) live->named(live->ctx, name, p->origin);
+        if (!p->change) live->named(live->ctx, name, p->origin, p->part);
 }
 
 static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
@@ -1830,7 +1830,8 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
                 if (f->ctx->live && f->ctx->live->element && n->kind == IRON_NODE_INDEX &&
                     view_slot(parent))
                     for (Fact *p = *value; p; p = p->next)
-                        if (!p->change) f->ctx->live->element(f->ctx->live->ctx, n, p->origin);
+                        if (!p->change)
+                            f->ctx->live->element(f->ctx->live->ctx, n, p->origin, p->part);
                 for (Fact *p = *value; p; p = p->next) {
                     Fact projected = *p;
                     projected.origin = n;
@@ -2029,7 +2030,8 @@ static void view_declare(Iron_Flow *flow, void *s, Iron_FlowBinding b, const Iro
         if (value && f->ctx->live && f->ctx->live->element)
             for (Fact *p = *value; p; p = p->next)
                 if (!p->change)
-                    f->ctx->live->element(f->ctx->live->ctx, (Iron_Node *)b.decl, p->origin);
+                    f->ctx->live->element(f->ctx->live->ctx, (Iron_Node *)b.decl, p->origin,
+                                          p->part);
         read_view(flow, value, b.decl);
         Fact **name = slot(f, s, b.decl);
         if (name) *name = name_value(flow, s, b, ((Iron_ForStmt *)b.decl)->iterable, true);

@@ -1,0 +1,1 @@
+error[E0377]: cannot call `uses` here: it replaces `g[..].tags[..]` while a view of `g` that it holds is in use

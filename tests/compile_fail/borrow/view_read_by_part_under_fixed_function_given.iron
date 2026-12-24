@@ -1,0 +1,14 @@
+-- B3 (#2547): a function that takes the bytes of an element of its view parameter,
+-- changes the element and reads them is given, beside a view of an array of fixed
+-- size, to a function that calls it with the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String; 2] = [name(1), name(2)]
+func chg() { g[0] = name(77) }
+func uses(q: View[String]) {
+    val b = q[0].bytes()
+    chg()
+    println("{b[0]}")
+}
+func apply(v: View[String], f: func(View[String]) -> Void) { f(v) }
+//iron:borrow
+func main() { apply(g.view(), uses) }
