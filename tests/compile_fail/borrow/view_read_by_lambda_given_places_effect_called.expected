@@ -1,0 +1,1 @@
+error[E0377]: cannot call `t`, which adds to or removes from `b.items`, while a view of it is in use

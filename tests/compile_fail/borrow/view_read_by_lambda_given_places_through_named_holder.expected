@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Book.both` here: it may add to or remove from `x.items` through `y` while a view of it that it holds is in use

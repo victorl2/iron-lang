@@ -1,0 +1,48 @@
+-- B3 (#2677): a lambda is given to a function that calls it with two elements of
+-- a list, which are one object. In that reading its handle parameters
+-- stand for no place and may be one object (#2646).
+-- The compiler before #2677 rejects it by that rule; built without the
+-- checker it reads the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    var count: Int
+    init() {
+        self.items = [name(30), name(31)]
+        self.count = 0
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func bump() { self.count += 1 }
+    func both(o: shared Shop) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    func h0(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func hc(q: func(shared Shop) -> Void, o: shared Shop) {
+        val v = self.items.view()
+        q(o)
+        println(v[0].upper())
+    }
+}
+val gs: shared Shop = shared Shop()
+func w2(x: shared Shop, y: shared Shop) { x.both(y) }
+func grow(o: shared Shop) { o.more() }
+func look(o: shared Shop) { println("{o.items.len()} {o.count}") }
+func hg(f: func() -> Void) { gs.h0(f) }
+func holdh(b: shared Shop, f: func() -> Void) { b.h0(f) }
+func ap0(f: func() -> Void) { f() }
+func ap1(q: func(shared Shop) -> Void, o: shared Shop) { q(o) }
+func ap2(q: func(shared Shop, shared Shop) -> Void, x: shared Shop, y: shared Shop) { q(x, y) }
+func apxx(q: func(shared Shop, shared Shop) -> Void, x: shared Shop) { q(x, x) }
+func each2(q: func(shared Shop, shared Shop) -> Void, xs: [shared Shop]) { q(xs[0], xs[1]) }
+//iron:borrow
+func main() {
+    val b = shared Shop()
+    val l = func(x: shared Shop, y: shared Shop) { x.both(y) }
+    each2(l, [b, b])
+}

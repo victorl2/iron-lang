@@ -1,0 +1,58 @@
+-- B3 (#2677): lambdas written one inside the other, sixteen deep, each given
+-- to a function that calls it with the handles of the one around it. Each
+-- is read where it is written and once more with what it is run with, and
+-- so is every lambda inside each of those readings: past 2000 readings of
+-- one function the checker stops and does not accept the function, since a
+-- reading it does not make could be the one that is wrong. (The program
+-- is right to run; with four levels it is accepted.)
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+}
+func w2(x: shared Book, y: shared Book) { x.both(y) }
+func ap3(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) { q(x, y) }
+//iron:borrow
+func main() {
+    val a = shared Book()
+    val b = shared Book()
+    ap3(func(x1: shared Book, y1: shared Book) {
+        ap3(func(x2: shared Book, y2: shared Book) {
+            ap3(func(x3: shared Book, y3: shared Book) {
+                ap3(func(x4: shared Book, y4: shared Book) {
+                    ap3(func(x5: shared Book, y5: shared Book) {
+                        ap3(func(x6: shared Book, y6: shared Book) {
+                            ap3(func(x7: shared Book, y7: shared Book) {
+                                ap3(func(x8: shared Book, y8: shared Book) {
+                                    ap3(func(x9: shared Book, y9: shared Book) {
+                                        ap3(func(x10: shared Book, y10: shared Book) {
+                                            ap3(func(x11: shared Book, y11: shared Book) {
+                                                ap3(func(x12: shared Book, y12: shared Book) {
+                                                    ap3(func(x13: shared Book, y13: shared Book) {
+                                                        ap3(func(x14: shared Book, y14: shared Book) {
+                                                            ap3(func(x15: shared Book, y15: shared Book) {
+                                                                ap3(func(x16: shared Book, y16: shared Book) {
+                                                                    ap3(w2, x16, y16)
+                                                                }, x15, y15)
+                                                            }, x14, y14)
+                                                        }, x13, y13)
+                                                    }, x12, y12)
+                                                }, x11, y11)
+                                            }, x10, y10)
+                                        }, x9, y9)
+                                    }, x8, y8)
+                                }, x7, y7)
+                            }, x6, y6)
+                        }, x5, y5)
+                    }, x4, y4)
+                }, x3, y3)
+            }, x2, y2)
+        }, x1, y1)
+    }, b, a)
+}

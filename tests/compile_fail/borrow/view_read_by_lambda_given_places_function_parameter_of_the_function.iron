@@ -1,0 +1,33 @@
+-- B3 (#2677): a method gives a view of its list, a handle and its own function
+-- parameter to a lambda that calls the function with the handle and then reads
+-- the view; the caller gives the method a function that changes behind the
+-- handle, and its own object. `rdf(v, q, f)` with a function of that body is
+-- E0377 at `b.give(b, grow)`. Without the hint the default mode accepts, and
+-- the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    func give(q: shared Book, f: func(shared Book) -> Void) {
+        val v = self.items.view()
+        val o = func(w: View[String], k: shared Book, r: func(shared Book) -> Void) {
+            r(k)
+            println(w[0].upper())
+        }
+        o(v, q, f)
+    }
+}
+func grow(x: shared Book) { x.more() }
+//iron:borrow
+func main() {
+    val b = shared Book()
+    b.give(b, grow)
+}

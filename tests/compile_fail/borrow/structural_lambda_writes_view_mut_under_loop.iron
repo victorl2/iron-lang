@@ -1,0 +1,18 @@
+-- B3 (#2775, under #2677): a lambda bound to a `val` takes a writable view
+-- and assigns through it, and is called with a writable view of a fixed
+-- array under a loop over that array. Read with its argument, the
+-- assignment is to an element of `ys` while the loop holds it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+//iron:borrow
+func main() {
+    var ys: [Row; 2] = [Row(1), Row(3)]
+    val f = func(m: ViewMut[Row]) { m[1] = Row(9) }
+    for s in ys {
+        f(ys.view_mut())
+        println(s.label.upper())
+    }
+}

@@ -442,8 +442,12 @@ static void add_change(FnCtx *f, Iron_Node *event, Iron_Node *at, Iron_Node *pla
 /* A view cannot be captured, but a called closure can change the source of
  * an outer view. Its effects belong at the call, after argument evaluation. */
 static Iron_Node *known_lambda(Iron_Node *expr) {
-    const Iron_Node *decl = iron_flow_ident_binding(expr).decl;
-    if (decl && decl->kind == IRON_NODE_VAL_DECL) expr = ((Iron_ValDecl *)decl)->init;
+    /* (Also by a second name: `val r = l`, `r(v, q)`, #2677.) */
+    for (int step = 0; step < 16 && expr && expr->kind == IRON_NODE_IDENT; step++) {
+        const Iron_Node *decl = iron_flow_ident_binding(expr).decl;
+        if (!decl || decl->kind != IRON_NODE_VAL_DECL) break;
+        expr = ((Iron_ValDecl *)decl)->init;
+    }
     return expr && expr->kind == IRON_NODE_LAMBDA ? expr : NULL;
 }
 

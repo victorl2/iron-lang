@@ -1,1 +1,1 @@
-error[E0377]: `rows[..]` is lent to this call, which changes it while the parameter still refers to it
+error[E0377]: cannot call `more`, which changes `rows[..].sb`, while a view of it is in use

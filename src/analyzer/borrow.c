@@ -211,8 +211,15 @@ static void emit(const Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *di
     if (fn->enforcement.vouched) return;
     if (fn->enforcement.mode == IRON_BORROW_OFF && (!v->always || iron_borrow_config_waived())) return;
     Iron_DiagLevel level = v->code == IRON_WARN_BORROW_EMPTY_LIST ? IRON_DIAG_WARNING : IRON_DIAG_ERROR;
+    /* B3 in the body of a lambda that was read with its arguments in the
+     * place of its parameters (#2677): the step that says where it runs and
+     * what stands for what is the note, since the names of the message are
+     * those of the arguments. */
+    const char *note = NULL;
+    for (int i = 0; v->code == IRON_ERR_BORROW_STRUCTURAL && !note && i < v->step_count; i++)
+        if (v->steps[i].role && strcmp(v->steps[i].role, "related") == 0) note = v->steps[i].label;
     iron_diag_emit_path(diags, arena, level, v->code, v->span, v->message, v->label,
-                        v->related_span, v->related_label, NULL, v->hint, v->steps,
+                        v->related_span, v->related_label, note, v->hint, v->steps,
                         v->step_count);
 }
 

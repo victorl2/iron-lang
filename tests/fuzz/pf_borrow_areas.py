@@ -259,6 +259,10 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            and called there with handles, or a view and a handle: it holds
            a view behind one while it changes what lies behind another, or
            a global (#2666). See area_viewplaces.
+  viewlambdarun a lambda that is run with places (called by the name of its
+           `val`, given to a function that calls it with places), with a
+           view held behind one of them while what is behind another is
+           changed (#2677). See area_viewlambdarun.
 
   elemunpinned a loop over an array of fixed size or a bounded vector
            (as a global, in a global object, in an element of a list) whose
@@ -5947,6 +5951,184 @@ def area_viewplaces(g):
     g.view_loop = False
     g.loop_stops = False
     g.stale_only = coarse
+    return b
+
+
+def area_viewlambdarun(g):
+    """A lambda that is run with places, with a view held behind one of
+    them while what is behind another is changed (#2677). The view is taken
+    in a method of the object (a view is not taken through a handle, E0370)
+    and the method changes behind the handle it is given, so the lambda
+    `func(x, y) { x.hold(y) }` is wrong exactly when it is run with one
+    object for both.
+
+    `route` is how the lambda is run: called by the name of its `val`
+    (`name`), bound and given to a function that calls it with its
+    parameters (`given`) or written at that call (`written`), given to a
+    function that hands it on to that one (`handed`), called by another
+    bound lambda with its own parameters (`nested`), with the call of the
+    method in a lambda inside it that captured the parameters (`inner`),
+    written in a function that calls it with its own two handle parameters
+    (`param`) or gives it with them to the function that calls it
+    (`param_given`): the clash is then that function's, at its call. With
+    `bound_in_given` the view is held by a holder that runs a lambda it is
+    given, and that lambda calls a bound lambda with the handle (the bound
+    lambda of #2646). With `holder` the function that calls its function
+    parameter with the handles is itself a lambda, called by name with a
+    function by name or a lambda, and with `again` the lambda it is given
+    runs the holder once more with that; with `inner_called` the lambda takes one
+    handle and calls a lambda inside it, which captured that parameter,
+    with the other. `hk` is how the two places are one: the same name
+    (`same`), a `val` copy of the handle (`alias`), a global (`global`), or
+    the lambda takes one handle and captured the other (`capture`). `flip`:
+    the view is held behind the second of the two. `src` is what the view
+    is of: a list field (`list`), the bytes of a String field (`text`), a
+    list in an object in a field (`nested`).
+
+    Near misses, all exact: two objects (`other`), the view is read before
+    the change (`before`), the change is of a number (`inplace`), nothing
+    is changed (`read`). One handle given twice to a function with a name
+    that calls its function parameter with both is rejected whatever the
+    function given does (#2687): the last three near misses are drawn with
+    a captured handle there."""
+    g.family = 'elemwrite'
+    src = g.pick('list', 'list', 'text', 'nested')
+    route = g.pick('name', 'name', 'given', 'written', 'handed', 'nested', 'inner', 'param',
+                   'param_given', 'bound_in_given', 'holder', 'holder', 'inner_called',
+                   'again')
+    hk = g.pick('same', 'same', 'alias', 'global', 'capture')
+    flip = g.pick(False, False, True)
+    near = g.pick(None, None, None, None, None, None, 'other', 'before', 'inplace', 'read')
+    if route in ('bound_in_given', 'inner_called') and hk == 'capture':
+        hk = 'same'
+    if route in ('given', 'written', 'handed', 'param_given') and \
+            near in ('before', 'inplace', 'read'):
+        hk = 'capture'
+    # what the lambda that is the holder is given: a function by name (which
+    # captures nothing) or a lambda
+    named = route in ('holder', 'again') and hk != 'capture' and g.pick(True, False)
+    g.tag('viewlambdarun', route, hk, src, 'flip' if flip else 'straight', near or 'breaks')
+
+    take, read, change = {
+        'list': ('self.items.view()', 'println(v[0].upper())',
+                 'for k in range(64) {\n            self.items.push(vlname(k))\n        }'),
+        'text': ('self.title.bytes()', 'println("{v[0]}")', 'self.title = vlname(4)'),
+        'nested': ('self.inner.rows.view()', 'println(v[0].upper())', 'self.inner = VLInner(5)'),
+    }[src]
+    does = {'inplace': 'bump', 'read': 'peek'}.get(near, 'change')
+    top(g, 'func vlname(i: Int) -> String {\n'
+           '    return "name number {i} long enough for the heap"\n}')
+    top(g, 'object VLInner {\n    var rows: [String]\n    init(i: Int) {\n'
+           '        self.rows = [vlname(i), vlname(i + 1)]\n    }\n}')
+    if route == 'bound_in_given':
+        steps = ['f()', read]
+    else:
+        steps = [f'o.{does}()', read]
+    if near == 'before':
+        steps.reverse()
+    held = '\n'.join('        ' + x for x in ['val v = ' + take] + steps)
+    top(g, 'object VLBook {\n    var items: [String]\n    var title: String\n'
+           '    var inner: VLInner\n    var count: Int\n    init() {\n'
+           '        self.items = [vlname(30), vlname(31)]\n        self.title = vlname(3)\n'
+           '        self.inner = VLInner(1)\n        self.count = 0\n    }\n'
+           + ('    func flush(f: func() -> Void) {\n' if route == 'bound_in_given'
+              else '    func hold(o: shared VLBook) {\n') + held + '\n    }\n'
+           f'    func change() {{\n        {change}\n    }}\n'
+           '    func bump() {\n        self.count += 1\n    }\n'
+           '    func peek() {\n        println("{self.items.len()} {self.count}")\n    }\n}')
+    if hk == 'global':
+        top(g, 'val vlg: shared VLBook = shared VLBook()')
+
+    b = Body()
+    first = 'vlg' if hk == 'global' else 'vlb'
+    if hk != 'global':
+        b.line('val vlb = shared VLBook()')
+    second = first
+    if near == 'other':
+        b.line('val vlc = shared VLBook()')
+        second = 'vlc'
+    elif hk == 'alias':
+        b.line('val vlb2 = vlb')
+        second = 'vlb2'
+
+    if route == 'bound_in_given':
+        top(g, 'func vlhold(b: shared VLBook, f: func() -> Void) {\n    b.flush(f)\n}')
+        b.line(f'val vlg1 = func(x: shared VLBook) {{\n    x.{does}()\n}}')
+        b.line(f'vlhold({first}, func() {{\n    vlg1({second})\n}})')
+    else:
+        one = hk == 'capture'
+        ft = 'func(shared VLBook) -> Void' if one else 'func(shared VLBook, shared VLBook) -> Void'
+        sig = 'x: shared VLBook' if one else 'x: shared VLBook, y: shared VLBook'
+        hp = 'x: shared VLBook' if one else 'x: shared VLBook, y: shared VLBook'
+        ha = 'x' if one else 'x, y'
+        in_function = route in ('param', 'param_given')
+
+        def core(captured):
+            a, c = ('x', captured) if one else ('x', 'y')
+            if flip:
+                a, c = c, a
+            return f'{a}.hold({c})'
+
+        def lam(captured, name='x'):
+            if route == 'inner':
+                return (f'func({sig}) {{\n    val vli = func() {{\n        {core(captured)}\n    }}\n'
+                        '    vli()\n}')
+            return f'func({sig}) {{\n    {core(captured)}\n}}'
+
+        if route in ('given', 'written', 'handed', 'param_given'):
+            top(g, f'func vlap(q: {ft}, {hp}) {{\n    q({ha})\n}}')
+        if route == 'handed':
+            top(g, f'func vlmid(q: {ft}, {hp}) {{\n    vlap(q, {ha})\n}}')
+
+        def run(pre, captured, args):
+            """The statements that run the lambda with `args`."""
+            if route in ('written', 'param_given'):
+                pre.line(f'vlap({lam(captured)}, {args})')
+                return
+            if route in ('holder', 'again'):
+                pre.line(f'val vlh = func(q: {ft}, {hp}) {{\n    q({ha})\n}}')
+                if named:
+                    top(g, f'func vlw({sig}) {{\n    {core(captured)}\n}}')
+                given = 'vlw' if named else lam(captured)
+                if route == 'again':
+                    # the lambda the holder is given runs the holder again
+                    given = f'func({sig}) {{\n    vlh({given}, {ha})\n}}'
+                pre.line(f'vlh({given}, {args})')
+                return
+            if route == 'inner_called':
+                a, c = ('y', 'x') if flip else ('x', 'y')
+                pre.line('val vll = func(x: shared VLBook) {\n'
+                         f'    val vlm = func(y: shared VLBook) {{\n        {a}.hold({c})\n    }}\n'
+                         f'    vlm({args.split(", ")[1]})\n}}')
+                pre.line(f'vll({args.split(", ")[0]})')
+                return
+            pre.line(f'val vll = {lam(captured)}')
+            if route == 'nested':
+                pre.line(f'val vlm = func({sig.replace("x:", "p:").replace("y:", "q:")}) {{\n'
+                         f'    vll({"p" if one else "p, q"})\n}}')
+                pre.line(f'vlm({args})')
+            elif route == 'given':
+                pre.line(f'vlap(vll, {args})')
+            elif route == 'handed':
+                pre.line(f'vlmid(vll, {args})')
+            else:
+                pre.line(f'vll({args})')
+
+        if in_function:
+            inner = Body()
+            run(inner, 'p', 'q' if one else 'p, q')
+            top(g, 'func vlz(p: shared VLBook, q: shared VLBook) {\n' + '\n'.join(inner.lines)
+                   + '\n}')
+            b.line(f'vlz({first}, {second})')
+        else:
+            run(b, first, second if one else f'{first}, {second}')
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    g.loop_stops = False
+    g.stale_only = False
     return b
 
 
@@ -11790,6 +11972,7 @@ OWN['viewfn'] = area_viewfn
 OWN['viewgivenfn'] = area_viewgivenfn
 OWN['viewbeside'] = area_viewbeside
 OWN['viewplaces'] = area_viewplaces
+OWN['viewlambdarun'] = area_viewlambdarun
 OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum

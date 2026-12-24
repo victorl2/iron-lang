@@ -1,0 +1,1 @@
+error[E0377]: cannot call `w`, which may add to or remove from `b.items` through another `shared` handle, while a view of it is in use

@@ -4525,6 +4525,23 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewplaces;PF_BORROW_MEMCHECK=1")
     endif()
+
+    # A lambda that is run with places (called by the name of its `val`,
+    # given to a function that calls it with places, handed on, called by
+    # another lambda, written in a function that runs it with its own
+    # parameters), with a view held behind one place while what is behind
+    # another is changed (#2677): wrong exactly when the two are one object
+    # (the same name, a `val` copy, a global, a handle the lambda captured).
+    # Every near miss is accepted. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewlambdarun
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewlambdarun 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewlambdarun_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewlambdarun PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewlambdarun;PF_BORROW_MEMCHECK=1")
+    endif()
     # A write through a view (#2403, #2404, #2405): a view of a part of an
     # element read after the part or the element was assigned through a
     # writable view of the list is E0370 on every build, a write through a

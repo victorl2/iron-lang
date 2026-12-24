@@ -6279,6 +6279,21 @@ as its start value) holds it while the function it was given runs.
 <!-- /unreleased -->
 
 <!-- unreleased -->
+A closure with parameters is held to the same rule wherever the code
+shows what it is run with. Called by the name of the `val` it is bound
+to, or given to a function that calls its parameter with places of its
+own, the closure is read with those places in the place of its
+parameters: `val both = func(x: shared Book, y: shared Book) {
+x.copy_from(y) }` is accepted by itself, and `both(book, book)` is
+`E0377` when `copy_from` reads a view of its own list after it added to
+the list of the object it is given. A handle the closure captured counts
+as the place it is. The error is reported in the body of the closure,
+with a note that says where the closure runs and which place stands for
+which parameter. A function whose closures run each other in more ways
+than the checker follows (closures written ten deep one inside the
+other, each given the handles of the one around it) is not accepted:
+`E0377` says that the call cannot be checked.
+
 A method called through an interface counts for what any type that
 implements it changes.
 
@@ -6466,8 +6481,12 @@ func main() {
 A `shared` handle that is read out of a field, a list element or the
 result of a call is a handle to an object nobody can name, and so are a
 `var` handle, a `val` bound to one of those, the variable of a loop over
-handles, the binding of a pattern, and the handle parameter of a lambda
-or of a function that is given as a value. A view of a list in an
+handles, the binding of a pattern, the handle parameter of a function
+that is given as a value, and the handle parameter of a lambda that may
+run where the code does not show what it is run with (stored, returned,
+given to a function value or to a function that keeps it). A lambda
+that is only called by name with places, or given to a function that
+does not keep it, is read with what it is run with instead (see above). A view of a list in an
 object behind a `shared` handle (the view a method takes of a list of its
 receiver, a view of a `shared` list) is held against a change made behind
 such a handle to an object of the same type, and a view that is held

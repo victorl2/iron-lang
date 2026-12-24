@@ -290,6 +290,14 @@ typedef struct {
      * nothing else: what the body of a lambda changes through functions it
      * gives by name (lambda_givens). */
     struct SunkChange **change_sink;
+    /* Lambdas a callee of the call that is read runs with places it says
+     * (Clash.calls): read with those arguments under the holds the call
+     * gives them (run_pending, #2677). stb_ds. */
+    struct PendingRun *pending;
+    /* How many readings of a lambda with arguments this function has had
+     * (run_bound), and whether the report that they are too many was made. */
+    int               readings;
+    bool              readings_told;
 } Structural;
 
 static bool already_e0370(const Structural *c, const Iron_Node *at);
@@ -762,6 +770,210 @@ static bool loop_variable_place(const Iron_Ident *id, Place *out) {
     return true;
 }
 
+/* ── A lambda read with its arguments (#2677) ────────────────────────────── */
+
+/* `val l = func(x: shared Book, y: shared Book) { x.both(y) }`, `l(b, b)`:
+ * in the body `x` and `y` are two roots, and nothing is wrong with it until
+ * both are `b`. A function with a name says that to its callers as a clash
+ * (#1765); a lambda has no callers but the calls of the function it is
+ * written in, so where one of those runs it with arguments that are places
+ * (a call by the name of its `val`; a callee that calls what it is given
+ * with places it says, Clash.calls) the body is read once more with each
+ * parameter standing for the place of its argument, and the rule compares
+ * what it compares anywhere. The parameters that stand for a place are
+ * those that are a root of a function with a name (effect_root_named): a
+ * handle, a view (the place is what the argument is a view of), a value
+ * that holds a builder. In force for place_of() and view_source_hold(),
+ * innermost last; none while another function is read. */
+typedef struct {
+    const Iron_Node *param;    /* of the lambda */
+    Place            place;    /* of the argument, in the function walked */
+    bool             view;     /* the argument is a view of `place` */
+    ViewOf           view_of;
+    bool             owns;
+    const Iron_Type *elem;
+    /* The parameter is a function and stands for the function it is given:
+     * a function by name (its declaration), a lambda of the function
+     * walked, or a function parameter of the function walked (that
+     * parameter). `place` says nothing then. */
+    const Iron_Node *fn;
+    Iron_Span        span;     /* of the argument */
+    /* The lambda the parameter is of: the entries a reading of a lambda
+     * depends on are its own and those of the lambdas it is written in. */
+    const Iron_Node *owner;
+    /* The parameter stands for nothing in this reading (its argument is no
+     * place the function names), under a reading of the same lambda in
+     * which it stood for something: `h(func(x) { h(g, made()) }, b)`. */
+    bool             none;
+    /* With `fn` a lambda: how many entries the table had where the lambda
+     * was given, which is what its body may name (subst_restore). */
+    int              env;
+} Subst;
+
+static _Thread_local Subst *g_subst;   /* stb_ds */
+/* The call that runs the lambda whose body is read with its arguments, for
+ * a report made in that body (subst_note). */
+static _Thread_local Iron_Span   g_subst_span;
+static _Thread_local const char *g_subst_label;
+
+static const Subst *subst_of(const Iron_Symbol *sym) {
+    if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_PARAM) return NULL;
+    for (int i = (int)arrlen(g_subst) - 1; i >= 0; i--)
+        if (g_subst[i].param == sym->decl_node) return g_subst[i].none ? NULL : &g_subst[i];
+    return NULL;
+}
+
+/* What a function-typed expression is, where a function parameter of a
+ * lambda that is read with its arguments stands for what it was given:
+ * iron_borrow_function_value() otherwise. */
+static const Iron_Node *function_value(const Iron_Node *e) {
+    const Iron_Node *d = iron_borrow_function_value(e);
+    if (!g_subst || !d || d->kind != IRON_NODE_PARAM) return d;
+    for (int i = (int)arrlen(g_subst) - 1; i >= 0; i--)
+        if (g_subst[i].param == d) return g_subst[i].fn && !g_subst[i].none ? g_subst[i].fn : d;
+    return d;
+}
+
+/* The lambda a name is bound to (iron_borrow_bound_lambda), or the lambda
+ * such a parameter stands for. */
+static const Iron_Node *bound_lambda(const Iron_Node *e) {
+    const Iron_Node *l = iron_borrow_bound_lambda(e);
+    if (l || !g_subst || !e || e->kind != IRON_NODE_IDENT) return l;
+    const Iron_Node *d = function_value(e);
+    return d && d->kind == IRON_NODE_LAMBDA && d != iron_borrow_function_value(e) ? d : NULL;
+}
+
+/* The lambda a call runs by its callee: one written there
+ * (iron_borrow_called_lambda), or bound_lambda(). */
+static const Iron_Node *called_lambda(const Iron_Node *callee) {
+    if (callee && callee->kind == IRON_NODE_LAMBDA) return callee;
+    return bound_lambda(callee);
+}
+
+/* The entries a reading of `lambda` depends on: those of its own
+ * parameters and of the parameters of the lambdas it is written in, which
+ * are all its body can name. stb_ds, for the caller to free. */
+static bool lambda_within(const Iron_Node *lambda, const Iron_Node *o) {
+    if (!o || !lambda) return false;
+    if (o == lambda) return true;
+    Iron_Span in = lambda->span, out = o->span;
+    return (out.filename == in.filename ||
+            (out.filename && in.filename && strcmp(out.filename, in.filename) == 0)) &&
+           (out.line < in.line || (out.line == in.line && out.col <= in.col)) &&
+           (out.end_line > in.end_line ||
+            (out.end_line == in.end_line && out.end_col >= in.end_col));
+}
+
+static Subst *subst_seen_by(const Iron_Node *lambda) {
+    Subst *mine = NULL;
+    int n = (int)arrlen(g_subst);
+    bool few[32], *in = n > 32 ? (bool *)calloc((size_t)n, sizeof(bool)) : few;
+    if (!in) return NULL;
+    for (int i = 0; i < n; i++) in[i] = lambda_within(lambda, g_subst[i].owner);
+    /* And what a lambda that one of them stands for can name: it is run
+     * in this reading. */
+    for (bool more = true; more;) {
+        more = false;
+        for (int i = 0; i < n; i++) {
+            const Iron_Node *f = in[i] && !g_subst[i].none ? g_subst[i].fn : NULL;
+            if (!f || f->kind != IRON_NODE_LAMBDA) continue;
+            for (int j = 0; j < n; j++) {
+                if (in[j] || !lambda_within(f, g_subst[j].owner)) continue;
+                in[j] = true;
+                more = true;
+            }
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        if (!in[i]) continue;
+        /* (An entry under a later one of the same parameter is of a reading
+         * of the lambda around this one, and stands for nothing here.) */
+        bool under = false;
+        for (int j = i + 1; !under && j < n; j++) under = g_subst[j].param == g_subst[i].param;
+        if (under) continue;
+        /* (Where the argument is written is no part of the state.) */
+        Subst one = g_subst[i];
+        memset(&one.span, 0, sizeof(one.span));
+        arrput(mine, one);
+    }
+    if (in != few) free(in);
+    return mine;
+}
+
+/* How many entries the table had where the lambda that `e` is was made
+ * or given: now, but for a parameter that stands for a lambda. */
+static int lambda_env_of(const Iron_Node *e) {
+    int now = (int)arrlen(g_subst);
+    const Iron_Node *d = e && e->kind == IRON_NODE_IDENT ? iron_borrow_function_value(e) : NULL;
+    if (!d || d->kind != IRON_NODE_PARAM) return now;
+    for (int i = now - 1; i >= 0; i--)
+        if (g_subst[i].param == d)
+            return !g_subst[i].none && g_subst[i].fn && g_subst[i].fn->kind == IRON_NODE_LAMBDA
+                       ? g_subst[i].env : now;
+    return now;
+}
+
+/* `lambda` is run now and was given when the table had `env` entries: a
+ * closure names the parameters of the lambdas it is written in as they
+ * were there, also when one of those lambdas has been entered again since
+ * (`o(w, show, b, a)` with `o` giving a closure over its `p` to `w`, which
+ * calls `o` with other handles and that closure). The entries of those
+ * parameters above `env` are put under the ones they had. */
+static void subst_restore(const Iron_Node *lambda, int env) {
+    int n = (int)arrlen(g_subst);
+    if (!lambda || env < 0 || env >= n) return;
+    for (int j = env; j < n; j++) {
+        const Iron_Node *o = g_subst[j].owner;
+        if (!o || o == lambda || !lambda_within(lambda, o)) continue;
+        bool done = false;
+        for (int k = n; !done && k < (int)arrlen(g_subst); k++)
+            done = g_subst[k].param == g_subst[j].param;
+        if (done) continue;
+        Subst was;
+        memset(&was, 0, sizeof(was));
+        was.param = g_subst[j].param;
+        was.owner = o;
+        was.none = true;
+        for (int k = env - 1; k >= 0; k--) {
+            if (g_subst[k].param != g_subst[j].param) continue;
+            was = g_subst[k];
+            break;
+        }
+        arrput(g_subst, was);
+    }
+}
+
+/* A place rooted at a parameter that stands for a place: under that place. */
+static void subst_place(Place *p) {
+    if (!g_subst) return;
+    const Subst *s = subst_of(p->root);
+    if (!s || s->fn || s->place.depth + p->depth > PLACE_MAX) return;
+    Place n = s->place;
+    for (int i = 0; i < p->depth; i++) n.path[n.depth++] = p->path[i];
+    if (p->stored > 0) n.stored = s->place.depth + p->stored;
+    n.through_shared = n.through_shared || p->through_shared;
+    if (s->place.depth == 0 && !s->view) n.root_is_list_handle = p->root_is_list_handle;
+    *p = n;
+}
+
+/* The parameters of `lambda` stand for the places of the arguments of
+ * `call`, written in `decl`, from here on; how many (subst_push). */
+static int subst_args_push(const Iron_Node *decl, const Iron_Node *lambda, const Iron_Node *call,
+                           int env);
+
+static void subst_note(Iron_BorrowFunc *fn) {
+    if (g_subst_label && g_subst_span.line != 0)
+        iron_borrow_note_step(fn, "related", g_subst_span, g_subst_label);
+}
+
+/* Every report of this file says where the lambda it is in was run. */
+#define iron_borrow_violation_labeled(fn, ...) \
+    (subst_note(fn), (iron_borrow_violation_labeled)(fn, __VA_ARGS__))
+#define iron_borrow_violation_always(fn, ...) \
+    (subst_note(fn), (iron_borrow_violation_always)(fn, __VA_ARGS__))
+#define iron_borrow_violation(fn, ...) \
+    (subst_note(fn), (iron_borrow_violation)(fn, __VA_ARGS__))
+
 /* `x`, `x.a.b`, `x.a[i].b`: a binding, fields of objects stored in place
  * and elements of lists stored in place. False for anything else, and for
  * a path that goes through a pointer or an `rc` handle after the first
@@ -901,6 +1113,7 @@ static bool place_of(const Iron_Node *e, Place *out) {
         out->through_shared = true;
         if (out->stored < depth - 1 - crossed) out->stored = depth - 1 - crossed;
     }
+    subst_place(out);
     return true;
 }
 
@@ -974,6 +1187,10 @@ static _Thread_local char **g_behind_names;
 /* The globals whose initializer names a function that is not to be kept
  * (global_keeps, #2666): the function, or NULL. */
 static _Thread_local struct { const Iron_Node *key; const Iron_Node *value; } *g_global_keeps;
+/* For each function, the parameters of its lambdas whose every run is
+ * read with places (lambda_param_seen, #2677). */
+typedef struct { const Iron_Node *key; NodeSet *value; } SeenSlot;
+static _Thread_local SeenSlot *g_seen_params;
 
 static const Iron_Type *rc_object(const Iron_Type *t) {
     while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
@@ -1224,10 +1441,26 @@ static const Iron_Type *root_object(const Place *p) {
  * A `var` parameter is the caller's variable: the function, a function it
  * gives it to, or one that writes the variable by name may point it at any
  * object, so nothing is known of it. */
+static bool lambda_param_seen(const Iron_Node *decl, const Iron_Node *param);
+static bool lambda_param_given(const Iron_Node *decl, const Iron_Node *param);
+/* Above zero while the effects of a function are listed for its callers
+ * (function_effects). */
+static _Thread_local int g_listing_effects;
+
 static HandleKnown handle_now(const Place *p) {
     if (p->behind) return HANDLE_UNKNOWN;
     HandleKnown k = handle_known(p->root, g_reading);
     const Iron_Node *d = p->root ? p->root->decl_node : NULL;
+    /* The parameter of a lambda whose every run is read with the places it
+     * is run with (#2677): those readings say what it is, as the callers do
+     * for a parameter of the function. Not in a reading where it stands
+     * for an argument that is no place the function names. */
+    if (k == HANDLE_UNKNOWN && d && d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var &&
+        lambda_param_seen(g_reading, d)) {
+        for (int i = (int)arrlen(g_subst) - 1; i >= 0; i--)
+            if (g_subst[i].param == d) return g_subst[i].none ? HANDLE_UNKNOWN : HANDLE_PARAM;
+        return HANDLE_PARAM;
+    }
     if (k == HANDLE_PARAM && d && d->kind == IRON_NODE_PARAM && ((const Iron_Param *)d)->is_var)
         return HANDLE_UNKNOWN;
     return k;
@@ -1448,7 +1681,7 @@ static const Iron_Node *callee_decl(Structural *c, const Iron_Node *call, Iron_N
  * as an argument can be followed. */
 static const Iron_FuncDecl *direct_callee(const Iron_CallExpr *ce) {
     if (ce->desugared || !ce->callee || ce->callee->kind != IRON_NODE_IDENT) return NULL;
-    const Iron_Node *d = iron_borrow_function_value(ce->callee);
+    const Iron_Node *d = function_value(ce->callee);
     if (!d || d->kind != IRON_NODE_FUNC_DECL) return NULL;
     const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
     return fd->body && fd->param_count == ce->arg_count ? fd : NULL;
@@ -1458,13 +1691,21 @@ static const Iron_FuncDecl *direct_callee(const Iron_CallExpr *ce) {
  * a `val` the call names is bound to. */
 static const Iron_Node *target_of(const Iron_BorrowSummaries *table, const Iron_Node *n) {
     const Iron_Node *d = iron_borrow_call_target(table, n);
-    return d ? d : iron_borrow_bound_callee(n);
+    if (!d) d = iron_borrow_bound_callee(n);
+    if (d || !g_subst || n->kind != IRON_NODE_CALL) return d;
+    /* `q(x)` with `q` a parameter of a lambda that stands for a function
+     * by name: a call of that function (#2677). */
+    const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+    if (ce->desugared || !ce->callee || ce->callee->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Node *f = function_value(ce->callee);
+    return f && f->kind == IRON_NODE_FUNC_DECL && f != iron_borrow_function_value(ce->callee)
+               ? f : NULL;
 }
 
 /* Is `e` the function parameter `fparam`, by its name or by a `val` bound
  * to it (`val g = f`)? */
 static bool is_fparam(const Iron_Node *e, const Iron_Node *fparam) {
-    return e && e->kind == IRON_NODE_IDENT && fparam && iron_borrow_function_value(e) == fparam;
+    return e && e->kind == IRON_NODE_IDENT && fparam && function_value(e) == fparam;
 }
 
 /* A lambda bound to a `val` runs where the name is called, and where the
@@ -1475,9 +1716,19 @@ static bool is_fparam(const Iron_Node *e, const Iron_Node *fparam) {
  * (the loops around the call, the holds). A lambda is read again only
  * under something else: one that calls another twice, and that one a
  * third twice, is read once each and not once for every path. */
-static bool bound_enter(BoundWalk *b, const Iron_Node *lambda, const void *ctx, size_t size) {
+#define BOUND_DEPTH_MAX 64
+/* (No program of the repository needs more than 60.) */
+#define READINGS_MAX 2000
+
+/* `again`: the reading is one with arguments (#2677), and the lambda may be
+ * entered while it is read, with other arguments: `h(func(x) { h(g, x) },
+ * b)`. A lambda cannot name itself and a name is in scope only after its
+ * `val`, so such readings end; one under the same arguments is in `seen`. */
+static bool bound_enter_at(BoundWalk *b, const Iron_Node *lambda, const void *ctx, size_t size,
+                           bool again) {
     if (!lambda || !((const Iron_LambdaExpr *)lambda)->body) return false;
-    for (int i = 0; i < (int)arrlen(b->active); i++)
+    if (arrlen(b->active) >= BOUND_DEPTH_MAX) return false;
+    for (int i = 0; !again && i < (int)arrlen(b->active); i++)
         if (b->active[i] == lambda) return false;
     for (int i = 0; i < (int)arrlen(b->seen); i++)
         if (b->seen[i].lambda == lambda && b->seen[i].size == size &&
@@ -1492,6 +1743,10 @@ static bool bound_enter(BoundWalk *b, const Iron_Node *lambda, const void *ctx, 
     arrput(b->seen, seen);
     arrput(b->active, lambda);
     return true;
+}
+
+static bool bound_enter(BoundWalk *b, const Iron_Node *lambda, const void *ctx, size_t size) {
+    return bound_enter_at(b, lambda, ctx, size, false);
 }
 
 static void bound_leave(BoundWalk *b) {
@@ -2125,7 +2380,7 @@ static bool copy_scan_visit(Iron_Visitor *v, Iron_Node *n) {
         }
         /* A lambda bound to a `val` runs where the name is called or given
          * to a callee: its body is read as code of this place. */
-        const Iron_Node *lambda = iron_borrow_bound_lambda(n);
+        const Iron_Node *lambda = bound_lambda(n);
         bool seen = false;
         for (int i = 0; lambda && i < (int)arrlen(x->lambdas); i++)
             if (x->lambdas[i] == lambda) seen = true;
@@ -2202,6 +2457,9 @@ void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
     iron_borrow_operand_forget();
     hmfree(g_global_keeps);
     g_global_keeps = NULL;
+    for (int i = 0; i < (int)hmlen(g_seen_params); i++) hmfree(g_seen_params[i].value);
+    hmfree(g_seen_params);
+    g_seen_params = NULL;
     global_loops_forget();
     global_copies_forget();
     view_vars_forget();
@@ -2378,6 +2636,24 @@ static bool effect_root_named(const Place *place, const Iron_Node *decl, Effect 
      * have behind a handle of theirs. */
     bool local = !(d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global) &&
                  !(d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global);
+    /* The parameter of a lambda whose every run is read with the places it
+     * is run with (#2677): where the lambda is written it stands for
+     * nothing the callers have, and each of those readings names what it
+     * stands for (handle_now). Not in a reading where it stands for an
+     * argument that is no place; and not in the list of what the function
+     * changes for its callers when the lambda is given to a function:
+     * the reading with the places that function calls it with compares
+     * the views held in this function, and leaves no effect in that list
+     * (`func w(o) { ap1(func(k) { k.more() }, o) }` changes behind some
+     * handle, as `ap1(grow, o)` does, #2646). */
+    if (local && place->object && d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var &&
+        handle_known(sym, decl) == HANDLE_UNKNOWN && lambda_param_seen(decl, d) &&
+        !(g_listing_effects > 0 && lambda_param_given(decl, d))) {
+        bool none = false;
+        for (int i = (int)arrlen(g_subst) - 1; i >= 0; i--)
+            if (g_subst[i].param == d) { none = g_subst[i].none; break; }
+        if (!none) return false;
+    }
     if (local && place->object && handle_known(sym, decl) == HANDLE_UNKNOWN) {
         e->root = ROOT_BEHIND;
         e->behind = place->object;
@@ -2712,7 +2988,7 @@ static void lambdas_run_by(const Iron_BorrowSummaries *table, const Iron_Node *c
 static void bound_lambdas_run_by(const Iron_BorrowSummaries *table, const Iron_Node *call,
                                  const Iron_Node ***out) {
     if (call->kind == IRON_NODE_CALL && !((const Iron_CallExpr *)call)->desugared) {
-        const Iron_Node *l = iron_borrow_called_lambda(((const Iron_CallExpr *)call)->callee);
+        const Iron_Node *l = called_lambda(((const Iron_CallExpr *)call)->callee);
         if (l) arrput(*out, l);
     }
     if (call->kind != IRON_NODE_CALL && call->kind != IRON_NODE_METHOD_CALL) return;
@@ -2725,7 +3001,7 @@ static void bound_lambdas_run_by(const Iron_BorrowSummaries *table, const Iron_N
     call_args(call, &receiver, &args, &arg_count);
     if (count - recv != arg_count) return;
     for (int i = 0; i < arg_count; i++) {
-        const Iron_Node *l = iron_borrow_bound_lambda(args[i]);
+        const Iron_Node *l = bound_lambda(args[i]);
         if (l && param_called(table, callee, recv + i)) arrput(*out, l);
     }
 }
@@ -2762,7 +3038,7 @@ static void named_function_effects(EffectWalk *w, const Iron_Node *call) {
     if (count - recv != arg_count) return;
     for (int i = 0; i < arg_count; i++) {
         const Iron_Node *fn = args[i] && args[i]->kind == IRON_NODE_IDENT
-                                  ? iron_borrow_function_value(args[i]) : NULL;
+                                  ? function_value(args[i]) : NULL;
         if (!fn || fn->kind != IRON_NODE_FUNC_DECL || fn == w->decl ||
             !param_called(g_effect_summaries, callee, recv + i))
             continue;
@@ -2951,7 +3227,7 @@ static bool value_call_in(const Iron_BorrowSummaries *table, const Iron_Node *ca
     if (ce->callee->kind == IRON_NODE_LAMBDA) return false;
     const Iron_Type *t = expr_type(ce->callee);
     if (!t || t->kind != IRON_TYPE_FUNC) return false;
-    const Iron_Node *d = iron_borrow_function_value(ce->callee);
+    const Iron_Node *d = function_value(ce->callee);
     return !d || d->kind == IRON_NODE_PARAM;
 }
 
@@ -3061,7 +3337,7 @@ static void value_call_effects(EffectWalk *w, Iron_Visitor *v, const Iron_Node *
             hmput(w->run_by_value, a, 1);
             continue;
         }
-        const Iron_Node *bound = iron_borrow_bound_lambda(a);
+        const Iron_Node *bound = bound_lambda(a);
         if (bound) {
             if (!bound_enter(&w->bound, bound, NULL, 0)) continue;
             w->replay++;
@@ -3072,7 +3348,7 @@ static void value_call_effects(EffectWalk *w, Iron_Visitor *v, const Iron_Node *
             bound_leave(&w->bound);
             continue;
         }
-        const Iron_Node *fn = a->kind == IRON_NODE_IDENT ? iron_borrow_function_value(a) : NULL;
+        const Iron_Node *fn = a->kind == IRON_NODE_IDENT ? function_value(a) : NULL;
         if (!fn || fn->kind != IRON_NODE_FUNC_DECL || fn == w->decl) continue;
         for (int list = 0; list < 2; list++) {
             const Effect *theirs = list == 0 ? effects_of(fn) : routed_of(fn);
@@ -3108,7 +3384,7 @@ static void listed_run_effects(EffectWalk *w, Iron_Visitor *v, const Iron_Node *
             hmput(w->run_by_value, a, 1);
             continue;
         }
-        const Iron_Node *bound = iron_borrow_bound_lambda(a);
+        const Iron_Node *bound = bound_lambda(a);
         if (bound) {
             if (!bound_enter(&w->bound, bound, NULL, 0)) continue;
             w->replay++;
@@ -3119,7 +3395,7 @@ static void listed_run_effects(EffectWalk *w, Iron_Visitor *v, const Iron_Node *
             bound_leave(&w->bound);
             continue;
         }
-        const Iron_Node *fn = a->kind == IRON_NODE_IDENT ? iron_borrow_function_value(a) : NULL;
+        const Iron_Node *fn = a->kind == IRON_NODE_IDENT ? function_value(a) : NULL;
         if (!fn || fn->kind != IRON_NODE_FUNC_DECL || fn == w->decl) continue;
         for (int list = 0; list < 2; list++) {
             const Effect *theirs = list == 0 ? effects_of(fn) : routed_of(fn);
@@ -3273,7 +3549,29 @@ static void effect_site(void *ctx, Iron_Node *n) {
     /* A lambda bound to a `val` that this call runs: its body is the
      * function's, here (#1763). */
     w->replay++;
-    bound_lambdas_walk(g_effect_summaries, n, v, &w->bound, NULL, 0);
+    /* Called by its name with arguments that are places: what it changes
+     * behind a parameter it changes behind the argument (#2677). Read once
+     * for each set of places. */
+    const Iron_Node *called = n->kind == IRON_NODE_CALL && !((const Iron_CallExpr *)n)->desugared
+                                  ? bound_lambda(((const Iron_CallExpr *)n)->callee)
+                                  : NULL;
+    if (called && ((const Iron_LambdaExpr *)called)->body) {
+        int had = (int)arrlen(g_subst);
+        int env = lambda_env_of(((const Iron_CallExpr *)n)->callee);
+        int pushed = subst_args_push(w->decl, called, n, env);
+        Subst *mine = pushed > 0 ? subst_seen_by(called) : NULL;
+        if (pushed > 0 &&
+            bound_enter_at(&w->bound, called, mine, (size_t)arrlen(mine) * sizeof(Subst), true)) {
+            iron_ast_walk(((const Iron_LambdaExpr *)called)->body, v);
+            bound_leave(&w->bound);
+        }
+        arrfree(mine);
+        arrsetlen(g_subst, had);
+    }
+    /* (Inside such a reading a lambda is read again: what it changes behind
+     * a parameter of the lambda around it is behind another place.) */
+    bound_lambdas_walk(g_effect_summaries, n, v, &w->bound, g_subst,
+                       (size_t)arrlen(g_subst) * sizeof(Subst));
     w->replay--;
     named_function_effects(w, n);
     if (n->kind == IRON_NODE_METHOD_CALL) {
@@ -3549,12 +3847,18 @@ static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes
      * that handle is no root of this function, lambda_givens.) */
     const Place *beside_place = g_beside_place;
     g_beside_place = NULL;
+    /* (Nor do the parameters of a lambda stand for places, #2677.) */
+    Subst *subst = g_subst;
+    g_subst = NULL;
     collect_keeps(&w, body);
     Iron_Visitor v = { &w, effect_visit, effect_leave };
     /* (Another function than the one a site is being read in.) */
     PickScope scope = picks_off();
+    g_listing_effects++;
     iron_ast_walk(body, &v);
+    g_listing_effects--;
     picks_on(scope);
+    g_subst = subst;
     g_beside_place = beside_place;
     bound_free(&w.bound);
     arrfree(w.keeps);
@@ -4616,7 +4920,11 @@ typedef enum {
     CARG_NONE,    /* nothing a clash is placed under */
     CARG_PLACE,   /* a place: one the callers name (`at`), or one of the function's own */
     CARG_FN,      /* a function by name */
-    CARG_PARAM    /* what the function was given for params[param] */
+    CARG_PARAM,   /* what the function was given for params[param] */
+    /* A lambda written in the function walked (at the call, or bound to a
+     * `val`): `fn`. Only in an argument as the function walked has it (Av),
+     * never in a record: no other function reads its body (#2677). */
+    CARG_LAMBDA
 } CallArgKind;
 
 typedef struct {
@@ -4845,7 +5153,7 @@ static bool called_scan_visit(Iron_Visitor *v, Iron_Node *n) {
         if (!vd->is_global && vd->init && vd->init->kind == IRON_NODE_LAMBDA)
             hmput(s->bound, (const Iron_Node *)vd->init, 1);
     } else if (n->kind == IRON_NODE_IDENT && hmgeti(s->callees, (const Iron_Node *)n) < 0) {
-        const Iron_Node *l = iron_borrow_bound_lambda(n);
+        const Iron_Node *l = bound_lambda(n);
         if (l) hmput(s->escapes, l, 1);
     }
     return true;
@@ -4987,7 +5295,7 @@ static bool view_argument_hold(const Iron_Node *e, Hold *h);
 static int fn_param_index(const Iron_Node *decl, const Iron_Node *e) {
     const Iron_Type *t = e ? expr_type(e) : NULL;
     if (!t || t->kind != IRON_TYPE_FUNC) return -1;
-    const Iron_Node *d = iron_borrow_function_value(e);
+    const Iron_Node *d = function_value(e);
     if (!d || d->kind != IRON_NODE_PARAM) return -1;
     Iron_Node **params, *body;
     int count, recv;
@@ -5531,7 +5839,89 @@ static const char *view_hint(const Hold *h) { return h->lent ? VIEW_LENT_HINT : 
  * have changed every place it can reach, which is every place but a local
  * of the function that nothing else refers to. */
 
+static bool is_function_type(const Iron_Type *t);
+
+static bool effect_or_lambda(const Iron_Node *f) {
+    return f->kind == IRON_NODE_LAMBDA || f->kind == IRON_NODE_FUNC_DECL ||
+           f->kind == IRON_NODE_METHOD_DECL;
+}
+
+/* A function by name that is called in a lambda read with its arguments
+ * and given a parameter of the lambda that stands for a function: does the
+ * call run a function value nothing shows? The list of the callee says
+ * which of its parameters it runs (IRON_OPW_UNKNOWN with the index), as a
+ * caller in a function with a name is answered: one that is given a
+ * function with a name, a lambda, or a function parameter of the function
+ * walked (which its callers fill) runs what is known; a parameter the
+ * callee never runs is not asked. */
+static bool named_runs_unknown(Structural *c, const Iron_Node *f, Iron_Node **args,
+                               int arg_count) {
+    const Iron_OperandWrite *ws = iron_borrow_structural_writes_of(f);
+    Iron_Node **params, *body;
+    int count, recv;
+    decl_params(f, &params, &count, &recv, &body);
+    for (int i = 0; i < (int)arrlen(ws); i++) {
+        if (ws[i].kind != IRON_OPW_UNKNOWN) continue;
+        if (ws[i].index < recv || ws[i].index >= count || count - recv != arg_count) return true;
+        const Iron_Node *a = args[ws[i].index - recv];
+        if (!a) return true;
+        if (a->kind == IRON_NODE_LAMBDA || !is_function_type(expr_type(a))) continue;
+        const Iron_Node *g = function_value(a);
+        if (!g) return true;
+        if (g->kind == IRON_NODE_LAMBDA) continue;
+        if (g->kind == IRON_NODE_FUNC_DECL) {
+            if (iron_borrow_operand_function_runs_unknown(c->summaries, g)) return true;
+            continue;
+        }
+        if (fn_param_index(c->decl, a) >= 0) continue;
+        return true;
+    }
+    return false;
+}
+
 static bool runs_unknown(Structural *c, const Iron_Node *n) {
+    /* A call of a function parameter of a lambda that is read with its
+     * arguments (#2677): the parameter stands for a function whose body is
+     * read, and the call runs what that function runs. */
+    if (g_subst && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL)) {
+        const Iron_Node *f = NULL, *receiver = NULL;
+        Iron_Node **args;
+        int arg_count;
+        bool stands = false, known = true;
+        call_args(n, &receiver, &args, &arg_count);
+        if (n->kind == IRON_NODE_CALL) {
+            const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+            const Iron_Node *raw = !ce->desugared && ce->callee &&
+                                           ce->callee->kind == IRON_NODE_IDENT
+                                       ? iron_borrow_function_value(ce->callee) : NULL;
+            f = raw && raw->kind == IRON_NODE_PARAM ? function_value(ce->callee) : NULL;
+            if (f && f != raw && (f->kind == IRON_NODE_FUNC_DECL || f->kind == IRON_NODE_LAMBDA))
+                stands = true;
+            /* (For a function parameter of the function walked the call is
+             * that parameter's, which the callers fill.) */
+            else if (f && f != raw && fn_param_index(c->decl, ce->callee) >= 0)
+                return false;
+            else
+                f = NULL;
+        }
+        /* (Or a function by name that is given such a parameter.) */
+        bool named = !f;
+        if (!f) f = target_of(c->summaries, n);
+        for (int i = 0; i < arg_count; i++) {
+            const Iron_Node *a = args[i];
+            if (!a || !is_function_type(expr_type(a)) || a->kind == IRON_NODE_LAMBDA) continue;
+            const Iron_Node *g = function_value(a);
+            stands = stands || g != iron_borrow_function_value(a);
+            known = known && g && ((g->kind == IRON_NODE_FUNC_DECL &&
+                                    !iron_borrow_operand_function_runs_unknown(c->summaries, g)) ||
+                                   g->kind == IRON_NODE_LAMBDA);
+        }
+        if (stands && named && f && f->kind != IRON_NODE_LAMBDA && effect_or_lambda(f))
+            return named_runs_unknown(c, f, args, arg_count);
+        if (stands && known && f && effect_or_lambda(f))
+            return f->kind != IRON_NODE_LAMBDA &&
+                   iron_borrow_operand_function_runs_unknown(c->summaries, f);
+    }
     ptrdiff_t at = hmgeti(c->unknown_runs, n);
     if (at >= 0) return c->unknown_runs[at].value == 1;
     bool runs = iron_borrow_operand_runs_unknown(c->summaries, c->decl, (Iron_Node *)n);
@@ -5944,7 +6334,7 @@ static bool clash_runs(Structural *c, const Iron_Node *call, const Iron_Node *ca
         clash_put(c->collect, &n);
         return false;
     }
-    const Iron_Node *fn = iron_borrow_function_value(arg);
+    const Iron_Node *fn = function_value(arg);
     if (!fn) {
         /* A function value read out of storage: what it changes, and what
          * it does with a view it is given, is not known. */
@@ -6210,6 +6600,8 @@ static bool value_change_met(Structural *c, const Iron_Node *call, const Iron_No
 static bool runs_on_temporary(Structural *c, const Iron_Node *call, const Iron_Node *callee,
                               const Clash *k);
 
+static const Iron_Node *local_lambda(const Iron_Node *a);
+
 static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *callee) {
     bool handed = c->collect;
     bool any = true;
@@ -6219,7 +6611,8 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
         const Iron_Node *receiver;
         any = false;
         call_args(call, &receiver, &args, &arg_count);
-        for (int i = 0; !any && i < arg_count; i++) any = views_given_for(c, args[i]) != NULL;
+        for (int i = 0; !any && i < arg_count; i++)
+            any = views_given_for(c, args[i]) != NULL || local_lambda(args[i]) != NULL;
         if (!any) {
             /* What the call changes through a function it gives, or lets a
              * function this one was given change (#2666): against the views
@@ -6396,7 +6789,7 @@ static bool given_scan_visit(Iron_Visitor *v, Iron_Node *n) {
         if (mine >= 0 && !known) arrput(s->params, mine);
         /* A lambda bound to a `val`, called by that name or handed on: it
          * may run here, and what its body names and runs this lambda does. */
-        const Iron_Node *bound = mine >= 0 ? NULL : iron_borrow_bound_lambda(n);
+        const Iron_Node *bound = mine >= 0 ? NULL : bound_lambda(n);
         if (bound && bound->kind == IRON_NODE_LAMBDA && bound != s->lambda) {
             bool seen = false;
             for (int i = 0; !seen && i < (int)arrlen(s->bound); i++) seen = s->bound[i] == bound;
@@ -6411,7 +6804,7 @@ static bool given_scan_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_CALL) {
         /* A parameter of the lambda itself: whoever runs the lambda gave
          * it, and answers for what it holds meanwhile. */
-        const Iron_Node *d = iron_borrow_function_value(((const Iron_CallExpr *)n)->callee);
+        const Iron_Node *d = function_value(((const Iron_CallExpr *)n)->callee);
         const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)s->lambda;
         for (int i = 0; d && i < le->param_count; i++)
             if (le->params[i] == d) return true;
@@ -6514,7 +6907,7 @@ static void lambda_givens(Structural *c, const Iron_Node *lambda, const Place *b
  * to `out` (stb_ds). */
 static void givens_beside(Structural *c, const Iron_Node *a, const Place *beside, Given **out) {
     if (!a) return;
-    const Iron_Node *lambda = a->kind == IRON_NODE_LAMBDA ? a : iron_borrow_bound_lambda(a);
+    const Iron_Node *lambda = a->kind == IRON_NODE_LAMBDA ? a : bound_lambda(a);
     if (lambda) {
         lambda_givens(c, lambda, beside, out);
         return;
@@ -6523,7 +6916,7 @@ static void givens_beside(Structural *c, const Iron_Node *a, const Place *beside
     Given g;
     memset(&g, 0, sizeof(g));
     int mine = fn_param_index(c->decl, a);
-    const Iron_Node *fn = mine >= 0 ? NULL : iron_borrow_function_value(a);
+    const Iron_Node *fn = mine >= 0 ? NULL : function_value(a);
     if (mine >= 0) {
         g.kind = GIVEN_PARAM;
         g.param = mine;
@@ -7556,12 +7949,12 @@ static bool given_placed(Structural *c, const Iron_Node *call, const Iron_Node *
         const Iron_Node *arg = at >= 0 && at < arg_count ? args[at] : NULL;
         if (!arg) { arrfree(given); return false; }
         /* A lambda answers for itself. */
-        if (arg->kind == IRON_NODE_LAMBDA || iron_borrow_bound_lambda(arg)) {
+        if (arg->kind == IRON_NODE_LAMBDA || bound_lambda(arg)) {
             arrfree(given);
             return false;
         }
         param = fn_param_index(c->decl, arg);
-        const Iron_Node *d = param >= 0 ? NULL : iron_borrow_function_value(arg);
+        const Iron_Node *d = param >= 0 ? NULL : function_value(arg);
         if (param >= 0) {
             kind = HOLDER_PARAM;
         } else if (d && d->kind == IRON_NODE_FUNC_DECL) {
@@ -7824,6 +8217,14 @@ static bool view_source_hold_at(const Iron_Node *src, Hold *h, bool behind) {
         /* A view parameter (view_origin_of ends at nothing else). */
         if (src->kind != IRON_NODE_IDENT || !place_of(src, &h->place)) return false;
         h->view_of = VIEW_OF_PARAM;
+        /* The view parameter of a lambda that is read with its arguments:
+         * the view it was given (#2677). */
+        const Subst *is = g_subst ? subst_of(((const Iron_Ident *)src)->resolved_sym) : NULL;
+        if (is && is->view && !is->fn) {
+            h->view_of = is->view_of;
+            h->owns = is->owns;
+            h->elem = is->elem;
+        }
         return true;
     }
     if (!place_of(src, &h->place) && !(behind && behind_of(src, &h->place))) return false;
@@ -7907,6 +8308,7 @@ static bool is_call_node(const Iron_Node *n) {
  * its value; the second walk then compares what they change. For a call of
  * a function the code names the answer is the one that walk gives. */
 static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h);
+static bool lambda_root(const Structural *c, const Place *place);
 
 /* ── A view of a part of an element of a view that has no one name (#2721) ── */
 
@@ -8168,6 +8570,23 @@ static const Hold *view_holds_read(Structural *c, const Iron_Node *origin) {
  * `*made` is set when the result is an stb_ds array to free. */
 static const Hold *view_holds_of(Structural *c, const Iron_Node *origin, int *count, bool *made) {
     *made = false;
+    /* The view parameter of a lambda that is read with its arguments is the
+     * view it is given there, and nothing where no such reading is made
+     * (#2677). */
+    for (int i = (int)arrlen(g_subst) - 1; i >= 0; i--) {
+        if (g_subst[i].param != origin) continue;
+        if (g_subst[i].none || !g_subst[i].view) break;
+        static _Thread_local Hold given_view;
+        memset(&given_view, 0, sizeof(given_view));
+        given_view.kind = HOLD_VIEW;
+        given_view.place = g_subst[i].place;
+        given_view.view_of = g_subst[i].view_of;
+        given_view.owns = g_subst[i].owns;
+        given_view.elem = g_subst[i].elem;
+        given_view.span = g_subst[i].span;
+        *count = 1;
+        return &given_view;
+    }
     ptrdiff_t at = hmlen(c->lambda_views) ? hmgeti(c->lambda_views, origin) : -1;
     if (at >= 0) {
         *count = (int)arrlen(c->lambda_views[at].value);
@@ -8306,8 +8725,8 @@ static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h) {
     const Iron_Node *receiver = NULL;
     call_args(n, &receiver, &args, &arg_count);
     for (int i = 0; i < arg_count; i++)
-        if (args[i] && (lambda_given(args[i]) || iron_borrow_function_value(args[i]))) return true;
-    if (n->kind == IRON_NODE_CALL && iron_borrow_called_lambda(((const Iron_CallExpr *)n)->callee))
+        if (args[i] && (lambda_given(args[i]) || function_value(args[i]))) return true;
+    if (n->kind == IRON_NODE_CALL && called_lambda(((const Iron_CallExpr *)n)->callee))
         return true;
     /* A function this function was given, run here or handed to a callee:
      * what it changes the callers know (Clash.runs). */
@@ -8355,6 +8774,11 @@ static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h) {
         Effect a, b;
         if (c->collect && !e->handle && !same_root(&place, &h->place) &&
             place_effect(&h->place, c->decl, &a) && place_effect(&place, c->decl, &b))
+            return true;
+        /* Two roots of which one is a parameter of a lambda: one place where
+         * the lambda is run with it (#2677). The second walk says. */
+        if (!e->handle && !same_root(&place, &h->place) &&
+            (lambda_root(c, &place) || lambda_root(c, &h->place)))
             return true;
     }
     /* What it changes through a function it gives by name (Clash.changed). */
@@ -8488,6 +8912,8 @@ static void views_live_at(Structural *c, const Iron_Node *n, Hold **holds) {
     for (int i = 0; i < (int)arrlen(held); i++) {
         Hold h = held[i];
         h.lambda_depth = c->lambda_depth;
+        /* (The flow named it before any lambda was read with its arguments.) */
+        subst_place(&h.place);
         arrput(*holds, h);
     }
 }
@@ -8727,6 +9153,23 @@ static void report_view_change(Structural *c, const Iron_Node *at, const Hold *h
                                   msg, NULL, hold->span, view_label(hold), view_hint(hold));
 }
 
+/* Is `place` rooted at a parameter of a lambda of the function walked that
+ * stands for a place where the lambda is run (subst_push)? */
+static bool lambda_root(const Structural *c, const Place *place) {
+    const Iron_Node *d = place->root ? place->root->decl_node : NULL;
+    if (!d || d->kind != IRON_NODE_PARAM) return false;
+    const Iron_Param *p = (const Iron_Param *)d;
+    if (!p->is_var && !is_handle(p->resolved_type) && !is_view(p->resolved_type) &&
+        !lends_builder(p->resolved_type, 0))
+        return false;
+    Iron_Node **params, *body;
+    int count, recv;
+    decl_params(c->decl, &params, &count, &recv, &body);
+    for (int i = 0; i < count; i++)
+        if (params[i] == d) return false;
+    return true;
+}
+
 /* A change of `place` was reached: is it held? `direct` when E0346 looks
  * at this kind of change. */
 static void changed(Structural *c, const Iron_Node *at, const Place *place, const Effect *how,
@@ -8742,7 +9185,9 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, cons
             c->probe_hit = view_hit(how, place, table, h) ||
                            (c->collect && !same_root(place, &h->place) &&
                             place_effect(&h->place, c->decl, &a) &&
-                            place_effect(place, c->decl, &b));
+                            place_effect(place, c->decl, &b)) ||
+                           (!same_root(place, &h->place) &&
+                            (lambda_root(c, place) || lambda_root(c, &h->place)));
         }
         return;
     }
@@ -9406,8 +9851,10 @@ typedef struct Av {
     ViewOf           view_of;
     bool             owns;
     const Iron_Type *elem;
-    const Iron_Node *fn;
+    const Iron_Node *fn;       /* CARG_FN; CARG_LAMBDA: the lambda */
     int              param;    /* CARG_PARAM: params[param] of the function walked */
+    Iron_Span        span;     /* of the argument, when it is written here */
+    int              env;      /* CARG_LAMBDA: lambda_env_of() where it is given */
 } Av;
 
 /* A handle that is given where it is made or returned (`zp(grow, shared
@@ -9447,7 +9894,31 @@ static bool temp_place(const Iron_Node *a, const Iron_Type *t, Place *out) {
     return true;
 }
 
-static void av_of_arg(Structural *c, const Iron_Node *a, Av *out) {
+typedef struct PendingRun {
+    const Iron_Node *call;     /* the call of the function walked that is read */
+    const Iron_Node *lambda;
+    Av              *av;       /* malloc'd: what the lambda is called with */
+    int              n;
+    bool             done;
+    int              env;      /* of the lambda (Av.env) */
+} PendingRun;
+
+/* The lambda an argument is when its body is in the function walked: one
+ * written there, or the lambda a local `val` it names is bound to. */
+static const Iron_Node *local_lambda(const Iron_Node *a) {
+    if (!a) return NULL;
+    if (a->kind == IRON_NODE_LAMBDA) return a;
+    const Iron_Node *l = bound_lambda(a);
+    if (!l || a->kind != IRON_NODE_IDENT) return NULL;
+    /* (A parameter that stands for a lambda of the function walked.) */
+    if (!iron_borrow_bound_lambda(a)) return l;
+    const Iron_Symbol *sym = ((const Iron_Ident *)a)->resolved_sym;
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (!d || d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->is_global) return NULL;
+    return l;
+}
+
+static void av_of_arg(const Iron_Node *decl, const Iron_Node *a, Av *out) {
     memset(out, 0, sizeof(*out));
     if (a && a->kind == IRON_NODE_UNARY &&
         ((const Iron_UnaryExpr *)a)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
@@ -9455,10 +9926,19 @@ static void av_of_arg(Structural *c, const Iron_Node *a, Av *out) {
     if (!a) return;
     const Iron_Type *t = expr_type(a);
     out->type = t;
-    if (a->kind == IRON_NODE_LAMBDA || iron_borrow_bound_lambda(a)) return;
+    out->span = a->span;
+    if (a->kind == IRON_NODE_LAMBDA || bound_lambda(a)) {
+        const Iron_Node *lambda = local_lambda(a);
+        if (lambda) {
+            out->kind = CARG_LAMBDA;
+            out->fn = lambda;
+            out->env = lambda_env_of(a);
+        }
+        return;
+    }
     if (is_function_type(t)) {
-        int mine = fn_param_index(c->decl, a);
-        const Iron_Node *fn = mine >= 0 ? NULL : iron_borrow_function_value(a);
+        int mine = fn_param_index(decl, a);
+        const Iron_Node *fn = mine >= 0 ? NULL : function_value(a);
         if (mine >= 0) {
             out->kind = CARG_PARAM;
             out->param = mine;
@@ -9655,7 +10135,8 @@ static const CallRec *call_rec_from(Structural *c, const Av *av, int n) {
     for (int i = 0; i < n; i++) {
         CallArg *a = &args[i];
         memset(a, 0, sizeof(*a));
-        a->kind = av[i].kind;
+        /* (A lambda of the function walked is nothing its callers name.) */
+        a->kind = av[i].kind == CARG_LAMBDA ? CARG_NONE : av[i].kind;
         a->type = av[i].type;
         if (av[i].kind == CARG_FN) {
             a->fn = av[i].fn;
@@ -9712,6 +10193,7 @@ static void av_through(const CallArg *a, int recv, const Av *av, int n, const Av
     out->type = a->type;
     switch (a->kind) {
         case CARG_NONE:
+        case CARG_LAMBDA:   /* (never in a record) */
             return;
         case CARG_FN:
             out->kind = CARG_FN;
@@ -9719,7 +10201,8 @@ static void av_through(const CallArg *a, int recv, const Av *av, int n, const Av
             return;
         case CARG_PARAM:
             if (a->param - recv >= 0 && a->param - recv < n &&
-                (av[a->param - recv].kind == CARG_FN || av[a->param - recv].kind == CARG_PARAM))
+                (av[a->param - recv].kind == CARG_FN || av[a->param - recv].kind == CARG_PARAM ||
+                 av[a->param - recv].kind == CARG_LAMBDA))
                 *out = av[a->param - recv];
             return;
         case CARG_PLACE:
@@ -10202,7 +10685,8 @@ static bool call_record_meets(Structural *c, const Iron_Node *call, const Iron_N
     int at = k->runs - 1 - recv;
     if (count - recv != n || at < 0 || at >= n) return false;
     const Av *target = &av[at];
-    if (target->kind != CARG_FN && target->kind != CARG_PARAM) return false;
+    if (target->kind != CARG_FN && target->kind != CARG_PARAM && target->kind != CARG_LAMBDA)
+        return false;
     Av few[8], *next = few;
     if (rec->count > 8) {
         next = (Av *)malloc(sizeof(Av) * (size_t)rec->count);
@@ -10210,7 +10694,17 @@ static bool call_record_meets(Structural *c, const Iron_Node *call, const Iron_N
     }
     for (int i = 0; i < rec->count; i++) av_through(&rec->args[i], recv, av, n, self, &next[i]);
     bool reported = false;
-    if (k->held) {
+    if (target->kind == CARG_LAMBDA) {
+        /* A lambda of the function walked is called with these: its body is
+         * read with them (run_pending, #2677), under the views the call
+         * gives it (runs_holds). */
+        PendingRun run = { call, target->fn, NULL, rec->count, false, target->env };
+        run.av = (Av *)malloc(sizeof(Av) * (size_t)(rec->count > 0 ? rec->count : 1));
+        if (run.av) {
+            for (int i = 0; i < rec->count; i++) run.av[i] = next[i];
+            arrput(c->pending, run);
+        }
+    } else if (k->held) {
         /* `owner` reads a view of a place of its own after the call. */
         Av view;
         Hold h;
@@ -10261,10 +10755,10 @@ static Av *av_of_call(Structural *c, const Iron_Node *call, Av *self) {
     Av *av = NULL;
     for (int i = 0; i < arg_count; i++) {
         Av one;
-        av_of_arg(c, args[i], &one);
+        av_of_arg(c->decl, args[i], &one);
         arrput(av, one);
     }
-    av_of_arg(c, receiver, self);
+    av_of_arg(c->decl, receiver, self);
     return av;
 }
 
@@ -10961,7 +11455,7 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
     int given_count;
     const Iron_Node *given_receiver;
     call_args(call, &given_receiver, &given_args, &given_count);
-    const Iron_Node *fn = iron_borrow_function_value(given_args[i]);
+    const Iron_Node *fn = function_value(given_args[i]);
     if (!fn || fn->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)fn)->body) return;
     if (!param_called(c->summaries, decl, first + i)) {
         /* The callee hands it to a function value, which may run it: the
@@ -11104,20 +11598,169 @@ static void check_kept_body(Structural *c, Iron_Node *call, const Iron_BorrowSum
  * the argument names. */
 static const Iron_Node *lambda_given(const Iron_Node *arg) {
     if (!arg) return NULL;
-    return arg->kind == IRON_NODE_LAMBDA ? arg : iron_borrow_bound_lambda(arg);
+    return arg->kind == IRON_NODE_LAMBDA ? arg : bound_lambda(arg);
 }
 
 static bool walk_visit(Iron_Visitor *v, Iron_Node *n);
 static void walk_leave(Iron_Visitor *v, Iron_Node *n);
+
+static bool lambda_view_is(Structural *c, const Iron_Node *lambda, int gives, const Hold *h);
+
+/* The parameter of `s` stands for nothing from here on: said when a
+ * reading of the same lambda around this one has an entry for it. */
+static void subst_hide(Subst *s) {
+    for (int i = (int)arrlen(g_subst) - 1; i >= 0; i--) {
+        if (g_subst[i].param != s->param) continue;
+        if (!g_subst[i].none) {
+            s->none = true;
+            arrput(g_subst, *s);
+        }
+        return;
+    }
+}
+
+/* The parameters of `lambda` that stand for the places of the arguments
+ * `av` from here on (g_subst); how many. `label` is filled for a report. */
+static int subst_push(Structural *c, const Iron_Node *decl, const Iron_Node *lambda,
+                      const Av *av, int n, const Iron_Node *call, char *label,
+                      size_t label_size) {
+    const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)lambda;
+    (void)c;
+    if (!av || n != le->param_count) {
+        /* (Run with arguments no one says: its parameters stand for
+         * nothing, also where a reading around this one gave them some.) */
+        for (int i = 0; i < le->param_count; i++) {
+            Subst s;
+            memset(&s, 0, sizeof(s));
+            s.param = le->params[i];
+            s.owner = lambda;
+            if (s.param) subst_hide(&s);
+        }
+        return 0;
+    }
+    int pushed = 0;
+    size_t at = 0;
+    label[0] = '\0';
+    for (int i = 0; i < n; i++) {
+        const Iron_Param *p = le->params[i] && le->params[i]->kind == IRON_NODE_PARAM
+                                  ? (const Iron_Param *)le->params[i] : NULL;
+        if (!p) continue;
+        const Iron_Type *pt = p->resolved_type;
+        Subst s;
+        memset(&s, 0, sizeof(s));
+        s.param = le->params[i];
+        s.owner = lambda;
+        s.span = av[i].span.line != 0 ? av[i].span : call->span;
+        if (is_function_type(pt)) {
+            /* A function parameter stands for the function it is given. */
+            char who[200];
+            who[0] = '\0';
+            if (av[i].kind == CARG_FN) {
+                s.fn = av[i].fn;
+                callee_text(s.fn, who, sizeof(who));
+            } else if (av[i].kind == CARG_LAMBDA) {
+                s.fn = av[i].fn;
+                s.env = av[i].env;
+                snprintf(who, sizeof(who), "the lambda of line %u", (unsigned)s.fn->span.line);
+            } else if (av[i].kind == CARG_PARAM) {
+                Iron_Node **params, *body;
+                int count, recv;
+                decl_params(decl, &params, &count, &recv, &body);
+                if (av[i].param >= 0 && av[i].param < count && params[av[i].param] &&
+                    params[av[i].param]->kind == IRON_NODE_PARAM) {
+                    s.fn = params[av[i].param];
+                    snprintf(who, sizeof(who), "%s",
+                             ((const Iron_Param *)s.fn)->name ? ((const Iron_Param *)s.fn)->name
+                                                              : "?");
+                }
+            }
+            if (!s.fn) {
+                subst_hide(&s);
+                continue;
+            }
+            arrput(g_subst, s);
+            if (pushed == 0) {
+                const char *file = call->span.filename ? call->span.filename : "";
+                const char *slash = strrchr(file, '/');
+                at = (size_t)snprintf(label, label_size, "the lambda runs at %s:%u, where ",
+                                      slash ? slash + 1 : file, (unsigned)call->span.line);
+            }
+            if (at < label_size)
+                at += (size_t)snprintf(label + at, label_size - at, "%s`%s` is %s%s%s",
+                                       pushed == 0 ? "" : ", ", p->name ? p->name : "?",
+                                       av[i].kind == CARG_LAMBDA ? "" : "`", who,
+                                       av[i].kind == CARG_LAMBDA ? "" : "`");
+            pushed++;
+            continue;
+        }
+        if (av[i].kind != CARG_PLACE || av[i].far ||
+            (av[i].view ? !is_view(pt)
+                        : !(p->is_var || is_handle(pt) || lends_builder(pt, 0)))) {
+            if (is_handle(pt)) {
+                /* A handle parameter that is run with a handle of no name
+                 * (read out of a field or an element, the result of a
+                 * call): in this reading it may be any handle of its type
+                 * (handle_now, #2646), and the reading is made. */
+                s.none = true;
+                arrput(g_subst, s);
+                pushed++;
+            } else {
+                subst_hide(&s);
+            }
+            continue;
+        }
+        s.place = av[i].place;
+        s.view = av[i].view;
+        s.view_of = av[i].view_of;
+        s.owns = av[i].owns;
+        s.elem = av[i].elem;
+        arrput(g_subst, s);
+        char name[160];
+        place_text(&s.place, name, sizeof(name));
+        if (pushed == 0) {
+            const char *file = call->span.filename ? call->span.filename : "";
+            const char *slash = strrchr(file, '/');
+            at = (size_t)snprintf(label, label_size, "the lambda runs at %s:%u, where ",
+                                  slash ? slash + 1 : file, (unsigned)call->span.line);
+        }
+        if (at < label_size)
+            at += (size_t)snprintf(label + at, label_size - at, "%s`%s` is %s`%s`",
+                                   pushed == 0 ? "" : ", ", p->name ? p->name : "?",
+                                   s.view ? "a view of " : "", name);
+        pushed++;
+    }
+    return pushed;
+}
+
+static int subst_args_push(const Iron_Node *decl, const Iron_Node *lambda, const Iron_Node *call,
+                           int env) {
+    Iron_Node **args;
+    int arg_count;
+    const Iron_Node *receiver = NULL;
+    char label[8];
+    call_args(call, &receiver, &args, &arg_count);
+    Av few[8], *av = arg_count > 8 ? (Av *)malloc(sizeof(Av) * (size_t)arg_count) : few;
+    if (!av) return 0;
+    for (int i = 0; i < arg_count; i++) av_of_arg(decl, args[i], &av[i]);
+    /* (The arguments are of this reading, the closure of the one it was
+     * given in.) */
+    subst_restore(lambda, env);
+    int pushed = subst_push(NULL, decl, lambda, av, arg_count, call, label, sizeof(label));
+    if (av != few) free(av);
+    return pushed;
+}
 
 /* The body of a lambda bound to a `val`, read where it runs: under the
  * holds in force there and `given` (stb_ds). Every hold stays: a lambda
  * that is bound may not capture a list or what owns one (E0328), so what
  * it captured of a held place is a `var` it shares or a handle to the
  * same list. A reading under the holds of an earlier one says nothing
- * new. */
-static void run_bound(Structural *c, const Iron_Node *call, const Iron_Node *lambda,
-                      const Hold *given) {
+ * new. With `av`, what `call` runs it with: the parameters that take a
+ * place stand for it (#2677), and such a reading is made whatever is held,
+ * for each set of places once in each walk. */
+static void run_bound_if(Structural *c, const Iron_Node *lambda, const Hold *given,
+                         const Av *av, int n, const Iron_Node *call, bool places_only,
+                         int env) {
     const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)lambda;
     int count = (int)arrlen(c->holds);
     for (int i = 0; i < (int)arrlen(given); i++) arrput(c->holds, given[i]);
@@ -11132,9 +11775,69 @@ static void run_bound(Structural *c, const Iron_Node *call, const Iron_Node *lam
      * left the functions the function was given to this one
      * (lambda_called_only), and here no caller is asked. */
     bool unasked = c->later > c->asked_later && lambda_called_only(c->decl, lambda);
-    if ((all > c->barrier || hands_on || unasked) &&
-        bound_enter(&c->bound, lambda, all > c->barrier ? &c->holds[c->barrier] : NULL,
-                    (size_t)(all - c->barrier) * sizeof(Hold))) {
+    char label[400];
+    int had = (int)arrlen(g_subst);
+    subst_restore(lambda, env);
+    int pushed = le->body ? subst_push(c, c->decl, lambda, av, n, call, label, sizeof(label))
+                          : 0;
+    bool enter;
+    if (places_only && pushed == 0) {
+        /* (Run by a callee with nothing that stands for a parameter: the
+         * reading where the lambda is written, under what the callee holds
+         * while it runs it, says all.) */
+        enter = false;
+    } else if (arrlen(g_subst) > 0) {
+        /* A reading with parameters that stand for something, its own or
+         * those of a lambda it is written in: one for each state of them,
+         * in each walk, and for code that runs now apart from code that
+         * runs later (which leaves no clash). What stands for the
+         * parameters of a lambda written elsewhere it cannot name. */
+        int state[3] = { c->view_pass ? 1 : 0, c->later, c->asked_later };
+        Subst *mine = subst_seen_by(lambda);
+        size_t stack_size = (size_t)arrlen(mine) * sizeof(Subst);
+        size_t holds_size = (size_t)(all - c->barrier) * sizeof(Hold);
+        size_t size = sizeof(state) + stack_size + holds_size;
+        char *ctx = (char *)calloc(1, size);
+        enter = false;
+        if (ctx) {
+            memcpy(ctx, state, sizeof(state));
+            if (stack_size > 0) memcpy(ctx + sizeof(state), mine, stack_size);
+            if (holds_size > 0)
+                memcpy(ctx + sizeof(state) + stack_size, &c->holds[c->barrier], holds_size);
+            /* Lambdas that run each other in more ways than this are not
+             * read further, and the function is not accepted: a reading
+             * that is not made could be the one that is wrong. */
+            if (c->readings >= READINGS_MAX || arrlen(c->bound.active) >= BOUND_DEPTH_MAX) {
+                if (!c->collect && !c->readings_told) {
+                    c->readings_told = true;
+                    iron_borrow_violation_labeled(
+                        c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span,
+                        "cannot check this call: the lambdas of this function run each other "
+                        "in more ways than the checker follows",
+                        "the reading of what this lambda is run with stops here", lambda->span,
+                        "the lambda",
+                        "make some of the lambdas functions with a name, or call them in "
+                        "fewer ways");
+                }
+            } else {
+                enter = bound_enter_at(&c->bound, lambda, ctx, size, true);
+                if (enter) c->readings++;
+            }
+            free(ctx);
+        }
+        arrfree(mine);
+    } else {
+        enter = (all > c->barrier || hands_on || unasked) &&
+                bound_enter(&c->bound, lambda, all > c->barrier ? &c->holds[c->barrier] : NULL,
+                            (size_t)(all - c->barrier) * sizeof(Hold));
+    }
+    if (enter) {
+        Iron_Span was_span = g_subst_span;
+        const char *was_label = g_subst_label;
+        if (pushed > 0) {
+            g_subst_span = call->span;
+            g_subst_label = label;
+        }
         RunSite site = { c->lambda_depth, call, lambda };
         arrput(c->sites, site);
         c->lambda_depth++;
@@ -11143,7 +11846,10 @@ static void run_bound(Structural *c, const Iron_Node *call, const Iron_Node *lam
         c->lambda_depth--;
         (void)arrpop(c->sites);
         bound_leave(&c->bound);
+        g_subst_span = was_span;
+        g_subst_label = was_label;
     }
+    arrsetlen(g_subst, had);
     arrsetlen(c->holds, count);
 }
 
@@ -11218,6 +11924,25 @@ static bool given_view_changes(Structural *c, const Iron_Node *call, const Hold 
         }
     }
     return false;
+}
+
+static void run_bound(Structural *c, const Iron_Node *lambda, const Hold *given, const Av *av,
+                      int n, const Iron_Node *call, const Iron_Node *named) {
+    run_bound_if(c, lambda, given, av, n, call, false, lambda_env_of(named));
+}
+
+/* The lambdas a callee of `call` runs with places it says (PendingRun),
+ * read with them under `given`: `lambda` alone, or all that are left. */
+static void run_pending(Structural *c, const Iron_Node *call, const Iron_Node *lambda,
+                        const Hold *given) {
+    for (int i = 0; i < (int)arrlen(c->pending); i++) {
+        if (c->pending[i].call != call || c->pending[i].done ||
+            (lambda && c->pending[i].lambda != lambda))
+            continue;
+        c->pending[i].done = true;
+        PendingRun run = c->pending[i];
+        run_bound_if(c, run.lambda, given, run.av, run.n, call, true, run.env);
+    }
 }
 
 /* The views that are held where a call of the second walk is written: those
@@ -11391,7 +12116,21 @@ static void inline_put(Structural *c, const Iron_Node *lambda, Hold *given, cons
     hmput(c->inline_sites, lambda, call);
 }
 
+static void start_call_read(Structural *c, Iron_Node *call);
+
 static void start_call(Structural *c, Iron_Node *call) {
+    start_call_read(c, call);
+    if (!arrlen(c->pending)) return;
+    /* A lambda the call did not run under holds of its own. */
+    run_pending(c, call, NULL, NULL);
+    for (int i = (int)arrlen(c->pending) - 1; i >= 0; i--) {
+        if (c->pending[i].call != call) continue;
+        free(c->pending[i].av);
+        arrdel(c->pending, i);
+    }
+}
+
+static void start_call_read(Structural *c, Iron_Node *call) {
     Iron_Node **args;
     int arg_count;
     const Iron_Node *receiver = NULL;
@@ -11601,7 +12340,7 @@ static void start_call(Structural *c, Iron_Node *call) {
                 for (int k = 0; k < (int)arrlen(held); k++)
                     if (body && root_is_stable(&held[k].place, body)) arrput(given, held[k]);
                 if (lambda != a) {
-                    run_bound(c, call, lambda, given);
+                    run_bound(c, lambda, given, NULL, 0, call, a);
                     arrfree(given);
                     continue;
                 }
@@ -11631,7 +12370,7 @@ static void start_call(Structural *c, Iron_Node *call) {
                 }
                 continue;
             }
-            const Iron_Node *fn = iron_borrow_function_value(a);
+            const Iron_Node *fn = function_value(a);
             if (!fn || fn->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)fn)->body)
                 continue;
             for (int k = 0; !reported && k < (int)arrlen(held); k++)
@@ -11671,10 +12410,17 @@ static void start_call(Structural *c, Iron_Node *call) {
     /* `f(...)` with `val f = func(...) { ... }`: the body runs here, with
      * the elements the call borrows held (#1763). */
     const Iron_Node *called = call->kind == IRON_NODE_CALL
-                                  ? iron_borrow_called_lambda(((const Iron_CallExpr *)call)->callee)
+                                  ? called_lambda(((const Iron_CallExpr *)call)->callee)
                                   : NULL;
     if (called && !c->view_pass) called_lambda_view_params(c, call, called);
-    if (called) run_bound(c, call, called, elements);
+    if (called) {
+        /* (With its arguments in the place of its parameters, #2677.) */
+        Av few[8], *av = arg_count > 8 ? (Av *)malloc(sizeof(Av) * (size_t)arg_count) : few;
+        for (int i = 0; av && i < arg_count; i++) av_of_arg(c->decl, args[i], &av[i]);
+        run_bound(c, called, elements, av, av ? arg_count : 0, call,
+                  ((const Iron_CallExpr *)call)->callee);
+        if (av != few) free(av);
+    }
     /* A list stage that is given a view hands it to the lambda beside
      * it: a view parameter of the lambda is that view (#2651). */
     for (int i = 0; !c->view_pass && i < arg_count && is_stage_given_view(c, call); i++) {
@@ -11711,11 +12457,13 @@ static void start_call(Structural *c, Iron_Node *call) {
                 lambda_view_params(c, call, runner, first + i, lambda);
             if (!c->view_pass && arrlen(views) == 0) continue;
             if (lambda != args[i]) {
-                run_bound(c, call, lambda, views);
+                run_bound(c, lambda, views, NULL, 0, call, args[i]);
+                run_pending(c, call, lambda, views);
                 arrfree(views);
                 continue;
             }
             inline_put(c, lambda, views, call);
+            run_pending(c, call, lambda, c->inline_lambdas[hmgeti(c->inline_lambdas, lambda)].value);
             continue;
         }
         Hold *given = NULL;
@@ -11744,7 +12492,8 @@ static void start_call(Structural *c, Iron_Node *call) {
             lambda_view_params(c, call, runner, first + i, lambda);
         if (lambda != args[i]) {
             /* Bound to a `val`: its body is read now, where it runs. */
-            run_bound(c, call, lambda, given);
+            run_bound(c, lambda, given, NULL, 0, call, args[i]);
+            run_pending(c, call, lambda, given);
             arrfree(given);
             continue;
         }
@@ -11753,6 +12502,8 @@ static void start_call(Structural *c, Iron_Node *call) {
          * one that is bound to a `val` is met once for each place that
          * lambda runs in. */
         inline_put(c, lambda, given, call);
+        /* (And once more for each set of places the callee calls it with.) */
+        run_pending(c, call, lambda, c->inline_lambdas[hmgeti(c->inline_lambdas, lambda)].value);
     }
     arrfree(elements);
 }
@@ -12067,6 +12818,17 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_LAMBDA: {
             arrput(c->saved, c->barrier);
             arrput(c->saved, (int)arrlen(c->holds));
+            /* Read where it is written, its parameters stand for nothing:
+             * also inside a reading of this same lambda with arguments, when
+             * the lambda around it was entered again there (#2677). */
+            arrput(c->saved, (int)arrlen(g_subst));
+            for (int i = 0; g_subst && i < ((const Iron_LambdaExpr *)n)->param_count; i++) {
+                Subst hidden;
+                memset(&hidden, 0, sizeof(hidden));
+                hidden.param = ((const Iron_LambdaExpr *)n)->params[i];
+                hidden.owner = n;
+                if (hidden.param) subst_hide(&hidden);
+            }
             ptrdiff_t at = hmgeti(c->inline_lambdas, (const Iron_Node *)n);
             if (at >= 0) {
                 Hold *given = c->inline_lambdas[at].value;
@@ -12086,6 +12848,7 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_SPAWN:
             arrput(c->saved, c->barrier);
             arrput(c->saved, (int)arrlen(c->holds));
+            arrput(c->saved, (int)arrlen(g_subst));
             c->barrier = (int)arrlen(c->holds);
             c->lambda_depth++;
             c->later++;
@@ -12099,6 +12862,8 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
 static void walk_leave(Iron_Visitor *v, Iron_Node *n) {
     Structural *c = (Structural *)v->ctx;
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) {
+        int stood = arrpop(c->saved);
+        if (stood < (int)arrlen(g_subst)) arrsetlen(g_subst, stood);
         int count = arrpop(c->saved);
         c->barrier = arrpop(c->saved);
         arrsetlen(c->holds, count);
@@ -12255,6 +13020,8 @@ static void structural_free(Structural *c) {
     hmfree(c->told_live);
     hmfree(c->told_given);
     hmfree(c->unknown_runs);
+    for (int i = 0; i < (int)arrlen(c->pending); i++) free(c->pending[i].av);
+    arrfree(c->pending);
     for (int i = 0; i < (int)arrlen(c->made_symbols); i++) free(c->made_symbols[i]);
     arrfree(c->made_symbols);
 }
@@ -12364,6 +13131,13 @@ static Clash *compute_clashes(const Iron_Node *decl) {
     c.blocks = iron_borrow_operand_any_blocks();
     const Iron_Node *reading = g_reading;
     g_reading = decl;
+    /* (Reached from the reading of a lambda with its arguments: they stand
+     * for nothing in another function, nor in this one read from its start.) */
+    Subst *subst = g_subst;
+    Iron_Span subst_span = g_subst_span;
+    const char *subst_label = g_subst_label;
+    g_subst = NULL;
+    g_subst_label = NULL;
     Iron_Visitor v = { &c, walk_visit, walk_leave };
     PickScope scope = picks_off();
     g_lambda_given = &c.lambda_views;
@@ -12371,6 +13145,9 @@ static Clash *compute_clashes(const Iron_Node *decl) {
     view_round(&c, (Iron_Node *)decl);
     picks_on(scope);
     g_reading = reading;
+    g_subst = subst;
+    g_subst_span = subst_span;
+    g_subst_label = subst_label;
     structural_free(&c);
     hmfree(set.heads);
     arrfree(set.next);
@@ -12666,6 +13443,180 @@ static bool given_not_kept(const Iron_BorrowSummaries *table, const Iron_Node *c
     return param_plainly_used(table, params[recv + at], body);
 }
 
+/* ── The lambdas whose every run is seen (#2677) ──────────────────────────
+ *
+ * A lambda of the function whose runs are all read with the places it is
+ * run with: written where it is called, or given or bound to a local `val`
+ * and used only where it is called by that name with places for its
+ * handles (run_bound), given to a parameter of a function with a body that
+ * does not keep it (its records say what it calls it with, run_pending),
+ * or bound to another local `val`. A parameter of such a lambda is what
+ * those readings say it is, and nothing else (handle_now). Any other
+ * lambda (stored, returned, given to a function value, to a method of the
+ * runtime or to a parameter that keeps it) may run with handles no reading
+ * sees: its parameter may be any handle of its type (#2646). */
+typedef struct {
+    const Iron_Node **stack;     /* the nodes around the one visited */
+    NodeSet          *lambdas;   /* every lambda met */
+    NodeSet          *unseen;    /* of those: one may run where no reading sees */
+    NodeSet          *given;     /* of those: one is given to a function or a lambda */
+} SeenScan;
+
+/* Are the handle arguments of `call` places of the function? */
+static bool handle_args_placed(const Iron_Node *call) {
+    Iron_Node **args;
+    int arg_count;
+    const Iron_Node *receiver;
+    call_args(call, &receiver, &args, &arg_count);
+    for (int i = 0; i < arg_count; i++) {
+        Place p;
+        /* (A handle read out of a field or an element is no place with a
+         * name: nothing stands for the parameter it is given for.) */
+        if (args[i] && is_handle(expr_type(args[i])) && (!place_of(args[i], &p) || p.depth > 0))
+            return false;
+    }
+    return true;
+}
+
+typedef struct {
+    const Iron_Node  *param;
+    const Iron_Node **stack;   /* the nodes around the one visited */
+    bool              only;
+} OnlyCalled;
+
+static bool only_called_visit(Iron_Visitor *v, Iron_Node *n) {
+    OnlyCalled *o = (OnlyCalled *)v->ctx;
+    if (n->kind == IRON_NODE_IDENT && ((const Iron_Ident *)n)->resolved_sym &&
+        ((const Iron_Ident *)n)->resolved_sym->decl_node == o->param) {
+        const Iron_Node *parent = arrlen(o->stack) > 0 ? o->stack[arrlen(o->stack) - 1] : NULL;
+        if (!parent || parent->kind != IRON_NODE_CALL ||
+            ((const Iron_CallExpr *)parent)->callee != n || !handle_args_placed(parent))
+            o->only = false;
+        /* (A lambda inside may run after this one returned.) */
+        for (int i = 0; i < (int)arrlen(o->stack); i++)
+            if (o->stack[i]->kind == IRON_NODE_LAMBDA) o->only = false;
+    }
+    arrput(o->stack, (const Iron_Node *)n);
+    return true;
+}
+
+static void only_called_leave(Iron_Visitor *v, Iron_Node *n) {
+    (void)n;
+    OnlyCalled *o = (OnlyCalled *)v->ctx;
+    if (arrlen(o->stack) > 0) (void)arrpop(o->stack);
+}
+
+/* Does `call` give its argument `arg` to a lambda bound to a local `val`,
+ * called here by that name with places for its handles, whose body does
+ * nothing with the parameter but call it, with places for the handles, in
+ * its own statements? The reading of that lambda with the arguments of
+ * this call reads each of those calls with what is given (#2677), so the
+ * runs of what is given are all seen. */
+static bool given_to_calling_lambda(const Iron_Node *call, const Iron_Node *arg) {
+    if (!call || call->kind != IRON_NODE_CALL) return false;
+    const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
+    if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT || ce->callee == arg) return false;
+    const Iron_Node *l = iron_borrow_function_value(ce->callee);
+    if (!l || l->kind != IRON_NODE_LAMBDA) return false;
+    const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)l;
+    int at = -1;
+    for (int i = 0; i < ce->arg_count; i++)
+        if (ce->args[i] == arg) at = i;
+    if (at < 0 || ce->arg_count != le->param_count || !le->params[at] || !le->body ||
+        !handle_args_placed(call))
+        return false;
+    OnlyCalled o = { le->params[at], NULL, true };
+    Iron_Visitor v = { &o, only_called_visit, only_called_leave };
+    iron_ast_walk(le->body, &v);
+    arrfree(o.stack);
+    return o.only;
+}
+
+/* Is the lambda or the name `n` used, under `parent`, where its runs are
+ * read? */
+static bool run_seen_at(const Iron_Node *n, const Iron_Node *parent) {
+    if (!parent) return false;
+    if (parent->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)parent)->callee == n)
+        return handle_args_placed(parent);
+    if (parent->kind == IRON_NODE_VAL_DECL) {
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)parent;
+        return !vd->is_global && vd->binding_count == 0 && vd->init == n;
+    }
+    if (parent->kind == IRON_NODE_CALL || parent->kind == IRON_NODE_METHOD_CALL)
+        return given_not_kept(g_effect_summaries, parent, n) ||
+               given_to_calling_lambda(parent, n);
+    return false;
+}
+
+static bool seen_scan_visit(Iron_Visitor *v, Iron_Node *n) {
+    SeenScan *s = (SeenScan *)v->ctx;
+    const Iron_Node *parent = arrlen(s->stack) > 0 ? s->stack[arrlen(s->stack) - 1] : NULL;
+    bool as_arg = parent && is_call_node(parent) &&
+                  !(parent->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)parent)->callee == n);
+    if (n->kind == IRON_NODE_LAMBDA) {
+        hmput(s->lambdas, (const Iron_Node *)n, 1);
+        if (!run_seen_at(n, parent)) hmput(s->unseen, (const Iron_Node *)n, 1);
+        if (as_arg) hmput(s->given, (const Iron_Node *)n, 1);
+    } else if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Node *l = iron_borrow_function_value(n);
+        if (l && l->kind == IRON_NODE_LAMBDA && !run_seen_at(n, parent))
+            hmput(s->unseen, l, 1);
+        if (l && l->kind == IRON_NODE_LAMBDA && as_arg) hmput(s->given, l, 1);
+    }
+    arrput(s->stack, (const Iron_Node *)n);
+    return true;
+}
+
+static void seen_scan_leave(Iron_Visitor *v, Iron_Node *n) {
+    (void)n;
+    SeenScan *s = (SeenScan *)v->ctx;
+    if (arrlen(s->stack) > 0) (void)arrpop(s->stack);
+}
+
+static bool lambda_param_seen(const Iron_Node *decl, const Iron_Node *param) {
+    if (!decl || !param) return false;
+    ptrdiff_t at = hmgeti(g_seen_params, decl);
+    if (at < 0) {
+        /* (What the function names, not what a reading puts in the place of
+         * a parameter.) */
+        Subst *subst = g_subst;
+        g_subst = NULL;
+        SeenScan scan = { NULL, NULL, NULL, NULL };
+        Iron_Visitor v = { &scan, seen_scan_visit, seen_scan_leave };
+        iron_ast_walk((Iron_Node *)decl, &v);
+        g_subst = subst;
+        NodeSet *params = NULL;
+        for (int i = 0; i < (int)hmlen(scan.lambdas); i++) {
+            const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)scan.lambdas[i].key;
+            if (hmgeti(scan.unseen, (const Iron_Node *)le) >= 0) continue;
+            /* (2: the lambda is given somewhere, lambda_param_given.) */
+            char how = hmgeti(scan.given, (const Iron_Node *)le) >= 0 ? 2 : 1;
+            for (int k = 0; k < le->param_count; k++)
+                if (le->params[k]) hmput(params, (const Iron_Node *)le->params[k], how);
+        }
+        arrfree(scan.stack);
+        hmfree(scan.lambdas);
+        hmfree(scan.unseen);
+        hmfree(scan.given);
+        SeenSlot slot = { decl, params };
+        hmputs(g_seen_params, slot);
+        at = hmgeti(g_seen_params, decl);
+    }
+    NodeSet *set = g_seen_params[at].value;
+    return set && hmgeti(set, param) >= 0;
+}
+
+/* Is `param` the parameter of a seen lambda that is given to a function or
+ * to a lambda (and not only called by the name of its `val`)? */
+static bool lambda_param_given(const Iron_Node *decl, const Iron_Node *param) {
+    if (!lambda_param_seen(decl, param)) return false;
+    ptrdiff_t slot = hmgeti(g_seen_params, decl);
+    if (slot < 0) return false;
+    NodeSet *set = g_seen_params[slot].value;
+    ptrdiff_t at = hmgeti(set, param);
+    return at >= 0 && set[at].value == 2;
+}
+
 typedef struct {
     Structural       *c;
     const Iron_Node **stack;   /* the nodes around the one visited (stb_ds) */
@@ -12714,7 +13665,8 @@ static bool kept_visit(Iron_Visitor *v, Iron_Node *n) {
                 allowed = true;   /* called */
             else if (parent && (parent->kind == IRON_NODE_CALL ||
                                 parent->kind == IRON_NODE_METHOD_CALL) &&
-                     given_not_kept(w->c->summaries, parent, n))
+                     (given_not_kept(w->c->summaries, parent, n) ||
+                      given_to_calling_lambda(parent, n)))
                 allowed = true;   /* given to a parameter that does not keep it */
             else if (parent && parent->kind == IRON_NODE_VAL_DECL &&
                      !((const Iron_ValDecl *)parent)->is_global &&
