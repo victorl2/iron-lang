@@ -825,7 +825,8 @@ Modules with other arguments or results:
   `forward_with` takes the masks in an `MlTransformerEncoderMasks`,
   `MlTransformerDecoderMasks` or `MlTransformerMasks`, each `null` by
   default. `MlTransformer.generate_square_subsequent_mask(n)` is
-  upstream's. The encoder and decoder take the options of their layer and
+  upstream's: it makes the mask on the CPU, and a model on another device
+  refuses it until it is moved there (`mask.to(device)`). The encoder and decoder take the options of their layer and
   an optional final `MlLayerNormOptions`. As in upstream's C++ frontend,
   the input is `(sequence, batch, feature)`: there is no `batch_first`,
   and the transformer has no custom encoder or decoder.
@@ -1265,6 +1266,43 @@ The sampler is used only by the thread that calls `next()`. Upstream's
 (#1401). Upstream's chunk, stateful, stream and shared-batch datasets are
 not bound yet. The inventory lists all of these as missing.
 
+<!-- unreleased -->
+### Coverage on CUDA
+
+`test_ml_parity_gpu` runs every parity case on `cuda:0` and compares it
+with native C++ on the same device, bit for bit. A case of a factory that
+names no device makes its tensor on the CPU whatever the test device is,
+so each such case has a twin (`NAME_dev`) that gives the factory the test
+device: 76 twins, 2291 cases in all. The `cuda` column of the inventory
+says, for each of the 2192 verified overloads, what its cases did on
+`cuda:0` in the last run of `scripts/ml/gpu_run.sh` (LibTorch 2.15.0+cu132
+on an RTX 4080; `python3 src/ml/gen/ml_ops.py stats` prints the totals):
+
+| `cuda` | Overloads | Meaning |
+| --- | --- | --- |
+| `verified` | 1267 | every case agrees with native C++ on `cuda:0`, and at least one gives a result that is on the device |
+| `partial:cpu-generator` | 3 | as `verified`, and one more case raises on `cuda:0` only: it gives a generator of the device to a factory that names no device (`randint`, `randn` and `randperm` with a generator; LibTorch refuses it and the twin on the device passes) |
+| `gap:nvrtc-builtins` | 181 | a value on the CPU and an error on `cuda:0`, in Iron and in native C++ alike: the kernel is compiled on the device and the package lacks `libnvrtc-builtins.so.13.2` (#2835; the operators named under "Tests") |
+| `gap:no-cuda-kernel` | 8 | LibTorch has no CUDA kernel: `from_file`, `histogram` with a bin count, `histogramdd`, `narrow_copy` with `out`, `mkldnn_rnn_layer_backward` |
+| `host` | 36 | the cases agree and the result is not a tensor on the device: a number, a Bool or an element type (`equal`, `item`, `is_floating_point`, `result_type`, `size`) |
+| `error` | 697 | every case of the overload raises, the same error as native C++, on `cuda:0` and on the CPU: only an error path is compared, on either device |
+
+So values computed on `cuda:0` are compared with native LibTorch for 1270
+overloads, and for 36 more the result is a host value. The 697 `error`
+rows are `verified` in the table above in the same sense on the CPU (709
+overloads there have no case that gives a value): their generated cases
+call the operator with arguments it refuses, and what is compared is the
+error. No operator has a CPU case without a run on `cuda:0`. Sparse and
+quantized overloads are among the `error` rows: their cases do not build
+a sparse or quantized input.
+
+A case that gives a value on the CPU and raises on `cuda:0` must be a line
+of `tests/integration/ml/gpu/cuda_gaps.txt` with its cause, and the record
+the column is derived from (`tests/integration/ml/gpu/cuda_cases.tsv`) is
+compared with what the run gives, so the column cannot say more than what
+ran.
+<!-- /unreleased -->
+
 ## Frontend coverage
 
 `src/ml/frontend_inventory.tsv` lists the C++ frontend beside the operators:
@@ -1291,6 +1329,45 @@ With a backend package, `test_ml_frontend_inventory_pin` also checks that the mo
 | `other` | | | 5 | 2 operators, 2 outside |
 
 <!-- unreleased -->Every module row is verified by a program of `tests/integration/ml/frontend` and its C++ twin: output, input and parameter gradients, buffers, training and evaluation mode, save and load in both directions, compared as bits. A row's note says what the C++ frontend itself lacks beside Python (`batch_first` of the transformer modules, for example).<!-- /unreleased --><!-- released: For most missing modules, the functional form is a generated operator (`avg_pool1d`, `elu`, `huber_loss`), and an `MlLayer` object whose `forward` calls it stands in for the module. The composite ones have no single operator; their rows say what they are built from. These include the transformer modules, `MultiheadAttention` and `AdaptiveLogSoftmaxWithLoss`. -->
+
+<!-- unreleased -->
+### Frontend coverage on CUDA
+
+The `cuda` column of the frontend inventory says where each verified row
+runs on a CUDA device:
+
+| `cuda` | Rows | Meaning |
+| --- | --- | --- |
+| `test_ml_frontend_gpu` | 183 | the row's program in `tests/integration/ml/frontend` and its C++ twin run on `cuda:0` and print the same lines: every module, loss, initialization and parameter utility, the optimizers and their checkpoints, autograd, hooks and custom functions, archives, the gradient scaler, and the twelve element types |
+| `test_ml_gpu` | 20 | a program of the GPU pass checks it on `cuda:0` against its own expected output, not against native C++: device calls, memory counters, determinism and cuDNN switches, the CUDA generator, checkpoints across devices |
+| `host` | 20 | not a device surface: datasets, samplers, loaders and their workers, thread counts, the CPU generator, the archive fixture |
+| `none` | 0 | checked on the CPU only |
+
+Both sides of a frontend program draw initial parameters and inputs on the
+CPU from the same seed and move them, so they start from the same bits on
+the device; what is drawn afterwards (dropout, an initialization of a
+device tensor) comes from the device's generator, seeded the same way.
+Every tensor line of a GPU run carries `device=cuda:0`, and a run in which
+no line does fails. The comparison is of bits: `frontend/cuda_bounds.txt`,
+the list of lines that would be compared within a bound because LibTorch
+has no deterministic CUDA kernel for them, is empty.
+
+`frontend/dtypes` takes Float32, Float64, Float16, BFloat16, Int8, Int16,
+Int32, Int64, UInt8, Bool, Complex64 and Complex128 through factories on
+the device, a move from the host with conversion, arithmetic, reductions,
+a matrix product, a gradient, `to` the CPU and back, a conversion to
+Float64 and back, and `to_floats`, `to_ints`, `to_bools`, `to_float32s`
+and `item` read from the device. Two sides that both raise would agree, so
+the Iron side also runs on the CPU and every step that is a value there
+and an error on `cuda:0` must be listed in `frontend/cuda_errors.txt`: 21
+steps today, `prod` of every element type and `abs` and `neg` of the
+complex ones (#2835), and a matrix product of integers, for which LibTorch
+has no CUDA kernel.
+
+cuDNN is off in these runs, as it is in the `cu132` package (see "cuDNN"
+below): convolutions, recurrent layers and attention run LibTorch's own
+CUDA kernels on both sides.
+<!-- /unreleased -->
 
 ### Reproducibility
 
@@ -1543,8 +1620,9 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   under AddressSanitizer with leak checking, and under ThreadSanitizer
   (the Iron side is instrumented, LibTorch is not; on a CUDA device hooks,
   custom functions and loss closures run on LibTorch's device thread);
-- `test_ml_parity_gpu_asan`: the parity cases on `cuda:0` with the Iron
-  side under AddressSanitizer;
+- `test_ml_parity_gpu_asan`, `test_ml_parity_gpu_tsan`: the parity cases
+  on `cuda:0` with the Iron side under AddressSanitizer and under
+  ThreadSanitizer;
 <!-- /unreleased -->
 - `test_ml_prune_parity`: every `import ml` program in the repository
   gives the same diagnostics and the same C (but for the unused
@@ -1563,6 +1641,13 @@ needs `ASAN_OPTIONS=protect_shadow_gap=0`.
   a package against its module and optimizer headers;
 - `test_ml_parity`, `test_ml_parity_asan`, `test_ml_parity_gpu`: the parity
   cases (under AddressSanitizer with leak checking on);
+<!-- unreleased -->
+- `test_ml_frontend_gpu`, `test_ml_frontend_gpu_asan`,
+  `test_ml_frontend_gpu_tsan`: the programs of `test_ml_frontend` and
+  their C++ twins on `cuda:0` (each takes the device as its last
+  argument), then with the Iron side under AddressSanitizer with leak
+  checking and under ThreadSanitizer ("Frontend coverage on CUDA" above);
+<!-- /unreleased -->
 - `test_ml_frontend`, `test_ml_frontend_asan`: each program in
   `tests/integration/ml/frontend` and its C++ twin (`NAME_ref.cpp`) print
   the same lines. `autograd` covers first and second derivatives, a supplied

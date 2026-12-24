@@ -1,7 +1,7 @@
 // more_losses_ref.cpp -- the native C++ side of more_losses.iron (#2813): the same
 // modules through LibTorch's C++ API, each made, saved or loaded, and fed
 // right after the same seeds, printed the same way.
-#include <torch/torch.h>
+#include "ref_cuda.h"
 
 #include <cstdio>
 #include <cstring>
@@ -29,8 +29,8 @@ static void show(const std::string &label, const Tensor &t) {
         if (i) vals += " ";
         vals += std::to_string(bits(c.data_ptr<double>()[i]));
     }
-    std::printf("%s: dtype=%s sizes=[%s] grad=%d values=[%s]\n", label.c_str(),
-                c10::toString(t.scalar_type()), sizes.c_str(), t.requires_grad() ? 1 : 0,
+    std::printf("%s: dtype=%s%s sizes=[%s] grad=%d values=[%s]\n", label.c_str(),
+                c10::toString(t.scalar_type()), iron_ref::on(t).c_str(), sizes.c_str(), t.requires_grad() ? 1 : 0,
                 vals.c_str());
 }
 

@@ -4,7 +4,7 @@
 // (torch/amp/grad_scaler.py and torch/amp/autocast_mode.py of 2.15.0), so
 // both are transcribed here, line by line from that source, on the ATen
 // operators the Python calls.
-#include <torch/torch.h>
+#include "ref_cuda.h"
 
 #include <ATen/autocast_mode.h>
 
@@ -28,8 +28,8 @@ static void show(const std::string &label, const torch::Tensor &t) {
         if (i) vals += " ";
         vals += std::to_string(bits(c.data_ptr<double>()[i]));
     }
-    std::printf("%s: dtype=%s values=[%s]\n", label.c_str(), c10::toString(t.scalar_type()),
-                vals.c_str());
+    std::printf("%s: dtype=%s%s values=[%s]\n", label.c_str(), c10::toString(t.scalar_type()),
+                iron_ref::on(t).c_str(), vals.c_str());
 }
 
 template <typename M>
@@ -264,8 +264,9 @@ static void train_step(const std::string &label, torch::nn::Sequential &net,
 }
 
 int main(int argc, char **argv) {
-    torch::Device device(torch::kCPU);
-    if (argc > 1 && std::string(argv[1]) == "cuda") device = torch::Device(torch::kCUDA, 0);
+    // `cuda` is cuda:0, `cuda:N` that device, nothing the CPU.
+    torch::Device device = iron_ref::device(argc, argv, 1);
+    if (device.is_cuda() && !device.has_index()) device = torch::Device(torch::kCUDA, 0);
     torch::set_num_threads(1);
 
     torch::manual_seed(0);

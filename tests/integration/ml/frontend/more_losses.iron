@@ -38,6 +38,16 @@ func expect_ok(e: MlError?) {
     }
 }
 
+// Where a printed tensor is: nothing on the CPU, ` device=cuda:0` on a CUDA
+// device, so a line of a GPU run shows that its tensor was there.
+func on(t: Tensor) -> String {
+    val d = t.device()
+    if d.is_cuda() {
+        return " device={d.to_string()}"
+    }
+    return ""
+}
+
 func show(label: String, t: Tensor) {
     var sizes: [String] = []
     for s in t.sizes() {
@@ -72,7 +82,7 @@ func show(label: String, t: Tensor) {
     if t.requires_grad() {
         g = 1
     }
-    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+    println("{label}: dtype={t.dtype_name()}{on(t)} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
 }
 
 func f32() -> MlTensorOptions {

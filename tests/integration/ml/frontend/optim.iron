@@ -1,12 +1,25 @@
 // optim.iron -- optimizers and schedulers of the ml module (#1100, slice 3c),
 // and the end-to-end training example of milestone 3.
 //
-//   optim write PATH   train a model with Adam from seed 0, save the model to
-//                      PATH and the optimizer to PATH.opt, take one more step;
-//                      then SGD with parameter groups, the schedulers and LBFGS
-//   optim read PATH    in a second process: build the model from another seed,
-//                      load both checkpoints, take the same next step and
-//                      predict
+//   optim write PATH [DEVICE]   train a model with Adam from seed 0, save the
+//                      model to PATH and the optimizer to PATH.opt, take one
+//                      more step; then SGD with parameter groups, the
+//                      schedulers and LBFGS
+//   optim read PATH [DEVICE]    in a second process: build the model from
+//                      another seed, load both checkpoints, take the same
+//                      next step and predict
+//
+// DEVICE is cpu (the default) or cuda:N. Every model draws its initial
+// parameters on the CPU and is moved to the device before its optimizer is
+// made, so each optimizer steps parameters that live on the device and
+// keeps its state there, and the checkpoints are written from device
+// tensors and loaded back beside them. What stays on the CPU: a learning
+// rate and the loss LBFGS returns, which are plain numbers.
+//
+// The program also prints Adam's state as the optimizer file holds it
+// ("saved state"), and on reading as the loaded optimizer writes it again
+// to PATH.opt.loaded ("loaded state"): every moment tensor with the device
+// it is on.
 //
 // optim_ref.cpp does the same with LibTorch's C++ API; run_frontend.sh reads
 // the checkpoints each side wrote with both, and every output must be the
@@ -33,7 +46,17 @@ func expect_ok(e: MlError?) {
     }
 }
 
-func show(label: String, t: Tensor) {
+// Where a printed tensor is: nothing on the CPU, ` device=cuda:0` on a CUDA
+// device, so a line of a GPU run shows that its tensor was there.
+func on(t: Tensor) -> String {
+    val d = t.device()
+    if d.is_cuda() {
+        return " device={d.to_string()}"
+    }
+    return ""
+}
+
+func line(label: String, t: Tensor) -> String {
     var sizes: [String] = []
     for s in t.sizes() {
         sizes.push("{s}")
@@ -47,7 +70,11 @@ func show(label: String, t: Tensor) {
         }
         MlResult.Err(e) -> bits.push("error")
     }
-    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] values=[{" ".join(bits)}]")
+    return "{label}: dtype={t.dtype_name()}{on(t)} sizes=[{",".join(sizes)}] values=[{" ".join(bits)}]"
+}
+
+func show(label: String, t: Tensor) {
+    println(line(label, t))
 }
 
 func show_value(label: String, v: Float) {
@@ -64,60 +91,113 @@ func cpu() -> MlDevice {
     return MlDevice.cpu()
 }
 
-func model() -> MlSequential {
+// The device named by the third argument: cpu without one.
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func must_keys(r: MlResult[[String]]) -> [String] {
+    match r {
+        MlResult.Ok(v) -> return v.copy()
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return []
+}
+
+// Adam's state in the optimizer file at path, with the device each tensor
+// was loaded on (the archive is read as it was saved, nothing is moved).
+// The state of a parameter is filed under the parameter's address, which
+// is another in every process, so the lines are printed sorted: the four
+// parameters have four different shapes.
+func show_adam_state(label: String, path: String) {
+    val a = must(MlInputArchive.load_from(path))
+    val state = must(a.read_archive("state"))
+    var lines: [String] = []
+    for k in must_keys(state.keys()) {
+        val s = must(state.read_archive(k))
+        lines.push("{label} step: {must(s.read_int("step"))}")
+        lines.push(line("{label} exp_avg", must(s.read_buffer("exp_avg"))))
+        lines.push(line("{label} exp_avg_sq", must(s.read_buffer("exp_avg_sq"))))
+    }
+    lines.sort()
+    for l in lines {
+        println(l)
+    }
+}
+
+// The layers draw their initial weights on the CPU, as before the program
+// took a device, and the model is then moved.
+func model(dev: MlDevice) -> MlSequential {
     var seq = MlSequential.new()
     expect_ok(seq.push(must(MlLinear.new(3, 4))))
     expect_ok(seq.push(must(MlTanh.new())))
     expect_ok(seq.push(must(MlLinear.new(4, 1))))
+    expect_ok(seq.to(dev))
     return seq
 }
 
-func data_x() -> Tensor {
-    return must(Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(2.0), Float32(1.5), Float32(0.25), Float32(-0.5), Float32(-2.0), Float32(1.0), Float32(0.0), Float32(0.75), Float32(-1.5), Float32(1.25), Float32(-0.25), Float32(2.5), Float32(0.5), Float32(1.0), Float32(1.0), Float32(-1.0)], [6, 3], cpu()))
+func linear(inputs: Int, outputs: Int, dev: MlDevice) -> MlLinear {
+    val m = must(MlLinear.new(inputs, outputs))
+    expect_ok(m.to(dev))
+    return m
 }
 
-func data_y() -> Tensor {
-    return must(Ml.from_float32s([Float32(1.0), Float32(-0.5), Float32(0.25), Float32(2.0), Float32(-1.0), Float32(0.5)], [6, 1], cpu()))
+func data_x(dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(2.0), Float32(1.5), Float32(0.25), Float32(-0.5), Float32(-2.0), Float32(1.0), Float32(0.0), Float32(0.75), Float32(-1.5), Float32(1.25), Float32(-0.25), Float32(2.5), Float32(0.5), Float32(1.0), Float32(1.0), Float32(-1.0)], [6, 3], cpu())).to(dev))
+}
+
+func data_y(dev: MlDevice) -> Tensor {
+    return must(must(Ml.from_float32s([Float32(1.0), Float32(-0.5), Float32(0.25), Float32(2.0), Float32(-1.0), Float32(0.5)], [6, 1], cpu())).to(dev))
 }
 
 // One Adam step on the data; the loss before it.
-func train_step(net: MlSequential, opt: MlOptimizer, loss_fn: MlMSELoss) -> Tensor {
+func train_step(net: MlSequential, opt: MlOptimizer, loss_fn: MlMSELoss, dev: MlDevice) -> Tensor {
     expect_ok(opt.zero_grad())
-    val loss = must(loss_fn.forward(must(net.forward(data_x())), data_y()))
+    val loss = must(loss_fn.forward(must(net.forward(data_x(dev))), data_y(dev)))
     expect_ok(loss.backward())
     expect_ok(opt.step())
     return loss
 }
 
-func write(path: String) {
+func write(path: String, dev: MlDevice) {
     Ml.manual_seed(0)
-    val net = model()
+    val net = model(dev)
     val loss_fn = must(MlMSELoss.new())
     val opt = must(MlOptimizer.adam(net.parameters(), MlAdamOptions.defaults()))
     var i = 0
     while i < 5 {
-        show("adam loss {i}", train_step(net, opt, loss_fn))
+        show("adam loss {i}", train_step(net, opt, loss_fn, dev))
         i += 1
     }
     show_params("trained", net)
     expect_ok(net.save_to(path))
     expect_ok(opt.save_to("{path}.opt"))
-    show("next step loss", train_step(net, opt, loss_fn))
+    show_adam_state("saved state", "{path}.opt")
+    show("next step loss", train_step(net, opt, loss_fn, dev))
     show_params("next step", net)
-    show("prediction", must(net.forward(data_x())))
+    show("prediction", must(net.forward(data_x(dev))))
 
     // SGD with momentum and a second parameter group of its own.
     Ml.manual_seed(1)
-    val a = must(MlLinear.new(3, 2))
-    val b = must(MlLinear.new(2, 1))
+    val a = linear(3, 2, dev)
+    val b = linear(2, 1, dev)
     val sgd = must(MlOptimizer.sgd(a.parameters(), MlSGDOptions(0.1, 0.9, 0.0, 0.01, true)))
     expect_ok(sgd.add_param_group_sgd(b.parameters(), MlSGDOptions.of(0.5)))
     println("groups {sgd.group_count()}")
     var k = 0
     while k < 2 {
         expect_ok(sgd.zero_grad())
-        val out = must(b.forward(must(a.forward(data_x()))))
-        val l = must(loss_fn.forward(out, data_y()))
+        val out = must(b.forward(must(a.forward(data_x(dev)))))
+        val l = must(loss_fn.forward(out, data_y(dev)))
         expect_ok(l.backward())
         expect_ok(sgd.step())
         k += 1
@@ -147,19 +227,19 @@ func write(path: String) {
     }
 
     // Adagrad and AdamW, one step each.
-    val c = must(MlLinear.new(3, 1))
+    val c = linear(3, 1, dev)
     val ada = must(MlOptimizer.adagrad(c.parameters(), MlAdagradOptions.defaults()))
     val adw = must(MlOptimizer.adamw(c.parameters(), MlAdamOptions.adamw_defaults()))
-    val lc = must(loss_fn.forward(must(c.forward(data_x())), data_y()))
+    val lc = must(loss_fn.forward(must(c.forward(data_x(dev))), data_y(dev)))
     expect_ok(lc.backward())
     expect_ok(ada.step())
     expect_ok(adw.step())
     show_params("adagrad adamw", c)
 
     // LBFGS: minimize sum((w - t)^2) from w = 0.
-    val w0 = must(Ml.from_floats([0.0, 0.0], [2], cpu()))
+    val w0 = must(must(Ml.from_floats([0.0, 0.0], [2], cpu())).to(dev))
     val w = must(w0.requires_grad_())
-    val t = must(Ml.from_floats([3.0, -1.0], [2], cpu()))
+    val t = must(must(Ml.from_floats([3.0, -1.0], [2], cpu())).to(dev))
     val lbfgs = must(MlOptimizer.lbfgs([w], MlLBFGSOptions.defaults()))
     val first = must(lbfgs.step_with(func() -> MlResult[Tensor] {
         expect_ok(lbfgs.zero_grad())
@@ -185,28 +265,33 @@ func write(path: String) {
     }
 }
 
-func read(path: String) {
+func read(path: String, dev: MlDevice) {
     Ml.manual_seed(7)
-    val net = model()
+    val net = model(dev)
     val loss_fn = must(MlMSELoss.new())
     expect_ok(net.load_from(path))
     show_params("trained", net)
     val opt = must(MlOptimizer.adam(net.parameters(), MlAdamOptions.defaults()))
+    show_adam_state("saved state", "{path}.opt")
     expect_ok(opt.load_from("{path}.opt"))
-    show("next step loss", train_step(net, opt, loss_fn))
+    // What the loaded optimizer holds, through the file it writes.
+    expect_ok(opt.save_to("{path}.opt.loaded"))
+    show_adam_state("loaded state", "{path}.opt.loaded")
+    show("next step loss", train_step(net, opt, loss_fn, dev))
     show_params("next step", net)
     expect_ok(net.eval())
-    show("prediction", must(net.forward(data_x())))
+    show("prediction", must(net.forward(data_x(dev))))
 }
 
 func main(args: [String]) {
-    if args.len() != 2 {
-        println("usage: optim write|read PATH")
+    if args.len() != 2 and args.len() != 3 {
+        println("usage: optim write|read PATH [DEVICE]")
         OS.exit(2)
     }
+    val dev = device_of(args)
     if args[0] == "write" {
-        write(args[1])
+        write(args[1], dev)
     } else {
-        read(args[1])
+        read(args[1], dev)
     }
 }

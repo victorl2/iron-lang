@@ -1,7 +1,14 @@
 // serialize.iron -- archives of the ml module (#1100, slice 3a).
 //
-//   serialize write PATH   write an archive to PATH and a tensor list to PATH.list
-//   serialize read PATH    read them back and print every value
+//   serialize write PATH [DEVICE]   write an archive to PATH and a tensor list to PATH.list
+//   serialize read PATH [DEVICE]    read them back and print every value
+//
+// DEVICE is cpu (the default) or cuda:N. Writing makes every tensor on the
+// device and saves it from there. Reading loads the archive to the device
+// (load_from_to) and the tensor list without naming one (Ml.load_tensors),
+// so the list's tensors are where they were saved: each printed tensor
+// says where it is. The file itself, its keys and its plain values (ints,
+// floats, bools, strings) have no device.
 //
 // serialize_ref.cpp does the same with LibTorch's C++ API; run_frontend.sh
 // reads what each side wrote with both, and every reading must print the
@@ -28,6 +35,16 @@ object S {
         }
     }
 
+    // Where a printed tensor is: nothing on the CPU, ` device=cuda:0` on a
+    // CUDA device, so a line of a GPU run shows that its tensor was there.
+    static func on(t: Tensor) -> String {
+        val d = t.device()
+        if d.is_cuda() {
+            return " device={d.to_string()}"
+        }
+        return ""
+    }
+
     static func show(label: String, t: Tensor) {
         var sizes: [String] = []
         for s in t.sizes() {
@@ -46,16 +63,15 @@ object S {
         if t.requires_grad() {
             g = 1
         }
-        println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+        println("{label}: dtype={t.dtype_name()}{S.on(t)} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
     }
 }
 
-func write(path: String) {
-    val cpu = MlDevice.cpu()
-    val w = S.ok(Ml.from_float32s([Float32(0.5), Float32(-1.25), Float32(2.0), Float32(3.5), Float32(-0.75), Float32(1.0)], [2, 3], cpu))
+func write(path: String, dev: MlDevice) {
+    val w = S.ok(Ml.from_float32s([Float32(0.5), Float32(-1.25), Float32(2.0), Float32(3.5), Float32(-0.75), Float32(1.0)], [2, 3], dev))
     val weight = S.ok(w.requires_grad_())
-    val mean = S.ok(Ml.from_floats([0.1, 0.2, 0.3], [3], cpu))
-    val counts = S.ok(Ml.from_ints([3, 1, 4, 1, 5], [5], cpu))
+    val mean = S.ok(Ml.from_floats([0.1, 0.2, 0.3], [3], dev))
+    val counts = S.ok(Ml.from_ints([3, 1, 4, 1, 5], [5], dev))
     val a = MlOutputArchive.new()
     S.check(a.write_tensor("weight", weight))
     S.check(a.write_buffer("running_mean", mean))
@@ -65,7 +81,7 @@ func write(path: String) {
     S.check(a.write_bool("flag", true))
     S.check(a.write_string("name", "iron ml"))
     val sub = MlOutputArchive.new()
-    S.check(sub.write_tensor("bias", S.ok(Ml.from_floats([-1.0, 1.0], [2], cpu))))
+    S.check(sub.write_tensor("bias", S.ok(Ml.from_floats([-1.0, 1.0], [2], dev))))
     S.check(sub.write_int("depth", 2))
     S.check(a.write_archive("sub", sub))
     S.check(a.save_to(path))
@@ -79,8 +95,8 @@ func write(path: String) {
     println("written")
 }
 
-func read(path: String) {
-    match MlInputArchive.load_from(path) {
+func read(path: String, dev: MlDevice) {
+    match MlInputArchive.load_from_to(path, dev) {
         MlResult.Ok(a) -> {
             match a.keys() {
                 MlResult.Ok(ks) -> println("keys: {",".join(ks)}")
@@ -151,15 +167,26 @@ func read(path: String) {
     }
 }
 
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
 func main(args: [String]) {
     if args.len() < 2 {
-        println("usage: serialize write|read PATH")
+        println("usage: serialize write|read PATH [DEVICE]")
         OS.exit(2)
     }
+    val dev = device_of(args)
     if args[0] == "write" {
-        write(args[1])
+        write(args[1], dev)
     } else {
-        read(args[1])
+        read(args[1], dev)
     }
     println("live tensors: {Ml.live_tensors()}")
 }

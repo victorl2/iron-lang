@@ -1,0 +1,4 @@
+# cuda_bounds.txt -- lines of the front end programs that are not compared
+# as bits on cuda:0 (run_frontend.sh --gpu, compare_cuda.py; #2812).
+#
+# program<TAB>pattern matching the start of the line<TAB>bound<TAB>reason

@@ -1,6 +1,6 @@
 // autograd_ref.cpp -- the native C++ side of autograd.iron (#1100, slice
 // 3a): the same steps through LibTorch's C++ API, printed the same way.
-#include <torch/torch.h>
+#include "ref_cuda.h"
 
 #include <cstdio>
 #include <cstring>
@@ -14,8 +14,12 @@ static uint64_t bits(double v) {
     return b;
 }
 
+// The device of the run (argument 1, cpu without one): every tensor is
+// made on it.
+static torch::Device g_dev(torch::kCPU);
+
 static torch::Tensor floats(std::vector<double> xs) {
-    return torch::tensor(xs, torch::dtype(torch::kDouble));
+    return torch::tensor(xs, torch::dtype(torch::kDouble).device(g_dev));
 }
 
 static torch::Tensor leaf(std::vector<double> xs) { return floats(xs).requires_grad_(); }
@@ -35,12 +39,12 @@ static void show(const char *label, const std::optional<torch::Tensor> &t) {
         sizes += std::to_string(t->sizes()[i]);
     }
     std::string vals;
-    torch::Tensor c = t->detach().to(torch::kDouble).contiguous();
+    torch::Tensor c = t->detach().cpu().to(torch::kDouble).contiguous();
     for (int64_t i = 0; i < c.numel(); i++) {
         if (i) vals += " ";
         vals += std::to_string(bits(c.data_ptr<double>()[i]));
     }
-    std::printf("%s: sizes=[%s] grad=%d values=[%s]\n", label, sizes.c_str(),
+    std::printf("%s:%s sizes=[%s] grad=%d values=[%s]\n", label, iron_ref::on(*t).c_str(), sizes.c_str(),
                 t->requires_grad() ? 1 : 0, vals.c_str());
 }
 
@@ -197,7 +201,8 @@ static void guards() {
                 torch::autograd::AnomalyMode::is_enabled() ? "true" : "false");
 }
 
-int main() {
+int main(int argc, char **argv) {
+    g_dev = iron_ref::device(argc, argv, 1);
     higher_order();
     supplied_gradient();
     retention();

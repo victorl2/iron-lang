@@ -3,6 +3,11 @@
 // first and second derivatives, backward with a supplied gradient, graph
 // retention, chosen inputs, unused inputs, node names, and the scoped
 // modes restored on early return and in nested scopes.
+//
+// Usage: autograd [DEVICE]. DEVICE is cpu (the default) or cuda:N: every
+// tensor is made on it, so the graphs, the gradients and the supplied
+// gradients are all there. Nothing is drawn at random. The modes and the
+// node names belong to the thread, not to a device.
 import ml
 import os
 
@@ -29,13 +34,23 @@ object T {
         return T.grads(r)
     }
 
-    static func floats(xs: [Float]) -> MlResult[Tensor] {
-        return Ml.from_floats(xs, [xs.len()], MlDevice.cpu())
+    static func floats(xs: [Float], dev: MlDevice) -> MlResult[Tensor] {
+        return Ml.from_floats(xs, [xs.len()], dev)
     }
 
-    static func leaf(xs: [Float]) -> Tensor {
-        val t = T.ok(T.floats(xs))
+    static func leaf(xs: [Float], dev: MlDevice) -> Tensor {
+        val t = T.ok(T.floats(xs, dev))
         return T.ok(t.requires_grad_())
+    }
+
+    // Where a printed tensor is: nothing on the CPU, ` device=cuda:0` on a
+    // CUDA device, so a line of a GPU run shows that its tensor was there.
+    static func on(t: Tensor) -> String {
+        val d = t.device()
+        if d.is_cuda() {
+            return " device={d.to_string()}"
+        }
+        return ""
     }
 
     static func show(label: String, t: Tensor?) {
@@ -64,7 +79,7 @@ object T {
         if t.requires_grad() {
             g = 1
         }
-        println("{label}: sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+        println("{label}:{T.on(t)} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
     }
 
     static func status(label: String, e: MlError?) {
@@ -80,9 +95,9 @@ object T {
     }
 }
 
-func higher_order() {
+func higher_order(dev: MlDevice) {
     println("-- higher order")
-    val x = T.leaf([1.0, 2.0, 3.0])
+    val x = T.leaf([1.0, 2.0, 3.0], dev)
     val y = T.ok(T.ok(x.pow_tensor_scalar(MlScalar.int(3))).sum())
     var o = MlGradOptions.defaults()
     o.create_graph = true
@@ -97,20 +112,20 @@ func higher_order() {
     T.show("x.grad untouched", x.grad())
 }
 
-func supplied_gradient() {
+func supplied_gradient(dev: MlDevice) {
     println("-- supplied gradient")
-    val x = T.leaf([1.0, 2.0, 3.0])
+    val x = T.leaf([1.0, 2.0, 3.0], dev)
     val z = T.ok(x.mul_scalar(MlScalar.float(2.0)))
     var o = MlBackwardOptions.defaults()
-    o.gradient = T.ok(T.floats([1.0, 0.5, 0.25]))
+    o.gradient = T.ok(T.floats([1.0, 0.5, 0.25], dev))
     T.status("backward_with", z.backward_with(o))
     T.show("x.grad", x.grad())
     T.status("implicit gradient of a non-scalar", z.backward())
 }
 
-func retention() {
+func retention(dev: MlDevice) {
     println("-- retain graph")
-    val x = T.leaf([1.0, 2.0, 3.0])
+    val x = T.leaf([1.0, 2.0, 3.0], dev)
     val y = T.ok(T.ok(x.mul_tensor(x)).sum())
     var o = MlBackwardOptions.defaults()
     o.retain_graph = true
@@ -120,21 +135,21 @@ func retention() {
     T.status("third", y.backward())
     T.status("set_grad null", x.set_grad(null))
     T.show("x.grad after set_grad", x.grad())
-    T.status("set_grad", x.set_grad(T.ok(T.floats([7.0, 8.0, 9.0]))))
+    T.status("set_grad", x.set_grad(T.ok(T.floats([7.0, 8.0, 9.0], dev))))
     T.show("x.grad set", x.grad())
 }
 
-func chosen_inputs() {
+func chosen_inputs(dev: MlDevice) {
     println("-- inputs")
-    val a = T.leaf([1.0, 2.0])
-    val b = T.leaf([3.0, 4.0])
+    val a = T.leaf([1.0, 2.0], dev)
+    val b = T.leaf([3.0, 4.0], dev)
     val out = T.ok(T.ok(a.mul_tensor(b)).sum())
     var o = MlBackwardOptions.defaults()
     o.inputs = [a]
     T.status("backward_with inputs", out.backward_with(o))
     T.show("a.grad", a.grad())
     T.show("b.grad", b.grad())
-    val unused = T.leaf([5.0])
+    val unused = T.leaf([5.0], dev)
     val y = T.ok(T.ok(a.mul_tensor(a)).sum())
     var go = MlGradOptions.defaults()
     go.allow_unused = true
@@ -147,7 +162,7 @@ func chosen_inputs() {
         MlResult.Err(e) -> println("unused without allow_unused: error {e.message}")
     }
     var sup = MlGradOptions.defaults()
-    sup.grad_outputs = [T.ok(T.ok(T.floats([2.0])).reshape([]))]
+    sup.grad_outputs = [T.ok(T.ok(T.floats([2.0], dev)).reshape([]))]
     val y2 = T.ok(T.ok(a.mul_tensor(a)).sum())
     match Ml.grad_with([y2], [a], sup) {
         MlResult.Ok(g) -> T.show("da with grad_outputs", g[0])
@@ -155,9 +170,9 @@ func chosen_inputs() {
     }
 }
 
-func names() {
+func names(dev: MlDevice) {
     println("-- node names")
-    val x = T.leaf([1.0, 2.0])
+    val x = T.leaf([1.0, 2.0], dev)
     val y = T.ok(x.mul_tensor(x))
     val leaf_name = x.grad_fn_name()
     val node = y.grad_fn_name()
@@ -207,10 +222,10 @@ func level1() {
     T.modes("back in inference")
 }
 
-func guards() {
+func guards(dev: MlDevice) {
     println("-- guards")
     T.modes("start")
-    val x = T.leaf([1.0, 2.0])
+    val x = T.leaf([1.0, 2.0], dev)
     println("product requires grad under no_grad: {no_grad_early(x, true)}")
     T.modes("after early return")
     two_in_one_scope()
@@ -230,12 +245,23 @@ func anomaly() {
     println("anomaly in guard: {Ml.is_anomaly_enabled()}")
 }
 
-func main() {
-    higher_order()
-    supplied_gradient()
-    retention()
-    chosen_inputs()
-    names()
-    guards()
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 0 and args[0].starts_with("cuda:") {
+        match args[0].substring(5, args[0].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func main(args: [String]) {
+    val dev = device_of(args)
+    higher_order(dev)
+    supplied_gradient(dev)
+    retention(dev)
+    chosen_inputs(dev)
+    names(dev)
+    guards(dev)
     println("live tensors: {Ml.live_tensors()}")
 }

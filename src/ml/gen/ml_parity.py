@@ -35,6 +35,9 @@ Auto lines:   auto        a case for every declared overload without a hand
               sizes and dims small valid values, Float 0.5, Bool false,
               element types Float64. Most of them exercise the error path
               of a shape check; the comparison is the same.
+Device twins: every case of an overload with a `device` argument that
+              names no device gets a second case NAME_dev with device=dev, so a
+              factory is also checked on the test device.
 """
 
 import fnmatch
@@ -191,6 +194,21 @@ def read_cases(path: str, ops) -> List[Case]:
                 continue
             name = "auto_" + sid.replace(".", "_")
             cases.append(Case(name, sid, kv, set(), op))
+    # A factory makes its result where its tensor options say, on the CPU
+    # when they say nothing: a case that names no device runs on the CPU
+    # whatever the test device is. Each such case gets a twin on the test
+    # device, after every other case so that the numbers (the seeds) of the
+    # cases before them stay what they were (#2812).
+    names = {c.name for c in cases}
+    for c in list(cases):
+        if "device" not in c.args and any(a.name == "device" for a in c.op.schema.args):
+            twin = c.name + "_dev"
+            if twin in names:
+                raise CaseError("case %s: %s is the name of its twin on the test device" % (twin, twin))
+            names.add(twin)
+            kv = dict(c.args)
+            kv["device"] = "dev"
+            cases.append(Case(twin, c.id, kv, set(c.flags), c.op))
     for i, c in enumerate(cases):
         c.index = i + 1
         check_case(c)
