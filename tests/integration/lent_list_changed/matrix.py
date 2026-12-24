@@ -606,7 +606,7 @@ func poke(var c: Circle) -> Int {
         k += 1
     }
 """),
-    "map_get": (1832, "small", "var m: Map[Int, Shape] = Map[Int, Shape]()\n", """    m.put(0, Circle(3))
+    "map_get": (2876, "small", "var m: Map[Int, Shape] = Map[Int, Shape]()\n", """    m.put(0, Circle(3))
     println("direct {m.get(0).total()}")
     println("callee {through(m.get(0), func() { m.get(0).change() })}")
 """),
