@@ -1,1 +1,1 @@
-error[E0377]: cannot call `chgb`, which may add to or remove from `items` of a `shared Book`, while a view of it is in use
+error[E0377]: cannot give `chgb` here: `hold` calls it so that it may add to or remove from `items` of a `shared Book` through `x` while `hold` holds a view of it

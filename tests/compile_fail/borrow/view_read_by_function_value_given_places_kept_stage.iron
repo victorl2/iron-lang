@@ -1,0 +1,29 @@
+-- B3 (#2666, the stored route): a function that holds a view behind its handle parameter while
+-- it changes a global of that type, given to `forEach` over a list that
+-- holds that global (#2666, comment of 2026-12-21).
+-- Without the hint the default mode accepts, and the view is read in the
+-- buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+func w2(x: shared Book, y: shared Book) { x.both(y) }
+val gb: shared Book = shared Book()
+val gbs: [shared Book] = [gb]
+func holdg(a: shared Book) { a.flush(func() { gb.more() }) }
+//iron:borrow
+func main() { gbs.forEach(holdg) }

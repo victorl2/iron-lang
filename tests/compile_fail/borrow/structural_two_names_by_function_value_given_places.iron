@@ -1,0 +1,25 @@
+-- B3 (#2666): a function that loops over the list behind one handle while it
+-- adds to the list behind another is given to a function parameter, which is
+-- called with one handle twice. `wfor(b, b)` by name is E0377 (#1765); the
+-- call through the parameter named no function and was accepted, and the
+-- program stops at run time where the list of the running loop is changed.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+}
+func wfor(x: shared Book, y: shared Book) {
+    for s in x.items {
+        y.more()
+        println(s)
+    }
+}
+func ap(q: func(shared Book, shared Book) -> Void, x: shared Book) { q(x, x) }
+//iron:borrow
+func main() {
+    val b = shared Book()
+    ap(wfor, b)
+}

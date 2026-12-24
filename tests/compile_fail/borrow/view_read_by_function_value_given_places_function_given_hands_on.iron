@@ -1,0 +1,33 @@
+-- B3 (#2666): the function that is given makes its change through a function it
+-- gives by name with its own handle.
+-- `gi(o)` in `hc` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var other: [String]
+    init() {
+        self.items = [name(30), name(31)]
+        self.other = [name(32), name(33)]
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func hc(q: func(shared Book) -> Void, o: shared Book) {
+        val v = self.items.view()
+        q(o)
+        println(v[0].upper())
+    }
+}
+func rdq(v: View[String], q: shared Book) {
+    q.more()
+    println(v[0].upper())
+}
+func grow(o: shared Book) { o.more() }
+func ap1(q: func(shared Book) -> Void, x: shared Book) { q(x) }
+func gi(o: shared Book) { ap1(grow, o) }
+//iron:borrow
+func main() {
+    val b = shared Book()
+    b.hc(gi, b)
+}

@@ -1,1 +1,1 @@
-error[E0377]: `rows[..]` is lent to this call, which changes it while the parameter still refers to it
+error[E0377]: cannot give `show` here: `apply` calls it so that it changes `rows[..].sb` while a view of it that it holds is in use

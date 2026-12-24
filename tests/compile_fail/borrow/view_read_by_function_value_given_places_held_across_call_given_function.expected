@@ -1,0 +1,1 @@
+error[E0377]: cannot call `Book.hw` here: it adds to or removes from `b.items` while a view of it that it holds is in use

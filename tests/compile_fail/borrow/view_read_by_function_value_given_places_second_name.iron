@@ -1,0 +1,29 @@
+-- B3 (#2666): the caller gives two names of one handle.
+-- `w2(b, b2)` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+func w2(x: shared Book, y: shared Book) { x.both(y) }
+func ap_two(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) { q(x, y) }
+//iron:borrow
+func main() {
+    val b = shared Book()
+    val b2 = b
+    ap_two(w2, b, b2)
+}

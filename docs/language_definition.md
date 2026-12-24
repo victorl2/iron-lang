@@ -6357,6 +6357,54 @@ which could give it any handle and any function. In a closure that is
 kept and runs later, a function parameter is such a value too: no caller
 is asked which function it is when the closure runs.
 
+A function value may also be given handles, or a view and a handle, and
+no function. A function can hold a view of what lies behind one handle
+while it changes what lies behind another, or a global: it is accepted
+by itself, and the call that names it and gives it one object for both
+is `E0377`. Where the function value is a parameter, the call that names
+a function for it is read as that function's call with what the
+parameter is called with: with `func twice(run: func(shared Book, shared
+Book) -> Void, b: shared Book) { run(b, b) }`, `twice(merge, book)` is
+`E0377` when `merge(book, book)` is, and a function that calls `run(a,
+b)` with two objects, or is given a function that only reads, is
+accepted. The same holds when the function that calls its parameter
+holds the view itself and the function it is given changes what lies
+behind its argument, and a function that gives another function a
+function by name and a handle (`func settle(b: shared Book) {
+apply(add_line, b) }`) changes what that function changes behind it.
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+object Book {
+    var orders: [String]
+    init() {
+        self.orders = ["buy 100 at 101.25", "sell 50 at 101.50"]
+    }
+    func add(line: String) {
+        self.orders.push(line)
+    }
+    func copy_first_to(other: shared Book) {
+        val seen = self.orders.view()
+        other.add("copy")
+        println(seen[0])
+    }
+}
+
+func merge(from: shared Book, to: shared Book) {
+    from.copy_first_to(to)
+}
+
+func twice(run: func(shared Book, shared Book) -> Void, b: shared Book) {
+    run(b, b)
+}
+
+//iron:borrow
+func main() {
+    val book = shared Book()
+    twice(merge, book)
+}
+```
+
 <!-- doctest-expect-error: E0377 -->
 ```iron
 object Book {
@@ -8794,7 +8842,9 @@ body. It is not a proof about the program, for these reasons:
     that a closure captured (6.9.7), and such a value that is given a
     function is taken to hold a view of those while it runs it; not
     followed for a view: a `shared` handle that a callee reads out of a
-    field of what it was given.
+    field of what it was given, and such a value, or a lambda, that is
+    given handles and no function and holds a view of what lies behind
+    one while it changes what lies behind another (6.9.7).
     <!-- /unreleased -->
     A task may call one only when its type
     is `threadsafe func`, which is checked where the value is made for

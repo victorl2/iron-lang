@@ -1,0 +1,35 @@
+-- B3 (#2666): the handle is a parameter of the function that names the function
+-- value, and a parameter of a method one call further down.
+-- `w2(x, x)` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+func w2(x: shared Book, y: shared Book) { x.both(y) }
+object Shop {
+    var n: Int
+    init() { self.n = 1 }
+    func go(q: func(shared Book, shared Book) -> Void, x: shared Book) { q(x, x) }
+    //iron:borrow
+    func outer(x: shared Book) { self.go(w2, x) }
+}
+func main() {
+    val b = shared Book()
+    var s = Shop()
+    s.outer(b)
+}

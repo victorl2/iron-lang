@@ -255,6 +255,10 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
   viewbeside a function value that is given a `shared` handle beside a
            function, with the view of what lies behind the handle held by
            the function behind the value (#2645). See area_viewbeside.
+  viewplaces a function with a name that is given to a function parameter
+           and called there with handles, or a view and a handle: it holds
+           a view behind one while it changes what lies behind another, or
+           a global (#2666). See area_viewplaces.
 
   elemunpinned a loop over an array of fixed size or a bounded vector
            (as a global, in a global object, in an element of a list) whose
@@ -5634,6 +5638,310 @@ def area_viewbeside(g):
     else:
         g.safe = near is not None
     coarse = near is not None and not g.safe
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    g.loop_stops = False
+    g.stale_only = coarse
+    return b
+
+
+def area_viewplaces(g):
+    """A function with a name that is given to a function parameter and
+    called there with handles, or a view and a handle, and no function
+    (#2666): it holds a view of what lies behind one while it changes what
+    lies behind another, or a global, and the call through the parameter
+    gives it one object for both. A view is not taken through a handle
+    (E0370), so it is taken in a method of the object.
+
+    `src` is what the view is of: a list field (`list`), the bytes of a
+    String field (`text`), a list in an object in a field (`nested`).
+    `fk` is the function: it holds the view behind its first handle while
+    it changes behind its second (`two`), gives its handles to a holder,
+    the second inside a lambda (`inner`), holds the view behind its handle
+    while it changes a global (`global`), is given the view and a
+    handle, changes behind the handle and reads the view (`view`; on a
+    copy of the stream the view is a `var` that is one of two views), or
+    only changes behind its handle while the method that calls the
+    parameter holds the view (`held`). For `held`, a copy of the stream
+    draws how the method and the function meet (`hs`): the handle is a local
+    of a function that hands its parameter on (`local`), the function that
+    calls the method is itself given as a value (`holder`), the view is held
+    across a call of a function that calls one argument with the other,
+    given the parameter (`across`) or the function by name (`named`), the
+    function given makes its change through a function it gives by name
+    (`hands`), the method runs a function that calls what it is given
+    (`runs`), the function that hands a local on is given as a value and
+    called with the function alone (`alone`), the function given changes a
+    global through a function it gives by name, two functions down, the
+    second given with nothing (`gives`), the handle is made where it is
+    given to a function that gives it as the receiver and as the argument
+    (`temp`), a closure that the method runs under its view changes the
+    global through a function it gives by name (`closure`).
+    `rt` is how it reaches the call: the function parameter is called with
+    two handle parameters (`param`) or with one twice (`same`), is handed
+    on to a function that calls it (`chain`), is bound to a `val` (`val`),
+    is called in a lambda that the function runs (`lambda`), is a parameter
+    of a method (`method`); the function is named by a function that gives
+    it to its own function parameter (`fn_on`); the handles are parameters
+    of the function that names it (`up`); the handle is a local of the
+    function that calls the parameter (`made`). `hk` is the handle where
+    the program starts: a `local`, a second name of one (`alias`), a
+    `global`.
+
+    Near misses: two objects (`other`), a function that only reads
+    (`read`), that changes a number (`inplace`), or that reads the view
+    before the change (`before`). The rule is exact: every break is
+    rejected and reads freed memory when built without the checker, every
+    near miss is accepted and runs clean, bar two shapes with two objects
+    that a "may" rule rejects (see `coarse` below). (One handle given for two
+    parameters of a function that calls a function value with both is
+    rejected by the operand rule whatever the function does, #2687: those
+    near misses are drawn with the parameter called with one handle
+    twice.)"""
+    g.family = 'elemwrite'
+    src = g.pick('list', 'list', 'text', 'nested')
+    fk = g.pick('two', 'two', 'inner', 'global', 'view', 'held')
+    rt = g.pick('param', 'same', 'chain', 'val', 'lambda', 'method', 'fn_on', 'up', 'made')
+    hk = g.pick('local', 'local', 'alias', 'global')
+    near = g.pick(None, None, None, None, None, None, 'other', 'read', 'inplace', 'before')
+    # what the shapes allow
+    if fk == 'view':
+        if src == 'text':
+            src = 'list'
+    if fk in ('view', 'held') and rt not in ('param', 'chain', 'up'):
+        rt = 'param'
+    if fk == 'global':
+        hk = 'global'
+        if rt == 'made':
+            rt = 'param'
+    if rt == 'made':
+        hk = 'local'
+    if rt == 'same' and near == 'other':
+        rt = 'param'
+    if near in ('read', 'inplace', 'before') and fk in ('two', 'inner', 'global') and \
+            rt not in ('same', 'made'):
+        rt = 'same'
+    if near == 'other' and fk == 'global':
+        # one handle that is not the global, twice
+        rt = 'same'
+    # On a copy of the stream, so the programs of the other seeds are the
+    # ones they were before it was drawn.
+    side = random.Random()
+    side.setstate(g.rng.getstate())
+    var_view = fk == 'view' and src == 'list' and side.choice((False, True))
+    hs = side.choice((None, None, 'local', 'holder', 'across', 'named', 'hands', 'runs',
+                      'alone', 'gives', 'temp', 'closure')) if fk == 'held' else None
+    if hs == 'holder' and near in ('read', 'inplace', 'before'):
+        # (one handle for two parameters of a function that calls a function
+        # value with both: #2687)
+        hs = 'across'
+    if hs in ('local', 'alone', 'temp'):
+        hk = 'local'
+    if hs in ('gives', 'closure'):
+        hk = 'global'
+    g.tag('viewplaces', fk, rt, hk, src, near or 'breaks', 'var' if var_view else 'val',
+          hs or 'plain')
+
+    take, read, change = {
+        'list': ('self.items.view()', 'println(v[0].upper())',
+                 'for k in range(64) {\n            self.items.push(vpname(k))\n        }'),
+        'text': ('self.title.bytes()', 'println("{v[0]}")', 'self.title = vpname(4)'),
+        'nested': ('self.inner.rows.view()', 'println(v[0].upper())', 'self.inner = VPInner(5)'),
+    }[src]
+
+    def act(o):
+        if near == 'read':
+            return f'{o}.peek()'
+        if near == 'inplace':
+            return f'{o}.bump()'
+        return f'{o}.change()'
+
+    def steps(first, pad):
+        order = [read, first] if near == 'before' else [first, read]
+        return ''.join(pad + x + '\n' for x in order)
+
+    ht = 'shared VPBook'
+    t2 = f'func({ht}, {ht}) -> Void'
+    tv = f'func(View[String], {ht}) -> Void'
+    top(g, 'func vpname(i: Int) -> String {\n'
+           '    return "name number {i} long enough for the heap"\n}')
+    top(g, 'object VPInner {\n    var rows: [String]\n    init(i: Int) {\n'
+           '        self.rows = [vpname(i), vpname(i + 1)]\n    }\n}')
+    top(g, 'object VPBook {\n    var items: [String]\n    var title: String\n'
+           '    var inner: VPInner\n    var count: Int\n    var spare: [String]\n    init() {\n'
+           '        self.items = [vpname(30), vpname(31)]\n        self.title = vpname(3)\n'
+           '        self.spare = [vpname(40), vpname(41)]\n'
+           '        self.inner = VPInner(1)\n        self.count = 0\n    }\n'
+           f'    func change() {{\n        {change}\n    }}\n'
+           '    func bump() {\n        self.count += 1\n    }\n'
+           '    func peek() {\n        println("{self.items.len()} {self.count}")\n    }\n'
+           f'    func both(o: {ht}) {{\n        val v = {take}\n' + steps(act('o'), '        ')
+           + '    }\n'
+           f'    func flush(f: func() -> Void) {{\n        val v = {take}\n'
+           + steps('f()', '        ') + '    }\n'
+           + (f'    func give_to(r: {tv}, q: {ht}) {{\n'
+              + ('        var v = self.spare.view()\n        if self.count == 0 {\n'
+                 f'            v = {take}\n        }}\n' if var_view else
+                 f'        val v = {take}\n')
+              + '        r(v, q)\n    }\n' if fk == 'view' else '')
+           + (f'    func held(q: func({ht}) -> Void, o: {ht}) {{\n        val v = {take}\n'
+              + steps('q(o)', '        ') + '    }\n' if fk == 'held' else '')
+           + (f'    func held_across(q: func({ht}) -> Void, o: {ht}) {{\n        val v = {take}\n'
+              + steps('vpap1(q, o)', '        ') + '    }\n' if hs == 'across' else '')
+           + (f'    func held_named(o: {ht}) {{\n        val v = {take}\n'
+              + steps('vpap1(vpw, o)', '        ') + '    }\n' if hs == 'named' else '')
+           + (f'    func held_runs(q: func(func({ht}) -> Void, {ht}) -> Void, '
+              f'r: func({ht}) -> Void, o: {ht}) {{\n        val v = {take}\n'
+              + steps('q(r, o)', '        ') + '    }\n' if hs == 'runs' else '') + '}')
+    if hk == 'global' or fk == 'global':
+        top(g, f'val vpg: {ht} = shared VPBook()')
+    # the function that is given
+    if fk == 'two':
+        top(g, f'func vpw(x: {ht}, y: {ht}) {{\n    x.both(y)\n}}')
+    elif fk == 'inner':
+        top(g, f'func vphold(b: {ht}, f: func() -> Void) {{\n    b.flush(f)\n}}')
+        top(g, f'func vpw(x: {ht}, y: {ht}) {{\n    vphold(x, func() {{\n        {act("y")}\n'
+               '    })\n}')
+    elif fk == 'global':
+        top(g, f'func vpw(x: {ht}, y: {ht}) {{\n    x.both(vpg)\n    y.peek()\n}}')
+    elif fk == 'held':
+        # (the method reads its view before the call for `before`)
+        top(g, f'func vpw(o: {ht}) {{\n    ' + ('o.change()' if near == 'before' else act('o'))
+               + '\n}')
+    else:
+        top(g, f'func vpw(v: View[String], q: {ht}) {{\n' + steps(act('q'), '    ') + '}')
+
+    b = Body()
+    if hk in ('local', 'alias') and rt != 'made':
+        b.line('val vpb = shared VPBook()')
+    if hk == 'alias':
+        b.line('val vpb2 = vpb')
+    h1 = 'vpg' if hk == 'global' else 'vpb'
+    h2 = 'vpb2' if hk == 'alias' else h1
+    if near == 'other' and rt != 'made':
+        b.line('val vpc = shared VPBook()')
+        if fk == 'global':
+            # a handle that is not the global the function changes
+            h1 = 'vpc'
+        h2 = 'vpc'
+    if fk == 'held' and hs:
+        t1 = f'func({ht}) -> Void'
+        if hs in ('across', 'named', 'hands', 'runs', 'gives', 'closure'):
+            top(g, f'func vpap1(q: {t1}, x: {ht}) {{\n    q(x)\n}}')
+        if hs == 'gives':
+            top(g, 'func vpap0(q: func() -> Void) {\n    q()\n}')
+            top(g, 'func vpgi0() {\n    vpap1(vpw, vpg)\n}')
+            top(g, f'func vpgr0(o: {ht}) {{\n    vpap0(vpgi0)\n}}')
+            # (the argument is another object: a global that is given and
+            # changed by name is lent, whatever the method reads)
+            b.line('val vpd = shared VPBook()')
+            b.line(f'{h2}.held(vpgr0, vpd)')
+        elif hs == 'temp':
+            # the handle has no name where it is given
+            top(g, f'func vpzp(q: {t1}, n: {ht}) {{\n    '
+                   + ('val m = shared VPBook()\n    n.held(q, m)' if near == 'other'
+                      else 'n.held(q, n)') + '\n}')
+            b.line('vpzp(vpw, shared VPBook())')
+        elif hs == 'closure':
+            # a closure the method runs under its view changes the global
+            # through a function it gives by name
+            if near == 'other':
+                b.line('val vpd = shared VPBook()')
+            b.line('vpg.flush(func() {')
+            b.line(f'    vpap1(vpw, {"vpd" if near == "other" else "vpg"})')
+            b.line('})')
+        elif hs in ('local', 'alone'):
+            inner = ['val n = shared VPBook()']
+            if near == 'other':
+                inner.append('val m = shared VPBook()')
+            inner.append('n.held(q, m)' if near == 'other' else 'n.held(q, n)')
+            top(g, f'func vpz(q: {t1}) {{\n    ' + '\n    '.join(inner) + '\n}')
+            if hs == 'alone':
+                top(g, f'func vptopl(r: func({t1}) -> Void, q: {t1}) {{\n    r(q)\n}}')
+                b.line('vptopl(vpz, vpw)')
+            else:
+                b.line('vpz(vpw)')
+        elif hs == 'holder':
+            top(g, f'func vpz1(q: {t1}, x: {ht}, y: {ht}) {{\n    x.held(q, y)\n}}')
+            top(g, f'func vptop(r: func({t1}, {ht}, {ht}) -> Void, q: {t1}, x: {ht}, y: {ht}) {{\n'
+                   '    r(q, x, y)\n}')
+            b.line(f'vptop(vpz1, vpw, {h1}, {h2})')
+        elif hs == 'across':
+            b.line(f'{h1}.held_across(vpw, {h2})')
+        elif hs == 'named':
+            b.line(f'{h1}.held_named({h2})')
+        elif hs == 'hands':
+            top(g, f'func vpgi(o: {ht}) {{\n    vpap1(vpw, o)\n}}')
+            b.line(f'{h1}.held(vpgi, {h2})')
+        else:
+            b.line(f'{h1}.held_runs(vpap1, vpw, {h2})')
+    elif fk == 'held':
+        t1 = f'func({ht}) -> Void'
+        if rt == 'chain':
+            top(g, f'func vpwrap(x: {ht}, q: {t1}, y: {ht}) {{\n    x.held(q, y)\n}}')
+            b.line(f'vpwrap({h1}, vpw, {h2})')
+        elif rt == 'up':
+            top(g, f'func vpz(x: {ht}, y: {ht}) {{\n    x.held(vpw, y)\n}}')
+            b.line(f'vpz({h1}, {h2})')
+        else:
+            b.line(f'{h1}.held(vpw, {h2})')
+    elif fk == 'view':
+        if rt == 'chain':
+            top(g, f'func vpshow(b: {ht}, r: {tv}, q: {ht}) {{\n    b.give_to(r, q)\n}}')
+            b.line(f'vpshow({h1}, vpw, {h2})')
+        elif rt == 'up':
+            top(g, f'func vpz(x: {ht}, y: {ht}) {{\n    x.give_to(vpw, y)\n}}')
+            b.line(f'vpz({h1}, {h2})')
+        else:
+            b.line(f'{h1}.give_to(vpw, {h2})')
+    elif rt == 'made':
+        inner = ['val b = shared VPBook()']
+        if near == 'other':
+            inner.append('val c = shared VPBook()')
+        inner.append('q(b, c)' if near == 'other' else 'q(b, b)')
+        top(g, f'func vpgo(q: {t2}) {{\n    ' + '\n    '.join(inner) + '\n}')
+        b.line('vpgo(vpw)')
+    elif rt == 'same':
+        top(g, f'func vpgo(q: {t2}, x: {ht}) {{\n    q(x, x)\n}}')
+        b.line(f'vpgo(vpw, {h1})')
+    elif rt == 'method':
+        top(g, f'object VPShop {{\n    var n: Int\n    init() {{\n        self.n = 1\n    }}\n'
+               f'    func run(q: {t2}, x: {ht}, y: {ht}) {{\n        q(x, y)\n    }}\n}}')
+        b.line('var vps = VPShop()')
+        b.line(f'vps.run(vpw, {h1}, {h2})')
+    else:
+        body = {'val': 'val q2 = q\n    q2(x, y)',
+                'lambda': 'val l = func() {\n        q(x, y)\n    }\n    l()'}.get(rt, 'q(x, y)')
+        top(g, f'func vpgo(q: {t2}, x: {ht}, y: {ht}) {{\n    {body}\n}}')
+        if rt == 'chain':
+            top(g, f'func vpmid(q: {t2}, x: {ht}, y: {ht}) {{\n    vpgo(q, x, y)\n}}')
+            b.line(f'vpmid(vpw, {h1}, {h2})')
+        elif rt == 'fn_on':
+            top(g, f'func vpfn(r: func({t2}, {ht}, {ht}) -> Void, x: {ht}, y: {ht}) {{\n'
+                   '    r(vpw, x, y)\n}')
+            b.line(f'vpfn(vpgo, {h1}, {h2})')
+        elif rt == 'up':
+            top(g, f'func vpz(x: {ht}, y: {ht}) {{\n    vpgo(vpw, x, y)\n}}')
+            b.line(f'vpz({h1}, {h2})')
+        else:
+            b.line(f'vpgo(vpw, {h1}, {h2})')
+    b.line('println("done")')
+
+    # Two near misses with two objects that a "may" rule rejects and that
+    # run clean (`g.stale_only`): the function is given to a function
+    # parameter by a function (`fn_on`), which is a value that is kept for
+    # a function with a clash between its handle parameters (#2666, the
+    # stored route); and the function reaches the method that holds the
+    # view through another function (`runs`, `across`, `closure`,
+    # `named`), where what it changes behind its handle is taken to be
+    # some object of the type (#2646), unless the handle of the view is a
+    # local that is only ever the object of a call (no other handle to its
+    # object exists).
+    coarse = near == 'other' and (rt == 'fn_on' or
+                                  (hs in ('runs', 'across', 'closure', 'named') and
+                                   hk != 'local'))
+    g.safe = near is not None and not coarse
     g.must = False
     g.expect = 'safe' if g.safe else 'checker'
     g.view_loop = False
@@ -11481,6 +11789,7 @@ OWN['viewgiven'] = area_viewgiven
 OWN['viewfn'] = area_viewfn
 OWN['viewgivenfn'] = area_viewgivenfn
 OWN['viewbeside'] = area_viewbeside
+OWN['viewplaces'] = area_viewplaces
 OWN['viewwrite'] = area_viewwrite
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum

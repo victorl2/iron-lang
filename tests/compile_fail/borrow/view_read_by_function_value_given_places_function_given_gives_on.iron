@@ -1,0 +1,37 @@
+-- B3 (#2666): a function changes a global through a function it gives by name,
+-- and is itself given by name to a function that calls it with nothing.
+-- `gi0()` in `hn0` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var other: [String]
+    init() {
+        self.items = [name(30), name(31)]
+        self.other = [name(32), name(33)]
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func hn0() {
+        val v = self.items.view()
+        gr0()
+        println(v[0].upper())
+    }
+}
+func rdq(v: View[String], q: shared Book) {
+    q.more()
+    println(v[0].upper())
+}
+func grow(o: shared Book) { o.more() }
+val gs: shared Book = shared Book()
+func ap1(q: func(shared Book) -> Void, x: shared Book) { q(x) }
+func ap0(q: func() -> Void) { q() }
+func gi0() { ap1(grow, gs) }
+func gr0() { ap0(gi0) }
+//iron:borrow
+func main() {
+    val b = shared Book()
+    gs.hn0()
+        println("{b.items.len()}")
+}

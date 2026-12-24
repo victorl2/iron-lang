@@ -1,0 +1,1 @@
+error[E0377]: cannot give `w2` here: `ap_lam` calls it so that it adds to or removes from `b.items` while a view of it that it holds is in use

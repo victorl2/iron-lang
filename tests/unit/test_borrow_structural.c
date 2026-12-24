@@ -1299,8 +1299,8 @@ void test_function_given_by_name_changes_behind_its_handle_parameter(void) {
     expect_b3(BEHIND "func vhold(g: func(shared VBook) -> Void) -> Int {\n"
                      "    return vgb.hold(func() {\n        g(vgb)\n    })\n}\n"
                      "func f() -> Int {\n    return vhold(vtakes)\n}\n",
-              "cannot call `vtakes`, which may add to or remove from `vgb.items` through another "
-              "`shared` handle, while a view of it is in use");
+              "cannot give `vtakes` here: `vhold` calls it so that it adds to or removes from "
+              "`vgb.items` while `vhold` holds a view of it");
 }
 
 void test_view_behind_a_handle_near_misses(void) {

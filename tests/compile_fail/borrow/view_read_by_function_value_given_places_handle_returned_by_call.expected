@@ -1,0 +1,1 @@
+error[E0377]: cannot give `grow` here: `Book.hc` calls it so that it may add to or remove from `mk(..).items` through `the object given` while `Book.hc` holds a view of it

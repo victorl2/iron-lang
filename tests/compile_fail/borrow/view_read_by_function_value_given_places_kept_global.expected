@@ -1,0 +1,1 @@
+error[E0377]: cannot read the global `gw` here: it keeps `w2`

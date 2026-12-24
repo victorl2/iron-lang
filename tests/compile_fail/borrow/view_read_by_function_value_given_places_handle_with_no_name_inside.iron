@@ -1,0 +1,34 @@
+-- B3 (#2666): the function that calls its parameter gives it a handle it makes
+-- there.
+-- `zp(grow, shared Book())` in `tp` by name is E0377. Without the hint the default
+-- mode accepts, and the view is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var other: [String]
+    init() {
+        self.items = [name(30), name(31)]
+        self.other = [name(32), name(33)]
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func hc(q: func(shared Book) -> Void, o: shared Book) {
+        val v = self.items.view()
+        q(o)
+        println(v[0].upper())
+    }
+}
+func rdq(v: View[String], q: shared Book) {
+    q.more()
+    println(v[0].upper())
+}
+func grow(o: shared Book) { o.more() }
+func zp(q: func(shared Book) -> Void, n: shared Book) { n.hc(q, n) }
+func tp(r: func(func(shared Book) -> Void, shared Book) -> Void, q: func(shared Book) -> Void) { r(q, shared Book()) }
+//iron:borrow
+func main() {
+    val b = shared Book()
+    tp(zp, grow)
+        println("{b.items.len()}")
+}

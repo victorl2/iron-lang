@@ -1,0 +1,1 @@
+error[E0377]: cannot give `grow` here: `Book.hc` calls it so that it may add to or remove from `items` of a `shared Book` through `n` while `Book.hc` holds a view of it
