@@ -16,43 +16,43 @@ using namespace iron_ml;
 extern "C" {
 
 IronMlStatus iron_ml_op_cudnn_convolution_add_relu(const IronMlTensor *self_, const IronMlTensor *weight, const IronMlTensor *z, int32_t alpha_kind, int64_t alpha_i, double alpha_f, const IronMlTensor *bias, const int64_t *stride, int64_t stride_len, const int64_t *padding, int64_t padding_len, const int64_t *dilation, int64_t dilation_len, int64_t groups, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::cudnn_convolution_add_relu::call(tensor_ref(self_, "self"), tensor_ref(weight, "weight"), tensor_ref(z, "z"), opt_scalar(alpha_kind, alpha_i, alpha_f), opt_tensor(bias), symint_list(stride, stride_len), symint_list(padding, padding_len), symint_list(dilation, dilation_len), c10::SymInt(groups))); });
+    return produce(out, message, [&] { return at::Tensor((require_cudnn("cudnn_convolution_add_relu"), at::_ops::cudnn_convolution_add_relu::call(tensor_ref(self_, "self"), tensor_ref(weight, "weight"), tensor_ref(z, "z"), opt_scalar(alpha_kind, alpha_i, alpha_f), opt_tensor(bias), symint_list(stride, stride_len), symint_list(padding, padding_len), symint_list(dilation, dilation_len), c10::SymInt(groups)))); });
 }
 
 IronMlStatus iron_ml_op_cudnn_convolution_add_relu_out(const IronMlTensor *self_, const IronMlTensor *weight, const IronMlTensor *z, int32_t alpha_kind, int64_t alpha_i, double alpha_f, const IronMlTensor *bias, const int64_t *stride, int64_t stride_len, const int64_t *padding, int64_t padding_len, const int64_t *dilation, int64_t dilation_len, int64_t groups, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::cudnn_convolution_add_relu_out::call(tensor_ref(self_, "self"), tensor_ref(weight, "weight"), tensor_ref(z, "z"), opt_scalar(alpha_kind, alpha_i, alpha_f), opt_tensor(bias), symint_list(stride, stride_len), symint_list(padding, padding_len), symint_list(dilation, dilation_len), c10::SymInt(groups), tensor_ref(out_, "out"))); });
+    return produce(out, message, [&] { return at::Tensor((require_cudnn("cudnn_convolution_add_relu"), at::_ops::cudnn_convolution_add_relu_out::call(tensor_ref(self_, "self"), tensor_ref(weight, "weight"), tensor_ref(z, "z"), opt_scalar(alpha_kind, alpha_i, alpha_f), opt_tensor(bias), symint_list(stride, stride_len), symint_list(padding, padding_len), symint_list(dilation, dilation_len), c10::SymInt(groups), tensor_ref(out_, "out")))); });
 }
 
 IronMlStatus iron_ml_op_cudnn_convolution_relu(const IronMlTensor *self_, const IronMlTensor *weight, const IronMlTensor *bias, const int64_t *stride, int64_t stride_len, const int64_t *padding, int64_t padding_len, const int64_t *dilation, int64_t dilation_len, int64_t groups, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::cudnn_convolution_relu::call(tensor_ref(self_, "self"), tensor_ref(weight, "weight"), opt_tensor(bias), symint_list(stride, stride_len), symint_list(padding, padding_len), symint_list(dilation, dilation_len), c10::SymInt(groups))); });
+    return produce(out, message, [&] { return at::Tensor((require_cudnn("cudnn_convolution_relu"), at::_ops::cudnn_convolution_relu::call(tensor_ref(self_, "self"), tensor_ref(weight, "weight"), opt_tensor(bias), symint_list(stride, stride_len), symint_list(padding, padding_len), symint_list(dilation, dilation_len), c10::SymInt(groups)))); });
 }
 
 IronMlStatus iron_ml_op_cudnn_convolution_relu_out(const IronMlTensor *self_, const IronMlTensor *weight, const IronMlTensor *bias, const int64_t *stride, int64_t stride_len, const int64_t *padding, int64_t padding_len, const int64_t *dilation, int64_t dilation_len, int64_t groups, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::cudnn_convolution_relu_out::call(tensor_ref(self_, "self"), tensor_ref(weight, "weight"), opt_tensor(bias), symint_list(stride, stride_len), symint_list(padding, padding_len), symint_list(dilation, dilation_len), c10::SymInt(groups), tensor_ref(out_, "out"))); });
+    return produce(out, message, [&] { return at::Tensor((require_cudnn("cudnn_convolution_relu"), at::_ops::cudnn_convolution_relu_out::call(tensor_ref(self_, "self"), tensor_ref(weight, "weight"), opt_tensor(bias), symint_list(stride, stride_len), symint_list(padding, padding_len), symint_list(dilation, dilation_len), c10::SymInt(groups), tensor_ref(out_, "out")))); });
 }
 
 IronMlStatus iron_ml_op_cudnn_convolution_transpose(const IronMlTensor *self_, const IronMlTensor *weight, const int64_t *padding, int64_t padding_len, const int64_t *output_padding, int64_t output_padding_len, const int64_t *stride, int64_t stride_len, const int64_t *dilation, int64_t dilation_len, int64_t groups, int32_t benchmark, int32_t deterministic, int32_t allow_tf32, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::cudnn_convolution_transpose::call(tensor_ref(self_, "self"), tensor_ref(weight, "weight"), symint_list(padding, padding_len), symint_list(output_padding, output_padding_len), symint_list(stride, stride_len), symint_list(dilation, dilation_len), c10::SymInt(groups), (benchmark != 0), (deterministic != 0), (allow_tf32 != 0))); });
+    return produce(out, message, [&] { return at::Tensor((require_cudnn("cudnn_convolution_transpose"), at::_ops::cudnn_convolution_transpose::call(tensor_ref(self_, "self"), tensor_ref(weight, "weight"), symint_list(padding, padding_len), symint_list(output_padding, output_padding_len), symint_list(stride, stride_len), symint_list(dilation, dilation_len), c10::SymInt(groups), (benchmark != 0), (deterministic != 0), (allow_tf32 != 0)))); });
 }
 
 IronMlStatus iron_ml_op_cudnn_convolution_transpose_out(const IronMlTensor *self_, const IronMlTensor *weight, const int64_t *padding, int64_t padding_len, const int64_t *output_padding, int64_t output_padding_len, const int64_t *stride, int64_t stride_len, const int64_t *dilation, int64_t dilation_len, int64_t groups, int32_t benchmark, int32_t deterministic, int32_t allow_tf32, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::cudnn_convolution_transpose_out::call(tensor_ref(self_, "self"), tensor_ref(weight, "weight"), symint_list(padding, padding_len), symint_list(output_padding, output_padding_len), symint_list(stride, stride_len), symint_list(dilation, dilation_len), c10::SymInt(groups), (benchmark != 0), (deterministic != 0), (allow_tf32 != 0), tensor_ref(out_, "out"))); });
+    return produce(out, message, [&] { return at::Tensor((require_cudnn("cudnn_convolution_transpose"), at::_ops::cudnn_convolution_transpose_out::call(tensor_ref(self_, "self"), tensor_ref(weight, "weight"), symint_list(padding, padding_len), symint_list(output_padding, output_padding_len), symint_list(stride, stride_len), symint_list(dilation, dilation_len), c10::SymInt(groups), (benchmark != 0), (deterministic != 0), (allow_tf32 != 0), tensor_ref(out_, "out")))); });
 }
 
 IronMlStatus iron_ml_op_cudnn_grid_sampler(const IronMlTensor *self_, const IronMlTensor *grid, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::cudnn_grid_sampler::call(tensor_ref(self_, "self"), tensor_ref(grid, "grid"))); });
+    return produce(out, message, [&] { return at::Tensor((require_cudnn("cudnn_grid_sampler"), at::_ops::cudnn_grid_sampler::call(tensor_ref(self_, "self"), tensor_ref(grid, "grid")))); });
 }
 
 IronMlStatus iron_ml_op_cudnn_grid_sampler_out(const IronMlTensor *self_, const IronMlTensor *grid, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::cudnn_grid_sampler_out::call(tensor_ref(self_, "self"), tensor_ref(grid, "grid"), tensor_ref(out_, "out"))); });
+    return produce(out, message, [&] { return at::Tensor((require_cudnn("cudnn_grid_sampler"), at::_ops::cudnn_grid_sampler_out::call(tensor_ref(self_, "self"), tensor_ref(grid, "grid"), tensor_ref(out_, "out")))); });
 }
 
 IronMlStatus iron_ml_op_cudnn_grid_sampler_backward(const IronMlTensor *self_, const IronMlTensor *grid, const IronMlTensor *grad_output, IronMlTensor **out, char **message) {
-    return produce_tuple<2>(out, message, [&] { return at::_ops::cudnn_grid_sampler_backward::call(tensor_ref(self_, "self"), tensor_ref(grid, "grid"), tensor_ref(grad_output, "grad_output")); });
+    return produce_tuple<2>(out, message, [&] { return (require_cudnn("cudnn_grid_sampler_backward"), at::_ops::cudnn_grid_sampler_backward::call(tensor_ref(self_, "self"), tensor_ref(grid, "grid"), tensor_ref(grad_output, "grad_output"))); });
 }
 
 IronMlStatus iron_ml_op_cudnn_grid_sampler_backward_out(const IronMlTensor *self_, const IronMlTensor *grid, const IronMlTensor *grad_output, const IronMlTensor *out0, const IronMlTensor *out1, IronMlTensor **out, char **message) {
-    return produce_tuple<2>(out, message, [&] { return at::_ops::cudnn_grid_sampler_backward_out::call(tensor_ref(self_, "self"), tensor_ref(grid, "grid"), tensor_ref(grad_output, "grad_output"), tensor_ref(out0, "out0"), tensor_ref(out1, "out1")); });
+    return produce_tuple<2>(out, message, [&] { return (require_cudnn("cudnn_grid_sampler_backward"), at::_ops::cudnn_grid_sampler_backward_out::call(tensor_ref(self_, "self"), tensor_ref(grid, "grid"), tensor_ref(grad_output, "grad_output"), tensor_ref(out0, "out0"), tensor_ref(out1, "out1"))); });
 }
 
 IronMlStatus iron_ml_op_cudnn_is_acceptable(const IronMlTensor *self_, int32_t *out, char **message) {

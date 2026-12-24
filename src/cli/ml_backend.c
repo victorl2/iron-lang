@@ -68,9 +68,13 @@ typedef struct {
     const char *licence_url;
 } Extra;
 
-enum { EXTRA_NVRTC, EXTRA_COUNT };
+enum { EXTRA_CUDNN, EXTRA_NVRTC, EXTRA_COUNT };
 
 static const Extra k_extras[EXTRA_COUNT] = {
+    /* cuDNN (#2811): the archive ships only libcudnn.so.9, which loads the
+     * rest of cuDNN by name from its own directory at first use. */
+    { "cudnn", "cuDNN", "nvidia/cudnn/lib", "libcudnn", "cuDNN",
+      "https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html" },
     /* NVRTC's builtins (#2835): the archive ships libnvrtc.so.13, which
      * compiles a kernel on the device at an operator's first use (prod,
      * det, lgamma, the special functions) and loads
@@ -81,8 +85,8 @@ static const Extra k_extras[EXTRA_COUNT] = {
 };
 
 /* A flavor pinned for this host: host flavor version url sha256 size,
- * and what its package installs with it, if anything (NVRTC's builtins,
- * #2835). */
+ * and what its package installs with it, if anything (cuDNN, #2811;
+ * NVRTC's builtins, #2835). */
 typedef struct {
     char flavor[32];
     char version[64];
@@ -346,8 +350,9 @@ static int check_package_parts(const char *root, const Pin *pin, bool with_extra
                  pin->flavor);
         return PKG_WRONG;
     }
-    /* A CUDA package installs NVRTC's builtins with it (#2835); one
-     * installed before, or with another version of them, is reinstalled. */
+    /* A CUDA package installs cuDNN (#2811) and NVRTC's builtins (#2835)
+     * with it; one installed before, or with another version of either,
+     * is reinstalled. */
     for (int k = 0; pin && with_extras && k < EXTRA_COUNT; k++) {
         const char *name = k_extras[k].name, *want = pin->extra[k].version;
         if (strcmp(m.extra[k], want) == 0) continue;
@@ -392,8 +397,8 @@ static void size_text(char *out, size_t cap, long long bytes) {
     else snprintf(out, cap, ", %lld kB", (bytes + 500) / 1000);
 }
 
-/* ", NVRTC builtins 13.2.86, 47 MB" for a flavor that installs them, one
- * such part for each extra it installs, else "". */
+/* ", cuDNN 9.26.0.51, 519 MB, NVRTC builtins 13.2.86, 47 MB" for a flavor
+ * that installs both, one such part for each extra it installs, else "". */
 static void extras_text(char *out, size_t cap, const Pin *p) {
     out[0] = '\0';
     for (int k = 0; k < EXTRA_COUNT; k++) {
@@ -558,14 +563,17 @@ static void append_line(const char *root, const char *line) {
 }
 
 /* The library an extra must hold for the package to work, empty for
- * none in particular: the builtins of the CUDA version libnvrtc asks for
- * by name (libnvrtc-builtins.so.13.2 for 13.2.86). */
+ * none in particular: the part of cuDNN its front loads first, and the
+ * builtins of the CUDA version libnvrtc asks for by name
+ * (libnvrtc-builtins.so.13.2 for 13.2.86). */
 static void extra_required(char *out, size_t cap, int kind, const char *version) {
     out[0] = '\0';
     if (kind == EXTRA_NVRTC) {
         int major = 0, minor = 0;
         sscanf(version, "%d.%d", &major, &minor);
         snprintf(out, cap, "libnvrtc-builtins.so.%d.%d", major, minor);
+    } else if (kind == EXTRA_CUDNN) {
+        snprintf(out, cap, "libcudnn_graph.so.9");
     }
 }
 
@@ -925,6 +933,20 @@ static int cmd_status(const char *lib_dir, const Pin *pins, int npins) {
     }
     Manifest sm;
     if (selected[0] && read_manifest(selected, &sm) && flavor_cuda_major(sm.flavor) > 0) {
+        /* cuDNN of the selected package (#2811): on where its libraries
+         * are installed (the bridge checks every one of them again when it
+         * loads, #2810). A package made by hand may hold them without the
+         * manifest saying so. */
+        char graph[4700];
+        snprintf(graph, sizeof(graph), "%s/libtorch/lib/libcudnn_graph.so.9", selected);
+        if (sm.extra[EXTRA_CUDNN][0] && is_file(graph))
+            printf("cudnn: %s, installed with the package (on)\n", sm.extra[EXTRA_CUDNN]);
+        else if (is_file(graph))
+            printf("cudnn: libcudnn_graph.so.9 is in the package (on)\n");
+        else
+            printf("cudnn: not %s, so cuDNN is off (reinstall with `iron ml install %s --force`)\n",
+                   sm.extra[EXTRA_CUDNN][0] ? "in the package any more" : "installed with the package",
+                   sm.flavor);
         /* NVRTC's builtins of the selected package (#2835): without them
          * every operator whose kernel LibTorch compiles on the device at
          * first use raises on a CUDA tensor. A package made by hand may

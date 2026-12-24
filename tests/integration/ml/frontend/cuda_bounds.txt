@@ -2,3 +2,4 @@
 # as bits on cuda:0 (run_frontend.sh --gpu, compare_cuda.py; #2812).
 #
 # program<TAB>pattern matching the start of the line<TAB>bound<TAB>reason
+conv_more	upsample (linear|bilinear|bicubic|trilinear) input0 grad:	1e-6	the backward kernels of linear, bilinear, bicubic and trilinear upsampling add into the input gradient with atomicAdd, in an order that varies between runs; upstream lists them as non-deterministic on CUDA and they raise under deterministic algorithms, so there is no deterministic kernel. One Float32 ulp (1.2e-7 of the value) was seen, with cuDNN and without; in one process the same trilinear call gave two results in 18 of 39 rounds, by where its buffers lay (#2810)

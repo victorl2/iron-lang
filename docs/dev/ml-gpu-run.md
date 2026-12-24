@@ -11,7 +11,10 @@ scripts/ml/gpu_run.sh BUILD_DIR [OUT_DIR]
 
 It needs `BUILD_DIR/iron`, the CUDA package and the CPU package of the
 tree's bridge ABI in `~/.iron/ml` (`iron ml install cu132`, `iron ml
-install cpu`), and a visible device. It took 28 minutes on an RTX 4080 with
+install cpu`), and a visible device. The CUDA package must hold cuDNN
+(`iron ml status` with `IRON_ML_BACKEND=cu132` prints `cudnn: 9.26.0.51`):
+a package installed before bridge ABI 20 has none, and `gpu/cudnn.iron`
+fails on it. It took 28 minutes on an RTX 4080 with
 the native side of the parity test already built (20 to 40 minutes more
 per package the first time).
 
@@ -32,7 +35,7 @@ The run of a release goes into the table at the end of this file.
 
 | step | what | ctest name |
 |---|---|---|
-| `gpu` | the programs of `tests/integration/ml/gpu`, `repro.iron`, `checkpoint_errors.iron`, `param_groups.iron`, `tied.iron` and `hook_panic.iron` on `cuda:0`; `gpu/nvrtc.iron` (the operators LibTorch compiles on the device, against the CPU) once more against a copy of the package without `libnvrtc-builtins` (#2835) | `test_ml_gpu` |
+| `gpu` | the programs of `tests/integration/ml/gpu`, `repro.iron`, `checkpoint_errors.iron`, `param_groups.iron`, `tied.iron` and `hook_panic.iron` on `cuda:0`; `gpu/nvrtc.iron` (the operators LibTorch compiles on the device, against the CPU) once more against a copy of the package without `libnvrtc-builtins` (#2835); then, against a copy of the package without cuDNN's libraries (#2810), `cudnn_absent.iron`, `switches_gpu.iron`, `determinism.iron` and `gpu_train.iron` again | `test_ml_gpu` |
 | `gpu-asan` | the same under AddressSanitizer with leak checking | `test_ml_gpu_asan` |
 | `gpu-tsan` | the same under ThreadSanitizer | `test_ml_gpu_tsan` |
 | `backend-asan` | the CPU programs under AddressSanitizer against the CUDA package | `test_ml_backend_asan` with `IRON_ML_BACKEND` naming the package |
@@ -77,7 +80,9 @@ does not have is also run on the CPU by its Iron side, and a step that is
 a value there and an error on `cuda:0` must be a line of
 `frontend/cuda_errors.txt`; a line that would be compared within a bound
 instead of as bits must be a line of `frontend/cuda_bounds.txt` with its
-bound and the reason (none today).
+bound and the reason (one today: the input gradients of linear, bilinear,
+bicubic and trilinear upsampling in `conv_more`, whose CUDA kernels add in
+an order that varies; one Float32 ulp).
 
 ## What the sanitizer steps need
 
@@ -96,6 +101,12 @@ bound and the reason (none today).
   `frontend-gpu` steps run every program, and without it every operator
   compiled on the device returns the error of a package without the
   library (#2835).
+- **LibTorch's directory on `LD_LIBRARY_PATH`** for the GPU programs
+  under either sanitizer, for the same reason: cuDNN's front library loads
+  the rest of cuDNN by name, and without it the bridge finds them missing
+  and turns cuDNN off, so `cudnn.iron` and the outputs that print the
+  cuDNN state fail. `run_ml_tests.sh` sets it, to the copy without cuDNN
+  for the second pass.
 - **`gpu/tsan_libtorch.supp`**: LibTorch is not instrumented, so
   ThreadSanitizer does not see the reference counts that order the use of
   a `GraphTask`, its ready queue and its `Future` on the autograd device
@@ -130,6 +141,97 @@ kernel cache: each of those operators must then return the short error
 that names the library, not a value from a cached kernel.
 
 ## Records
+
+### 2026-12-24, cuDNN in the cu132 package, #2810 and #2811 (bridge ABI 24)
+
+- compiler: ironc 9.0.0-alpha.dev.97+gbdd40917 (the branch of #2901 on main at 8827ade9)
+- package: libtorch-2.15.0-cu132-abi24 (bridge ABI 24, LibTorch 2.15.0+cu132 CUDA 13.2 toolkit none), installed by
+  `iron ml install cu132` with the `cudnn 9.26.0.51` and `nvrtc 13.2.86` lines (LibTorch's archive and both of
+  NVIDIA's wheels from their publishers; the bridge, built by hand without the CUDA toolkit, from a local mirror)
+- device: NVIDIA GeForce RTX 4080, 580.105.08
+
+| step | result | seconds | |
+|---|---|---|---|
+| gpu | pass | 143 | ml OK (--gpu) |
+| gpu-asan | pass | 253 | ml OK (--gpu --asan) |
+| gpu-tsan | pass | 384 | ml OK (--gpu --tsan) |
+| backend-asan | pass | 87 | ml OK (--asan) |
+| backend-tsan | pass | 7 | ml OK (--tsan) |
+| frontend-gpu | pass | 141 | frontend OK (--gpu): 19 programs |
+| frontend-gpu-asan | pass | 313 | frontend OK (--gpu --asan): 19 programs |
+| frontend-gpu-tsan | FAIL (exit 1) | 724 | frontend FAIL: 2 (--gpu --tsan) |
+| parity-cpu | pass | 240 | parity OK: 2317 cases on cpu agree (2355 tensors compared, 761 expected errors) |
+| parity-gpu | pass | 250 | parity OK: 2317 cases on cuda agree (2412 tensors compared, 739 expected errors) |
+| parity-gpu-asan | pass | 363 | parity OK: 2317 cases on cuda agree (2412 tensors compared, 739 expected errors) |
+| parity-gpu-tsan | pass | 415 | parity OK: 2317 cases on cuda agree (2412 tensors compared, 739 expected errors) |
+| cuda-gaps | pass | 0 | cuda_gaps OK: 12 of 2317 cases give a value on the CPU and an error on cuda:0, all listed (3 cpu-generator, 9 no-cuda-kernel) |
+| cuda-cases | pass | 0 | cuda_cases OK: 2317 cases as recorded (1499 device, 79 host, 727 error, 12 gap) |
+
+`frontend-gpu-tsan` failed on one ThreadSanitizer report in `autograd`,
+a program this change does not touch: the message of an error raised on
+the autograd device thread, read by the calling thread and freed by the
+device thread when it dropped the last count of the exception (a count
+inside libstdc++, which ThreadSanitizer does not see; the program had
+passed the step in the run before). The line is added to
+`gpu/tsan_libtorch.supp`, and the step run alone afterwards on the same
+tree passed: "frontend OK (--gpu --tsan): 19 programs", no report. One
+clean run does not show that the line is what made it pass, since the
+report depends on timing.
+
+The whole run once more on 2026-12-25, on the branch as it merged
+(ironc 9.0.0-alpha.dev.108+g0c9a11be, on main at c578131d, which has the
+tied tensors of #2839; both packages rebuilt for it), with that line:
+
+| step | result | seconds | |
+|---|---|---|---|
+| gpu | pass | 189 | ml OK (--gpu) |
+| gpu-asan | pass | 265 | ml OK (--gpu --asan) |
+| gpu-tsan | pass | 383 | ml OK (--gpu --tsan) |
+| backend-asan | pass | 97 | ml OK (--asan) |
+| backend-tsan | pass | 7 | ml OK (--tsan) |
+| frontend-gpu | pass | 775 | frontend OK (--gpu): 20 programs |
+| frontend-gpu-asan | pass | 281 | frontend OK (--gpu --asan): 20 programs |
+| frontend-gpu-tsan | pass | 434 | frontend OK (--gpu --tsan): 20 programs |
+| parity-cpu | pass | 178 | parity OK: 2317 cases on cpu agree (2355 tensors compared, 761 expected errors) |
+| parity-gpu | pass | 1708 | parity OK: 2317 cases on cuda agree (2412 tensors compared, 739 expected errors) |
+| parity-gpu-asan | pass | 235 | parity OK: 2317 cases on cuda agree (2412 tensors compared, 739 expected errors) |
+| parity-gpu-tsan | pass | 271 | parity OK: 2317 cases on cuda agree (2412 tensors compared, 739 expected errors) |
+| cuda-gaps | pass | 0 | cuda_gaps OK: 12 of 2317 cases give a value on the CPU and an error on cuda:0, all listed (3 cpu-generator, 9 no-cuda-kernel) |
+| cuda-cases | pass | 0 | cuda_cases OK: 2317 cases as recorded (1499 device, 79 host, 727 error, 12 gap) |
+
+The front end has 20 programs since #2839 (`tied`). `frontend-gpu` and
+`parity-gpu` include the compilation of their native sides.
+
+The first run with cuDNN loaded: the package holds cuDNN 9.26.0.51, and
+every program and case that picks cuDNN runs its kernels on both sides.
+`gpu` runs `gpu/cudnn.iron`, then the package without cuDNN's libraries
+(`gpu/cudnn_absent.iron`, `switches_gpu`, `determinism` and `gpu_train`
+again) and the package with one of them missing (`cudnn_absent.iron`
+again). 26 parity cases are new against the record before (2317, 2291
+before): the 25 of cuDNN's own operators, compared bit for bit with native
+C++ on `cuda:0`, and one of scaled dot-product attention; 2412 tensors
+compared on the device (2363 before). `cuda_cases.tsv`: 1499 device
+(1476), 79 host (77), 727 error (726). The one new error is
+`cudnn_batch_norm.out`, whose case passes no bias and raises on both sides
+(#2905 has the line).
+
+What the run before this one, on the same package, found and what was
+changed for it:
+
+- `frontend-gpu` and its two sanitizer forms failed in `conv_more` only: a
+  transposed convolution in three dimensions through cuDNN did not repeat
+  between two processes, on the native side alone either. Both sides of
+  `conv_more` now hold cuDNN to its deterministic algorithms. The other
+  18 programs, `recurrent`, `attention`, `layers` and `modules` among
+  them, agree as bits with cuDNN on, TF32 at its default on both sides.
+- The input gradient of trilinear upsampling in the same program differed
+  by one Float32 ulp between the sides, in the same places every run. It
+  is not the binding: in one process, 40 rounds of the same call gave two
+  results (18 rounds unlike the first), with cuDNN and without, by where
+  the buffers lay; and without cuDNN the bilinear line differed once in
+  three runs of the step on unchanged main. The four upsampling gradients
+  are the first line of `frontend/cuda_bounds.txt`.
+- `cuda-cases` failed until the record was rewritten for the 26 new cases.
 
 ### 2026-12-24, NVRTC's builtins in the package (#2835, bridge ABI 19)
 

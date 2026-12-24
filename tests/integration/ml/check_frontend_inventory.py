@@ -114,12 +114,13 @@ def gpu_pass_sources(ml, problems):
     if _gpu_pass is None:
         script = open(os.path.join(ml, "run_ml_tests.sh"), encoding="utf-8").read()
         branch = script[script.index("\n--gpu)"):]
-        progs = set(re.findall(r'build \w+ "\$HERE/([\w/]+)\.iron"', branch))
-        # The functions the pass calls build their own programs.
-        for func in re.findall(r"^\s+(\w+) cuda\b", branch, re.M):
-            m = re.search(r"^" + func + r"\(\) \{\n(.*?)^\}", script, re.M | re.S)
-            if m:
-                progs.update(re.findall(r'build \w+ "\$HERE/([\w/]+)\.iron"', m.group(1)))
+        build = r'build "?[\w$]+"? "\$HERE/([\w/]+)\.iron"'
+        progs = set(re.findall(build, branch))
+        # The functions the pass calls build their own programs (under a
+        # name they are given, for a program run against two packages).
+        for func, body in re.findall(r"^(\w+)\(\) \{\n(.*?)^\}", script, re.M | re.S):
+            if re.search(r"^\s+(?:if )?" + func + r"\b", branch, re.M):
+                progs.update(re.findall(build, body))
         if not progs:
             problems.append("run_ml_tests.sh: no program found in the --gpu pass")
         _gpu_pass = "".join(open(os.path.join(ml, p + ".iron"), encoding="utf-8").read() for p in sorted(progs))

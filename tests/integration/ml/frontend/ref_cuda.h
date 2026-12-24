@@ -20,6 +20,7 @@
 
 #if defined(__linux__) && defined(IRON_REF_CUDA_PACKAGE)
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 
 namespace iron_ref {
@@ -50,10 +51,28 @@ struct CudnnCheck {
     CudnnCheck() {
         void *front = dlopen("libcudnn.so.9", RTLD_LAZY | RTLD_NOLOAD);
         if (!front) return;
-        void *graph = dlopen("libcudnn_graph.so.9", RTLD_LAZY);
-        if (graph) {
-            dlclose(graph);
+        // Every library cuDNN's front loads, as the bridge checks them
+        // (#2810): the first as the front would look it up, the others
+        // beside it; the first stays loaded, as in the bridge.
+        static const char *const parts[] = {
+            "libcudnn_graph.so.9",          "libcudnn_ops.so.9",
+            "libcudnn_cnn.so.9",            "libcudnn_adv.so.9",
+            "libcudnn_ext.so.9",            "libcudnn_heuristic.so.9",
+            "libcudnn_engines_precompiled.so.9",
+            "libcudnn_engines_runtime_compiled.so.9",
+            "libcudnn_engines_tensor_ir.so.9",
+        };
+        bool missing = false;
+        void *graph = dlopen(parts[0], RTLD_LAZY);
+        if (!graph) {
+            missing = true;
         } else {
+            char dir[4096] = {0};
+            if (dlinfo(graph, RTLD_DI_ORIGIN, dir) == 0)
+                for (const char *part : parts)
+                    if (access((std::string(dir) + "/" + part).c_str(), R_OK) != 0) missing = true;
+        }
+        if (missing) {
             at::globalContext().setUserEnabledCuDNN(false);
             at::globalContext().setSDPUseCuDNN(false);
             at::native::_fused_sdp_choice_stub.set_cuda_dispatch_ptr(&sdp_choice_without_cudnn);

@@ -10,5 +10,5 @@ cuda generator, another seed, same numbers: false
 manual_seed on cuda, same numbers: true
 autocast on cuda:0: matmul Half, cpu autocast false
 after the region: matmul Float, autocast false
-cudnn available false
+cudnn available true
 live tensors: 0

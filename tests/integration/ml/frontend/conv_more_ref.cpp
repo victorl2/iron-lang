@@ -610,6 +610,9 @@ int main(int argc, char **argv) {
     bool read = std::string(argv[1]) == "read";
     std::string path = argv[2];
     torch::Device dev(argc > 3 ? argv[3] : "cpu");
+    // As the Iron side: cuDNN's deterministic algorithms (#2811).
+    at::globalContext().setDeterministicCuDNN(true);
+    at::globalContext().setBenchmarkCuDNN(false);
     case_conv_transpose1d(read, path, dev);
     case_conv_transpose1d_options(read, path, dev);
     case_conv_transpose1d_output_size(read, path, dev);

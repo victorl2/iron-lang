@@ -700,6 +700,12 @@ func main(args: [String]) {
     }
     val read = args[0] == "read"
     val dev = device_of(args)
+    // With cuDNN (#2811) a transposed convolution in three dimensions does
+    // not repeat between two processes unless cuDNN is held to its
+    // deterministic algorithms, as the native side is: the two sides are
+    // compared as bits.
+    Ml.set_cudnn_deterministic(true)
+    Ml.set_cudnn_benchmark(false)
     case_conv_transpose1d(read, args[1], dev)
     case_conv_transpose1d_options(read, args[1], dev)
     case_conv_transpose1d_output_size(read, args[1], dev)
