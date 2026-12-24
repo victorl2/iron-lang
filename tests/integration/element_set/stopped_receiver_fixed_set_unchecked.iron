@@ -1,0 +1,23 @@
+-- #2373: `gs.set_unchecked(0, Circle(9))` replaces the element of an array of fixed size whose method is
+-- running: the receiver pin stops the program, as it does for `gs[0] = v`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    func grow() -> Int
+}
+object Circle impl Shape {
+    var tag: String
+    init(i: Int) { self.tag = name(i) }
+    func grow() -> Int {
+        change()
+        self.tag = name(5)
+        return self.tag.len()
+    }
+}
+var gs: [Shape; 2] = [Circle(1), Circle(2)]
+func change() {
+    gs.set_unchecked(0, Circle(9))
+}
+func main() {
+    println("before")
+    println("{gs[0].grow()}")
+}

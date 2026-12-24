@@ -492,6 +492,10 @@ typedef struct {
     struct TryHoist *try_hoists;
     IronHIR_Expr    *try_root;       /* the expression whose `try`s are being evaluated ahead */
     StatementTemp   *try_carried;
+    /* The statement about to be lowered was written here out of an
+     * expression (`xs.set(i, v)` as `xs[i] = v`), and the statement that
+     * holds the expression has evaluated its `try`s ahead already. */
+    bool             try_ahead_done;
 
     /* Current function state */
     IronLIR_Func    *current_func;
@@ -1508,7 +1512,6 @@ static bool lent_parameter(const IronHIR_Func *f, int i);
 static bool type_holds_declared_nocopy(const Iron_Type *t, int depth);
 static void ask_nocopy_place(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId pv, Iron_Type *t,
                              Iron_Span span);
-static bool place_root_runs_no_code(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e);
 static IronHIR_Expr *index_lowered(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *ix);
 static IronHIR_Expr *place_indexes_lowered(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth);
 static int match_subject_lists(IronHIR_Expr *e, IronHIR_Expr **out, int max);
@@ -2614,6 +2617,32 @@ static IronHIR_Expr *argument_lent_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, b
     IronHIR_Expr *at = iron_hir_expr_index(ctx->hir, list, e->method_call.args[0], e->type, e->span);
     at->index.unchecked = unchecked;
     return at;
+}
+
+/* The operands of `xs.set(i, v)`, lowered as `xs[i] = v`. An assignment
+ * evaluates the value first and the place after it; a method call
+ * evaluates its receiver first and its arguments from left to right
+ * (7.5.1). Where that can be seen, the indexes of the receiver and the
+ * index are lowered first (place_indexes_lowered) and the assignment is
+ * given their values (#2373). It can be seen unless the value is a
+ * literal, or the value, the index and the receiver read only bindings
+ * and fields. (A receiver that starts at a call, which a `shared` handle
+ * returned by a function allows, is still evaluated after the value.) */
+static bool set_operand_constant(const IronHIR_Expr *e) {
+    return e && (e->kind == IRON_HIR_EXPR_INT_LIT || e->kind == IRON_HIR_EXPR_FLOAT_LIT ||
+                 e->kind == IRON_HIR_EXPR_STRING_LIT || e->kind == IRON_HIR_EXPR_BOOL_LIT ||
+                 e->kind == IRON_HIR_EXPR_NULL_LIT);
+}
+
+static bool set_operand_quiet(const IronHIR_Expr *e, int depth) {
+    if (!e || depth > 32) return false;
+    if (set_operand_constant(e) || e->kind == IRON_HIR_EXPR_IDENT) return true;
+    if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS)
+        return set_operand_quiet(e->field_access.object, depth + 1);
+    if (e->kind == IRON_HIR_EXPR_INDEX)
+        return set_operand_quiet(e->index.array, depth + 1) &&
+               set_operand_quiet(e->index.index, depth + 1);
+    return false;
 }
 
 /* Why an operand is kept. HOLD_FOR_CALLEE: only because the function the
@@ -6439,29 +6468,18 @@ static bool type_holds_declared_nocopy(const Iron_Type *t, int depth) {
     }
 }
 
-/* Whether what the place `e` is read out of, below its fields and
- * elements, runs no code (its indexes may). */
-static bool place_root_runs_no_code(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
-    for (int depth = 0; e && depth < 64; depth++) {
-        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
-            e = e->field_access.object;
-        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
-            e = e->index.array;
-        } else {
-            OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx, false, false };
-            operand_scan(e, &scan, 0);
-            return !scan.runs;
-        }
-    }
-    return false;
-}
-
-/* The index `ix`, lowered here when it runs code and named by its value:
- * what reads it afterwards runs nothing. NULL where the block ended. */
+/* The index `ix`, lowered here and named by its value: what reads it
+ * afterwards runs nothing and sees the value it had here. A number is
+ * lowered unless it is a literal (a binding the value of the assignment
+ * changes is read before it, #2373); a key of a map only when it runs
+ * code. NULL where the block ended. */
 static IronHIR_Expr *index_lowered(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *ix) {
-    OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx, false, false };
-    operand_scan(ix, &scan, 0);
-    if (!scan.runs) return ix;
+    if (!ix || set_operand_constant(ix)) return ix;
+    if (!ix->type || !iron_type_is_numeric(ix->type)) {
+        OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx, false, false };
+        operand_scan(ix, &scan, 0);
+        if (!scan.runs) return ix;
+    }
     IronLIR_ValueId iv = lower_expr(ctx, ix);
     if (iv == IRON_LIR_VALUE_INVALID || !ctx->current_block || block_is_terminated(ctx->current_block))
         return NULL;
@@ -6471,9 +6489,9 @@ static IronHIR_Expr *index_lowered(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *ix) {
     return iron_hir_expr_ident(ctx->hir, ivar, iron_hir_var_name(ctx->hir, ivar), it, ix->span);
 }
 
-/* The place `e` (place_root_runs_no_code) with every index on the way
- * to it lowered as index_lowered does, the outermost first, which is the
- * order they are written and run in. */
+/* The place `e` with every index on the way to it lowered as
+ * index_lowered does, the outermost first, which is the order they are
+ * written and run in. */
 static IronHIR_Expr *place_indexes_lowered(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth) {
     if (!e || depth > 64) return NULL;
     if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
@@ -8222,38 +8240,40 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                  * released after the call while the list kept its bits (a
                  * use after free for any element owning memory) and the old
                  * element leaked. set_unchecked takes the same road unless
-                 * the element is a plain number or Bool, which owns nothing. */
+                 * the element is a plain number or Bool, which owns nothing.
+                 * So do both on an array of fixed size and a bounded vector,
+                 * whose elements are stored inline: as a bare element store
+                 * the replaced element leaked (its `drop` block never ran)
+                 * and the vector kept the bits of a stored binding the
+                 * binding went on to free (#2373). There set_unchecked keeps
+                 * its unchecked index. */
                 {
                     const char *sm = expr->method_call.method;
                     Iron_Type *se = obj_type->array.elem;
+                    bool inline_elems = obj_type->array.size >= 0 || obj_type->array.is_bounded;
                     bool is_set = sm && strcmp(sm, "set") == 0;
                     bool is_setu = sm && strcmp(sm, "set_unchecked") == 0 && se &&
                                    !iron_type_is_numeric(se) && se->kind != IRON_TYPE_BOOL;
-                    /* The same for an array of fixed size or a bounded
-                     * vector whose elements are or hold an object declared
-                     * `nocopy`: the assignment asks whether a running call
-                     * reads a copy of the object it replaces (#2420). */
-                    bool is_list = obj_type->array.size < 0 && !obj_type->array.is_bounded;
-                    bool as_assign = is_list;
-                    if (!is_list && (is_set || is_setu) && type_holds_declared_nocopy(se, 0) &&
-                        iron_hir_expr_is_place(expr->method_call.object))
-                        as_assign = place_root_runs_no_code(ctx, expr->method_call.object);
-                    if ((is_set || is_setu) && expr->method_call.arg_count == 2 && as_assign &&
-                        se && se->kind != IRON_TYPE_INTERFACE) {
-                        IronHIR_Expr *at = expr->method_call.args[0];
+                    if ((is_set || is_setu) && expr->method_call.arg_count == 2 && se &&
+                        (inline_elems || se->kind != IRON_TYPE_INTERFACE)) {
                         IronHIR_Expr *recv = expr->method_call.object;
-                        if (!is_list) {
-                            /* The receiver, then the index, then the
-                             * value, as `set` of such an array always
-                             * ran them: the indexes are lowered here and
-                             * the assignment is given their values. */
+                        IronHIR_Expr *at = expr->method_call.args[0];
+                        IronHIR_Expr *nv = expr->method_call.args[1];
+                        if (!set_operand_constant(nv) &&
+                            !(set_operand_quiet(nv, 0) && set_operand_quiet(at, 0) &&
+                              set_operand_quiet(recv, 0))) {
                             recv = place_indexes_lowered(ctx, recv, 0);
                             at = recv ? index_lowered(ctx, at) : NULL;
                             if (!recv || !at) return IRON_LIR_VALUE_INVALID;
                         }
                         IronHIR_Expr *tgt = iron_hir_expr_index(ctx->hir, recv, at, se, span);
+                        tgt->index.unchecked = is_setu && inline_elems;
+                        /* (A `try` in the operands was evaluated ahead of
+                         * the statement this call stands in.) */
+                        ctx->try_ahead_done = true;
                         lower_stmt(ctx, iron_hir_stmt_assign(ctx->hir, tgt,
                             expr->method_call.args[1], span));
+                        ctx->try_ahead_done = false;
                         return IRON_LIR_VALUE_INVALID;
                     }
                 }
@@ -8317,30 +8337,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                         ctx->current_block, b_arr, b_idx, type, span);
                     return b_get->id;
                 }
-                if (obj_type->array.is_bounded && expr->method_call.method &&
-                    strcmp(expr->method_call.method, "set") == 0 &&
-                    expr->method_call.arg_count == 2) {
-                    /* PARM-02 mirror of the STMT_ASSIGN SET_INDEX rule (same
-                     * as set_unchecked above): element writes through a `var`
-                     * array param operate on the caller’s storage in place, not
-                     * on a LOADed SSA copy. */
-                    IronLIR_ValueId b_arr = IRON_LIR_VALUE_INVALID;
-                    IronHIR_Expr *b_obj = expr->method_call.object;
-                    if (b_obj && b_obj->kind == IRON_HIR_EXPR_IDENT &&
-                        hmgeti(ctx->var_param_ids, b_obj->ident.var_id) >= 0) {
-                        ptrdiff_t b_ai = hmgeti(ctx->var_alloca_map,
-                                                b_obj->ident.var_id);
-                        if (b_ai >= 0) b_arr = ctx->var_alloca_map[b_ai].value;
-                    }
-                    if (b_arr == IRON_LIR_VALUE_INVALID) {
-                        b_arr = lower_expr(ctx, b_obj);
-                    }
-                    IronLIR_ValueId b_idx = lower_expr(ctx, expr->method_call.args[0]);
-                    IronLIR_ValueId b_val = lower_expr(ctx, expr->method_call.args[1]);
-                    iron_lir_set_index(ctx->current_func,
-                        ctx->current_block, b_arr, b_idx, b_val, span);
-                    return IRON_LIR_VALUE_INVALID;
-                }
+                /* (`bv.set(i, v)` is `bv[i] = v`, above.) */
                 /* `xs.set(i, v)` on an interface list is `xs[i] = v`: the
                  * split list's set helper handles it (#180). */
                 if (obj_type->array.elem && obj_type->array.elem->kind == IRON_TYPE_INTERFACE &&
@@ -11825,7 +11822,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     /* The `try` expressions of the statement are evaluated before it. */
     ptrdiff_t try_mark = arrlen(ctx->try_hoists);
     StatementTemp *outer_try_carried = ctx->try_carried;
-    if (ctx->hir->try_count) {
+    bool try_ahead_done = ctx->try_ahead_done;
+    ctx->try_ahead_done = false;
+    if (ctx->hir->try_count && !try_ahead_done) {
         ctx->try_carried = stmt->temps_to_next ? carried : NULL;
         IronHIR_Expr *try_root = try_stmt_root(ctx, stmt);
         if (try_root && expr_has_try(try_root)) {
@@ -12585,6 +12584,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     ? lower_expr(ctx, target->index.array) : arr;
                 IronLIR_Instr *gi = iron_lir_get_index(ctx->current_func,
                     ctx->current_block, get_arr, idx, el_t, span);
+                if (target->index.unchecked) gi->index.bounds_unchecked = true;
                 if (el_rc) {
                     el_old = gi->id;
                 } else {
@@ -12614,8 +12614,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     }
                 }
             }
-            iron_lir_set_index(ctx->current_func, ctx->current_block,
-                               arr, idx, val, span);
+            IronLIR_Instr *si = iron_lir_set_index(ctx->current_func, ctx->current_block,
+                                                   arr, idx, val, span);
+            /* (`xs.set_unchecked(i, v)` on inline elements, above) */
+            if (target->index.unchecked) si->index.bounds_unchecked = true;
             if (el_old != IRON_LIR_VALUE_INVALID) {
                 if (el_rc) emit_rc_release_for_type(ctx, el_t, el_old, span);
                 else       emit_drop_glue_call(ctx, el_old, span);

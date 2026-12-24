@@ -1,0 +1,43 @@
+-- #2373: `xs.set(i, v)` evaluates its receiver, then its arguments from
+-- left to right, as every method call does (7.5.1), on an array of fixed
+-- size, a bounded vector and a list alike; `xs[i] = v` evaluates the
+-- value first. Each replaced element is released once.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func idx(i: Int) -> Int {
+    println("index {i}")
+    return i
+}
+func val_(i: Int) -> String {
+    println("value {i}")
+    return name(i)
+}
+var g = 0
+func bump() -> String {
+    g += 1
+    println("value bumps g to {g}")
+    return name(20 + g)
+}
+func main() {
+    var xs: [String; 2] = [name(1), name(2)]
+    xs.set(idx(0), val_(7))
+    xs.set_unchecked(idx(1), val_(8))
+    xs[idx(0)] = val_(9)
+    var bs: [String; <=3] = [name(1), name(2)]
+    bs.set(idx(1), val_(10))
+    bs.set_unchecked(idx(0), val_(11))
+    var ys: [String] = [name(1), name(2)]
+    ys.set(idx(0), val_(12))
+    ys.set_unchecked(idx(1), val_(13))
+    var grid: [[String; 2]; 2] = [[name(1), name(2)], [name(3), name(4)]]
+    grid[idx(1)].set(idx(0), val_(14))
+    var rows: [[String; <=3]] = [[name(1)], [name(2)]]
+    rows[idx(0)].set(idx(0), val_(15))
+    -- the index is read before the value changes it
+    var at: [String; 2] = [name(1), name(2)]
+    at.set(g, bump())
+    println("{xs[0]} {xs[1]}")
+    println("{bs[0]} {bs[1]}")
+    println("{ys[0]} {ys[1]}")
+    println("{grid[1][0]} {rows[0][0]}")
+    println("{at[0]} {at[1]} {g}")
+}

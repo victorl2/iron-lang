@@ -1,0 +1,26 @@
+-- #2373: `set` replaces the element of a bounded vector whose method is
+-- running. The vector keeps its length, so the pin of the element lets it
+-- go on, as for `gp[0] = v` (bounded_pin_matrix.py, `value`): the method
+-- reads the new element where it lies, and the replaced one is released
+-- once.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Part {
+    var tag: String
+    init(i: Int) { self.tag = name(i) }
+    func go() -> Int {
+        change()
+        return self.tag.len() * 100 + Int(self.tag.bytes()[12])
+    }
+}
+var gp: [Part; <=3] = [Part(1), Part(2)]
+var step = 0
+func change() {
+    if step == 0 { gp.set(0, Part(8)) } else { gp.set_unchecked(0, Part(9)) }
+    step += 1
+}
+func main() {
+    println("before")
+    println("{gp[0].go()}")
+    println("{gp[0].go()}")
+    println(gp[0].tag)
+}

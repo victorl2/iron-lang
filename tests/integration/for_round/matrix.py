@@ -778,9 +778,41 @@ object Out {
 var spare_sink: Sink = Count()
 ''', 'Out', 'Out({i})', 'x.s.size() + x.n', lambda i: name_len(i) * 1000 + i,
              {'grow': ('for k in range(40) {{ {at}.s.write(name({v})) }}', 'bstop')}),
+    # A part in an array of fixed size replaced with `set` as with an
+    # index (#2373): an interface value, and an object with a `drop`
+    # block, whose block the guard of the round keeps from running under
+    # the round. Added last, so the programs --stride picked before are
+    # the same.
+    'vecshapeset': (SHAPES + '''object Holder {
+    var shapes: [Shape; 2]
+    var n: Int
+    init(i: Int) {
+        self.shapes = [Circle(name(i)), Wide(name(i))]
+        self.n = i
+    }
+}
+''', 'Holder', 'Holder({i})', '(x.shapes[0].size() + x.shapes[1].size()) * 500 + x.n',
+                    lambda i: name_len(i) * 1000 + i,
+                    {'slotset': ('{at}.shapes.set(1, Circle(name({v})))', 'part')}),
+    'toks': ('''object Tok {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { drops = drops + 1 }
+}
+object Pairs {
+    var toks: [Tok; 1]
+    var n: Int
+    init(i: Int) {
+        self.toks = [Tok(i)]
+        self.n = i
+    }
+}
+''', 'Pairs', 'Pairs({i})', 'x.toks[0].label.len() * 1000 + x.n', lambda i: name_len(i) * 1000 + i,
+             {'slot': ('{at}.toks[0] = Tok({v})', 'tok'),
+              'slotset': ('{at}.toks.set(0, Tok({v}))', 'tok')}),
 }
 # The kinds whose `drop` blocks count in `drops`.
-COUNTED = ('tagged', 'res', 'holds', 'optres')
+COUNTED = ('tagged', 'res', 'holds', 'optres', 'toks')
 
 # What an element reads after a part of it was replaced with the new id
 # `v` (effect 'part'), `base` being the id the rest of it still has.
@@ -795,6 +827,7 @@ PARTS = {
     ('optshape', 'null'): lambda v, base: base,
     ('optshape', 'take'): lambda v, base: base,
     ('vecshape', 'slot'): lambda v, base: (name_len(base) + name_len(v)) * 500 + base,
+    ('vecshapeset', 'slotset'): lambda v, base: (name_len(base) + name_len(v)) * 500 + base,
     ('node', 'tree'): lambda v, base: name_len(v) * 1000 + base,
     ('ledger', 'tree'): lambda v, base: name_len(v) * 1000 + base,
     ('ifbox', 'shape'): lambda v, base: name_len(v) * 1000 + name_len(base + 1) + base,

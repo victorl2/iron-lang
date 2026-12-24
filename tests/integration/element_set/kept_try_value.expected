@@ -1,0 +1,32 @@
+idx 0
+get 0
+get 0
+ok name number 0 long enough for the heapname number 0 long enough for the heap
+idx 0
+get 5
+get -5
+name number -5 long enough for the heap
+idx 0
+get -5
+name number -5 long enough for the heap
+idx 1
+idx 0
+get 5
+get 5
+idx 0
+get 5
+get 5
+ok name number 10 long enough for the heapname number 10 long enough for the heapname number 5 long enough for the heapname number 10 long enough for the heap
+idx 1
+idx 0
+get -5
+name number -5 long enough for the heap
+drop name number 2 long enough for the heap
+get 5
+get 5
+drop name number 1 long enough for the heap
+drop name number 5 long enough for the heap
+ok 2
+drop name number 1 long enough for the heap
+drop name number 2 long enough for the heap
+name number -5 long enough for the heap

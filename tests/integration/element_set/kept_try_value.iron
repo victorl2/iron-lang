@@ -1,0 +1,54 @@
+// `set` and `set_unchecked` whose value is a `try`, on an array of fixed
+// size, a bounded vector and a list (#2373). The `try` is evaluated ahead
+// of the statement, after the receiver's indexes and the index; an Err
+// returns before any element is replaced, and nothing leaks either way.
+// (Before, the list did not build: E0347; the inline vectors leaked.)
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+func get(i: Int) -> Result[String, String] {
+    println("get {i}")
+    if i < 0 { return Result.Err(name(i)) }
+    return Result.Ok(name(i * 2))
+}
+func mkres(i: Int) -> Result[Res, String] {
+    if i < 0 { return Result.Err(name(i)) }
+    return Result.Ok(Res(i))
+}
+func idx(i: Int) -> Int { println("idx {i}")  return i }
+func a1(i: Int) -> Result[String, String] {
+    var xs: [String; 2] = [name(1), name(2)]
+    xs.set(idx(0), try get(i))
+    xs.set_unchecked(1, try get(0 - i))
+    return Result.Ok(xs[0] + xs[1])
+}
+func a2(i: Int) -> Result[String, String] {
+    var g: [[String; <=3]; 2] = [[name(1)], [name(2), name(3)]]
+    g[idx(1)].set(idx(0), try get(i))
+    var k = 0
+    g[k].set(k, try get(i))
+    var l: [String] = [name(4)]
+    l.set(idx(0), try get(i))
+    l.set(0, name(5) + try get(i))
+    return Result.Ok(g[1][0] + g[0][0] + l[0])
+}
+func a3(i: Int) -> Result[Int, String] {
+    var rs: [Res; 2] = [Res(1), Res(2)]
+    rs.set(1, try mkres(i))
+    var os: [String?; <=2] = [null, name(9)]
+    os.set(0, try get(i))
+    os.set(1, try get(i))
+    return Result.Ok(os.len())
+}
+func main() {
+    match a1(0) { Result.Ok(v) -> println("ok {v}")  Result.Err(e) -> println(e) }
+    match a1(5) { Result.Ok(v) -> println("ok {v}")  Result.Err(e) -> println(e) }
+    match a1(-5) { Result.Ok(v) -> println("ok {v}")  Result.Err(e) -> println(e) }
+    match a2(5) { Result.Ok(v) -> println("ok {v}")  Result.Err(e) -> println(e) }
+    match a2(-5) { Result.Ok(v) -> println("ok {v}")  Result.Err(e) -> println(e) }
+    match a3(5) { Result.Ok(v) -> println("ok {v}")  Result.Err(e) -> println(e) }
+    match a3(-5) { Result.Ok(v) -> println("ok {v}")  Result.Err(e) -> println(e) }
+}
