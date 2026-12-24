@@ -1,0 +1,116 @@
+-- #2580: what goes on running in the places the guard of a lent value
+-- reaches since #2580: a value bound with `heap`, an element of a list
+-- laid out in columns, what `get` lends at a computed index, the object
+-- behind a `shared` handle or a pointer as the receiver of a method that
+-- does not change it, an element read through a view, a field read
+-- through a pointer a call returns. Each call here releases no part with
+-- a `drop` block of the value it was lent while it runs: another value is
+-- changed, the value is changed after the call, the handle the receiver
+-- was read from is replaced (the object lives on for the call), a
+-- temporary handle is the receiver (the object is dropped when the call
+-- has ended), the list in columns grows after the call (its pin has
+-- ended). The output is what it was before the guard.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func read_res(r: Res, f: func() -> Void) -> Int {
+    f()
+    return r.n
+}
+func noop() { }
+
+var cols: [Holder, layout: soa] = []
+var rows: [Holder] = []
+var g: Holder = Holder(50)
+var g2: Holder = Holder(51)
+var gn: shared Holder = shared Holder(60)
+var gm: shared Holder = shared Holder(61)
+func getp() -> *Holder { return g }
+func fresh() -> shared Holder { return shared Holder(70) }
+
+func change_other_column() { cols[0].r = Res(12) }
+func change_other_row() { rows[0].r = Res(22) }
+func change_other_global() { g2.r = Res(52) }
+func change_other_handle() { gm.r = Res(62) }
+func replace_handle() { gn = shared Holder(63) }
+
+func heap_binding() {
+    var h = heap Holder(1)
+    defer free h
+    var h2 = heap Holder(2)
+    defer free h2
+    println("heap: {read(h, noop)} {h.peek(noop)}")
+    println("heap, another: {read(h, func() { h2.r = Res(3) })} {h.peek(func() { h2.r = Res(4) })}")
+    h.r = Res(5)
+    println("heap, afterwards: {read(h, noop)}")
+}
+
+func columns() {
+    cols.push(Holder(10))
+    cols.push(Holder(11))
+    val i = 0
+    println("columns: {read(cols[1], noop)} {cols[1].peek(noop)} {read_res(cols[1].r, noop)}")
+    println("columns, another: {read(cols[1], change_other_column)} {read(cols.get(i + 1), change_other_column)}")
+    println("columns, another: {cols.get(i + 1).peek(change_other_column)} {read_res(cols[i + 1].r, change_other_column)}")
+    cols[1].r = Res(13)
+    -- The pin of the call has ended: the list grows.
+    for k in range(20) { cols.push(Holder(100 + k)) }
+    println("columns, afterwards: {read(cols[1], noop)} {cols.len()}")
+    for k in range(3) { println("columns, round {k}: {read(cols[k + 1], change_other_column)}") }
+}
+
+func computed() {
+    rows.push(Holder(20))
+    rows.push(Holder(21))
+    val i = 0
+    println("get: {read(rows.get(i + 1), noop)} {rows.get(i + 1).peek(noop)}")
+    println("get, another: {read(rows.get(i + 1), change_other_row)} {rows.get(i + 1).peek(change_other_row)}")
+    -- The list grows under the call: the guard follows the element.
+    println("get, grown: {read(rows.get(i + 1), func() { rows.push(Holder(23)) })} {rows.len()}")
+    rows[1].r = Res(24)
+    println("get, afterwards: {read(rows.get(i + 1), noop)}")
+}
+
+func handles() {
+    println("handle: {gn.peek(noop)} {gn.peek(change_other_handle)}")
+    println("handle, replaced: {gn.peek(replace_handle)} {gn.r.n}")
+    println("handle, temporary: {fresh().peek(noop)}")
+    val p: *Holder = g
+    println("pointer: {p.peek(noop)} {p.peek(change_other_global)}")
+    println("pointer from a call: {read_res(getp().r, noop)} {read_res(getp().r, change_other_global)}")
+    g.r = Res(53)
+    println("pointer, afterwards: {p.peek(noop)}")
+}
+
+func views() {
+    val v = rows.view()
+    println("view: {read(v[1], noop)} {v[1].peek(noop)} {read_res(v[1].r, noop)}")
+    println("view, another: {read(v[1], change_other_row)} {read(rows.view()[1], change_other_row)}")
+}
+
+func main() {
+    heap_binding()
+    columns()
+    computed()
+    handles()
+    views()
+    println("end")
+}

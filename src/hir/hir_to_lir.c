@@ -617,6 +617,9 @@ typedef struct {
      * operation (the round of a `for` loop, the subject of a match): no
      * guard is taken there (note_lent_guard, #2390). */
     bool no_lent_guard;
+    /* The receiver argument_lent_place is asked about is that of a method
+     * of the program that is given its value (#2580). */
+    bool by_value_receiver;
     /* note_operand is taking the hold of the subject of a type match
      * (lower_lent_subject): the hold is marked call.subject_hold. */
     bool hold_for_subject;
@@ -2309,6 +2312,48 @@ static int type_lent_unkept(HIR_to_LIR_Ctx *ctx, const Iron_Type *t, int depth) 
 static IronHIR_Expr *match_hold_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth);
 static bool match_list_get(const IronHIR_Expr *e);
 
+/* Whether operand `e` names bytes that lie at one address behind a value
+ * the operation evaluates once (#2580): the object behind a `shared`
+ * handle or a pointer (the receiver of a method that does not change it,
+ * written as a read through the handle), a field reached through a
+ * pointer or a handle that is not read from a binding (`getp().r`), an
+ * element of a view (`v[0]`, `xs.view()[0]`), or a part of one of these
+ * reached through fields, through the value of a narrowed optional and
+ * through elements of arrays of fixed size and of bounded vectors. The
+ * address is that of the pointee or of the element in the buffer the view
+ * is of, whatever the place the handle, the pointer or the view was read
+ * from holds afterwards: the read of the operand names it, and it is not
+ * read again. Not an element of a view of interface values, which may be
+ * kept in a column of its implementor. */
+static bool place_behind_value(const IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 256; guard++) {
+        if (e->kind == IRON_HIR_EXPR_DEREF) return true;
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            const IronHIR_Expr *base = e->field_access.object;
+            const Iron_Type *bt = base ? base->type : NULL;
+            if (!bt) return false;
+            if (bt->kind == IRON_TYPE_PTR || bt->kind == IRON_TYPE_RC) return true;
+            if (bt->kind != IRON_TYPE_OBJECT && bt->kind != IRON_TYPE_TUPLE) return false;
+            e = base;
+        } else if (e->kind == IRON_HIR_EXPR_CAST && e->cast.value && e->cast.value->type &&
+                   e->cast.value->type->kind == IRON_TYPE_NULLABLE &&
+                   iron_type_equals(e->cast.value->type->nullable.inner, e->type)) {
+            e = e->cast.value;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
+            if (!at) return false;
+            if (at->kind == IRON_TYPE_VIEW)
+                return at->view.elem && at->view.elem->kind != IRON_TYPE_INTERFACE;
+            if (at->kind != IRON_TYPE_ARRAY || (at->array.size < 0 && !at->array.is_bounded))
+                return false;
+            e = e->index.array;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
 /* The place the guard of operand `e` is taken on, NULL when it has none
  * the guard can name. `e` itself where it has one address
  * (operand_place_has_address). What `get` lends is the element where the
@@ -2321,6 +2366,7 @@ static IronHIR_Expr *lent_guard_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool
     *again = false;
     if (!e) return NULL;
     if (operand_place_has_address(e)) return e;
+    if (place_behind_value(e)) return e;
     IronHIR_Expr *place = match_hold_place(ctx, e, 0);
     if (!place) return NULL;
     if (place != e) {
@@ -2540,14 +2586,25 @@ static IronHIR_Expr *argument_lent_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, b
     bool unchecked = strcmp(e->method_call.method, "get_unchecked") == 0;
     if (!unchecked && strcmp(e->method_call.method, "get") != 0) return e;
     const Iron_Type *lt = e->method_call.object->type;
+    /* An element with a part whose release runs code (an object with a
+     * `drop` block, a lock, a channel) is such an operand as well: the
+     * bytes `get` hands over are those of the element, whose place the
+     * guard of the operation has to name whatever the index is (#2580). */
     if (!lt || lt->kind != IRON_TYPE_ARRAY || !lt->array.elem ||
-        lt->array.elem->kind == IRON_TYPE_INTERFACE || !iron_type_map_value_lends(lt->array.elem))
+        lt->array.elem->kind == IRON_TYPE_INTERFACE ||
+        (!iron_type_map_value_lends(lt->array.elem) &&
+         type_lent_unkept(ctx, lt->array.elem, 0) != 2))
         return e;
     /* The receiver of a method is written as the place only where the
      * element is lowered in place as it is: `get` of an element with a
      * `nocopy` part and no interface value hands a method that changes its
      * receiver a copy of the bytes (#1832). */
-    if (receiver && !unchecked && !iron_type_holds_interface(e->type)) return e;
+    /* (`by_value_receiver`: the method is given the value like an
+     * argument, and an element that is not lent where it lies is read as
+     * the element, #2580.) */
+    if (receiver && !unchecked && !iron_type_holds_interface(e->type) &&
+        !(ctx->by_value_receiver && !iron_type_lent_part(e->type)))
+        return e;
     IronHIR_Expr *list = argument_lent_place(ctx, e->method_call.object, receiver, depth + 1);
     if (!iron_hir_expr_is_place(list) || iron_hir_expr_is_owned_temporary(list)) return e;
     IronHIR_Expr *at = iron_hir_expr_index(ctx->hir, list, e->method_call.args[0], e->type, e->span);
@@ -2838,13 +2895,21 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
      * to its handle: there is no value here to copy or pin. */
     IronLIR_GenSource gen_source = IRON_LIR_GEN_HEAP;
     bool fat = false;
+    /* The bytes of the value are behind the handle: the guard is taken on
+     * the cell the handle points at, which the handle names (#2580). */
+    IronLIR_ValueId guard_at = av;
     if (kind != HOLD_NONE && kind != HOLD_RC && fat_handle_value_source(ctx, av, &gen_source)) {
-        if (kind == HOLD_LENT && iron_lir_lent_by_copy(ctx->lir_module, ae->type)) {
+        if ((kind == HOLD_LENT || kind == HOLD_COPY) && ae->type &&
+            ae->type->kind == IRON_TYPE_OBJECT) {
             /* A value that owns a `Box` (#2319) in a `heap` or arena
              * binding: the operation would be given the address the
              * handle holds, and read what a function value it runs leaves
              * there. The value is read through the handle, with its
-             * check, and those bytes are kept like any other (#2419). */
+             * check, and those bytes are kept like any other (#2419).
+             * So is every other object that is kept by what it owns or by
+             * a copy (#2580): nothing was kept for it, and a callee that
+             * grew a list of the object through the handle went on to
+             * read the buffer the call had been given. */
             IronLIR_Instr *whole = iron_lir_ptr_load(ctx->current_func, ctx->current_block, av,
                                                      gen_source, ae->type, span);
             whole->ptr_load.lent_whole = true;
@@ -2854,15 +2919,15 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
             fat = true;
         }
     }
+    (void)fat;
     /* A part of the value that nothing keeps is not released where the
      * value lies while the operation runs (#2390). */
-    int guarded = hold != HOLD_NO && ae && !fat && av != IRON_LIR_VALUE_INVALID &&
+    int guarded = hold != HOLD_NO && ae && av != IRON_LIR_VALUE_INVALID &&
                   (kind == HOLD_NONE || kind == HOLD_LENT) && ctx->current_block &&
-                  !block_is_terminated(ctx->current_block) &&
-                  !fat_handle_value_source(ctx, av, &gen_source)
+                  !block_is_terminated(ctx->current_block)
                   ? operand_lent_guarded(ctx, ae) : 0;
     if (kind == HOLD_NONE) {
-        if (guarded) note_lent_guard(ctx, temps, ae, given, av, IRON_LIR_VALUE_INVALID, span);
+        if (guarded) note_lent_guard(ctx, temps, ae, given, guard_at, IRON_LIR_VALUE_INVALID, span);
         ptrdiff_t before = arrlen(*temps);
         IronLIR_ValueId s = note_owned_temp(ctx, temps, given, av, span);
         /* A temporary that is dropped after the operation is dropped from
@@ -3000,7 +3065,7 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
         arrput(*temps, to);
         bool is_guarded = false;
         if (guarded) {
-            is_guarded = note_lent_guard(ctx, temps, ae, given, av, key, span);
+            is_guarded = note_lent_guard(ctx, temps, ae, given, guard_at, key, span);
             if (!ctx->current_block || block_is_terminated(ctx->current_block)) return av;
         }
         /* A value lent as a guarded copy (#2420): the keep yields the
@@ -5698,6 +5763,15 @@ static Iron_Type *receiver_behind_handle(HIR_to_LIR_Ctx *ctx, const IronHIR_Func
         !iron_lir_lent_by_copy(ctx->lir_module, behind))
         return NULL;
     return behind;
+}
+
+/* The type of the object behind a receiver that is a `shared` handle or a
+ * pointer, NULL for any other receiver. */
+static Iron_Type *receiver_object_behind(const IronHIR_Expr *recv) {
+    Iron_Type *t = recv ? recv->type : NULL;
+    Iron_Type *behind = !t ? NULL : t->kind == IRON_TYPE_RC ? t->rc.inner
+                      : t->kind == IRON_TYPE_PTR ? t->ptr.pointee : NULL;
+    return behind && behind->kind == IRON_TYPE_OBJECT ? behind : NULL;
 }
 
 /* Whether the `shared` handle `v` was read from a place the callee can
@@ -8419,8 +8493,13 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * `Type.method(x)`. */
         for (int i = ufcs_static ? 1 : 0; i < expr->method_call.arg_count; i++)
             expr->method_call.args[i] = argument_lent_place(ctx, expr->method_call.args[i], false, 0);
-        if (!is_static_call)
+        if (!is_static_call) {
+            ctx->by_value_receiver = !callee_is_mut_receiver &&
+                                     !(callee_tf && callee_tf->is_lent_receiver_method) &&
+                                     (callee_tf ? func_runs_program_code(callee_tf) : iface_sig != NULL);
             expr->method_call.object = argument_lent_place(ctx, expr->method_call.object, true, 0);
+            ctx->by_value_receiver = false;
+        }
         int mop_count = expr->method_call.arg_count + 1;
         /* A method of the program or of a library, or one reached through
          * an interface: it may change what it was lent (#2007). */
@@ -8607,6 +8686,48 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                  * declared `nocopy` (#2420). */
                 if (callee_is_mut_receiver && !(callee_tf && callee_tf->is_lent_receiver_method))
                     note_nocopy_change(ctx, expr->method_call.object, lowered_self, false, span);
+                /* A method that does not change its receiver, called
+                 * through a `shared` handle or a pointer, is given the
+                 * bytes of the object behind it (#2580). The receiver
+                 * expression has the type of the handle, so nothing asked
+                 * whether a part of the object that nothing keeps (an
+                 * object with a `drop` block, a `nocopy` object, a lock)
+                 * is released while the method runs. The object is an
+                 * operand of the call, written as the read through the
+                 * handle, and the cell the handle points at is guarded
+                 * where the object would be were it a variable. */
+                Iron_Type *unkept_behind =
+                    behind || pointer_receiver_callee
+                    ? NULL : receiver_object_behind(expr->method_call.object);
+                if (unkept_behind && type_lent_unkept(ctx, unkept_behind, 0) &&
+                    self_val != IRON_LIR_VALUE_INVALID && ctx->current_block &&
+                    !block_is_terminated(ctx->current_block)) {
+                    IronHIR_Expr *whole = iron_hir_expr_deref(ctx->hir, expr->method_call.object,
+                                                              IRON_HIR_GEN_STACK, unkept_behind, span);
+                    mops[0] = whole;
+                    int hold_whole = operand_needs_hold(ctx, mops, mop_count, 0, false, mop_by_addr,
+                                                        method_runs);
+                    ctx->hold_callee = NULL;
+                    if (hold_whole != HOLD_NO && operand_lent_guarded(ctx, whole)) {
+                        /* The guard ends before the handle is let go: the
+                         * last release of the handle (a temporary one, or
+                         * one the method replaced where it was read from)
+                         * drops the object, which is no release under the
+                         * method. The key of the guard of a `shared`
+                         * handle is a slot that holds the handle: the
+                         * emitter retains it there with the guard and
+                         * releases it when the guard has ended, so the
+                         * pair goes where the guard is taken out. */
+                        Iron_Type *ht = expr->method_call.object->type;
+                        IronLIR_ValueId key = IRON_LIR_VALUE_INVALID;
+                        if (ht->kind == IRON_TYPE_RC) {
+                            key = emit_alloca_in_entry(ctx, ht, "__guard_handle", span);
+                            iron_lir_store(ctx->current_func, ctx->current_block, key, lowered_self, span);
+                        }
+                        note_lent_guard(ctx, &temps, whole, whole, lowered_self, key, span);
+                    }
+                    mops[0] = expr->method_call.object;
+                }
                 /* A String or number method called through a pointer takes
                  * the pointee: a checked load through the pointer (#575). */
                 Iron_Type *rt = expr->method_call.object->type;

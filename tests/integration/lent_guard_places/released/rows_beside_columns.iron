@@ -1,0 +1,39 @@
+-- #2580: a list in rows of an object that another list of the program
+-- lays out in columns. The generated list type is the one that may have
+-- columns, and its element was not guarded at all.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func read_res(r: Res, f: func() -> Void) -> Int {
+    f()
+    return r.n
+}
+var cs: [Holder, layout: soa] = []
+var hs: [Holder] = []
+func change() { hs[1].r = Res(7) }
+func main() {
+    cs.push(Holder(5))
+    hs.push(Holder(1))
+    hs.push(Holder(2))
+    println("before")
+    println("{read(hs[1], change)}")
+    println("not reached")
+}

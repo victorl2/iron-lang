@@ -350,6 +350,8 @@ tests/integration/operand_kept/stopped_lent_box_receiver_replaced.iron | E0377 |
 tests/integration/operand_kept/stopped_lent_box_replaced.iron | E0374 E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_fixed_interfaces.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_for_variable.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_lent_handle_in_columns.iron | E0377 | over-rejection
+tests/integration/operand_kept/stopped_lent_heap_binding.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_map_value_beside_receiver.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_list_beside_view.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_object_list.iron | E0377 | correct-rejection

@@ -1,0 +1,35 @@
+-- #2580: a method that does not change its receiver is called through a
+-- pointer.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func read_res(r: Res, f: func() -> Void) -> Int {
+    f()
+    return r.n
+}
+var g: Holder = Holder(1)
+func change() { g.r = Res(9) }
+func main() {
+    val p: *Holder = g
+    println("before")
+    println("{p.peek(change)}")
+    println("not reached")
+}

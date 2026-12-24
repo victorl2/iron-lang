@@ -1,0 +1,36 @@
+-- #2580: the operand is named through a view: an element of the buffer
+-- the view is of.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func read_res(r: Res, f: func() -> Void) -> Int {
+    f()
+    return r.n
+}
+var hs: [Holder] = []
+func change() { hs[0].r = Res(9) }
+func main() {
+    hs.push(Holder(1))
+    val v = hs.view()
+    println("before")
+    println("{read(v[0], change)}")
+    println("not reached")
+}

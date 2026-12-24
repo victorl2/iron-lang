@@ -1,0 +1,37 @@
+-- #2580: the operand is a part of an element of a list laid out in
+-- columns, guarded where it lies in its column; here the whole element
+-- is replaced, which releases the part from a copy of the row.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func read_res(r: Res, f: func() -> Void) -> Int {
+    f()
+    return r.n
+}
+var hs: [Holder, layout: soa] = []
+func change() { hs[1] = Holder(7) }
+func main() {
+    hs.push(Holder(1))
+    hs.push(Holder(2))
+    println("before")
+    println("{read_res(hs[1].r, change)}")
+    println("not reached")
+}

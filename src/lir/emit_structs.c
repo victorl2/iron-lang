@@ -769,6 +769,16 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         m, ms[f].name, m, ms[f].name);
     SOA("}\n");
 
+    /* The element at index i is lent to an operation by value and its
+     * bytes are guarded while the operation runs (iron_lent_guard_object,
+     * #2390): member by member in a list kept in columns (#2580). */
+    SOA("static inline void @_lent_guard(@ self, int64_t i, const void *key) {\n"
+        "  if (!self.soa) { iron_lent_guard_object(key, &self.items[i], sizeof($)); return; }\n");
+    EACH iron_strbuf_appendf(sb,
+        "  iron_lent_guard_object(key, Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s));\n",
+        m, ms[f].name, m, ms[f].name);
+    SOA("}\n");
+
     /* Project a place lent as a whole row back into the physical columns. */
     SOA("static inline $ @_read_ref($ *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
@@ -890,7 +900,10 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     /* The elements end out of the list's reach (#2009, IRON_LIST_WALK_BEGIN). */
     if (drop)
         SOA("  IRON_LIST_WALK_BEGIN(self);\n"
-            "  for (int64_t i = 0; i < _walk.count; i++) { $ v = @_read(_walk, i); $_drop(&v); }\n"
+            /* An element kept in rows ends where it lies: the guard of
+             * one lent by value names those bytes (#2580). */
+            "  if (!_walk.soa) { for (int64_t i = 0; i < _walk.count; i++) $_drop(&_walk.items[i]); }\n"
+            "  else for (int64_t i = 0; i < _walk.count; i++) { $ v = @_read(_walk, i); $_drop(&v); }\n"
             "  IRON_LIST_WALK_END(self);\n"
             "  self->items = _walk.items; self->capacity = _walk.capacity;\n");
     SOA("  self->count = 0;\n}\n"
@@ -2562,33 +2575,11 @@ static const char *settle_glue_name(const IronLIR_Func *fn, const IronLIR_Instr 
     return fn->value_table[f]->func_ref.func_name;
 }
 
-/* Whether the place `v` reads lies in an element of a list that may be
- * kept in columns (a list of an object some list of the program lays out
- * as `soa`): such an element has no one address, and taking it would
- * lend a copy of the row. */
-static bool settle_place_in_columns(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId v) {
-    for (int depth = 0; depth < 64; depth++) {
-        IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
-                           ? fn->value_table[v] : NULL;
-        if (!d) return false;
-        if (d->kind == IRON_LIR_LOAD) v = d->load.ptr;
-        else if (d->kind == IRON_LIR_GET_FIELD) v = d->field.object;
-        else if (d->kind == IRON_LIR_GET_INDEX) {
-            Iron_Type *lt = emit_get_value_type(fn, d->index.array);
-            if (lt && lt->kind == IRON_TYPE_PTR) lt = lt->ptr.pointee;
-            if (emit_list_has_columns(ctx, lt)) return true;
-            v = d->index.array;
-        } else return false;
-    }
-    return true;
-}
-
 /* The guards on the bytes a lent value lies in (`$lent_guard(place, key)`,
  * #2390) that have nothing to guard: hir_to_lir lowers one for a value
  * that holds an interface value, whose implementors are known here. Such
  * a guard is taken out with its ends, so the C of the operation is what
- * it was. So is the guard of a place in a list that may be kept in
- * columns, which has no address to guard. */
+ * it was. */
 static void settle_lent_guards(EmitCtx *ctx, IronLIR_Func *fn) {
     struct { IronLIR_ValueId key; bool value; } *idle = NULL;
     for (int bi = 0; bi < fn->block_count; bi++) {
@@ -2598,8 +2589,10 @@ static void settle_lent_guards(EmitCtx *ctx, IronLIR_Func *fn) {
             const char *n = settle_glue_name(fn, in);
             if (!n || strcmp(n, "$lent_guard") != 0 || in->call.arg_count != 2) continue;
             Iron_Type *gt = emit_get_value_type(fn, in->call.args[0]);
-            if ((gt && !emit_type_lent_unkept(ctx, gt)) ||
-                settle_place_in_columns(ctx, fn, in->call.args[0]))
+            /* (the object behind a handle or a pointer the place names) */
+            if (gt && gt->kind == IRON_TYPE_RC && gt->rc.inner) gt = gt->rc.inner;
+            else if (gt && gt->kind == IRON_TYPE_PTR && gt->ptr.pointee) gt = gt->ptr.pointee;
+            if (gt && !emit_type_lent_unkept(ctx, gt))
                 hmput(idle, in->call.args[1], true);
         }
     }

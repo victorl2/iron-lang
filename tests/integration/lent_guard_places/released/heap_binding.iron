@@ -1,0 +1,35 @@
+-- #2580: the value is bound with `heap`. The binding is its handle in the
+-- generated code, and the guard is taken on the cell the handle points
+-- at: replacing the part there stops the program.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    var k: Int
+    init(i: Int) {
+        self.r = Res(i)
+        self.k = i
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.r.n
+    }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func read_res(r: Res, f: func() -> Void) -> Int {
+    f()
+    return r.n
+}
+func main() {
+    var h = heap Holder(1)
+    defer free h
+    println("before")
+    println("{read(h, func() { h.r = Res(2) })}")
+    println("not reached")
+}
