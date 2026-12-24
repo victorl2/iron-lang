@@ -27,11 +27,15 @@ ENV = dict(os.environ, IRON_OFFLINE="1")
 # an internal is the owner's call, so they are not hidden here.
 OPEN_DECLS = {"json_encode_list", "json_matching_prefix", "json_validate_repeated_spans"}
 # Fields that hold a runtime handle and stay reachable because a test or an
-# app of the repository uses them. Descriptors (`fd`) are left as a family:
-# apps/inventory writes to a connection with TcpSocket(connection.fd, 0).
-# tests/fuzz/pf_ws.py passes made-up WebSocket handles to the runtime.
-OPEN_FIELDS = {("Hasher", "handle"), ("MysqlStmt", "handle"), ("MysqlResult", "handle"),
-               ("WebSocket", "handle")}
+# app of the repository uses them, and the runtime checks every value it is
+# given. Descriptors (`fd`) are left as a family: apps/inventory writes to a
+# connection with TcpSocket(connection.fd, 0), and the net and file runtimes
+# act on a descriptor only under the stamp it was registered with.
+# tests/fuzz/pf_ws.py passes made-up WebSocket handles to the runtime, which
+# looks each one up in its table (a slot and a generation). The handle of a
+# Hasher, MysqlStmt or MysqlResult is the address of its native state and is
+# private (#2541): Hasher(12345) freed a made-up address when it dropped.
+OPEN_FIELDS = {("WebSocket", "handle")}
 # Objects the compiler constructs itself from `Name(args)` (manual 9.9 and
 # 9.10): there is no field-wise constructor to reject.
 BUILT_BY_COMPILER = {"Arena", "Box", "Channel", "Map", "Set", "Mutex", "RWLock"}
@@ -237,6 +241,19 @@ def test(work):
         # A write is a use like a read.
         ("func main() {\n    var sb = StringBuilder.new()\n    sb.data = 12345\n    sb.data += 1\n}\n",
          {3: {("StringBuilder", "data", False)}, 4: {("StringBuilder", "data", False)}}),
+        # The length and capacity of a builder are what bytes(), spare() and
+        # the pushes trust (#2541): the program of the issue, a global
+        # builder whose length another function sets, and the capacity.
+        ("var out: StringBuilder = StringBuilder.with_capacity(8)\nfunc more() { out.length = 5000 }\n"
+         "func main() {\n    out.push_str(\"ab\")\n    more()\n    val v = out.bytes()\n"
+         "    println(\"{v[4000]}\")\n    out.capacity += 4096\n    println(\"{out.length} {out.len()}\")\n}\n",
+         {2: {("StringBuilder", "length", False)}, 8: {("StringBuilder", "capacity", False)},
+          9: {("StringBuilder", "length", False)}}),
+        # A handle that is the address of native state cannot be made up.
+        ("import crypto\nimport mysql\nfunc main() {\n    val h = Hasher(12345)\n    val r = MysqlResult(8)\n"
+         "    val s = MysqlStmt(0)\n    val k = Hasher.new(HashAlgorithm.Sha256)\n    println(\"{k.handle}\")\n}\n",
+         {4: {("Hasher", "handle", True)}, 5: {("MysqlResult", "handle", True)},
+          6: {("MysqlStmt", "handle", True)}, 8: {("Hasher", "handle", False)}}),
         # A reflection loop gives its body the span of the reflected field,
         # which is in the library when the type is: the code is still the
         # program's. Reported on the function that holds the loop.

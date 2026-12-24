@@ -347,11 +347,17 @@ def direct(s, check):
     check(s.hover(rel, "JSON_POW10", 2) is None, "hover on JSON_POW10")
     check(not s.definition(rel, "JSON_POW10", 2), "definition on JSON_POW10")
 
-    # StringBuilder needs no import.
-    rel = s.open("func probe(s: StringBuilder) {\n    val d = s.data\n}\nfunc main() {}\n")
-    check("data" not in s.complete(rel, "s.data", 2), "`s.` offers StringBuilder.data")
-    check(s.hover(rel, "s.data", 3) is None, "hover on StringBuilder.data")
-    check(not s.definition(rel, "s.data", 3), "definition on StringBuilder.data")
+    # StringBuilder needs no import. None of its three fields is offered
+    # (#2541: a length written by hand made bytes() read past the buffer);
+    # len() is.
+    rel = s.open("func probe(s: StringBuilder) {\n    val d = s.data\n    val n = s.length\n"
+                 "    val c = s.capacity\n}\nfunc main() {}\n")
+    got = s.complete(rel, "s.data", 2)
+    for field in ("data", "length", "capacity"):
+        check(field not in got, "`s.` offers StringBuilder.%s" % field)
+        check(s.hover(rel, "s." + field, 3) is None, "hover on StringBuilder.%s" % field)
+        check(not s.definition(rel, "s." + field, 3), "definition on StringBuilder.%s" % field)
+    check("len" in got, "`s.` does not offer StringBuilder.len (%s)" % sorted(got)[:10])
 
     # The program's own names, spelled like the library's private ones.
     rel = s.open("object Mine {\n    val handle: Int\n    val inner: Int\n}\n\n"

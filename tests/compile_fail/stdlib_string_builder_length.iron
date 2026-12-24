@@ -1,0 +1,15 @@
+-- The length of a StringBuilder is private to the standard library
+-- (#2541): bytes() trusted a length written by hand and read past the
+-- buffer. len() gives the length.
+var out: StringBuilder = StringBuilder.with_capacity(8)
+
+func more() {
+    out.length = 5000 // E0320
+}
+
+func main() {
+    out.push_str("ab")
+    more()
+    val v = out.bytes()
+    println("{v[4000]} {out.len()}")
+}

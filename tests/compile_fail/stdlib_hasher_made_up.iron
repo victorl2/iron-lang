@@ -1,0 +1,10 @@
+-- The handle of a Hasher is the address of its native state, private to
+-- the standard library (#2541): a Hasher made by hand freed a made-up
+-- address when it dropped. Hasher.new and Hasher.hmac make one.
+import crypto
+
+func main() {
+    var h = Hasher(12345) // E0320
+    h.update("x")
+    println("{h.finish().len()}")
+}

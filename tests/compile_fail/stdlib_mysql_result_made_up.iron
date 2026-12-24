@@ -1,0 +1,9 @@
+-- The handle of a MysqlResult or a MysqlStmt is the address of its native
+-- state, private to the standard library (#2541): one comes only from a
+-- connection.
+import mysql
+
+func main() {
+    val r = MysqlResult(8) // E0320
+    println("{r.row_count()}")
+}
