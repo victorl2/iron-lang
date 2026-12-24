@@ -1,0 +1,77 @@
+// The subject of a match that is a part of a value built where the match
+// is written lives until the match is done, and a value made only to be
+// tested with `is` is released after the test (#2913).
+enum Shape { Circle(String), Sq(Int, String) }
+
+object Tagged {
+    var tag: String
+    var ss: [String]
+    init(i: Int) {
+        self.tag = name(i)
+        self.ss = [name(i), name(i + 1)]
+    }
+}
+
+enum Slot { Full(Tagged), Empty }
+
+object Pair {
+    var a: Shape
+    var b: Shape
+    init(i: Int) {
+        self.a = Shape.Circle(name(i))
+        self.b = Shape.Sq(i, name(i))
+    }
+}
+
+interface Sized { readonly func size() -> Int }
+
+object Square impl Sized {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    readonly func size() -> Int { return self.label.len() }
+}
+
+object Round impl Sized {
+    var r: Int
+    init(r: Int) { self.r = r }
+    readonly func size() -> Int { return self.r }
+}
+
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+func shape(i: Int) -> Sized { return Square(i) }
+
+func describe(s: Shape) -> String {
+    return match s {
+        Shape.Circle(t) -> "circle {t}"
+        Shape.Sq(n, t) -> "square {n} {t}"
+    }
+}
+
+func main() {
+    match [Shape.Sq(11, name(11)), Shape.Sq(22, name(22))][1] {
+        Shape.Circle(s) -> println(s)
+        Shape.Sq(n, s) -> println("{n} {s}")
+    }
+    match [Slot.Empty, Slot.Full(Tagged(3))][1] {
+        Slot.Full(t) -> println("{t.tag} / {t.ss[1]}")
+        Slot.Empty -> println("empty")
+    }
+    match Pair(5).b {
+        Shape.Circle(s) -> println(s)
+        Shape.Sq(n, s) -> println("{n} {s}")
+    }
+    match (shared Pair(6)).a {
+        Shape.Circle(s) -> println("circle {s}")
+        Shape.Sq(n, s) -> println("{n} {s}")
+    }
+    val label = match [Shape.Circle(name(7)), Shape.Sq(8, name(8))][0] {
+        Shape.Circle(s) -> s
+        Shape.Sq(_, s) -> s
+    }
+    println(label)
+    println(describe([Shape.Sq(9, name(9))][0]))
+    if [shape(1), shape(2)][1] is Square { println("a square") }
+    if [shape(1)][0] is Round { println("a round") } else { println("not a round") }
+    if shape(3) is Square { println("another square") }
+}
