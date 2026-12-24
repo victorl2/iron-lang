@@ -4542,6 +4542,31 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewlambdarun;PF_BORROW_MEMCHECK=1")
     endif()
+
+    # A closure that is given to a function parameter and calls another
+    # function parameter with a handle (#2697): the caller names a function
+    # that holds a view of a list behind a global handle while it runs what
+    # it is given, and a function that changes what its handle leads to.
+    # The closure calls the parameter itself, through a lambda it bound,
+    # through a function that calls one argument with the other, through a
+    # `val` copy; the handle is the global, a handle parameter or a second
+    # name; the functions and the handle are named at the call or handed on
+    # by a function in between; the function that changes is named or a lambda
+    # written where it is given, and the closure may call a lambda the
+    # function bound. Every break is rejected and reads freed memory when
+    # built without the checker; every near miss (another object, a
+    # function that reads or changes a number, a holder that reads first
+    # or holds nothing) is accepted and runs clean, but for those with
+    # another object that the rule of #2646 rejects. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewclosure
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewclosure 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewclosure_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewclosure PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewclosure;PF_BORROW_MEMCHECK=1")
+    endif()
     # A write through a view (#2403, #2404, #2405): a view of a part of an
     # element read after the part or the element was assigned through a
     # writable view of the list is E0370 on every build, a write through a
