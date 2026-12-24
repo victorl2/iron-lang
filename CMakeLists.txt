@@ -4789,6 +4789,22 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_matrix (OK|SKIPPED)")
     endif()
+    # What a `for` variable reads of an interface value in its element
+    # does not depend on how the interface is laid out (#2359): every way
+    # the value lies in the element by what is looped over (a list, a
+    # view, an array of fixed size, a bounded vector, in a lambda, a part
+    # of the variable of an outer loop), in the three layouts (a small
+    # implementor, a large one that is the only one constructed, a large
+    # one behind a pointer), under valgrind against one model. The kinds
+    # of the known gap #2891 must read what they read today.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_for_round_cell_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/cell_matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_cell_matrix -j 4)
+        set_tests_properties(test_for_round_cell_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_round_cell_matrix (OK|SKIPPED)")
+    endif()
     # A loop over a view is held as the loop over what it is a view of,
     # whoever makes the change (#2414): the kind of list, where it is, how
     # the loop names the view, the route of the change (a method through

@@ -289,11 +289,10 @@ func grow(var m: Map[Int, Int]) {
                 'other': ('{at}.shape = Wide(name({v}))', 'part'),
                 'inside': ('{at}.shape.rename(name({v}))', 'part')}),
     # Two implementors are alive (`spare`), so the large one is kept behind
-    # a pointer: a change of the value where it is ('inside') is behind a
-    # cell the variable shares with the element and is what the variable
-    # reads, as for a list the element owns. With one implementor alive
-    # ('holder', 'inside') the value lies in the element's bytes and the
-    # variable reads what it had.
+    # a pointer. The round reads the value out of a copy of that cell
+    # (#2359): a change of the value where it is ('inside') is not seen by
+    # the variable of the round under way, as with one implementor alive
+    # ('holder', 'inside'), where the value lies in the element's bytes.
     'wide': (SHAPES + '''object Holder {
     var shape: Shape
     var n: Int
@@ -307,7 +306,7 @@ var spare: Shape = Circle(name(0))
              {'elem': ('{at} = Holder({v})', 'new'),
               'shape': ('{at}.shape = Wide(name({v}))', 'part'),
               'other': ('{at}.shape = Circle(name({v}))', 'part'),
-              'inside': ('{at}.shape.rename(name({v}))', 'behind')}),
+              'inside': ('{at}.shape.rename(name({v}))', 'part')}),
     'optshape': (SHAPES + '''object Holder {
     var shape: Shape?
     var n: Int

@@ -4702,6 +4702,43 @@ has to grow the table, as it did before the round kept anything. A list
 keeps the pin it always had: `remove`, `pop`, `insert` and `clear` leave
 a header that names slots whose values moved or were released.
 
+*An interface value read out of a copy of its cell (#2359).* The bytes of
+an element kept by what it owns may hold an interface value (a field, an
+optional, an element of a fixed array or a bounded vector, a field of an
+object in a field, the field of an implementor of another interface
+value). An implementor that is large, in a program that constructs
+another implementor, lies behind a pointer, and the bytes the variable
+has then share that cell with the element: a method of the interface that
+changes its receiver, called on the element by code the round runs, was
+seen by the variable, while an implementor that lies in the bytes (a
+small one, or the only one constructed) was read as it was when the
+round started. What a program printed depended on which implementors it
+constructs elsewhere. The keep of the round now yields the bytes the
+variable reads, as the keep of an operand does (#2088):
+`$lent_pin_round(slot, value)` with a result, which `keep_for_round`
+stores into the variable. Where an interface value in the element can lie
+behind a pointer (`emit_lent_value_takes`), the walk of the slot takes
+each one (`<Iface>_lent_take`: a copy of the cell, an assignment of the
+struct, with what the copy owns counted or pinned from the copy) and the
+result is the read of the slot; `$lent_unpin_round` frees the copies
+(`_lent_untake`). Elsewhere, and where the keep is removed,
+`emit_settle_lent_holds` and `iron_lir_hold_yield_place` put `value` back
+and the C of the loop is what it was. The copy a loop over an array of
+fixed size or a bounded vector owns (`$loop_pin`) takes the cells of
+every element in the same way when the loop starts, and `$loop_unpin_at`
+and `$loop_unpin_rest` free them: every round reads its element out of
+that slot already. The element of a list of interface values is not such
+a copy (it is held by its entry and reads what a method left, #2327), and
+an interface with an implementor the keep does not copy (`lent_type_unkept`:
+a `drop` block, a lock, a channel, a file, a `nocopy` object) is not
+taken: for it the difference between the layouts stays (#2891).
+`tests/integration/for_round/cell_matrix.py` (426 programs: the ways the
+value lies in the element by what is looped over, in the three layouts,
+under valgrind) holds each combination to one model and the kinds of
+#2891 to what they read today; the kinds `wide` and `iwide` of
+`matrix.py` and `array_pins_matrix.py` model the change where it is as
+not seen.
+
 *Parts held by their place (#2326).* An element kept by what it owns may
 hold, in its own bytes (a field, an element of a tuple, the value of an
 optional, an element of a fixed array or a bounded vector kept in a

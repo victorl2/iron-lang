@@ -8280,10 +8280,17 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* A map or a set is pinned by its storage alone, as for the
                  * round of a loop over a list. */
                 ctx->lent_storage = true;
+                /* An interface value in an element that can lie behind a
+                 * pointer is pointed at a copy of its cell (`_lent_take`,
+                 * #2088): every round reads its element out of the slot,
+                 * so the variable reads the value the element had when
+                 * the loop started whatever the size of the implementor
+                 * and whichever implementors the program constructs
+                 * (#2359). The ends free the copy. */
                 if (start)
-                    emit_lent_value(ctx, &walk, kt, "(*_lent)", true, false);
+                    emit_lent_value(ctx, &walk, kt, "(*_lent)", true, true);
                 else
-                    emit_lent_value(ctx, &walk, kt->array.elem, "(*_lent).data[_at]", false, false);
+                    emit_lent_value(ctx, &walk, kt->array.elem, "(*_lent).data[_at]", false, true);
                 ctx->lent_storage = false;
                 if (walk.len > 0) {
                     emit_indent(sb, ind);

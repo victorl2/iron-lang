@@ -3533,7 +3533,24 @@ static void keep_for_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Value
             }
             ends[end_count].glue = "$drop";
         } else {
-            if (!emit_lifecycle_glue_call(ctx, "$lent_pin_round", slot, span)) return;
+            IronLIR_Instr *kept = emit_lifecycle_glue_call(ctx, "$lent_pin_round", slot, span);
+            if (!kept) return;
+            /* A value that holds an interface value: the keep yields the
+             * bytes the variable reads for the round, as the keep of an
+             * operand does (#2088). Where an interface value in it can lie
+             * behind a pointer the slot is pointed at a copy of that cell,
+             * so a method that changes the value where the element keeps
+             * it is not seen by the variable, whatever the size of the
+             * implementor and whichever implementors the program
+             * constructs (#2359); elsewhere the keep stands for the
+             * element again (emit_settle_lent_holds) and the variable is
+             * the value it was. */
+            if (iron_type_held_interface(t) && var_alloca != IRON_LIR_VALUE_INVALID) {
+                arrput(kept->call.args, elem_val);
+                kept->call.arg_count = 2;
+                kept->type = t;
+                iron_lir_store(fn, ctx->current_block, var_alloca, kept->id, span);
+            }
             ends[end_count].glue = "$lent_unpin_round";
         }
         ends[end_count++].on = slot;
