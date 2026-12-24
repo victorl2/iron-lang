@@ -1,0 +1,1 @@
+error[E0377]: cannot give `holdh` here: `go` gives it `chg`, which adds to or removes from `gb.items`, while `holdh` holds a view of it

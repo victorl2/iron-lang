@@ -1,0 +1,129 @@
+-- B3 (#2645), near misses of a function value that is given a `shared`
+-- handle beside a function, where the function behind the value holds a
+-- view of what lies behind the handle while it runs the function: accepted
+-- in the default mode, with --borrow-check=on and with strict, and each
+-- runs clean under valgrind (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var count: Int
+    init() {
+        self.items = [name(30), name(31)]
+        self.count = 0
+    }
+    -- Holds a view of `items` while it runs what it is given.
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    -- Reads the view before it runs what it is given.
+    func early(f: func() -> Void) {
+        val v = self.items.view()
+        println(v[0].upper())
+        f()
+    }
+    func give(f: func(View[String]) -> Void) {
+        val v = self.items.view()
+        f(v)
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func bump() { self.count += 1 }
+    func peek() { println("{self.items.len()} {self.count}") }
+}
+func holdh(b: shared Book, f: func() -> Void) { b.flush(f) }
+func earlyh(b: shared Book, f: func() -> Void) { b.early(f) }
+-- Runs what it is given and holds nothing.
+func show(b: shared Book, f: func(View[String]) -> Void) { b.give(f) }
+func gov(r: func(shared Book, func(View[String]) -> Void) -> Void, b: shared Book,
+         f: func(View[String]) -> Void) {
+    r(b, f)
+}
+func with_view(x: shared Book, f: func(View[String]) -> Void) { gov(show, x, f) }
+func plainh(b: shared Book, f: func() -> Void) {
+    f()
+    b.peek()
+}
+-- Holds a view behind the second handle it is given.
+func hold2(a: shared Book, b: shared Book, f: func() -> Void) { b.flush(f) }
+object KH {
+    var h: func(shared Book, func() -> Void) -> Void
+    init(h: func(shared Book, func() -> Void) -> Void) { self.h = h }
+}
+
+-- The function value is a parameter: the caller names the holder, the
+-- handle and the function, and the verdict is that of the call by name.
+func go(r: func(shared Book, func() -> Void) -> Void, b: shared Book, f: func() -> Void) { r(b, f) }
+func go2(r: func(shared Book, shared Book, func() -> Void) -> Void, a: shared Book,
+        b: shared Book, f: func() -> Void) {
+    r(a, b, f)
+}
+func go_made(r: func(shared Book, func() -> Void) -> Void) {
+    val b = shared Book()
+    r(b, func() { b.more() })
+    b.peek()
+}
+func go_own(r: func(shared Book, func() -> Void) -> Void, b: shared Book) {
+    r(b, func() { b.more() })
+}
+-- The function behind the value is the one that gives.
+func giver(b: shared Book, h: func(shared Book, func() -> Void) -> Void) {
+    h(b, func() { b.more() })
+}
+func reader(b: shared Book, h: func(shared Book, func() -> Void) -> Void) {
+    h(b, func() { b.peek() })
+}
+func go_giver(r: func(shared Book, func(shared Book, func() -> Void) -> Void) -> Void,
+              b: shared Book, h: func(shared Book, func() -> Void) -> Void) {
+    r(b, h)
+}
+
+//iron:borrow
+func main() {
+    val b = shared Book()
+    val c = shared Book()
+    val k = KH(holdh)
+
+    -- Read out of storage: what is given changes another object, only
+    -- reads, or changes a number behind the handle.
+    k.h(b, func() { c.more() })
+    k.h(b, func() { b.peek() })
+    k.h(b, func() { b.bump() })
+    val reads = func() { b.peek() }
+    k.h(b, reads)
+    -- The change comes after the call.
+    b.more()
+    b.peek()
+
+    -- A parameter: the holder holds nothing, or reads the view first.
+    go(plainh, b, func() { b.more() })
+    go(earlyh, b, func() { b.more() })
+    -- The lambda changes another object, or only reads.
+    go(holdh, b, func() { c.more() })
+    go(holdh, b, func() { b.peek() })
+    go(holdh, b, func() { b.bump() })
+    -- The holder holds a view behind the other handle.
+    go2(hold2, b, c, func() { b.more() })
+    -- The handle is made where the function value is called.
+    go_made(plainh)
+    go_made(earlyh)
+    go_own(plainh, c)
+    -- The function behind the value gives the holder a lambda.
+    go_giver(giver, b, plainh)
+    go_giver(giver, b, earlyh)
+    go_giver(reader, b, holdh)
+    -- The holder gives its view to the lambda, which changes the list
+    -- after its last read of the view, or does not read it.
+    gov(show, b, func(v: View[String]) {
+        println(v[0].upper())
+        b.more()
+    })
+    gov(show, b, func(v: View[String]) { b.more() })
+    with_view(b, func(v: View[String]) {
+        println(v[0].upper())
+        b.more()
+    })
+    println("done")
+}

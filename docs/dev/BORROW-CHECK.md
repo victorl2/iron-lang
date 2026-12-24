@@ -11038,12 +11038,9 @@ exact half, a holder whose own clash hands one of its parameters to
 another is compared with a function value of an origin the code does not
 show for that parameter (#2647).
 
-**Not closed:** a `shared` handle given beside the function, when the
-view is of a list behind the handle (#2645,
-`borrow_view_read_gaps/function_value_given_a_handle`): the change of a
-lambda under a local handle it captured is no Effect, and a hold under a
-parameter of the holder cannot be placed through a call that names no
-function. The by-name neighbours are #2565 and #2646. A view given to
+**Not closed:** (a `shared` handle given beside the function, when the
+view is of a list behind the handle, is closed by #2645, below.) The
+by-name neighbours are #2565 and #2646. A view given to
 `reduce` as its start value beside a function or a lambda that changes
 the source by itself is #2651 (accepted by name on main; only the form
 over a list of functions with a named function is closed here). The
@@ -11063,6 +11060,222 @@ given, by ten routes to the holder (`param`, `chain`, `field`, `elem`,
 `var`, `result`, `param_stored`, `giver_stored`, `stage`,
 `stage_holder`) and four kinds of what is given (`named`, `lambda`,
 `param`, `stored`).
+
+### A handle given beside the function (#2645)
+
+`k.h(b, func() { b.more() })` with `func holdh(b: shared Book, f) {
+b.flush(f) }` behind `k.h`, and `flush` a method that holds a view of
+`self.items` while it runs `f`. (A view is not taken through a handle,
+E0370, so the view of what lies behind one is taken in a method of the
+object.) The rule of #2570 compared what a function value is given with
+the views of globals the function behind it holds or may hold. Here the
+view is under a parameter of the holder, which a call that names no
+function cannot place, and the change is under a local handle the lambda
+captured, which is no Effect of the function around it. Accepted, with a
+read of freed memory, for the function value a field, a list element, a
+`var`, the result of a call and a parameter, for the handle a local, a
+second name of one, a global, a parameter and one made by the function
+that makes the call, and for a lambda written at the call, bound to a
+`val`, or handed on as a function parameter.
+
+**The clash carries the handle** (`Clash.beside`, `beside_named`,
+`beside_name`). A call of a function value makes, beside the clash of
+#2570 ("gives this, as argument `given_at`, to what it was given for
+`params[runs - 1]`"), one more for each handle the call gives: the same
+with `beside` the position of the handle (from 1) and `hold` the handle
+as a place the callers can name (a parameter, the receiver, a global).
+A handle that is a local of the function has no such place
+(`beside_named` false, `beside_name` for a message): only a lambda of
+that function changes behind it. The clash without a handle is made as
+before and answers for what the function behind the value holds by
+itself; the new one is read by `given_meets_beside` alone.
+
+**What a lambda changes behind the handle** (`lambda_givens` with
+`beside`, `ROOT_BESIDE`, `Given.local`). The Effect walk of the lambda's
+body is run with the handle as one more root (`effect_root`,
+`g_beside_place`): a change of a place under it is listed with the root
+`ROOT_BESIDE` and the path from the handle on, whether the handle is a
+parameter, a global or a local the lambda captured. A second name of the
+handle (`val b2 = b`) has its root (`place_of`), and a callee that is
+given the handle has its Effects brought through the argument
+(`bring_effects`), so `func() { grow(b) }` and a bound lambda the lambda
+calls are found. The root is not in force while the effects of another
+function are computed (`compute_effects`), and is never an Effect of a
+function. In a clash, a change of root `ROOT_BESIDE` is "behind the
+handle this clash gives beside"; where the clash is placed it lands under
+the argument (`behind_place`).
+
+**Who it is given to** (`given_meets_beside`):
+
+- **a parameter of the function around the call** (`HOLDER_PARAM`): the
+  clash above (`given_beside_put`). Where a call names the function for
+  that parameter (`given_placed`), each of its clashes that holds a view
+  under its own parameter at the position of the handle, while it runs
+  the function it is given at the position of what is given, is placed
+  under the handle (`behind_place`) and compared with what is given as
+  the rule of #2570 compares a view of a global (`given_meets_hold`): the
+  changes of a lambda, the Effects of a function by name, a function
+  value of an origin the code does not show; a parameter of the caller
+  makes the ordinary clash "holds this view while it runs
+  `params[runs - 1]`" of the caller, and so does a change of another root
+  the callers of the caller may give the handle for (a global that is
+  changed by name, with the handle a parameter there: `func w(x) {
+  go(holdh, x, chg) }`, `w(gb)`). Exact: `go(plainh, b, func() {
+  b.more() })`, a lambda that changes another object, and a holder that
+  holds a view behind the other handle are accepted.
+- **a function value read out of storage** (`HOLDER_UNKNOWN`): it is
+  taken to hold a view of everything behind the handle. E0377 when a
+  lambda given beside changes a place behind it (`Given.local`). A
+  function by name and a function value read out of storage change what
+  a function reaches by itself, which the clash without the handle
+  answers. A parameter is a clash again (`RUNS_UNKNOWN`).
+- **the function behind the value hands both on** (`giver_meets`, the
+  first half): to a function value read out of storage, or to one it was
+  given, which is not known where the clash is placed (the clash carries
+  one handle and no other argument of the call, as #2647 says of the
+  clash of #2570): compared as given to a function value read out of
+  storage.
+- **the function behind the value is the one that gives**
+  (`giver_meets`, the second half): `func giver(b, h) { h(b, func() {
+  b.more() }) }` behind `r` in `r(b, holdh)`, or behind `g` in
+  `g(holdh)` with a giver that makes the handle itself or gives a
+  global. What is given at the call is then the holder, and the giver's
+  clash says what it is given and beside which handle: the handle the
+  giver was given, a global, or a local of the giver, which is one place
+  with nothing but itself. The clash of #2570 reads these too
+  (`given_meets`), since the call that gives the holder may give no
+  handle.
+- **a holder, or a giver, that is given to a function value read out of
+  storage** (`given_run_by_unknown`): the function behind the value may
+  give `holdh` any handle and a function that changes behind it, and may
+  give a giver the holder. E0377 for a function that holds a view under
+  a parameter while it runs a function it is given, and for one that
+  gives a handle beside something to a function value.
+- **in a lambda that runs later** no caller is asked, as everywhere in
+  the rule (`later_runs_given`): a function parameter that is given a
+  handle there is taken as read out of storage, and a function parameter
+  given beside the handle is a function value of an origin the code does
+  not show (`func bind(h, f) { return func(x: shared Book) { h(x, f) }
+  }`: the handle is a parameter of the lambda, which no caller of `bind`
+  names). A holder named there with a hold no caller can name is
+  compared as a call by name is (`given_meets_hold`, `clash_runs`).
+
+**A function parameter that is handed on** (`start_call`,
+`clash_waits_for`). The lambda a caller gives for a function parameter is
+looked at where the parameter is handed to a call, and that was done only
+when the operand list names the parameter as run (`param_run_listed`).
+Two shapes were missed, with a handle and without one (so they are holes
+of #2570 as well, closed here): a `val` copy of the parameter (`val f2 =
+f`, then `go(holdh, b, f2)`), which the operand list does not name, and a
+callee that gives the function a view (`func hgive(b, f) {
+b.flush_give(f) }` behind `r` in `r(b, f)`, the lambda changing the list
+and then reading the view it was given). The call is now followed as well
+when the callee has a clash that waits for that parameter
+(`clash_waits_for`), and the view parameters of the lambda are checked
+there (`lambda_view_params`).
+
+**A holder bound to a `val`** (`scan_visit`). `func w(x, f) { val h2 =
+holdh; h2(x, f) }` handed no clash on to its callers, with a handle and
+without one (`val a = apply; a(f)`): the scan that says which functions
+can have a clash at all read the callee of a call from the summaries
+alone, and a call through a `val` that is bound to a function has none
+there. It reads the bound function now (`target_of`), as the walk does.
+
+**A holder that gives its view to a lambda** (`lambda_view_is`,
+`Given.node`). `gov(show, b, func(v) { ... })` with `show` giving the
+lambda a view of `b.items`: the changes of the lambda were compared with
+the view as if it were held for the whole body, which rejected a lambda
+that changes the list after its last read of the view or does not read
+it, and a function parameter the lambda runs before it reads the view
+(`func z(x, g) { gov(show, x, func(v) { g(); v[0] }) }`) was made a clash
+"gives the view to `g`", which no caller could place: accepted. The view
+parameter of a lambda written in the function walked is now that view for
+the second walk (as `lambda_view_params` does for a call that names the
+holder), which compares what the body does while the view is read, and
+makes the clash "holds this view while it runs `g`" of the function.
+
+**Through an interface.** `signature_clashes` maps the handle of a clash
+(`hold` when `beside_named`) to the parameter of the signature as it
+maps a hold.
+
+**Messages.** "cannot give this closure, which adds to or removes from
+`b.items`, to a function value read out of storage that is given `b` as
+well: the function behind the value may hold a view of `b.items` while it
+runs it"; "cannot give `holdh` here: `go` gives it this closure, which
+adds to or removes from `b.items`, while `holdh` holds a view of it";
+"cannot give `holdh` to a function value read out of storage: it holds a
+view of `b.items` while it runs a function it is given, and what the
+function behind the value gives it may be one that changes `b.items`".
+
+**What it rejects that runs clean.** The stored half is a "may" rule, as
+that of #2570: a holder that reads its view before it runs the function,
+or holds none, is rejected with a lambda that changes behind the handle
+(`ok` in name only: `k.h(b, func() { b.more() })` with `plainh` behind
+`k.h`); a function that holds a view behind a handle parameter while it
+runs a function parameter is not given to a function value read out of
+storage at all; a lambda that runs later and hands its handle parameter
+and a function parameter of the function around it to a function is
+rejected whatever its callers give. The way out is the call by name, or
+an interface in place of the function value. A lambda that changes
+another object, only reads, or changes a number behind the handle is
+accepted by both halves.
+
+The parameter half has the over-rejection of #2647, for the same reason
+(the clash carries one handle and one given argument, not the other
+arguments of the call): a function parameter that is given a giver and a
+holder, or a giver and a harmless function, by the function it names
+(`ggf(giverf)` with `g(holdh, rd)` inside `ggf`) is rejected where the
+call by name is accepted. Three reduced programs are on #2647. The
+plainest member: two levels of function parameters, `go2(go, holdh, b,
+nop)` with `q(r, b, f)` inside `go2`, are rejected whatever is given,
+since `holdh` is then taken as given to a function value read out of
+storage. And a function that is given the holder and writes the closure
+for it (`func giver(x, h) { h(x, func(v) { v[0]; x.more() }) }`,
+`giver(b, show)`) is rejected although the closure reads the view first:
+the clash of `giver` lists the changes of the closure without the reads
+of its view parameter (#2672).
+
+**Not closed**, each accepted by name on main as well, with a read of
+freed memory (#2665): the handle the function value is given is the
+result of a call (`same(b)`), a `var` that was assigned the handle, a
+name bound by destructuring a tuple, or a parameter of a lambda that is
+called by name: `place_of` gives each a root of its own, so the change
+under `b` is not under it. A handle read out of a field or an element,
+and a function given beside that takes the handle as its own parameter
+(a bound lambda among it), are #2646.
+
+Not closed either, and not a function given beside a handle: a function
+value that is given handles only, whose function holds a view behind one
+while it changes another (`ap(w2, b)` with `q(x, x)` inside `ap`,
+`ws[0](b, b)`, `ap(w, gb)` with `w` changing the global by name) is
+accepted (#2666; the stored route needs a rule of the "may" kind, asked
+there), and so is one that is given a view and a handle
+(`b.give_to(rdq, b)` with `r(v, q)` inside). A lambda that runs later, captures a handle parameter and names a
+holder and a function that changes a global (`func mk(x) { return func()
+{ holdh(x, chg) } }`, `mk(gb)()`) is accepted by name as well (#2667).
+
+**Tests.** `tests/compile_fail/borrow/view_read_by_function_value_given_a_handle_*.iron`:
+39 fixtures (the gap fixture of #2570 among them, as `_field`), and four
+`view_read_by_function_value_given_a_function_*` for the shapes without
+a handle (`parameter_bound_to_val`, `view_given_parameter`,
+`holder_bound_to_val`, `lambda_given_view_runs_parameter`), each E0377
+in the three modes and a read of freed memory when built without the
+rule (`borrow_view_read_memcheck.sh`); the compiler before this change
+accepts all 43. `borrow_accept/view_beside_near_misses.iron` is
+accepted in the three modes and runs clean. The generated area
+`viewbeside` (`prog_fuzz_borrow_viewbeside`, seeds 1 to 300) draws what
+the view is of (a list, the bytes of a String, a list in an object in a
+field), sixteen routes to the holder (`param`, `chain`, `field`, `elem`,
+`var`, `result`, `param_stored`, `giver`, `giver_stored`,
+`holder_stored`, `giver_only`, `later`, `through`, and on a copy of the
+stream `val`, `giveview`, `giveview_param`), the handle (a local, a
+second name, a global, a parameter, one made by the function that makes
+the call), what is given (a lambda, one bound to a `val`, a lambda that
+gives the handle to a function, a function by name, a function
+parameter) and six near misses. Of the 300 programs, 154 read freed
+memory: the compiler before this change accepts 141 of them and rejects
+13, and this one rejects all of them; 28 are near misses that the "may"
+half rejects (22 of them newly), and 118 are accepted and run clean.
 
 ### A pointer into the value of an interface place (#2124)
 

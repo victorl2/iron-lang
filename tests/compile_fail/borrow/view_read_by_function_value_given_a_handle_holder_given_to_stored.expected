@@ -1,0 +1,1 @@
+error[E0377]: cannot give `holdh` to a function value read out of storage: it holds a view of `b.items` while it runs a function it is given, and what the function behind the value gives it may be one that changes `b.items`

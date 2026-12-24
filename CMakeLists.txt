@@ -4482,6 +4482,27 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewgivenfn;PF_BORROW_MEMCHECK=1")
     endif()
+
+    # A function value that is given a `shared` handle beside a function,
+    # with a view of what lies behind the handle (a list, the bytes of a
+    # String, a list in an object in a field) held by the function behind
+    # the value while it runs that function (#2645). The function value is
+    # a parameter of the function that makes the call or of one further up
+    # (exact: every near miss is accepted), is read out of a field, a list,
+    # a `var` or the result of a call (everything behind the handle is
+    # taken to be held), or the holder is what is given, to a function
+    # that gives it the handle and a lambda. The handle is a local, a
+    # second name of one, a global, a parameter, or made by the function
+    # that makes the call. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewbeside
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewbeside 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewbeside_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewbeside PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewbeside;PF_BORROW_MEMCHECK=1")
+    endif()
     # A write through a view (#2403, #2404, #2405): a view of a part of an
     # element read after the part or the element was assigned through a
     # writable view of the list is E0370 on every build, a write through a

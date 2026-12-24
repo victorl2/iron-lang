@@ -1,0 +1,41 @@
+-- B3 (#2645): the holder that gives its view to the function it runs is bound
+-- to a `val` in a function that hands its own handle and function parameter
+-- to it.
+-- Without the hint the default mode accepts, and the view is read in the
+-- buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func give(f: func(View[String]) -> Void) {
+        val v = self.items.view()
+        f(v)
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+}
+func holdh(b: shared Book, f: func() -> Void) { b.flush(f) }
+func show(b: shared Book, f: func(View[String]) -> Void) { b.give(f) }
+func go(r: func(shared Book, func() -> Void) -> Void, b: shared Book, f: func() -> Void) { r(b, f) }
+func gov(r: func(shared Book, func(View[String]) -> Void) -> Void, b: shared Book,
+         f: func(View[String]) -> Void) {
+    r(b, f)
+}
+func w(x: shared Book, f: func(View[String]) -> Void) {
+    val h = show
+    h(x, f)
+}
+//iron:borrow
+func main() {
+    val b = shared Book()
+    w(b, func(v: View[String]) {
+        b.more()
+        println(v[0].upper())
+    })
+}

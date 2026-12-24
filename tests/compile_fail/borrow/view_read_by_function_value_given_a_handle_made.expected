@@ -1,0 +1,1 @@
+error[E0377]: cannot give `holdh` here: `make_and_run` gives it this closure, which adds to or removes from `b.items`, while `holdh` holds a view of it

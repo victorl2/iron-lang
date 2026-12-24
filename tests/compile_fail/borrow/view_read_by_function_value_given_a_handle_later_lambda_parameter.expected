@@ -1,0 +1,1 @@
+error[E0377]: cannot give a function value to a function value read out of storage: what the one changes is not known, and the function behind the other may hold a view while it runs it

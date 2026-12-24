@@ -1,0 +1,20 @@
+-- B3 (#2570, found by the probes of #2645): the holder gives the view to
+-- the function it runs, which is a lambda the caller of the function that
+-- names the holder gives. `show(f)` by name in `with_view` is E0377.
+-- Without the hint the default mode accepts, and the view is read in the
+-- buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(100) { xs.push(name(i)) }
+}
+func show(f: func(View[String]) -> Void) { f(xs.view()) }
+func go(r: func(func(View[String]) -> Void) -> Void, f: func(View[String]) -> Void) { r(f) }
+func with_view(f: func(View[String]) -> Void) { go(show, f) }
+//iron:borrow
+func main() {
+    with_view(func(v: View[String]) {
+        grow()
+        println(v[0].upper())
+    })
+}
