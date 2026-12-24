@@ -30,8 +30,8 @@ not). Kinds are built from base kinds (strings, objects with and without
 `drop`, an object owning a list and a map, an interface value, an enum with
 payloads, closures, shared and weak handles) by wrappers (list, optional,
 map value, map key, set, object field, generic object, enum payload, tuple,
-shared, closure capture, interface implementor), so the fixed list below
-and the random kinds of `--seed` are compositions the generator did not
+shared, closure capture, interface implementor, and by name only an array
+of fixed size), so the fixed list below and the random kinds of `--seed` are compositions the generator did not
 write out by hand.
 
     leak_gen.py --list                     the names of the fixed programs
@@ -592,6 +592,33 @@ func use_%(id)s(x: %(ty)s) -> Int {
                 optcopy=k.dup('x') is not None, inline=lambda x: '%s.weight()' % x)
 
 
+def w_fixed(k):
+    """An array of fixed size of the kind. Reached by name only (the
+    fixed programs `f_*`), so the random kinds of `--seed` are the same
+    as before it existed."""
+    kid = 'f_' + k.id
+    ty = '[%s; 3]' % k.ty
+    f = Kind(kid, ty, ['''func mk_%(id)s(i: Int) -> %(ty)s {
+    val xs: %(ty)s = [%(mk0)s, %(mk1)s, %(mk2)s]
+    return xs
+}
+
+func use_%(id)s(xs: %(ty)s) -> Int {
+    var t = xs.len()
+    for x in xs {
+        t += %(use)s
+    }
+    return t
+}''' % dict(id=kid, ty=ty, mk0=k.mk('i'), mk1=k.mk('i + 1'), mk2=k.mk('i + 2'),
+            use=k.use('x'))], deps=[k], implicit=k.implicit, capture=k.capture,
+                listable=False, counted=k.counted, depth=k.depth + 1,
+                copy=k.dup('x') is not None)
+    # A value of the kind is read by its elements where it is used, so that
+    # a closure that captured one reads an element of the captured array.
+    f.use = lambda x: '(%s + %s)' % (k.use('%s[0]' % x), k.use('%s[2]' % x))
+    return f
+
+
 def wrappers_for(k):
     """The wrappers that apply to a kind, by the rules of the manual."""
     out = [w_opt, w_hold, w_cell, w_enum, w_tuple, w_iface]
@@ -614,7 +641,7 @@ def wrappers_for(k):
 WRAP = {
     'l': w_list, 'o': w_opt, 'm': w_mapv, 'mk': w_mapk, 'set': w_set,
     'h': w_hold, 'g': w_cell, 'e': w_enum, 't': w_tuple, 'sh': w_shared,
-    'c': w_clo, 'i': w_iface,
+    'c': w_clo, 'i': w_iface, 'f': w_fixed,
 }
 
 
@@ -624,7 +651,7 @@ def kind_by_name(name):
     k = BASE[parts[-1]]()
     for w in reversed(parts[:-1]):
         f = WRAP[w]
-        if f not in wrappers_for(k):
+        if f not in wrappers_for(k) and not (f is w_fixed and k.listable):
             raise ValueError('%s does not apply to %s' % (w, k.id))
         k = f(k)
     return k
@@ -3217,6 +3244,8 @@ FIXED = [
     'i_str', 'i_res', 'i_bag',
     'l_l_str', 'm_l_res', 'l_m_str', 'o_l_res', 'l_o_res', 'h_o_bag',
     'l_h_l_res', 'm_e_res', 'e_l_shape', 'sh_h_l_res', 'h_l_ev', 'l_c_res', 'o_h_shres',
+    # an array of fixed size, and one captured by a closure (#1768)
+    'f_str', 'f_res', 'f_bag', 'f_shape', 'c_f_str', 'c_f_res', 'h_f_str',
 ]
 
 # A few programs that together reach every scenario, and the ones that

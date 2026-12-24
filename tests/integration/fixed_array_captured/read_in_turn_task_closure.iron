@@ -1,0 +1,102 @@
+// An array of fixed size or a bounded vector that a turn of a parallel
+// `for`, a task or a closure captures and reads an element of (#2428,
+// #2330). The element is read where the captured array lies; the read
+// used to name a local the capturing function does not have, and the C
+// compiler refused the program.
+object In {
+    var n: Int
+    var s: String
+    init(n: Int, s: String) {
+        self.n = n
+        self.s = s
+    }
+}
+
+object X {
+    var e: [[Int]; 2]
+    var o: [In; 2]
+    init() {
+        self.e = [[1], [2]]
+        self.o = [In(1, "a"), In(2, "b")]
+    }
+    readonly func twin() -> X {
+        return X()
+    }
+}
+
+func ints(o: [Int; 8]) -> Int {
+    var out: [Int; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    for i in range(8) parallel {
+        out[i] = o[0] + o[i] + i
+    }
+    var t = 0
+    for j in range(8) { t = t + out[j] }
+    return t
+}
+
+func strings(o: [String; 2]) -> Int {
+    var out: [Int; 2] = [0, 0]
+    for i in range(2) parallel {
+        out[i] = o[i].len()
+    }
+    return out[0] + out[1]
+}
+
+func bounded(o: [String; <=2]) -> Int {
+    var out: [Int; 2] = [0, 0]
+    for i in range(2) parallel {
+        out[i] = o[i].len() + o.len()
+    }
+    return out[0] + out[1]
+}
+
+func optionals(o: [[Int]?; 2]) -> Int {
+    var out: [Int; 2] = [0, 0]
+    for i in range(2) parallel {
+        if o[i] != null { out[i] = 1 }
+    }
+    return out[0] + out[1]
+}
+
+func parts() -> Int {
+    val x = X()
+    var out: [Int; 2] = [0, 0]
+    for i in range(2) parallel {
+        out[i] = x.twin().e[i][0] + x.twin().o[i].n + x.e[i][0] + x.o[i].s.len()
+    }
+    return out[0] + out[1]
+}
+
+//iron:borrow
+func task() -> Int {
+    var xs: [Int; 4] = [1, 2, 3, 4]
+    val t = spawn("t") {
+        var s = 0
+        for i in range(2000) { s = s + xs[0] + xs[3] }
+        return s
+    }
+    val r = await t
+    return r
+}
+
+func closure() -> Int {
+    var a: [String; 4] = ["a", "bb", "ccc", "dddd"]
+    val first = func() -> String { return a[0] }
+    val at = func(i: Int) -> Int { return a[i].len() }
+    a[0] = "eeeee"
+    return first().len() + at(3)
+}
+
+func main() {
+    val a: [Int; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+    println("{ints(a)}")
+    val x: [String; 2] = ["a", "bc"]
+    println("{strings(x)}")
+    val y: [String; <=2] = ["a", "bc"]
+    println("{bounded(y)}")
+    val z: [[Int]?; 2] = [[1], null]
+    println("{optionals(z)}")
+    println("{parts()}")
+    println("{task()}")
+    println("{closure()}")
+}

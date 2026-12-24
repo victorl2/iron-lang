@@ -1223,6 +1223,41 @@ bool iron_type_stores_optional(const Iron_Type *t) {
     return stores_optional(t, path, 0);
 }
 
+static bool stores_inline_array(const Iron_Type *t, const Iron_Type **path, int depth) {
+    if (!t || depth >= 32) return false;
+    for (int i = 0; i < depth; i++)
+        if (path[i] == t) return false;
+    path[depth] = t;
+    switch ((int)t->kind) {
+        case IRON_TYPE_ARRAY:
+            return t->array.is_bounded || t->array.size >= 0;
+        case IRON_TYPE_NULLABLE:
+            return stores_inline_array(t->nullable.inner, path, depth + 1);
+        case IRON_TYPE_TUPLE:
+            if (!t->tuple.elem_types) return false;
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (stores_inline_array(t->tuple.elem_types[i], path, depth + 1)) return true;
+            return false;
+        case IRON_TYPE_OBJECT: {
+            Iron_ObjectDecl *od = t->object.decl;
+            if (!od || !od->name) return false;
+            for (int i = 0; i < od->field_count; i++) {
+                Iron_Field *f = (Iron_Field *)od->fields[i];
+                Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+                if (stores_inline_array(ft, path, depth + 1)) return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+bool iron_type_stores_inline_array(const Iron_Type *t) {
+    const Iron_Type *path[64];
+    return stores_inline_array(t, path, 0);
+}
+
 bool iron_type_stores_held_place(const Iron_Type *t) {
     const Iron_Type *path[64];
     return stores_interface(t, path, 0, true);

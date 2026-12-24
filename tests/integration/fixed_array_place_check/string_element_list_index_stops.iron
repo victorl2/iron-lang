@@ -1,0 +1,12 @@
+-- The same with an array of fixed size of strings.
+object Shelf {
+    var xs: [String; 3]
+    init() { self.xs = ["a", "b", "c"] }
+}
+func at(k: Int) -> Int { return k }
+func main() {
+    var shelves: [Shelf] = [Shelf(), Shelf()]
+    val i = at(7000)
+    shelves[i].xs[1] = "z"
+    println("{shelves[1].xs[1]}")
+}

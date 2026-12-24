@@ -1,0 +1,25 @@
+// A function takes an array of fixed size of interface values by value
+// beside a function value and reads an element (#2295).
+interface Shape {
+    readonly func size() -> Int
+    func grow()
+}
+
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func size() -> Int { return self.n }
+    func grow() { self.n = self.n + 1 }
+}
+
+func read_array(xs: [Shape; 2], f: func() -> Void) -> Int {
+    return xs[0].size()
+}
+
+func main() {
+    var arr: [Shape; 2] = [Dot(1), Dot(2)]
+    val g = func() { arr[0].grow() }
+    println("{read_array(arr, g)} {arr[0].size()}")
+    g()
+    println("{read_array(arr, g)} {arr[0].size()}")
+}

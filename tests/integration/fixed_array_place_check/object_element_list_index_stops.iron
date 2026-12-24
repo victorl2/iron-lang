@@ -1,0 +1,19 @@
+-- The list index of the place is checked before the element that the
+-- assignment replaces is read: objects that own a string, in an array
+-- of fixed size in an element of a list, index past the end.
+object H {
+    var s: String
+    var n: Int
+    init(n: Int) { self.s = "name number {n} long enough for the heap"  self.n = n }
+}
+object Shelf {
+    var xs: [H; 3]
+    init() { self.xs = [H(1), H(2), H(3)] }
+}
+func at(k: Int) -> Int { return k }
+func main() {
+    var shelves: [Shelf] = [Shelf(), Shelf()]
+    val i = at(7000)
+    shelves[i].xs[2] = H(6)
+    println("{shelves[1].xs[2].n}")
+}

@@ -10413,6 +10413,31 @@ static bool match_place_reads_only(const IronHIR_Expr *e) {
     return false;
 }
 
+/* An expression that only reads: literals, names, fields, elements of
+ * arrays and arithmetic on them. Evaluating it changes nothing that a
+ * place names. */
+static bool hir_expr_only_reads(const IronHIR_Expr *e, int depth) {
+    if (!e || depth > 32) return false;
+    if (e->kind == IRON_HIR_EXPR_INT_LIT || e->kind == IRON_HIR_EXPR_BOOL_LIT ||
+        e->kind == IRON_HIR_EXPR_IDENT)
+        return true;
+    if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS)
+        return hir_expr_only_reads(e->field_access.object, depth + 1);
+    if (e->kind == IRON_HIR_EXPR_INDEX)
+        return e->index.array && e->index.array->type &&
+               e->index.array->type->kind == IRON_TYPE_ARRAY &&
+               hir_expr_only_reads(e->index.array, depth + 1) &&
+               hir_expr_only_reads(e->index.index, depth + 1);
+    if (e->kind == IRON_HIR_EXPR_BINOP)
+        return hir_expr_only_reads(e->binop.left, depth + 1) &&
+               hir_expr_only_reads(e->binop.right, depth + 1);
+    if (e->kind == IRON_HIR_EXPR_UNOP)
+        return hir_expr_only_reads(e->unop.operand, depth + 1);
+    if (e->kind == IRON_HIR_EXPR_CAST)
+        return hir_expr_only_reads(e->cast.value, depth + 1);
+    return false;
+}
+
 static bool match_growable_list(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && !t->array.is_bounded;
 }
@@ -12227,12 +12252,31 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 arr = lower_expr(ctx, target->index.array);
             }
             IronLIR_ValueId idx = lower_expr(ctx, target->index.index);
+            IronLIR_ValueId set_arr = arr;
             if (el_rc || el_drop) {
                 /* A `var` array param's `arr` is its slot; read through a
                  * load of it (an identifier, so no repeated side effects). */
                 bool arr_is_slot = target->index.array &&
                     target->index.array->kind == IRON_HIR_EXPR_IDENT &&
                     hmgeti(ctx->var_param_ids, target->index.array->ident.var_id) >= 0;
+                /* An array of fixed size or a bounded vector keeps its
+                 * elements in itself: the element that is replaced is read
+                 * through the read of the place above, and the store gets
+                 * a read of its own of the place, made after this one, so
+                 * that neither is shared and the element is read where it
+                 * lies, not out of a copy of the whole array (a turn of a
+                 * parallel `for` that assigns its own element read every
+                 * other turn's, #2418). The read above keeps the checks of
+                 * the place (`shelves[i]` of `shelves[i].xs[k] = v`) where
+                 * they are: the second read leaves them out, because the
+                 * first one made them, and a second read placed first
+                 * read past the end of the list before the check came.
+                 * Only where the index only reads, so that the two reads
+                 * of the place name the same one. */
+                bool arr_inline = !arr_is_slot && set_arr_t && set_arr_t->kind == IRON_TYPE_ARRAY &&
+                    (set_arr_t->array.is_bounded || set_arr_t->array.size >= 0) &&
+                    match_place_reads_only(target->index.array) &&
+                    hir_expr_only_reads(target->index.index, 0);
                 IronLIR_ValueId get_arr = arr_is_slot
                     ? lower_expr(ctx, target->index.array) : arr;
                 IronLIR_Instr *gi = iron_lir_get_index(ctx->current_func,
@@ -12265,9 +12309,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                       margs, 2, NULL, span);
                     }
                 }
+                if (arr_inline) set_arr = lower_expr(ctx, target->index.array);
             }
             iron_lir_set_index(ctx->current_func, ctx->current_block,
-                               arr, idx, val, span);
+                               set_arr, idx, val, span);
             if (el_old != IRON_LIR_VALUE_INVALID) {
                 if (el_rc) emit_rc_release_for_type(ctx, el_t, el_old, span);
                 else       emit_drop_glue_call(ctx, el_old, span);

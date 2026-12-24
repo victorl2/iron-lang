@@ -1,0 +1,18 @@
+// A closure calls a method on an element of a captured array of `shared`
+// handles, of fixed size and bounded (#1768, #2871).
+object Boxed {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func set(i: Int) { self.n = i }
+}
+
+func run(f: func() -> Void) { f() }
+
+func main() {
+    val arr: [shared Boxed; 2] = [shared Boxed(1), shared Boxed(1)]
+    run(func() { arr[1].set(2) })
+    println("{arr[0].n} {arr[1].n}")
+    val bv: [shared Boxed; <=4] = [shared Boxed(1), shared Boxed(1)]
+    run(func() { bv[0].set(3) })
+    println("{bv[0].n} {bv[1].n}")
+}

@@ -35,6 +35,7 @@ tests/integration/bounded_pin/stopped_receiver_pop.iron | E0377 | correct-reject
 tests/integration/bounded_pin/stopped_string_element.iron | E0377 | correct-rejection
 tests/integration/bounded_pin/stopped_var_parameter_pop_push.iron | E0377 | correct-rejection
 tests/integration/debug/panic_null.iron | E0374 | raw-memory
+tests/integration/fixed_array_captured/interface_array_beside_function.iron | E0377 | correct-rejection
 tests/integration/for_round_iface/assign_then_inplace.iron | E0377 | correct-rejection
 tests/integration/for_round_iface/drop_block.iron | E0377 | correct-rejection
 tests/integration/for_round_iface/every_element.iron | E0377 | correct-rejection
