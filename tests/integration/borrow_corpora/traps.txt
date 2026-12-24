@@ -107,6 +107,7 @@ tests/integration/v4/regressions/interface_replaced_by_own_method.iron | in-use 
 tests/integration/v4/regressions/interface_replaced_by_own_method_callee.iron | in-use | missed: checker-gap
 tests/integration/v4/regressions/keeper_runs_list_change.iron | list-changed | E0377
 tests/integration/v4/regressions/keeper_runs_reset.iron | stale | E0376
+tests/integration/v4/regressions/lent_get_receiver_list_cleared_by_argument_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/list_elem_auto_address.iron | list-changed | E0377
 tests/integration/v4/regressions/list_elem_ptr_escape_stale.iron | stale | E0376
 tests/integration/v4/regressions/list_elem_ptr_global.iron | list-changed | E0377

@@ -467,6 +467,7 @@ tests/integration/v4/regressions/iface_list_elem_method_assigned_kept.iron | E03
 tests/integration/v4/regressions/iface_list_elem_var_param_holder_ok.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/iface_list_field_read_through_pointer.iron | E0374 | raw-memory
 tests/integration/v4/regressions/iface_list_param_new_impl.iron | E0377 | correct-rejection
+tests/integration/v4/regressions/lent_get_receiver_given_itself.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/nocopy_capture_stdlib.iron | E0374 | raw-memory
 tests/integration/v4/regressions/ownership_leaks.iron | E0374 | raw-memory
 tests/integration/v4/regressions/parallel_for_globals_ordered.iron | E0380 | over-rejection
