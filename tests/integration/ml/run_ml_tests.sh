@@ -408,6 +408,48 @@ amp_checks() {
     fi
 }
 
+# expected_check NAME EXPECTED: run the copy of NAME from / and compare its
+# output, without the lines that start with "measured" (printed instead),
+# with EXPECTED.
+expected_check() {
+    (cd / && "$WORK/elsewhere/$1") >"$WORK/$1.all" 2>"$WORK/$1.stderr"
+    rc=$?
+    grep '^measured' "$WORK/$1.all"
+    grep -v '^measured' "$WORK/$1.all" >"$WORK/$1.actual"
+    if [ $rc -eq 0 ] && diff -u "$2" "$WORK/$1.actual"; then
+        echo "ok $1"
+    else
+        echo "FAIL $1: exit $rc"
+        cat "$WORK/$1.stderr"
+        fails=$((fails + 1))
+    fi
+}
+
+# nonvrtc_package PACKAGE DIR: DIR becomes PACKAGE without
+# libnvrtc-builtins (#2835), as LibTorch's archive is. The bridge is
+# copied, so that it finds LibTorch relative to DIR; LibTorch's libraries
+# are linked (hard links where the file system allows, else symbolic
+# ones), and libnvrtc looks for its builtins in the directory it was
+# loaded from, which is DIR's. Should the loader find PACKAGE's builtins
+# all the same, nvrtc.iron gives values where nvrtc_absent.out has errors.
+nonvrtc_package() {
+    if [ ! -f "$1/manifest.txt" ] || ! ls "$1"/libtorch/lib/libnvrtc-builtins.so* >/dev/null 2>&1; then
+        echo "FAIL nonvrtc: $1 is not a CUDA package directory with libnvrtc-builtins"
+        fails=$((fails + 1))
+        return 1
+    fi
+    rm -rf "$2"
+    mkdir -p "$2/lib" "$2/libtorch/lib"
+    sed '/^nvrtc /d' "$1/manifest.txt" >"$2/manifest.txt"
+    cp "$1"/lib/* "$2/lib/"
+    for f in "$1"/libtorch/lib/*; do
+        case "$(basename "$f")" in
+            libnvrtc-builtins*) ;;
+            *) ln "$f" "$2/libtorch/lib/" 2>/dev/null || ln -s "$f" "$2/libtorch/lib/" ;;
+        esac
+    done
+}
+
 case "$MODE" in
 cpu)
     for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
@@ -776,6 +818,56 @@ cpu)
             echo "FAIL determinism: exit $rc"
             cat "$WORK/determinism.stderr"
             fails=$((fails + 1))
+        fi
+    fi
+    # The operators whose kernel LibTorch compiles on the device at first
+    # use (#2835), with the builtins the package installs: values on
+    # cuda:0 that agree with the CPU's. The kernel cache is this run's
+    # own and starts empty, so each kernel is compiled here. Under a
+    # sanitizer the loader is given LibTorch's directory: the sanitizer's
+    # dlopen searches from the program, not from libnvrtc, which looks
+    # for its builtins beside itself.
+    nvrtc_ld_path=${LD_LIBRARY_PATH:-}
+    if [ -n "$GPU_SAN" ]; then
+        LD_LIBRARY_PATH="$IRON_ML_BACKEND/libtorch/lib${nvrtc_ld_path:+:$nvrtc_ld_path}"
+        export LD_LIBRARY_PATH
+    fi
+    if ! ls "$IRON_ML_BACKEND"/libtorch/lib/libnvrtc-builtins.so* >/dev/null 2>&1; then
+        echo "FAIL nvrtc: $IRON_ML_BACKEND holds no libnvrtc-builtins: \`iron ml install\` puts it there, and" \
+             "docs/dev/ml-gpu-run.md says how to add it to a package made by hand"
+        fails=$((fails + 1))
+    elif build nvrtc "$HERE/gpu/nvrtc.iron"; then
+        expected_check nvrtc "$HERE/gpu/nvrtc.out"
+        if ! ls "$PYTORCH_KERNEL_CACHE_PATH" | grep -q nvrtc; then
+            echo "FAIL nvrtc: no kernel was compiled into $PYTORCH_KERNEL_CACHE_PATH"
+            fails=$((fails + 1))
+        fi
+    fi
+    # The same package without libnvrtc-builtins, as LibTorch's archive is
+    # and as a package installed before #2835 was: the same operators
+    # return a short error that names the library and how to install it,
+    # and the rest runs. With a kernel cache of its own, empty: a kernel
+    # the pass above compiled would run here without the library.
+    if nonvrtc_package "$IRON_ML_BACKEND" "$WORK/nonvrtc"; then
+        full_package=$IRON_ML_BACKEND
+        full_cache=$PYTORCH_KERNEL_CACHE_PATH
+        IRON_ML_BACKEND="$WORK/nonvrtc"
+        PYTORCH_KERNEL_CACHE_PATH="$WORK/kernels-nonvrtc"
+        mkdir -p "$PYTORCH_KERNEL_CACHE_PATH"
+        if [ -n "$GPU_SAN" ]; then
+            LD_LIBRARY_PATH="$WORK/nonvrtc/libtorch/lib${nvrtc_ld_path:+:$nvrtc_ld_path}"
+        fi
+        if build nvrtc_absent "$HERE/gpu/nvrtc.iron"; then
+            expected_check nvrtc_absent "$HERE/gpu/nvrtc_absent.out"
+        fi
+        IRON_ML_BACKEND=$full_package
+        PYTORCH_KERNEL_CACHE_PATH=$full_cache
+    fi
+    if [ -n "$GPU_SAN" ]; then
+        if [ -n "$nvrtc_ld_path" ]; then
+            LD_LIBRARY_PATH=$nvrtc_ld_path
+        else
+            unset LD_LIBRARY_PATH
         fi
     fi
     # A panic and a failed run-time check there stop the program as on

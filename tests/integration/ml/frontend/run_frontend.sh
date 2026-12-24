@@ -108,7 +108,12 @@ esac
 # LibTorch directory is on the library path, so that libtorch_cuda.so finds
 # libtorch_cuda_linalg.so at the first linalg call (run_parity.sh, #2451).
 # Under ThreadSanitizer LibTorch is not instrumented: the suppressions are
-# those of the GPU programs (gpu/tsan_libtorch.supp).
+# those of the GPU programs (gpu/tsan_libtorch.supp). It needs the same
+# library path: its dlopen searches from the program too, and libnvrtc
+# loads its builtins by name from its own directory when an operator's
+# kernel is compiled on the device (prod and the complex abs and neg of
+# dtypes.iron, #2835). Without it those steps are errors on the Iron side
+# and values on the native side, which is not instrumented.
 RUN_ASAN_OPTIONS=detect_leaks=1
 iron_libs=${LD_LIBRARY_PATH:-}
 if [ $ASAN = 1 ]; then
@@ -123,6 +128,7 @@ if [ $TSAN = 1 ]; then
     IRON_CFLAGS="-fsanitize=thread -g"
     TSAN_OPTIONS="suppressions=$SRC/tests/integration/ml/gpu/tsan_libtorch.supp:print_suppressions=0"
     export IRON_CFLAGS TSAN_OPTIONS
+    [ $GPU = 1 ] && iron_libs="$L/lib${iron_libs:+:$iron_libs}"
 fi
 OMP_NUM_THREADS=1
 export OMP_NUM_THREADS

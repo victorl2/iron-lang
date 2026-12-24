@@ -46,13 +46,50 @@ static void trim(char *s) {
 
 /* ── libtorch.pin ───────────────────────────────────────────────────────── */
 
-/* A flavor pinned for this host: host flavor version url sha256 size. */
+/* A download pinned by URL, SHA-256 and size in bytes. */
+typedef struct {
+    char version[64];
+    char url[1024];
+    char sha[65];
+    long long size;
+} Download;
+
+/* What a CUDA package installs beside LibTorch's libraries from a wheel
+ * NVIDIA publishes: the libraries LibTorch's archive holds only the front
+ * of. One line of libtorch.pin per host and flavor,
+ * <key> host flavor version url sha256 size, and one line of the
+ * package's manifest, <key> version. */
+typedef struct {
+    const char *key;      /* the word of the pin line and of the manifest line */
+    const char *name;     /* as messages name it */
+    const char *wheel;    /* the directory of the libraries in the wheel */
+    const char *prefix;   /* the libraries taken: file names that start so */
+    const char *licence;  /* whose licence it comes under */
+    const char *licence_url;
+} Extra;
+
+enum { EXTRA_NVRTC, EXTRA_COUNT };
+
+static const Extra k_extras[EXTRA_COUNT] = {
+    /* NVRTC's builtins (#2835): the archive ships libnvrtc.so.13, which
+     * compiles a kernel on the device at an operator's first use (prod,
+     * det, lgamma, the special functions) and loads
+     * libnvrtc-builtins.so.13.2 from its own directory to do it. Only
+     * that library is taken; libnvrtc itself stays the archive's. */
+    { "nvrtc", "NVRTC builtins", "nvidia/cu13/lib", "libnvrtc-builtins", "CUDA",
+      "https://docs.nvidia.com/cuda/eula/index.html" },
+};
+
+/* A flavor pinned for this host: host flavor version url sha256 size,
+ * and what its package installs with it, if anything (NVRTC's builtins,
+ * #2835). */
 typedef struct {
     char flavor[32];
     char version[64];
     char url[1024];
     char sha[65];
     long long size;
+    Download extra[EXTRA_COUNT];  /* version is empty for a flavor without it */
 } Pin;
 
 static int read_pins(const char *lib_dir, const char *host, Pin *pins, int cap) {
@@ -62,17 +99,44 @@ static int read_pins(const char *lib_dir, const char *host, Pin *pins, int cap) 
     if (!f) return 0;
     int n = 0;
     char line[2048];
-    while (n < cap && fgets(line, sizeof(line), f)) {
+    /* Extra lines, matched with their flavor once every line is read. */
+    struct { char flavor[32]; int kind; Download d; } extra[16];
+    int nextra = 0;
+    while (fgets(line, sizeof(line), f)) {
         char h[64];
         Pin p;
         memset(&p, 0, sizeof(p));
         if (line[0] == '#') continue;
+        int kind = -1;
+        size_t kl = 0;
+        for (int k = 0; k < EXTRA_COUNT; k++) {
+            kl = strlen(k_extras[k].key);
+            if (strncmp(line, k_extras[k].key, kl) == 0 && line[kl] == ' ') {
+                kind = k;
+                break;
+            }
+        }
+        if (kind >= 0) {
+            Download d;
+            char fl[32];
+            memset(&d, 0, sizeof(d));
+            int got = sscanf(line + kl + 1, "%63s %31s %63s %1023s %64s %lld", h, fl, d.version, d.url, d.sha,
+                             &d.size);
+            if (got < 5 || strcmp(h, host) != 0 || nextra >= 16) continue;
+            snprintf(extra[nextra].flavor, sizeof(extra[nextra].flavor), "%s", fl);
+            extra[nextra].kind = kind;
+            extra[nextra++].d = d;
+            continue;
+        }
         int got = sscanf(line, "%63s %31s %63s %1023s %64s %lld", h, p.flavor, p.version, p.url,
                          p.sha, &p.size);
-        if (got < 5 || strcmp(h, host) != 0) continue;
+        if (got < 5 || strcmp(h, host) != 0 || n >= cap) continue;
         pins[n++] = p;
     }
     fclose(f);
+    for (int i = 0; i < nextra; i++)
+        for (int j = 0; j < n; j++)
+            if (strcmp(pins[j].flavor, extra[i].flavor) == 0) pins[j].extra[extra[i].kind] = extra[i].d;
     return n;
 }
 
@@ -211,6 +275,7 @@ typedef struct {
     char flavor[32];
     char bridge[1024];
     char installed[1100];
+    char extra[EXTRA_COUNT][64];  /* the version of each extra installed with the package, empty for none */
 } Manifest;
 
 static bool read_manifest(const char *root, Manifest *m) {
@@ -235,6 +300,9 @@ static bool read_manifest(const char *root, Manifest *m) {
         else if (strcmp(key, "flavor") == 0) snprintf(m->flavor, sizeof(m->flavor), "%s", val);
         else if (strcmp(key, "bridge") == 0) snprintf(m->bridge, sizeof(m->bridge), "%s", val);
         else if (strcmp(key, "installed") == 0) snprintf(m->installed, sizeof(m->installed), "%s", val);
+        else
+            for (int k = 0; k < EXTRA_COUNT; k++)
+                if (strcmp(key, k_extras[k].key) == 0) snprintf(m->extra[k], sizeof(m->extra[k]), "%s", val);
     }
     fclose(f);
     return true;
@@ -248,9 +316,10 @@ static bool same_libtorch(const char *have, const char *want) {
 enum { PKG_OK = 0, PKG_MISSING = 1, PKG_WRONG = 2, PKG_OTHER_OPS = 3 };
 
 /* Check the package in root against what this compiler needs (pin NULL:
- * a package directory given by the user, whose LibTorch version and
- * flavor are not checked). Says what is wrong in why. */
-static int check_package(const char *root, const Pin *pin, char *why, size_t cap) {
+ * a package directory given by the user, whose LibTorch version, flavor
+ * and extras are not checked; with_extras false: a package being
+ * installed, before its extras). Says what is wrong in why. */
+static int check_package_parts(const char *root, const Pin *pin, bool with_extras, char *why, size_t cap) {
     Manifest m;
     why[0] = '\0';
     if (!read_manifest(root, &m)) {
@@ -277,6 +346,19 @@ static int check_package(const char *root, const Pin *pin, char *why, size_t cap
                  pin->flavor);
         return PKG_WRONG;
     }
+    /* A CUDA package installs NVRTC's builtins with it (#2835); one
+     * installed before, or with another version of them, is reinstalled. */
+    for (int k = 0; pin && with_extras && k < EXTRA_COUNT; k++) {
+        const char *name = k_extras[k].name, *want = pin->extra[k].version;
+        if (strcmp(m.extra[k], want) == 0) continue;
+        if (!m.extra[k][0])
+            snprintf(why, cap, "the package in %s has no %s; this compiler installs %s %s with it", root, name,
+                     name, want);
+        else
+            snprintf(why, cap, "the package in %s holds %s %s; this compiler pins %s %s", root, name,
+                     m.extra[k], name, want[0] ? want : "none");
+        return PKG_WRONG;
+    }
     char bridge[4200];
     snprintf(bridge, sizeof(bridge), "%s/%s", root, m.bridge);
     if (!is_file(bridge)) {
@@ -284,6 +366,10 @@ static int check_package(const char *root, const Pin *pin, char *why, size_t cap
         return PKG_WRONG;
     }
     return PKG_OK;
+}
+
+static int check_package(const char *root, const Pin *pin, char *why, size_t cap) {
+    return check_package_parts(root, pin, true, why, cap);
 }
 
 static int fill(const char *root, IronMlBackend *out) {
@@ -304,6 +390,19 @@ static void size_text(char *out, size_t cap, long long bytes) {
     else if (bytes >= 1000LL * 1000 * 1000) snprintf(out, cap, ", %.1f GB", (double)bytes / 1e9);
     else if (bytes >= 1000LL * 1000) snprintf(out, cap, ", %lld MB", (bytes + 500000) / 1000000);
     else snprintf(out, cap, ", %lld kB", (bytes + 500) / 1000);
+}
+
+/* ", NVRTC builtins 13.2.86, 47 MB" for a flavor that installs them, one
+ * such part for each extra it installs, else "". */
+static void extras_text(char *out, size_t cap, const Pin *p) {
+    out[0] = '\0';
+    for (int k = 0; k < EXTRA_COUNT; k++) {
+        char size[32];
+        size_t l = strlen(out);
+        if (!p->extra[k].version[0] || l >= cap) continue;
+        size_text(size, sizeof(size), p->extra[k].size);
+        snprintf(out + l, cap - l, ", %s %s%s", k_extras[k].name, p->extra[k].version, size);
+    }
 }
 
 /* ── Installing ─────────────────────────────────────────────────────────── */
@@ -458,6 +557,112 @@ static void append_line(const char *root, const char *line) {
     fclose(f);
 }
 
+/* The library an extra must hold for the package to work, empty for
+ * none in particular: the builtins of the CUDA version libnvrtc asks for
+ * by name (libnvrtc-builtins.so.13.2 for 13.2.86). */
+static void extra_required(char *out, size_t cap, int kind, const char *version) {
+    out[0] = '\0';
+    if (kind == EXTRA_NVRTC) {
+        int major = 0, minor = 0;
+        sscanf(version, "%d.%d", &major, &minor);
+        snprintf(out, cap, "libnvrtc-builtins.so.%d.%d", major, minor);
+    }
+}
+
+/* An extra of a CUDA package: NVRTC's builtins (#2835). LibTorch's CUDA
+ * archive ships libnvrtc.so.13, which compiles a kernel on the device at
+ * an operator's first use and loads libnvrtc-builtins by name from its
+ * own directory to do it; the archive does not hold that library. NVIDIA
+ * publishes it in a wheel on PyPI (the wheel's libnvrtc has the build id
+ * of the archive's). The wheel is downloaded from there, never re-hosted,
+ * checked against the pin, and the libraries of the extra's prefix go
+ * beside LibTorch's in libtorch/lib, with NVIDIA's licence as
+ * libtorch/<key>-License.txt. Of NVRTC's wheel only the builtins are
+ * taken: libnvrtc itself stays the archive's. Returns 0, or 1 after
+ * printing why. */
+static int install_extra(const Pin *p, int kind, const char *dl, const char *stage) {
+    const Extra *x = &k_extras[kind];
+    const Download *c = &p->extra[kind];
+    char name[512], wheel[4700], label[400], size[32], required[64];
+    url_file_name(name, sizeof(name), c->url);
+    snprintf(wheel, sizeof(wheel), "%s/%s", dl, name);
+    size_text(size, sizeof(size), c->size);
+    extra_required(required, sizeof(required), kind, c->version);
+    fprintf(stderr, "iron: the %s package installs %s %s, NVIDIA's, under NVIDIA's %s licence "
+                    "(%s)\n",
+            p->flavor, x->name, c->version, x->licence, x->licence_url);
+    snprintf(label, sizeof(label), "%s %s for %s %s from NVIDIA's wheel%s, once", x->name, c->version, p->flavor,
+             iron_toolchain_host(), size);
+    if (iron_toolchain_download(c->url, wheel, c->sha, NULL, label) != 0) return 1;
+
+    char unpack[4700], lib[4800], dest[4800];
+    snprintf(unpack, sizeof(unpack), "%s/.%s", stage, x->key);
+    snprintf(lib, sizeof(lib), "%s/%s", unpack, x->wheel);
+    snprintf(dest, sizeof(dest), "%s/libtorch/lib", stage);
+    iron_toolchain_remove_tree(unpack);
+    if (mkdir_p(unpack) != 0) {
+        fprintf(stderr, "error: cannot create %s: %s\n", unpack, strerror(errno));
+        return 1;
+    }
+    fprintf(stderr, "iron: unpacking %s %s ...\n", x->name, c->version);
+    int rc = 1;
+    if (unzip_into(wheel, unpack) != 0) goto out;
+    DIR *d = opendir(lib);
+    if (!d) {
+        fprintf(stderr, "error: %s is not NVIDIA's %s wheel (no %s)\n", wheel, x->name, x->wheel);
+        goto out;
+    }
+    struct dirent *e;
+    int moved = 0;
+    bool found = false;
+    size_t pl = strlen(x->prefix);
+    while ((e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, x->prefix, pl) != 0) continue;
+        char from[5200], to[5200];
+        snprintf(from, sizeof(from), "%s/%s", lib, e->d_name);
+        snprintf(to, sizeof(to), "%s/%s", dest, e->d_name);
+        if (rename(from, to) != 0) {
+            fprintf(stderr, "error: cannot move %s to %s: %s\n", from, to, strerror(errno));
+            closedir(d);
+            goto out;
+        }
+        found |= is_file(to) && (!required[0] || strcmp(e->d_name, required) == 0);
+        moved++;
+    }
+    closedir(d);
+    if (!found) {
+        fprintf(stderr, "error: %s holds no %s: it is not the %s this package needs\n", wheel,
+                required[0] ? required : x->prefix, x->name);
+        goto out;
+    }
+    /* NVIDIA's licence, from <name>.dist-info/licenses/License.txt. */
+    bool licence = false;
+    d = opendir(unpack);
+    while (d && (e = readdir(d)) != NULL) {
+        size_t l = strlen(e->d_name);
+        if (l < 10 || strcmp(e->d_name + l - 10, ".dist-info") != 0) continue;
+        char from[5200], to[5200];
+        snprintf(from, sizeof(from), "%s/%s/licenses/License.txt", unpack, e->d_name);
+        snprintf(to, sizeof(to), "%s/libtorch/%s-License.txt", stage, x->key);
+        if (rename(from, to) == 0) licence = true;
+        else if (errno != ENOENT)
+            fprintf(stderr, "warning: cannot keep the licence of %s %s: %s\n", x->name, from, strerror(errno));
+    }
+    if (d) closedir(d);
+    if (!licence)
+        fprintf(stderr, "warning: %s holds no licence text (<name>.dist-info/licenses/License.txt); %s "
+                        "comes under NVIDIA's %s licence (%s)\n", wheel, x->name, x->licence, x->licence_url);
+    char line[128];
+    snprintf(line, sizeof(line), "%s %s", x->key, c->version);
+    append_line(stage, line);
+    fprintf(stderr, "iron: %s %s: %d %s beside LibTorch's\n", x->name, c->version, moved,
+            moved == 1 ? "library" : "libraries");
+    rc = 0;
+out:
+    iron_toolchain_remove_tree(unpack);
+    return rc;
+}
+
 typedef enum { FROM_ANY, FROM_SOURCE } InstallFrom;
 
 /* Install the package of `p` into its place in ~/.iron/ml. With `force`
@@ -545,7 +750,7 @@ static int install(const char *lib_dir, const Pin *p, InstallFrom from, bool for
                     t < 0 ? "tar not found" : "tar failed");
             goto done;
         }
-        int c = check_package(stage, p, why, sizeof(why));
+        int c = check_package_parts(stage, p, false, why, sizeof(why));
         if (c == PKG_OTHER_OPS) {
             /* The release's bridge, and a compiler built from other
              * sources of the same version. */
@@ -562,11 +767,13 @@ static int install(const char *lib_dir, const Pin *p, InstallFrom from, bool for
     if (from_source) {
         iron_toolchain_remove_tree(stage);
         if (build_from_source(lib_dir, p, archive, stage) != 0) goto done;
-        if (check_package(stage, p, why, sizeof(why)) != PKG_OK) {
+        if (check_package_parts(stage, p, false, why, sizeof(why)) != PKG_OK) {
             fprintf(stderr, "error: the ml bridge built from source does not fit: %s\n", why);
             goto done;
         }
     }
+    for (int k = 0; k < EXTRA_COUNT; k++)
+        if (p->extra[k].version[0] && install_extra(p, k, dl, stage) != 0) goto done;
     append_line(stage, source);
 
     /* Publish: a package in use by a running program is moved aside, not
@@ -663,9 +870,11 @@ int iron_ml_backend_find(const char *lib_dir, IronMlBackend *out) {
     fprintf(stderr, "error: the ml module has no backend for Windows yet\n");
     return -1;
 #else
-    fprintf(stderr, "iron: `import ml` needs the ml backend package (LibTorch %s %s%s, bridge ABI %d); "
+    char extras[224];
+    extras_text(extras, sizeof(extras), p);
+    fprintf(stderr, "iron: `import ml` needs the ml backend package (LibTorch %s %s%s%s, bridge ABI %d); "
                     "%s, so it is installed now\n",
-            p->version, p->flavor, size, IRON_ML_ABI_VERSION,
+            p->version, p->flavor, size, extras, IRON_ML_ABI_VERSION,
             c == PKG_MISSING ? "it is not installed" : why);
     fprintf(stderr, "iron: ml backend %s (%s)\n", p->flavor, choice.reason);
     if (install(lib_dir, p, FROM_ANY, false) != 0) {
@@ -700,8 +909,10 @@ static int cmd_status(const char *lib_dir, const Pin *pins, int npins) {
         fprintf(stderr, "error: HOME is not set\n");
         return 1;
     }
+    char selected[4400] = "";
     if (strchr(want, '/')) {
         printf("selected: the package in %s (%s)\n", want, source);
+        snprintf(selected, sizeof(selected), "%s", want);
     } else {
         Choice c;
         if (choose(lib_dir, pins, npins, want, source, &c) != 0) return 1;
@@ -710,6 +921,35 @@ static int cmd_status(const char *lib_dir, const Pin *pins, int npins) {
         bool ok = check_package(root, c.pin, why, sizeof(why)) == PKG_OK;
         printf("selected: %s (%s), %s\n", c.pin->flavor, c.reason,
                ok ? "installed" : "not installed: the next build that imports ml installs it");
+        if (ok) snprintf(selected, sizeof(selected), "%s", root);
+    }
+    Manifest sm;
+    if (selected[0] && read_manifest(selected, &sm) && flavor_cuda_major(sm.flavor) > 0) {
+        /* NVRTC's builtins of the selected package (#2835): without them
+         * every operator whose kernel LibTorch compiles on the device at
+         * first use raises on a CUDA tensor. A package made by hand may
+         * hold the library without the manifest saying so. */
+        char builtins[64] = "";
+        char libs[4600];
+        snprintf(libs, sizeof(libs), "%s/libtorch/lib", selected);
+        DIR *d = opendir(libs);
+        struct dirent *e;
+        while (d && (e = readdir(d)) != NULL)
+            if (strncmp(e->d_name, "libnvrtc-builtins.so", 20) == 0)
+                snprintf(builtins, sizeof(builtins), "%s", e->d_name);
+        if (d) closedir(d);
+        if (sm.extra[EXTRA_NVRTC][0] && builtins[0])
+            printf("nvrtc: builtins %s, installed with the package (operators compiled on the device "
+                   "are available)\n", sm.extra[EXTRA_NVRTC]);
+        else if (builtins[0])
+            printf("nvrtc: %s is in the package (operators compiled on the device are available)\n",
+                   builtins);
+        else
+            printf("nvrtc: builtins not %s, so the operators LibTorch compiles on the device "
+                   "(prod, det, lgamma, the special functions) raise on CUDA (reinstall with "
+                   "`iron ml install %s --force`)\n",
+                   sm.extra[EXTRA_NVRTC][0] ? "in the package any more" : "installed with the package",
+                   sm.flavor);
     }
     printf("packages for this compiler:\n");
     for (int i = 0; i < npins; i++) {
@@ -717,15 +957,22 @@ static int cmd_status(const char *lib_dir, const Pin *pins, int npins) {
         package_dir(root, sizeof(root), dir, &pins[i]);
         int c = check_package(root, &pins[i], why, sizeof(why));
         size_text(size, sizeof(size), pins[i].size);
+        char extras[224];
+        extras_text(extras, sizeof(extras), &pins[i]);
         if (c == PKG_OK) {
             Manifest m;
             read_manifest(root, &m);
-            printf("  %-6s %s (LibTorch %s, %s)\n", pins[i].flavor, root, m.libtorch,
+            char with[224] = "";
+            for (int k = 0; k < EXTRA_COUNT; k++) {
+                size_t l = strlen(with);
+                if (m.extra[k][0]) snprintf(with + l, sizeof(with) - l, ", %s %s", k_extras[k].name, m.extra[k]);
+            }
+            printf("  %-6s %s (LibTorch %s%s, %s)\n", pins[i].flavor, root, m.libtorch, with,
                    strncmp(m.installed, "prebuilt", 8) == 0 ? "prebuilt bridge"
                    : strncmp(m.installed, "source", 6) == 0 ? "bridge built from source"
                                                              : "bridge built by hand");
         } else if (c == PKG_MISSING) {
-            printf("  %-6s not installed (LibTorch %s%s)\n", pins[i].flavor, pins[i].version, size);
+            printf("  %-6s not installed (LibTorch %s%s%s)\n", pins[i].flavor, pins[i].version, size, extras);
         } else {
             printf("  %-6s not usable: %s\n", pins[i].flavor, why);
         }
@@ -856,6 +1103,12 @@ int iron_ml_cmd(const char *lib_dir, int argc, char **argv) {
             bridge_asset(name, sizeof(name), &pins[i]);
             snprintf(file, sizeof(file), "%s/%s", dl, name);
             if (unlink(file) == 0) printf("removed %s\n", file);
+            for (int k = 0; k < EXTRA_COUNT; k++) {
+                if (!pins[i].extra[k].version[0]) continue;
+                url_file_name(name, sizeof(name), pins[i].extra[k].url);
+                snprintf(file, sizeof(file), "%s/%s", dl, name);
+                if (unlink(file) == 0) printf("removed %s\n", file);
+            }
         }
         if (!removed) printf("no ml backend package to remove\n");
         return 0;

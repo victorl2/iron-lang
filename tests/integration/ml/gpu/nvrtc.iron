@@ -1,0 +1,287 @@
+// nvrtc.iron -- the operators whose CUDA kernel LibTorch compiles on the
+// device at their first use (#2835), run by run_ml_tests.sh --gpu twice,
+// each time with an empty kernel cache:
+//
+//   against the package, compared with nvrtc.out: every operator gives a
+//   value on cuda:0 and the value agrees with the CPU's;
+//
+//   against a copy of the package without libnvrtc-builtins, as LibTorch's
+//   archive is and as the package was before #2835, compared with
+//   nvrtc_absent.out: every operator returns an error of a few hundred
+//   bytes that names the library and how to install it (it was the whole
+//   source of the kernel, 12 to 34 kB), the operators whose kernels are
+//   compiled ahead still run, and the process goes on.
+//
+// The lines that start with "measured" are left out of the comparison.
+// The parity test compares the same operators with native C++ on cuda:0
+// bit for bit; that comparison cannot see an operator that raises on both
+// sides, and it does not compare with the CPU.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("FAIL {e.to_string()}")
+        OS.exit(1)
+    }
+}
+
+func kind_name(k: MlErrorKind) -> String {
+    match k {
+        MlErrorKind.Torch -> return "Torch"
+        MlErrorKind.Index -> return "Index"
+        MlErrorKind.Value -> return "Value"
+        MlErrorKind.Type -> return "Type"
+        MlErrorKind.NotImplemented -> return "NotImplemented"
+        MlErrorKind.OutOfMemory -> return "OutOfMemory"
+        MlErrorKind.InvalidArgument -> return "InvalidArgument"
+        MlErrorKind.Backend -> return "Backend"
+        MlErrorKind.DeviceUnavailable -> return "DeviceUnavailable"
+    }
+    return "?"
+}
+
+func cpu() -> MlDevice {
+    return MlDevice.cpu()
+}
+
+func gpu() -> MlDevice {
+    return MlDevice.cuda(0)
+}
+
+func g(t: Tensor) -> Tensor {
+    return must(t.to(gpu()))
+}
+
+func on_cpu(t: Tensor) -> Tensor {
+    return must(must(t.detach()).to(cpu()))
+}
+
+// Values on the CPU: Float32, or Float64 for `wide`.
+func values(v: [Float], sizes: [Int], wide: Bool) -> Tensor {
+    val t = must(Ml.from_floats(v, sizes, cpu()))
+    if wide {
+        return must(t.to_dtype(MlDtype.Float64))
+    }
+    return must(t.to_dtype(MlDtype.Float32))
+}
+
+// Largest absolute difference between a and b, divided by the largest
+// absolute value of b.
+func diff(a: Tensor, b: Tensor) -> Float {
+    val d = must(must(must(must(on_cpu(a).sub_tensor(on_cpu(b))).abs()).max()).item()).to_float()
+    val scale = must(must(must(on_cpu(b).abs()).max()).item()).to_float()
+    if scale == 0.0 {
+        return d
+    }
+    return d / scale
+}
+
+// How an operator fails where NVRTC cannot compile its kernel: the kind,
+// that the message is short, and that it names the missing library and
+// the command that installs it.
+func refused(name: String, e: MlError) {
+    val short = e.message.len() < 600
+    val says = e.message.contains("NVRTC could not compile it") and
+               e.message.contains("failed to open libnvrtc-builtins.so.13.2") and
+               e.message.contains("iron ml install --force")
+    println("{name}: {kind_name(e.kind)}, under 600 bytes: {short}, names the library and how to install it: {says}")
+    if not short {
+        println("measured {name}: a message of {e.message.len()} bytes")
+    }
+}
+
+// An operator on cuda:0 against the same operator on the CPU. Float32
+// kernels are held to 5e-6 of the largest value, Float64 ones to 1e-12
+// (measured on an RTX 4080: 1.9e-7 at most, and 1.6e-16).
+func check(name: String, on_gpu: MlResult[Tensor], reference: MlResult[Tensor], bound: Float) {
+    val want = must(reference)
+    match on_gpu {
+        MlResult.Ok(t) -> {
+            val d = diff(t, want)
+            if not t.device().is_cuda() {
+                println("FAIL {name}: the result is not on cuda:0")
+            } elif d <= bound {
+                println("ok   {name}: within {bound} of the cpu")
+            } else {
+                println("FAIL {name}: over {bound}")
+            }
+            println("measured {name}: {d}")
+        }
+        MlResult.Err(e) -> refused(name, e)
+    }
+}
+
+func check_pair(name: String, on_gpu: MlResult[(Tensor, Tensor)], reference: MlResult[(Tensor, Tensor)], bound: Float) {
+    val (want_a, want_b) = must(reference)
+    match on_gpu {
+        MlResult.Ok(pair) -> {
+            val (a, b) = pair
+            val da = diff(a, want_a)
+            val db = diff(b, want_b)
+            if da <= bound and db <= bound {
+                println("ok   {name}: within {bound} of the cpu")
+            } else {
+                println("FAIL {name}: over {bound}")
+            }
+            println("measured {name}: {da} and {db}")
+        }
+        MlResult.Err(e) -> refused(name, e)
+    }
+}
+
+func main() {
+    if not Ml.cuda_is_available() {
+        println("SKIP: no CUDA device")
+        return
+    }
+    // The CPU references on one thread: LibTorch's OpenMP workers are not
+    // instrumented, so under ThreadSanitizer (run_ml_tests.sh --gpu --tsan)
+    // their writes to memory the main thread allocated look like races.
+    expect_ok(Ml.set_num_threads(1))
+    val f = 0.000005
+    val w = 0.000000000001
+
+    // Positive values away from the poles and zeros of what follows.
+    val x = values([0.6, 0.9, 1.3, 1.7, 2.2, 2.6, 3.1, 3.7], [2, 4], false)
+    val xg = g(x)
+    // Values inside (-1, 1) for erfinv, ndtri (inside (0, 1)) and the
+    // polynomials.
+    val u = values([0.1, 0.2, 0.35, 0.45, 0.55, 0.7, 0.8, 0.9], [2, 4], false)
+    val ug = g(u)
+    // The degrees of the polynomials.
+    val n = values([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 2.0, 3.0], [2, 4], false)
+    val ng = g(n)
+    // A matrix with a positive determinant.
+    val m = values([2.0, 0.5, 0.25, 0.5, 3.0, 0.75, 0.25, 0.75, 4.0], [3, 3], false)
+    val mg = g(m)
+    val xw = values([0.6, 0.9, 1.3, 1.7, 2.2, 2.6, 3.1, 3.7], [2, 4], true)
+    val xwg = g(xw)
+    val mw = values([2.0, 0.5, 0.25, 0.5, 3.0, 0.75, 0.25, 0.75, 4.0], [3, 3], true)
+    val mwg = g(mw)
+
+    // Reductions.
+    check("prod", xg.prod(), x.prod(), f)
+    check("prod over a dimension", xg.prod_dim_int(1), x.prod_dim_int(1), f)
+    check("prod, Float64", xwg.prod(), xw.prod(), w)
+
+    // Determinants: the sign and the product of the factorization's
+    // diagonal are computed by a kernel compiled on the device.
+    check("det", mg.det(), m.det(), f)
+    check("logdet", mg.logdet(), m.logdet(), f)
+    check_pair("slogdet", mg.slogdet(), m.slogdet(), f)
+    check("linalg_det", Ml.linalg_det(mg), Ml.linalg_det(m), f)
+    check_pair("linalg_slogdet", Ml.linalg_slogdet(mg), Ml.linalg_slogdet(m), f)
+    check("det, Float64", mwg.det(), mw.det(), w)
+
+    // The gamma family.
+    check("lgamma", xg.lgamma(), x.lgamma(), f)
+    check("lgamma, Float64", xwg.lgamma(), xw.lgamma(), w)
+    check("mvlgamma", xg.mvlgamma(2), x.mvlgamma(2), f)
+    check("digamma", xg.digamma(), x.digamma(), f)
+    check("polygamma", xg.polygamma(1), x.polygamma(1), f)
+    check("special_gammaln", Ml.special_gammaln(xg), Ml.special_gammaln(x), f)
+    check("special_multigammaln", Ml.special_multigammaln(xg, 2), Ml.special_multigammaln(x, 2), f)
+    check("special_psi", Ml.special_psi(xg), Ml.special_psi(x), f)
+    check("special_zeta", Ml.special_zeta(must(xg.add_scalar(MlScalar.float(1.0))), xg),
+          Ml.special_zeta(must(x.add_scalar(MlScalar.float(1.0))), x), f)
+
+    // Error functions and the like.
+    check("erfc", xg.erfc(), x.erfc(), f)
+    check("erfinv", ug.erfinv(), u.erfinv(), f)
+    check("special_erfcx", Ml.special_erfcx(xg), Ml.special_erfcx(x), f)
+    check("special_ndtri", Ml.special_ndtri(ug), Ml.special_ndtri(u), f)
+    check("special_log_ndtr", Ml.special_log_ndtr(xg), Ml.special_log_ndtr(x), f)
+    check("special_entr", Ml.special_entr(ug), Ml.special_entr(u), f)
+    check("exp2", xg.exp2(), x.exp2(), f)
+    check("exp2, Float64", xwg.exp2(), xw.exp2(), w)
+    check("sinc", xg.sinc(), x.sinc(), f)
+
+    // Bessel functions and their relatives.
+    check("i0", xg.i0(), x.i0(), f)
+    check("special_i0e", Ml.special_i0e(xg), Ml.special_i0e(x), f)
+    check("special_i1", Ml.special_i1(xg), Ml.special_i1(x), f)
+    check("special_i1e", Ml.special_i1e(xg), Ml.special_i1e(x), f)
+    check("special_airy_ai", Ml.special_airy_ai(xg), Ml.special_airy_ai(x), f)
+    check("special_bessel_j0", Ml.special_bessel_j0(xg), Ml.special_bessel_j0(x), f)
+    check("special_bessel_j1", Ml.special_bessel_j1(xg), Ml.special_bessel_j1(x), f)
+    check("special_bessel_y0", Ml.special_bessel_y0(xg), Ml.special_bessel_y0(x), f)
+    check("special_bessel_y1", Ml.special_bessel_y1(xg), Ml.special_bessel_y1(x), f)
+    check("special_modified_bessel_i0", Ml.special_modified_bessel_i0(xg), Ml.special_modified_bessel_i0(x), f)
+    check("special_modified_bessel_i1", Ml.special_modified_bessel_i1(xg), Ml.special_modified_bessel_i1(x), f)
+    check("special_modified_bessel_k0", Ml.special_modified_bessel_k0(xg), Ml.special_modified_bessel_k0(x), f)
+    check("special_modified_bessel_k1", Ml.special_modified_bessel_k1(xg), Ml.special_modified_bessel_k1(x), f)
+    check("special_scaled_modified_bessel_k0", Ml.special_scaled_modified_bessel_k0(xg),
+          Ml.special_scaled_modified_bessel_k0(x), f)
+    check("special_scaled_modified_bessel_k1", Ml.special_scaled_modified_bessel_k1(xg),
+          Ml.special_scaled_modified_bessel_k1(x), f)
+    check("special_spherical_bessel_j0", Ml.special_spherical_bessel_j0(xg), Ml.special_spherical_bessel_j0(x), f)
+
+    // Orthogonal polynomials of degree 0 to 5.
+    check("special_chebyshev_polynomial_t", Ml.special_chebyshev_polynomial_t(ug, ng),
+          Ml.special_chebyshev_polynomial_t(u, n), f)
+    check("special_chebyshev_polynomial_u", Ml.special_chebyshev_polynomial_u(ug, ng),
+          Ml.special_chebyshev_polynomial_u(u, n), f)
+    check("special_chebyshev_polynomial_v", Ml.special_chebyshev_polynomial_v(ug, ng),
+          Ml.special_chebyshev_polynomial_v(u, n), f)
+    check("special_chebyshev_polynomial_w", Ml.special_chebyshev_polynomial_w(ug, ng),
+          Ml.special_chebyshev_polynomial_w(u, n), f)
+    check("special_shifted_chebyshev_polynomial_t", Ml.special_shifted_chebyshev_polynomial_t(ug, ng),
+          Ml.special_shifted_chebyshev_polynomial_t(u, n), f)
+    check("special_hermite_polynomial_h", Ml.special_hermite_polynomial_h(ug, ng),
+          Ml.special_hermite_polynomial_h(u, n), f)
+    check("special_hermite_polynomial_he", Ml.special_hermite_polynomial_he(ug, ng),
+          Ml.special_hermite_polynomial_he(u, n), f)
+    check("special_laguerre_polynomial_l", Ml.special_laguerre_polynomial_l(ug, ng),
+          Ml.special_laguerre_polynomial_l(u, n), f)
+    check("special_legendre_polynomial_p", Ml.special_legendre_polynomial_p(ug, ng),
+          Ml.special_legendre_polynomial_p(u, n), f)
+
+    // A window made on the device.
+    check("kaiser_window", Ml.kaiser_window_with(16, MlTensorOptions.of(MlDtype.Float32, gpu())),
+          Ml.kaiser_window_with(16, MlTensorOptions.of(MlDtype.Float32, cpu())), f)
+
+    // The gradient of lgamma is digamma, whose kernel is compiled on the
+    // device during backward.
+    val leaf_c = must(must(x.detach()).requires_grad_())
+    val leaf_g = must(must(xg.detach()).requires_grad_())
+    val sum_c = must(must(leaf_c.lgamma()).sum())
+    expect_ok(sum_c.backward())
+    val want = leaf_c.grad()
+    match leaf_g.lgamma() {
+        MlResult.Ok(y) -> {
+            val e = must(y.sum()).backward()
+            val got = leaf_g.grad()
+            if e != null {
+                refused("backward through lgamma", e)
+            } elif got != null and want != null {
+                val d = diff(got, want)
+                if d <= f {
+                    println("ok   backward through lgamma: within {f} of the cpu")
+                } else {
+                    println("FAIL backward through lgamma: over {f}")
+                }
+                println("measured backward through lgamma: {d}")
+            } else {
+                println("FAIL backward through lgamma: no gradient")
+            }
+        }
+        MlResult.Err(e) -> refused("backward through lgamma", e)
+    }
+
+    // Operators whose kernels are compiled ahead run in both states.
+    check("exp (compiled ahead)", xg.exp(), x.exp(), f)
+    check("sum (compiled ahead)", xg.sum(), x.sum(), f)
+    println("the process goes on: done")
+}

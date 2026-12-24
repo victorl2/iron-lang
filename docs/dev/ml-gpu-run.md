@@ -32,7 +32,7 @@ The run of a release goes into the table at the end of this file.
 
 | step | what | ctest name |
 |---|---|---|
-| `gpu` | the programs of `tests/integration/ml/gpu`, `repro.iron`, `checkpoint_errors.iron`, `param_groups.iron` and `hook_panic.iron` on `cuda:0` | `test_ml_gpu` |
+| `gpu` | the programs of `tests/integration/ml/gpu`, `repro.iron`, `checkpoint_errors.iron`, `param_groups.iron` and `hook_panic.iron` on `cuda:0`; `gpu/nvrtc.iron` (the operators LibTorch compiles on the device, against the CPU) once more against a copy of the package without `libnvrtc-builtins` (#2835) | `test_ml_gpu` |
 | `gpu-asan` | the same under AddressSanitizer with leak checking | `test_ml_gpu_asan` |
 | `gpu-tsan` | the same under ThreadSanitizer | `test_ml_gpu_tsan` |
 | `backend-asan` | the CPU programs under AddressSanitizer against the CUDA package | `test_ml_backend_asan` with `IRON_ML_BACKEND` naming the package |
@@ -90,6 +90,12 @@ bound and the reason (none today).
   by name at the first linalg call and finds it through its own run path;
   AddressSanitizer's `dlopen` searches from the program instead. Without it
   76 linalg cases fail with "Error in dlopen".
+  The same holds for `libnvrtc.so.13`, which loads its builtins by name
+  from its own directory: the `gpu` steps under a sanitizer run
+  `gpu/nvrtc.iron` with LibTorch's directory on `LD_LIBRARY_PATH`, as the
+  `frontend-gpu` steps run every program, and without it every operator
+  compiled on the device returns the error of a package without the
+  library (#2835).
 - **`gpu/tsan_libtorch.supp`**: LibTorch is not instrumented, so
   ThreadSanitizer does not see the reference counts that order the use of
   a `GraphTask`, its ready queue and its `Future` on the autograd device
@@ -109,7 +115,76 @@ of their own, so a test fails on a machine that cannot compile a kernel
 even when an earlier program on that machine could (#2835 was hidden this
 way for the kernels a probe had compiled).
 
+Compiling needs `libnvrtc-builtins.so.13.2` beside LibTorch's
+`libnvrtc.so.13`. LibTorch's archive does not hold it; `iron ml install
+cu132` fetches it from NVIDIA's `nvidia-cuda-nvrtc` wheel (the `nvrtc`
+line of `src/ml/libtorch.pin`) and records `nvrtc 13.2.86` in the
+manifest. A package made by hand from the archive needs the same file in
+its `libtorch/lib` (`pip3 download --no-deps nvidia-cuda-nvrtc==13.2.86`,
+then `nvidia/cu13/lib/libnvrtc-builtins.so.13.2` of the wheel); without it
+`gpu/nvrtc.iron` fails in the `gpu` steps and `cuda-gaps` reports about
+180 cases. `iron ml status` with `IRON_ML_BACKEND` naming the package
+says whether it is there. The `gpu` steps also run `gpu/nvrtc.iron`
+against a copy of the package without the library, with a second empty
+kernel cache: each of those operators must then return the short error
+that names the library, not a value from a cached kernel.
+
 ## Records
+
+### 2026-12-24, NVRTC's builtins in the package (#2835, bridge ABI 19)
+
+- compiler: ironc 9.0.0-alpha.dev.97+gaaafd119 (the tree of #2835 on main at 7d2348f2)
+- package: libtorch-2.15.0-cu132-abi19 (bridge ABI 19, LibTorch 2.15.0+cu132 CUDA 13.2 toolkit none), installed by
+  `iron ml install cu132` with the `nvrtc 13.2.86` line (LibTorch's archive and NVIDIA's wheel from their
+  publishers; the bridge, built by hand without the CUDA toolkit, from a local mirror)
+- device: NVIDIA GeForce RTX 4080, 580.105.08
+
+| step | result | seconds | |
+|---|---|---|---|
+| gpu | pass | 164 | ml OK (--gpu) |
+| gpu-asan | FAIL (exit 1) | 566 | ml FAIL: 1 |
+| gpu-tsan | pass | 384 | ml OK (--gpu --tsan) |
+| backend-asan | pass | 110 | ml OK (--asan) |
+| backend-tsan | pass | 8 | ml OK (--tsan) |
+| frontend-gpu | pass | 184 | frontend OK (--gpu): 19 programs |
+| frontend-gpu-asan | pass | 328 | frontend OK (--gpu --asan): 19 programs |
+| frontend-gpu-tsan | FAIL (exit 1) | 407 | frontend FAIL: 2 (--gpu --tsan) |
+| parity-cpu | pass | 189 | parity OK: 2291 cases on cpu agree (2354 tensors compared, 738 expected errors) |
+| parity-gpu | pass | 162 | parity OK: 2291 cases on cuda agree (2363 tensors compared, 738 expected errors) |
+| parity-gpu-asan | pass | 256 | parity OK: 2291 cases on cuda agree (2363 tensors compared, 738 expected errors) |
+| parity-gpu-tsan | pass | 223 | parity OK: 2291 cases on cuda agree (2363 tensors compared, 738 expected errors) |
+| cuda-gaps | pass | 0 | cuda_gaps OK: 12 of 2291 cases give a value on the CPU and an error on cuda:0, all listed (3 cpu-generator, 9 no-cuda-kernel) |
+| cuda-cases | pass | 0 | cuda_cases OK: 2291 cases as recorded (1476 device, 77 host, 726 error, 12 gap) |
+
+Two steps failed in the run and passed alone afterwards on the same tree
+with the test scripts corrected, nothing else changed:
+
+- `frontend-gpu-tsan`: "frontend OK (--gpu --tsan): 19 programs", 417 s.
+  The 16 steps of `frontend/dtypes` whose kernels are compiled on the
+  device were errors on the Iron side and values on the native side:
+  `run_frontend.sh` gave the loader LibTorch's directory under
+  AddressSanitizer only, and ThreadSanitizer's `dlopen` needs it as much
+  (`libnvrtc` loads its builtins by name).
+- `gpu-asan`: "ml OK (--gpu --asan)", 649 s. The CPU training run of
+  `repro.iron` reported 512 bytes leaked from `pthread_setspecific` under
+  `mkl_serv_set_num_threads_local`: the thread-local block of an MKL
+  worker thread that `gpu/lsan_libtorch.supp` names under another MKL
+  function. The line is added there. The step had passed in a run of the
+  same day that was stopped at `frontend-gpu`.
+
+That stopped run is where `frontend-gpu` failed first, as it should: 16
+lines of `frontend/cuda_errors.txt` named steps that are no longer errors
+on the device. They are removed, as are the 181 `nvrtc-builtins` lines of
+`gpu/cuda_gaps.txt`.
+
+Against the run before: the 181 parity cases that raised on `cuda:0` for
+want of `libnvrtc-builtins.so.13.2` give values there and agree with native
+C++ bit for bit (2363 tensors compared on `cuda:0`, 2082 before; 738
+expected errors, 919 before, and 738 on the CPU). `cuda_cases.tsv`: 1476
+device (1295), 12 gap (193). Read against the CPU run, the 281 tensors of
+those 181 cases are equal bit for bit for 191 and within 5.3e-16 of the
+largest value for the other 90. `gpu/nvrtc.iron` ran in the three `gpu`
+steps in both package states; cuDNN is off in this package.
 
 ### 2026-12-24, the front end programs and the CUDA columns of #2812 (bridge ABI 19)
 

@@ -18,6 +18,10 @@
 #   <prefix>/libtorch/                 the LibTorch distribution
 #
 # The default prefix is ~/.iron/ml/<package>. Python is not needed.
+# For a CUDA flavor ironc then adds NVRTC's builtins from NVIDIA's wheel
+# (the nvrtc line of libtorch.pin, #2835) and records them in the
+# manifest; a package this script alone made lacks them, and the compiler
+# reinstalls it.
 #
 # Usage: build_backend.sh [--flavor cpu|cu132] [--prefix DIR] [--archive ZIP]
 #                         [--cache DIR] [--jobs N] [--print-prefix]

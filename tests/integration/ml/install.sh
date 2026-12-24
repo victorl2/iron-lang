@@ -11,7 +11,12 @@
 # a package of another ABI is reinstalled; offline mode fails with the
 # command to run; no prebuilt bridge, or one with other operators, builds
 # from source; `auto` with a new driver, an old one and none (a stub
-# libcuda); `[ml] backend` of iron.toml; `iron ml status/install/remove`.
+# libcuda); `[ml] backend` of iron.toml; `iron ml status/install/remove`;
+# NVRTC's builtins, which a CUDA package installs from NVIDIA's wheel
+# (#2835): downloaded with it and announced, only libnvrtc-builtins taken
+# and put beside LibTorch's libraries, a checksum mismatch, a wheel of
+# another CUDA version, a package without them reinstalled, and status
+# saying whether the operators compiled on the device are available.
 set -u
 IRONC=$1
 IRON=$2
@@ -55,6 +60,8 @@ torch() {
     rm -rf "$WORK/t" && mkdir -p "$WORK/t/libtorch/lib" "$WORK/t/libtorch/include"
     echo "2.15.0+$1" > "$WORK/t/libtorch/build-version"
     echo "fake libtorch $1 ${2:-}" > "$WORK/t/libtorch/lib/libtorch_fake.so"
+    # A CUDA archive holds libnvrtc and not its builtins (#2835).
+    case "$1" in cu*) echo "the archive's libnvrtc" > "$WORK/t/libtorch/lib/libnvrtc.so.13" ;; esac
     rm -f "$MIRROR/torch/libtorch-$1.zip"
     (cd "$WORK/t" && python3 -m zipfile -c "$MIRROR/torch/libtorch-$1.zip" libtorch)
 }
@@ -71,14 +78,30 @@ bridge() {
     tar -czf "$MIRROR/bridges/$name.tar.gz" -C "$WORK/b" "$name"
     sha "$MIRROR/bridges/$name.tar.gz" > "$MIRROR/bridges/$name.tar.gz.sha256"
 }
+# nvrtc_wheel [EXTRA [BUILTINS]]: a wheel with the layout of NVIDIA's
+# nvidia-cuda-nvrtc (EXTRA changes its bytes; BUILTINS is the name of its
+# builtins library, libnvrtc-builtins.so.13.2 unless given).
+nvrtc_wheel() {
+    rm -rf "$WORK/n" && mkdir -p "$WORK/n/nvidia/cu13/lib" "$WORK/n/nvidia/cu13/include" "$WORK/n/nvidia_cuda_nvrtc-13.2.86.dist-info/licenses"
+    echo "fake builtins ${1:-}" > "$WORK/n/nvidia/cu13/lib/${2:-libnvrtc-builtins.so.13.2}"
+    echo "the wheel's libnvrtc" > "$WORK/n/nvidia/cu13/lib/libnvrtc.so.13"
+    echo "header" > "$WORK/n/nvidia/cu13/include/nvrtc.h"
+    echo "fake CUDA licence" > "$WORK/n/nvidia_cuda_nvrtc-13.2.86.dist-info/licenses/License.txt"
+    mkdir -p "$MIRROR/nvrtc"
+    rm -f "$MIRROR/nvrtc/nvrtc.whl"
+    (cd "$WORK/n" && python3 -m zipfile -c "$MIRROR/nvrtc/nvrtc.whl" nvidia nvidia_cuda_nvrtc-13.2.86.dist-info)
+}
 torch cpu
 torch cu132
+nvrtc_wheel
 bridge cpu
 bridge cu132 0000000000000000
 for f in cpu cu132; do
     z="$MIRROR/torch/libtorch-$f.zip"
     echo "$host $f 2.15.0 file://$z $(sha "$z") $(wc -c < "$z" | tr -d ' ')"
 done > "$LIB/ml/libtorch.pin"
+nw="$MIRROR/nvrtc/nvrtc.whl"
+echo "nvrtc $host cu132 13.2.86 file://$nw $(sha "$nw") $(wc -c < "$nw" | tr -d ' ')" >> "$LIB/ml/libtorch.pin"
 cat > "$LIB/ml/build_backend.sh" <<EOF
 #!/bin/sh
 # Stands in for the CMake build: a package from the archive and a manifest.
@@ -152,17 +175,96 @@ grep -q "checksum mismatch for libtorch-cu132.zip" "$WORK/badtorch.log" || { fai
 [ -z "$(leftovers)" ] || fail "checksum mismatch left $(leftovers)"
 cp "$WORK/cu132.zip" "$MIRROR/torch/libtorch-cu132.zip"
 
+# 3b. An NVRTC wheel of other bytes than the pin: the install fails and
+#     nothing is left behind.
+cp "$MIRROR/nvrtc/nvrtc.whl" "$WORK/nvrtc.whl"
+nvrtc_wheel tampered
+if build badnvrtc.log; then fail "NVRTC checksum: build succeeded"; fi
+grep -q "checksum mismatch for nvrtc.whl" "$WORK/badnvrtc.log" || { fail "NVRTC checksum: message"; cat "$WORK/badnvrtc.log"; }
+[ -e "$CU" ] && fail "NVRTC checksum mismatch left $CU"
+[ -e "$IRON_CACHE_DIR/downloads/nvrtc.whl" ] && fail "NVRTC checksum mismatch left the wheel in the cache"
+[ -z "$(leftovers)" ] || fail "NVRTC checksum mismatch left $(leftovers)"
+cp "$WORK/nvrtc.whl" "$MIRROR/nvrtc/nvrtc.whl"
+
+# 3c. A wheel that fits the pin's checksum and holds the builtins of
+#     another CUDA version than the pin names (libnvrtc asks for
+#     libnvrtc-builtins.so.13.2 by name): refused, nothing left behind.
+cp "$LIB/ml/libtorch.pin" "$WORK/libtorch.pin"
+nvrtc_wheel "" libnvrtc-builtins.so.13.1
+sed '/^nvrtc /d' "$WORK/libtorch.pin" > "$LIB/ml/libtorch.pin"
+echo "nvrtc $host cu132 13.2.86 file://$nw $(sha "$nw") $(wc -c < "$nw" | tr -d ' ')" >> "$LIB/ml/libtorch.pin"
+if build othernvrtc.log; then fail "NVRTC of another version: build succeeded"; fi
+grep -q "holds no libnvrtc-builtins.so.13.2: it is not the NVRTC builtins this package needs" "$WORK/othernvrtc.log" ||
+    { fail "NVRTC of another version: message"; cat "$WORK/othernvrtc.log"; }
+[ -e "$CU" ] && fail "NVRTC of another version left $CU"
+[ -z "$(leftovers)" ] || fail "NVRTC of another version left $(leftovers)"
+rm -f "$IRON_CACHE_DIR/downloads/nvrtc.whl"
+cp "$WORK/nvrtc.whl" "$MIRROR/nvrtc/nvrtc.whl"
+cp "$WORK/libtorch.pin" "$LIB/ml/libtorch.pin"
+
 # 4. A published bridge whose operators are not this compiler's (the
-#    cu132 asset): built from source instead.
+#    cu132 asset): built from source instead. The package installs
+#    NVRTC's builtins with it, their size announced first: beside
+#    LibTorch's libraries, and only they (the libnvrtc of LibTorch's
+#    archive is not replaced by the wheel's).
 : > "$WORK/source-builds.log"
 if build ops.log; then
     grep -q "other operator tables" "$WORK/ops.log" || fail "other operators: message"
     grep -q -- "--flavor cu132" "$WORK/source-builds.log" || fail "other operators: no source build"
     grep -q "^installed source" "$CU/manifest.txt" || fail "other operators: manifest"
+    grep -q "needs the ml backend package (LibTorch 2.15.0 cu132, [0-9]* kB, NVRTC builtins 13.2.86, [0-9]* kB, bridge ABI" "$WORK/ops.log" ||
+        fail "NVRTC: size not announced"
+    grep -q "the cu132 package installs NVRTC builtins 13.2.86, NVIDIA's, under NVIDIA's CUDA licence" "$WORK/ops.log" || fail "NVRTC: licence not named"
+    grep -q "downloading NVRTC builtins 13.2.86 for cu132" "$WORK/ops.log" || fail "NVRTC: no download"
+    grep -q "NVRTC builtins 13.2.86: 1 library beside LibTorch's" "$WORK/ops.log" || fail "NVRTC: not one library"
+    grep -q "^nvrtc 13.2.86\$" "$CU/manifest.txt" || fail "NVRTC: manifest"
+    grep -q "fake builtins" "$CU/libtorch/lib/libnvrtc-builtins.so.13.2" 2>/dev/null || fail "NVRTC: libnvrtc-builtins.so.13.2 not beside LibTorch's"
+    grep -q "the archive's libnvrtc" "$CU/libtorch/lib/libnvrtc.so.13" 2>/dev/null || fail "NVRTC: the archive's libnvrtc.so.13 was replaced by the wheel's"
+    grep -q "fake CUDA licence" "$CU/libtorch/nvrtc-License.txt" || fail "NVRTC: licence not kept"
+    [ -e "$CU/.nvrtc" ] && fail "NVRTC: unpacked wheel left in the package"
 else
     fail "other operators: build"
     cat "$WORK/ops.log"
 fi
+
+# 4b. A CUDA package installed without NVRTC's builtins (by a compiler
+#     before #2835) is reinstalled with them.
+sed '/^nvrtc /d' "$CU/manifest.txt" > "$WORK/m" && cp "$WORK/m" "$CU/manifest.txt"
+rm -f "$CU/libtorch/lib/libnvrtc-builtins.so.13.2"
+if build nonvrtc.log; then
+    grep -q "has no NVRTC builtins; this compiler installs NVRTC builtins 13.2.86 with it" "$WORK/nonvrtc.log" || fail "no NVRTC: message"
+    grep -q "^nvrtc 13.2.86\$" "$CU/manifest.txt" || fail "no NVRTC: not reinstalled"
+    [ -e "$CU/libtorch/lib/libnvrtc-builtins.so.13.2" ] || fail "no NVRTC: library not installed"
+else
+    fail "no NVRTC: build"
+    cat "$WORK/nonvrtc.log"
+fi
+# The package as installed fits: the next build installs and downloads
+# nothing.
+build fits.log || fail "NVRTC: build against the installed package"
+grep -q "iron: downloading\|is installed now\|so it is installed now" "$WORK/fits.log" &&
+    { fail "NVRTC: the installed package was installed again"; cat "$WORK/fits.log"; }
+
+# 4c. A wheel whose libnvrtc-builtins.so.13.2 is not a file is refused.
+cp "$LIB/ml/libtorch.pin" "$WORK/libtorch.pin"
+rm -rf "$WORK/n" && mkdir -p "$WORK/n/nvidia/cu13/lib/libnvrtc-builtins.so.13.2"
+echo x > "$WORK/n/nvidia/cu13/lib/libnvrtc-builtins.so.13.2/x"
+rm -f "$MIRROR/nvrtc/nvrtc.whl"
+(cd "$WORK/n" && python3 -m zipfile -c "$MIRROR/nvrtc/nvrtc.whl" nvidia)
+sed '/^nvrtc /d' "$WORK/libtorch.pin" > "$LIB/ml/libtorch.pin"
+echo "nvrtc $host cu132 13.2.86 file://$nw $(sha "$nw") $(wc -c < "$nw" | tr -d ' ')" >> "$LIB/ml/libtorch.pin"
+rm -f "$IRON_CACHE_DIR/downloads/nvrtc.whl"
+"$IRONC" ml install cu132 --force > "$WORK/dirnvrtc.log" 2>&1 && fail "NVRTC builtins that are a directory: installed"
+grep -q "holds no libnvrtc-builtins.so.13.2" "$WORK/dirnvrtc.log" || { fail "NVRTC builtins that are a directory: message"; cat "$WORK/dirnvrtc.log"; }
+grep -q "fake builtins" "$CU/libtorch/lib/libnvrtc-builtins.so.13.2" 2>/dev/null || fail "a failed --force install damaged the installed package"
+[ -z "$(leftovers)" ] || fail "NVRTC builtins that are a directory left $(leftovers)"
+rm -f "$IRON_CACHE_DIR/downloads/nvrtc.whl"
+cp "$WORK/nvrtc.whl" "$MIRROR/nvrtc/nvrtc.whl"
+cp "$WORK/libtorch.pin" "$LIB/ml/libtorch.pin"
+# And --force reinstalls a package that fits, with the builtins.
+"$IRONC" ml install cu132 --force > "$WORK/force.log" 2>&1 || { fail "ml install cu132 --force"; cat "$WORK/force.log"; }
+grep -q "^nvrtc 13.2.86\$" "$CU/manifest.txt" && grep -q "fake builtins" "$CU/libtorch/lib/libnvrtc-builtins.so.13.2" ||
+    fail "ml install cu132 --force: no NVRTC builtins"
 
 # 5. No prebuilt bridge (a development build): built from source.
 IRON_ML_BACKEND=cpu
@@ -218,15 +320,36 @@ done
 "$IRONC" ml install cpu > "$WORK/again.log" 2>&1 && grep -q "already installed" "$WORK/again.log" || fail "ml install again"
 "$IRONC" ml status > "$WORK/status.log" 2>&1 || fail "ml status"
 for want in "bridge ABI $abi" "selected: cpu (IRON_ML_BACKEND), installed" "cpu    $PKG (LibTorch 2.15.0+cpu, prebuilt bridge)" \
-            "cu132  $CU (LibTorch 2.15.0+cu132, bridge built from source)"; do
+            "cu132  $CU (LibTorch 2.15.0+cu132, NVRTC builtins 13.2.86, bridge built from source)"; do
     grep -qF "$want" "$WORK/status.log" || { fail "ml status: no '$want'"; cat "$WORK/status.log"; }
 done
+grep -q "^nvrtc" "$WORK/status.log" && fail "ml status: an nvrtc line for the cpu package"
+IRON_ML_BACKEND=cu132 "$IRONC" ml status > "$WORK/status-cu.log" 2>&1
+grep -qF "nvrtc: builtins 13.2.86, installed with the package (operators compiled on the device are available)" "$WORK/status-cu.log" ||
+    { fail "ml status: NVRTC of cu132"; cat "$WORK/status-cu.log"; }
+# The library removed from the package: status says what raises and how
+# to repair it. A package directory made by hand that holds the library
+# without a manifest line counts as having it.
+mv "$CU/libtorch/lib/libnvrtc-builtins.so.13.2" "$WORK/builtins.keep"
+IRON_ML_BACKEND=cu132 "$IRONC" ml status > "$WORK/status-gone.log" 2>&1
+grep -qF "nvrtc: builtins not in the package any more, so the operators LibTorch compiles on the device (prod, det, lgamma, the special functions) raise on CUDA (reinstall with \`iron ml install cu132 --force\`)" "$WORK/status-gone.log" ||
+    { fail "ml status: NVRTC builtins removed"; cat "$WORK/status-gone.log"; }
+mv "$WORK/builtins.keep" "$CU/libtorch/lib/libnvrtc-builtins.so.13.2"
+rm -rf "$WORK/byhand" && cp -R "$CU" "$WORK/byhand" && sed '/^nvrtc /d' "$CU/manifest.txt" > "$WORK/byhand/manifest.txt"
+IRON_ML_BACKEND="$WORK/byhand" "$IRONC" ml status > "$WORK/status-hand.log" 2>&1
+grep -qF "nvrtc: libnvrtc-builtins.so.13.2 is in the package (operators compiled on the device are available)" "$WORK/status-hand.log" ||
+    { fail "ml status: NVRTC of a package made by hand"; cat "$WORK/status-hand.log"; }
+rm -f "$WORK/byhand/libtorch/lib/libnvrtc-builtins.so.13.2"
+IRON_ML_BACKEND="$WORK/byhand" "$IRONC" ml status > "$WORK/status-hand2.log" 2>&1
+grep -qF "nvrtc: builtins not installed with the package, so the operators" "$WORK/status-hand2.log" ||
+    { fail "ml status: no NVRTC in a package made by hand"; cat "$WORK/status-hand2.log"; }
 : > "$WORK/source-builds.log"
 "$IRONC" ml install cpu --from-source > "$WORK/fs.log" 2>&1 && grep -q -- "--flavor cpu" "$WORK/source-builds.log" ||
     { fail "ml install --from-source"; cat "$WORK/fs.log"; }
 "$IRONC" ml install cuda > "$WORK/bad.log" 2>&1 && fail "ml install of an unknown flavor"
 "$IRONC" ml remove cu132 > "$WORK/rm.log" 2>&1 && [ ! -e "$CU" ] && [ -d "$PKG" ] &&
-    [ ! -e "$IRON_CACHE_DIR/downloads/libtorch-cu132.zip" ] || { fail "ml remove cu132"; cat "$WORK/rm.log"; }
+    [ ! -e "$IRON_CACHE_DIR/downloads/libtorch-cu132.zip" ] &&
+    [ ! -e "$IRON_CACHE_DIR/downloads/nvrtc.whl" ] || { fail "ml remove cu132"; cat "$WORK/rm.log"; }
 "$IRONC" ml remove > "$WORK/rmall.log" 2>&1 && [ ! -e "$PKG" ] || { fail "ml remove"; cat "$WORK/rmall.log"; }
 
 # 10. [ml] backend of iron.toml, under the environment and the flag.

@@ -1,0 +1,57 @@
+ok   prod: within 0.000005 of the cpu
+ok   prod over a dimension: within 0.000005 of the cpu
+ok   prod, Float64: within 1e-12 of the cpu
+ok   det: within 0.000005 of the cpu
+ok   logdet: within 0.000005 of the cpu
+ok   slogdet: within 0.000005 of the cpu
+ok   linalg_det: within 0.000005 of the cpu
+ok   linalg_slogdet: within 0.000005 of the cpu
+ok   det, Float64: within 1e-12 of the cpu
+ok   lgamma: within 0.000005 of the cpu
+ok   lgamma, Float64: within 1e-12 of the cpu
+ok   mvlgamma: within 0.000005 of the cpu
+ok   digamma: within 0.000005 of the cpu
+ok   polygamma: within 0.000005 of the cpu
+ok   special_gammaln: within 0.000005 of the cpu
+ok   special_multigammaln: within 0.000005 of the cpu
+ok   special_psi: within 0.000005 of the cpu
+ok   special_zeta: within 0.000005 of the cpu
+ok   erfc: within 0.000005 of the cpu
+ok   erfinv: within 0.000005 of the cpu
+ok   special_erfcx: within 0.000005 of the cpu
+ok   special_ndtri: within 0.000005 of the cpu
+ok   special_log_ndtr: within 0.000005 of the cpu
+ok   special_entr: within 0.000005 of the cpu
+ok   exp2: within 0.000005 of the cpu
+ok   exp2, Float64: within 1e-12 of the cpu
+ok   sinc: within 0.000005 of the cpu
+ok   i0: within 0.000005 of the cpu
+ok   special_i0e: within 0.000005 of the cpu
+ok   special_i1: within 0.000005 of the cpu
+ok   special_i1e: within 0.000005 of the cpu
+ok   special_airy_ai: within 0.000005 of the cpu
+ok   special_bessel_j0: within 0.000005 of the cpu
+ok   special_bessel_j1: within 0.000005 of the cpu
+ok   special_bessel_y0: within 0.000005 of the cpu
+ok   special_bessel_y1: within 0.000005 of the cpu
+ok   special_modified_bessel_i0: within 0.000005 of the cpu
+ok   special_modified_bessel_i1: within 0.000005 of the cpu
+ok   special_modified_bessel_k0: within 0.000005 of the cpu
+ok   special_modified_bessel_k1: within 0.000005 of the cpu
+ok   special_scaled_modified_bessel_k0: within 0.000005 of the cpu
+ok   special_scaled_modified_bessel_k1: within 0.000005 of the cpu
+ok   special_spherical_bessel_j0: within 0.000005 of the cpu
+ok   special_chebyshev_polynomial_t: within 0.000005 of the cpu
+ok   special_chebyshev_polynomial_u: within 0.000005 of the cpu
+ok   special_chebyshev_polynomial_v: within 0.000005 of the cpu
+ok   special_chebyshev_polynomial_w: within 0.000005 of the cpu
+ok   special_shifted_chebyshev_polynomial_t: within 0.000005 of the cpu
+ok   special_hermite_polynomial_h: within 0.000005 of the cpu
+ok   special_hermite_polynomial_he: within 0.000005 of the cpu
+ok   special_laguerre_polynomial_l: within 0.000005 of the cpu
+ok   special_legendre_polynomial_p: within 0.000005 of the cpu
+ok   kaiser_window: within 0.000005 of the cpu
+ok   backward through lgamma: within 0.000005 of the cpu
+ok   exp (compiled ahead): within 0.000005 of the cpu
+ok   sum (compiled ahead): within 0.000005 of the cpu
+the process goes on: done
