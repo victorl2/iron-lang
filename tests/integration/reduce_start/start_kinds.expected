@@ -1,0 +1,71 @@
+drop 100
+drop 11
+list 1
+drop 12
+drop 100
+drop 11
+list 1
+drop 12
+list: 3 drops, as the loop
+drop 200
+drop 1
+optional true
+drop 2
+drop 200
+drop 1
+optional true
+drop 2
+optional: 3 drops, as the loop
+drop 300
+drop 300
+drop 301
+drop 301
+tuple 303
+drop 303
+drop 303
+drop 300
+drop 300
+drop 301
+drop 301
+tuple 303
+drop 303
+drop 303
+tuple: 6 drops, as the loop
+drop 400
+drop 401
+box 403
+drop 403
+drop 400
+drop 401
+box 403
+drop 403
+box: 3 drops, as the loop
+drop 500
+drop 501
+shared 503
+drop 503
+drop 500
+drop 501
+shared 503
+drop 503
+shared: 3 drops, as the loop
+drop 601
+shared 603 600
+drop 603
+drop 600
+drop 601
+shared 603 600
+drop 603
+drop 600
+shared place: 3 drops, as the loop
+drop 700
+drop 11
+list 1 1
+drop 12
+drop 700
+drop 700
+drop 11
+list 1 1
+drop 12
+drop 700
+list place: 4 drops, as the loop

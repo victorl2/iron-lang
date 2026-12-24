@@ -6645,6 +6645,46 @@ static bool stage_element_is_kept_by_caller(HIR_to_LIR_Ctx *ctx, Iron_Type *et) 
     return true;
 }
 
+/* 0: not a reduce; else the index of its start value among the arguments,
+ * plus one (`xs.reduce(init, f)`, and `List.reduce(xs, init, f)`). */
+static int list_stage_start_arg(const IronHIR_Expr *expr) {
+    const char *m = expr->method_call.method;
+    if (!m || strcmp(m, "reduce") != 0 || expr->method_call.arg_count < 2) return 0;
+    return expr->method_call.arg_count - 1;
+}
+
+/* The start value of a reduce, lowered as the accumulator's own value,
+ * which is what `var acc = init` makes of it: a value read from a place
+ * is copied (a list by its copy(), since nothing else makes a list another
+ * value; a handle takes a count of its own), and a temporary is moved in.
+ * The stage then owns it: the first result replaces it and ends it, or it
+ * is the result over an empty list. Before, the stage took a copy of a
+ * temporary and the caller dropped the temporary after the call, so the
+ * drop block of the one start value ran twice (#2616). */
+static IronLIR_ValueId lower_list_stage_start(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *init_e,
+                                              Iron_Type *rt, Iron_Span span) {
+    IronHIR_Expr *start = init_e;
+    if (iron_hir_expr_is_place(init_e) && type_is_owned_list(init_e->type))
+        start = iron_hir_expr_method_call(ctx->hir, init_e, "copy", NULL, 0, init_e->type, span);
+    IronLIR_ValueId v = lower_expr(ctx, start);
+    if (v == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+        block_is_terminated(ctx->current_block))
+        return v;
+    /* A handle read from a binding is another reference to what the
+     * binding names: without a count of its own the binding's reference
+     * was released in the first round and again where the binding ends
+     * (#2623). */
+    if (type_is_rc_like(rt)) {
+        v = coerce_to_optional(ctx, v, rt, span);
+        if (!rc_expr_transfers_ownership(start)) emit_rc_retain_for_type(ctx, rt, v, span);
+        return v;
+    }
+    /* A copied object is fixed up as itself before it is wrapped into a
+     * `T?` accumulator (#1121). */
+    v = copy_for_new_owner(ctx, start, v, copy_type_before_wrap(start, rt), span);
+    return coerce_to_optional(ctx, v, rt, span);
+}
+
 /* 0: not a stage that is given a function; else the index of the function
  * among the arguments, plus one. */
 static int list_stage_function_arg(const IronHIR_Expr *expr) {
@@ -6777,25 +6817,7 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
     if (!is_each) {
         IronLIR_ValueId first;
         if (is_reduce) {
-            /* A list read from a place is copied: the accumulator is
-             * released when the first result replaces it, and nothing
-             * else makes a list another value (a copy for a new owner is
-             * the same buffer). */
-            IronHIR_Expr *start = init_e;
-            if (iron_hir_expr_is_place(init_e) && type_is_owned_list(init_e->type))
-                start = iron_hir_expr_method_call(hir, init_e, "copy", NULL, 0, init_e->type, span);
-            first = lower_expr_as(ctx, start, rt);
-            /* A handle read from a binding is another reference to what
-             * the binding names: the accumulator takes a count of its own,
-             * as a `var` does (the first result releases it). Without it
-             * the binding's reference was released in the first round and
-             * again where the binding ends (#2623). */
-            if (type_is_rc_like(rt)) {
-                if (!rc_expr_transfers_ownership(start))
-                    emit_rc_retain_for_type(ctx, rt, first, span);
-            } else {
-                first = copy_for_new_owner(ctx, start, first, rt, span);
-            }
+            first = lower_list_stage_start(ctx, init_e, rt, span);
         } else {
             IronHIR_Expr *empty = iron_hir_expr_array_lit(hir, rt && rt->kind == IRON_TYPE_ARRAY
                                                                ? rt->array.elem : et,
@@ -8461,8 +8483,17 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 bool stores_elem = strcmp(coll_method, "push") == 0 ||
                                    strcmp(coll_method, "insert") == 0;
                 int stage_fn_arg = list_stage_function_arg(expr);
+                int stage_start_arg = list_stage_start_arg(expr);
                 for (int i = 0; i < expr->method_call.arg_count; i++) {
                     IronHIR_Expr *ae = expr->method_call.args[i];
+                    /* The start value of a reduce is the accumulator's
+                     * own, as in the loop of lower_list_stage_loop: the
+                     * stage takes it over and the caller does not drop
+                     * it after the call (#2616). */
+                    if (i + 1 == stage_start_arg && ae) {
+                        arrput(coll_args, lower_list_stage_start(ctx, ae, expr->type, span));
+                        continue;
+                    }
                     IronLIR_ValueId av = lower_expr(ctx, ae);
                     bool is_elem = stores_elem && ae && ae->type &&
                                    i == expr->method_call.arg_count - 1;

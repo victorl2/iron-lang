@@ -1,0 +1,189 @@
+-- The start value of a reduce that is a temporary (#2616): the stage takes
+-- it over, as `var acc = init` does, so its drop block runs once, when the
+-- first result replaces it (or where the result ends, over an empty list).
+-- Each case runs the stage and the loop it stands for and counts the drop
+-- blocks of both: a list of numbers on the stack and on the heap, an empty
+-- list, a list of the function's own, an interface list, a fixed array, a
+-- start value that is a call, a lambda, a start value read from a place.
+var drops = 0
+
+object Res {
+    var n: Int
+    var s: String
+    init(i: Int) {
+        self.n = i
+        self.s = "a string long enough for the heap {i}"
+    }
+    drop {
+        drops = drops + 1
+        println("drop {self.n} {self.s.len()}")
+    }
+}
+
+interface Shape { readonly func area() -> Int }
+object Sq impl Shape {
+    val k: Int
+    readonly func area() -> Int { return self.k * self.k }
+}
+
+func acci(a: Res, i: Int) -> Res { return Res(a.n + i) }
+func accr(a: Res, r: Res) -> Res { return Res(a.n + r.n) }
+func accs(a: Res, s: Shape) -> Res { return Res(a.n + s.area()) }
+func mk(i: Int) -> Res { return Res(i) }
+
+func count(f: func() -> Void) -> Int {
+    val before = drops
+    f()
+    return drops - before
+}
+
+func check(name: String, stage: Int, looped: Int) {
+    if stage == looped {
+        println("{name}: {stage} drops, as the loop")
+    } else {
+        println("{name}: {stage} drops, the loop {looped}: MISMATCH")
+    }
+}
+
+func stage_stack() {
+    val ints = [1, 2]
+    val u = ints.reduce(Res(2000), acci)
+    println("got {u.n}")
+}
+func loop_stack() {
+    val ints = [1, 2]
+    var u = Res(2000)
+    for i in ints { u = acci(u, i) }
+    println("got {u.n}")
+}
+
+func stage_heap() {
+    var hl: [Int] = []
+    hl.push(3)
+    hl.push(4)
+    val u = hl.reduce(mk(3000), acci)
+    println("got {u.n}")
+}
+func loop_heap() {
+    var hl: [Int] = []
+    hl.push(3)
+    hl.push(4)
+    var u = mk(3000)
+    for i in hl { u = acci(u, i) }
+    println("got {u.n}")
+}
+
+func stage_empty_own() {
+    val e: [Res] = []
+    val u = e.reduce(Res(4000), accr)
+    println("got {u.n}")
+}
+func loop_empty_own() {
+    val e: [Res] = []
+    var u = Res(4000)
+    for r in e { u = accr(u, r) }
+    println("got {u.n}")
+}
+
+func stage_own() {
+    var rs: [Res] = []
+    rs.push(Res(1))
+    rs.push(Res(2))
+    val u = rs.reduce(Res(4100), accr)
+    println("got {u.n}")
+}
+func loop_own() {
+    var rs: [Res] = []
+    rs.push(Res(1))
+    rs.push(Res(2))
+    var u = Res(4100)
+    for r in rs { u = accr(u, r) }
+    println("got {u.n}")
+}
+
+func stage_shapes() {
+    val shapes: [Shape] = [Sq(1), Sq(2)]
+    val u = shapes.reduce(Res(5000), accs)
+    println("got {u.n}")
+}
+func loop_shapes() {
+    val shapes: [Shape] = [Sq(1), Sq(2)]
+    var u = Res(5000)
+    for s in shapes { u = accs(u, s) }
+    println("got {u.n}")
+}
+
+func stage_fixed() {
+    val fixed: [Int; 2] = [5, 6]
+    val u = fixed.reduce(Res(6000), acci)
+    println("got {u.n}")
+}
+func loop_fixed() {
+    val fixed: [Int; 2] = [5, 6]
+    var u = Res(6000)
+    for i in fixed { u = acci(u, i) }
+    println("got {u.n}")
+}
+
+func stage_place() {
+    val ints = [1, 2]
+    val r = Res(7000)
+    val u = ints.reduce(r, acci)
+    println("got {u.n} {r.n}")
+}
+func loop_place() {
+    val ints = [1, 2]
+    val r = Res(7000)
+    var u = r
+    for i in ints { u = acci(u, i) }
+    println("got {u.n} {r.n}")
+}
+
+func stage_lambda() {
+    val ints = [1, 2]
+    val u = ints.reduce(Res(8000), func(a: Res, i: Int) -> Res { return Res(a.n + i) })
+    println("got {u.n}")
+}
+func loop_lambda() {
+    val ints = [1, 2]
+    var u = Res(8000)
+    for i in ints { u = Res(u.n + i) }
+    println("got {u.n}")
+}
+
+func stage_empty() {
+    val es: [Int] = []
+    val u = es.reduce(Res(9000), acci)
+    println("got {u.n}")
+}
+func loop_empty() {
+    val es: [Int] = []
+    var u = Res(9000)
+    for i in es { u = acci(u, i) }
+    println("got {u.n}")
+}
+
+func stage_unused() {
+    val ints = [1, 2]
+    ints.reduce(Res(9100), acci)
+    println("unused")
+}
+func loop_unused() {
+    val ints = [1, 2]
+    var u = Res(9100)
+    for i in ints { u = acci(u, i) }
+    println("unused")
+}
+
+func main() {
+    check("stack", count(stage_stack), count(loop_stack))
+    check("heap", count(stage_heap), count(loop_heap))
+    check("empty own", count(stage_empty_own), count(loop_empty_own))
+    check("own", count(stage_own), count(loop_own))
+    check("interface", count(stage_shapes), count(loop_shapes))
+    check("fixed", count(stage_fixed), count(loop_fixed))
+    check("place", count(stage_place), count(loop_place))
+    check("lambda", count(stage_lambda), count(loop_lambda))
+    check("empty", count(stage_empty), count(loop_empty))
+    check("unused", count(stage_unused), count(loop_unused))
+}

@@ -1,0 +1,143 @@
+-- A temporary start value of every kind that owns an object with a drop
+-- block (#2616): a list, an optional, a tuple, an object holding one, a
+-- shared handle. The stage takes each over as `var acc = init` does; its
+-- drop blocks run as the loop's do. An optional accumulator given an
+-- object is wrapped (it did not compile before).
+var drops = 0
+
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop {
+        drops = drops + 1
+        println("drop {self.n}")
+    }
+}
+object Box2 { val r: Res }
+
+func accl(a: [Res], i: Int) -> [Res] {
+    var b: [Res] = []
+    b.push(Res(a.len() * 10 + i))
+    return b
+}
+func acco(a: Res?, i: Int) -> Res? { return Res(i) }
+func acct(a: (Res, Int), i: Int) -> (Res, Int) {
+    val (r, k) = a
+    return (Res(k + i), k + i)
+}
+func accb(a: Box2, i: Int) -> Box2 { return Box2(Res(a.r.n + i)) }
+func accsh(a: shared Res, i: Int) -> shared Res { return shared Res(a.n + i) }
+
+func count(f: func() -> Void) -> Int {
+    val before = drops
+    f()
+    return drops - before
+}
+
+func check(name: String, stage: Int, looped: Int) {
+    if stage == looped {
+        println("{name}: {stage} drops, as the loop")
+    } else {
+        println("{name}: {stage} drops, the loop {looped}: MISMATCH")
+    }
+}
+
+func stage_list() {
+    val ints = [1, 2]
+    val l = ints.reduce([Res(100)], accl)
+    println("list {l.len()}")
+}
+func loop_list() {
+    val ints = [1, 2]
+    var l = [Res(100)]
+    for i in ints { l = accl(l, i) }
+    println("list {l.len()}")
+}
+
+func stage_optional() {
+    val ints = [1, 2]
+    val o = ints.reduce(Res(200), acco)
+    println("optional {o != null}")
+}
+func loop_optional() {
+    val ints = [1, 2]
+    var o: Res? = Res(200)
+    for i in ints { o = acco(o, i) }
+    println("optional {o != null}")
+}
+
+func stage_tuple() {
+    val ints = [1, 2]
+    val t = ints.reduce((Res(300), 300), acct)
+    val (r, k) = t
+    println("tuple {k}")
+}
+func loop_tuple() {
+    val ints = [1, 2]
+    var t = (Res(300), 300)
+    for i in ints { t = acct(t, i) }
+    val (r, k) = t
+    println("tuple {k}")
+}
+
+func stage_box() {
+    val ints = [1, 2]
+    val b = ints.reduce(Box2(Res(400)), accb)
+    println("box {b.r.n}")
+}
+func loop_box() {
+    val ints = [1, 2]
+    var b = Box2(Res(400))
+    for i in ints { b = accb(b, i) }
+    println("box {b.r.n}")
+}
+
+func stage_shared() {
+    val ints = [1, 2]
+    val sh = ints.reduce(shared Res(500), accsh)
+    println("shared {sh.n}")
+}
+func loop_shared() {
+    val ints = [1, 2]
+    var sh = shared Res(500)
+    for i in ints { sh = accsh(sh, i) }
+    println("shared {sh.n}")
+}
+
+func stage_shared_place() {
+    val ints = [1, 2]
+    val start = shared Res(600)
+    val sh = ints.reduce(start, accsh)
+    println("shared {sh.n} {start.n}")
+}
+func loop_shared_place() {
+    val ints = [1, 2]
+    val start = shared Res(600)
+    var sh = start
+    for i in ints { sh = accsh(sh, i) }
+    println("shared {sh.n} {start.n}")
+}
+
+func stage_list_place() {
+    val ints = [1, 2]
+    val start = [Res(700)]
+    val l = ints.reduce(start, accl)
+    println("list {l.len()} {start.len()}")
+}
+func loop_list_place() {
+    val ints = [1, 2]
+    val start = [Res(700)]
+    var l = start.copy()
+    for i in ints { l = accl(l, i) }
+    println("list {l.len()} {start.len()}")
+}
+
+func main() {
+    check("list", count(stage_list), count(loop_list))
+    check("optional", count(stage_optional), count(loop_optional))
+    check("tuple", count(stage_tuple), count(loop_tuple))
+    check("box", count(stage_box), count(loop_box))
+    check("shared", count(stage_shared), count(loop_shared))
+    check("shared place", count(stage_shared_place), count(loop_shared_place))
+    check("list place", count(stage_list_place), count(loop_list_place))
+}

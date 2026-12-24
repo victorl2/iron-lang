@@ -1,0 +1,128 @@
+drop 1000
+drop 1001
+got 1003
+drop 1003
+drop 1000
+drop 1001
+got 1003
+drop 1003
+global temporary: 3 drops, as the loop
+drop 1100
+drop 1101
+got 1103
+drop 1103
+drop 1100
+drop 1101
+got 1103
+drop 1103
+global call: 3 drops, as the loop
+drop 1200
+drop 1201
+got 1203 1200
+drop 1203
+drop 1200
+drop 1200
+drop 1201
+got 1203 1200
+drop 1203
+drop 1200
+global place: 4 drops, as the loop
+drop 1300
+drop 11
+got 1 1
+drop 12
+drop 1300
+drop 1300
+drop 11
+got 1 1
+drop 12
+drop 1300
+global list: 4 drops, as the loop
+drop 1400
+drop 1401
+drop 1403
+drop 1404
+got 1406
+drop 1406
+drop 1400
+drop 1401
+drop 1403
+drop 1404
+got 1406
+drop 1406
+global nested: 5 drops, as the loop
+drop 1000
+drop 1001
+got 1003
+drop 1003
+drop 1
+drop 2
+drop 1000
+drop 1001
+got 1003
+drop 1003
+drop 1
+drop 2
+local temporary: 5 drops, as the loop
+drop 1100
+drop 1101
+got 1103
+drop 1103
+drop 1
+drop 2
+drop 1100
+drop 1101
+got 1103
+drop 1103
+drop 1
+drop 2
+local call: 5 drops, as the loop
+drop 1200
+drop 1201
+got 1203 1200
+drop 1203
+drop 1200
+drop 1
+drop 2
+drop 1200
+drop 1201
+got 1203 1200
+drop 1203
+drop 1200
+drop 1
+drop 2
+local place: 6 drops, as the loop
+drop 1300
+drop 11
+got 1 1
+drop 12
+drop 1300
+drop 1
+drop 2
+drop 1300
+drop 11
+got 1 1
+drop 12
+drop 1300
+drop 1
+drop 2
+local list: 6 drops, as the loop
+drop 1400
+drop 1401
+drop 1403
+drop 1404
+got 1406
+drop 1406
+drop 1
+drop 2
+drop 1400
+drop 1401
+drop 1403
+drop 1404
+got 1406
+drop 1406
+drop 1
+drop 2
+local nested: 7 drops, as the loop
+drop 1
+drop 2

@@ -1,0 +1,88 @@
+drop 2000 38
+drop 2001 38
+got 2003
+drop 2003 38
+drop 2000 38
+drop 2001 38
+got 2003
+drop 2003 38
+stack: 3 drops, as the loop
+drop 3000 38
+drop 3003 38
+got 3007
+drop 3007 38
+drop 3000 38
+drop 3003 38
+got 3007
+drop 3007 38
+heap: 3 drops, as the loop
+got 4000
+drop 4000 38
+got 4000
+drop 4000 38
+empty own: 1 drops, as the loop
+drop 4100 38
+drop 4101 38
+got 4103
+drop 4103 38
+drop 1 35
+drop 2 35
+drop 4100 38
+drop 4101 38
+got 4103
+drop 4103 38
+drop 1 35
+drop 2 35
+own: 5 drops, as the loop
+drop 5000 38
+drop 5001 38
+got 5005
+drop 5005 38
+drop 5000 38
+drop 5001 38
+got 5005
+drop 5005 38
+interface: 3 drops, as the loop
+drop 6000 38
+drop 6005 38
+got 6011
+drop 6011 38
+drop 6000 38
+drop 6005 38
+got 6011
+drop 6011 38
+fixed: 3 drops, as the loop
+drop 7000 38
+drop 7001 38
+got 7003 7000
+drop 7003 38
+drop 7000 38
+drop 7000 38
+drop 7001 38
+got 7003 7000
+drop 7003 38
+drop 7000 38
+place: 4 drops, as the loop
+drop 8000 38
+drop 8001 38
+got 8003
+drop 8003 38
+drop 8000 38
+drop 8001 38
+got 8003
+drop 8003 38
+lambda: 3 drops, as the loop
+got 9000
+drop 9000 38
+got 9000
+drop 9000 38
+empty: 1 drops, as the loop
+drop 9100 38
+drop 9101 38
+drop 9103 38
+unused
+drop 9100 38
+drop 9101 38
+unused
+drop 9103 38
+unused: 3 drops, as the loop

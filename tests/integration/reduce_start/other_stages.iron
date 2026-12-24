@@ -1,0 +1,117 @@
+-- The other stages and their temporaries (#2616): map, filter and forEach
+-- on a temporary list, a reduce on one, a reduce after a map, a reduce of
+-- a reduce. Each runs the drop blocks the loop it stands for runs.
+var drops = 0
+
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop {
+        drops = drops + 1
+        println("drop {self.n}")
+    }
+}
+
+func mkl() -> [Res] {
+    var l: [Res] = []
+    l.push(Res(1))
+    l.push(Res(2))
+    return l
+}
+func accr(a: Res, r: Res) -> Res { return Res(a.n + r.n) }
+func acci(a: Res, i: Int) -> Res { return Res(a.n + i) }
+func times10(r: Res) -> Res { return Res(r.n * 10) }
+func keep(r: Res) -> Bool { return r.n > 1 }
+func show(r: Res) { println("see {r.n}") }
+func dbl(i: Int) -> Int { return i * 2 }
+
+func count(f: func() -> Void) -> Int {
+    val before = drops
+    f()
+    return drops - before
+}
+
+func check(name: String, stage: Int, looped: Int) {
+    if stage == looped {
+        println("{name}: {stage} drops, as the loop")
+    } else {
+        println("{name}: {stage} drops, the loop {looped}: MISMATCH")
+    }
+}
+
+func stage_map() {
+    val m = mkl().map(times10)
+    println("map {m.len()}")
+}
+func loop_map() {
+    var m: [Res] = []
+    for x in mkl() { m.push(times10(x)) }
+    println("map {m.len()}")
+}
+
+func stage_filter() {
+    val f = mkl().filter(keep)
+    println("filter {f.len()}")
+}
+func loop_filter() {
+    var f: [Res] = []
+    for x in mkl() {
+        if keep(x) { f.push(x) }
+    }
+    println("filter {f.len()}")
+}
+
+func stage_each() {
+    mkl().forEach(show)
+}
+func loop_each() {
+    for x in mkl() { show(x) }
+}
+
+func stage_reduce_temp_list() {
+    val r = mkl().reduce(Res(100), accr)
+    println("reduce {r.n}")
+}
+func loop_reduce_temp_list() {
+    var r = Res(100)
+    for x in mkl() { r = accr(r, x) }
+    println("reduce {r.n}")
+}
+
+func stage_map_reduce() {
+    val ints = [1, 2]
+    val r = ints.map(dbl).reduce(Res(200), acci)
+    println("map reduce {r.n}")
+}
+func loop_map_reduce() {
+    val ints = [1, 2]
+    var r = Res(200)
+    for x in ints { r = acci(r, dbl(x)) }
+    println("map reduce {r.n}")
+}
+
+func stage_reduce_reduce() {
+    val ints = [1, 2]
+    val r = ints.reduce(ints.reduce(Res(300), acci), acci)
+    println("reduce reduce {r.n}")
+}
+func inner(ints: [Int]) -> Res {
+    var a = Res(300)
+    for x in ints { a = acci(a, x) }
+    return a
+}
+func loop_reduce_reduce() {
+    val ints = [1, 2]
+    var r = inner(ints)
+    for x in ints { r = acci(r, x) }
+    println("reduce reduce {r.n}")
+}
+
+func main() {
+    check("map", count(stage_map), count(loop_map))
+    check("filter", count(stage_filter), count(loop_filter))
+    check("forEach", count(stage_each), count(loop_each))
+    check("reduce of a temporary list", count(stage_reduce_temp_list), count(loop_reduce_temp_list))
+    check("map then reduce", count(stage_map_reduce), count(loop_map_reduce))
+    check("reduce of a reduce", count(stage_reduce_reduce), count(loop_reduce_reduce))
+}

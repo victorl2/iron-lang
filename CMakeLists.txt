@@ -2472,6 +2472,21 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_match_get_memcheck (OK|SKIPPED)")
     endif()
+    # The start value of a reduce is the accumulator's own (#2616): a
+    # temporary is moved in and a place copied, as `var acc = init` does,
+    # in both lowerings of the stage. The programs of
+    # tests/integration/reduce_start count the drop blocks of each stage
+    # and of the loop it stands for; each prints its expected output and
+    # runs clean and leaks nothing, in four builds.
+    if(NOT WIN32)
+        add_test(
+            NAME test_reduce_start_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/reduce_start_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_reduce_start_memcheck PROPERTIES
+            LABELS "integration;leak" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "reduce_start_memcheck (OK|SKIPPED)")
+    endif()
     # A `for` loop over a list of interface values whose round runs code
     # that assigns an element of the list (#2218): the variable is a copy of
     # the element, so the round reads a large implementor out of a slot of
