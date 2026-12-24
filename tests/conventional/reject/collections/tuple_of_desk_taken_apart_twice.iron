@@ -1,0 +1,24 @@
+// expect: E0286 every build
+// The tuple owns a desk whose map keeps nocopy sessions. Taking the binding
+// apart copies the map entry by entry, and a session has no copy: each
+// binding would drop the same session (#2611).
+nocopy object Session {
+    val id: Int
+    val peer: String
+    drop { println("close {self.id}") }
+}
+
+object Desk { val sessions: Map[Int, Session] }
+
+func open(i: Int) -> Map[Int, Session] {
+    var m: Map[Int, Session] = Map()
+    m.put(i, Session(i, "peer number {i} of the trading desk"))
+    return m
+}
+
+func main() {
+    val tp = (Desk(open(1)), 5)
+    val (d, k) = tp
+    val (d2, k2) = tp
+    println("{d2.sessions.len()} {d.sessions.len()} {k + k2}")
+}

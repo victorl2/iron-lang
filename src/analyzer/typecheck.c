@@ -6394,7 +6394,7 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
         if (strcmp(method, "reduce") == 0 && mc->arg_count > 0 && mc->args[0]) {
             const Iron_Type *acc = bind[0] ? bind[0]
                                            : ((Iron_ExprNode *)mc->args[0])->resolved_type;
-            const Iron_Type *nc = acc ? iron_type_held_nocopy_part(acc) : NULL;
+            const Iron_Type *nc = acc ? iron_type_kept_nocopy_part(acc) : NULL;
             if (nc)
                 iron_report_nocopy(ctx->diags, ctx->arena, mc->args[0],
                                    mc->args[0]->span, nc == acc, nc, "reduce()",
@@ -6620,9 +6620,11 @@ static void check_mutating_receiver(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                     Iron_Node *receiver);
 
 /* The nocopy type a list element is or holds, also through nested lists
- * and tables: duplicating the element would copy it (#1313). */
+ * and tables: duplicating the element would copy it (#1313). An interface
+ * element counts when an implementor keeps a nocopy part in a list, a map
+ * or a set of its own: the copy of the element copies that too (#2611). */
 static const Iron_Type *nocopy_element(const Iron_Type *t) {
-    return iron_type_held_nocopy_part(t);
+    return iron_type_kept_nocopy_part(t);
 }
 
 /* Type a builtin list method call: result type, arity and argument types.
@@ -8831,8 +8833,10 @@ static Iron_Type *check_hash_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
      * keys() / values() (fresh lists of copies) and get_or (a copy, or
      * the default, whichever the key decides). */
     {
-        const Iron_Type *knc = iron_type_held_nocopy_part(K);
-        const Iron_Type *vnc = V ? iron_type_held_nocopy_part(V) : NULL;
+        /* (an interface key or value is copied with what its implementor
+         * keeps in a list, a map or a set, #2611) */
+        const Iron_Type *knc = iron_type_kept_nocopy_part(K);
+        const Iron_Type *vnc = V ? iron_type_kept_nocopy_part(V) : NULL;
         const Iron_Type *nc = NULL;
         const char *help = NULL;
         if (strcmp(m, "copy") == 0) {
@@ -12250,10 +12254,15 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 if (ct && ct->kind == IRON_TYPE_OBJECT && ct->object.decl &&
                     !hash_container_kind(ct) &&   /* Map/Set copy is their _clone */
                     !object_declares_method(ctx, ct->object.decl->name, "copy")) {
-                    if (!iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "copy()", "copy") &&
-                        ct->object.decl->is_nocopy) {
-                        iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, true, ct,
-                                           "copy()", "borrow the original through a pointer, or allocate it with `shared`");
+                    /* The copy is made field by field, and a list, a map
+                     * or a set element by element: a nocopy object the
+                     * value holds or keeps in one would get a second
+                     * owner, as the object itself would (#2611). */
+                    if (!iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "copy()", "copy")) {
+                        const Iron_Type *nc = iron_type_kept_nocopy_part(ct);
+                        if (nc)
+                            iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, nc == ct, nc,
+                                               "copy()", "borrow the original through a pointer, or allocate it with `shared`");
                     }
                     mc->is_builtin_copy = true;
                     result = ct;
@@ -12266,7 +12275,9 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                  * implementor is move-only (#1341): E0286 (#1386). */
                 if (ct && ct->kind == IRON_TYPE_INTERFACE && ct->interface.decl) {
                     if (!iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "copy()", "copy")) {
-                        const Iron_Type *nc = iron_type_nocopy_part(ct);
+                        /* (also an implementor that keeps a nocopy
+                         * part in a list, a map or a set, #2611) */
+                        const Iron_Type *nc = iron_type_kept_nocopy_part(ct);
                         if (nc)
                             iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, true,
                                                nc, "copy()", NULL);
@@ -12287,7 +12298,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     if ((in->kind == IRON_TYPE_INTERFACE && in->interface.decl) ||
                         in->kind == IRON_TYPE_TUPLE || plain_object) {
                         if (!iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "copy()", "copy")) {
-                            const Iron_Type *nc = iron_type_held_nocopy_part(ct);
+                            const Iron_Type *nc = iron_type_kept_nocopy_part(ct);
                             if (nc)
                                 iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span,
                                                    nc == in, nc, "copy()", NULL);
@@ -12303,7 +12314,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                  * apart (`val (a, b) = t.copy()`, #1376). */
                 if (ct && ct->kind == IRON_TYPE_TUPLE) {
                     if (!iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "copy()", "copy")) {
-                        const Iron_Type *nc = iron_type_held_nocopy_part(ct);
+                        const Iron_Type *nc = iron_type_kept_nocopy_part(ct);
                         if (nc)
                             iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false,
                                                nc, "copy()", NULL);
@@ -12324,7 +12335,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                  * `copy` keep theirs. */
                 if (ct && copy_gives_the_value(ctx, ct) && !receiver_names_type(mc->object)) {
                     if (!iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "copy()", "copy")) {
-                        const Iron_Type *nc = iron_type_held_nocopy_part(ct);
+                        const Iron_Type *nc = iron_type_kept_nocopy_part(ct);
                         if (nc)
                             iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span,
                                                nc == ct, nc, "copy()", NULL);

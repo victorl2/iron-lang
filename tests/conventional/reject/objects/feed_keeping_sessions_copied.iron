@@ -1,0 +1,32 @@
+// expect: E0286 every build
+// copy() of an interface value copies the object it holds, and that
+// object's list element by element. One implementor keeps nocopy sessions
+// in its list, so no value of the interface has a copy (#2611).
+nocopy object Session {
+    val id: Int
+    val peer: String
+    drop { println("close {self.id}") }
+}
+
+interface Feed {
+    readonly func open_count() -> Int
+}
+
+object LiveFeed impl Feed {
+    val sessions: [Session]
+    readonly func open_count() -> Int { return self.sessions.len() }
+}
+
+func sessions_of(i: Int) -> [Session] {
+    var xs: [Session] = []
+    xs.push(Session(i, "peer number {i} of the trading desk"))
+    return xs
+}
+
+func connect(i: Int) -> Feed { return LiveFeed(sessions_of(i)) }
+
+func main() {
+    val feed = connect(1)
+    val spare = feed.copy()
+    println("{feed.open_count()} {spare.open_count()}")
+}

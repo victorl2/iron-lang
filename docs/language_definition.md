@@ -4424,7 +4424,16 @@ table), and for a map whose values hold one (9.10): `m.get(k)` and `for (k, v)
 in m` lend the value in place, while binding it, `values()`, `get_or`
 and `copy()` are `E0286`. Taking apart a tuple binding that holds a `nocopy`
 value (`val (a, n) = t`) copies it as well; take it apart where it is made
-(`val (a, n) = f()`).
+(`val (a, n) = f()`).<!-- unreleased --> A copy of a value is made field by field, and of a list, a map or a
+set element by element, so what holds for a `nocopy` value a tuple holds
+itself holds for one the tuple keeps in a list, a map or a set
+(`(Map[Int, Session], Int)`, or an object with such a field): taking the
+tuple binding apart is `E0286`. So is taking apart a tuple that is a field
+of a call's result (`val (a, n) = mk().t`), which is copied out of that
+result, and `x.copy()` on an object, a tuple or an optional that holds a
+`nocopy` value or keeps one in a list, a map or a set. An interface value
+whose implementor keeps one that way has no `copy()` either, on the value
+or on a list or a map of such values.<!-- /unreleased -->
 
 <!-- unreleased -->
 A value leaves its collection before its `drop` block runs. `clear()`, the

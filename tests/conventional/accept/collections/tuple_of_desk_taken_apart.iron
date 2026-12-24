@@ -1,0 +1,47 @@
+// A tuple that holds a desk of nocopy sessions is taken apart where it is
+// made: the desk moves into its binding and each session is closed once.
+// A desk behind a shared handle can be taken apart again, each binding is
+// another handle to the one desk (#2611).
+nocopy object Session {
+    val id: Int
+    val peer: String
+    drop { println("close {self.id}") }
+}
+
+object Desk { val sessions: Map[Int, Session] }
+
+object Report {
+    val open: (Int, String)
+    val day: Int
+}
+
+func open(i: Int) -> Map[Int, Session] {
+    var m: Map[Int, Session] = Map()
+    m.put(i, Session(i, "peer number {i} of the trading desk"))
+    return m
+}
+
+func desk_and_limit(i: Int) -> (Desk, Int) { return (Desk(open(i)), i * 10) }
+
+func report(day: Int) -> Report { return Report((day * 2, "sessions of day {day}, counted twice"), day) }
+
+func main() {
+    val (d, limit) = desk_and_limit(1)
+    println("{d.sessions.len()} {limit}")
+
+    val (e, n) = (Desk(open(2)), 7)
+    println("{e.sessions.len()} {n}")
+
+    val both = (shared Desk(open(3)), 5)
+    val (h1, k1) = both
+    val (h2, k2) = both
+    println("{h1.sessions.len() + h2.sessions.len()} {k1 + k2}")
+
+    val pair = ("limits of the front desk, long enough", 4)
+    val (s1, a) = pair
+    val (s2, b) = pair
+    println("{s1.len() + s2.len()} {a + b}")
+
+    val (count, label) = report(3).open
+    println("{count} {label.upper()}")
+}
