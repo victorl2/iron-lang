@@ -1,0 +1,23 @@
+-- B3 (#2677): the lambda is called with a global handle twice.
+-- `w2(b, b)` with `func w2(x: shared Book, y: shared Book) { x.both(y) }` is E0377.
+-- Without the hint the default mode accepts, and the view is read in the
+-- buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+}
+val gb: shared Book = shared Book()
+//iron:borrow
+func main() {
+    val l = func(x: shared Book, y: shared Book) { x.both(y) }
+    l(gb, gb)
+}

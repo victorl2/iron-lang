@@ -1,0 +1,26 @@
+-- B3 (#2775, under #2677): a lambda bound to a `val` loops over its view
+-- parameter while its body replaces the elements of the list, and is
+-- called with a view of that list. Read with its argument, the loop is
+-- over `xs`. Without the hint the default build stops at the pin of the
+-- loop.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+func chg() {
+    xs[0] = Holder(8)
+    xs[1] = Holder(9)
+}
+//iron:borrow
+func main() {
+    val f = func(m: View[Holder]) {
+        for s in m {
+            chg()
+            println(s.note.upper())
+        }
+    }
+    val v = xs.view()
+    f(v)
+}

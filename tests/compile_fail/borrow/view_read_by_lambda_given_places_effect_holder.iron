@@ -1,0 +1,33 @@
+-- B3 (#2677): a function calls a lambda of its own with a function by name
+-- and its handle parameter, and the lambda calls the first with the second:
+-- the function changes what is behind its parameter, under a view a method of
+-- the object holds. Without the hint the default mode accepts, and the view
+-- is read in the buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    func over(o: shared Book) {
+        val v = self.items.view()
+        t(o)
+        println(v[0].upper())
+    }
+}
+func grow(x: shared Book) { x.more() }
+func t(q: shared Book) {
+    val h = func(r: func(shared Book) -> Void, x: shared Book) { r(x) }
+    h(grow, q)
+}
+//iron:borrow
+func main() {
+    val b = shared Book()
+    b.over(b)
+}

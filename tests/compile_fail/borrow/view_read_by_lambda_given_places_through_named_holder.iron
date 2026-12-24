@@ -1,0 +1,29 @@
+-- B3 (#2677): the lambda is given beside the function that calls it to a
+-- function that calls that one with both.
+-- `w2(b, b)` with `func w2(x: shared Book, y: shared Book) { x.both(y) }` is E0377.
+-- Without the hint the default mode accepts, and the view is read in the
+-- buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+}
+func ap2(q: func(shared Book, shared Book) -> Void, x: shared Book) { q(x, x) }
+func ap4(f: func(func(shared Book, shared Book) -> Void, shared Book) -> Void,
+         q: func(shared Book, shared Book) -> Void, x: shared Book) {
+    f(q, x)
+}
+//iron:borrow
+func main() {
+    val b = shared Book()
+    val l = func(x: shared Book, y: shared Book) { x.both(y) }
+    ap4(ap2, l, b)
+}

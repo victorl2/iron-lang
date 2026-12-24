@@ -1,0 +1,265 @@
+-- B3 (#2677), near misses of a lambda that is run with places (called by
+-- the name of its `val`, or given to a function that calls it with places)
+-- and read with them in the place of its parameters: accepted in the
+-- default mode, with --borrow-check=on and with strict, and each runs clean
+-- under valgrind (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var count: Int
+    init() {
+        self.items = [name(30), name(31)]
+        self.count = 0
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func bump() { self.count += 1 }
+    func peek() { println("{self.items.len()} {self.count}") }
+    -- Holds a view of `items` while it changes what is behind `o`.
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    -- Reads the view before the change.
+    func early(o: shared Book) {
+        val v = self.items.view()
+        println(v[0].upper())
+        o.more()
+    }
+    -- Holds the view while it changes another field behind `o`.
+    func counted(o: shared Book) {
+        val v = self.items.view()
+        o.bump()
+        println(v[0].upper())
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    -- Gives a view and a handle to a lambda that only reads.
+    func show(q: shared Book) {
+        val v = self.items.view()
+        val l = func(w: View[String], k: shared Book) {
+            println(w[0].upper())
+            k.peek()
+        }
+        l(v, q)
+    }
+    -- Gives a view, a handle and a function to a lambda that calls the
+    -- function with the handle and then reads the view; the function reads.
+    func shown(q: shared Book) {
+        val v = self.items.view()
+        val l = func(w: View[String], k: shared Book, r: func(shared Book) -> Void) {
+            r(k)
+            println(w[0].upper())
+        }
+        l(v, q, look)
+    }
+    -- Gives a function, a view and a handle to a lambda that calls the
+    -- first with the others; the function reads.
+    func handed(q: shared Book) {
+        val v = self.items.view()
+        val h = func(r: func(View[String], shared Book) -> Void, w: View[String], k: shared Book) {
+            r(w, k)
+        }
+        h(rdlook, v, q)
+    }
+    -- Gives a view, a handle and a function to a lambda that hands all
+    -- three to a function with a name; the function given reads.
+    func passed(q: shared Book) {
+        val v = self.items.view()
+        val o = func(w: View[String], k: shared Book, r: func(shared Book) -> Void) { rdf(w, k, r) }
+        o(v, q, look)
+    }
+    -- A view given to a lambda that is called by a second name and reads.
+    func renamed(q: shared Book) {
+        val v = self.items.view()
+        val l = func(w: View[String], k: shared Book) {
+            k.peek()
+            println(w[0].upper())
+        }
+        val r = l
+        r(v, q)
+    }
+    func unused(q: shared Book) {
+        val v = self.items.view()
+        val o = func(w: View[String], k: shared Book, r: func(shared Book) -> Void, s: func(shared Book) -> Void) { rd2(w, k, r, s) }
+        o(v, q, look, made())
+    }
+    func unused_first(q: shared Book) {
+        val v = self.items.view()
+        val o = func(w: View[String], k: shared Book, r: func(shared Book) -> Void, s: func(shared Book) -> Void) { rds(w, k, r, s) }
+        o(v, q, made(), look)
+    }
+    func give(q: shared Book, f: func(shared Book) -> Void) {
+        val v = self.items.view()
+        val o = func(w: View[String], k: shared Book, r: func(shared Book) -> Void) {
+            r(k)
+            println(w[0].upper())
+        }
+        o(v, q, f)
+    }
+}
+func rdf(w: View[String], k: shared Book, r: func(shared Book) -> Void) {
+    r(k)
+    println(w[0].upper())
+}
+func look(x: shared Book) { x.peek() }
+func w2(x: shared Book, y: shared Book) { x.both(y) }
+func rd2(w: View[String], k: shared Book, r: func(shared Book) -> Void, s: func(shared Book) -> Void) {
+    r(k)
+    println(w[0].upper())
+}
+func made() -> func(shared Book) -> Void { return look }
+func rds(w: View[String], k: shared Book, r: func(shared Book) -> Void, s: func(shared Book) -> Void) {
+    s(k)
+    println(w[0].upper())
+}
+func rdlook(w: View[String], k: shared Book) {
+    k.peek()
+    println(w[0].upper())
+}
+func ap1(q: func(shared Book) -> Void, x: shared Book) { q(x) }
+func ap2(q: func(shared Book, shared Book) -> Void, x: shared Book) { q(x, x) }
+func ap3(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) { q(x, y) }
+func ap5(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) { ap3(q, x, y) }
+func two(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) {
+    q(x, y)
+    q(y, x)
+}
+func holdh(b: shared Book, f: func() -> Void) { b.flush(f) }
+-- The lambda is called with the two parameters, and the callers give two
+-- objects.
+func z(p: shared Book, q: shared Book) {
+    val l = func(x: shared Book, y: shared Book) { x.both(y) }
+    l(p, q)
+    ap3(func(x: shared Book, y: shared Book) { x.both(y) }, q, p)
+}
+val gb: shared Book = shared Book()
+
+func main() {
+    val a = shared Book()
+    val b = shared Book()
+
+    -- Two objects for the two handles: by name, given, written at the call,
+    -- handed on, in both orders, with a copy of the other handle.
+    val l = func(x: shared Book, y: shared Book) { x.both(y) }
+    l(a, b)
+    l(b, a)
+    ap3(l, a, b)
+    ap3(func(x: shared Book, y: shared Book) { x.both(y) }, b, a)
+    ap5(l, a, b)
+    two(l, a, b)
+    val a2 = a
+    l(a2, b)
+    l(gb, a)
+    l(a, gb)
+    z(a, b)
+    z(b, gb)
+
+    -- One object for both, and nothing is held while the change is made.
+    val reads_first = func(x: shared Book, y: shared Book) { x.early(y) }
+    reads_first(a, a)
+    ap2(reads_first, a)
+    val other_field = func(x: shared Book, y: shared Book) { x.counted(y) }
+    other_field(b, b)
+    ap2(other_field, b)
+    ap2(func(x: shared Book, y: shared Book) {
+        x.peek()
+        y.more()
+    }, a)
+
+    -- A handle the lambda captured, and another object for its parameter.
+    val with_a = func(x: shared Book) { x.both(a) }
+    with_a(b)
+    ap1(with_a, b)
+    ap1(func(x: shared Book) { a.both(x) }, gb)
+    val with_gb = func(x: shared Book) { x.both(gb) }
+    with_gb(a)
+
+    -- Lambdas inside lambdas, with two objects.
+    val outer = func(p: shared Book, q: shared Book) {
+        l(p, q)
+        val inner = func() { q.both(p) }
+        inner()
+        ap1(func(k: shared Book) { k.both(q) }, p)
+    }
+    outer(a, b)
+
+    -- A bound lambda called in a lambda that is given to a holder: the
+    -- change is behind another object, or of another field.
+    val grow = func(x: shared Book) { x.more() }
+    val count = func(x: shared Book) { x.bump() }
+    holdh(a, func() { grow(b) })
+    holdh(a, func() { count(a) })
+
+    -- A loop in the lambda over one list that adds to the other.
+    val copy_to = func(x: shared Book, y: shared Book) {
+        var n = 0
+        for s in x.items {
+            if n < 2 { y.items.push(s) }
+            n += 1
+        }
+    }
+    copy_to(a, b)
+
+    -- A view and a handle of the same object, and the lambda only reads.
+    a.show(a)
+    a.shown(a)
+    a.handed(a)
+    a.passed(a)
+    a.renamed(a)
+
+    -- A lambda that calls what it is given, entered again by the lambda it
+    -- is given, with two objects; and many calls of one lambda by another.
+    val h = func(q: func(shared Book, shared Book) -> Void, x: shared Book, y: shared Book) { q(x, y) }
+    h(func(x: shared Book, y: shared Book) { h(w2, y, x) }, a, b)
+    val f1 = func(x: shared Book, y: shared Book) { x.early(y) }
+    val f2 = func(x: shared Book, y: shared Book) {
+        f1(x, y)
+        f1(y, x)
+    }
+    val f3 = func(x: shared Book, y: shared Book) {
+        f2(x, y)
+        f2(y, x)
+    }
+    val f4 = func(x: shared Book, y: shared Book) {
+        f3(x, y)
+        f3(x, x)
+    }
+    f4(a, b)
+
+    -- The function parameter of a method, given on to a lambda with a view
+    -- and a handle of the same object, and the function only reads.
+    a.give(a, look)
+
+    -- A function with a name that is given a second function, out of a
+    -- call, which it never runs.
+    a.unused(a)
+    a.unused_first(a)
+
+    -- A lambda inside a lambda is given a function parameter of the one
+    -- around it, which is entered again by the lambda it is given.
+    val stop1 = func(p: shared Book) { p.peek() }
+    val o1 = func(again: func(shared Book) -> Void, p: shared Book) {
+        val s = func(g: func(shared Book) -> Void, z: shared Book) { g(z) }
+        s(again, p)
+    }
+    val w1 = func(p: shared Book) { o1(stop1, p) }
+    o1(w1, b)
+
+    -- A lambda that returns a value, under a condition and in a loop.
+    val sized = func(x: shared Book, y: shared Book) -> Int {
+        x.both(y)
+        return y.items.len()
+    }
+    for i in range(2) {
+        if sized(a, b) > i { b.bump() }
+    }
+    a.peek()
+    b.peek()
+    gb.peek()
+}

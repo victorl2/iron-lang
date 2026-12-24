@@ -11308,9 +11308,10 @@ of its view parameter (#2672).
 **Not closed**, each accepted by name on main as well, with a read of
 freed memory (#2665): the handle the function value is given is the
 result of a call (`same(b)`), a `var` that was assigned the handle, a
-name bound by destructuring a tuple, or a parameter of a lambda that is
-called by name: `place_of` gives each a root of its own, so the change
-under `b` is not under it. A handle read out of a field or an element,
+name bound by destructuring a tuple: `place_of` gives each a root of its
+own, so the change under `b` is not under it. (A parameter of a lambda
+that is called by name stands for the place of its argument since
+#2677.) A handle read out of a field or an element,
 and a function given beside that takes the handle as its own parameter
 (a bound lambda among it), are #2646.
 
@@ -11703,6 +11704,281 @@ a function that calls what it is given, the function that hands a local
 on given as a value, a change of a global two functions down, a handle
 made where it is given, a closure that changes the global through a
 function it gives).
+
+### A lambda that is run with places (#2677)
+
+A clash (#1765) is a fact of a function declaration: its roots are the
+receiver, the parameters that are a handle, a view or a `var`, and
+globals, and a call places it on its arguments. A lambda has no such
+fact. In the body of `val l = func(x: shared Book, y: shared Book) {
+x.both(y) }` the two places are rooted at two parameters of the lambda,
+which no caller of the function around it names, so the clash of `both`
+was dropped there (`place_effect` fails), and where the lambda ran with
+arguments nothing put them in the place of its parameters: `l(b, b)`,
+`ap2(l, b)` with `func ap2(q, x) { q(x, x) }` and the same with the
+lambda written at the call were accepted and read freed memory, while
+`w2(b, b)` with a function of that body is E0377. A handle the lambda
+captured beside one parameter (`func(x) { x.both(b) }`, `l(b)`) was the
+same miss, and so was the change itself: what a bound lambda changed
+behind its parameter was no Effect of the function that called it with
+its own parameter (`func t(q) { val g = func(x) { x.more() }; g(q) }`),
+and nothing held under a loop or a view of the caller (the bound lambda
+of #2646; `for_val_lambda_changes_parameter`, which stopped at the pin).
+
+A lambda has no callers but the calls of the function it is written in,
+so no summary is made for it: its body is read again where it runs with
+arguments that are places, with each parameter standing for the place of
+its argument (`g_subst`, read by `place_of` and `view_source_hold`), and
+the rule compares what it compares anywhere. A report is the one the
+body would get with the arguments written out, at the statement of the
+body, with a note that says where the lambda runs and what stands for
+what (a `related` step of the path, which `emit` in `borrow.c` prints as
+the note of a B3 diagnostic). When the two places are parameters of the
+function around the lambda, the reading leaves a clash of that function,
+and its callers are asked as for any other.
+
+**Which parameters** (`subst_push`): those that are a root of a function
+with a name (`effect_root_named`): a handle, a `var`, a value that holds
+a builder, and a view, whose place is what the argument is a view of
+(`view_holds_of` gives the flow that view for the parameter while the
+reading lasts, and nothing where the body is read without arguments).
+The argument must be a place
+the function names (`av_of_arg`): a handle read out of a field or an
+element (`far`), the result of a call and a `var` that was assigned are
+not followed, for a lambda as for a function (#2646, #2665).
+
+A parameter that is a function stands for what it was given (`Subst.fn`,
+read by `function_value`, `bound_lambda` and `target_of`): a function
+with a name, a lambda of the function walked, or a function parameter of
+the function around the lambda. So a lambda that is itself the holder
+(`val h = func(q, x) { q(x, x) }` with `h(w2, b)`, or `h` given a
+lambda) is read as the function of that body would be summarized. A
+call of such a parameter runs what the function it stands for runs, so
+it is no call of a function value of unknown origin (`runs_unknown`)
+when that function and the functions it is given are known; the same
+for a call of a function by name that is given such a parameter
+(`func(w, k, r) { rdf(w, k, r) }`).
+
+A lambda is entered again while it is read when the lambda it is given
+calls it (`h(func(x, y) { h(w2, x, y) }, b, b)`): a lambda cannot name
+itself and a name is in scope after its `val`, so such readings end
+(`bound_enter_at`). A parameter of the inner reading
+whose argument is no place hides the entry of the outer one
+(`Subst.none`).
+
+**Where it runs with places:**
+
+- a call by the name of its `val` (`start_call`, `run_bound` with the
+  arguments; the Effect walk in `effect_visit` does the same, so the
+  function around it changes what the lambda changes behind its
+  argument);
+- a call of a function that calls what it is given with places it says
+  (`Clash.calls`, #2666): the lambda is an argument `CARG_LAMBDA`, which
+  `call_record_meets` follows through the functions that hand it on, as
+  it follows a function by name, and the arguments of the last record
+  are what the lambda is run with (`PendingRun`). Its body is read once
+  for each record, under the holds the call gives the lambda
+  (`run_pending`), the lambda written at the call as well as one bound to
+  a `val`. A lambda never enters a record: no other function reads its
+  body.
+
+Both walks make these readings; none is made while another function is
+read (`compute_effects`, `compute_clashes` put the table aside). A
+reading is made once for each state it is made in (`bound_enter`): the
+walk, the entries of the table the reading can depend on
+(`subst_seen_by`: those of the lambda's own parameters, of the lambdas
+it is written in, whose parameters its body can name, and of the
+lambdas a function parameter among those stands for, and so on, the
+latest entry of each parameter; not those of a lambda written
+elsewhere, nor where an argument is written, or a lambda that calls
+another twice, and that one a third twice, would be read once for every
+path),
+whether the statement is after a change that is waited for (`later`,
+`asked_later`), and the holds. A lambda that a record reaches is read
+only when something stands for one of its parameters: a lambda without
+parameters that is given to a function is read where it is written, as
+before.
+
+**A closure made in a reading.** A lambda written inside a lambda can
+name the parameters of the one around it, and it is a value: it can be
+called after the lambda around it was entered again with other
+arguments (`again(m, k, p)`, where `again` enters the maker of `m` with
+the two handles in the other order and that entry calls the `m` it was
+given). Such a closure is read with the parameters around it as they
+stood where it was given or bound, not as the latest entry has them:
+the argument record keeps the height of the table (`Av.env`,
+`PendingRun.env`, `Subst.env`), and a reading of the lambda first puts
+back the entries of the lambdas it is written in as they were below
+that height (`subst_restore`), or hides them when there were none.
+`closure_of_an_earlier_entry` is the wrong program of this shape, and
+its mirror, which calls the closure with the other handle, is a near
+miss.
+
+**Read where it is written.** The walk also reads every lambda where it
+is written, for what its body does whatever it is run with; there its
+parameters stand for nothing, also when that reading is inside a reading
+of the same lambda with arguments (the lambda around it was entered
+again): `walk_visit` hides them for the body and `walk_leave` puts the
+table back. Without it `val s = func(g, z) { g(z) }` written in a lambda
+that is entered again by the lambda it is given was read with the `g` of
+the first entry, which is that lambda, without end (the budget report
+for four lambdas).
+
+**A parameter that stands for the function's own.** When the lambda is
+given a function parameter of the function around it (`o(v, q, f)` in a
+method `give(q, f)`), the call `r(k)` in the reading is the call `f(q)`
+of that function: it is recorded for the callers as that call is
+(`fn_param_index`), and it is no call of a value of unknown origin.
+
+**A function with a name called in a reading.** `func(w, k, r, s) {
+rd2(w, k, r, s) }` with `r` standing for a function: whether the call
+runs a function value nothing shows is asked of the list of `rd2`
+(`named_runs_unknown`), which says which of its parameters it runs
+(`IRON_OPW_UNKNOWN` with the index): one that is given a function with
+a name, a lambda or a function parameter of the function walked runs
+what is known, and a parameter it never runs may be given anything
+(`o(v, q, show, made())`). A run without an index (the callee calls its
+parameter through a second name, through a lambda of its own or through
+two other functions) cannot be told from a value read out of storage and
+is rejected (#2704, correct programs that are rejected).
+
+**The budget.** A lambda written at a call is read where it is written
+and once more with what it is run with, and so is every lambda inside
+each of those readings: lambdas written one inside the other, each given
+the handles of the one around it, double the readings at every level.
+Past 2000 readings in one function (`READINGS_MAX`; no program of the
+repository needs more than 60), or 64 readings inside one another, the
+checker stops and the function is not accepted: E0377 "cannot check this
+call: the lambdas of this function run each other in more ways than the
+checker follows" (`lambda_readings_past_the_budget.iron`, sixteen levels;
+ten are enough). A reading that is not made could be the one that is
+wrong, so the limit rejects and does not skip.
+
+**The flow.** The view flow runs the body of a bound lambda at the call
+of its name, and now also at a call of a second name (`val r = l`,
+`known_lambda` in `view_check.c`): without it a view parameter of a
+lambda called by such a name was read after nothing.
+The second walk holds a view only at the events the flow
+says may change it (`view_hold_may_change`), and the flow runs before
+any lambda is read with its arguments. An event whose change has another
+root than the view is kept when one of the two roots is such a parameter
+of a lambda (`lambda_root`): the reading with the arguments says whether
+the two are one place.
+
+**Where the runs are seen, and where not** (the decision on #2677). The
+rule of #2646 holds a parameter of a lambda that is a `shared` handle as a
+handle of unknown origin, which may be the object of every handle of its
+type (`one_object`). That rule now applies only where a run of the lambda
+is not read. A lambda whose every run is read with its places
+(`lambda_param_seen`) keeps its parameters as the parameters of a
+function with a name are kept (`handle_now` says `HANDLE_PARAM`): where
+the lambda is written they stand for nothing, and each reading with
+arguments compares the places it is given. Such a lambda is written where
+it is called, or is given or bound to a local `val` and used only where
+it is called by that name with places for its handle arguments, given to
+a parameter of a function with a body whose summary does not keep it
+(`given_not_kept`: not stored, returned or passed into another
+parameter; that function's records say what it calls it with), or bound
+to another local `val`. Any other use (a field, an element, a `var`, a
+global, a `return`, a function value or a method of the runtime it is
+given to, a parameter that keeps it, a handle argument that is no place)
+keeps the "may" rule for every parameter of that lambda: `again(m, k, p)`,
+which gives the closure `m` to a function parameter, is rejected in the
+function that wrote it (`view_read_by_given_closure_earlier_entry`). So
+`l(a, b)` with two objects and `with_a(b)` with a captured handle and
+another object are accepted, and `l(b, b)` is E0377 at the statement of
+the body. A lambda or a function that is given to such a lambda is seen
+as well when the body of that lambda only calls the parameter, directly
+and not inside a lambda of its own (`given_to_calling_lambda`: `h(func(x,
+y) { h(w2, y, x) }, a, b)` with `val h = func(q, x, y) { q(x, y) }`), and
+the kept rule of #2666 lets a function with a clash between its handle
+parameters be given there.
+
+A handle argument that is no place with a name (read out of a field or an
+element, the result of a call) stands for nothing: a call by name with
+such an argument is no seen use (`handle_args_placed`), and in the
+reading of a lambda that a function calls with such an argument the
+parameter is a handle of unknown origin (`subst_push` enters it as
+`none`; `l(b, d.s)`, `each2(l, [b, b])`).
+
+What a seen lambda changes behind its parameter is no Effect where the
+lambda is written (`effect_root_named`): the readings with places say it
+all. One exception: in the list of what the function changes *for its
+callers* (`g_listing_effects`), a seen lambda that is given to a function
+keeps the change behind some handle of its type (`ROOT_BEHIND`,
+`lambda_param_given`). The reading with the places that function calls
+it with compares the views held in this function and leaves nothing in
+that list, so without it `func w(o) { ap1(func(k) { k.more() }, o) }`
+changed nothing as far as `b.hc(w, b)` could tell; it now changes behind
+some handle, as `ap1(grow, o)` does. A lambda that is only called by the
+name of its `val` is read by the effect walk with its places and is
+exact there.
+
+Rejected and clean for this (two programs that were near misses of the
+first version of this change, where every parameter of a lambda stood
+for its place): a closure over a handle that a second closure calls after
+the maker was entered again with the handles in the other order, and a
+closure over a handle parameter given to a lambda that enters its maker
+again; each entry runs its closure with its other object, and the
+closures are given to function parameters of lambdas, so the "may" rule
+answers.
+
+**Not followed.** A lambda that is stored and called from storage (a
+field, an element, a `var`, a global, the result of a call) runs with
+arguments no reading sees: the stored route of #2666. Its parameters may
+be any handle of their type (above). The same route the
+other way round: a lambda that calls its function parameter with one
+object twice, given a function value out of storage (`h(mk(), b, b)`),
+is the call `r(b, b)` of that value. Nothing follows that call, and the
+function behind the value is rejected where it is kept
+(`view_read_by_function_value_given_places_kept_lambda_holder`, the
+stored route of #2666). What a function or
+a lambda that is given to a function changes behind the handle that
+function calls it with is no Effect of the function that gives it
+(`named_function_effects`: "its parameters are the callee's to fill"),
+for a function with a name as for a lambda (`func t(q) { ap1(grow, q) }`
+under a view of `q`'s list: the second item of #2646). A view argument
+is held for the whole body of the lambda: a lambda that reads the view
+it is given and then changes behind a handle it is given, or never
+reads the view, is rejected when both are one object, though the
+function with a name of the same body is accepted (#2691, a correct
+program that is rejected). A lambda that runs its own function parameter
+under a view, or gives it to a method that does, is rejected where it is
+written, whatever it is given (#2567).
+
+**Tests.** `tests/compile_fail/borrow/view_read_by_lambda_given_places_*.iron`:
+61 fixtures, each E0377 and nothing else in the three modes and a read of
+freed memory when built without the rule (`borrow_view_read_memcheck.sh`);
+the compiler before this change accepts 55 (`effect_holder` is also what
+#2666 reports, and five guard the seen uses: the rule of #2646 rejects
+them on main). They cover the lambda called by name, given,
+handed on, nested, with a capture, a global, a view parameter, the lambda
+that is the holder (`holder_*`, entered again in `holder_entered_again*`),
+the lambda called inside a lambda that is read (`inner_called*`,
+`three_deep`, `inner_calls_outer`), a view beside a function parameter
+(`view_and_function_parameter`, `view_and_function_handed_on`), a view
+lambda called by a second name (`view_parameter_second_name`,
+`view_holder_second_name`), a closure called by a later entry of its
+maker (`closure_of_an_earlier_entry`,
+`closure_given_while_maker_entered_again`), the function parameter of the
+function around the lambda (`function_parameter_of_the_function`) and
+the change as an Effect of the function around the lambda (`effect_*`).
+`borrow_accept/view_lambda_places_near_misses.iron` is accepted in the
+three modes and runs clean: two objects for the two handles by every
+route, one object where nothing is held while the change is made, a
+captured handle and another object. `for_val_lambda_changes_parameter`
+moved from the missed traps to the reported ones (`traps.txt`) and left
+`elide_parity_known.txt`. The generated area `viewlambdarun`
+(`prog_fuzz_borrow_viewlambdarun`, seeds 1 to 300) draws the route (twelve:
+those above, the bound lambda called in a lambda that is given to a
+holder, the lambda that is the holder, that holder entered again, the
+lambda called inside a lambda), how the two places are one (the same name, a `val` copy, a
+global, a capture), which of the two holds the view, what the view is
+of, and four near misses, all exact. (The near misses of a holder with
+one handle given twice are drawn with a capture: #2687.) Of the 300
+programs 185 read freed memory when built without the rule: the
+compiler before this change accepts 172 of them, this one none; the
+other 115 are accepted and run clean.
 
 ### A pointer into the value of an interface place (#2124)
 

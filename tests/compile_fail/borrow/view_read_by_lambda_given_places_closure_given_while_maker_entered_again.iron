@@ -1,0 +1,38 @@
+-- B3 (#2677): a lambda makes a closure over its first handle and gives it to a
+-- second closure, which enters the maker again through the lambda the maker
+-- was given and then calls the first closure with the second handle; the
+-- second entry is given one object for both handles, so there the closure is
+-- run with the object it was made over.
+-- `w2(b, b)` with `func w2(x: shared Book, y: shared Book) { x.both(y) }` is E0377.
+-- Without the hint the default mode accepts, and the view is read in the
+-- buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func both(o: shared Book) {
+        val v = self.items.view()
+        o.more()
+        println(v[0].upper())
+    }
+    func count() { println("{self.items.len()}") }
+}
+//iron:borrow
+func main() {
+    val b = shared Book()
+    val a = shared Book()
+    val stop = func(p: shared Book, k: shared Book) { p.count() }
+    val o = func(again: func(shared Book, shared Book) -> Void, p: shared Book, k: shared Book) {
+        val s = func(z: shared Book) { z.both(p) }
+        val t = func(g: func(shared Book) -> Void) {
+            again(k, k)
+            g(k)
+        }
+        t(s)
+    }
+    val w = func(p: shared Book, k: shared Book) { o(stop, p, k) }
+    o(w, b, a)
+}
