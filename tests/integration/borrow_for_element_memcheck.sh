@@ -106,6 +106,13 @@
 #     stops at the pin of the loop, and _interface_view_param_loop_pop
 #     reads freed memory: nothing pins a list under a loop over a view of
 #     it that the loop was given.
+#     for_element_by_callee_loop_under_view_* (#2607): the loop that runs
+#     the function value is under an element of a view parameter: over an
+#     array, a bounded vector or a list of that element, over a view of
+#     it, through a slice, a `ViewMut`, a method of the element, the
+#     variable of a loop over the parameter, or handed on as a view of the
+#     part. Built without the rule the round keeps the element in twelve,
+#     and _list_pop and _method stop at the pin of the loop.
 #     for_element_by_interface_view_bounded, _view_fixed_val, _view_val_list,
 #     _view_slice_inner, _view_call_result, _view_val_of_loop_variable and
 #     for_element_by_function_value_view_fixed_builder (#2414): a loop over
@@ -182,6 +189,7 @@
 #   for_view_route_near_misses.iron,
 #   builder_near_misses.iron, builder_lent_near_misses.iron,
 #   for_callee_chain_near_misses.iron, for_view_param_route_near_misses.iron,
+#   for_view_element_route_near_misses.iron,
 #   for_fixed_view_near_misses.iron
 #       accepted in the three modes, print their expected output and run
 #       without a memory error or a leak.
@@ -263,8 +271,7 @@
 #       payload has a `drop` block, #2326; an element that holds a
 #       StringBuilder changed by a function value read out of a field
 #       or under the inner loop of a nest, #2344, #2539; an element that
-#       holds a lock, #2381; callee_loop_under_view_element:
-#       a loop under an element of a view parameter, #2607;
+#       holds a lock, #2381;
 #       view_fixed_function_value_holds_interface, _holds_builder: a view
 #       of an array of fixed size behind `self`, #2289, #2539; the first
 #       runs clean since the round of a loop over a view keeps an
@@ -355,6 +362,8 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         for_element_by_interface_view_mut_inner_push|for_element_by_interface_view_mut_var_param|\
         for_element_by_view_grows|for_element_by_view_slice_grows|\
         for_element_by_method_relay_receiver_pop|\
+        for_element_by_callee_loop_under_view_element_list_pop|\
+        for_element_by_callee_loop_under_view_element_method|\
         for_element_by_bounded_callee)
             expect=stops ;;
         *)
@@ -402,9 +411,9 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     esac
 done
 [ "${always}" -ge 33 ] || fail "only ${always} fixtures that are errors on every build"
-[ "${called}" -ge 119 ] || fail "only ${called} fixtures of a change made by a callee"
-[ "${kept}" -ge 88 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
-[ "${stopped}" -eq 15 ] || fail "${stopped} fixtures stopped at the pin, expected 15"
+[ "${called}" -ge 133 ] || fail "only ${called} fixtures of a change made by a callee"
+[ "${kept}" -ge 100 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
+[ "${stopped}" -eq 17 ] || fail "${stopped} fixtures stopped at the pin, expected 17"
 [ "${unkept}" -eq 3 ] || fail "${unkept} fixtures not kept, expected 3"
 [ "${builder}" -eq 20 ] || fail "${builder} fixtures stopped at the pin of a builder, expected 20"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
@@ -420,7 +429,7 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_fixed_view_near_misses \
             for_round_drop_parts for_round_parked_parts for_round_parked_interface_part \
             for_round_parked_under_arm for_round_parked_whole \
-            for_view_param_route_near_misses; do
+            for_view_param_route_near_misses for_view_element_route_near_misses; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -493,7 +502,7 @@ done
 [ "${drops}" -ge 14 ] || fail "only ${drops} fixtures in borrow_for_element_drops"
 
 # The gaps of the checker whose program the round's keep makes run clean.
-kept_gaps=" callee_loop_under_view_element function_value_enum_block_payload function_value_holds_interface function_value_holds_lock view_fixed_function_value_holds_interface view_holds_interface "
+kept_gaps=" function_value_enum_block_payload function_value_holds_interface function_value_holds_lock view_fixed_function_value_holds_interface view_holds_interface "
 # Those the guard of the round stops (#2382).
 guarded_gaps=" "
 # Those the pin of the builder's buffer stops (#2539).

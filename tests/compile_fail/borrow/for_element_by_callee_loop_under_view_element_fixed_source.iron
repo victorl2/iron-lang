@@ -1,6 +1,4 @@
--- B3 (#2607), not followed: the function that is given a function loops over an array under
--- an element of its view parameter. Accepted, and the loop reads an element the function
--- replaced.
+-- B3 (#2607): the view is of an array of fixed size.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object P {
     var name: String
@@ -10,7 +8,7 @@ object HF {
     var arr: [P; 2]
     init() { self.arr = [P(1), P(2)] }
 }
-var hfs: [HF] = [HF(), HF()]
+var hfs: [HF; 2] = [HF(), HF()]
 func change() { hfs[0].arr[1] = P(9) }
 func first(v: View[HF], f: func() -> Void) -> Int {
     var n = 0
@@ -20,4 +18,5 @@ func first(v: View[HF], f: func() -> Void) -> Int {
     }
     return n
 }
+//iron:borrow
 func main() { println("{first(hfs.view(), change)}") }

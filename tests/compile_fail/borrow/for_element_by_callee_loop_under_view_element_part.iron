@@ -1,0 +1,23 @@
+-- B3 (#2607): the function replaces a part of an element of the array the callee loops
+-- over, under an element of its view parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+object HF {
+    var arr: [P; 2]
+    init() { self.arr = [P(1), P(2)] }
+}
+var hfs: [HF] = [HF(), HF()]
+func change() { hfs[0].arr[1].name = name(9) }
+func first(v: View[HF], f: func() -> Void) -> Int {
+    var n = 0
+    for s in v[0].arr {
+        f()
+        n += s.name.upper().len()
+    }
+    return n
+}
+//iron:borrow
+func main() { println("{first(hfs.view(), change)}") }

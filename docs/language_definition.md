@@ -5960,7 +5960,9 @@ task. A function the call gives beside the view, which the loop runs, is
 held as when it makes the change by name: whatever the loop
 reads. A method or a function that loops over an array of fixed size or a
 bounded vector of its receiver or of a `var` parameter holds it against
-such a change in the same way.<!-- /unreleased --> An element assigned through a writable view
+such a change in the same way. A loop over a list or an array in an
+element of a view parameter (`for s in v[0].parts`) holds that part of
+what the call gives a view of.<!-- /unreleased --> An element assigned through a writable view
 (`m[i] = v` with `m` a `ViewMut` of `xs`) is an element of `xs` assigned.<!-- unreleased --> So it
 is for whoever is given the view: a function the code names, a method
 called through an interface, which is any of its implementations, and

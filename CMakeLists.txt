@@ -5038,6 +5038,23 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_view_param_route_matrix (OK|SKIPPED)")
     endif()
+    # A function that loops under an element of its view parameter while
+    # it runs a function it is given (#2607): the kind of the part the loop
+    # is over and of its elements, how the function loops, who it is and
+    # how the function given reaches it, what the view is of, the change
+    # and its route. E0377 where what the loop reads is changed; accepted
+    # where another list is changed or nothing is; no memory error in what
+    # is accepted. One program in seventeen here; the whole matrix
+    # (matrix.py without --stride) when loops_during, callee_loop_holds or
+    # the place of a loop under a parameter changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_for_view_element_route_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_view_element_route/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_view_element_route_matrix -j 4 --stride 17)
+        set_tests_properties(test_for_view_element_route_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_view_element_route_matrix (OK|SKIPPED)")
+    endif()
     # An interface value lent by value that owns a list, a map, a set or a
     # Box is not written inside while the call reads its copy (#2384): the
     # size of the implementor, what it owns, where the value is kept, the
