@@ -307,7 +307,7 @@ def held(kind, way, consumer):
             if consumer == 'is':
                 return (issue, ('leak',))
             if consumer == 'type_match':
-                return (issue, ('leak',) if way == 'shared_list_index' else ('output',))
+                return (issue, ('leak',) if way == 'shared_list_index' else ('drops',))
             if consumer == 'argument' and way == 'shared_list_index':
                 return (issue, ('leak',))
             if whole or (consumer == 'argument' and way == 'shared_field'):
