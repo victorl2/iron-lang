@@ -1,0 +1,25 @@
+-- #2373: `gp.set_unchecked(0, null)` leaves null the element of a bounded vector that a call is
+-- given as a `var` argument: the pin of the optional stops the program,
+-- as it does for `gp[0] = null`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Part {
+    var tag: String
+    init(i: Int) { self.tag = name(i) }
+    func go() -> Int {
+        change()
+        self.tag = name(4)
+        return self.tag.len()
+    }
+}
+var gp: [Part?; <=3] = [Part(1), Part(2)]
+func change() {
+    gp.set_unchecked(0, null)
+}
+func go_opt(var p: Part?) -> Int {
+    if p != null { return p.go() }
+    return -1
+}
+func main() {
+    println("before")
+    println("{go_opt(gp[0])}")
+}

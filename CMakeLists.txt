@@ -2257,6 +2257,16 @@ if(NOT WIN32)
         set_tests_properties(test_element_set_matrix PROPERTIES
             LABELS "integration;codegen;memcheck" PROCESSORS 4 TIMEOUT 3600
             PASS_REGULAR_EXPRESSION "element_set_matrix OK")
+        # The same with the pins: an element replaced or left null under a
+        # call that uses it stops the program as `xs[i] = v` does, and the
+        # programs of the issue, under valgrind.
+        add_test(
+            NAME test_element_set_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/element_set_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_element_set_memcheck PROPERTIES
+            LABELS "integration;codegen;memcheck" TIMEOUT 1200
+            PASS_REGULAR_EXPRESSION "element_set_memcheck (OK|SKIPPED)")
     endif()
     # Elements of a bounded vector shifted or handed out under a reader
     # that holds one by its address (#2045): every sequence of one or two

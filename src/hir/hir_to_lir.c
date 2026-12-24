@@ -2616,6 +2616,69 @@ static IronHIR_Expr *argument_lent_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, b
     return at;
 }
 
+/* The operands of `xs.set(i, v)`, lowered as `xs[i] = v`. An assignment
+ * evaluates the value first and the place after it; a method call
+ * evaluates its receiver first and its arguments from left to right
+ * (7.5.1). Where that can be seen, the index expressions of the receiver
+ * and the index are evaluated first, each into a slot of its own, and the
+ * assignment reads the slots (#2373). It can be seen unless the value is
+ * a literal, or the value, the index and the receiver read only bindings
+ * and fields. (A receiver that starts at a call, which a `shared` handle
+ * returned by a function allows, is still evaluated after the value.) */
+static bool set_operand_constant(const IronHIR_Expr *e) {
+    return e && (e->kind == IRON_HIR_EXPR_INT_LIT || e->kind == IRON_HIR_EXPR_FLOAT_LIT ||
+                 e->kind == IRON_HIR_EXPR_STRING_LIT || e->kind == IRON_HIR_EXPR_BOOL_LIT ||
+                 e->kind == IRON_HIR_EXPR_NULL_LIT);
+}
+
+static bool set_operand_quiet(const IronHIR_Expr *e, int depth) {
+    if (!e || depth > 32) return false;
+    if (set_operand_constant(e) || e->kind == IRON_HIR_EXPR_IDENT) return true;
+    if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS)
+        return set_operand_quiet(e->field_access.object, depth + 1);
+    if (e->kind == IRON_HIR_EXPR_INDEX)
+        return set_operand_quiet(e->index.array, depth + 1) &&
+               set_operand_quiet(e->index.index, depth + 1);
+    return false;
+}
+
+static IronHIR_Expr *set_operand_first(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, Iron_Span span) {
+    /* (A number only: a key of a map that owns memory is not kept here.) */
+    if (!e || !e->type || set_operand_constant(e) || !iron_type_is_numeric(e->type)) return e;
+    IronLIR_ValueId v = lower_expr(ctx, e);
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return e;
+    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, e->type, "__set_at", span);
+    iron_lir_store(ctx->current_func, ctx->current_block, slot, v, span);
+    IronHIR_VarId vid = iron_hir_alloc_var(ctx->hir, "__set_at", e->type, false);
+    hmput(ctx->var_alloca_map, vid, slot);
+    return iron_hir_expr_ident(ctx->hir, vid, iron_hir_var_name(ctx->hir, vid), e->type, e->span);
+}
+
+static IronHIR_Expr *set_receiver_first(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, Iron_Span span,
+                                        int depth) {
+    if (!e || depth > 32) return e;
+    if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+        IronHIR_Expr *inner = set_receiver_first(ctx, e->field_access.object, span, depth + 1);
+        if (inner == e->field_access.object) return e;
+        IronHIR_Expr *copy = iron_hir_expr_field_access(ctx->hir, inner, e->field_access.field,
+                                                        e->type, e->span);
+        *copy = *e;
+        copy->field_access.object = inner;
+        return copy;
+    }
+    if (e->kind == IRON_HIR_EXPR_INDEX) {
+        IronHIR_Expr *inner = set_receiver_first(ctx, e->index.array, span, depth + 1);
+        IronHIR_Expr *at = set_operand_first(ctx, e->index.index, span);
+        if (inner == e->index.array && at == e->index.index) return e;
+        IronHIR_Expr *copy = iron_hir_expr_index(ctx->hir, inner, at, e->type, e->span);
+        *copy = *e;
+        copy->index.array = inner;
+        copy->index.index = at;
+        return copy;
+    }
+    return e;
+}
+
 /* Why an operand is kept. HOLD_FOR_CALLEE: only because the function the
  * operation calls, named in HIR_to_LIR_Ctx.hold_callee, may itself change
  * the place the operand was read from; the copy is taken out again when
@@ -8238,8 +8301,18 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                    !iron_type_is_numeric(se) && se->kind != IRON_TYPE_BOOL;
                     if ((is_set || is_setu) && expr->method_call.arg_count == 2 && se &&
                         (inline_elems || se->kind != IRON_TYPE_INTERFACE)) {
-                        IronHIR_Expr *tgt = iron_hir_expr_index(ctx->hir,
-                            expr->method_call.object, expr->method_call.args[0], se, span);
+                        IronHIR_Expr *recv = expr->method_call.object;
+                        IronHIR_Expr *at = expr->method_call.args[0];
+                        IronHIR_Expr *nv = expr->method_call.args[1];
+                        if (!set_operand_constant(nv) &&
+                            !(set_operand_quiet(nv, 0) && set_operand_quiet(at, 0) &&
+                              set_operand_quiet(recv, 0))) {
+                            recv = set_receiver_first(ctx, recv, span, 0);
+                            at = set_operand_first(ctx, at, span);
+                            if (!ctx->current_block || block_is_terminated(ctx->current_block))
+                                return IRON_LIR_VALUE_INVALID;
+                        }
+                        IronHIR_Expr *tgt = iron_hir_expr_index(ctx->hir, recv, at, se, span);
                         tgt->index.unchecked = is_setu && inline_elems;
                         lower_stmt(ctx, iron_hir_stmt_assign(ctx->hir, tgt,
                             expr->method_call.args[1], span));

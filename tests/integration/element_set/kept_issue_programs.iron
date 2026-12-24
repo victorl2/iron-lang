@@ -1,0 +1,58 @@
+-- #2373: the programs of the issue. `set` and `set_unchecked` on an
+-- array of fixed size and a bounded vector released nothing they replaced
+-- (a String, an object whose `drop` block never ran), stored a binding's
+-- bits that the binding then freed (a read of freed memory), and did not
+-- compile for an optional element.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("drop {self.label}") }
+}
+func leaked() {
+    var g: [String; 2] = [name(1), name(2)]
+    g.set(1, name(8))
+    g.set_unchecked(0, name(9))
+    var b: [String; <=4] = [name(1), name(2)]
+    b.set(1, name(10))
+    b.set_unchecked(0, name(11))
+    println("{g[0]} {g[1]} {b[0]} {b[1]}")
+}
+func stored_binding() {
+    var xs: [String; 2] = [name(1), name(2)]
+    var s = name(7)
+    xs.set(0, s)
+    s = name(8)
+    var ys: [String; <=4] = [name(1), name(2)]
+    var t = name(9)
+    ys.set_unchecked(1, t)
+    t = name(10)
+    println("{xs[0]} {s} {ys[1]} {t}")
+}
+func optional() {
+    var xs: [String?; 2] = [name(1), null]
+    xs.set(1, name(7))
+    xs.set(0, null)
+    var ys: [String?; <=3] = [name(1), null]
+    ys.set_unchecked(1, name(8))
+    ys.set_unchecked(0, null)
+    var n = 0
+    for x in xs { if x != null { n += x.len() } }
+    for y in ys { if y != null { n += y.len() } }
+    println("{n}")
+}
+func drops() {
+    var fa: [Res; 2] = [Res(1), Res(2)]
+    fa.set(0, Res(7))
+    fa[1] = Res(8)
+    var bv: [Res; <=4] = [Res(3), Res(4)]
+    bv.set(0, Res(9))
+    bv.set_unchecked(1, Res(10))
+    println("end of drops")
+}
+func main() {
+    leaked()
+    stored_binding()
+    optional()
+    drops()
+}
