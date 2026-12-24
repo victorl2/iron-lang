@@ -3,6 +3,14 @@
 //
 //   amp          on the CPU
 //   amp cuda     on cuda:0 (run by run_ml_tests.sh --gpu)
+//   amp cuda:N   on that device (run by run_frontend.sh --gpu)
+//
+// The models and the inputs are drawn on the CPU and moved, so both sides
+// start from the same bits on any device; the model, the batches, the
+// loss, the gradients, the optimizer's state and the scaler's scale are
+// then all on the device. The scaler's scale and tracker are read out as
+// numbers and the gradient norm is a Float: those lines have no device.
+// The scaler's checkpoint is a file.
 //
 // A seeded model trains with Adam under a Float16 autocast region and an
 // enabled scaler: each step unscales, clips the gradient norm, steps and
@@ -36,6 +44,16 @@ func expect_ok(e: MlError?) {
     }
 }
 
+// Where a printed tensor is: nothing on the CPU, ` device=cuda:0` on a CUDA
+// device, so a line of a GPU run shows that its tensor was there.
+func on(t: Tensor) -> String {
+    val d = t.device()
+    if d.is_cuda() {
+        return " device={d.to_string()}"
+    }
+    return ""
+}
+
 func show(label: String, t: Tensor) {
     var bits: [String] = []
     match t.to_floats() {
@@ -46,7 +64,7 @@ func show(label: String, t: Tensor) {
         }
         MlResult.Err(e) -> bits.push("error")
     }
-    println("{label}: dtype={t.dtype_name()} values=[{" ".join(bits)}]")
+    println("{label}: dtype={t.dtype_name()}{on(t)} values=[{" ".join(bits)}]")
 }
 
 func show_params(label: String, m: MlLayer) {
@@ -94,11 +112,22 @@ func train_step(label: String, net: MlSequential, opt: MlOptimizer, s: MlGradSca
     show_scaler("{label} scaler", s)
 }
 
-func main(args: [String]) {
-    var device = MlDevice.cpu()
+// `cuda` is cuda:0, `cuda:N` that device, anything else the CPU.
+func device_of(args: [String]) -> MlDevice {
     if args.len() > 0 and args[0] == "cuda" {
-        device = MlDevice.cuda(0)
+        return MlDevice.cuda(0)
     }
+    if args.len() > 0 and args[0].starts_with("cuda:") {
+        match args[0].substring(5, args[0].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func main(args: [String]) {
+    val device = device_of(args)
     expect_ok(Ml.set_num_threads(1))
 
     // Float16 with an enabled scaler.

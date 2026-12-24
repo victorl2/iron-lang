@@ -4,6 +4,11 @@
 // leaf's, a removed hook, and custom functions with saved tensors and
 // values, two inputs, needs_input_grad, unmaterialized gradients,
 // non-differentiable outputs and an input changed in place.
+//
+// Usage: function [DEVICE]. DEVICE is cpu (the default) or cuda:N: every
+// tensor is made on it, so the hooks and the functions' forward and
+// backward get device tensors and what they return is on the device.
+// Nothing is drawn at random.
 import ml
 import os
 
@@ -48,9 +53,19 @@ object T {
         }
     }
 
-    static func leaf(xs: [Float]) -> Tensor {
-        val t = T.ok(Ml.from_floats(xs, [xs.len()], MlDevice.cpu()))
+    static func leaf(xs: [Float], dev: MlDevice) -> Tensor {
+        val t = T.ok(Ml.from_floats(xs, [xs.len()], dev))
         return T.ok(t.requires_grad_())
+    }
+
+    // Where a printed tensor is: nothing on the CPU, ` device=cuda:0` on a
+    // CUDA device, so a line of a GPU run shows that its tensor was there.
+    static func on(t: Tensor) -> String {
+        val d = t.device()
+        if d.is_cuda() {
+            return " device={d.to_string()}"
+        }
+        return ""
     }
 
     static func show(label: String, t: Tensor?) {
@@ -71,7 +86,7 @@ object T {
         if t.requires_grad() {
             g = 1
         }
-        println("{label}: grad={g} values=[{" ".join(bits)}]")
+        println("{label}:{T.on(t)} grad={g} values=[{" ".join(bits)}]")
     }
 }
 
@@ -233,9 +248,9 @@ threadsafe object MlDoubleInPlace impl MlFunction {
     }
 }
 
-func hooks() {
+func hooks(dev: MlDevice) {
     println("-- hooks")
-    val x = T.leaf([1.0, 2.0, 3.0])
+    val x = T.leaf([1.0, 2.0, 3.0], dev)
     val y = T.ok(x.mul_tensor(x))
     val h = T.id(y.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
         val r: MlResult[Tensor?] = MlResult.Ok(T.ok(g.mul_scalar(MlScalar.int(2))))
@@ -245,7 +260,7 @@ func hooks() {
     T.must(T.ok(y.sum()).backward())
     T.show("doubled", x.grad())
 
-    val z = T.leaf([1.0, 2.0])
+    val z = T.leaf([1.0, 2.0], dev)
     val k = T.id(z.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
         val r: MlResult[Tensor?] = MlResult.Ok(T.ok(g.add_scalar(MlScalar.int(1))))
         return r
@@ -257,7 +272,7 @@ func hooks() {
     T.must(T.ok(T.ok(z.mul_scalar(MlScalar.int(5))).sum()).backward())
     T.show("removed", z.grad())
 
-    val w = T.leaf([4.0])
+    val w = T.leaf([4.0], dev)
     val keep = T.id(w.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
         val r: MlResult[Tensor?] = MlResult.Ok(null)
         return r
@@ -266,36 +281,36 @@ func hooks() {
     T.show("kept", w.grad())
 }
 
-func functions() {
+func functions(dev: MlDevice) {
     println("-- functions")
-    val x = T.leaf([1.0, 2.0, 3.0])
+    val x = T.leaf([1.0, 2.0, 3.0], dev)
     val ys = T.all(Ml.apply(MlCube(), [x]))
     T.show("cube", ys[0])
     T.must(T.ok(ys[0].sum()).backward())
     T.show("cube grad", x.grad())
     println("cube node: {ys[0].grad_fn_name() != null}")
 
-    val a = T.leaf([1.0, 2.0])
-    val b = T.ok(Ml.from_floats([10.0, 20.0], [2], MlDevice.cpu()))
+    val a = T.leaf([1.0, 2.0], dev)
+    val b = T.ok(Ml.from_floats([10.0, 20.0], [2], dev))
     val s = T.all(Ml.apply(MlScaleAdd(1.5), [a, b]))
     T.show("scale add", s[0])
     T.must(T.ok(s[0].sum()).backward())
     T.show("scale add grad a", a.grad())
     T.show("scale add grad b", b.grad())
 
-    val c = T.leaf([1.0, 2.0])
+    val c = T.leaf([1.0, 2.0], dev)
     val two = T.all(Ml.apply(MlTwoOut(), [c]))
     T.must(T.ok(two[0].sum()).backward())
     T.show("unmaterialized", c.grad())
 
-    val d = T.leaf([-1.0, 2.0])
+    val d = T.leaf([-1.0, 2.0], dev)
     val m = T.all(Ml.apply(MlMasked(), [d]))
     T.show("masked value", m[0])
     T.show("masked mask", m[1])
     T.must(T.ok(m[0].sum()).backward())
     T.show("masked grad", d.grad())
 
-    val e = T.leaf([1.0, 3.0])
+    val e = T.leaf([1.0, 3.0], dev)
     val e2 = T.ok(e.mul_scalar(MlScalar.int(1)))
     val dbl = T.all(Ml.apply(MlDoubleInPlace(), [e2]))
     T.show("in place", dbl[0])
@@ -304,7 +319,18 @@ func functions() {
     T.show("in place grad", e.grad())
 }
 
-func main() {
-    hooks()
-    functions()
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 0 and args[0].starts_with("cuda:") {
+        match args[0].substring(5, args[0].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func main(args: [String]) {
+    val dev = device_of(args)
+    hooks(dev)
+    functions(dev)
 }

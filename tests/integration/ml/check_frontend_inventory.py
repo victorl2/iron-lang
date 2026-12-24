@@ -12,6 +12,11 @@ Checks every row:
     programs under tests/integration/ml, and each Iron name is used by one
     of those programs;
   - `repro` is empty or `repro`.
+  - `cuda` is empty unless the row is `verified`, and then says where the
+    row runs on a CUDA device: `test_ml_frontend_gpu` (one of its evidence
+    programs is under frontend/, takes a device and so runs against its
+    native twin on cuda:0), `test_ml_gpu` (a program of the GPU pass of
+    run_ml_tests.sh uses one of its Iron names), `host` or `none`.
 With --headers (the backend package's libtorch/include), also: the
 nn.module rows are exactly torch::nn::Module and the modules the headers
 declare (TORCH_MODULE and ModuleHolder classes), and the optim rows list
@@ -26,7 +31,8 @@ import sys
 
 STATUSES = ("verified", "implemented", "missing", "operators", "unavailable", "outside")
 BOUND = ("verified", "implemented")
-COLUMNS = ["surface", "upstream", "iron", "status", "evidence", "repro", "notes"]
+COLUMNS = ["surface", "upstream", "iron", "status", "evidence", "repro", "notes", "cuda"]
+CUDA = ("test_ml_frontend_gpu", "test_ml_gpu", "host", "none")
 
 
 def stdlib_names(src):
@@ -99,6 +105,27 @@ def header_lists(inc):
     return modules, optim
 
 
+_gpu_pass = None
+
+
+def gpu_pass_sources(ml, problems):
+    """The text of every program the GPU pass of run_ml_tests.sh builds."""
+    global _gpu_pass
+    if _gpu_pass is None:
+        script = open(os.path.join(ml, "run_ml_tests.sh"), encoding="utf-8").read()
+        branch = script[script.index("\n--gpu)"):]
+        progs = set(re.findall(r'build \w+ "\$HERE/([\w/]+)\.iron"', branch))
+        # The functions the pass calls build their own programs.
+        for func in re.findall(r"^\s+(\w+) cuda\b", branch, re.M):
+            m = re.search(r"^" + func + r"\(\) \{\n(.*?)^\}", script, re.M | re.S)
+            if m:
+                progs.update(re.findall(r'build \w+ "\$HERE/([\w/]+)\.iron"', m.group(1)))
+        if not progs:
+            problems.append("run_ml_tests.sh: no program found in the --gpu pass")
+        _gpu_pass = "".join(open(os.path.join(ml, p + ".iron"), encoding="utf-8").read() for p in sorted(progs))
+    return _gpu_pass
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
@@ -165,6 +192,25 @@ def main():
                     problems.append(f"{where}: {name} is not used by {' '.join(ev[1:])}")
         elif row["evidence"]:
             problems.append(f"{where}: {st} with evidence {row['evidence']!r}")
+        cuda = row["cuda"]
+        if st != "verified":
+            if cuda:
+                problems.append(f"{where}: {st} with cuda {cuda!r}")
+        elif cuda not in CUDA:
+            problems.append(f"{where}: cuda is {cuda!r}, not one of {', '.join(CUDA)}")
+        elif cuda == "test_ml_frontend_gpu":
+            progs = [e for e in row["evidence"].split()[1:] if e.startswith("frontend/")]
+            ok = False
+            for prog in progs:
+                p = os.path.join(ml, prog + ".iron")
+                if os.path.isfile(p) and "cuda" in open(p, encoding="utf-8").read():
+                    ok = True
+            if not ok:
+                problems.append(f"{where}: cuda is test_ml_frontend_gpu and no evidence program under frontend/ takes a device")
+        elif cuda == "test_ml_gpu":
+            text = gpu_pass_sources(ml, problems)
+            if not any(re.search(r"\b" + re.escape(name.split(".")[-1]) + r"\b", text) for name in listed):
+                problems.append(f"{where}: cuda is test_ml_gpu and no program of the GPU pass uses {row['iron']}")
 
     if inc:
         modules, optim = header_lists(inc)
@@ -184,6 +230,11 @@ def main():
     for surface in sorted(counts):
         parts = ", ".join(f"{s} {counts[surface][s]}" for s in STATUSES if s in counts[surface])
         print(f"{surface}: {parts}")
+    on_cuda = {}
+    for r in rows:
+        if r["status"] == "verified":
+            on_cuda[r.get("cuda", "")] = on_cuda.get(r.get("cuda", ""), 0) + 1
+    print("verified rows on cuda:0: " + ", ".join(f"{k} {on_cuda.get(k, 0)}" for k in CUDA))
     open_repro = [r for r in rows if r["repro"] == "repro" and r["status"] != "verified"]
     if open_repro:
         print("repro rows not verified:")

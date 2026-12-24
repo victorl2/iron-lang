@@ -1,7 +1,7 @@
 #!/bin/sh
 # run_parity.sh -- compare the generated ml operators with native C++ (#1100).
 #
-#   run_parity.sh IRON SRC_DIR [--gpu] [--asan]
+#   run_parity.sh IRON SRC_DIR [--gpu] [--asan|--tsan]
 #
 # Builds parity.iron with `iron build` and parity_ref.cpp with the C++
 # compiler against the LibTorch of the same backend package,
@@ -10,7 +10,7 @@
 # offsets, element types, devices, requires_grad, aliasing, the bits of
 # every value, changed inputs, gradients, error classes and messages) must
 # be the same. Writes the per-case verdicts to
-# $IRON_ML_PARITY_EVIDENCE.<cpu|cuda>[-asan].txt (default: a temporary
+# $IRON_ML_PARITY_EVIDENCE.<cpu|cuda>[-asan|-tsan].txt (default: a temporary
 # file) as `ok|FAIL <index> <case> <overload>`, and both outputs next to it
 # (.iron.out, .ref.out).
 # Exit 77 (skipped) without a backend package or a C++ compiler,
@@ -22,11 +22,13 @@ SRC=$2
 shift 2
 GPU=0
 ASAN=0
+TSAN=0
 for a in "$@"; do
     case "$a" in
         --gpu) GPU=1 ;;
         --asan) ASAN=1 ;;
-        *) echo "usage: run_parity.sh IRON SRC_DIR [--gpu] [--asan]" >&2; exit 2 ;;
+        --tsan) TSAN=1 ;;
+        *) echo "usage: run_parity.sh IRON SRC_DIR [--gpu] [--asan|--tsan]" >&2; exit 2 ;;
     esac
 done
 HERE="$SRC/tests/integration/ml/parity"
@@ -72,6 +74,16 @@ if [ $ASAN = 1 ]; then
     IRON_CFLAGS="-fsanitize=address -fno-omit-frame-pointer -g"
     export IRON_CFLAGS
 fi
+# With --tsan the Iron side is built with ThreadSanitizer (#2812). LibTorch
+# is not instrumented: on a CUDA device its autograd engine runs backward
+# on a device thread, and the suppressions are those of the GPU programs
+# (gpu/tsan_libtorch.supp). A report makes the program exit with 66, which
+# fails the test.
+if [ $TSAN = 1 ]; then
+    IRON_CFLAGS="-fsanitize=thread -g"
+    TSAN_OPTIONS="suppressions=$SRC/tests/integration/ml/gpu/tsan_libtorch.supp:print_suppressions=0"
+    export IRON_CFLAGS TSAN_OPTIONS
+fi
 # One intra-op thread on both sides: the same reduction order.
 OMP_NUM_THREADS=1
 export OMP_NUM_THREADS
@@ -108,7 +120,7 @@ if iron_rc_enabled && [ -n "$root" ]; then
     ref_digest=$(iron_rc_digest "ml parity native side" "file:$HERE/parity_ref.cpp" \
         "file:$root/manifest.txt" "text:$root" "text:$(iron_rc_cxx)" "text:$ref_flags") || ref_digest=
     if [ $GPU = 0 ] && [ -z "${IRON_ML_PARITY_EVIDENCE:-}" ] && [ -n "$ref_digest" ]; then
-        rc_dir=$(iron_rc_dir "$(iron_rc_inputs "ml parity asan=$ASAN" "file:$0" \
+        rc_dir=$(iron_rc_dir "$(iron_rc_inputs "ml parity asan=$ASAN tsan=$TSAN" "file:$0" \
             "file:$SRC/tests/support/result_cache.sh" "file:$HERE/parity.iron" \
             "text:$ref_digest" "text:$(iron_rc_cpu)")") || rc_dir=
     fi
@@ -157,9 +169,10 @@ export IRON_ML_PARITY_DEVICE
 # linalg call by name, found through its own run path, and
 # AddressSanitizer's dlopen makes the search start from the program, whose
 # run path names the bridge only. Without this the 76 linalg cases fail on
-# cuda:0 with "Error in dlopen: libtorch_cuda_linalg.so" (#2451).
+# cuda:0 with "Error in dlopen: libtorch_cuda_linalg.so" (#2451). The same
+# holds for ThreadSanitizer's dlopen.
 iron_libs=${LD_LIBRARY_PATH:-}
-[ $ASAN = 1 ] && iron_libs="$L/lib${iron_libs:+:$iron_libs}"
+[ $ASAN = 1 ] || [ $TSAN = 1 ] && iron_libs="$L/lib${iron_libs:+:$iron_libs}"
 (cd / && LD_LIBRARY_PATH="$iron_libs" ASAN_OPTIONS=detect_leaks=1:protect_shadow_gap=0 "$WORK/parity") >"$WORK/iron.out" 2>"$WORK/iron.err"
 irc=$?
 (cd / && "$WORK/parity_ref") >"$WORK/ref.out" 2>"$WORK/ref.err"
@@ -172,6 +185,7 @@ fi
 # One evidence file per device and sanitizer, so parallel runs do not mix.
 suffix=$IRON_ML_PARITY_DEVICE
 [ $ASAN = 1 ] && suffix="$suffix-asan"
+[ $TSAN = 1 ] && suffix="$suffix-tsan"
 evidence=${IRON_ML_PARITY_EVIDENCE:-$WORK/evidence}.$suffix.txt
 # Split both outputs into cases and compare each case's lines.
 awk -v ev="$evidence" '

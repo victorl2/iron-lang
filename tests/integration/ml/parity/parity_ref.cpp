@@ -33639,6 +33639,1008 @@ static void case_2215(const at::Device &dev) {
     }
 }
 
+static void case_2216(const at::Device &dev) {
+    begin(2216, "zeros_dev", "zeros");
+    std::vector<c10::SymInt> a_size = {c10::SymInt(2), c10::SymInt(3)};
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::zeros::call(c10::SymIntArrayRef(a_size), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2217(const at::Device &dev) {
+    begin(2217, "zeros_dtype_dev", "zeros");
+    std::vector<c10::SymInt> a_size = {c10::SymInt(2), c10::SymInt(3)};
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::zeros::call(c10::SymIntArrayRef(a_size), std::optional<at::ScalarType>(at::kInt), std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2218(const at::Device &dev) {
+    begin(2218, "full_dev", "full");
+    std::vector<c10::SymInt> a_size = {c10::SymInt(2), c10::SymInt(2)};
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::full::call(c10::SymIntArrayRef(a_size), at::Scalar(double(2.5)), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2219(const at::Device &dev) {
+    begin(2219, "arange_dev", "arange.start_step");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::arange_start_step::call(at::Scalar(int64_t(1)), at::Scalar(int64_t(10)), at::Scalar(int64_t(3)), std::optional<at::ScalarType>(at::kLong), std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2220(const at::Device &dev) {
+    begin(2220, "linspace_dev", "linspace");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::linspace::call(at::Scalar(double(0.0)), at::Scalar(double(1.0)), int64_t(5), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2221(const at::Device &dev) {
+    begin(2221, "eye_dev", "eye.m");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::eye_m::call(c10::SymInt(int64_t(2)), c10::SymInt(int64_t(3)), std::optional<at::ScalarType>(at::kDouble), std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2222(const at::Device &dev) {
+    begin(2222, "zeros_like_dev", "zeros_like");
+    at::Tensor a_self = mk("f32", {2, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::zeros_like::call(a_self, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2223(const at::Device &dev) {
+    begin(2223, "auto_arange_dev", "arange");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::arange::call(at::Scalar(int64_t(3)), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2224(const at::Device &dev) {
+    begin(2224, "auto_arange_start_dev", "arange.start");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::arange_start::call(at::Scalar(int64_t(0)), at::Scalar(int64_t(3)), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2225(const at::Device &dev) {
+    begin(2225, "auto_bartlett_window_dev", "bartlett_window");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::bartlett_window::call(int64_t(3), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2226(const at::Device &dev) {
+    begin(2226, "auto_bartlett_window_periodic_dev", "bartlett_window.periodic");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::bartlett_window_periodic::call(int64_t(3), false, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2227(const at::Device &dev) {
+    begin(2227, "auto_blackman_window_dev", "blackman_window");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::blackman_window::call(int64_t(3), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2228(const at::Device &dev) {
+    begin(2228, "auto_blackman_window_periodic_dev", "blackman_window.periodic");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::blackman_window_periodic::call(int64_t(3), false, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2229(const at::Device &dev) {
+    begin(2229, "auto_eye_dev", "eye");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::eye::call(c10::SymInt(int64_t(3)), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2230(const at::Device &dev) {
+    begin(2230, "auto_fft_fftfreq_dev", "fft_fftfreq");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::fft_fftfreq::call(int64_t(3), 1.0, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2231(const at::Device &dev) {
+    begin(2231, "auto_fft_rfftfreq_dev", "fft_rfftfreq");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::fft_rfftfreq::call(int64_t(3), 1.0, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2232(const at::Device &dev) {
+    begin(2232, "auto_from_file_dev", "from_file");
+    std::string a_filename = "none";
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::from_file::call(c10::string_view(a_filename), std::nullopt, std::optional<int64_t>(int64_t(0)), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2233(const at::Device &dev) {
+    begin(2233, "auto_full_like_dev", "full_like");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::full_like::call(a_self, at::Scalar(double(0.5)), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2234(const at::Device &dev) {
+    begin(2234, "auto_hamming_window_dev", "hamming_window");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::hamming_window::call(int64_t(3), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2235(const at::Device &dev) {
+    begin(2235, "auto_hamming_window_periodic_dev", "hamming_window.periodic");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::hamming_window_periodic::call(int64_t(3), false, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2236(const at::Device &dev) {
+    begin(2236, "auto_hamming_window_periodic_alpha_dev", "hamming_window.periodic_alpha");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::hamming_window_periodic_alpha::call(int64_t(3), false, 0.5, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2237(const at::Device &dev) {
+    begin(2237, "auto_hamming_window_periodic_alpha_beta_dev", "hamming_window.periodic_alpha_beta");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::hamming_window_periodic_alpha_beta::call(int64_t(3), false, 0.5, 0.5, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2238(const at::Device &dev) {
+    begin(2238, "auto_hann_window_dev", "hann_window");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::hann_window::call(int64_t(3), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2239(const at::Device &dev) {
+    begin(2239, "auto_hann_window_periodic_dev", "hann_window.periodic");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::hann_window_periodic::call(int64_t(3), false, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2240(const at::Device &dev) {
+    begin(2240, "auto_is_pinned_dev", "is_pinned");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_pinned::call(a_self, std::optional<at::Device>(dev))) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2241(const at::Device &dev) {
+    begin(2241, "auto_kaiser_window_dev", "kaiser_window");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::kaiser_window::call(int64_t(3), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2242(const at::Device &dev) {
+    begin(2242, "auto_kaiser_window_beta_dev", "kaiser_window.beta");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::kaiser_window_beta::call(int64_t(3), false, 0.5, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2243(const at::Device &dev) {
+    begin(2243, "auto_kaiser_window_periodic_dev", "kaiser_window.periodic");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::kaiser_window_periodic::call(int64_t(3), false, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2244(const at::Device &dev) {
+    begin(2244, "auto_linspace_Scalar_Tensor_dev", "linspace.Scalar_Tensor");
+    at::Tensor a_end = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_end};
+    std::vector<std::string> names = {"end"};
+    try {
+        at::Tensor r0 = at::_ops::linspace_Scalar_Tensor::call(at::Scalar(int64_t(0)), a_end, int64_t(3), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2245(const at::Device &dev) {
+    begin(2245, "auto_linspace_Tensor_Scalar_dev", "linspace.Tensor_Scalar");
+    at::Tensor a_start = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_start};
+    std::vector<std::string> names = {"start"};
+    try {
+        at::Tensor r0 = at::_ops::linspace_Tensor_Scalar::call(a_start, at::Scalar(int64_t(3)), int64_t(3), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2246(const at::Device &dev) {
+    begin(2246, "auto_linspace_Tensor_Tensor_dev", "linspace.Tensor_Tensor");
+    at::Tensor a_start = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_start, a_end};
+    std::vector<std::string> names = {"start", "end"};
+    try {
+        at::Tensor r0 = at::_ops::linspace_Tensor_Tensor::call(a_start, a_end, int64_t(3), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2247(const at::Device &dev) {
+    begin(2247, "auto_logspace_dev", "logspace");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::logspace::call(at::Scalar(int64_t(0)), at::Scalar(int64_t(3)), int64_t(3), 10.0, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2248(const at::Device &dev) {
+    begin(2248, "auto_logspace_Scalar_Tensor_dev", "logspace.Scalar_Tensor");
+    at::Tensor a_end = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_end};
+    std::vector<std::string> names = {"end"};
+    try {
+        at::Tensor r0 = at::_ops::logspace_Scalar_Tensor::call(at::Scalar(int64_t(0)), a_end, int64_t(3), 10.0, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2249(const at::Device &dev) {
+    begin(2249, "auto_logspace_Tensor_Scalar_dev", "logspace.Tensor_Scalar");
+    at::Tensor a_start = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_start};
+    std::vector<std::string> names = {"start"};
+    try {
+        at::Tensor r0 = at::_ops::logspace_Tensor_Scalar::call(a_start, at::Scalar(int64_t(3)), int64_t(3), 10.0, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2250(const at::Device &dev) {
+    begin(2250, "auto_logspace_Tensor_Tensor_dev", "logspace.Tensor_Tensor");
+    at::Tensor a_start = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_start, a_end};
+    std::vector<std::string> names = {"start", "end"};
+    try {
+        at::Tensor r0 = at::_ops::logspace_Tensor_Tensor::call(a_start, a_end, int64_t(3), 10.0, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2251(const at::Device &dev) {
+    begin(2251, "auto_new_full_dev", "new_full");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<c10::SymInt> a_size = {c10::SymInt(3), c10::SymInt(3)};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::new_full::call(a_self, c10::SymIntArrayRef(a_size), at::Scalar(double(0.5)), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2252(const at::Device &dev) {
+    begin(2252, "auto_new_ones_dev", "new_ones");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<c10::SymInt> a_size = {c10::SymInt(3), c10::SymInt(3)};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::new_ones::call(a_self, c10::SymIntArrayRef(a_size), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2253(const at::Device &dev) {
+    begin(2253, "auto_new_zeros_dev", "new_zeros");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<c10::SymInt> a_size = {c10::SymInt(3), c10::SymInt(3)};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::new_zeros::call(a_self, c10::SymIntArrayRef(a_size), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2254(const at::Device &dev) {
+    begin(2254, "auto_normal_float_float_dev", "normal.float_float");
+    std::vector<c10::SymInt> a_size = {c10::SymInt(3), c10::SymInt(3)};
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::normal_float_float::call(0.5, 0.5, c10::SymIntArrayRef(a_size), std::nullopt, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2255(const at::Device &dev) {
+    begin(2255, "auto_ones_like_dev", "ones_like");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::ones_like::call(a_self, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2256(const at::Device &dev) {
+    begin(2256, "auto_pin_memory_dev", "pin_memory");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::pin_memory::call(a_self, std::optional<at::Device>(dev));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2257(const at::Device &dev) {
+    begin(2257, "auto_rand_dev", "rand");
+    std::vector<c10::SymInt> a_size = {c10::SymInt(3), c10::SymInt(3)};
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::rand::call(c10::SymIntArrayRef(a_size), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2258(const at::Device &dev) {
+    begin(2258, "auto_rand_like_dev", "rand_like");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::rand_like::call(a_self, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2259(const at::Device &dev) {
+    begin(2259, "auto_rand_like_generator_dev", "rand_like.generator");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Generator a_generator = make_gen(1, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::rand_like_generator::call(a_self, std::optional<at::Generator>(a_generator), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2260(const at::Device &dev) {
+    begin(2260, "auto_randint_dev", "randint");
+    std::vector<c10::SymInt> a_size = {c10::SymInt(3), c10::SymInt(3)};
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::randint::call(c10::SymInt(int64_t(3)), c10::SymIntArrayRef(a_size), std::optional<at::ScalarType>(at::kLong), std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2261(const at::Device &dev) {
+    begin(2261, "auto_randint_generator_dev", "randint.generator");
+    std::vector<c10::SymInt> a_size = {c10::SymInt(3), c10::SymInt(3)};
+    at::Generator a_generator = make_gen(1, dev);
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::randint_generator::call(c10::SymInt(int64_t(3)), c10::SymIntArrayRef(a_size), std::optional<at::Generator>(a_generator), std::optional<at::ScalarType>(at::kLong), std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2262(const at::Device &dev) {
+    begin(2262, "auto_randint_low_dev", "randint.low");
+    std::vector<c10::SymInt> a_size = {c10::SymInt(3), c10::SymInt(3)};
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::randint_low::call(c10::SymInt(int64_t(1)), c10::SymInt(int64_t(3)), c10::SymIntArrayRef(a_size), std::optional<at::ScalarType>(at::kLong), std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2263(const at::Device &dev) {
+    begin(2263, "auto_randint_like_dev", "randint_like");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::randint_like::call(a_self, c10::SymInt(int64_t(3)), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2264(const at::Device &dev) {
+    begin(2264, "auto_randint_like_Tensor_dev", "randint_like.Tensor");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_high = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_high};
+    std::vector<std::string> names = {"self", "high"};
+    try {
+        at::Tensor r0 = at::_ops::randint_like_Tensor::call(a_self, a_high, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2265(const at::Device &dev) {
+    begin(2265, "auto_randint_like_Tensor_generator_dev", "randint_like.Tensor_generator");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_high = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Generator a_generator = make_gen(1, dev);
+    std::vector<at::Tensor> ins = {a_self, a_high};
+    std::vector<std::string> names = {"self", "high"};
+    try {
+        at::Tensor r0 = at::_ops::randint_like_Tensor_generator::call(a_self, a_high, std::optional<at::Generator>(a_generator), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2266(const at::Device &dev) {
+    begin(2266, "auto_randint_like_generator_dev", "randint_like.generator");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Generator a_generator = make_gen(1, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::randint_like_generator::call(a_self, c10::SymInt(int64_t(3)), std::optional<at::Generator>(a_generator), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2267(const at::Device &dev) {
+    begin(2267, "auto_randint_like_low_dtype_dev", "randint_like.low_dtype");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::randint_like_low_dtype::call(a_self, c10::SymInt(int64_t(1)), c10::SymInt(int64_t(3)), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2268(const at::Device &dev) {
+    begin(2268, "auto_randint_like_low_generator_dtype_dev", "randint_like.low_generator_dtype");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Generator a_generator = make_gen(1, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::randint_like_low_generator_dtype::call(a_self, c10::SymInt(int64_t(1)), c10::SymInt(int64_t(3)), std::optional<at::Generator>(a_generator), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2269(const at::Device &dev) {
+    begin(2269, "auto_randn_generator_dev", "randn.generator");
+    std::vector<c10::SymInt> a_size = {c10::SymInt(3), c10::SymInt(3)};
+    at::Generator a_generator = make_gen(1, dev);
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::randn_generator::call(c10::SymIntArrayRef(a_size), std::optional<at::Generator>(a_generator), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2270(const at::Device &dev) {
+    begin(2270, "auto_randn_like_dev", "randn_like");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::randn_like::call(a_self, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2271(const at::Device &dev) {
+    begin(2271, "auto_randn_like_generator_dev", "randn_like.generator");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Generator a_generator = make_gen(1, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::randn_like_generator::call(a_self, std::optional<at::Generator>(a_generator), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2272(const at::Device &dev) {
+    begin(2272, "auto_randperm_generator_dev", "randperm.generator");
+    at::Generator a_generator = make_gen(1, dev);
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::randperm_generator::call(c10::SymInt(int64_t(3)), std::optional<at::Generator>(a_generator), std::optional<at::ScalarType>(at::kLong), std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2273(const at::Device &dev) {
+    begin(2273, "auto_range_dev", "range");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::range::call(at::Scalar(int64_t(0)), at::Scalar(int64_t(3)), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2274(const at::Device &dev) {
+    begin(2274, "auto_range_step_dev", "range.step");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::range_step::call(at::Scalar(int64_t(0)), at::Scalar(int64_t(3)), at::Scalar(int64_t(1)), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2275(const at::Device &dev) {
+    begin(2275, "auto_scalar_tensor_dev", "scalar_tensor");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::scalar_tensor::call(at::Scalar(double(0.5)), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2276(const at::Device &dev) {
+    begin(2276, "auto_sparse_bsc_tensor_ccol_row_value_dev", "sparse_bsc_tensor.ccol_row_value");
+    at::Tensor a_ccol_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_row_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_ccol_indices, a_row_indices, a_values};
+    std::vector<std::string> names = {"ccol_indices", "row_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_bsc_tensor_ccol_row_value::call(a_ccol_indices, a_row_indices, a_values, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2277(const at::Device &dev) {
+    begin(2277, "auto_sparse_bsc_tensor_ccol_row_value_size_dev", "sparse_bsc_tensor.ccol_row_value_size");
+    at::Tensor a_ccol_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_row_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<int64_t> a_size = {3, 3};
+    std::vector<at::Tensor> ins = {a_ccol_indices, a_row_indices, a_values};
+    std::vector<std::string> names = {"ccol_indices", "row_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_bsc_tensor_ccol_row_value_size::call(a_ccol_indices, a_row_indices, a_values, at::IntArrayRef(a_size), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2278(const at::Device &dev) {
+    begin(2278, "auto_sparse_bsr_tensor_crow_col_value_dev", "sparse_bsr_tensor.crow_col_value");
+    at::Tensor a_crow_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_col_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_crow_indices, a_col_indices, a_values};
+    std::vector<std::string> names = {"crow_indices", "col_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_bsr_tensor_crow_col_value::call(a_crow_indices, a_col_indices, a_values, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2279(const at::Device &dev) {
+    begin(2279, "auto_sparse_bsr_tensor_crow_col_value_size_dev", "sparse_bsr_tensor.crow_col_value_size");
+    at::Tensor a_crow_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_col_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<int64_t> a_size = {3, 3};
+    std::vector<at::Tensor> ins = {a_crow_indices, a_col_indices, a_values};
+    std::vector<std::string> names = {"crow_indices", "col_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_bsr_tensor_crow_col_value_size::call(a_crow_indices, a_col_indices, a_values, at::IntArrayRef(a_size), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2280(const at::Device &dev) {
+    begin(2280, "auto_sparse_compressed_tensor_comp_plain_value_dev", "sparse_compressed_tensor.comp_plain_value");
+    at::Tensor a_compressed_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_plain_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_compressed_indices, a_plain_indices, a_values};
+    std::vector<std::string> names = {"compressed_indices", "plain_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_compressed_tensor_comp_plain_value::call(a_compressed_indices, a_plain_indices, a_values, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2281(const at::Device &dev) {
+    begin(2281, "auto_sparse_compressed_tensor_comp_plain_value_size_dev", "sparse_compressed_tensor.comp_plain_value_size");
+    at::Tensor a_compressed_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_plain_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<c10::SymInt> a_size = {c10::SymInt(3), c10::SymInt(3)};
+    std::vector<at::Tensor> ins = {a_compressed_indices, a_plain_indices, a_values};
+    std::vector<std::string> names = {"compressed_indices", "plain_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_compressed_tensor_comp_plain_value_size::call(a_compressed_indices, a_plain_indices, a_values, c10::SymIntArrayRef(a_size), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2282(const at::Device &dev) {
+    begin(2282, "auto_sparse_coo_tensor_indices_dev", "sparse_coo_tensor.indices");
+    at::Tensor a_indices = mk("x64", {3}, 1, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_indices, a_values};
+    std::vector<std::string> names = {"indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_coo_tensor_indices::call(a_indices, a_values, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2283(const at::Device &dev) {
+    begin(2283, "auto_sparse_coo_tensor_indices_size_dev", "sparse_coo_tensor.indices_size");
+    at::Tensor a_indices = mk("x64", {3}, 1, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<int64_t> a_size = {3, 3};
+    std::vector<at::Tensor> ins = {a_indices, a_values};
+    std::vector<std::string> names = {"indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_coo_tensor_indices_size::call(a_indices, a_values, at::IntArrayRef(a_size), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2284(const at::Device &dev) {
+    begin(2284, "auto_sparse_coo_tensor_size_dev", "sparse_coo_tensor.size");
+    std::vector<int64_t> a_size = {3, 3};
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::sparse_coo_tensor_size::call(at::IntArrayRef(a_size), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2285(const at::Device &dev) {
+    begin(2285, "auto_sparse_csc_tensor_ccol_row_value_dev", "sparse_csc_tensor.ccol_row_value");
+    at::Tensor a_ccol_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_row_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_ccol_indices, a_row_indices, a_values};
+    std::vector<std::string> names = {"ccol_indices", "row_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_csc_tensor_ccol_row_value::call(a_ccol_indices, a_row_indices, a_values, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2286(const at::Device &dev) {
+    begin(2286, "auto_sparse_csc_tensor_ccol_row_value_size_dev", "sparse_csc_tensor.ccol_row_value_size");
+    at::Tensor a_ccol_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_row_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<int64_t> a_size = {3, 3};
+    std::vector<at::Tensor> ins = {a_ccol_indices, a_row_indices, a_values};
+    std::vector<std::string> names = {"ccol_indices", "row_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_csc_tensor_ccol_row_value_size::call(a_ccol_indices, a_row_indices, a_values, at::IntArrayRef(a_size), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2287(const at::Device &dev) {
+    begin(2287, "auto_sparse_csr_tensor_crow_col_value_dev", "sparse_csr_tensor.crow_col_value");
+    at::Tensor a_crow_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_col_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<at::Tensor> ins = {a_crow_indices, a_col_indices, a_values};
+    std::vector<std::string> names = {"crow_indices", "col_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_csr_tensor_crow_col_value::call(a_crow_indices, a_col_indices, a_values, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2288(const at::Device &dev) {
+    begin(2288, "auto_sparse_csr_tensor_crow_col_value_size_dev", "sparse_csr_tensor.crow_col_value_size");
+    at::Tensor a_crow_indices = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_col_indices = mk("u64", {3, 3}, 2, false, false, dev);
+    at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
+    std::vector<int64_t> a_size = {3, 3};
+    std::vector<at::Tensor> ins = {a_crow_indices, a_col_indices, a_values};
+    std::vector<std::string> names = {"crow_indices", "col_indices", "values"};
+    try {
+        at::Tensor r0 = at::_ops::sparse_csr_tensor_crow_col_value_size::call(a_crow_indices, a_col_indices, a_values, at::IntArrayRef(a_size), std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::optional<bool>(false));
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2289(const at::Device &dev) {
+    begin(2289, "auto_to_dtype_layout_dev", "to.dtype_layout");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        at::Tensor r0 = at::_ops::to_dtype_layout::call(a_self, std::nullopt, std::nullopt, std::optional<at::Device>(dev), std::nullopt, false, false, std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2290(const at::Device &dev) {
+    begin(2290, "auto_tril_indices_dev", "tril_indices");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::tril_indices::call(int64_t(1), int64_t(1), int64_t(0), std::optional<at::ScalarType>(at::kLong), std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_2291(const at::Device &dev) {
+    begin(2291, "auto_triu_indices_dev", "triu_indices");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        at::Tensor r0 = at::_ops::triu_indices::call(int64_t(1), int64_t(1), int64_t(0), std::optional<at::ScalarType>(at::kLong), std::nullopt, std::optional<at::Device>(dev), std::nullopt);
+        show_tensor("r0", r0, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
 int main() {
     at::Device dev = test_device();
     std::printf("device %s\n", device_name(dev).c_str());
@@ -35857,6 +36859,82 @@ int main() {
     case_2213(dev);
     case_2214(dev);
     case_2215(dev);
+    case_2216(dev);
+    case_2217(dev);
+    case_2218(dev);
+    case_2219(dev);
+    case_2220(dev);
+    case_2221(dev);
+    case_2222(dev);
+    case_2223(dev);
+    case_2224(dev);
+    case_2225(dev);
+    case_2226(dev);
+    case_2227(dev);
+    case_2228(dev);
+    case_2229(dev);
+    case_2230(dev);
+    case_2231(dev);
+    case_2232(dev);
+    case_2233(dev);
+    case_2234(dev);
+    case_2235(dev);
+    case_2236(dev);
+    case_2237(dev);
+    case_2238(dev);
+    case_2239(dev);
+    case_2240(dev);
+    case_2241(dev);
+    case_2242(dev);
+    case_2243(dev);
+    case_2244(dev);
+    case_2245(dev);
+    case_2246(dev);
+    case_2247(dev);
+    case_2248(dev);
+    case_2249(dev);
+    case_2250(dev);
+    case_2251(dev);
+    case_2252(dev);
+    case_2253(dev);
+    case_2254(dev);
+    case_2255(dev);
+    case_2256(dev);
+    case_2257(dev);
+    case_2258(dev);
+    case_2259(dev);
+    case_2260(dev);
+    case_2261(dev);
+    case_2262(dev);
+    case_2263(dev);
+    case_2264(dev);
+    case_2265(dev);
+    case_2266(dev);
+    case_2267(dev);
+    case_2268(dev);
+    case_2269(dev);
+    case_2270(dev);
+    case_2271(dev);
+    case_2272(dev);
+    case_2273(dev);
+    case_2274(dev);
+    case_2275(dev);
+    case_2276(dev);
+    case_2277(dev);
+    case_2278(dev);
+    case_2279(dev);
+    case_2280(dev);
+    case_2281(dev);
+    case_2282(dev);
+    case_2283(dev);
+    case_2284(dev);
+    case_2285(dev);
+    case_2286(dev);
+    case_2287(dev);
+    case_2288(dev);
+    case_2289(dev);
+    case_2290(dev);
+    case_2291(dev);
     std::printf("live tensors at exit: 0\n");
     return 0;
 }

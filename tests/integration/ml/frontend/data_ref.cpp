@@ -1,7 +1,8 @@
 // data_ref.cpp -- the native C++ side of data.iron (#1100, slice 3d): the
 // same samplers, loaders, MNIST files and sampler checkpoint through
-// LibTorch's C++ API, printed the same way.
-#include <torch/torch.h>
+// LibTorch's C++ API, printed the same way. The device is the third
+// argument, and the same things run on it and stay on the CPU as there.
+#include "ref_cuda.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -26,13 +27,14 @@ static void show(const std::string &label, const torch::Tensor &t) {
         sizes += std::to_string(t.sizes()[i]);
     }
     std::string vals;
-    torch::Tensor c = t.detach().to(torch::kDouble).contiguous();
+    // Read on the CPU: the values of a device tensor are copied back first.
+    torch::Tensor c = t.detach().cpu().to(torch::kDouble).contiguous();
     for (int64_t i = 0; i < c.numel(); i++) {
         if (i) vals += " ";
         vals += std::to_string(bits(c.data_ptr<double>()[i]));
     }
-    std::printf("%s: dtype=%s sizes=[%s] values=[%s]\n", label.c_str(),
-                c10::toString(t.scalar_type()), sizes.c_str(), vals.c_str());
+    std::printf("%s: dtype=%s%s sizes=[%s] values=[%s]\n", label.c_str(),
+                c10::toString(t.scalar_type()), iron_ref::on(t).c_str(), sizes.c_str(), vals.c_str());
 }
 
 template <typename S>
@@ -49,13 +51,13 @@ static void drain(const std::string &label, S &s, size_t batch) {
 
 struct Pairs : d::datasets::Dataset<Pairs> {
     torch::Tensor x, y;
-    Pairs() {
+    explicit Pairs(const torch::Device &dev) {
         std::vector<float> xs;
         for (int i = 0; i < 40; i++) xs.push_back(static_cast<float>(i) * 0.25f);
         std::vector<int64_t> ys;
         for (int i = 0; i < 10; i++) ys.push_back(i % 3);
-        x = torch::tensor(xs).reshape({10, 1, 2, 2});
-        y = torch::tensor(ys);
+        x = torch::tensor(xs).reshape({10, 1, 2, 2}).to(dev);
+        y = torch::tensor(ys).to(dev);
     }
     d::Example<> get(size_t i) override { return {x[i], y[i]}; }
     std::optional<size_t> size() const override { return 10; }
@@ -89,30 +91,33 @@ static void samplers() {
     drain("distributed sequential", ds, 2);
 }
 
-static void loaders() {
+static void loaders(const torch::Device &dev) {
     torch::manual_seed(1);
     {
-        auto normalized = Pairs().map(d::transforms::Normalize<>(0.5, 2.0)).map(d::transforms::Stack<>());
+        // The worker threads read a dataset in host memory; each batch is
+        // moved as a training loop moves it.
+        auto normalized = Pairs(torch::kCPU).map(d::transforms::Normalize<>(0.5, 2.0)).map(d::transforms::Stack<>());
         auto loader = d::make_data_loader(std::move(normalized), d::samplers::RandomSampler(10),
                                           d::DataLoaderOptions().batch_size(3).workers(2).drop_last(true));
         for (int epoch = 0; epoch < 2; epoch++) {
             int k = 0;
             for (auto &b : *loader) {
                 std::string label = "epoch " + std::to_string(epoch) + " batch " + std::to_string(k);
-                show(label + " data", b.data);
-                show(label + " target", b.target);
+                show(label + " data", b.data.to(dev));
+                show(label + " target", b.target.to(dev));
                 k++;
             }
         }
     }
     {
-        auto here = d::make_data_loader(Pairs().map(d::transforms::Stack<>()), d::samplers::SequentialSampler(10),
+        // On this thread the dataset itself is on the device.
+        auto here = d::make_data_loader(Pairs(dev).map(d::transforms::Stack<>()), d::samplers::SequentialSampler(10),
                                         d::DataLoaderOptions().batch_size(4));
         int k = 0;
         for (auto &b : *here) {
             std::string label = "main thread batch " + std::to_string(k);
-            show(label + " data", b.data);
-            show(label + " target", b.target);
+            show(label + " data", b.data.to(dev));
+            show(label + " target", b.target.to(dev));
             k++;
         }
     }
@@ -163,19 +168,19 @@ static void write_mnist(const std::string &dir) {
     std::ofstream(dir + "/t10k-labels-idx1-ubyte", std::ios::binary) << labels;
 }
 
-static void mnist(const std::string &dir) {
+static void mnist(const std::string &dir, const torch::Device &dev) {
     write_mnist(dir);
     d::datasets::MNIST ds(dir, d::datasets::MNIST::Mode::kTest);
     std::printf("mnist size: %zu\n", *ds.size());
     auto e = ds.get(9999);
-    show("mnist 9999 target", e.target);
-    show("mnist 9999 sum", e.data.sum());
+    show("mnist 9999 target", e.target.to(dev));
+    show("mnist 9999 sum", e.data.to(dev).sum());
     auto loader = d::make_data_loader(std::move(ds).map(d::transforms::Stack<>()),
                                       d::samplers::SequentialSampler(10000),
                                       d::DataLoaderOptions().batch_size(4).workers(2));
     auto it = loader->begin();
-    show("mnist batch 0 data", it->data);
-    show("mnist batch 0 target", it->target);
+    show("mnist batch 0 data", it->data.to(dev));
+    show("mnist batch 0 target", it->target.to(dev));
 }
 
 static void drain_one(const std::string &label, d::samplers::RandomSampler &s) {
@@ -192,14 +197,15 @@ static void drain_one(const std::string &label, d::samplers::RandomSampler &s) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        std::printf("usage: data write|read PATH\n");
+        std::printf("usage: data write|read PATH [DEVICE]\n");
         return 2;
     }
     std::string path = argv[2];
+    torch::Device dev = iron_ref::device(argc, argv, 3);
     if (std::strcmp(argv[1], "write") == 0) {
         samplers();
-        loaders();
-        mnist(path + ".mnist");
+        loaders(dev);
+        mnist(path + ".mnist", dev);
         torch::manual_seed(3);
         d::samplers::RandomSampler s(10);
         drain_one("before", s);

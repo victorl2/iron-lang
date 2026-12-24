@@ -2,8 +2,13 @@
 // Iron, its gradients, Sequential and checkpoints. layers.iron has the
 // library's layers.
 //
-//   nn write PATH   build the models from seed 0, print them and save Net to PATH
-//   nn read PATH    build Net from seed 1, load PATH into it and print it
+//   nn write PATH [DEVICE]   build the models from seed 0, print them and save Net to PATH
+//   nn read PATH [DEVICE]    build Net from seed 1, load PATH into it and print it
+//
+// DEVICE is cpu (the default) or cuda:N. Each model is made on the CPU, so
+// that its initial values are the same draws on both sides, and moved to
+// the device; the inputs are made there. The file is written from the
+// device's tensors and loaded into a model that is on the device.
 //
 // nn_ref.cpp does the same with LibTorch's C++ API (the same layers made
 // in the same order, so the same random draws); run_frontend.sh reads the
@@ -29,6 +34,16 @@ func expect_ok(e: MlError?) {
     }
 }
 
+// Where a printed tensor is: nothing on the CPU, ` device=cuda:0` on a CUDA
+// device, so a line of a GPU run shows that its tensor was there.
+func on(t: Tensor) -> String {
+    val d = t.device()
+    if d.is_cuda() {
+        return " device={d.to_string()}"
+    }
+    return ""
+}
+
 func show(label: String, t: Tensor) {
     var sizes: [String] = []
     for s in t.sizes() {
@@ -47,7 +62,7 @@ func show(label: String, t: Tensor) {
     if t.requires_grad() {
         g = 1
     }
-    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+    println("{label}: dtype={t.dtype_name()}{on(t)} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
 }
 
 func show_named(label: String, ts: [MlNamedTensor]) {
@@ -109,11 +124,21 @@ object Net impl MlLayer {
     }
 }
 
-func sample_input() -> Tensor {
-    return must(Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(1.5), Float32(2.0), Float32(-0.25), Float32(0.75), Float32(1.0), Float32(-2.0)], [2, 4], MlDevice.cpu()))
+func sample_input(dev: MlDevice) -> Tensor {
+    return must(Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(1.5), Float32(2.0), Float32(-0.25), Float32(0.75), Float32(1.0), Float32(-2.0)], [2, 4], dev))
 }
 
-func show_net(net: Net) {
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func show_net(net: Net, dev: MlDevice) {
     println("name {net.module().name()}")
     show_named("param", net.named_parameters())
     show_named("buffer", net.module().named_buffers())
@@ -124,13 +149,14 @@ func show_net(net: Net) {
     println("children {" ".join(children)}")
     expect_ok(net.eval())
     println("training {bool_text(net.is_training())} {bool_text(net.dropout.module().is_training())}")
-    show("forward", must(net.forward(sample_input())))
+    show("forward", must(net.forward(sample_input(dev))))
 }
 
-func write_mode(path: String) {
+func write_mode(path: String, dev: MlDevice) {
     Ml.manual_seed(0)
     val net = Net.new()
-    show_net(net)
+    expect_ok(net.to(dev))
+    show_net(net, dev)
     println(net.module().to_string())
 
     // Gradients through the model, clipped.
@@ -138,8 +164,8 @@ func write_mode(path: String) {
     println("training {bool_text(net.is_training())} {bool_text(net.dropout.module().is_training())}")
     expect_ok(net.eval())
     val loss_fn = must(MlMSELoss.new())
-    val target = must(Ml.from_float32s([Float32(1.0), Float32(0.0), Float32(-1.0), Float32(0.5)], [2, 2], MlDevice.cpu()))
-    val loss = must(loss_fn.forward(must(net.forward(sample_input())), target))
+    val target = must(Ml.from_float32s([Float32(1.0), Float32(0.0), Float32(-1.0), Float32(0.5)], [2, 2], dev))
+    val loss = must(loss_fn.forward(must(net.forward(sample_input(dev))), target))
     show("loss", loss)
     expect_ok(loss.backward())
     val g = net.fc1.module().parameter("weight")
@@ -149,6 +175,7 @@ func write_mode(path: String) {
             show("fc1.weight.grad", gg)
         }
     }
+    // The norm is a number, not a tensor: it is printed from the CPU.
     show("total norm", must(Ml.from_floats([must(Ml.clip_grad_norm(net.parameters(), 0.5, 2.0))], [1], MlDevice.cpu())))
     val g2 = net.fc1.module().parameter("weight")
     if g2 != null {
@@ -168,17 +195,19 @@ func write_mode(path: String) {
     expect_ok(seq.push(must(MlLinear.new(4, 3))))
     expect_ok(seq.push(must(MlTanh.new())))
     expect_ok(seq.push(must(MlLinear.new_with(MlLinearOptions(3, 1, false)))))
+    expect_ok(seq.to(dev))
     show_named("seq", seq.named_parameters())
-    show("seq forward", must(seq.forward(sample_input())))
+    show("seq forward", must(seq.forward(sample_input(dev))))
 
     expect_ok(net.save_to(path))
 }
 
-func read_mode(path: String) {
+func read_mode(path: String, dev: MlDevice) {
     Ml.manual_seed(1)
     val net = Net.new()
+    expect_ok(net.to(dev))
     expect_ok(net.load_from(path))
-    show_net(net)
+    show_net(net, dev)
     val bad = net.load_from("{path}.missing")
     if bad != null {
         println("missing file: error")
@@ -186,13 +215,14 @@ func read_mode(path: String) {
 }
 
 func main(args: [String]) {
-    if args.len() != 2 {
-        println("usage: nn write|read PATH")
+    if args.len() < 2 {
+        println("usage: nn write|read PATH [DEVICE]")
         OS.exit(2)
     }
+    val dev = device_of(args)
     if args[0] == "write" {
-        write_mode(args[1])
+        write_mode(args[1], dev)
     } else {
-        read_mode(args[1])
+        read_mode(args[1], dev)
     }
 }

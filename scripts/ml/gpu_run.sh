@@ -18,11 +18,18 @@
 #   gpu-tsan         the same programs under ThreadSanitizer
 #   backend-asan     the CPU programs under AddressSanitizer, CUDA package
 #   backend-tsan     the thread programs under ThreadSanitizer, CUDA package
+#   frontend-gpu     the front end programs against their native twins on cuda:0
+#   frontend-gpu-asan, frontend-gpu-tsan  the same, the Iron side under a sanitizer
 #   parity-cpu       the parity cases on the CPU (for cuda-gaps)
 #   parity-gpu       the parity cases on cuda:0
 #   parity-gpu-asan  the same under AddressSanitizer
+#   parity-gpu-tsan  the same under ThreadSanitizer
 #   cuda-gaps        no case gives a value on the CPU and an error on cuda:0
 #                    but those tests/integration/ml/gpu/cuda_gaps.txt names
+#   cuda-cases       what each case did on cuda:0 is what
+#                    tests/integration/ml/gpu/cuda_cases.tsv records (the
+#                    `cuda` column of the operator inventory is derived
+#                    from it; cuda_cases.py --write rewrites it)
 #
 # A step that is skipped (exit 77: no package, no device) counts as failed:
 # a GPU run that tested nothing is not a pass. No step takes its result
@@ -67,6 +74,7 @@ if [ -z "$CUDA_PKG" ] || [ ! -f "$CUDA_PKG/manifest.txt" ]; then
 fi
 unset IRON_ML_BACKEND
 
+rm -rf "$OUT/frontend"
 rm -f "$OUT"/parity.*.txt "$OUT"/parity.*.out "$OUT"/*.log "$OUT/record.md" "$OUT/steps.txt"
 
 failed=0
@@ -83,7 +91,7 @@ step() {
         77) verdict="FAIL (skipped)"; failed=$((failed + 1)) ;;
         *) verdict="FAIL (exit $rc)"; failed=$((failed + 1)) ;;
     esac
-    note=$(grep -E '^(ml OK|ml FAIL|ml SKIP|parity OK|parity FAIL|parity SKIP|FAIL parity|cuda_gaps)' "$OUT/$name.log" | tail -1)
+    note=$(grep -E '^(ml OK|ml FAIL|ml SKIP|frontend OK|frontend FAIL|frontend SKIP|parity OK|parity FAIL|parity SKIP|FAIL parity|cuda_gaps|cuda_cases)' "$OUT/$name.log" | tail -1)
     printf '%s\t%s\t%s\t%s\n' "$name" "$verdict" "$secs" "$note" >>"$OUT/steps.txt"
     echo "gpu_run: $name: $verdict, $secs s${note:+, $note}"
 }
@@ -93,13 +101,21 @@ step gpu-asan sh "$ML/run_ml_tests.sh" "$IRON" "$SRC" --gpu --asan
 step gpu-tsan sh "$ML/run_ml_tests.sh" "$IRON" "$SRC" --gpu --tsan
 step backend-asan env IRON_ML_BACKEND="$CUDA_PKG" sh "$ML/run_ml_tests.sh" "$IRON" "$SRC" --asan
 step backend-tsan env IRON_ML_BACKEND="$CUDA_PKG" sh "$ML/run_ml_tests.sh" "$IRON" "$SRC" --tsan
+step frontend-gpu env IRON_ML_BACKEND="$CUDA_PKG" IRON_ML_FRONTEND_EVIDENCE="$OUT/frontend" \
+    sh "$ML/frontend/run_frontend.sh" "$IRON" "$SRC" --gpu
+step frontend-gpu-asan env IRON_ML_BACKEND="$CUDA_PKG" sh "$ML/frontend/run_frontend.sh" "$IRON" "$SRC" --gpu --asan
+step frontend-gpu-tsan env IRON_ML_BACKEND="$CUDA_PKG" sh "$ML/frontend/run_frontend.sh" "$IRON" "$SRC" --gpu --tsan
 step parity-cpu env IRON_ML_PARITY_EVIDENCE="$OUT/parity" sh "$ML/parity/run_parity.sh" "$IRON" "$SRC"
 step parity-gpu env IRON_ML_BACKEND="$CUDA_PKG" IRON_ML_PARITY_EVIDENCE="$OUT/parity" \
     sh "$ML/parity/run_parity.sh" "$IRON" "$SRC" --gpu
 step parity-gpu-asan env IRON_ML_BACKEND="$CUDA_PKG" IRON_ML_PARITY_EVIDENCE="$OUT/parity" \
     sh "$ML/parity/run_parity.sh" "$IRON" "$SRC" --gpu --asan
+step parity-gpu-tsan env IRON_ML_BACKEND="$CUDA_PKG" IRON_ML_PARITY_EVIDENCE="$OUT/parity" \
+    sh "$ML/parity/run_parity.sh" "$IRON" "$SRC" --gpu --tsan
 step cuda-gaps python3 "$ML/gpu/cuda_gaps.py" "$OUT/parity.cpu.iron.out" "$OUT/parity.cuda.iron.out" \
     "$ML/gpu/cuda_gaps.txt"
+step cuda-cases python3 "$ML/gpu/cuda_cases.py" "$OUT/parity.cpu.iron.out" "$OUT/parity.cuda.iron.out" \
+    "$OUT/parity.cuda.txt" "$ML/gpu/cuda_gaps.txt" "$ML/gpu/cuda_cases.tsv"
 
 {
     echo "### $(date -u +%Y-%m-%d), $(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo unknown)"

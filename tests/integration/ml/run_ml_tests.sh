@@ -382,7 +382,10 @@ amp_checks() {
     [ "$1" = cuda ] || return
     build amp_frontend "$HERE/frontend/amp.iron" || return
     L="$IRON_ML_BACKEND/libtorch"
-    if ! "${CXX:-c++}" -std=c++20 -O1 -w -I"$L/include" -I"$L/include/torch/csrc/api/include" \
+    # IRON_REF_CUDA_PACKAGE: frontend/ref_cuda.h then treats cuDNN as the
+    # bridge does, as in run_frontend.sh.
+    if ! "${CXX:-c++}" -std=c++20 -O1 -w -DIRON_REF_CUDA_PACKAGE \
+            -I"$L/include" -I"$L/include/torch/csrc/api/include" \
             -L"$L/lib" -Wl,--no-as-needed -ltorch -ltorch_cpu -lc10 -ltorch_cuda -lc10_cuda -ldl \
             -Wl,-rpath,"$L/lib" "$HERE/frontend/amp_ref.cpp" -o "$WORK/elsewhere/amp_ref" \
             >"$WORK/amp_ref.build.log" 2>&1; then

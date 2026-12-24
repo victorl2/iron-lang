@@ -1,7 +1,7 @@
 // serialize_ref.cpp -- the native C++ side of serialize.iron (#1100,
 // slice 3a): the same archive written and read through LibTorch's C++
 // API, printed the same way.
-#include <torch/torch.h>
+#include "ref_cuda.h"
 
 #include <cstdio>
 #include <cstring>
@@ -21,20 +21,22 @@ static void show(const std::string &label, const torch::Tensor &t) {
         sizes += std::to_string(t.sizes()[i]);
     }
     std::string vals;
-    torch::Tensor c = t.detach().to(torch::kDouble).contiguous();
+    torch::Tensor c = t.detach().cpu().to(torch::kDouble).contiguous();
     for (int64_t i = 0; i < c.numel(); i++) {
         if (i) vals += " ";
         vals += std::to_string(bits(c.data_ptr<double>()[i]));
     }
-    std::printf("%s: dtype=%s sizes=[%s] grad=%d values=[%s]\n", label.c_str(),
-                c10::toString(t.scalar_type()), sizes.c_str(), t.requires_grad() ? 1 : 0,
+    std::printf("%s: dtype=%s%s sizes=[%s] grad=%d values=[%s]\n", label.c_str(),
+                c10::toString(t.scalar_type()), iron_ref::on(t).c_str(), sizes.c_str(), t.requires_grad() ? 1 : 0,
                 vals.c_str());
 }
 
-static void write(const std::string &path) {
-    auto weight = torch::tensor({0.5f, -1.25f, 2.0f, 3.5f, -0.75f, 1.0f}).reshape({2, 3}).requires_grad_();
-    auto mean = torch::tensor({0.1, 0.2, 0.3}, torch::kDouble);
-    auto counts = torch::tensor({3, 1, 4, 1, 5}, torch::kLong);
+// Every tensor is made on dev and saved from there.
+static void write(const std::string &path, torch::Device dev) {
+    auto weight =
+        torch::tensor({0.5f, -1.25f, 2.0f, 3.5f, -0.75f, 1.0f}).reshape({2, 3}).to(dev).requires_grad_();
+    auto mean = torch::tensor({0.1, 0.2, 0.3}, torch::kDouble).to(dev);
+    auto counts = torch::tensor({3, 1, 4, 1, 5}, torch::kLong).to(dev);
     torch::serialize::OutputArchive a;
     a.write("weight", weight);
     a.write("running_mean", mean, true);
@@ -44,7 +46,7 @@ static void write(const std::string &path) {
     a.write("flag", c10::IValue(true));
     a.write("name", c10::IValue(std::string("iron ml")));
     torch::serialize::OutputArchive sub;
-    sub.write("bias", torch::tensor({-1.0, 1.0}, torch::kDouble));
+    sub.write("bias", torch::tensor({-1.0, 1.0}, torch::kDouble).to(dev));
     sub.write("depth", c10::IValue(int64_t{2}));
     a.write("sub", sub);
     a.save_to(path);
@@ -58,9 +60,11 @@ static void write(const std::string &path) {
     std::printf("written\n");
 }
 
-static void read(const std::string &path) {
+// The archive is loaded to dev; the tensor list is loaded without naming
+// a device, so its tensors are where they were saved.
+static void read(const std::string &path, torch::Device dev) {
     torch::serialize::InputArchive a;
-    a.load_from(path);
+    a.load_from(path, dev);
     std::string keys;
     for (const auto &k : a.keys()) {
         if (!keys.empty()) keys += ",";
@@ -117,11 +121,12 @@ static void read(const std::string &path) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        std::printf("usage: serialize_ref write|read PATH\n");
+        std::printf("usage: serialize_ref write|read PATH [DEVICE]\n");
         return 2;
     }
-    if (std::string(argv[1]) == "write") write(argv[2]);
-    else read(argv[2]);
+    torch::Device dev = iron_ref::device(argc, argv, 3);
+    if (std::string(argv[1]) == "write") write(argv[2], dev);
+    else read(argv[2], dev);
     std::printf("live tensors: 0\n");
     return 0;
 }

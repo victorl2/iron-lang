@@ -1,14 +1,26 @@
 // data.iron -- datasets, samplers, transforms and the data loader of the ml
 // module (#1100, slice 3d).
 //
-//   data write PATH   the samplers' orders; loaders over a tensor dataset
+//   data write PATH [DEVICE]
+//                     the samplers' orders; loaders over a tensor dataset
 //                     with Normalize (workers 2 in order, and on this
 //                     thread) and over an Iron-defined dataset (workers 3,
 //                     in any order, printed sorted); MNIST read from idx
 //                     files written to PATH.mnist; then a random sampler
 //                     saved to PATH mid-epoch
-//   data read PATH    in a second process, from another seed: the sampler
+//   data read PATH [DEVICE]
+//                     in a second process, from another seed: the sampler
 //                     loaded from PATH continues where the saved one was
+//
+// DEVICE is cpu (the default) or cuda:N. What runs there: every batch a
+// loader gives is moved to the device before it is printed, as a training
+// loop moves it; the dataset of the loader on this thread lives on the
+// device, so its examples are indexed and stacked there; the MNIST example
+// is moved and summed there. What stays on the CPU, by nature: a sampler's
+// indices and its checkpoint are plain integers; the worker threads read
+// and normalize examples of a dataset in host memory, and MNIST is read
+// from files into host memory; the batches of the loader in any order are
+// read out as integers and printed without a tensor line.
 //
 // data_ref.cpp does the same with LibTorch's C++ API and must print the
 // same lines.
@@ -95,6 +107,16 @@ func expect_ok(e: MlError?) {
     }
 }
 
+// Where a printed tensor is: nothing on the CPU, ` device=cuda:0` on a CUDA
+// device, so a line of a GPU run shows that its tensor was there.
+func on(t: Tensor) -> String {
+    val d = t.device()
+    if d.is_cuda() {
+        return " device={d.to_string()}"
+    }
+    return ""
+}
+
 func show(label: String, t: Tensor) {
     var sizes: [String] = []
     for s in t.sizes() {
@@ -109,7 +131,7 @@ func show(label: String, t: Tensor) {
         }
         MlResult.Err(e) -> bits.push("error")
     }
-    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] values=[{" ".join(bits)}]")
+    println("{label}: dtype={t.dtype_name()}{on(t)} sizes=[{",".join(sizes)}] values=[{" ".join(bits)}]")
 }
 
 func cpu() -> MlDevice {
@@ -131,14 +153,27 @@ func drain(label: String, s: MlSampler, batch: Int) {
     }
 }
 
-func batch_line(label: String, b: MlResult[[MlExample]]) {
-    val stacked = must(MlExample.stack(must_examples(b)))
-    show("{label} data", stacked.data)
-    show("{label} target", stacked.target)
+// The device named by the third argument: cpu without one.
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
 }
 
-// Ten examples of shape [1, 2, 2] and their Int64 labels.
-func tensors() -> MlTensorDataset {
+// The batch is stacked where its examples are and moved to dev, as a
+// training loop moves the batch a loader gives it.
+func batch_line(label: String, b: MlResult[[MlExample]], dev: MlDevice) {
+    val stacked = must(MlExample.stack(must_examples(b)))
+    show("{label} data", must(stacked.data.to(dev)))
+    show("{label} target", must(stacked.target.to(dev)))
+}
+
+// Ten examples of shape [1, 2, 2] and their Int64 labels, on dev.
+func tensors(dev: MlDevice) -> MlTensorDataset {
     var xs: [Float32] = []
     for i in range(40) {
         xs.push(Float32(i) * Float32(0.25))
@@ -147,7 +182,7 @@ func tensors() -> MlTensorDataset {
     for i in range(10) {
         ys.push(i % 3)
     }
-    return MlTensorDataset(must(Ml.from_float32s(xs, [10, 1, 2, 2], cpu())), must(Ml.from_ints(ys, [10], cpu())))
+    return MlTensorDataset(must(must(Ml.from_float32s(xs, [10, 1, 2, 2], cpu())).to(dev)), must(must(Ml.from_ints(ys, [10], cpu())).to(dev)))
 }
 
 // An Iron-defined dataset: example i is ([i, 2i], [i * i]).
@@ -178,9 +213,10 @@ func samplers() {
     drain("distributed sequential", must(MlSampler.distributed_sequential(10, 3, 2, false)), 2)
 }
 
-func loaders() {
+func loaders(dev: MlDevice) {
     Ml.manual_seed(1)
-    val normalized = MlMapDataset.new(tensors(), MlTransforms.normalize([0.5], [2.0]))
+    // The worker threads read a dataset in host memory.
+    val normalized = MlMapDataset.new(tensors(cpu()), MlTransforms.normalize([0.5], [2.0]))
     var loader = MlDataLoader.new(normalized, must(MlSampler.random(10)), MlDataLoaderOptions(3, 2, null, true, true))
     for epoch in range(2) {
         var k = 0
@@ -189,20 +225,21 @@ func loaders() {
             if b == null {
                 break
             }
-            batch_line("epoch {epoch} batch {k}", b)
+            batch_line("epoch {epoch} batch {k}", b, dev)
             k += 1
         }
         loader.reset()
     }
 
-    var here = MlDataLoader.new(tensors(), must(MlSampler.sequential(10)), MlDataLoaderOptions.of(4))
+    // On this thread the dataset itself is on the device.
+    var here = MlDataLoader.new(tensors(dev), must(MlSampler.sequential(10)), MlDataLoaderOptions.of(4))
     var k = 0
     while true {
         val b = here.next()
         if b == null {
             break
         }
-        batch_line("main thread batch {k}", b)
+        batch_line("main thread batch {k}", b, dev)
         k += 1
     }
 
@@ -213,6 +250,7 @@ func loaders() {
         if b == null {
             break
         }
+        // Read out as integers: nothing here is printed as a tensor.
         val stacked = must(MlExample.stack(must_examples(b)))
         var parts: [String] = []
         for v in must_floats(stacked.data.to_floats()) {
@@ -260,7 +298,7 @@ func write_be(var sb: StringBuilder, v: Int) {
     sb.push_byte(UInt8(v % 256))
 }
 
-func mnist(dir: String) {
+func mnist(dir: String, dev: MlDevice) {
     write_mnist(dir)
     val ds = must(MlMnist.load(dir, false))
     val n = ds.size()
@@ -268,10 +306,10 @@ func mnist(dir: String) {
         println("mnist size: {n}")
     }
     val e = must(ds.get(9999))
-    show("mnist 9999 target", e.target)
-    show("mnist 9999 sum", must(e.data.sum()))
+    show("mnist 9999 target", must(e.target.to(dev)))
+    show("mnist 9999 sum", must(must(e.data.to(dev)).sum()))
     var loader = MlDataLoader.new(ds, must(MlSampler.sequential(10000)), MlDataLoaderOptions(4, 2, null, true, false))
-    batch_line("mnist batch 0", must_batch(loader.next()))
+    batch_line("mnist batch 0", must_batch(loader.next()), dev)
 }
 
 func must_batch(b: MlResult[[MlExample]]?) -> MlResult[[MlExample]] {
@@ -285,14 +323,15 @@ func must_batch(b: MlResult[[MlExample]]?) -> MlResult[[MlExample]] {
 
 func main(args: [String]) {
     if args.len() < 2 {
-        println("usage: data write|read PATH")
+        println("usage: data write|read PATH [DEVICE]")
         OS.exit(2)
     }
     val path = args[1]
+    val dev = device_of(args)
     if args[0] == "write" {
         samplers()
-        loaders()
-        mnist(path + ".mnist")
+        loaders(dev)
+        mnist(path + ".mnist", dev)
         Ml.manual_seed(3)
         val s = must(MlSampler.random(10))
         drain_one("before", s)

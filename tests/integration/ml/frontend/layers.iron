@@ -5,6 +5,10 @@
 // layers_ref.cpp does the same with LibTorch's C++ API (the same layers
 // made in the same order from the same seed, so the same random draws);
 // run_frontend.sh checks the two print the same.
+//
+// Usage: layers [DEVICE]. DEVICE is cpu (the default) or cuda:N. Every
+// layer is made on the CPU, so that its initial values are the same draws
+// on both sides, and moved to the device; every input is moved there too.
 import ml
 import os
 
@@ -17,6 +21,23 @@ func must[T](r: MlResult[T]) -> T {
         }
     }
     return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+// Where a printed tensor is: nothing on the CPU, ` device=cuda:0` on a CUDA
+// device, so a line of a GPU run shows that its tensor was there.
+func on(t: Tensor) -> String {
+    val d = t.device()
+    if d.is_cuda() {
+        return " device={d.to_string()}"
+    }
+    return ""
 }
 
 func show(label: String, t: Tensor) {
@@ -37,7 +58,7 @@ func show(label: String, t: Tensor) {
     if t.requires_grad() {
         g = 1
     }
-    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+    println("{label}: dtype={t.dtype_name()}{on(t)} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
 }
 
 func show_named(label: String, ts: [MlNamedTensor]) {
@@ -47,18 +68,32 @@ func show_named(label: String, ts: [MlNamedTensor]) {
 }
 
 
-func sample_input() -> Tensor {
-    return must(Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(1.5), Float32(2.0), Float32(-0.25), Float32(0.75), Float32(1.0), Float32(-2.0)], [2, 4], MlDevice.cpu()))
+func sample_input(dev: MlDevice) -> Tensor {
+    return must(Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(1.5), Float32(2.0), Float32(-0.25), Float32(0.75), Float32(1.0), Float32(-2.0)], [2, 4], dev))
 }
 
-func main() {
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 0 and args[0].starts_with("cuda:") {
+        match args[0].substring(5, args[0].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func main(args: [String]) {
+    val dev = device_of(args)
     Ml.manual_seed(0)
 
     // Convolution, batch normalization and pooling.
     val conv = must(MlConv2d.new_with(MlConv2dOptions(1, 2, [3], [1], [1], [1], 1, true, MlPaddingMode.Zeros)))
     val bn = must(MlBatchNorm2d.new(2))
     val pooling = must(MlMaxPool2d.new([2]))
-    val img = must(Ml.from_float32s([Float32(1.0), Float32(2.0), Float32(0.0), Float32(-1.0), Float32(0.5), Float32(1.5), Float32(-2.0), Float32(3.0), Float32(1.0), Float32(0.0), Float32(2.5), Float32(-0.5), Float32(0.25), Float32(1.0), Float32(-1.5), Float32(2.0)], [1, 1, 4, 4], MlDevice.cpu()))
+    expect_ok(conv.module().to(dev))
+    expect_ok(bn.module().to(dev))
+    expect_ok(pooling.module().to(dev))
+    val img = must(Ml.from_float32s([Float32(1.0), Float32(2.0), Float32(0.0), Float32(-1.0), Float32(0.5), Float32(1.5), Float32(-2.0), Float32(3.0), Float32(1.0), Float32(0.0), Float32(2.5), Float32(-0.5), Float32(0.25), Float32(1.0), Float32(-1.5), Float32(2.0)], [1, 1, 4, 4], dev))
     val c = must(conv.forward(img))
     show("conv", c)
     val b = must(bn.forward(c))
@@ -68,32 +103,48 @@ func main() {
 
     // Recurrent layers.
     val lstm = must(MlLSTM.new(4, 3))
-    val seqin = must(sample_input().reshape([2, 1, 4]))
+    expect_ok(lstm.module().to(dev))
+    val seqin = must(sample_input(dev).reshape([2, 1, 4]))
     val lo = must(lstm.forward(seqin))
     show("lstm output", lo.output)
     show("lstm h", lo.h)
     show("lstm c", lo.c)
     val gru = must(MlGRU.new_with(MlGRUOptions(4, 2, 2, true, false, 0.0, true)))
+    expect_ok(gru.module().to(dev))
     val go = must(gru.forward(seqin))
     show("gru output", go.output)
     show("gru h", go.h)
 
     // Losses and the rest.
-    val logits = must(Ml.from_float32s([Float32(1.0), Float32(2.0), Float32(0.5), Float32(-1.0), Float32(0.0), Float32(3.0)], [2, 3], MlDevice.cpu()))
-    val labels = must(Ml.from_ints([1, 2], [2], MlDevice.cpu()))
-    show("cross entropy", must(must(MlCrossEntropyLoss.new_with(MlCrossEntropyLossOptions(MlReduction.Sum, -100, 0.1, null))).forward(logits, labels)))
-    show("log softmax", must(must(MlLogSoftmax.new(1)).forward(logits)))
-    show("gelu tanh", must(must(MlGELU.new_with(MlGELUOptions(MlGeluApproximate.Tanh))).forward(logits)))
-    show("layer norm", must(must(MlLayerNorm.new([3])).forward(logits)))
+    val logits = must(Ml.from_float32s([Float32(1.0), Float32(2.0), Float32(0.5), Float32(-1.0), Float32(0.0), Float32(3.0)], [2, 3], dev))
+    val labels = must(Ml.from_ints([1, 2], [2], dev))
+    val ce = must(MlCrossEntropyLoss.new_with(MlCrossEntropyLossOptions(MlReduction.Sum, -100, 0.1, null)))
+    expect_ok(ce.module().to(dev))
+    show("cross entropy", must(ce.forward(logits, labels)))
+    val log_softmax = must(MlLogSoftmax.new(1))
+    expect_ok(log_softmax.module().to(dev))
+    show("log softmax", must(log_softmax.forward(logits)))
+    val gelu = must(MlGELU.new_with(MlGELUOptions(MlGeluApproximate.Tanh)))
+    expect_ok(gelu.module().to(dev))
+    show("gelu tanh", must(gelu.forward(logits)))
+    val layer_norm = must(MlLayerNorm.new([3]))
+    expect_ok(layer_norm.module().to(dev))
+    show("layer norm", must(layer_norm.forward(logits)))
     val emb = must(MlEmbedding.new_with(MlEmbeddingOptions(5, 2, 0)))
-    show("embedding", must(emb.forward(must(Ml.from_ints([0, 3, 4], [3], MlDevice.cpu())))))
-    show("flatten", must(must(MlFlatten.new()).forward(img)))
+    expect_ok(emb.module().to(dev))
+    show("embedding", must(emb.forward(must(Ml.from_ints([0, 3, 4], [3], dev)))))
+    val flatten = must(MlFlatten.new())
+    expect_ok(flatten.module().to(dev))
+    show("flatten", must(flatten.forward(img)))
 
-    // Initialization.
-    val w = must(Ml.from_float32s([Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0)], [2, 3], MlDevice.cpu()))
+    // Initialization, of a tensor on the device: the two random ones draw
+    // from the device's generator, which the seed at the top set on both
+    // sides and nothing has drawn from since.
+    val w = must(Ml.from_float32s([Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0)], [2, 3], dev))
     show("xavier_uniform", must(MlInit.xavier_uniform(w, 1.0)))
     show("kaiming_normal", must(MlInit.kaiming_normal(w, 0.0, MlFanMode.FanOut, MlNonlinearity.ReLU)))
     show("constant", must(MlInit.constant(w, 0.5)))
+    // The gain is a number, not a tensor: it is printed from the CPU.
     show("gain", must(Ml.from_floats([must(MlInit.calculate_gain(MlNonlinearity.LeakyReLU, 0.2))], [1], MlDevice.cpu())))
 
     // A bad layer is an error, not a crash.

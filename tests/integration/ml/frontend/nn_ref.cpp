@@ -1,7 +1,7 @@
 // nn_ref.cpp -- the native C++ side of nn.iron (#1100, slice 3b): the
 // same models built with LibTorch's C++ API in the same order, printed the
 // same way.
-#include <torch/torch.h>
+#include "ref_cuda.h"
 
 #include <cstdio>
 #include <cstring>
@@ -23,13 +23,13 @@ static void show(const std::string &label, const torch::Tensor &t) {
         sizes += std::to_string(t.sizes()[i]);
     }
     std::string vals;
-    torch::Tensor c = t.detach().to(torch::kDouble).contiguous();
+    torch::Tensor c = t.detach().cpu().to(torch::kDouble).contiguous();
     for (int64_t i = 0; i < c.numel(); i++) {
         if (i) vals += " ";
         vals += std::to_string(bits(c.data_ptr<double>()[i]));
     }
-    std::printf("%s: dtype=%s sizes=[%s] grad=%d values=[%s]\n", label.c_str(),
-                c10::toString(t.scalar_type()), sizes.c_str(), t.requires_grad() ? 1 : 0,
+    std::printf("%s: dtype=%s%s sizes=[%s] grad=%d values=[%s]\n", label.c_str(),
+                c10::toString(t.scalar_type()), iron_ref::on(t).c_str(), sizes.c_str(), t.requires_grad() ? 1 : 0,
                 vals.c_str());
 }
 
@@ -66,11 +66,11 @@ struct NetImpl : torch::nn::Module {
 };
 TORCH_MODULE(Net);
 
-static torch::Tensor input() {
-    return torch::tensor({0.5f, -1.0f, 1.5f, 2.0f, -0.25f, 0.75f, 1.0f, -2.0f}).reshape({2, 4});
+static torch::Tensor input(torch::Device dev) {
+    return torch::tensor({0.5f, -1.0f, 1.5f, 2.0f, -0.25f, 0.75f, 1.0f, -2.0f}).reshape({2, 4}).to(dev);
 }
 
-static void show_net(Net &net) {
+static void show_net(Net &net, torch::Device dev) {
     std::printf("name %s\n", net->name().c_str());
     show_named("param", net->named_parameters());
     show_named("buffer", net->named_buffers());
@@ -82,13 +82,14 @@ static void show_net(Net &net) {
     std::printf("children %s\n", children.c_str());
     net->eval();
     std::printf("training %d %d\n", net->is_training() ? 1 : 0, net->drop->is_training() ? 1 : 0);
-    show("forward", net->forward(input()));
+    show("forward", net->forward(input(dev)));
 }
 
-static void write(const std::string &path) {
+static void write(const std::string &path, torch::Device dev) {
     torch::manual_seed(0);
     Net net;
-    show_net(net);
+    net->to(dev);
+    show_net(net, dev);
     std::ostringstream os;
     os << *net;
     std::printf("%s\n", os.str().c_str());
@@ -97,11 +98,12 @@ static void write(const std::string &path) {
     std::printf("training %d %d\n", net->is_training() ? 1 : 0, net->drop->is_training() ? 1 : 0);
     net->eval();
     torch::nn::MSELoss loss_fn;
-    auto target = torch::tensor({1.0f, 0.0f, -1.0f, 0.5f}).reshape({2, 2});
-    auto loss = loss_fn->forward(net->forward(input()), target);
+    auto target = torch::tensor({1.0f, 0.0f, -1.0f, 0.5f}).reshape({2, 2}).to(dev);
+    auto loss = loss_fn->forward(net->forward(input(dev)), target);
     show("loss", loss);
     loss.backward();
     show("fc1.weight.grad", net->fc1->weight.grad());
+    // A number, printed from the CPU.
     show_value("total norm", torch::nn::utils::clip_grad_norm_(net->parameters(), 0.5, 2.0));
     show("fc1.weight.grad clipped", net->fc1->weight.grad());
     net->zero_grad();
@@ -111,17 +113,19 @@ static void write(const std::string &path) {
     seq->push_back(torch::nn::Linear(4, 3));
     seq->push_back(torch::nn::Tanh());
     seq->push_back(torch::nn::Linear(torch::nn::LinearOptions(3, 1).bias(false)));
+    seq->to(dev);
     show_named("seq", seq->named_parameters());
-    show("seq forward", seq->forward(input()));
+    show("seq forward", seq->forward(input(dev)));
 
     torch::save(net, path);
 }
 
-static void read(const std::string &path) {
+static void read(const std::string &path, torch::Device dev) {
     torch::manual_seed(1);
     Net net;
+    net->to(dev);
     torch::load(net, path);
-    show_net(net);
+    show_net(net, dev);
     try {
         torch::load(net, path + ".missing");
     } catch (const std::exception &) {
@@ -130,13 +134,14 @@ static void read(const std::string &path) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3) {
-        std::printf("usage: nn_ref write|read PATH\n");
+    if (argc < 3) {
+        std::printf("usage: nn_ref write|read PATH [DEVICE]\n");
         return 2;
     }
+    torch::Device dev = iron_ref::device(argc, argv, 3);
     if (std::strcmp(argv[1], "write") == 0)
-        write(argv[2]);
+        write(argv[2], dev);
     else
-        read(argv[2]);
+        read(argv[2], dev);
     return 0;
 }

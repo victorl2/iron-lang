@@ -2692,7 +2692,11 @@ if(NOT WIN32)
     add_test(NAME test_ml_parity_gpu_asan
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/parity/run_parity.sh
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu --asan)
-    set_tests_properties(test_ml_parity test_ml_parity_asan test_ml_parity_gpu test_ml_parity_gpu_asan PROPERTIES
+    add_test(NAME test_ml_parity_gpu_tsan
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/parity/run_parity.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu --tsan)
+    set_tests_properties(test_ml_parity test_ml_parity_asan test_ml_parity_gpu test_ml_parity_gpu_asan
+                         test_ml_parity_gpu_tsan PROPERTIES
         LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "parity OK" TIMEOUT 14400 PROCESSORS 4)
     # The C++ frontend adapters (milestone 3): each program in
     # tests/integration/ml/frontend against its native C++ twin, and
@@ -2703,7 +2707,20 @@ if(NOT WIN32)
     add_test(NAME test_ml_frontend_asan
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/frontend/run_frontend.sh
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --asan)
-    set_tests_properties(test_ml_frontend test_ml_frontend_asan PROPERTIES
+    # The same programs and twins on cuda:0 against the CUDA package
+    # (#2812), then with the Iron side under AddressSanitizer and under
+    # ThreadSanitizer. Skipped without a CUDA package or a device.
+    add_test(NAME test_ml_frontend_gpu
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/frontend/run_frontend.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu)
+    add_test(NAME test_ml_frontend_gpu_asan
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/frontend/run_frontend.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu --asan)
+    add_test(NAME test_ml_frontend_gpu_tsan
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/frontend/run_frontend.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu --tsan)
+    set_tests_properties(test_ml_frontend test_ml_frontend_asan test_ml_frontend_gpu
+                         test_ml_frontend_gpu_asan test_ml_frontend_gpu_tsan PROPERTIES
         LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "frontend OK" TIMEOUT 3600 PROCESSORS 2)
     # Declared summaries of the standard library's runtime stubs (#969).
     add_test(

@@ -1,0 +1,260 @@
+// dtypes.iron -- every element type on a device against native C++ (#2812).
+//
+//   dtypes [DEVICE]    DEVICE is cpu (the default) or cuda:N
+//
+// Each of Float32, Float64, Float16, BFloat16, Int8, Int16, Int32, Int64,
+// UInt8, Bool, Complex64 and Complex128 goes through: creation on the
+// device by a factory, creation on the host and a move with conversion,
+// arithmetic, reductions, a matrix product, a gradient (the types that
+// have one), `to` the CPU and back, a conversion to Float64 and back, and
+// the host lists (to_floats, to_ints, to_bools, item). An operation an
+// element type does not have on the device prints `error`, on both sides.
+//
+// dtypes_ref.cpp does the same with LibTorch's C++ API; run_frontend.sh
+// checks the two print the same on the CPU and on cuda:0.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+// Where a printed tensor is: nothing on the CPU, ` device=cuda:0` on a CUDA
+// device, so a line of a GPU run shows that its tensor was there.
+func on(t: Tensor) -> String {
+    val d = t.device()
+    if d.is_cuda() {
+        return " device={d.to_string()}"
+    }
+    return ""
+}
+
+func is_complex(t: Tensor) -> Bool {
+    return t.dtype() == MlDtype.Complex64 or t.dtype() == MlDtype.Complex128
+}
+
+// The values as bits of Float64, read from the device the tensor is on; a
+// complex tensor prints its real and imaginary parts in turn.
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var source = t
+    if is_complex(t) {
+        source = must(Ml.view_as_real(must(t.detach())))
+    }
+    var bits: [String] = []
+    match source.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> bits.push("error")
+    }
+    var g = 0
+    if t.requires_grad() {
+        g = 1
+    }
+    println("{label}: dtype={t.dtype_name()}{on(t)} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+}
+
+// The result of an operation, or `error` where the element type has none.
+func step(label: String, r: MlResult[Tensor]) {
+    match r {
+        MlResult.Ok(t) -> show(label, t)
+        MlResult.Err(e) -> println("{label}: error")
+    }
+}
+
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 0 and args[0].starts_with("cuda:") {
+        match args[0].substring(5, args[0].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> {
+                println("bad device {args[0]}")
+                OS.exit(2)
+            }
+        }
+    }
+    return MlDevice.cpu()
+}
+
+func signed(d: MlDtype) -> Bool {
+    return d != MlDtype.UInt8 and d != MlDtype.Bool
+}
+
+func floating(d: MlDtype) -> Bool {
+    return d == MlDtype.Float32 or d == MlDtype.Float64 or d == MlDtype.Float16 or d == MlDtype.BFloat16
+}
+
+func complex(d: MlDtype) -> Bool {
+    return d == MlDtype.Complex64 or d == MlDtype.Complex128
+}
+
+// Six host values every element type holds exactly but Bool, which holds
+// whether each is not zero; the signed types get negative ones.
+func host_values(d: MlDtype) -> [Float] {
+    if signed(d) {
+        return [1.5, -2.25, 3.0, 0.0, 100.5, -0.5]
+    }
+    return [1.5, 2.25, 3.0, 0.0, 100.5, 0.5]
+}
+
+// A tensor of d on dev from host values: made on the CPU as Float64 and
+// moved with the conversion; a complex one from two such tensors.
+func from_host(d: MlDtype, dev: MlDevice) -> Tensor {
+    val real = must(Ml.from_floats(host_values(d), [2, 3], MlDevice.cpu()))
+    if complex(d) {
+        val imag = must(Ml.from_floats([0.5, 1.0, -1.5, 2.0, 0.0, -0.25], [2, 3], MlDevice.cpu()))
+        return must(must(Ml.complex(real, imag)).to_device(dev, d))
+    }
+    return must(real.to_device(dev, d))
+}
+
+func fill_value(d: MlDtype) -> MlScalar {
+    if d == MlDtype.Bool {
+        return MlScalar.bool(true)
+    }
+    if floating(d) or complex(d) {
+        return MlScalar.float(1.5)
+    }
+    return MlScalar.int(3)
+}
+
+func ints(xs: [Int]) -> String {
+    var parts: [String] = []
+    for v in xs {
+        parts.push("{v}")
+    }
+    return " ".join(parts)
+}
+
+func bools(xs: [Bool]) -> String {
+    var parts: [String] = []
+    for v in xs {
+        parts.push("{v}")
+    }
+    return " ".join(parts)
+}
+
+func element_type(name: String, d: MlDtype, dev: MlDevice) {
+    // Creation on the device, and on the host with a move.
+    val made = must(Ml.full_with([2, 3], fill_value(d), MlTensorOptions.of(d, dev)))
+    show("{name} full", made)
+    step("{name} zeros", Ml.zeros_with([3], MlTensorOptions.of(d, dev)))
+    step("{name} ones", Ml.ones_with([3], MlTensorOptions.of(d, dev)))
+    step("{name} arange", Ml.arange_with(MlScalar.int(4), MlTensorOptions.of(d, dev)))
+    val x = from_host(d, dev)
+    show("{name} from host", x)
+
+    // Arithmetic and comparisons.
+    step("{name} add", x.add_tensor(made))
+    step("{name} sub", x.sub_tensor(made))
+    step("{name} mul", x.mul_tensor(made))
+    step("{name} div", x.div_tensor(made))
+    step("{name} add scalar", x.add_scalar(MlScalar.int(1)))
+    step("{name} neg", x.neg())
+    step("{name} abs", x.abs())
+    step("{name} eq", x.eq_tensor(made))
+
+    // Reductions.
+    step("{name} sum", x.sum())
+    step("{name} mean", x.mean())
+    step("{name} prod", x.prod())
+    step("{name} max", x.max())
+    step("{name} any", x.any())
+
+    // A matrix product.
+    step("{name} matmul", x.matmul(must(made.transpose_int(0, 1))))
+
+    // A gradient through the device, for the types that have one.
+    if floating(d) or complex(d) {
+        val w = must(from_host(d, dev).requires_grad_())
+        match w.mul_tensor(w) {
+            MlResult.Ok(sq) -> {
+                var total = must(sq.sum())
+                if complex(d) {
+                    total = must(must(Ml.view_as_real(total)).sum())
+                }
+                val failed = total.backward()
+                val g = w.grad()
+                if failed != null {
+                    println("{name} grad: error")
+                } elif g != null {
+                    show("{name} grad", g)
+                } else {
+                    println("{name} grad: none")
+                }
+            }
+            MlResult.Err(e) -> println("{name} grad: error")
+        }
+    }
+
+    // To the CPU and back, and to Float64 and back.
+    val host = must(x.to(MlDevice.cpu()))
+    show("{name} to cpu", host)
+    val back = must(host.to(dev))
+    show("{name} back", back)
+    match back.equal(x) {
+        MlResult.Ok(same) -> println("{name} round trip equal: {same}")
+        MlResult.Err(e) -> println("{name} round trip equal: error")
+    }
+    val wide = must(x.to_dtype(MlDtype.Float64))
+    show("{name} as Float64", wide)
+    step("{name} from Float64", wide.to_dtype(d))
+    step("{name} to Int32", x.to_dtype(MlDtype.Int32))
+    step("{name} to Bool", x.to_dtype(MlDtype.Bool))
+    step("{name} to Float16 on cpu", x.to_device(MlDevice.cpu(), MlDtype.Float16))
+
+    // The host lists, read from the device.
+    match x.to_ints() {
+        MlResult.Ok(vs) -> println("{name} to_ints: {ints(vs)}")
+        MlResult.Err(e) -> println("{name} to_ints: error")
+    }
+    match x.to_bools() {
+        MlResult.Ok(vs) -> println("{name} to_bools: {bools(vs)}")
+        MlResult.Err(e) -> println("{name} to_bools: error")
+    }
+    match x.to_float32s() {
+        MlResult.Ok(vs) -> {
+            var parts: [String] = []
+            for v in vs {
+                parts.push("{Float(v).to_bits()}")
+            }
+            println("{name} to_float32s: {" ".join(parts)}")
+        }
+        MlResult.Err(e) -> println("{name} to_float32s: error")
+    }
+    if not complex(d) {
+        match must(x.sum()).item() {
+            MlResult.Ok(v) -> println("{name} item: kind {v.kind} int {v.to_int()} float {v.to_float().to_bits()}")
+            MlResult.Err(e) -> println("{name} item: error")
+        }
+    }
+}
+
+func main(args: [String]) {
+    val dev = device_of(args)
+    println("device {dev.to_string()}")
+    element_type("Float32", MlDtype.Float32, dev)
+    element_type("Float64", MlDtype.Float64, dev)
+    element_type("Float16", MlDtype.Float16, dev)
+    element_type("BFloat16", MlDtype.BFloat16, dev)
+    element_type("Int8", MlDtype.Int8, dev)
+    element_type("Int16", MlDtype.Int16, dev)
+    element_type("Int32", MlDtype.Int32, dev)
+    element_type("Int64", MlDtype.Int64, dev)
+    element_type("UInt8", MlDtype.UInt8, dev)
+    element_type("Bool", MlDtype.Bool, dev)
+    element_type("Complex64", MlDtype.Complex64, dev)
+    element_type("Complex128", MlDtype.Complex128, dev)
+}

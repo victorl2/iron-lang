@@ -7,6 +7,10 @@
 // printed as its bits: no tolerance, as both sides run the same kernels on
 // one thread. Each case prints the loss, the input's gradient and the
 // module's buffers (the weights, saved with the module).
+//
+// Usage: losses [DEVICE]. DEVICE is cpu (the default) or cuda:N. Inputs
+// are drawn on the CPU and moved; a loss is made with its weights on the
+// CPU and moved as a module, so its buffers are on the device too.
 import ml
 import os
 
@@ -28,6 +32,16 @@ func expect_ok(e: MlError?) {
     }
 }
 
+// Where a printed tensor is: nothing on the CPU, ` device=cuda:0` on a CUDA
+// device, so a line of a GPU run shows that its tensor was there.
+func on(t: Tensor) -> String {
+    val d = t.device()
+    if d.is_cuda() {
+        return " device={d.to_string()}"
+    }
+    return ""
+}
+
 func show(label: String, t: Tensor) {
     var sizes: [String] = []
     for s in t.sizes() {
@@ -46,7 +60,7 @@ func show(label: String, t: Tensor) {
     if t.requires_grad() {
         g = 1
     }
-    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+    println("{label}: dtype={t.dtype_name()}{on(t)} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
 }
 
 func reduction_name(r: MlReduction) -> String {
@@ -62,13 +76,23 @@ func cpu() -> MlDevice {
     return MlDevice.cpu()
 }
 
-func input(seed: Int, sizes: [Int]) -> Tensor {
+func input(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
     Ml.manual_seed(seed)
-    return must(must(Ml.randn_with(sizes, MlTensorOptions.of(MlDtype.Float32, cpu()))).requires_grad_())
+    return must(must(must(Ml.randn_with(sizes, MlTensorOptions.of(MlDtype.Float32, cpu()))).to(dev)).requires_grad_())
 }
 
 func floats(vs: [Float], sizes: [Int]) -> Tensor {
     return must(must(Ml.from_floats(vs, sizes, cpu())).to_dtype(MlDtype.Float32))
+}
+
+func device_of(args: [String]) -> MlDevice {
+    if args.len() > 0 and args[0].starts_with("cuda:") {
+        match args[0].substring(5, args[0].len()).to_int() {
+            Result.Ok(index) -> return MlDevice.cuda(index)
+            Result.Err(e) -> return MlDevice.cpu()
+        }
+    }
+    return MlDevice.cpu()
 }
 
 func check(label: String, m: MlModule, x: Tensor, loss: Tensor) {
@@ -84,72 +108,82 @@ func check(label: String, m: MlModule, x: Tensor, loss: Tensor) {
 }
 
 // 8 rows, 3 labels each, one in six positive: the imbalance pos_weight is for.
-func bce_targets() -> Tensor {
-    return floats([0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                   0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [8, 3])
+func bce_targets(dev: MlDevice) -> Tensor {
+    return must(floats([0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                   0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [8, 3]).to(dev))
 }
 
-func bce() {
+func bce(dev: MlDevice) {
     val pos_weight = floats([7.0, 7.0, 3.0], [3])
     for r in [MlReduction.Mean, MlReduction.Sum, MlReduction.None] {
         val m = must(MlBCEWithLogitsLoss.new_with(MlBCEWithLogitsLossOptions(r, null, pos_weight)))
-        val x = input(201, [8, 3])
-        check("bce pos_weight {reduction_name(r)}", m.module(), x, must(m.forward(x, bce_targets())))
+        expect_ok(m.module().to(dev))
+        val x = input(201, [8, 3], dev)
+        check("bce pos_weight {reduction_name(r)}", m.module(), x, must(m.forward(x, bce_targets(dev))))
     }
     // A weight per row, broadcast over the labels, with pos_weight.
     val row_weight = floats([1.0, 0.5, 2.0, 1.0, 0.25, 1.0, 3.0, 1.0], [8, 1])
     val both = must(MlBCEWithLogitsLoss.new_with(MlBCEWithLogitsLossOptions(MlReduction.Mean, row_weight, pos_weight)))
-    val x2 = input(202, [8, 3])
-    check("bce weight and pos_weight", both.module(), x2, must(both.forward(x2, bce_targets())))
+    expect_ok(both.module().to(dev))
+    val x2 = input(202, [8, 3], dev)
+    check("bce weight and pos_weight", both.module(), x2, must(both.forward(x2, bce_targets(dev))))
     val only_weight = must(MlBCEWithLogitsLoss.new_with(MlBCEWithLogitsLossOptions(MlReduction.Sum, row_weight, null)))
-    val x3 = input(203, [8, 3])
-    check("bce weight", only_weight.module(), x3, must(only_weight.forward(x3, bce_targets())))
+    expect_ok(only_weight.module().to(dev))
+    val x3 = input(203, [8, 3], dev)
+    check("bce weight", only_weight.module(), x3, must(only_weight.forward(x3, bce_targets(dev))))
     // pos_weight of the wrong length is an error from forward, not a crash.
     val bad = must(MlBCEWithLogitsLoss.new_with(MlBCEWithLogitsLossOptions(MlReduction.Mean, null, floats([1.0, 2.0], [2]))))
-    match bad.forward(input(204, [8, 3]), bce_targets()) {
+    expect_ok(bad.module().to(dev))
+    match bad.forward(input(204, [8, 3], dev), bce_targets(dev)) {
         MlResult.Ok(_) -> println("bce bad pos_weight: no error")
         MlResult.Err(e) -> println("bce bad pos_weight: error")
     }
 }
 
 // 10 rows over 3 classes: class 0 in 7 of them.
-func labels() -> Tensor {
-    return must(Ml.from_ints([0, 0, 2, 0, 1, 0, 0, 2, 0, 0], [10], cpu()))
+func labels(dev: MlDevice) -> Tensor {
+    return must(Ml.from_ints([0, 0, 2, 0, 1, 0, 0, 2, 0, 0], [10], dev))
 }
 
-func cross_entropy() {
+func cross_entropy(dev: MlDevice) {
     val weight = floats([0.2, 1.5, 1.2], [3])
     for r in [MlReduction.Mean, MlReduction.Sum, MlReduction.None] {
         val m = must(MlCrossEntropyLoss.new_with(MlCrossEntropyLossOptions(r, -100, 0.0, weight)))
-        val x = input(211, [10, 3])
-        check("cross entropy weight {reduction_name(r)}", m.module(), x, must(m.forward(x, labels())))
+        expect_ok(m.module().to(dev))
+        val x = input(211, [10, 3], dev)
+        check("cross entropy weight {reduction_name(r)}", m.module(), x, must(m.forward(x, labels(dev))))
     }
     // With ignore_index (class 2 left out) and label smoothing.
     val m2 = must(MlCrossEntropyLoss.new_with(MlCrossEntropyLossOptions(MlReduction.Mean, 2, 0.1, weight)))
-    val x2 = input(212, [10, 3])
-    check("cross entropy weight ignore smoothing", m2.module(), x2, must(m2.forward(x2, labels())))
+    expect_ok(m2.module().to(dev))
+    val x2 = input(212, [10, 3], dev)
+    check("cross entropy weight ignore smoothing", m2.module(), x2, must(m2.forward(x2, labels(dev))))
     // Probabilities as targets.
     Ml.manual_seed(213)
-    val probs = must(must(Ml.rand_with([10, 3], MlTensorOptions.of(MlDtype.Float32, cpu()))).softmax_int(1))
+    val probs = must(must(must(Ml.rand_with([10, 3], MlTensorOptions.of(MlDtype.Float32, cpu()))).to(dev)).softmax_int(1))
     val m3 = must(MlCrossEntropyLoss.new_with(MlCrossEntropyLossOptions(MlReduction.Mean, -100, 0.0, weight)))
-    val x3 = input(214, [10, 3])
+    expect_ok(m3.module().to(dev))
+    val x3 = input(214, [10, 3], dev)
     check("cross entropy weight probabilities", m3.module(), x3, must(m3.forward(x3, probs)))
 }
 
-func nll() {
+func nll(dev: MlDevice) {
     val weight = floats([0.2, 1.5, 1.2], [3])
     for r in [MlReduction.Mean, MlReduction.Sum] {
         val m = must(MlNLLLoss.new_with(MlNLLLossOptions(r, -100, weight)))
-        val x = input(221, [10, 3])
-        check("nll weight {reduction_name(r)}", m.module(), x, must(m.forward(must(x.log_softmax_int(1)), labels())))
+        expect_ok(m.module().to(dev))
+        val x = input(221, [10, 3], dev)
+        check("nll weight {reduction_name(r)}", m.module(), x, must(m.forward(must(x.log_softmax_int(1)), labels(dev))))
     }
     val m2 = must(MlNLLLoss.new_with(MlNLLLossOptions(MlReduction.Mean, 0, weight)))
-    val x2 = input(222, [10, 3])
-    check("nll weight ignore", m2.module(), x2, must(m2.forward(must(x2.log_softmax_int(1)), labels())))
+    expect_ok(m2.module().to(dev))
+    val x2 = input(222, [10, 3], dev)
+    check("nll weight ignore", m2.module(), x2, must(m2.forward(must(x2.log_softmax_int(1)), labels(dev))))
 }
 
-func main() {
-    bce()
-    cross_entropy()
-    nll()
+func main(args: [String]) {
+    val dev = device_of(args)
+    bce(dev)
+    cross_entropy(dev)
+    nll(dev)
 }

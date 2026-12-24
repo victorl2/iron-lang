@@ -34707,6 +34707,1217 @@ func case_2215(dev: MlDevice) {
     }
 }
 
+func case_2216(dev: MlDevice) {
+    P.begin(2216, "zeros_dev", "zeros")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.zeros_with([2, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2217(dev: MlDevice) {
+    P.begin(2217, "zeros_dtype_dev", "zeros")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(MlDtype.Int32, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.zeros_with([2, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2218(dev: MlDevice) {
+    P.begin(2218, "full_dev", "full")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.full_with([2, 2], MlScalar.float(2.5), o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2219(dev: MlDevice) {
+    P.begin(2219, "arange_dev", "arange.start_step")
+    var o = MlArangeStartStepOpOptions.defaults()
+    o.step = MlScalar.int(3)
+    o.tensor = MlTensorOptions(MlDtype.Int64, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.arange_start_step_with(MlScalar.int(1), MlScalar.int(10), o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2220(dev: MlDevice) {
+    P.begin(2220, "linspace_dev", "linspace")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.linspace_with(MlScalar.float(0.0), MlScalar.float(1.0), 5, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2221(dev: MlDevice) {
+    P.begin(2221, "eye_dev", "eye.m")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(MlDtype.Float64, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.eye_m_with(2, 3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2222(dev: MlDevice) {
+    P.begin(2222, "zeros_like_dev", "zeros_like")
+    val a_self = P.t("f32", [2, 3], 1, false, false, dev)
+    var o = MlZerosLikeOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match Ml.zeros_like_with(a_self, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2223(dev: MlDevice) {
+    P.begin(2223, "auto_arange_dev", "arange")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.arange_with(MlScalar.int(3), o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2224(dev: MlDevice) {
+    P.begin(2224, "auto_arange_start_dev", "arange.start")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.arange_start_with(MlScalar.int(0), MlScalar.int(3), o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2225(dev: MlDevice) {
+    P.begin(2225, "auto_bartlett_window_dev", "bartlett_window")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.bartlett_window_with(3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2226(dev: MlDevice) {
+    P.begin(2226, "auto_bartlett_window_periodic_dev", "bartlett_window.periodic")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.bartlett_window_periodic_with(3, false, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2227(dev: MlDevice) {
+    P.begin(2227, "auto_blackman_window_dev", "blackman_window")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.blackman_window_with(3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2228(dev: MlDevice) {
+    P.begin(2228, "auto_blackman_window_periodic_dev", "blackman_window.periodic")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.blackman_window_periodic_with(3, false, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2229(dev: MlDevice) {
+    P.begin(2229, "auto_eye_dev", "eye")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.eye_with(3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2230(dev: MlDevice) {
+    P.begin(2230, "auto_fft_fftfreq_dev", "fft_fftfreq")
+    var o = MlFftFftfreqOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.fft_fftfreq_with(3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2231(dev: MlDevice) {
+    P.begin(2231, "auto_fft_rfftfreq_dev", "fft_rfftfreq")
+    var o = MlFftRfftfreqOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.fft_rfftfreq_with(3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2232(dev: MlDevice) {
+    P.begin(2232, "auto_from_file_dev", "from_file")
+    var o = MlFromFileOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.from_file_with("none", o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2233(dev: MlDevice) {
+    P.begin(2233, "auto_full_like_dev", "full_like")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlFullLikeOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match Ml.full_like_with(a_self, MlScalar.float(0.5), o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2234(dev: MlDevice) {
+    P.begin(2234, "auto_hamming_window_dev", "hamming_window")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.hamming_window_with(3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2235(dev: MlDevice) {
+    P.begin(2235, "auto_hamming_window_periodic_dev", "hamming_window.periodic")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.hamming_window_periodic_with(3, false, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2236(dev: MlDevice) {
+    P.begin(2236, "auto_hamming_window_periodic_alpha_dev", "hamming_window.periodic_alpha")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.hamming_window_periodic_alpha_with(3, false, 0.5, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2237(dev: MlDevice) {
+    P.begin(2237, "auto_hamming_window_periodic_alpha_beta_dev", "hamming_window.periodic_alpha_beta")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.hamming_window_periodic_alpha_beta_with(3, false, 0.5, 0.5, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2238(dev: MlDevice) {
+    P.begin(2238, "auto_hann_window_dev", "hann_window")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.hann_window_with(3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2239(dev: MlDevice) {
+    P.begin(2239, "auto_hann_window_periodic_dev", "hann_window.periodic")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.hann_window_periodic_with(3, false, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2240(dev: MlDevice) {
+    P.begin(2240, "auto_is_pinned_dev", "is_pinned")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlIsPinnedOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match a_self.is_pinned_with(o) {
+        MlResult.Ok(v) -> {
+            println("  bool {v}")
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2241(dev: MlDevice) {
+    P.begin(2241, "auto_kaiser_window_dev", "kaiser_window")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.kaiser_window_with(3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2242(dev: MlDevice) {
+    P.begin(2242, "auto_kaiser_window_beta_dev", "kaiser_window.beta")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.kaiser_window_beta_with(3, false, 0.5, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2243(dev: MlDevice) {
+    P.begin(2243, "auto_kaiser_window_periodic_dev", "kaiser_window.periodic")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.kaiser_window_periodic_with(3, false, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2244(dev: MlDevice) {
+    P.begin(2244, "auto_linspace_Scalar_Tensor_dev", "linspace.Scalar_Tensor")
+    val a_end = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_end]
+    val names: [String] = ["end"]
+    match Ml.linspace_scalar_tensor_with(MlScalar.int(0), a_end, 3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2245(dev: MlDevice) {
+    P.begin(2245, "auto_linspace_Tensor_Scalar_dev", "linspace.Tensor_Scalar")
+    val a_start = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_start]
+    val names: [String] = ["start"]
+    match Ml.linspace_tensor_scalar_with(a_start, MlScalar.int(3), 3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2246(dev: MlDevice) {
+    P.begin(2246, "auto_linspace_Tensor_Tensor_dev", "linspace.Tensor_Tensor")
+    val a_start = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_end = P.t("u64", [3, 3], 2, false, false, dev)
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_start, a_end]
+    val names: [String] = ["start", "end"]
+    match Ml.linspace_tensor_tensor_with(a_start, a_end, 3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2247(dev: MlDevice) {
+    P.begin(2247, "auto_logspace_dev", "logspace")
+    var o = MlLogspaceOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.logspace_with(MlScalar.int(0), MlScalar.int(3), 3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2248(dev: MlDevice) {
+    P.begin(2248, "auto_logspace_Scalar_Tensor_dev", "logspace.Scalar_Tensor")
+    val a_end = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlLogspaceScalarTensorOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_end]
+    val names: [String] = ["end"]
+    match Ml.logspace_scalar_tensor_with(MlScalar.int(0), a_end, 3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2249(dev: MlDevice) {
+    P.begin(2249, "auto_logspace_Tensor_Scalar_dev", "logspace.Tensor_Scalar")
+    val a_start = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlLogspaceTensorScalarOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_start]
+    val names: [String] = ["start"]
+    match Ml.logspace_tensor_scalar_with(a_start, MlScalar.int(3), 3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2250(dev: MlDevice) {
+    P.begin(2250, "auto_logspace_Tensor_Tensor_dev", "logspace.Tensor_Tensor")
+    val a_start = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_end = P.t("u64", [3, 3], 2, false, false, dev)
+    var o = MlLogspaceTensorTensorOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_start, a_end]
+    val names: [String] = ["start", "end"]
+    match Ml.logspace_tensor_tensor_with(a_start, a_end, 3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2251(dev: MlDevice) {
+    P.begin(2251, "auto_new_full_dev", "new_full")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match a_self.new_full_with([3, 3], MlScalar.float(0.5), o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2252(dev: MlDevice) {
+    P.begin(2252, "auto_new_ones_dev", "new_ones")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match a_self.new_ones_with([3, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2253(dev: MlDevice) {
+    P.begin(2253, "auto_new_zeros_dev", "new_zeros")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match a_self.new_zeros_with([3, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2254(dev: MlDevice) {
+    P.begin(2254, "auto_normal_float_float_dev", "normal.float_float")
+    var o = MlNormalFloatFloatOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.normal_float_float_with(0.5, 0.5, [3, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2255(dev: MlDevice) {
+    P.begin(2255, "auto_ones_like_dev", "ones_like")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlOnesLikeOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match Ml.ones_like_with(a_self, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2256(dev: MlDevice) {
+    P.begin(2256, "auto_pin_memory_dev", "pin_memory")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlPinMemoryOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match a_self.pin_memory_with(o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2257(dev: MlDevice) {
+    P.begin(2257, "auto_rand_dev", "rand")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.rand_with([3, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2258(dev: MlDevice) {
+    P.begin(2258, "auto_rand_like_dev", "rand_like")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlRandLikeOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match Ml.rand_like_with(a_self, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2259(dev: MlDevice) {
+    P.begin(2259, "auto_rand_like_generator_dev", "rand_like.generator")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_generator = P.gen(1, dev)
+    var o = MlRandLikeGeneratorOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match Ml.rand_like_generator_with(a_self, a_generator, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2260(dev: MlDevice) {
+    P.begin(2260, "auto_randint_dev", "randint")
+    var o = MlRandintOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.randint_with(3, [3, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2261(dev: MlDevice) {
+    P.begin(2261, "auto_randint_generator_dev", "randint.generator")
+    val a_generator = P.gen(1, dev)
+    var o = MlRandintGeneratorOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.randint_generator_with(3, [3, 3], a_generator, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2262(dev: MlDevice) {
+    P.begin(2262, "auto_randint_low_dev", "randint.low")
+    var o = MlRandintLowOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.randint_low_with(1, 3, [3, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2263(dev: MlDevice) {
+    P.begin(2263, "auto_randint_like_dev", "randint_like")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlRandintLikeOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match Ml.randint_like_with(a_self, 3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2264(dev: MlDevice) {
+    P.begin(2264, "auto_randint_like_Tensor_dev", "randint_like.Tensor")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_high = P.t("u64", [3, 3], 2, false, false, dev)
+    var o = MlRandintLikeTensorOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self, a_high]
+    val names: [String] = ["self", "high"]
+    match Ml.randint_like_tensor_with(a_self, a_high, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2265(dev: MlDevice) {
+    P.begin(2265, "auto_randint_like_Tensor_generator_dev", "randint_like.Tensor_generator")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_high = P.t("u64", [3, 3], 2, false, false, dev)
+    val a_generator = P.gen(1, dev)
+    var o = MlRandintLikeTensorGeneratorOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self, a_high]
+    val names: [String] = ["self", "high"]
+    match Ml.randint_like_tensor_generator_with(a_self, a_high, a_generator, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2266(dev: MlDevice) {
+    P.begin(2266, "auto_randint_like_generator_dev", "randint_like.generator")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_generator = P.gen(1, dev)
+    var o = MlRandintLikeGeneratorOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match Ml.randint_like_generator_with(a_self, 3, a_generator, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2267(dev: MlDevice) {
+    P.begin(2267, "auto_randint_like_low_dtype_dev", "randint_like.low_dtype")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlRandintLikeLowDtypeOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match Ml.randint_like_low_dtype_with(a_self, 1, 3, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2268(dev: MlDevice) {
+    P.begin(2268, "auto_randint_like_low_generator_dtype_dev", "randint_like.low_generator_dtype")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_generator = P.gen(1, dev)
+    var o = MlRandintLikeLowGeneratorDtypeOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match Ml.randint_like_low_generator_dtype_with(a_self, 1, 3, a_generator, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2269(dev: MlDevice) {
+    P.begin(2269, "auto_randn_generator_dev", "randn.generator")
+    val a_generator = P.gen(1, dev)
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.randn_generator_with([3, 3], a_generator, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2270(dev: MlDevice) {
+    P.begin(2270, "auto_randn_like_dev", "randn_like")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlRandnLikeOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match Ml.randn_like_with(a_self, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2271(dev: MlDevice) {
+    P.begin(2271, "auto_randn_like_generator_dev", "randn_like.generator")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_generator = P.gen(1, dev)
+    var o = MlRandnLikeGeneratorOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match Ml.randn_like_generator_with(a_self, a_generator, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2272(dev: MlDevice) {
+    P.begin(2272, "auto_randperm_generator_dev", "randperm.generator")
+    val a_generator = P.gen(1, dev)
+    var o = MlRandpermGeneratorOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.randperm_generator_with(3, a_generator, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2273(dev: MlDevice) {
+    P.begin(2273, "auto_range_dev", "range")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.range_with(MlScalar.int(0), MlScalar.int(3), o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2274(dev: MlDevice) {
+    P.begin(2274, "auto_range_step_dev", "range.step")
+    var o = MlRangeStepOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.range_step_with(MlScalar.int(0), MlScalar.int(3), o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2275(dev: MlDevice) {
+    P.begin(2275, "auto_scalar_tensor_dev", "scalar_tensor")
+    var o = MlTensorOptions.defaults()
+    o = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.scalar_tensor_with(MlScalar.float(0.5), o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2276(dev: MlDevice) {
+    P.begin(2276, "auto_sparse_bsc_tensor_ccol_row_value_dev", "sparse_bsc_tensor.ccol_row_value")
+    val a_ccol_indices = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_row_indices = P.t("u64", [3, 3], 2, false, false, dev)
+    val a_values = P.t("u64", [3, 3], 3, false, false, dev)
+    var o = MlSparseBscTensorCcolRowValueOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = [a_ccol_indices, a_row_indices, a_values]
+    val names: [String] = ["ccol_indices", "row_indices", "values"]
+    match Ml.sparse_bsc_tensor_ccol_row_value_with(a_ccol_indices, a_row_indices, a_values, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2277(dev: MlDevice) {
+    P.begin(2277, "auto_sparse_bsc_tensor_ccol_row_value_size_dev", "sparse_bsc_tensor.ccol_row_value_size")
+    val a_ccol_indices = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_row_indices = P.t("u64", [3, 3], 2, false, false, dev)
+    val a_values = P.t("u64", [3, 3], 3, false, false, dev)
+    var o = MlSparseBscTensorCcolRowValueSizeOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = [a_ccol_indices, a_row_indices, a_values]
+    val names: [String] = ["ccol_indices", "row_indices", "values"]
+    match Ml.sparse_bsc_tensor_ccol_row_value_size_with(a_ccol_indices, a_row_indices, a_values, [3, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2278(dev: MlDevice) {
+    P.begin(2278, "auto_sparse_bsr_tensor_crow_col_value_dev", "sparse_bsr_tensor.crow_col_value")
+    val a_crow_indices = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_col_indices = P.t("u64", [3, 3], 2, false, false, dev)
+    val a_values = P.t("u64", [3, 3], 3, false, false, dev)
+    var o = MlSparseBsrTensorCrowColValueOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = [a_crow_indices, a_col_indices, a_values]
+    val names: [String] = ["crow_indices", "col_indices", "values"]
+    match Ml.sparse_bsr_tensor_crow_col_value_with(a_crow_indices, a_col_indices, a_values, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2279(dev: MlDevice) {
+    P.begin(2279, "auto_sparse_bsr_tensor_crow_col_value_size_dev", "sparse_bsr_tensor.crow_col_value_size")
+    val a_crow_indices = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_col_indices = P.t("u64", [3, 3], 2, false, false, dev)
+    val a_values = P.t("u64", [3, 3], 3, false, false, dev)
+    var o = MlSparseBsrTensorCrowColValueSizeOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = [a_crow_indices, a_col_indices, a_values]
+    val names: [String] = ["crow_indices", "col_indices", "values"]
+    match Ml.sparse_bsr_tensor_crow_col_value_size_with(a_crow_indices, a_col_indices, a_values, [3, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2280(dev: MlDevice) {
+    P.begin(2280, "auto_sparse_compressed_tensor_comp_plain_value_dev", "sparse_compressed_tensor.comp_plain_value")
+    val a_compressed_indices = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_plain_indices = P.t("u64", [3, 3], 2, false, false, dev)
+    val a_values = P.t("u64", [3, 3], 3, false, false, dev)
+    var o = MlSparseCompressedTensorCompPlainValueOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = [a_compressed_indices, a_plain_indices, a_values]
+    val names: [String] = ["compressed_indices", "plain_indices", "values"]
+    match Ml.sparse_compressed_tensor_comp_plain_value_with(a_compressed_indices, a_plain_indices, a_values, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2281(dev: MlDevice) {
+    P.begin(2281, "auto_sparse_compressed_tensor_comp_plain_value_size_dev", "sparse_compressed_tensor.comp_plain_value_size")
+    val a_compressed_indices = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_plain_indices = P.t("u64", [3, 3], 2, false, false, dev)
+    val a_values = P.t("u64", [3, 3], 3, false, false, dev)
+    var o = MlSparseCompressedTensorCompPlainValueSizeOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = [a_compressed_indices, a_plain_indices, a_values]
+    val names: [String] = ["compressed_indices", "plain_indices", "values"]
+    match Ml.sparse_compressed_tensor_comp_plain_value_size_with(a_compressed_indices, a_plain_indices, a_values, [3, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2282(dev: MlDevice) {
+    P.begin(2282, "auto_sparse_coo_tensor_indices_dev", "sparse_coo_tensor.indices")
+    val a_indices = P.t("x64", [3], 1, false, false, dev)
+    val a_values = P.t("u64", [3, 3], 2, false, false, dev)
+    var o = MlSparseCooTensorIndicesOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_indices, a_values]
+    val names: [String] = ["indices", "values"]
+    match Ml.sparse_coo_tensor_indices_with(a_indices, a_values, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2283(dev: MlDevice) {
+    P.begin(2283, "auto_sparse_coo_tensor_indices_size_dev", "sparse_coo_tensor.indices_size")
+    val a_indices = P.t("x64", [3], 1, false, false, dev)
+    val a_values = P.t("u64", [3, 3], 2, false, false, dev)
+    var o = MlSparseCooTensorIndicesSizeOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_indices, a_values]
+    val names: [String] = ["indices", "values"]
+    match Ml.sparse_coo_tensor_indices_size_with(a_indices, a_values, [3, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2284(dev: MlDevice) {
+    P.begin(2284, "auto_sparse_coo_tensor_size_dev", "sparse_coo_tensor.size")
+    var o = MlSparseCooTensorSizeOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.sparse_coo_tensor_size_with([3, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2285(dev: MlDevice) {
+    P.begin(2285, "auto_sparse_csc_tensor_ccol_row_value_dev", "sparse_csc_tensor.ccol_row_value")
+    val a_ccol_indices = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_row_indices = P.t("u64", [3, 3], 2, false, false, dev)
+    val a_values = P.t("u64", [3, 3], 3, false, false, dev)
+    var o = MlSparseCscTensorCcolRowValueOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = [a_ccol_indices, a_row_indices, a_values]
+    val names: [String] = ["ccol_indices", "row_indices", "values"]
+    match Ml.sparse_csc_tensor_ccol_row_value_with(a_ccol_indices, a_row_indices, a_values, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2286(dev: MlDevice) {
+    P.begin(2286, "auto_sparse_csc_tensor_ccol_row_value_size_dev", "sparse_csc_tensor.ccol_row_value_size")
+    val a_ccol_indices = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_row_indices = P.t("u64", [3, 3], 2, false, false, dev)
+    val a_values = P.t("u64", [3, 3], 3, false, false, dev)
+    var o = MlSparseCscTensorCcolRowValueSizeOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = [a_ccol_indices, a_row_indices, a_values]
+    val names: [String] = ["ccol_indices", "row_indices", "values"]
+    match Ml.sparse_csc_tensor_ccol_row_value_size_with(a_ccol_indices, a_row_indices, a_values, [3, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2287(dev: MlDevice) {
+    P.begin(2287, "auto_sparse_csr_tensor_crow_col_value_dev", "sparse_csr_tensor.crow_col_value")
+    val a_crow_indices = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_col_indices = P.t("u64", [3, 3], 2, false, false, dev)
+    val a_values = P.t("u64", [3, 3], 3, false, false, dev)
+    var o = MlSparseCsrTensorCrowColValueOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = [a_crow_indices, a_col_indices, a_values]
+    val names: [String] = ["crow_indices", "col_indices", "values"]
+    match Ml.sparse_csr_tensor_crow_col_value_with(a_crow_indices, a_col_indices, a_values, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2288(dev: MlDevice) {
+    P.begin(2288, "auto_sparse_csr_tensor_crow_col_value_size_dev", "sparse_csr_tensor.crow_col_value_size")
+    val a_crow_indices = P.t("u64", [3, 3], 1, false, false, dev)
+    val a_col_indices = P.t("u64", [3, 3], 2, false, false, dev)
+    val a_values = P.t("u64", [3, 3], 3, false, false, dev)
+    var o = MlSparseCsrTensorCrowColValueSizeOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = [a_crow_indices, a_col_indices, a_values]
+    val names: [String] = ["crow_indices", "col_indices", "values"]
+    match Ml.sparse_csr_tensor_crow_col_value_size_with(a_crow_indices, a_col_indices, a_values, [3, 3], o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2289(dev: MlDevice) {
+    P.begin(2289, "auto_to_dtype_layout_dev", "to.dtype_layout")
+    val a_self = P.t("u64", [3, 3], 1, false, false, dev)
+    var o = MlToDtypeLayoutOpOptions.defaults()
+    o.tensor = MlTensorOptions(null, null, dev, null)
+    val ins: [Tensor] = [a_self]
+    val names: [String] = ["self"]
+    match a_self.to_dtype_layout_with(o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2290(dev: MlDevice) {
+    P.begin(2290, "auto_tril_indices_dev", "tril_indices")
+    var o = MlTrilIndicesOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.tril_indices_with(1, 1, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
+func case_2291(dev: MlDevice) {
+    P.begin(2291, "auto_triu_indices_dev", "triu_indices")
+    var o = MlTriuIndicesOpOptions.defaults()
+    o.device = dev
+    val ins: [Tensor] = []
+    val names: [String] = []
+    match Ml.triu_indices_with(1, 1, o) {
+        MlResult.Ok(v) -> {
+            val r0 = v
+            P.tensor("r0", r0, ins, names)
+        }
+        MlResult.Err(err) -> P.error(err)
+    }
+}
+
 func main() {
     val dev = P.device()
     println("device {dev.to_string()}")
@@ -36925,5 +38136,81 @@ func main() {
     case_2213(dev)
     case_2214(dev)
     case_2215(dev)
+    case_2216(dev)
+    case_2217(dev)
+    case_2218(dev)
+    case_2219(dev)
+    case_2220(dev)
+    case_2221(dev)
+    case_2222(dev)
+    case_2223(dev)
+    case_2224(dev)
+    case_2225(dev)
+    case_2226(dev)
+    case_2227(dev)
+    case_2228(dev)
+    case_2229(dev)
+    case_2230(dev)
+    case_2231(dev)
+    case_2232(dev)
+    case_2233(dev)
+    case_2234(dev)
+    case_2235(dev)
+    case_2236(dev)
+    case_2237(dev)
+    case_2238(dev)
+    case_2239(dev)
+    case_2240(dev)
+    case_2241(dev)
+    case_2242(dev)
+    case_2243(dev)
+    case_2244(dev)
+    case_2245(dev)
+    case_2246(dev)
+    case_2247(dev)
+    case_2248(dev)
+    case_2249(dev)
+    case_2250(dev)
+    case_2251(dev)
+    case_2252(dev)
+    case_2253(dev)
+    case_2254(dev)
+    case_2255(dev)
+    case_2256(dev)
+    case_2257(dev)
+    case_2258(dev)
+    case_2259(dev)
+    case_2260(dev)
+    case_2261(dev)
+    case_2262(dev)
+    case_2263(dev)
+    case_2264(dev)
+    case_2265(dev)
+    case_2266(dev)
+    case_2267(dev)
+    case_2268(dev)
+    case_2269(dev)
+    case_2270(dev)
+    case_2271(dev)
+    case_2272(dev)
+    case_2273(dev)
+    case_2274(dev)
+    case_2275(dev)
+    case_2276(dev)
+    case_2277(dev)
+    case_2278(dev)
+    case_2279(dev)
+    case_2280(dev)
+    case_2281(dev)
+    case_2282(dev)
+    case_2283(dev)
+    case_2284(dev)
+    case_2285(dev)
+    case_2286(dev)
+    case_2287(dev)
+    case_2288(dev)
+    case_2289(dev)
+    case_2290(dev)
+    case_2291(dev)
     println("live tensors at exit: {Ml.live_tensors()}")
 }
