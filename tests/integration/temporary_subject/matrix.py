@@ -15,12 +15,15 @@ writes one program for every combination that makes sense of
             String and a list, a list of such objects; and the same with a
             `nocopy` object (a `drop` block) in the payload, the
             implementor or the object
-  way       how the part is reached from the temporary: the subscript and
+  way       how the part is reached from the temporary: the temporary
+            itself (a call, a construction, a list literal); the subscript and
             `get` of a list literal and of a list a call returns; a field
             of an object built where the statement is written and of one a
             call returns; the subscript and `get` of a list in a field of
-            either; `get` of a map a call returns; and, for comparison, a
-            local list
+            either; the field, the subscript and `get` of a list in a field
+            of an object behind a `shared` handle made where the statement
+            is written; `get` of a map a call returns; and, for
+            comparison, a local list
   consumer  who reads it: a `match` on the enum (statement and value), a
             `match` on the type of the interface value, `is`, a null test,
             a method call, a field read, a `for` loop over a list in it or
@@ -190,6 +193,7 @@ LOCAL = LIST
 # way: declarations, the part (part 1 of two the temporary holds), how
 #      many parts the temporary holds, and statements before the consumer
 WAYS = {
+    'made': ('', 'NEW1', 1, ''),
     'literal_index': ('', '[NEW0, NEW1][1]', 2, ''),
     'literal_get': ('', '[NEW0, NEW1].get(1)', 2, ''),
     'call_index': (LIST, 'mk()[1]', 2, ''),
@@ -202,6 +206,7 @@ WAYS = {
     'call_list_get': (CRATE, 'crate().xs.get(1)', 2, ''),
     'shared_field': (PAIR, '(shared Pair()).b', 2, ''),
     'shared_list_index': (CRATE, '(shared Crate()).xs[1]', 2, ''),
+    'shared_list_get': (CRATE, '(shared Crate()).xs.get(1)', 2, ''),
     'map_get': (MAP, 'table().get(1)', 2, ''),
     'local_index': (LOCAL, 'xs[1]', 2, 'val xs = mk()'),
 }
@@ -265,7 +270,7 @@ def takes(kind, consumer):
 # `get` of a list that is a temporary: the list is released as soon as
 # `get` returns, before the statement, the arm or the loop has used the
 # element (#2550, pull request #2908).
-GET_WAYS = ('literal_get', 'call_get', 'call_list_get', 'construct_list_get')
+GET_WAYS = ('literal_get', 'call_get', 'call_list_get', 'construct_list_get', 'shared_list_get')
 NOCOPY_KINDS = ('enum_nocopy', 'interface_nocopy', 'object_nocopy')
 
 
@@ -285,7 +290,7 @@ def held(kind, way, consumer):
                                           way in ('literal_get', 'call_get')):
             return ('#2550', ('drops',))
         return None
-    if kind not in NOCOPY_KINDS or way in ('local_index', 'map_get'):
+    if kind not in NOCOPY_KINDS or way in ('made', 'local_index', 'map_get'):
         pass
     else:
         # An element of a list that is itself the temporary, which holds a
@@ -354,6 +359,11 @@ def program(kind, way, consumer):
     # is made once, and dropped when main ends.
     made = 1 if way.startswith('local') else len(re.findall(r'@P(?!AT)', CONSUMERS[consumer][2]))
     drops = nocopy * parts * made
+    # A temporary that is read whole (a receiver, an argument) may end as
+    # soon as the expression that used it is done, before the statement
+    # prints (manual 6.1); a match subject lasts for the match.
+    if way == 'made' and consumer not in ('match', 'type_match'):
+        printed_first = False
     return src, n, drops, printed_first
 
 

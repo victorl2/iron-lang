@@ -1,6 +1,7 @@
 // The subject of a match that is a part of a value built where the match
 // is written lives until the match is done, and a value made only to be
-// tested with `is` is released after the test (#2913).
+// tested with `is` is released after the test (#2913). A temporary that a
+// type match is on is dropped when the match ends.
 enum Shape { Circle(String), Sq(Int, String) }
 
 object Tagged {
@@ -36,6 +37,17 @@ object Round impl Sized {
     init(r: Int) { self.r = r }
     readonly func size() -> Int { return self.r }
 }
+
+interface Lit { readonly func lit() -> Int }
+
+nocopy object Lamp impl Lit {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("lamp {self.n} off") }
+    readonly func lit() -> Int { return self.n }
+}
+
+func lamp(n: Int) -> Lit { return Lamp(n) }
 
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 
@@ -74,4 +86,8 @@ func main() {
     if [shape(1), shape(2)][1] is Square { println("a square") }
     if [shape(1)][0] is Round { println("a round") } else { println("not a round") }
     if shape(3) is Square { println("another square") }
+    match lamp(4) {
+        Lamp(l) -> println("lamp {l.n} on")
+    }
+    println("after the lamp")
 }
