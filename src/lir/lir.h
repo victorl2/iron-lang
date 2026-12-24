@@ -448,6 +448,15 @@ struct IronLIR_Instr {
              * False on every other call; a pass that drops it leaves the
              * record, which stops more. */
             bool            subject_hold;
+            /* A `$lent_guard` of an operand that is an object of a
+             * concrete type given to a parameter of interface type
+             * (#2572): the call is given a copy of the object's bytes in
+             * the interface value, so the emitter records under the guard
+             * what a copy of an interface value records (the objects
+             * declared `nocopy` in the bytes; the bytes, for a value that
+             * owns a list, a table or a `Box`). False on every other
+             * call. */
+            bool            converted;
             /* The receiver is a `shared` handle to an interface value (an
              * Iron_I * in C) and the callee, the interface's dispatcher,
              * takes the value: the emitter passes `(*args[0])` (#1202). */

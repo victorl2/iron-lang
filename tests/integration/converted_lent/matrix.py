@@ -1,0 +1,828 @@
+#!/usr/bin/env python3
+"""An object of a concrete type given to a parameter of interface type is
+converted where the call is written, and the conversion copies its bytes
+into the interface value (#2572). The callee reads that copy, so a change
+made to the object where it is kept while the call runs must stop the
+program when the object is one there is one of (declared `nocopy`, or
+holding such an object: #2391, #2420) or shares a list, a map, a set or a
+`Box` with the copy (#2384), as it does for a variable of the interface
+type. This matrix is the kinds of object by the places it is read from, the
+ways the call converts it, the ways the change is reached and the changes.
+One program per cell, built in the default mode and run under valgrind.
+
+    matrix.py IRONC WORKDIR [-j N] [--only SUBSTRING] [--stride N] [--list]
+
+A cell marked `stop` must stop the program (exit 134 with one of the
+panics below, nothing read after a free). A cell marked `run` must end
+normally with the callee having read the value as it was at the call
+(`ok`), and valgrind must be clean. A cell marked `gap` is held to what it
+does today by the open issue named in its name, so that it fails when the
+gap is closed: `gap_<what>_issue_<n>`.
+
+    kind    what the object is: declared `nocopy` (small, large, owning a
+            String), holding a `nocopy` object (also one that owns a
+            String), owning a list, a map, a set, a `Box`, an object held
+            by value that owns a list; and plain numbers, or a String
+            beside them, which are copied whole
+    place   where it is kept: a local, a global, a field of a local or of
+            a global, an element of a list or of an array of fixed size,
+            a field of the receiver, a parameter handed on (by value and
+            `var`), the variable of a `for` loop. (An optional object is
+            given to such a parameter only once it is narrowed, which only
+            a local that nothing else can reach is.)
+    way     how the call converts it: a function, a parameter of optional
+            interface type, a method, a function value, a method of an
+            interface (through its dispatcher), an init
+    route   how the change is reached while the call runs: a function
+            value the call is given, a function the callee calls by name,
+            a later argument of the same call
+    change  a method that changes the object, a field assigned by name, a
+            method of the part, a plain field beside the part, the whole
+            object replaced, another object changed (nothing)
+"""
+import os
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+STOPS = ('an object that is in use was changed',
+         'a value that is in use was changed',
+         'a part of a value that is in use was released',
+         'list changed while',
+         'of an element that is in use')
+
+PAD = ''.join(f'    var p{i}: Int\n' for i in range(12))
+PAD_INIT = ''.join(f'        self.p{i} = 0\n' for i in range(12))
+
+HEAD = '''interface Link {
+    readonly func state() -> Int
+    func change()
+}
+object Dot impl Link {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func state() -> Int { return self.n }
+    func change() { self.n += 1 }
+}
+nocopy object Conn {
+    var v: Int
+    init(n: Int) { self.v = n }
+    func setv(i: Int) { self.v = i }
+}
+nocopy object NamedConn {
+    var name: String
+    var v: Int
+    init(n: Int) {
+        self.name = "connection number {n} long enough for the heap"
+        self.v = n
+    }
+    func setv(i: Int) {
+        self.name = "closed {self.name} at {i}"
+        self.v = i
+    }
+}
+object Part {
+    var k: Int
+    var xs: [Int]
+    init(n: Int) {
+        self.k = n
+        self.xs = [n, n + 1]
+    }
+    func set() {
+        self.k += 100
+        self.xs[0] = 70
+    }
+}
+'''
+
+# kind -> (declaration of `T`, the changes that apply). `state()` reads
+# every part a change touches, so a callee that read a mix of the value as
+# it was and as it is now answers a number that is neither.
+KINDS = {
+    'nocopy': ('''nocopy object T impl Link {
+    var v: Int
+    init(n: Int) { self.v = n }
+    readonly func state() -> Int { return self.v }
+    func change() { self.v += 100 }
+}
+''', 'single'),
+    'nocopy_large': ('''nocopy object T impl Link {
+    var v: Int
+%s    init(n: Int) {
+        self.v = n
+%s    }
+    readonly func state() -> Int { return self.v }
+    func change() { self.v += 100 }
+}
+''' % (PAD, PAD_INIT), 'single'),
+    'nocopy_string': ('''nocopy object T impl Link {
+    var name: String
+    var v: Int
+    init(n: Int) {
+        self.name = "connection number {n} long enough for the heap"
+        self.v = n
+    }
+    readonly func state() -> Int { return self.v + self.name.len() }
+    func change() {
+        self.name = "closed {self.name}"
+        self.v += 100
+    }
+}
+''', 'single'),
+    'holder': ('''object T impl Link {
+    var c: Conn
+    var n: Int
+    init(n: Int) {
+        self.c = Conn(n)
+        self.n = n
+    }
+    readonly func state() -> Int { return self.c.v + self.n }
+    func change() { self.c.setv(self.c.v + 100) }
+}
+''', 'holder'),
+    'holder_string': ('''object T impl Link {
+    var c: NamedConn
+    var n: Int
+    init(n: Int) {
+        self.c = NamedConn(n)
+        self.n = n
+    }
+    readonly func state() -> Int { return self.c.v + self.c.name.len() + self.n }
+    func change() { self.c.setv(self.c.v + 100) }
+}
+''', 'holder'),
+    'list': ('''object T impl Link {
+    var v: Int
+    var xs: [Int]
+    init(n: Int) {
+        self.v = n
+        self.xs = [n, n + 1, n + 2]
+    }
+    readonly func state() -> Int { return self.xs[0] + self.v }
+    func change() {
+        self.v += 100
+        self.xs[0] = 70
+    }
+    func number() { self.v += 100 }
+}
+''', 'listed'),
+    'list_large': ('''object T impl Link {
+    var v: Int
+    var xs: [Int]
+%s    init(n: Int) {
+        self.v = n
+        self.xs = [n, n + 1, n + 2]
+%s    }
+    readonly func state() -> Int { return self.xs[0] + self.v }
+    func change() {
+        self.v += 100
+        self.xs[0] = 70
+    }
+    func number() { self.v += 100 }
+}
+''' % (PAD, PAD_INIT), 'listed'),
+    'map': ('''object T impl Link {
+    var v: Int
+    var m: Map[Int, Int]
+    init(n: Int) {
+        self.v = n
+        self.m = Map[Int, Int]()
+        self.m.put(0, n)
+    }
+    readonly func state() -> Int { return self.m.get_or(0, 0) + self.v }
+    func change() {
+        self.v += 100
+        self.m.put(0, 70)
+    }
+    func number() { self.v += 100 }
+}
+''', 'listed'),
+    'set': ('''object T impl Link {
+    var v: Int
+    var s: Set[Int]
+    init(n: Int) {
+        self.v = n
+        self.s = Set[Int]()
+        self.s.add(n)
+    }
+    readonly func state() -> Int { return self.s.len() * 1000 + self.v }
+    func change() {
+        self.v += 100
+        self.s.add(70)
+    }
+    func number() { self.v += 100 }
+}
+''', 'listed'),
+    'box': ('''object T impl Link {
+    var v: Int
+    var b: Box[Part]
+    init(n: Int) {
+        self.v = n
+        self.b = Box[Part](Part(n))
+    }
+    readonly func state() -> Int { return self.b.unwrap().xs[0] + self.v }
+    func change() {
+        self.v += 100
+        self.b.unwrap().xs[0] = 70
+    }
+    func number() { self.v += 100 }
+}
+''', 'listed'),
+    'part': ('''object T impl Link {
+    var v: Int
+    var part: Part
+    init(n: Int) {
+        self.v = n
+        self.part = Part(n)
+    }
+    readonly func state() -> Int { return self.part.xs[0] + self.part.k + self.v }
+    func change() {
+        self.v += 100
+        self.part.set()
+    }
+    func number() { self.v += 100 }
+}
+''', 'listed'),
+    'plain': ('''object T impl Link {
+    var v: Int
+    var w: Int
+    init(n: Int) {
+        self.v = n
+        self.w = n * 2
+    }
+    readonly func state() -> Int { return self.v + self.w }
+    func change() {
+        self.v += 100
+        self.w += 100
+    }
+}
+''', 'copied'),
+    'text': ('''object T impl Link {
+    var v: Int
+    var name: String
+    init(n: Int) {
+        self.v = n
+        self.name = "value number {n} long enough for the heap"
+    }
+    readonly func state() -> Int { return self.v + self.name.len() }
+    func change() {
+        self.v += 100
+        self.name = "changed {self.name}"
+    }
+}
+''', 'copied'),
+}
+
+# family -> change -> (statement with @P@ for the object where it is kept,
+# what must happen, whether the statement assigns the place whole)
+CHANGES = {
+    'single': {
+        'method': ('@P@.change()', 'stop', False),
+        'field': ('@P@.v = 7', 'stop', False),
+        'replace': ('@P@ = T(9)', 'stop', True),
+        'nothing': ('other.change()', 'run', False),
+    },
+    'holder': {
+        'method': ('@P@.change()', 'stop', False),
+        'part_method': ('@P@.c.setv(7)', 'stop', False),
+        'part_field': ('@P@.c.v = 7', 'stop', False),
+        'beside': ('@P@.n = 50', 'run', False),
+        'replace': ('@P@ = T(9)', 'stop', True),
+        'nothing': ('other.change()', 'run', False),
+    },
+    'listed': {
+        'method': ('@P@.change()', 'stop', False),
+        'number': ('@P@.number()', 'run', False),
+        'nothing': ('other.change()', 'run', False),
+    },
+    'copied': {
+        'method': ('@P@.change()', 'run', False),
+        'field': ('@P@.v = 7', 'run', False),
+        'replace': ('@P@ = T(9)', 'run', True),
+        'nothing': ('other.change()', 'run', False),
+    },
+}
+
+# way -> (declarations, the call with @L@ the lent operand and @F@ the
+# function value)
+WAYS = {
+    'function': ('''func use(l: Link, f: func() -> Void) -> Int {
+    f()
+    return l.state()
+}
+''', 'use(@L@, @F@)'),
+    'optional': ('''func use(l: Link?, f: func() -> Void) -> Int {
+    f()
+    if l != null { return l.state() }
+    return -1
+}
+''', 'use(@L@, @F@)'),
+    'method': ('''object Hub {
+    var calls: Int
+    init() { self.calls = 0 }
+    func use(l: Link, f: func() -> Void) -> Int {
+        self.calls += 1
+        f()
+        return l.state()
+    }
+}
+var hub = Hub()
+''', 'hub.use(@L@, @F@)'),
+    'function_value': ('''func use(l: Link, f: func() -> Void) -> Int {
+    f()
+    return l.state()
+}
+var fv: func(Link, func() -> Void) -> Int = use
+''', 'fv(@L@, @F@)'),
+    'dispatcher': ('''interface Sink {
+    func take(l: Link, f: func() -> Void) -> Int
+}
+object Reader impl Sink {
+    var calls: Int
+    init() { self.calls = 0 }
+    func take(l: Link, f: func() -> Void) -> Int {
+        self.calls += 1
+        f()
+        return l.state()
+    }
+}
+object Idle impl Sink {
+    var calls: Int
+    init() { self.calls = 0 }
+    func take(l: Link, f: func() -> Void) -> Int { return 0 }
+}
+var idle: Sink = Idle()
+var sink: Sink = Reader()
+''', 'sink.take(@L@, @F@)'),
+    'init': ('''object Probe {
+    var got: Int
+    init(l: Link, f: func() -> Void) {
+        f()
+        self.got = l.state()
+    }
+}
+''', 'Probe(@L@, @F@).got'),
+}
+
+OUTER = '''object Outer {
+    var t: T
+    var k: Int
+    init() {
+        self.t = T(3)
+        self.k = 0
+    }
+}
+'''
+
+# place -> (top-level declarations, statements of main before the call,
+# the lent operand, the object where it is kept as the change names it,
+# the body of main: @CALL@ is the call, or None for the plain one,
+# whether the place can be assigned whole)
+PLACES = {
+    'local': ('', 'var t = T(3)', 't', 't', None, True),
+    'global': ('var g = T(3)\n', '', 'g', 'g', None, True),
+    'field_local': (OUTER, 'var o = Outer()', 'o.t', 'o.t', None, True),
+    'field_global': (OUTER + 'var go = Outer()\n', '', 'go.t', 'go.t', None, True),
+    'element': ('', 'var ts: [T] = []\n    ts.push(T(3))\n    ts.push(T(4))', 'ts[0]', 'ts[0]',
+                None, True),
+    'element_global': ('var gts: [T] = []\n', 'gts.push(T(3))\n    gts.push(T(4))', 'gts[0]',
+                       'gts[0]', None, True),
+    'array': ('var arr: [T; 2] = [T(3), T(4)]\n', '', 'arr[0]', 'arr[0]', None, True),
+    'receiver_field': (OUTER.replace('''        self.k = 0
+    }
+''', '''        self.k = 0
+    }
+    func go(f: func() -> Void) -> Int { return @CALLSELF@ }
+''') + 'var go = Outer()\n', '', 'self.t', 'go.t', 'go.go(@F@)', True),
+    'parameter': ('''var g = T(3)
+func outer(t: T, f: func() -> Void) -> Int { return @CALLT@ }
+''', '', 't', 'g', 'outer(g, @F@)', True),
+    'var_parameter': ('''var g = T(3)
+func outer(var t: T, f: func() -> Void) -> Int { return @CALLT@ }
+''', '', 't', 'g', 'outer(g, @F@)', True),
+    'for_variable': ('var gts: [T] = []\n', 'gts.push(T(3))\n    gts.push(T(4))', 'x', 'gts[0]',
+                     '@FOR@', True),
+}
+
+# A by-value parameter of an object type that owns a list is itself a copy
+# of where the value is kept, which shares the list: the callee of the
+# outer call reads the mix whether or not it hands the parameter on (the
+# first and the third way of #2876). Held to what each prints today.
+PARAMETER_GAPS = {
+    ('list', 'parameter', 'method'): 'WRONG 73 6',
+    ('list_large', 'parameter', 'method'): 'WRONG 73 6',
+    ('box', 'parameter', 'method'): 'WRONG 73 6',
+    ('part', 'parameter', 'method'): 'WRONG 76 9',
+}
+# (A set is copied for such a parameter: the callee reads it as it was.)
+PARAMETER_RUNS = {('set', 'parameter', 'method')}
+
+
+def program(kind, place, way, change, named=False):
+    decl, family = KINDS[kind]
+    text, want, whole = CHANGES[family][change]
+    top, pre, lent, name, body, assignable = PLACES[place]
+    held = PARAMETER_GAPS.get((kind, place, change))
+    if held and way == 'function':
+        want = 'gap:' + held
+    if (kind, place, change) in PARAMETER_RUNS and way == 'function':
+        want = 'run'
+    wdecl, call = WAYS[way]
+    if whole and not assignable:
+        return None
+    stmt = text.replace('@P@', name)
+    if named:
+        # a function of the program given as the function value: a lambda
+        # that captures an object which owns a list may not be given to a
+        # function value, a method of an interface or an init (E0328)
+        top = f'func poke() {{ {stmt} }}\n' + top
+        fn = 'poke'
+    else:
+        fn = 'func() { ' + stmt + ' }'
+    inner = call.replace('@L@', lent).replace('@F@', 'f')
+    top = top.replace('@CALLSELF@', inner).replace('@CALLT@', inner)
+    if body is None:
+        expr = call.replace('@L@', lent).replace('@F@', fn)
+        stmts = f'    val got = {expr}\n'
+    elif body == '@FOR@':
+        expr = call.replace('@L@', lent).replace('@F@', fn)
+        stmts = f'''    var got = -1
+    var k = 0
+    for x in gts {{
+        if k == 0 {{ got = {expr} }}
+        k += 1
+    }}
+'''
+    else:
+        stmts = f'    val got = {body.replace("@F@", fn)}\n'
+    return (HEAD + decl + wdecl + 'var other = T(50)\n' + top + f'''func main() {{
+    {pre}
+    val before = T(3).state()
+    var made = Dot(1)
+    made.change()
+{stmts}    if got == before {{ println("ok") }} else {{ println("WRONG {{got}} {{before}}") }}
+}}
+'''), want
+
+
+# The change reached by a function the callee calls by name, and by a later
+# argument of the same call: the place is one a function can name.
+ROUTE_PLACES = {
+    'global': ('var g = T(3)\n', '', 'g'),
+    'field_global': (OUTER + 'var go = Outer()\n', '', 'go.t'),
+    'element_global': ('var gts: [T] = []\n', 'gts.push(T(3))\n    gts.push(T(4))', 'gts[0]'),
+    'array': ('var arr: [T; 2] = [T(3), T(4)]\n', '', 'arr[0]'),
+}
+ROUTES = {
+    'by_name': ('''func poke() { @CHANGE@ }
+func use(l: Link) -> Int {
+    poke()
+    return l.state()
+}
+''', 'use(@L@)'),
+    'later_argument': ('''func poke() -> Int {
+    @CHANGE@
+    return 0
+}
+func use(l: Link, n: Int) -> Int { return l.state() + n }
+''', 'use(@L@, poke())'),
+    'later_argument_method': ('''func poke() -> Int {
+    @CHANGE@
+    return 0
+}
+object Hub {
+    var calls: Int
+    init() { self.calls = 0 }
+    func use(l: Link, n: Int) -> Int { return l.state() + n }
+}
+var hub = Hub()
+''', 'hub.use(@L@, poke())'),
+}
+
+
+def route_program(kind, place, route, change):
+    decl, family = KINDS[kind]
+    text, want, _ = CHANGES[family][change]
+    top, pre, lent = ROUTE_PLACES[place]
+    rdecl, call = ROUTES[route]
+    return (HEAD + decl + top + 'var other = T(50)\n' +
+            rdecl.replace('@CHANGE@', text.replace('@P@', lent)) + f'''func main() {{
+    {pre}
+    val before = T(3).state()
+    var made = Dot(1)
+    made.change()
+    val got = {call.replace('@L@', lent)}
+    if got == before {{ println("ok") }} else {{ println("WRONG {{got}} {{before}}") }}
+}}
+'''), want
+
+
+# Held by an open issue: (issue, kind, place, way, change, what it prints).
+GAPS = {
+    # A field of an object that owns a list is assigned by name, which no
+    # method is asked about (the first way of #2876).
+    'listed_assigned_by_name': (2876, 'list', 'global', '''    val got = use(g, func() {
+        g.v += 100
+        g.xs[0] = 70
+    })
+''', 'WRONG 73 6'),
+}
+
+
+def gap_program(name):
+    _, kind, place, stmts, _ = GAPS[name]
+    top, pre = PLACES[place][0], PLACES[place][1]
+    return (HEAD + KINDS[kind][0] + WAYS['function'][0] + top + f'''var other = T(50)
+func main() {{
+    {pre}
+    val before = T(3).state()
+    var made = Dot(1)
+    made.change()
+{stmts}    if got == before {{ println("ok") }} else {{ println("WRONG {{got}} {{before}}") }}
+}}
+''')
+
+
+# Shapes found by probing the first version of the change: the handle the
+# place is read through replaced, the same object given twice or by `var`
+# beside, and the lent element or one beside it moved inside its list.
+# shape -> (declarations, statements of main that set `got`, what must
+# happen by family: `stop`, `run`, None where the cell is no program of the
+# language, or the number of the open issue that holds the cell to what it
+# prints today)
+SHAPE_USE = WAYS['function'][0]
+SHAPES = {
+    'handle_replaced': (SHAPE_USE + OUTER, '''    var s = shared Outer()
+    val got = use(s.t, func() { s = shared Outer() })
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'handle_in_list_replaced': (SHAPE_USE + OUTER, '''    var ss: [shared Outer] = []
+    ss.push(shared Outer())
+    val got = use(ss[0].t, func() { ss[0] = shared Outer() })
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'behind_handle_changed': (SHAPE_USE + OUTER, '''    var s = shared Outer()
+    val got = use(s.t, func() { s.t.change() })
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
+    'given_twice': ('''func use(l: Link, m: Link, f: func() -> Void) -> Int {
+    f()
+    return l.state() + m.state() - m.state()
+}
+''', '''    var t = T(3)
+    val got = use(t, t, func() { t.change() })
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
+    # (an object that owns a list may not be given twice with `var`: E0328;
+    # a holder in a list in columns is pinned there since #2420, and the pin
+    # stops the list where others come and go: #2917; the same since #2580
+    # for an object declared `nocopy` there, whose guard pins the list)
+    'var_beside_first': ('''func use(var a: T, l: Link) -> Int {
+    a.change()
+    return l.state()
+}
+''', '''    var t = T(3)
+    val got = use(t, t)
+''', {'single': 'stop', 'holder': 'stop', 'listed': None, 'copied': 'run'}),
+    'var_beside_second': ('''func use(l: Link, var a: T) -> Int {
+    a.change()
+    return l.state()
+}
+''', '''    var t = T(3)
+    val got = use(t, t)
+''', {'single': 'stop', 'holder': 'stop', 'listed': None, 'copied': 'run'}),
+    'list_grown_then_changed': (SHAPE_USE, '''    var ts: [T] = []
+    ts.push(T(3))
+    ts.push(T(4))
+    val got = use(ts[0], func() {
+        for i in range(40) { ts.push(T(i)) }
+        ts[0].change()
+    })
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
+    'list_grown_other_changed': (SHAPE_USE, '''    var ts: [T] = []
+    ts.push(T(3))
+    ts.push(T(4))
+    val got = use(ts[0], func() {
+        for i in range(40) { ts.push(T(i)) }
+        ts[1].change()
+    })
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'list_moved_then_changed': (SHAPE_USE, '''    var ts: [T] = []
+    ts.push(T(3))
+    ts.push(T(4))
+    val got = use(ts[0], func() {
+        ts.insert(0, T(9))
+        ts[1].change()
+    })
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
+    'list_moved_old_slot_changed': (SHAPE_USE, '''    var ts: [T] = []
+    ts.push(T(3))
+    ts.push(T(4))
+    val got = use(ts[0], func() {
+        ts.insert(0, T(9))
+        ts[0].change()
+    })
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'bounded_old_slot_changed': (SHAPE_USE, '''    var ts: [T; <=4] = []
+    ts.push(T(3))
+    ts.push(T(4))
+    val got = use(ts[0], func() {
+        ts.insert(0, T(9))
+        ts[0].change()
+    })
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'bounded_changed': (SHAPE_USE, '''    var ts: [T; <=4] = []
+    ts.push(T(3))
+    ts.push(T(4))
+    val got = use(ts[0], func() { ts[0].change() })
+''', {'single': 'stop', 'holder': 'stop', 'listed': 0, 'copied': 'run'}),
+    'columns_others_moved': (SHAPE_USE, '''    var ts: [T, layout: soa] = []
+    ts.push(T(4))
+    ts.push(T(3))
+    val got = use(ts[1], func() {
+        ts.push(T(9))
+        ts.insert(0, T(9))
+    })
+''', {'single': 'stop', 'holder': None, 'listed': 'run', 'copied': 'run'}),
+    'columns_changed': (SHAPE_USE, '''    var ts: [T, layout: soa] = []
+    ts.push(T(3))
+    ts.push(T(4))
+    val got = use(ts[0], func() { ts[0].change() })
+''', {'single': 0, 'holder': 0, 'listed': 0, 'copied': 'run'}),
+    'heap_binding_changed': (SHAPE_USE, '''    var h = heap T(3)
+    val got = use(h, func() { h.change() })
+    free h
+''', {'single': 0, 'holder': 0, 'listed': 0, 'copied': 0}),
+}
+# What a cell held by an issue prints today, by kind: `ok` where the callee
+# read an object declared `nocopy` as it was, the mix elsewhere. A kind
+# that is not here reads freed memory in that cell (on the issue, not in
+# the matrix), is copied whole, or is stopped by a pin.
+# (Behind a `heap` binding the guard of #2580 stops a holder and the pin
+# of a map stops a map; the other kinds are held.)
+SHAPE_STOPPED = {('heap_binding_changed', 'holder'), ('heap_binding_changed', 'map')}
+SHAPE_HELD = {
+    ('bounded_changed', 'list'): (2938, 'WRONG 73 6'),
+    ('bounded_changed', 'list_large'): (2938, 'WRONG 73 6'),
+    ('bounded_changed', 'box'): (2938, 'WRONG 73 6'),
+    ('bounded_changed', 'part'): (2938, 'WRONG 76 9'),
+    ('columns_changed', 'nocopy'): (2938, 'ok'),
+    ('columns_changed', 'nocopy_large'): (2938, 'ok'),
+    ('columns_changed', 'nocopy_string'): (2938, 'ok'),
+    ('columns_changed', 'holder'): (2938, 'ok'),
+    ('columns_changed', 'holder_string'): (2938, 'ok'),
+    ('columns_changed', 'list'): (2938, 'WRONG 73 6'),
+    ('columns_changed', 'list_large'): (2938, 'WRONG 73 6'),
+    ('columns_changed', 'box'): (2938, 'WRONG 73 6'),
+    ('columns_changed', 'part'): (2938, 'WRONG 76 9'),
+    ('heap_binding_changed', 'nocopy'): (2938, 'ok'),
+    ('heap_binding_changed', 'nocopy_large'): (2938, 'ok'),
+    ('heap_binding_changed', 'list'): (2938, 'WRONG 73 6'),
+    ('heap_binding_changed', 'list_large'): (2938, 'WRONG 73 6'),
+    ('heap_binding_changed', 'box'): (2938, 'WRONG 73 6'),
+    ('heap_binding_changed', 'part'): (2938, 'WRONG 76 9'),
+}
+
+
+def shape_cells():
+    for shape, (top, stmts, wants) in SHAPES.items():
+        for kind in KINDS:
+            want = wants[KINDS[kind][1]]
+            if want is None:
+                continue
+            src = (HEAD + KINDS[kind][0] + 'var other = T(50)\n' + top + f'''func main() {{
+    val before = T(3).state()
+    var made = Dot(1)
+    made.change()
+{stmts}    if got == before {{ println("ok") }} else {{ println("WRONG {{got}} {{before}}") }}
+}}
+''')
+            if (shape, kind) in SHAPE_STOPPED:
+                want = 'stop'
+            if isinstance(want, int):
+                held = SHAPE_HELD.get((shape, kind))
+                if not held:
+                    continue
+                yield f'gap_{shape}_{kind}_issue_{held[0]}', src, 'gap:' + held[1]
+            else:
+                yield f'shape_{shape}_{kind}', src, want
+
+
+def cells():
+    yield from shape_cells()
+    for name in GAPS:
+        yield f'gap_{name}_issue_{GAPS[name][0]}', gap_program(name), 'gap:' + GAPS[name][4]
+    # kinds by places by changes, through a function and a function value
+    # the call is given
+    for kind in KINDS:
+        for place in PLACES:
+            for change in CHANGES[KINDS[kind][1]]:
+                made = program(kind, place, 'function', change)
+                if made:
+                    held = made[1].startswith('gap:')
+                    yield ((f'gap_{kind}_{place}_{change}_issue_2876' if held
+                            else f'place_{kind}_{place}_{change}'), made[0], made[1])
+    # kinds by ways of converting, for three places
+    for kind in KINDS:
+        for way in WAYS:
+            if way == 'function':
+                continue
+            for place in ('global', 'element_global', 'receiver_field'):
+                for change in ('method', 'nothing'):
+                    made = program(kind, place, way, change, named=True)
+                    if made:
+                        yield f'way_{kind}_{way}_{place}_{change}', made[0], made[1]
+    # kinds by routes
+    for kind in KINDS:
+        for route in ROUTES:
+            for place in ROUTE_PLACES:
+                for change in ('method', 'nothing'):
+                    src, want = route_program(kind, place, route, change)
+                    yield f'route_{kind}_{route}_{place}_{change}', src, want
+
+
+def run_one(ironc, work, name, src, want):
+    path = os.path.join(work, name + '.iron')
+    exe = os.path.join(work, name + '.bin')
+    with open(path, 'w') as f:
+        f.write(src)
+    try:
+        b = subprocess.run([ironc, 'build', path, '-o', exe], capture_output=True, text=True,
+                           timeout=300)
+    except subprocess.TimeoutExpired:
+        return name, 'the build timed out'
+    if b.returncode != 0:
+        return name, 'does not build: ' + (b.stdout + b.stderr)[-600:]
+    try:
+        r = subprocess.run(['valgrind', '-q', '--error-exitcode=99', '--leak-check=full',
+                            '--errors-for-leak-kinds=definite', exe],
+                           capture_output=True, text=True, timeout=300, errors='replace')
+    except subprocess.TimeoutExpired:
+        return name, 'the run timed out'
+    finally:
+        if os.path.exists(exe):
+            os.remove(exe)
+    err = r.stderr
+    if 'Invalid read' in err or 'Invalid write' in err or 'Invalid free' in err:
+        return name, 'memory error: ' + err[:600]
+    if want == 'stop':
+        if r.returncode in (134, -6) and any(s in err for s in STOPS):
+            return name, None
+        return name, f'not stopped (exit {r.returncode}): {r.stdout.strip()} {err[:300]}'
+    if want.startswith('gap:'):
+        if r.returncode == 0 and r.stdout.strip() == want[4:]:
+            return name, None
+        return name, (f'the gap is closed or moved (exit {r.returncode}): {r.stdout.strip()} '
+                      f'{err[:200]}')
+    if r.returncode != 0:
+        return name, f'stopped or failed (exit {r.returncode}): {err[:400]}'
+    if r.stdout.strip() != 'ok':
+        return name, f'the callee did not read the value as it was: {r.stdout.strip()}'
+    return name, None
+
+
+def main():
+    if len(sys.argv) < 3:
+        print(__doc__)
+        return 2
+    ironc, work = sys.argv[1], sys.argv[2]
+    jobs, only, stride, listing = 4, None, 1, False
+    args = sys.argv[3:]
+    while args:
+        a = args.pop(0)
+        if a == '-j':
+            jobs = int(args.pop(0))
+        elif a == '--only':
+            only = args.pop(0)
+        elif a == '--stride':
+            stride = int(args.pop(0))
+        elif a == '--list':
+            listing = True
+    todo = [c for c in cells() if not only or only in c[0]]
+    if stride > 1:
+        # every gap cell and one program in `stride` of the rest
+        todo = [c for i, c in enumerate(todo) if c[0].startswith('gap_') or i % stride == 0]
+    if listing:
+        for name, _, want in todo:
+            print(name, want)
+        return 0
+    if not shutil.which('valgrind'):
+        print('converted_lent_matrix SKIPPED (no valgrind)')
+        return 0
+    os.makedirs(work, exist_ok=True)
+    failed = []
+    with ThreadPoolExecutor(jobs) as ex:
+        for name, why in ex.map(lambda c: run_one(ironc, work, *c), todo):
+            if why:
+                failed.append((name, why))
+    for name, why in failed:
+        print(f'FAIL {name}: {why}')
+    if failed:
+        print(f'converted_lent_matrix FAILED ({len(failed)} of {len(todo)} programs)')
+        return 1
+    stops = sum(1 for c in todo if c[2] == 'stop')
+    gaps = sum(1 for c in todo if c[2].startswith('gap:'))
+    print(f'converted_lent_matrix OK ({len(todo)} programs: {stops} stopped, '
+          f'{len(todo) - stops - gaps} read the value as it was, {gaps} held by an open issue)')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

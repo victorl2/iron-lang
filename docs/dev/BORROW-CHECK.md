@@ -8708,8 +8708,9 @@ cell. Main has the first of these for a large implementor (#2576). So:
   code, and the record cannot tell it from an arm that reads the binding
   afterwards. That arm reads the object as it was, which the checker
   reports for a local subject only (#2584).
-- Not covered: a value that is wrapped at the call from an object of a
-  concrete type, which no hold names (#2572). An element of a list of
+- A value that is wrapped at the call from an object of a concrete type
+  has the same record, taken on the place the object was read from
+  (#2572, below). An element of a list of
   interface values bound to a `var` parameter and lent on from there is
   covered since #2585 (below). And one stop too many: an
   interface that releases nothing whose whole value is assigned under the
@@ -8944,7 +8945,8 @@ it was and the row as it is now: `73` for a value that was `6` and is
   about), a place narrowed by `is` that is written by name outside the
   implementor's methods (#2876); the variable of a loop over an
   array of fixed size or a bounded vector (#2398); what `Map.get` hands
-  out (#1832); a concrete object converted at the call (#2572). Some
+  out (#1832). A concrete object converted at the call is recorded by
+  the place it was read from (#2572, below). Some
   statements ask where they need not (#2878): a part that holds a list
   given to a `var` parameter of a function that only replaces a number
   in it, a copy of an object that owns a list which a reader returned
@@ -8977,6 +8979,83 @@ it was and the row as it is now: `73` for a value that was `6` and is
   `kept_interface_list_contents` run in four builds under valgrind in
   `test_borrow_operands_memcheck`.
 
+
+**An object converted to an interface at the call (#2572).** An object of
+a concrete type given to a parameter of interface type (also an optional
+one) is wrapped where the call is written: `<I>_from_<T>(value)` in the
+call emitter, for a function, a method, a function value, the dispatcher
+of an interface method and an init. The wrapping copies the bytes of the
+object into the interface value (a large implementor into a cell that is
+freed after the call), so the callee reads a copy whatever the keep of the
+operand is. That keep was chosen by the type of the object, and three of
+its answers do not fit a callee that reads a copy:
+
+| the object | its keep by type | what the callee read |
+|---|---|---|
+| is declared `nocopy` (or holds a lock beside such an object) | borrowed: a parameter of its type reads it where it lies | a second set of bytes of an object there is one of: `usable()` answers `true` after `close()`; a `String` in it that the method replaced, after it was freed |
+| owns a list, a map, a set or a `Box` | kept by what it owns, lent where it lies | the numbers as they were and the list as it is now (`73` for a value that was `6` and is `173`) |
+| has a copy that only takes counts (a `String` field) | held by the callee, which does so for a parameter of the object's type and not for one of interface type | the `String` after the function the callee calls by name had replaced and freed it |
+
+What changed:
+
+- `note_operand` (hir_to_lir.c) is told the type of the parameter by the
+  lowering of a call and of a method call (`ctx->operand_param_type`).
+  For an object given to an interface parameter that is or holds an
+  object declared `nocopy`, or owns a list, a table or a `Box`
+  (`operand_converts`), the guard of the bytes the operand was read from
+  (`$lent_guard(place, key)`, #2390) is marked `call.converted`. Where the
+  keep takes no guard (a value that only owns a list), one is taken on
+  the place. The lists the place is read out of are pinned with the pin
+  under which a list may grow (#2310), so that the record follows an
+  element, as for a guarded copy (#2420).
+- The emitter writes, under the key of a converted guard, the record a
+  copy of an interface value has: the objects declared `nocopy` in the
+  bytes (`emit_copy_guard_value` and `iron_lent_copy_guard_place`), when
+  the keep did not record them already, and the bytes themselves
+  (`iron_lent_copy_guard`) for a type that is or holds a list, a map, a
+  set or a `Box`. The checks are the ones that exist: the head of a method
+  that changes its receiver (`IRON_LENT_CHANGE_CHECK`, #2391), the stores
+  and replacements of #2420, the statements of a method that write inside
+  a list (#2384). `settle_lent_guards` keeps a converted guard that has
+  such a record although nothing in the value is released.
+- `prune_iter_pins` keeps a converted guard wherever something between it
+  and its end may write the place (the table of writes, as for the keep
+  of a value that owns a `Box`): a method that changes a number frees
+  nothing.
+- `operand_needs_hold_for` copies an object whose copy takes counts when
+  it is converted, for the sake of the callee where that is one function
+  of the program (`HOLD_FOR_CALLEE`, taken out again where the callee
+  changes no place that is not its own). A converted operand that has a
+  record counts as one the callee reads by copy (`by_copy`): a write of
+  the place through an address the same call is given keeps it, also
+  where the place is a local nothing else can reach (`use(t, t)` with a
+  `var` parameter beside, a method that is given its own receiver).
+- The `shared` handles the place is read through are retained until the
+  call is done (`hold_place_handles`, the walk of `hold_address_place`):
+  with `use(s.t, func() { s = shared Outer() })` the object was freed
+  under the copy, which shares what the object owns. The callee goes on
+  reading the object it was given, which nothing changed.
+
+What has no record, and why (#2938): a `heap` or arena binding (the
+operand is a handle; #2580 gives such a binding its guard), an element of
+a list in columns (no address, and the pin that would let a record follow
+it stops the list where others come and go, #2917), an element of a
+bounded vector that owns a list and holds no object declared `nocopy`
+(the methods of a bounded vector take along the records of a part nothing
+keeps and of a held place only, so the record would answer for the
+element that moved in: a false stop found by probing the first version),
+a place behind the pointer `Box.unwrap()` hands out, an element behind an
+index that runs code. What `get` of a map lends, and a change that goes
+through `get`, are #1832 with or without the conversion. A field of an
+object that owns a list assigned by name and a by-value parameter of such
+a type handed on are the first and third way of #2876.
+
+The gate: `tests/integration/converted_lent/matrix.py`
+(`test_converted_lent_matrix` runs one program in six and every cell held
+by an issue): kinds of object by places, ways of converting, routes of the
+change and changes, and the shapes probing found (the handle replaced, the
+object given twice or by `var` beside, the element or its neighbour moved
+in a list, a bounded vector and a list in columns), 1,425 programs.
 
 **The element of a round (#2382).** The variable of a `for` loop is the
 bytes of the element, and the keep of the round (`keep_for_round`)

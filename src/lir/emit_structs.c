@@ -2592,7 +2592,11 @@ static void settle_lent_guards(EmitCtx *ctx, IronLIR_Func *fn) {
             /* (the object behind a handle or a pointer the place names) */
             if (gt && gt->kind == IRON_TYPE_RC && gt->rc.inner) gt = gt->rc.inner;
             else if (gt && gt->kind == IRON_TYPE_PTR && gt->ptr.pointee) gt = gt->ptr.pointee;
-            if (gt && !emit_type_lent_unkept(ctx, gt))
+            /* (The guard of an object converted to an interface at the
+             * call records a copy, whatever is released: #2572.) */
+            bool converted = gt && in->call.converted &&
+                             (emit_type_lent_single(ctx, gt) || emit_type_lent_listed(ctx, gt));
+            if (gt && !emit_type_lent_unkept(ctx, gt) && !converted)
                 hmput(idle, in->call.args[1], true);
         }
     }
