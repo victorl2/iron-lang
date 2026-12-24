@@ -15,7 +15,7 @@
 # Usage: reduce_start_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
-TESTS="$2"
+TESTS="$(cd "$2" && pwd)"
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "reduce_start_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
