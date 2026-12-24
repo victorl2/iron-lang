@@ -1504,6 +1504,51 @@ static char spawn_shared_capture(const Iron_CaptureEntry *cap) {
     return 0;
 }
 
+/* A closure's env holds its own reference to a captured Mutex, Channel,
+ * RWLock or Arena, as a task's env does (#2610): the capture rule lets a
+ * binding that is such a handle into any closure (manual 6.7) because the
+ * env keeps it alive, and without the reference a closure called after
+ * the block of the binding had ended used a destroyed lock. An rc or weak
+ * handle is counted by its own instructions, so only the four runtime
+ * handles are answered here. The reference is taken when the env is
+ * filled and dropped by the env's drop. */
+static char closure_handle_capture(const Iron_CaptureEntry *cap) {
+    if (cap->is_borrowed) return 0;
+    char k = spawn_shared_capture(cap);
+    return k == 'm' || k == 'c' || k == 'w' || k == 'a' ? k : 0;
+}
+
+static void emit_closure_handle_retain(Iron_StrBuf *sb, EmitCtx *ctx, int ind, unsigned env_id,
+                                       const Iron_CaptureEntry *cap) {
+    char k = closure_handle_capture(cap);
+    if (!k) return;
+    const char *f = cap_c_name(cap->name, ctx);
+    emit_indent(sb, ind);
+    if (k == 'a')
+        iron_strbuf_appendf(sb, "iron_arena_rt_retain(_env_%u->%s);\n", env_id, f);
+    else if (k == 'm')
+        iron_strbuf_appendf(sb, "Iron_mutex_retain(_env_%u->%s);\n", env_id, f);
+    else if (k == 'c')
+        iron_strbuf_appendf(sb, "Iron_channel_retain(_env_%u->%s);\n", env_id, f);
+    else
+        iron_strbuf_appendf(sb, "Iron_RWLock_%s_retain(_env_%u->%s);\n",
+                            emit_elem_c_escaped(ctx, cap->type->object.elem), env_id, f);
+}
+
+/* The matching release, in the env's drop. Returns whether it wrote one. */
+static bool emit_closure_handle_release(Iron_StrBuf *sb, EmitCtx *ctx,
+                                        const Iron_CaptureEntry *cap) {
+    char k = closure_handle_capture(cap);
+    if (!k) return false;
+    const char *f = cap_c_name(cap->name, ctx);
+    const char *esc = k == 'a' ? NULL : emit_elem_c_escaped(ctx, cap->type->object.elem);
+    if (k == 'a') iron_strbuf_appendf(sb, "    iron_arena_rt_destroy(_env->%s);\n", f);
+    else if (k == 'm') iron_strbuf_appendf(sb, "    Iron_Mutex_%s_destroy(&_env->%s);\n", esc, f);
+    else if (k == 'c') iron_strbuf_appendf(sb, "    Iron_Channel_%s_destroy(&_env->%s);\n", esc, f);
+    else iron_strbuf_appendf(sb, "    Iron_RWLock_%s_destroy(&_env->%s);\n", esc, f);
+    return true;
+}
+
 static void emit_spawn_env_string_releases(Iron_StrBuf *sb, EmitCtx *ctx,
                                            const Iron_CaptureEntry *caps, int count) {
     for (int ci = 0; ci < count; ci++) {
@@ -4374,6 +4419,45 @@ const char *emit_cell_drop_fn(EmitCtx *ctx, Iron_Type *t) {
         shput(ctx->cell_drop_fns, key, 1);
         iron_strbuf_appendf(&ctx->struct_bodies,
                             "%sstatic void %s(void *p) { %s }\n\n", proto, name, body);
+    }
+    return iron_arena_strdup(ctx->arena, name, strlen(name));
+}
+
+/* The drop of the cell of a captured `var` (#210). A `var` that is a
+ * Mutex, a Channel, an RWLock or an Arena lives in the cell, which is its
+ * only owner (a move out of it is E0286): the last holder of the cell
+ * destroys it. No thunk was written for these and the lock was never
+ * destroyed (#2610). Only this cell: a map, a Box or a task result that
+ * holds a lock has its own glue, and emit_cell_drop_fn serves those too. */
+static const char *emit_capture_cell_drop_fn(EmitCtx *ctx, Iron_Type *t) {
+    if (!iron_type_is_shared_handle(t)) return emit_cell_drop_fn(ctx, t);
+    const char *n = t->object.decl->name;
+    bool arena = strcmp(n, "Arena") == 0;
+    if (!arena && !t->object.elem) return "NULL";
+    const char *tc = emit_type_to_c(t, ctx);
+    const char *esc = arena ? "" : emit_elem_c_escaped(ctx, t->object.elem);
+    char name[300];
+    snprintf(name, sizeof(name), "__cell_drop_handle_%s%s%s", n, arena ? "" : "_", esc);
+    if (shgeti(ctx->cell_drop_fns, name) < 0) {
+        char *key = iron_arena_strdup(ctx->arena, name, strlen(name));
+        if (!key) iron_oom_abort("emit_c.c:emit_capture_cell_drop_fn");
+        shput(ctx->cell_drop_fns, key, 1);
+        if (arena) {
+            iron_strbuf_appendf(&ctx->struct_bodies,
+                "static void %s(void *p) { iron_arena_rt_destroy(*(%s *)p); }\n\n", name, tc);
+        } else {
+            /* (the helper is written to lifted_funcs, after this thunk) */
+            const char *arg = strcmp(n, "Mutex") == 0 ? "Iron_Mutex **m"
+                            : strcmp(n, "Channel") == 0 ? "Iron_Channel **ch" : NULL;
+            if (arg)
+                iron_strbuf_appendf(&ctx->struct_bodies,
+                    "static void Iron_%s_%s_destroy(%s);\n", n, esc, arg);
+            else
+                iron_strbuf_appendf(&ctx->struct_bodies,
+                    "static void Iron_RWLock_%s_destroy(Iron_RWLock_%s **l);\n", esc, esc);
+            iron_strbuf_appendf(&ctx->struct_bodies,
+                "static void %s(void *p) { Iron_%s_%s_destroy((%s *)p); }\n\n", name, n, esc, tc);
+        }
     }
     return iron_arena_strdup(ctx->arena, name, strlen(name));
 }
@@ -9828,7 +9912,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (cin && cin->kind == IRON_LIR_ALLOCA && cin->alloca.is_boxed) {
                     const char *c_type = emit_local_decl_type(
                         fn, cin, cin->alloca.alloc_type, ctx);
-                    const char *dropfn = emit_cell_drop_fn(ctx, cin->alloca.alloc_type);
+                    const char *dropfn = emit_capture_cell_drop_fn(ctx, cin->alloca.alloc_type);
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "%s_box = (%s *)iron_cell_alloc(sizeof(%s), %s);\n",
                                         emit_vname(ca), c_type, c_type, dropfn);
@@ -13652,6 +13736,24 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_free(&stmt);
                 }
 
+                /* The helpers that drop the env's reference to a lock or
+                 * a channel (#2610) are written to lifted_funcs, after this
+                 * function: declare them. */
+                for (int ci = 0; ci < cap_count; ci++) {
+                    char hk = closure_handle_capture(&cap_meta[ci]);
+                    if (!hk || hk == 'a') continue;
+                    const char *esc = emit_elem_c_escaped(ctx, cap_meta[ci].type->object.elem);
+                    if (hk == 'm')
+                        iron_strbuf_appendf(&ctx->struct_bodies,
+                            "static void Iron_Mutex_%s_destroy(Iron_Mutex **m);\n", esc);
+                    else if (hk == 'c')
+                        iron_strbuf_appendf(&ctx->struct_bodies,
+                            "static void Iron_Channel_%s_destroy(Iron_Channel **ch);\n", esc);
+                    else
+                        iron_strbuf_appendf(&ctx->struct_bodies,
+                            "static void Iron_RWLock_%s_destroy(Iron_RWLock_%s **l);\n", esc, esc);
+                }
+
                 iron_strbuf_appendf(&ctx->struct_bodies,
                     "/* Phase 26 OQ-03 (Plan 26-03) + Phase 27 OQ-04 (Plan 27-03):\n"
                     " * env-drop companion for %s.\n"
@@ -13683,6 +13785,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     }
                     Iron_Type *cap_ty = cap_meta[ci].type;
                     if (!cap_ty) continue;
+                    /* The env's reference to a captured lock, channel or
+                     * arena (#2610). */
+                    if (emit_closure_handle_release(&ctx->struct_bodies, ctx, &cap_meta[ci])) {
+                        any_rc_field = true;
+                        continue;
+                    }
                     if (cap_ty->kind == IRON_TYPE_RC) {
                         iron_strbuf_appendf(&ctx->struct_bodies,
                             "    iron_rc_release((void *)_env->%s);\n",
@@ -13814,6 +13922,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "iron_closure_retain(_env_%u->%s);\n",
                                         instr->id, cap_c_name(cap_meta[ci].name, ctx));
                 }
+                emit_closure_handle_retain(sb, ctx, ind, instr->id, &cap_meta[ci]);
                 /* A captured val object (interface, vector, optional) is a
                  * copy the env owns: fix it up like any other copy (#257). */
                 if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_borrowed &&

@@ -2190,6 +2190,20 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "optional_pin_matrix (OK|SKIPPED)")
     endif()
+    # A closure that captures a lock, a channel or an arena holds its own
+    # reference to it (#2610): what the handle is, how it is bound, how the
+    # closure outlives the block of the binding. The computed output, no
+    # memory error and no leak under valgrind.
+    if(NOT WIN32)
+        add_test(
+            NAME test_closure_handle_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/closure_handle_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_closure_handle_matrix PROPERTIES
+            LABELS "integration;codegen;memcheck" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "closure_handle_matrix (OK|SKIPPED)")
+    endif()
     # An element that leaves its bounded vector under a call that was given
     # its address (#2483): the program stops, under valgrind.
     if(NOT WIN32)

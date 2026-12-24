@@ -1,0 +1,31 @@
+-- A queue of messages hidden behind two closures: one puts a line on a
+-- channel, the other takes what is waiting. The channel belongs to the
+-- function that made them, which has returned.
+func make_sink(ch: Channel[String]) -> func(String) -> Void {
+    return func(line: String) -> Void { ch.send("log: " + line) }
+}
+
+func make_drain(ch: Channel[String], names: RWLock[String]) -> func() -> String {
+    return func() -> String { return names.read().get() + " " + ch.recv() }
+}
+
+func make_handlers() -> [func(String) -> Void] {
+    val ch = Channel[String](8)
+    val names = RWLock("desk" + "-1")
+    val sink = make_sink(ch)
+    val drain = make_drain(ch, names)
+    var handlers: [func(String) -> Void] = []
+    handlers.push(sink)
+    handlers.push(func(line: String) -> Void {
+        sink(line + "!")
+        println(drain())
+    })
+    return handlers
+}
+
+func main() {
+    val handlers = make_handlers()
+    handlers[0]("opened")
+    handlers[1]("filled")
+    handlers[1]("closed")
+}
