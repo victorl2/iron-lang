@@ -270,6 +270,8 @@ bool Iron_mlnative_script_is_training(int64_t m);
 Iron_MlStatusResult Iron_mlnative_script_to(int64_t m, bool has_device, int64_t device_type, int64_t device_index,
                                             bool has_dtype, int64_t dtype);
 Iron_MlStatusResult Iron_mlnative_script_save(int64_t m, Iron_String path);
+Iron_MlHandleResult Iron_mlnative_pickle_load(Iron_String path, int64_t device_type, int64_t device_index);
+Iron_MlStatusResult Iron_mlnative_pickle_save(int64_t v, Iron_String path);
 Iron_MlHandleResult Iron_mlnative_script_transform(int64_t m, int64_t what);
 Iron_String Iron_mlnative_script_type_name(int64_t m);
 bool Iron_mlnative_graph_executor_optimize(void);

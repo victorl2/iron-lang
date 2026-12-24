@@ -8,11 +8,17 @@
 #include "iron_ml_bridge_internal.h"
 #include "iron_ml_module_internal.h"
 
+#include <caffe2/serialize/inline_container.h>
 #include <torch/csrc/jit/python/update_graph_executor_opt.h>
 #include <torch/csrc/jit/serialization/export.h>
+#include <torch/csrc/jit/serialization/import_read.h>
+#include <torch/csrc/jit/serialization/pickle.h>
+#include <torch/csrc/jit/serialization/storage_context.h>
 #include <torch/script.h>
 
+#include <fstream>
 #include <sstream>
+#include <unordered_map>
 
 struct IronMlIValue {
     std::atomic<int64_t> refs{1};
@@ -81,13 +87,16 @@ const char *kind_name(int32_t kind) {
 
 // The TorchScript type of a list element or a dict key or value: a tensor
 // is a Tensor, whatever its sizes (upstream unshapedType), so a list of
-// tensors of different sizes is a List[Tensor].
-c10::TypePtr unified_type(const std::vector<c10::IValue> &items, const char *what) {
+// tensors of different sizes is a List[Tensor]. Items of no common type
+// are Any, as torch.load makes a Python list or dict (any_ok); dict keys
+// must have one.
+c10::TypePtr unified_type(const std::vector<c10::IValue> &items, const char *what, bool any_ok) {
     std::vector<c10::TypePtr> types;
     types.reserve(items.size());
     for (const auto &v : items) types.push_back(c10::unshapedType(v.type()));
     std::ostringstream why;
     auto t = c10::unifyTypeList(types, why);
+    if (!t && any_ok) return c10::AnyType::get();
     if (!t) throw ArgumentError{std::string("the ") + what + " have no common type: " + why.str()};
     return *t;
 }
@@ -112,6 +121,59 @@ IronMlIValue **value_array(const std::vector<c10::IValue> &values) {
     if (!items) throw std::bad_alloc();
     for (size_t i = 0; i < made.size(); i++) items[i] = made[i].release();
     return items;
+}
+
+// torch.save wrote the file in its legacy format (_use_new_zipfile_serialization
+// =False, or a PyTorch before 1.6): a pickle stream, which starts with the
+// PROTO opcode, where the zip format starts with a local file header.
+void refuse_legacy_pickle(const std::string &path) {
+    std::ifstream in(path, std::ios::binary);
+    unsigned char head[2] = {0, 0};
+    if (!in.read(reinterpret_cast<char *>(head), 2)) return;
+    if (head[0] == 0x80 && head[1] >= 2 && head[1] <= 5)
+        throw ArgumentError{path + " was written by torch.save in its legacy format "
+                                   "(_use_new_zipfile_serialization=False, or PyTorch before 1.6), which "
+                                   "LibTorch does not read: save it again with torch.save's default"};
+}
+
+// v with every tensor on device, a storage moved once however many tensors
+// view it (moved maps a CPU storage to its copy): what torch.load's
+// map_location does, where upstream's unpickler moves each tensor by itself
+// and two views of one storage stop sharing it.
+c10::IValue moved_to(const c10::IValue &v, const c10::Device &device,
+                     std::unordered_map<const c10::StorageImpl *, c10::Storage> &moved) {
+    if (v.isTensor()) {
+        const at::Tensor &t = v.toTensor();
+        if (!t.defined() || t.device() == device) return v;
+        if (t.layout() != c10::kStrided || !t.has_storage() || t.is_quantized()) return t.to(device);
+        const c10::Storage &from = t.storage();
+        auto found = moved.find(from.unsafeGetStorageImpl());
+        if (found == moved.end()) {
+            at::Tensor bytes = at::empty({0}, at::TensorOptions().dtype(at::kByte).device(t.device()))
+                                   .set_(from, 0, {static_cast<int64_t>(from.nbytes())}, {1});
+            found = moved.emplace(from.unsafeGetStorageImpl(), bytes.to(device).storage()).first;
+        }
+        at::Tensor out = at::empty({0}, t.options().device(device))
+                             .set_(found->second, t.storage_offset(), t.sizes(), t.strides());
+        if (t.requires_grad()) out.requires_grad_(true);
+        return out;
+    }
+    if (v.isTuple()) {
+        std::vector<c10::IValue> items;
+        for (const auto &x : v.toTupleRef().elements()) items.push_back(moved_to(x, device, moved));
+        return c10::ivalue::Tuple::create(std::move(items));
+    }
+    if (v.isList()) {
+        c10::List<c10::IValue> list = v.toList();
+        for (size_t i = 0; i < list.size(); i++) list.set(i, moved_to(list.get(i), device, moved));
+        return list;
+    }
+    if (v.isGenericDict()) {
+        c10::impl::GenericDict dict = v.toGenericDict();
+        for (auto &e : dict) e.setValue(moved_to(e.value(), device, moved));
+        return dict;
+    }
+    return v;
 }
 
 }  // namespace
@@ -159,7 +221,7 @@ IronMlStatus iron_ml_ivalue_new_sequence(int32_t kind, IronMlIValue *const *item
         if (kind == IRON_ML_IVALUE_TUPLE) {
             made.reset(new IronMlIValue(c10::IValue(c10::ivalue::Tuple::create(std::move(values)))));
         } else if (kind == IRON_ML_IVALUE_LIST) {
-            c10::TypePtr element = values.empty() ? c10::TensorType::get() : unified_type(values, "list elements");
+            c10::TypePtr element = values.empty() ? c10::TensorType::get() : unified_type(values, "list elements", true);
             c10::impl::GenericList list(element);
             list.reserve(values.size());
             for (auto &v : values) list.push_back(std::move(v));
@@ -180,8 +242,8 @@ IronMlStatus iron_ml_ivalue_new_dict(IronMlIValue *const *keys, IronMlIValue *co
         if (!out) throw ArgumentError{"no output slot"};
         std::vector<c10::IValue> ks = values_of(keys, n, "key");
         std::vector<c10::IValue> vs = values_of(values, n, "value");
-        c10::TypePtr kt = ks.empty() ? c10::StringType::get() : unified_type(ks, "keys");
-        c10::TypePtr vt = vs.empty() ? c10::TensorType::get() : unified_type(vs, "values");
+        c10::TypePtr kt = ks.empty() ? c10::StringType::get() : unified_type(ks, "keys", false);
+        c10::TypePtr vt = vs.empty() ? c10::TensorType::get() : unified_type(vs, "values", true);
         // The key types upstream's dicts hash (c10::Dict).
         auto k = kt->kind();
         if (k != c10::TypeKind::StringType && k != c10::TypeKind::IntType && k != c10::TypeKind::FloatType &&
@@ -559,6 +621,65 @@ char *iron_ml_script_type_name(IronMlScriptModule *m) {
     } catch (...) {
         return nullptr;
     }
+}
+
+// ── Files torch.save wrote ───────────────────────────────────────────────────
+
+IronMlStatus iron_ml_pickle_load(const char *path, int64_t path_len, int32_t device_type, int64_t device_index,
+                                 IronMlIValue **out, char **message) {
+    if (out) *out = nullptr;
+    OwnedValue made;
+    IronMlStatus st = checked(message, [&] {
+        if (!out) throw ArgumentError{"no output slot"};
+        std::string p = archive_path(path, path_len);
+        std::optional<c10::Device> device;
+        if (device_type >= 0) device = device_of(device_type, device_index);
+        refuse_legacy_pickle(p);
+        check_archive_file(p);
+        // upstream torch::pickle_load reads the bytes the same way, from
+        // memory and without a device.
+        caffe2::serialize::PyTorchStreamReader reader(p);
+        // A storage context, so that tensors which shared a storage when
+        // saved share one when loaded, as with torch.load (upstream's
+        // pickle_load passes none and loads a storage once per tensor). A
+        // device other than the CPU is reached after loading, a storage at
+        // a time.
+        auto storages = std::make_shared<torch::jit::DeserializationStorageContext>();
+        std::optional<c10::Device> load_device = device;
+        if (device && !device->is_cpu()) load_device = c10::Device(c10::kCPU);
+        c10::IValue v;
+        try {
+            v = torch::jit::readArchiveAndTensors(
+                "data", /*pickle_prefix=*/"", /*tensor_prefix=*/"", /*type_resolver=*/std::nullopt,
+                /*obj_loader=*/std::nullopt, load_device, reader, torch::jit::Unpickler::defaultTypeParser,
+                storages);
+        } catch (const c10::Error &e) {
+            // Upstream's unpickler reads collections.OrderedDict as None (it
+            // expects one only as a tensor's empty backward hooks), and then
+            // fails on the first item put into it.
+            if (std::string(e.what()).find("Expected GenericDict but got None") != std::string::npos)
+                throw ArgumentError{p + " holds an OrderedDict, as torch.save(model.state_dict()) writes, which "
+                                        "LibTorch does not read: save dict(model.state_dict()) instead"};
+            throw;
+        }
+        if (device && !device->is_cpu()) {
+            std::unordered_map<const c10::StorageImpl *, c10::Storage> moved;
+            v = moved_to(v, *device, moved);
+        }
+        made.reset(new IronMlIValue(std::move(v)));
+    });
+    if (st == IRON_ML_OK) *out = made.release();
+    return st;
+}
+
+IronMlStatus iron_ml_pickle_save(const IronMlIValue *v, const char *path, int64_t path_len, char **message) {
+    return checked(message, [&] {
+        require_value(v, "the value");
+        std::string p = archive_path(path, path_len);
+        std::vector<char> bytes = torch::pickle_save(v->value);
+        // The writer keeps the first failure, and the commit reports it.
+        write_archive_file(p, [&](const ArchiveWriter &writer) { writer(bytes.data(), bytes.size()); });
+    });
 }
 
 int32_t iron_ml_graph_executor_optimize(void) { return torch::jit::getGraphExecutorOptimize() ? 1 : 0; }

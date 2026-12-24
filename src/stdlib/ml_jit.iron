@@ -87,8 +87,8 @@ object MlIValue {
 
     // A list (upstream c10::List): its items have one TorchScript type, the
     // type they unify to (a list of tensors of any sizes is a List[Tensor]);
-    // items with no common type are InvalidArgument. An empty list is a
-    // List[Tensor].
+    // items with no common type make a List[Any], as torch.load makes a
+    // Python list. An empty list is a List[Tensor].
     static func list(items: [MlIValue]) -> MlResult[MlIValue] {
         val (h, code, message) = MlNative.ivalue_new_sequence(7, MlJitSupport.raws(items))
         return MlJitSupport.value(h, code, message, "MlIValue.list")
@@ -96,11 +96,24 @@ object MlIValue {
 
     // A dict (upstream c10::Dict) of keys[i] to values[i], in this order:
     // keys of one type among String, Int, Double, Bool and Tensor, values
-    // of one unified type. A key given twice, or lists of other lengths,
-    // are InvalidArgument.
+    // of the type they unify to, or Any. A key given twice, keys of no
+    // common type, or lists of other lengths, are InvalidArgument.
     static func dict(keys: [MlIValue], values: [MlIValue]) -> MlResult[MlIValue] {
         val (h, code, message) = MlNative.ivalue_new_dict(MlJitSupport.raws(keys), MlJitSupport.raws(values))
         return MlJitSupport.value(h, code, message, "MlIValue.dict")
+    }
+
+    // A Dict[str, Tensor] of the entries, in their order: a state_dict
+    // for pickle_save (MlModule.named_parameters and named_buffers give
+    // the entries).
+    static func tensor_dict(entries: [MlNamedTensor]) -> MlResult[MlIValue] {
+        var keys: [MlIValue] = []
+        var values: [MlIValue] = []
+        for e in entries {
+            keys.push(MlIValue.from_string(e.name))
+            values.push(MlIValue.from_tensor(e.tensor))
+        }
+        return MlIValue.dict(keys, values)
     }
 
     // A list of tensors (a List[Tensor]).
@@ -550,6 +563,33 @@ object MlScriptModule {
 }
 
 patch object Ml {
+    // The value torch.save wrote to path in Python (upstream
+    // torch::pickle_load; torch.load in Python): a tensor, a state_dict
+    // (a Dict[str, Tensor]: to_tensor_dict), an optimizer's state, or
+    // lists, tuples and dicts of numbers, strings, None and tensors. Each
+    // tensor is where it was saved. The file is torch.save's zip format
+    // (the default since PyTorch 1.6); its stored records are checked
+    // against their checksums first. The legacy format, and objects of
+    // Python classes (torch.save of a whole nn.Module), are errors.
+    static func pickle_load(path: String) -> MlResult[MlIValue] {
+        val (h, code, message) = MlNative.pickle_load(path, -1, -1)
+        return MlJitSupport.value(h, code, message, "Ml.pickle_load")
+    }
+
+    // pickle_load with every tensor on device (torch.load's map_location).
+    static func pickle_load_to(path: String, device: MlDevice) -> MlResult[MlIValue] {
+        val (h, code, message) = MlNative.pickle_load(path, MlSupport.device_type(device), device.index)
+        return MlJitSupport.value(h, code, message, "Ml.pickle_load_to")
+    }
+
+    // Write value to path as torch.save does (upstream torch::pickle_save),
+    // for torch.load in Python; through a temporary file renamed over the
+    // target, as the archives are.
+    static func pickle_save(path: String, value: MlIValue) -> MlError? {
+        val (code, message) = MlNative.pickle_save(value.owner.raw, path)
+        return MlSupport.status(code, message, "Ml.pickle_save")
+    }
+
     // Whether TorchScript's executor optimizes a method after its first
     // runs (upstream torch::jit::setGraphExecutorOptimize): on by default.
     // The optimized method can fuse operations, whose results can differ
@@ -673,6 +713,10 @@ patch object MlNative {
     static func script_to(m: Int, has_device: Bool, device_type: Int, device_index: Int, has_dtype: Bool, dtype: Int) -> (Int, String) {}
     //iron:caps io
     static func script_save(m: Int, path: String) -> (Int, String) {}
+    //iron:caps io
+    static func pickle_load(path: String, device_type: Int, device_index: Int) -> (Int, Int, String) {}
+    //iron:caps io
+    static func pickle_save(v: Int, path: String) -> (Int, String) {}
     static func script_transform(m: Int, what: Int) -> (Int, Int, String) {}
     static func script_type_name(m: Int) -> String {}
     static func graph_executor_optimize() -> Bool {}

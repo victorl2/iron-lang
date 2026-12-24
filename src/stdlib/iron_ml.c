@@ -1472,6 +1472,19 @@ Iron_MlStatusResult Iron_mlnative_script_save(int64_t m, Iron_String path) {
     return status_result(st, message);
 }
 
+Iron_MlHandleResult Iron_mlnative_pickle_load(Iron_String path, int64_t device_type, int64_t device_index) {
+    char *message = NULL;
+    IronMlIValue *v = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_pickle_load(STR_ARG(path), (int32_t)device_type, device_index, &v, &message));
+    return object_result(st, v, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_pickle_save(int64_t v, Iron_String path) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_pickle_save(AS_IVALUE(v), STR_ARG(path), &message));
+    return status_result(st, message);
+}
+
 Iron_MlHandleResult Iron_mlnative_script_transform(int64_t m, int64_t what) {
     char *message = NULL;
     IronMlScriptModule *out = NULL;

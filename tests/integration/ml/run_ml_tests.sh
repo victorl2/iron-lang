@@ -443,6 +443,36 @@ jit_checks() {
     done
 }
 
+# pickle_checks DEVICE: files torch.save wrote in Python, read with
+# Ml.pickle_load, and Ml.pickle_save (#2815).
+pickle_checks() {
+    build pickle "$HERE/pickle.iron" || return
+    F="$HERE/fixtures"
+    if [ "$1" = cuda ]; then
+        set -- cuda "$HERE/gpu/pickle_pytorch_cuda.out" "$HERE/gpu/pickle_cuda.out"
+    else
+        set -- cpu "$HERE/pickle_pytorch.out" "$HERE/pickle.out"
+    fi
+    d="$WORK/pickle-$1"
+    mkdir -p "$d"
+    # One byte inside the first record (its bytes start at offset 64).
+    cp "$F/pickle_nested_2_15.pt" "$d/damaged.pt"
+    byte=$(od -An -tu1 -j70 -N1 "$d/damaged.pt" | tr -d ' ')
+    printf "$(printf '\\%03o' $(((byte + 1) % 256)))" | dd of="$d/damaged.pt" bs=1 seek=70 conv=notrunc 2>/dev/null
+    for mode in pytorch:"$2" checks:"$3"; do
+        (cd / && OMP_NUM_THREADS=1 ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" \
+            "$WORK/elsewhere/pickle" "${mode%%:*}" "$F" "$1" "$d") >"$WORK/pickle.actual" 2>"$WORK/pickle.stderr"
+        rc=$?
+        if [ $rc -eq 0 ] && diff -u "${mode#*:}" "$WORK/pickle.actual"; then
+            echo "ok pickle ${mode%%:*} $1"
+        else
+            echo "FAIL pickle ${mode%%:*} $1: exit $rc"
+            cat "$WORK/pickle.stderr"
+            fails=$((fails + 1))
+        fi
+    done
+}
+
 case "$MODE" in
 cpu)
     for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
@@ -470,6 +500,7 @@ cpu)
     build switches "$HERE/switches.iron" && check switches
     amp_checks cpu
     jit_checks cpu
+    pickle_checks cpu
     # Reproducible training and inference (#1449).
     if build repro "$HERE/repro.iron"; then
         # LibTorch's default thread count: two runs, a restart and a fresh
@@ -601,6 +632,7 @@ cpu)
     param_groups cpu
     amp_checks cpu
     jit_checks cpu
+    pickle_checks cpu
     ;;
 --tsan)
     # The Iron side (the loader, its workers and the channels between
@@ -801,6 +833,7 @@ cpu)
     fi
     amp_checks cuda
     jit_checks cuda
+    pickle_checks cuda
     # Which CUDA operations raise or repeat under deterministic
     # algorithms, the table docs/ml.md gives; each one, and every entry
     # point that would pick cuDNN by its own switch, runs on cuda:0.

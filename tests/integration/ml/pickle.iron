@@ -1,0 +1,318 @@
+// pickle.iron -- files torch.save wrote in Python, read with Ml.pickle_load
+// (#2815).
+//
+//   pickle pytorch DIR DEVICE       print every value of the files
+//                                   fixtures/make_pickle_fixtures.py wrote with
+//                                   PyTorch 2.15.0, loaded to DEVICE (cpu or
+//                                   cuda), as that script prints them with
+//                                   torch.load(map_location=DEVICE)
+//   pickle checks DIR DEVICE WORK   the errors, saving with Ml.pickle_save and
+//                                   reading it back, a state_dict into a model
+//
+// run_ml_tests.sh compares the first with pickle_pytorch.out
+// (gpu/pickle_pytorch_cuda.out on cuda:0) and the second with pickle.out.
+import io
+import ml
+import os
+
+func ok[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.kind} {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return ok(r)
+}
+
+// ok for a list result.
+func all[T](r: MlResult[[T]]) -> [T] {
+    match r {
+        MlResult.Ok(v) -> return v.copy()
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.kind} {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return all(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.kind} {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+// The kind of the error r holds and whether its message names want.
+func refused[T](label: String, r: MlResult[T], want: String) {
+    match r {
+        MlResult.Ok(v) -> println("{label}: no error")
+        MlResult.Err(e) -> println("{label}: {e.kind} {e.op} names '{want}': {e.message.contains(want)}")
+    }
+}
+
+func refused_status(label: String, e: MlError?, want: String) {
+    if e == null {
+        println("{label}: no error")
+    } else {
+        println("{label}: {e.kind} {e.op} names '{want}': {e.message.contains(want)}")
+    }
+}
+
+func lower(b: Bool) -> String {
+    if b {
+        return "true"
+    }
+    return "false"
+}
+
+func ints(xs: [Int]) -> String {
+    var parts: [String] = []
+    for x in xs {
+        parts.push("{x}")
+    }
+    return ",".join(parts)
+}
+
+// As show_tensor in make_pickle_fixtures.py.
+func show_tensor(t: Tensor) -> String {
+    var on = ""
+    if t.device().is_cuda() {
+        on = " device={t.device().to_string()}"
+    }
+    val name = t.dtype_name()
+    var vals: [String] = []
+    if name == "Long" or name == "Bool" or name == "Char" or name == "Byte" {
+        val xs: [Int] = all(ok(t.to_dtype(MlDtype.Int64)).to_ints())
+        for v in xs {
+            vals.push("{v}")
+        }
+    } else {
+        val fs: [Float] = all(t.to_floats())
+        for v in fs {
+            vals.push("{v.to_bits()}")
+        }
+    }
+    return "Tensor {name}{on} [{ints(t.sizes())}] strides [{ints(t.strides())}] {" ".join(vals)}"
+}
+
+// A dict key as key() in make_pickle_fixtures.py prints it.
+func key(k: MlIValue) -> String {
+    if k.is_string() {
+        return ok(k.to_string_ref())
+    }
+    if k.is_bool() {
+        return lower(ok(k.to_bool()))
+    }
+    return k.to_string()
+}
+
+func pad(n: Int) -> String {
+    var s = ""
+    var i = 0
+    while i < n {
+        s = s + "  "
+        i += 1
+    }
+    return s
+}
+
+// As show() in make_pickle_fixtures.py: one line per value, nested values
+// indented under their container.
+func show(v: MlIValue, depth: Int, label: String) {
+    val p = "{pad(depth)}{label}"
+    match v.kind() {
+        MlIValueKind.None -> println("{p}None")
+        MlIValueKind.Bool -> println("{p}Bool {lower(ok(v.to_bool()))}")
+        MlIValueKind.Int -> println("{p}Int {ok(v.to_int())}")
+        MlIValueKind.Double -> println("{p}Double {ok(v.to_double()).to_bits()}")
+        MlIValueKind.String -> println("{p}String {ok(v.to_string_ref())}")
+        MlIValueKind.Tensor -> println("{p}{show_tensor(ok(v.to_tensor()))}")
+        MlIValueKind.Tuple -> {
+            val items: [MlIValue] = all(v.to_tuple())
+            println("{p}Tuple {items.len()}")
+            for x in items {
+                show(x, depth + 1, "")
+            }
+        }
+        MlIValueKind.List -> {
+            val items: [MlIValue] = all(v.to_list())
+            println("{p}List {items.len()}")
+            for x in items {
+                show(x, depth + 1, "")
+            }
+        }
+        MlIValueKind.Dict -> {
+            val entries: [MlIValuePair] = all(v.to_generic_dict())
+            println("{p}Dict {entries.len()}")
+            for e in entries {
+                show(e.value, depth + 1, "{key(e.key)}: ")
+            }
+        }
+        MlIValueKind.Other -> println("{p}{v.tag_kind()} {v.to_string()}")
+    }
+}
+
+func load(dir: String, name: String, device: MlDevice) -> MlIValue {
+    val path = IO.join_path(dir, name)
+    if device.is_cuda() {
+        return ok(Ml.pickle_load_to(path, device))
+    }
+    return ok(Ml.pickle_load(path))
+}
+
+// The parameter name of m.
+func param(m: MlModule, name: String) -> Tensor {
+    val t = m.parameter(name)
+    if t != null {
+        return t
+    }
+    println("no parameter {name}")
+    OS.exit(2)
+    return ok(Ml.from_floats([0.0], [1], MlDevice.cpu()))
+}
+
+// The entry of a Dict[str, ...] named name.
+func entry(d: MlIValue, name: String) -> MlIValue {
+    val entries: [MlIValuePair] = all(d.to_generic_dict())
+    for e in entries {
+        if e.key.is_string() and ok(e.key.to_string_ref()) == name {
+            return e.value
+        }
+    }
+    println("no entry {name}")
+    OS.exit(2)
+    return d
+}
+
+// ── pickle pytorch ──────────────────────────────────────────────────────
+
+func pytorch(dir: String, device: MlDevice) {
+    for name in ["tensors", "state_dict", "optimizer", "nested"] {
+        println("== {name}")
+        show(load(dir, "pickle_{name}_2_15.pt", device), 0, "")
+    }
+    val t = load(dir, "pickle_tensors_2_15.pt", device)
+    val base = ok(entry(t, "base").to_tensor())
+    val row = ok(entry(t, "row").to_tensor())
+    val view = ok(entry(t, "view").to_tensor())
+    println("row shares the storage of base: {lower(row.is_alias_of(base))}; view: {lower(view.is_alias_of(base))}")
+}
+
+// ── pickle checks ───────────────────────────────────────────────────────
+
+func errors(dir: String, device: MlDevice, work: String) {
+    refused("missing file", Ml.pickle_load(IO.join_path(work, "missing.pt")), "open file failed")
+    val garbage = IO.join_path(work, "garbage.pt")
+    IO.write_file(garbage, "this is not an archive").expect("the garbage file is written")
+    refused("not a zip archive", Ml.pickle_load(garbage), "PytorchStreamReader failed")
+    refused("the legacy format", Ml.pickle_load(IO.join_path(dir, "pickle_legacy_2_15.pt")), "legacy format")
+    refused("model.state_dict() itself", Ml.pickle_load(IO.join_path(dir, "pickle_ordered_2_15.pt")), "OrderedDict")
+    refused("a whole nn.Module", Ml.pickle_load(IO.join_path(dir, "pickle_module_2_15.pt")), "Model")
+    refused("a TorchScript archive", Ml.pickle_load(IO.join_path(dir, "jit_model_2_15.pt")), "unknown type __torch__")
+    refused("a damaged file", Ml.pickle_load(IO.join_path(work, "damaged.pt")), "is damaged: the record")
+    refused("an empty path", Ml.pickle_load(""), "the path is empty")
+    if not device.is_cuda() {
+        refused("load_to cuda:0 with the CPU package", Ml.pickle_load_to(IO.join_path(dir, "pickle_nested_2_15.pt"), MlDevice.cuda(0)), "CUDA is not available")
+    }
+    refused("to_tensor_dict of the optimizer's state", load(dir, "pickle_optimizer_2_15.pt", device).to_tensor_dict(), "not a Tensor")
+}
+
+// A state_dict PyTorch saved, copied into the same model built here.
+func state_dict(dir: String, device: MlDevice) {
+    val sd: [MlNamedTensor] = all(load(dir, "pickle_state_dict_2_15.pt", device).to_tensor_dict())
+    var names: [String] = []
+    for e in sd {
+        names.push(e.name)
+    }
+    println("state_dict: {" ".join(names)}")
+    val m = MlModule.new("Model")
+    val fc1 = ok(MlLinear.new(4, 3))
+    val norm = ok(MlBatchNorm1d.new(3))
+    val fc2 = ok(MlLinear.new(3, 2))
+    expect_ok(m.register_module("fc1", fc1.module()))
+    expect_ok(m.register_module("norm", norm.module()))
+    expect_ok(m.register_module("fc2", fc2.module()))
+    expect_ok(m.to(device))
+    var copied = 0
+    val guard = MlNoGradGuard.new()
+    for p in m.named_parameters() {
+        for e in sd {
+            if e.name == p.name {
+                ok(p.tensor.copy_(e.tensor))
+                copied += 1
+            }
+        }
+    }
+    for b in m.named_buffers() {
+        for e in sd {
+            if e.name == b.name {
+                ok(b.tensor.copy_(e.tensor))
+                copied += 1
+            }
+        }
+    }
+    println("copied {copied} of {sd.len()} entries; fc2.bias {show_tensor(param(fc2.module(), "bias"))}")
+}
+
+// Ml.pickle_save, read back: the values and the element types of every
+// kind, a state_dict of a model made here, and the errors.
+func saving(dir: String, device: MlDevice, work: String) {
+    val nested = load(dir, "pickle_nested_2_15.pt", device)
+    val path = IO.join_path(work, "nested.pt")
+    expect_ok(Ml.pickle_save(path, nested))
+    val back = ok(Ml.pickle_load_to(path, device))
+    println("nested saved and loaded: printed the same {lower(back.to_string() == nested.to_string())}, type {back.type_str()}")
+
+    val tensors = load(dir, "pickle_tensors_2_15.pt", device)
+    val tpath = IO.join_path(work, "tensors.pt")
+    expect_ok(Ml.pickle_save(tpath, tensors))
+    val tback = ok(Ml.pickle_load_to(tpath, device))
+    val a: [MlIValuePair] = all(tensors.to_generic_dict())
+    val b: [MlIValuePair] = all(tback.to_generic_dict())
+    var same = 0
+    var i = 0
+    for e in a {
+        if show_tensor(ok(e.value.to_tensor())) == show_tensor(ok(b[i].value.to_tensor())) {
+            same += 1
+        }
+        i += 1
+    }
+    val base = ok(entry(tback, "base").to_tensor())
+    println("tensors saved and loaded: {same} of {a.len()} the same; row still shares base {lower(ok(entry(tback, "row").to_tensor()).is_alias_of(base))}")
+
+    Ml.manual_seed(5)
+    val layer = ok(MlLinear.new(3, 2))
+    expect_ok(layer.module().to(device))
+    val sd = ok(MlIValue.tensor_dict(layer.module().named_parameters()))
+    val spath = IO.join_path(work, "linear.pt")
+    expect_ok(Ml.pickle_save(spath, sd))
+    val sback: [MlNamedTensor] = all(ok(Ml.pickle_load_to(spath, device)).to_tensor_dict())
+    var lines: [String] = []
+    for e in sback {
+        lines.push("{e.name}={lower(show_tensor(e.tensor) == show_tensor(param(layer.module(), e.name)))}")
+    }
+    println("a state_dict saved here: type {sd.type_str()}; loaded back {" ".join(lines)}")
+    refused_status("save into a directory that does not exist", Ml.pickle_save(IO.join_path(work, "no/such/dir.pt"), nested), "cannot write")
+}
+
+func main(args: [String]) {
+    if args.len() < 3 {
+        println("usage: pickle pytorch|checks DIR DEVICE [WORK]")
+        OS.exit(2)
+    }
+    var device = MlDevice.cpu()
+    if args[2] == "cuda" {
+        device = MlDevice.cuda(0)
+    }
+    if args[0] == "pytorch" {
+        pytorch(args[1], device)
+    } else {
+        errors(args[1], device, args[3])
+        state_dict(args[1], device)
+        saving(args[1], device, args[3])
+        println("live tensors at exit: {Ml.live_tensors()}")
+    }
+}
