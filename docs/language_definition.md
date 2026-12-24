@@ -3527,7 +3527,7 @@ declarations are used by their own names.
 
 The modules that require an import are `math`, `io`, `time`, `log`,
 `hint`, `os`, `atomic`, `net`, `http`, `websocket`, `url`, `json`, `crypto`,
-`encoding`, `mysql`, `ml`, `raylib` and `decimal`; their functions are
+`encoding`, `mysql`, `ml`, `raylib` and `decimal`<!-- unreleased -->, and `compress`<!-- /unreleased -->; their functions are
 called on the capitalized module object (`import math`, then
 `Math.sqrt(x)`).
 Everything else in section 9 (strings, lists, `Result`, `ParseError`,
@@ -12576,6 +12576,164 @@ back by hand, and the scale lives in the program's comments.
 `from_scaled` and `to_scaled` convert between the two at the boundary. A
 `Float` is for measurements and statistics, never for an amount of
 money: it cannot hold `0.1`.
+
+<!-- unreleased -->
+### 9.15 `compress` (import)
+
+`import compress` gives `Zstd`, `Gzip` and `Lz4`: compression and
+decompression of whole buffers, and readers and writers that work on a
+file piece by piece, so that an archive larger than memory is read in the
+memory of one piece.
+
+A program names the format it expects. Nothing looks at the name of a
+file or at its first bytes to choose one, and `FileHandle.open` keeps
+giving the bytes of the file as they are.
+
+The three objects have the same members:
+
+| Member | Result |
+|--------|--------|
+| `Zstd.compress(data: String, level: Int)` | `Result[String, CompressError]`: `data` as one archive |
+| `Zstd.decompress(data: String)` | `Result[String, CompressError]`: the data of the archive |
+| `Zstd.open(path: String)` | `Result[shared CompressReader, CompressError]`: a reader of the file, from its first byte |
+| `Zstd.reader(file: shared FileHandle)` | `shared CompressReader`: a reader of an open file, from its position on |
+| `Zstd.create(path: String, level: Int)` | `Result[shared CompressWriter, CompressError]`: a writer into a new or emptied file |
+| `Zstd.writer(file: shared FileHandle, level: Int)` | `shared CompressWriter`: a writer into an open file, at its position |
+
+Binary data is a `String` (section 9.12): measure and cut it with
+`byte_len` and `byte_slice`.
+
+**Formats.** The formats are those of the reference tools: zstd frames
+(`.zst`), gzip members (`.gz`, RFC 1952; not zlib streams and not raw
+deflate) and lz4 frames (`.lz4`; not the legacy format of `lz4 -l`).
+Several frames one after the other are one stream, as the tools read them
+(`cat a.gz b.gz`), and zstd and lz4 skippable frames are skipped. After a
+complete frame, bytes that do not start another frame are an error, with
+one exception the gzip tool makes: zero bytes from the last gzip member
+to the end of the input, the padding of a file written in blocks, are
+passed over. An empty input holds no archive and is `Truncated`. What is written has a
+checksum of the data (zstd and lz4 frames with the content checksum, as
+their tools write; gzip always has one), and a gzip header with no file
+name and no time, so the same data at the same level gives the same
+bytes.
+
+**Levels.** `Zstd` takes levels 1 to 22, `Gzip` 1 to 9 and `Lz4` 1 to 12,
+as the tools number them; the tools' defaults are 3, 6 and 1. A level
+outside the range stops the program (`iron: Zstd.compress with a level
+outside 1 to 22`), as a negative count given to a `FileHandle` does: it is
+a mistake of the program, not of the data.
+
+**Failure.** Bad input is never a panic. Every operation that can fail
+returns a `Result` with a `CompressError`:
+
+| Variant | Meaning |
+|---------|---------|
+| `Truncated` | the input ends inside an archive |
+| `Corrupt` | the bytes are not what the format allows |
+| `BadChecksum` | the data decoded and its checksum does not match |
+| `NotThisFormat` | the input does not start as this format does |
+| `Unsupported(String)` | a valid archive that the library does not read; the text says what: a zstd frame that needs a dictionary, a zstd window larger than 128 MiB |
+| `TooLarge(Int)` | the result of a whole-buffer operation, or a line, is longer than a `String` can be (the limit, 4294967294 bytes) |
+| `OutOfMemory` | the system has no memory for the operation |
+| `Io(IOError)` | the file operation under a reader or a writer failed (section 9.5) |
+
+`Compress.describe(error)` is the error as one line of text.
+
+**Readers.** A `CompressReader` has three methods:
+
+- `read(max_bytes: Int) -> Result[String, CompressError]`: the next
+  bytes of the data, `max_bytes` of them unless the data ends first, and
+  `""` at the end, as `FileHandle.read`. A negative `max_bytes` stops the
+  program.
+- `read_line() -> Result[String?, CompressError]`: the next line without
+  its line ending (`"\n"` or `"\r\n"`), and `null` after the last one, as
+  `LineReader.next`. A last line that no line ending follows is a line.
+- `close()`: closes the file now.
+
+`read` and `read_line` take from the same stream and may be mixed. An
+archive is checked as it is read: the bytes returned before a failure are
+those the archive held up to there, the failure is the result of the
+first call that has no byte to return before it, and a checksum is known
+to match only when the read that reaches the end of its frame has
+returned. `read_line` does not give the start of a line that a failure
+cut: it reports the failure, and so does every later call. A program
+that must not act on data from a damaged archive reads to the end first.
+
+```iron
+import compress
+import io
+
+func main() {
+    val writer = Zstd.create("bars.csv.zst", 3).expect("create")
+    writer.write("time,close\n09:30,1050.25\n").expect("write")
+    writer.write("09:31,1050.50\n").expect("write")
+    writer.finish().expect("finish")
+
+    val bars = Zstd.open("bars.csv.zst").expect("open")
+    var rows = 0
+    while true {
+        match bars.read_line() {
+            Result.Ok(line) -> {
+                if line == null { break }
+                println(line)
+                rows = rows + 1
+            }
+            Result.Err(e) -> {
+                println("bars.csv.zst: {Compress.describe(e)}")
+                break
+            }
+        }
+    }
+    println("{rows} lines")
+
+    -- The same file as bytes, in pieces of at most 1 MiB.
+    val bytes = Zstd.open("bars.csv.zst").expect("open")
+    var total = 0
+    while true {
+        val piece = bytes.read(1048576).expect("read")
+        if piece.byte_len() == 0 { break }
+        total = total + piece.byte_len()
+    }
+    println("{total} bytes")
+    IO.delete_file("bars.csv.zst").expect("delete")
+}
+```
+
+```output
+time,close
+09:30,1050.25
+09:31,1050.50
+3 lines
+39 bytes
+```
+
+**Writers.** A `CompressWriter` has `write(data: String)`, `finish()`
+and `close()`; the first two return `Result[Void, CompressError]`.
+Compressed bytes reach the file as they are produced, in pieces the
+format decides. `finish()` ends the archive: only then does the file hold
+all of the data and the end mark of the format, and only its `Ok` says
+so. The file stays open after it (a writer made by `writer(file, level)`
+leaves the file to the program, which may write more to it or `sync` it).
+A writer that is closed or dropped before `finish()` leaves the archive
+without its end mark, and every reader of it, the reference tools
+included, reports it as truncated: a function that returns early never
+leaves an archive that looks complete and is not.
+
+**Holding and sharing.** A reader and a writer are `nocopy` and are
+handed out behind `shared`, as a `FileHandle` is (section 6.7): a
+function returns one, an object keeps one in a field. The file is closed
+when the last reference ends, or by `close()`; an operation after
+`close()`, and a `write` or `finish` after `finish()`, is
+`CompressError.Io(IOError.Closed(path))`. Two tasks that hold the same
+reader each get whole pieces and whole lines, every byte once; which task
+gets which is not decided. A reader relies on the position of its file: a
+program that keeps its own reference to the file and reads or seeks
+through it moves the position under the reader.
+
+**Where it runs.** The libraries are zstd, lz4 and zlib, built into a
+program that imports `compress`, on Linux, macOS and Windows. The module
+is not available for the web target: `import compress` is an error there.
+<!-- /unreleased -->
 
 ---
 

@@ -571,6 +571,13 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                                       line_markers);
     }
 
+    /* compress.iron (#2694): its runtime is linked by cli/build.c. */
+    if (prelude_imports(&pre, "compress")) {
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/compress.iron",
+                                      line_markers);
+    }
+
     /* Always prepend string.iron — String methods are available without import */
     stdlib_prepended_lines +=
         prelude_add(&pre, base_dir, "stdlib/string.iron",

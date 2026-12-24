@@ -13,6 +13,7 @@ import http
 import websocket
 import url
 import decimal
+import compress
 import json
 import crypto
 import encoding

@@ -107,7 +107,8 @@ Each table lists the operations of one module that can fail or report absence: t
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
-| Total (TLS not added) | 3973 | 377 | 3596 | 138 | |
+| Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
+| Total (TLS not added) | 3992 | 396 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -865,3 +866,24 @@ The module is pure Iron (#1900). Its error type is the enum `DecimalError`: `Ove
 | `func to_int(mode: RoundingMode) -> Result[Int, DecimalError]`, `func to_scaled(scale: Int, mode: RoundingMode) -> Result[Int, DecimalError]` (2) | `Err(Overflow)` when the whole number is outside `Int`. A scale outside 0..18 panics. | fine: Result; panic on a broken invariant | unchanged |
 
 The panics are raised in Iron with `assert`, so they print the message without the line of the call, like `Result.expect`.
+
+### Compress (`src/stdlib/compress.iron`)
+
+Fallible operations: 19. Follow the rule: 19. Do not: 0.
+
+The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `CompressReader` and a `CompressWriter`. Its error type is the enum `CompressError`: `Truncated`, `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(String)`, `TooLarge(Int)`, `OutOfMemory` and `Io(IOError)`; `Compress.describe(error)` is the error as one line of text. Bad input is never a panic: the runtime (`iron_compress.c`) turns every failure of zstd, lz4 and zlib into one of these, in one place per library. The two panics are mistakes of the program, as a negative count given to a `FileHandle` is. A failure is never an empty result: `""` from `read` is the end of the data and `null` from `read_line` is the end of the lines, and both are `Ok`.
+
+| Operation | Failure today | Verdict | Under the rule |
+|---|---|---|---|
+| `static func compress(data: String, level: Int) -> Result[String, CompressError]` on `Zstd`, `Gzip`, `Lz4` (3) | `Err(TooLarge(limit))` when the archive is longer than a `String` can be, `Err(OutOfMemory)`. A level outside the format's range (1 to 22, 1 to 9, 1 to 12) panics: `iron: Zstd.compress with a level outside 1 to 22`. | fine: Result; panic on a broken invariant | unchanged |
+| `static func decompress(data: String) -> Result[String, CompressError]` (3) | `Err`: `Truncated` (an empty input too), `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(what)`, `TooLarge(limit)`, `OutOfMemory`. | fine: Result | unchanged |
+| `static func open(path: String) -> Result[shared CompressReader, CompressError]` (3) | `Err(Io(IOError))` as `FileHandle.open` fails. | fine: Result | unchanged |
+| `static func create(path: String, level: Int) -> Result[shared CompressWriter, CompressError]` (3) | `Err(Io(IOError))` as `FileHandle.open` fails. A level outside the range panics. | fine: Result; panic on a broken invariant | unchanged |
+| `static func writer(file: shared FileHandle, level: Int) -> shared CompressWriter` (3) | A level outside the range panics. | fine: panic on a broken invariant | unchanged |
+| `readonly func read(max_bytes: Int) -> Result[String, CompressError]` on a `CompressReader` | `Err` as `decompress`, `Err(Io(IOError))` when the file read fails, `Err(Io(IOError.Closed(path)))` after `close()`. The bytes decoded before a failure are returned first; the failure is the result of the first call with no byte to return. A negative `max_bytes` panics. | fine: Result; panic on a broken invariant | unchanged |
+| `readonly func read_line() -> Result[String?, CompressError]` | As `read`; `Err(TooLarge(limit))` for a line longer than a `String` can be. `Ok(null)` after the last line. | fine: Result; absence as T? | unchanged |
+| `readonly func write(data: String) -> Result[Void, CompressError]` on a `CompressWriter` | `Err(Io(IOError))` when the file write fails (`DiskFull` keeps its count), `Err(OutOfMemory)`, `Err(Io(IOError.Closed(path)))` after `finish()` or `close()`. A writer that failed keeps reporting that failure. | fine: Result | unchanged |
+| `readonly func finish() -> Result[Void, CompressError]` | As `write`. | fine: Result | unchanged |
+
+`Zstd.reader(file)`, `Gzip.reader(file)` and `Lz4.reader(file)` cannot fail and are not counted: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
+

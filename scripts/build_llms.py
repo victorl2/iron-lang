@@ -85,6 +85,7 @@ PRIMARY_MODULES = {
     "encoding": "Hex and base64 (standard and URL-safe) encoders and decoders",
     "mysql": "MySQL and MariaDB client: TLS, prepared statements, typed results, connection pool",
     "decimal": "Decimal: exact decimal numbers for money, with explicit rounding and reported overflow",
+    "compress": "Zstd, Gzip and Lz4: whole buffers, and readers and writers that stream a file",
 }
 # Built-in types and runtime surfaces that need no import.
 CORE_MODULES = {

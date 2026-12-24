@@ -7,3 +7,4 @@
 tests/lsp/fixtures/crlf.iron -text
 tests/fuzz/** -text
 src/vendor/** -text
+tests/integration/compress/fixtures/** -text

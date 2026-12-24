@@ -1,0 +1,407 @@
+-- compress.iron -- zstd, gzip and lz4: whole buffers and streams.
+--
+-- A program names the format it expects: Zstd, Gzip or Lz4. Nothing here
+-- looks at a file's name or at its first bytes to choose one, and
+-- FileHandle.open keeps meaning the bytes of the file as they are.
+--
+-- The three objects have the same members. `compress` and `decompress`
+-- work on a whole buffer; binary data is a String, as everywhere in the
+-- standard library (use byte_len() and byte_slice() on it). `open` gives a
+-- CompressReader, which decodes an archive piece by piece, so a file that
+-- is larger than memory is read in the memory of one piece; `create`
+-- gives a CompressWriter for the other direction. `reader` and `writer`
+-- do the same on a file the program has opened.
+--
+-- The formats are those of the reference tools: zstd frames, gzip members
+-- (RFC 1952; not zlib, not raw deflate), lz4 frames (not the legacy format
+-- of `lz4 -l`). Several frames one after the other are read as one stream,
+-- as the tools read them; zstd and lz4 skippable frames are skipped. After
+-- a complete frame, bytes that do not start another one are an error.
+--
+-- Every operation that can fail returns a Result. Bad input is never a
+-- panic: an archive that is cut short, changed or of another format is a
+-- CompressError. A level outside the format's range is a panic, as a
+-- negative count given to a FileHandle is: it is a mistake of the program
+-- and not of the data.
+--
+-- Implemented in src/stdlib/iron_compress.c over zstd, lz4 and zlib
+-- (src/vendor), which are compiled into a program that imports compress.
+
+-- Why data could not be compressed, decompressed, read or written.
+enum CompressError {
+    -- The input ends inside an archive. An empty input is one: it holds
+    -- no archive at all.
+    Truncated,
+    -- The bytes are not what the format allows.
+    Corrupt,
+    -- The data decoded and its checksum does not match.
+    BadChecksum,
+    -- The input does not start as this format does.
+    NotThisFormat,
+    -- A valid archive that this library does not read; the text says
+    -- what: a zstd frame that needs a dictionary, a zstd window larger
+    -- than 128 MiB.
+    Unsupported(String),
+    -- The result of a whole-buffer operation, or a line, is longer than a
+    -- String can be. The value is that limit in bytes.
+    TooLarge(Int),
+    -- The system has no memory for the operation.
+    OutOfMemory,
+    -- The file operation under a reader or a writer failed. A reader or
+    -- a writer that was closed, and a writer that has finished, report
+    -- IOError.Closed with the path of their file.
+    Io(IOError),
+}
+
+//iron:caps none
+object Compress {}
+
+patch object Compress {
+    -- `error` as one line of text, for a log or a message to a person.
+    static func describe(error: CompressError) -> String {
+        match error {
+            CompressError.Truncated -> { return "the compressed data ends before its end mark" }
+            CompressError.Corrupt -> { return "the compressed data is corrupt" }
+            CompressError.BadChecksum -> { return "the checksum of the compressed data does not match" }
+            CompressError.NotThisFormat -> { return "the data is not in this compression format" }
+            CompressError.Unsupported(what) -> { return "the archive is not supported: {what}" }
+            CompressError.TooLarge(limit) -> { return "the result is larger than {limit} bytes" }
+            CompressError.OutOfMemory -> { return "out of memory" }
+            CompressError.Io(inner) -> { return "file error: {inner}" }
+        }
+        return ""
+    }
+}
+
+-- The runtime's side (src/stdlib/iron_compress.h). `format` is 0 zstd,
+-- 1 gzip, 2 lz4. Each call records how it ended on the calling thread;
+-- `status` is read right after it.
+//iron:caps none
+object CompressNative {}
+
+patch object CompressNative {
+    static func status() -> Int {}
+    static func detail() -> String {}
+    static func limit() -> Int {}
+    static func compress(format: Int, data: String, level: Int) -> String {}
+    static func decompress(format: Int, data: String) -> String {}
+    //iron:caps io
+    static func reader_open(format: Int, fd: Int, stamp: Int) -> Int {}
+    //iron:caps io
+    static func reader_read(handle: Int, max_bytes: Int) -> String {}
+    //iron:caps io
+    static func reader_line(handle: Int) -> String {}
+    //iron:caps io
+    static func writer_open(format: Int, fd: Int, stamp: Int, level: Int) -> Int {}
+    //iron:caps io
+    static func writer_write(handle: Int, data: String) -> Int {}
+    //iron:caps io
+    static func writer_finish(handle: Int) -> Int {}
+    //iron:caps io
+    static func close(handle: Int) {}
+    static func free(handle: Int) {}
+
+    -- The CompressError of the status the runtime just recorded, for an
+    -- operation on the file (fd, stamp); a whole-buffer operation has no
+    -- file and gives (-1, 0).
+    //iron:caps io
+    static func error(status: Int, fd: Int, stamp: Int) -> CompressError {
+        if status == 1 { return CompressError.Truncated }
+        if status == 2 { return CompressError.Corrupt }
+        if status == 3 { return CompressError.BadChecksum }
+        if status == 4 { return CompressError.NotThisFormat }
+        if status == 5 { return CompressError.Unsupported(CompressNative.detail()) }
+        if status == 6 { return CompressError.TooLarge(CompressNative.limit()) }
+        if status == 8 { return CompressError.Io(FileHandle._error(fd, stamp)) }
+        if status == 9 { return CompressError.Io(IOError.Closed(FileHandle._path(fd, stamp))) }
+        return CompressError.OutOfMemory
+    }
+
+    static func compress_result(format: Int, data: String, level: Int) -> Result[String, CompressError] {
+        val out = CompressNative.compress(format, data, level)
+        val status = CompressNative.status()
+        if status != 0 { return Result.Err(CompressNative.error(status, -1, 0)) }
+        return Result.Ok(out)
+    }
+
+    static func decompress_result(format: Int, data: String) -> Result[String, CompressError] {
+        val out = CompressNative.decompress(format, data)
+        val status = CompressNative.status()
+        if status != 0 { return Result.Err(CompressNative.error(status, -1, 0)) }
+        return Result.Ok(out)
+    }
+
+    //iron:caps io
+    static func reader_of(format: Int, file: shared FileHandle) -> shared CompressReader {
+        val handle = CompressNative.reader_open(format, file.fd, file.stamp)
+        return shared CompressReader(file, handle)
+    }
+
+    //iron:caps io
+    static func open_reader(format: Int, path: String) -> Result[shared CompressReader, CompressError] {
+        match FileHandle.open(path, OpenMode.Read) {
+            Result.Ok(file) -> { return Result.Ok(CompressNative.reader_of(format, file)) }
+            Result.Err(e) -> { return Result.Err(CompressError.Io(e)) }
+        }
+        return Result.Err(CompressError.OutOfMemory)
+    }
+
+    //iron:caps io
+    static func writer_of(format: Int, file: shared FileHandle, level: Int) -> shared CompressWriter {
+        val handle = CompressNative.writer_open(format, file.fd, file.stamp, level)
+        return shared CompressWriter(file, handle)
+    }
+
+    //iron:caps io
+    static func create_writer(format: Int, path: String, level: Int) -> Result[shared CompressWriter, CompressError] {
+        match FileHandle.open(path, OpenMode.Write) {
+            Result.Ok(file) -> { return Result.Ok(CompressNative.writer_of(format, file, level)) }
+            Result.Err(e) -> { return Result.Err(CompressError.Io(e)) }
+        }
+        return Result.Err(CompressError.OutOfMemory)
+    }
+}
+
+-- Reads a compressed file as the bytes it was made from. It holds a
+-- reference to the open file, the compressed bytes read from it that are
+-- not decoded yet, and decoded bytes that no `read` or `read_line` has
+-- returned yet. `read` and `read_line` take from the same stream and may
+-- be mixed.
+--
+-- A reader is nocopy and is handed out behind a `shared` handle, as a
+-- FileHandle is. It relies on the position of its file: a program that
+-- keeps its own reference to the file and reads or seeks through it moves
+-- the position under the reader.
+--
+-- An archive is checked as it is read: the bytes returned before a
+-- failure are those the archive held up to there, and a checksum is only
+-- known to match when the read that reaches the end of its frame returns.
+//iron:caps io
+nocopy object CompressReader {
+    val file: shared FileHandle
+    -- The reader in the runtime.
+    val handle: Int
+
+    drop {
+        CompressNative.free(self.handle)
+    }
+}
+
+patch object CompressReader {
+    -- The next bytes of the data: `max_bytes` of them (and at most what a
+    -- String holds) unless the data ends first; "" at the end. A failure
+    -- is the result of the read that has no byte to return before it: the
+    -- bytes that decoded before it are returned first.
+    //iron:caps io
+    readonly func read(max_bytes: Int) -> Result[String, CompressError] {
+        val data = CompressNative.reader_read(self.handle, max_bytes)
+        val status = CompressNative.status()
+        if status != 0 { return Result.Err(CompressNative.error(status, self.file.fd, self.file.stamp)) }
+        return Result.Ok(data)
+    }
+
+    -- The next line, without its line ending ("\n", or "\r\n"); null
+    -- after the last one, as LineReader.next. A last line that no line
+    -- ending follows is a line. A line longer than a String can be is
+    -- CompressError.TooLarge.
+    //iron:caps io
+    readonly func read_line() -> Result[String?, CompressError] {
+        val line = CompressNative.reader_line(self.handle)
+        val status = CompressNative.status()
+        if status == 10 { return Result.Ok(null) }
+        if status != 0 { return Result.Err(CompressNative.error(status, self.file.fd, self.file.stamp)) }
+        return Result.Ok(line)
+    }
+
+    -- Closes the file now, for every reference to it, and forgets what
+    -- was not returned. `read` and `read_line` are then
+    -- CompressError.Io(IOError.Closed).
+    //iron:caps io
+    readonly func close() {
+        CompressNative.close(self.handle)
+        self.file.close()
+    }
+}
+
+-- Writes a compressed file. `write` takes the next bytes of the data;
+-- compressed bytes reach the file as they are produced, in pieces the
+-- format decides. `finish` ends the archive: only then does the file hold
+-- all of the data and the end mark of the format.
+--
+-- A writer that is closed or dropped before `finish` leaves the archive
+-- without its end mark, and every reader of it reports
+-- CompressError.Truncated: an archive that looks complete is complete.
+//iron:caps io
+nocopy object CompressWriter {
+    val file: shared FileHandle
+    -- The writer in the runtime.
+    val handle: Int
+
+    drop {
+        CompressNative.free(self.handle)
+    }
+}
+
+patch object CompressWriter {
+    -- Adds `data` to the archive.
+    //iron:caps io
+    readonly func write(data: String) -> Result[Void, CompressError] {
+        val status = CompressNative.writer_write(self.handle, data)
+        if status != 0 { return Result.Err(CompressNative.error(status, self.file.fd, self.file.stamp)) }
+        return Result.Ok()
+    }
+
+    -- Ends the archive: writes what is still held and the end mark. The
+    -- file stays open (a writer made by `writer` leaves it to the program,
+    -- which may write more to it or `sync` it); the writer takes no more:
+    -- `write` and a second `finish` are CompressError.Io(IOError.Closed).
+    -- After a failure the archive is not complete.
+    //iron:caps io
+    readonly func finish() -> Result[Void, CompressError] {
+        val status = CompressNative.writer_finish(self.handle)
+        if status != 0 { return Result.Err(CompressNative.error(status, self.file.fd, self.file.stamp)) }
+        return Result.Ok()
+    }
+
+    -- Closes the file now, for every reference to it. It does not finish
+    -- the archive.
+    //iron:caps io
+    readonly func close() {
+        CompressNative.close(self.handle)
+        self.file.close()
+    }
+}
+
+-- Zstandard (.zst). Levels 1 to 22; the zstd tool's default is 3.
+//iron:caps none
+object Zstd {}
+
+patch object Zstd {
+    -- `data` as one zstd frame with a checksum.
+    static func compress(data: String, level: Int) -> Result[String, CompressError] {
+        return CompressNative.compress_result(0, data, level)
+    }
+
+    -- The data of the zstd frames in `data`.
+    static func decompress(data: String) -> Result[String, CompressError] {
+        return CompressNative.decompress_result(0, data)
+    }
+
+    -- Opens the zstd file `path` for reading, from its first byte. The
+    -- reader holds the only reference to the file.
+    //iron:caps io
+    static func open(path: String) -> Result[shared CompressReader, CompressError] {
+        return CompressNative.open_reader(0, path)
+    }
+
+    -- A reader of the zstd data in the open file `file`, from its
+    -- position on. The reader keeps a reference to the file.
+    //iron:caps io
+    static func reader(file: shared FileHandle) -> shared CompressReader {
+        return CompressNative.reader_of(0, file)
+    }
+
+    -- Creates the file `path`, or empties it, and gives a writer of a
+    -- zstd archive into it.
+    //iron:caps io
+    static func create(path: String, level: Int) -> Result[shared CompressWriter, CompressError] {
+        return CompressNative.create_writer(0, path, level)
+    }
+
+    -- A writer of a zstd archive into the open file `file`, at its
+    -- position. The writer keeps a reference to the file.
+    //iron:caps io
+    static func writer(file: shared FileHandle, level: Int) -> shared CompressWriter {
+        return CompressNative.writer_of(0, file, level)
+    }
+}
+
+-- Gzip (.gz). Levels 1 to 9; the gzip tool's default is 6.
+//iron:caps none
+object Gzip {}
+
+patch object Gzip {
+    -- `data` as one gzip member, with no file name and no time in its
+    -- header: the same data gives the same bytes.
+    static func compress(data: String, level: Int) -> Result[String, CompressError] {
+        return CompressNative.compress_result(1, data, level)
+    }
+
+    -- The data of the gzip members in `data`.
+    static func decompress(data: String) -> Result[String, CompressError] {
+        return CompressNative.decompress_result(1, data)
+    }
+
+    -- Opens the gzip file `path` for reading, from its first byte. The
+    -- reader holds the only reference to the file.
+    //iron:caps io
+    static func open(path: String) -> Result[shared CompressReader, CompressError] {
+        return CompressNative.open_reader(1, path)
+    }
+
+    -- A reader of the gzip data in the open file `file`, from its
+    -- position on. The reader keeps a reference to the file.
+    //iron:caps io
+    static func reader(file: shared FileHandle) -> shared CompressReader {
+        return CompressNative.reader_of(1, file)
+    }
+
+    -- Creates the file `path`, or empties it, and gives a writer of a
+    -- gzip archive into it.
+    //iron:caps io
+    static func create(path: String, level: Int) -> Result[shared CompressWriter, CompressError] {
+        return CompressNative.create_writer(1, path, level)
+    }
+
+    -- A writer of a gzip archive into the open file `file`, at its
+    -- position. The writer keeps a reference to the file.
+    //iron:caps io
+    static func writer(file: shared FileHandle, level: Int) -> shared CompressWriter {
+        return CompressNative.writer_of(1, file, level)
+    }
+}
+
+-- LZ4 (.lz4). Levels 1 to 12, as the lz4 tool numbers them; its default
+-- is 1, the fastest, and each higher level is slower and denser.
+//iron:caps none
+object Lz4 {}
+
+patch object Lz4 {
+    -- `data` as one lz4 frame with a content checksum.
+    static func compress(data: String, level: Int) -> Result[String, CompressError] {
+        return CompressNative.compress_result(2, data, level)
+    }
+
+    -- The data of the lz4 frames in `data`.
+    static func decompress(data: String) -> Result[String, CompressError] {
+        return CompressNative.decompress_result(2, data)
+    }
+
+    -- Opens the lz4 file `path` for reading, from its first byte. The
+    -- reader holds the only reference to the file.
+    //iron:caps io
+    static func open(path: String) -> Result[shared CompressReader, CompressError] {
+        return CompressNative.open_reader(2, path)
+    }
+
+    -- A reader of the lz4 data in the open file `file`, from its
+    -- position on. The reader keeps a reference to the file.
+    //iron:caps io
+    static func reader(file: shared FileHandle) -> shared CompressReader {
+        return CompressNative.reader_of(2, file)
+    }
+
+    -- Creates the file `path`, or empties it, and gives a writer of an
+    -- lz4 archive into it.
+    //iron:caps io
+    static func create(path: String, level: Int) -> Result[shared CompressWriter, CompressError] {
+        return CompressNative.create_writer(2, path, level)
+    }
+
+    -- A writer of an lz4 archive into the open file `file`, at its
+    -- position. The writer keeps a reference to the file.
+    //iron:caps io
+    static func writer(file: shared FileHandle, level: Int) -> shared CompressWriter {
+        return CompressNative.writer_of(2, file, level)
+    }
+}

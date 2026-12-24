@@ -2159,6 +2159,24 @@ target_link_libraries(test_comments iron_compiler unity)
 add_test(NAME test_comments COMMAND test_comments)
 set_tests_properties(test_comments PROPERTIES LABELS "unit")
 
+# The decoders and encoders of the compress module on archives changed at
+# random, with fixed seeds (#2694): tests/fuzz/compress/fuzz_compress.c
+# built without libFuzzer. Every input is decoded whole, through a reader
+# in pieces and by lines, the three must agree, and the input compressed
+# as data must read back. The sanitizer builds run it instrumented.
+if(NOT IRON_ENABLE_FUZZING)
+    add_executable(test_compress_fuzz ${CMAKE_SOURCE_DIR}/tests/fuzz/compress/fuzz_compress.c)
+    target_compile_definitions(test_compress_fuzz PRIVATE IRON_FUZZ_STANDALONE)
+    target_link_libraries(test_compress_fuzz iron_compress iron_runtime)
+    foreach(_fmt zstd gzip lz4)
+        add_test(NAME compress_fuzz_${_fmt}
+            COMMAND test_compress_fuzz ${_fmt} 6000 1
+                ${CMAKE_SOURCE_DIR}/tests/integration/compress/fixtures)
+        set_tests_properties(compress_fuzz_${_fmt} PROPERTIES
+            LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "compress fuzz OK")
+    endforeach()
+endif()
+
 # The unit tests that also hold an upper limit on a measured time (a timed
 # wait that returns no later than so many milliseconds). The limit holds on
 # an idle machine only, so the suite does not assert it (#1825): these rows

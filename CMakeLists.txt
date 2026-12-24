@@ -430,6 +430,38 @@ else()
   target_link_libraries(iron_stdlib iron_runtime ws2_32 iphlpapi bcrypt)
 endif()
 
+# ── iron_compress static library ───────────────────────────────────────────
+# The compress module (#2694): its glue and the vendored zstd, lz4 and zlib
+# (src/vendor, see src/vendor/README.md), the units `ironc build` compiles
+# into a program that imports compress (cli/build.c, k_sl_compress_rel).
+# Built here as well so that every platform and every sanitizer build
+# compiles them, and for the decoder tests of tests/fuzz/compress.
+add_library(iron_compress STATIC
+    src/stdlib/iron_compress.c
+    src/stdlib/iron_compress_zstd.c
+    src/stdlib/iron_compress_lz4.c
+    src/stdlib/iron_compress_zlib.c
+    src/stdlib/iron_compress_inflate.c
+    src/stdlib/iron_compress_inftrees.c
+    src/stdlib/iron_compress_inffast.c
+)
+target_include_directories(iron_compress PUBLIC src PRIVATE src/vendor)
+target_link_libraries(iron_compress iron_runtime Threads::Threads)
+# Third-party code is not held to this project's warnings.
+if(MSVC)
+    set(_iron_vendor_quiet "/W0")
+else()
+    set(_iron_vendor_quiet "-Wno-error -w")
+endif()
+set_source_files_properties(
+    src/stdlib/iron_compress_zstd.c
+    src/stdlib/iron_compress_lz4.c
+    src/stdlib/iron_compress_zlib.c
+    src/stdlib/iron_compress_inflate.c
+    src/stdlib/iron_compress_inftrees.c
+    src/stdlib/iron_compress_inffast.c
+    PROPERTIES COMPILE_FLAGS "${_iron_vendor_quiet}")
+
 # ── Fuzz targets (opt-in) ──────────────────────────────────────────────────
 # Gated behind -DIRON_ENABLE_FUZZING=ON to keep normal developer builds
 # hermetic. Not part of ctest — fuzz binaries are invoked directly from
@@ -3809,6 +3841,36 @@ if(Python3_EXECUTABLE)
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/io_read_range.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_io_read_range PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "io_read_range OK")
+        # The compress module against the reference tools: fixtures they
+        # wrote, both directions on generated data, readers on a pipe,
+        # every failure as a value, random changes of archives, use after
+        # close, two tasks on one reader (#2694). The second test is the
+        # same program built with AddressSanitizer and UBSan.
+        add_test(NAME test_compress_ops
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/compress/compress_ops.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_compress_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "compress_ops OK")
+        if(NOT WIN32)
+            add_test(NAME test_compress_ops_sanitized
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/compress/compress_ops.py
+                    $<TARGET_FILE:ironc> --sanitize --quick)
+            set_tests_properties(test_compress_ops_sanitized PROPERTIES
+                LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "compress_ops OK")
+        endif()
+        # The same program built for windows-x86_64 runs under Wine with
+        # `compress_ops.py IRONC --windows --quick --runtime-cache=DIR`, by
+        # hand: it starts Wine once per case, about a thousand times, and
+        # on a machine whose init does not reap orphans every start leaves
+        # a process table entry behind. It is not a test of the suite.
+        # Streaming decode beside the zstd, gzip and lz4 tools, by
+        # processor time (tests/integration/compress/compress_perf.py).
+        iron_perf_manual_test(perf_compress_decode LABELS stdlib PASS "compress_perf OK"
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/compress/compress_perf.py
+                $<TARGET_FILE:ironc>)
+        if(IRON_PERF_TESTS)
+            set_tests_properties(perf_compress_decode PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
         # A FileHandle moves with take() into every kind of holder, an
         # object holds one in a plain field, and each file is closed once
         # (#2209, #2299).

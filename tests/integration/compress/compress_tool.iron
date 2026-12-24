@@ -1,0 +1,466 @@
+-- compress_tool.iron: one compress operation per run, for
+-- tests/integration/compress/compress_ops.py. The operation is given in
+-- the environment:
+--
+--   CZ_FORMAT  zstd, gzip or lz4
+--   CZ_OP      pack      whole buffer: CZ_IN compressed at CZ_LEVEL to CZ_OUT
+--              unpack    whole buffer: CZ_IN decompressed to CZ_OUT
+--              stream    CZ_IN read through a reader in pieces of CZ_CHUNK
+--                        bytes, written to CZ_OUT
+--              count     the same without writing: the number of bytes
+--              lines     CZ_IN read line by line; each line and "\n" to CZ_OUT
+--              mixed     one line, then the rest in pieces, to CZ_OUT
+--              write     CZ_IN read in pieces of CZ_CHUNK and written
+--                        through a writer at CZ_LEVEL to CZ_OUT, finished
+--              unfinished  the same without finish()
+--              closed    operations on a closed reader and a finished writer
+--              sweep     CZ_IN holds many inputs, each after a line with
+--                        its length in decimal; each is decompressed whole
+--                        and through a reader (written to CZ_OUT first),
+--                        one line per input:
+--                        "<index> whole <result> stream <result>", where a
+--                        result is "ok <bytes> <hash>" or an error
+--              tasks     two tasks read the lines of CZ_IN through one
+--                        reader: the number of lines and of their bytes
+--              embedded  an archive inside a file: CZ_OUT gets "head", the
+--                        archive of CZ_IN's bytes written through
+--                        writer(file), then "tail"; it is read back with
+--                        reader(file) after a seek past "head"
+--
+-- It prints "ok N" (N bytes or lines) or "err <the error>", and for a
+-- stream that fails after giving bytes, "err <the error> after N".
+import compress
+import io
+import os
+
+func io_name(e: IOError) -> String {
+    match e {
+        IOError.NotFound(_) -> { return "NotFound" }
+        IOError.PermissionDenied(_) -> { return "PermissionDenied" }
+        IOError.IsDirectory(_) -> { return "IsDirectory" }
+        IOError.NotDirectory(_) -> { return "NotDirectory" }
+        IOError.AlreadyExists(_) -> { return "AlreadyExists" }
+        IOError.InvalidPath(_) -> { return "InvalidPath" }
+        IOError.TooLarge(_, _) -> { return "TooLarge" }
+        IOError.DiskFull(_, _) -> { return "DiskFull" }
+        IOError.Closed(path) -> { return "Closed({IO.basename(path)})" }
+        IOError.Other(_, _, _) -> { return "Other" }
+    }
+    return "?"
+}
+
+func name(e: CompressError) -> String {
+    match e {
+        CompressError.Truncated -> { return "Truncated" }
+        CompressError.Corrupt -> { return "Corrupt" }
+        CompressError.BadChecksum -> { return "BadChecksum" }
+        CompressError.NotThisFormat -> { return "NotThisFormat" }
+        CompressError.Unsupported(what) -> { return "Unsupported({what})" }
+        CompressError.TooLarge(limit) -> { return "TooLarge({limit})" }
+        CompressError.OutOfMemory -> { return "OutOfMemory" }
+        CompressError.Io(inner) -> { return "Io({io_name(inner)})" }
+    }
+    return "?"
+}
+
+func pack(format: String, data: String, level: Int) -> Result[String, CompressError] {
+    if format == "zstd" { return Zstd.compress(data, level) }
+    if format == "gzip" { return Gzip.compress(data, level) }
+    return Lz4.compress(data, level)
+}
+
+func unpack(format: String, data: String) -> Result[String, CompressError] {
+    if format == "zstd" { return Zstd.decompress(data) }
+    if format == "gzip" { return Gzip.decompress(data) }
+    return Lz4.decompress(data)
+}
+
+func open(format: String, path: String) -> Result[shared CompressReader, CompressError] {
+    if format == "zstd" { return Zstd.open(path) }
+    if format == "gzip" { return Gzip.open(path) }
+    return Lz4.open(path)
+}
+
+func create(format: String, path: String, level: Int) -> Result[shared CompressWriter, CompressError] {
+    if format == "zstd" { return Zstd.create(path, level) }
+    if format == "gzip" { return Gzip.create(path, level) }
+    return Lz4.create(path, level)
+}
+
+func fail(e: CompressError, after: Int) {
+    if after > 0 {
+        println("err {name(e)} after {after}")
+    } else {
+        println("err {name(e)}")
+    }
+}
+
+func io_fail(e: IOError) {
+    println("err file {io_name(e)}")
+}
+
+-- The pieces of the reader, to `out` when there is one.
+func stream(format: String, source: String, target: String, chunk: Int, keep: Bool) {
+    match open(format, source) {
+        Result.Err(e) -> { fail(e, 0) }
+        Result.Ok(reader) -> {
+            var out: shared FileHandle? = null
+            if keep {
+                match FileHandle.open(target, OpenMode.Write) {
+                    Result.Ok(h) -> { out = h }
+                    Result.Err(e) -> {
+                        io_fail(e)
+                        return
+                    }
+                }
+            }
+            var total = 0
+            while true {
+                match reader.read(chunk) {
+                    Result.Err(e) -> {
+                        fail(e, total)
+                        return
+                    }
+                    Result.Ok(piece) -> {
+                        if piece.byte_len() == 0 { break }
+                        total = total + piece.byte_len()
+                        if out != null {
+                            match out.write(piece) {
+                                Result.Ok(_) -> {}
+                                Result.Err(e) -> {
+                                    io_fail(e)
+                                    return
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            println("ok {total}")
+        }
+    }
+}
+
+func lines(format: String, source: String, target: String, chunk: Int, first_only: Bool) {
+    match open(format, source) {
+        Result.Err(e) -> { fail(e, 0) }
+        Result.Ok(reader) -> {
+            val out = FileHandle.open(target, OpenMode.Write).expect("the output file")
+            var count = 0
+            while true {
+                match reader.read_line() {
+                    Result.Err(e) -> {
+                        fail(e, count)
+                        return
+                    }
+                    Result.Ok(line) -> {
+                        if line == null { break }
+                        count = count + 1
+                        out.write(line).expect("write")
+                        out.write("\n").expect("write")
+                        if first_only { break }
+                    }
+                }
+            }
+            if first_only {
+                while true {
+                    match reader.read(chunk) {
+                        Result.Err(e) -> {
+                            fail(e, count)
+                            return
+                        }
+                        Result.Ok(piece) -> {
+                            if piece.byte_len() == 0 { break }
+                            out.write(piece).expect("write")
+                        }
+                    }
+                }
+            }
+            println("ok {count}")
+        }
+    }
+}
+
+func write(format: String, source: String, target: String, chunk: Int, level: Int, finish: Bool) {
+    val input = FileHandle.open(source, OpenMode.Read).expect("the input file")
+    match create(format, target, level) {
+        Result.Err(e) -> { fail(e, 0) }
+        Result.Ok(writer) -> {
+            var total = 0
+            while true {
+                val piece = input.read(chunk).expect("read")
+                if piece.byte_len() == 0 { break }
+                match writer.write(piece) {
+                    Result.Ok(_) -> {}
+                    Result.Err(e) -> {
+                        fail(e, total)
+                        return
+                    }
+                }
+                total = total + piece.byte_len()
+            }
+            if finish {
+                match writer.finish() {
+                    Result.Ok(_) -> {}
+                    Result.Err(e) -> {
+                        fail(e, total)
+                        return
+                    }
+                }
+            }
+            println("ok {total}")
+        }
+    }
+}
+
+func show_read(r: Result[String, CompressError]) -> String {
+    match r {
+        Result.Ok(data) -> { return "ok {data.byte_len()}" }
+        Result.Err(e) -> { return name(e) }
+    }
+    return "?"
+}
+
+func show_line(r: Result[String?, CompressError]) -> String {
+    match r {
+        Result.Ok(line) -> {
+            if line == null { return "end" }
+            return "line"
+        }
+        Result.Err(e) -> { return name(e) }
+    }
+    return "?"
+}
+
+func show_void(r: Result[Void, CompressError]) -> String {
+    match r {
+        Result.Ok(_) -> { return "ok" }
+        Result.Err(e) -> { return name(e) }
+    }
+    return "?"
+}
+
+-- A closed reader, a finished writer, a closed writer.
+func closed(format: String, source: String, target: String, level: Int) {
+    val reader = open(format, source).expect("open")
+    println("read {show_read(reader.read(4))}")
+    reader.close()
+    println("read after close {show_read(reader.read(4))}")
+    println("line after close {show_line(reader.read_line())}")
+    reader.close()
+    val writer = create(format, target, level).expect("create")
+    println("write {show_void(writer.write("abc"))}")
+    println("finish {show_void(writer.finish())}")
+    println("write after finish {show_void(writer.write("abc"))}")
+    println("finish after finish {show_void(writer.finish())}")
+    val second = create(format, "{target}.2", level).expect("create")
+    second.close()
+    println("write after close {show_void(second.write("abc"))}")
+    println("finish after close {show_void(second.finish())}")
+}
+
+-- A hash of the bytes, to compare two results.
+func hash(data: String) -> Int {
+    var h = 7
+    var i = 0
+    val n = data.byte_len()
+    while i < n {
+        h = (h * 31 + data.byte_at(i)) % 1000000007
+        i = i + 1
+    }
+    return h
+}
+
+func reader_of(format: String, file: shared FileHandle) -> shared CompressReader {
+    if format == "zstd" { return Zstd.reader(file) }
+    if format == "gzip" { return Gzip.reader(file) }
+    return Lz4.reader(file)
+}
+
+func writer_of(format: String, file: shared FileHandle, level: Int) -> shared CompressWriter {
+    if format == "zstd" { return Zstd.writer(file, level) }
+    if format == "gzip" { return Gzip.writer(file, level) }
+    return Lz4.writer(file, level)
+}
+
+-- All of a reader, as one result.
+func drain(reader: shared CompressReader, chunk: Int) -> String {
+    var all = ""
+    while true {
+        match reader.read(chunk) {
+            Result.Err(e) -> {
+                if all.byte_len() > 0 { return "err {name(e)} after {all.byte_len()}" }
+                return "err {name(e)}"
+            }
+            Result.Ok(piece) -> {
+                if piece.byte_len() == 0 { break }
+                all = all + piece
+            }
+        }
+    }
+    return "ok {all.byte_len()} {hash(all)}"
+}
+
+func sweep(format: String, source: String, scratch: String, chunk: Int) {
+    val bundle = IO.read_file(source).expect("the bundle")
+    var at = 0
+    var index = 0
+    val size = bundle.byte_len()
+    while at < size {
+        var stop = at
+        while bundle.byte_at(stop) != 10 { stop = stop + 1 }
+        val length = bundle.byte_slice(at, stop).to_int().expect("a length")
+        val input = bundle.byte_slice(stop + 1, stop + 1 + length)
+        at = stop + 1 + length
+        var whole = ""
+        match unpack(format, input) {
+            Result.Ok(data) -> { whole = "ok {data.byte_len()} {hash(data)}" }
+            Result.Err(e) -> { whole = "err {name(e)}" }
+        }
+        IO.write_file(scratch, input).expect("the scratch file")
+        var streamed = ""
+        match open(format, scratch) {
+            Result.Ok(reader) -> { streamed = drain(reader, chunk) }
+            Result.Err(e) -> { streamed = "err {name(e)}" }
+        }
+        println("{index} whole {whole} stream {streamed}")
+        index = index + 1
+    }
+}
+
+func count_lines(reader: shared CompressReader) -> (Int, Int) {
+    var count = 0
+    var bytes = 0
+    while true {
+        match reader.read_line() {
+            Result.Err(e) -> {
+                println("err {name(e)}")
+                return (0 - 1, 0)
+            }
+            Result.Ok(line) -> {
+                if line == null { break }
+                count = count + 1
+                bytes = bytes + line.byte_len()
+            }
+        }
+    }
+    return (count, bytes)
+}
+
+func tasks(format: String, source: String) {
+    val reader = open(format, source).expect("open")
+    val first = spawn("first") {
+        return count_lines(reader)
+    }
+    val second = spawn("second") {
+        return count_lines(reader)
+    }
+    val (lines_a, bytes_a) = await first
+    val (lines_b, bytes_b) = await second
+    println("ok {lines_a + lines_b} {bytes_a + bytes_b}")
+}
+
+func embedded(format: String, source: String, target: String, chunk: Int, level: Int) {
+    val data = IO.read_file(source).expect("the input")
+    val file = FileHandle.open(target, OpenMode.ReadWrite).expect("the file")
+    file.truncate(0).expect("truncate")
+    file.write("head").expect("head")
+    val writer = writer_of(format, file, level)
+    writer.write(data).expect("write")
+    writer.finish().expect("finish")
+    file.write("tail").expect("tail")
+    val end = file.position().expect("position")
+    file.seek(4).expect("seek")
+    val reader = reader_of(format, file)
+    -- The archive is followed by bytes that start no frame: all of the
+    -- data comes first, then the error.
+    println("{drain(reader, chunk)} of {data.byte_len()} {hash(data)} in {end}")
+}
+
+-- Lines to the first failure, then one more read_line and one read: once
+-- read_line has reported a failure, no later call gives data.
+func after_failure(format: String, source: String) {
+    match open(format, source) {
+        Result.Err(e) -> { fail(e, 0) }
+        Result.Ok(reader) -> {
+            var count = 0
+            while true {
+                match reader.read_line() {
+                    Result.Err(e) -> {
+                        println("lines {count} then {name(e)}")
+                        break
+                    }
+                    Result.Ok(line) -> {
+                        if line == null {
+                            println("lines {count} then end")
+                            break
+                        }
+                        count = count + 1
+                    }
+                }
+            }
+            match reader.read_line() {
+                Result.Err(e) -> { println("line {name(e)}") }
+                Result.Ok(line) -> {
+                    if line == null { println("line end") } else { println("line ok") }
+                }
+            }
+            match reader.read(100) {
+                Result.Err(e) -> { println("read {name(e)}") }
+                Result.Ok(piece) -> { println("read ok {piece.byte_len()}") }
+            }
+        }
+    }
+}
+
+func main() {
+    val format = OS.env_or("CZ_FORMAT", "zstd")
+    val op = OS.env_or("CZ_OP", "")
+    val source = OS.env_or("CZ_IN", "")
+    val target = OS.env_or("CZ_OUT", "")
+    val chunk = OS.env_or("CZ_CHUNK", "65536").to_int().value_or(65536)
+    val level = OS.env_or("CZ_LEVEL", "3").to_int().value_or(3)
+    if op == "pack" or op == "unpack" {
+        match IO.read_file(source) {
+            Result.Err(e) -> { io_fail(e) }
+            Result.Ok(data) -> {
+                var done = unpack(format, data)
+                if op == "pack" { done = pack(format, data, level) }
+                match done {
+                    Result.Err(e) -> { fail(e, 0) }
+                    Result.Ok(result) -> {
+                        IO.write_file(target, result).expect("write")
+                        println("ok {result.byte_len()}")
+                    }
+                }
+            }
+        }
+    } elif op == "stream" {
+        stream(format, source, target, chunk, true)
+    } elif op == "count" {
+        stream(format, source, target, chunk, false)
+    } elif op == "lines" {
+        lines(format, source, target, chunk, false)
+    } elif op == "mixed" {
+        lines(format, source, target, chunk, true)
+    } elif op == "write" {
+        write(format, source, target, chunk, level, true)
+    } elif op == "unfinished" {
+        write(format, source, target, chunk, level, false)
+    } elif op == "closed" {
+        closed(format, source, target, level)
+    } elif op == "sweep" {
+        sweep(format, source, target, chunk)
+    } elif op == "tasks" {
+        tasks(format, source)
+    } elif op == "embedded" {
+        embedded(format, source, target, chunk, level)
+    } elif op == "afterfail" {
+        after_failure(format, source)
+    } elif op == "negative" {
+        val reader = open(format, source).expect("open")
+        println("{show_read(reader.read(0 - 1))}")
+    } else {
+        println("err unknown operation {op}")
+    }
+}
