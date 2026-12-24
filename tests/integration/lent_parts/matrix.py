@@ -43,6 +43,15 @@ builds each in the default mode and runs it under valgrind. A program
     that runs code, or a function value, the keep of #1522 is the copy of
     a `val` binding, as before);
   - as a near miss ends normally, with the value, and loses no memory;
+  - for a value that holds a lock, a channel, an object declared
+    `nocopy`, an object with a `drop` block or an interface value in its
+    own bytes and is passed through a pointer (the `guarded_copy_*` kinds,
+    #2420): when it ends normally, printed what the value held when the
+    operand was evaluated, also where the value was changed where it is;
+    is stopped ("an object that is in use was changed") where the object
+    declared `nocopy` in it is changed by a method or by an assignment to
+    a field, and in no other combination; may be stopped by the pin or by
+    the guard of the place, and never as a near miss;
   - for a value that holds an interface value with a `nocopy` implementor
     (the `nocopy_impl_*` kinds, #2431): makes no memory error either; is
     stopped ("an object that is in use was changed") where a method
@@ -66,6 +75,10 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 PIN = 'list changed while a pointer to one of its elements is in use'
+# The pin of the list an element lent as a copy of its bytes lies in, when
+# an object declared `nocopy` in it is recorded there (#2420): the list
+# may grow, and is not cleared, replaced or freed.
+LENT_PIN = 'list changed while one of its elements is lent by value'
 RELEASED = 'a part of a value that is in use was released'
 
 
@@ -93,7 +106,7 @@ def nocopy_released_allowed(name):
     list it is an element of or of the value where it is may stop the
     program before a part is released. Replacing another place never
     does."""
-    return nocopy_kind(name) and not name.endswith('-other')
+    return (nocopy_kind(name) or name.startswith('guarded_copy_')) and not name.endswith('-other')
 
 
 def changed_expected(name):
@@ -101,6 +114,11 @@ def changed_expected(name):
     while the operation reads a copy of its bytes, stops the program
     (#2391): `renew` on the implementor that holds the token."""
     kind, _, _, change = name.split('-')
+    # (#2420: the object declared `nocopy` in the value, by a method, by
+    # an assignment to a field of it, and replaced: itself, or with the
+    # value that holds it)
+    if kind == 'guarded_copy_nocopy':
+        return change in ('inplace1', 'inplace2', 'inplace3', 'replace')
     return ((kind in ('nocopy_impl_object_sealed', 'nocopy_impl_object_dropped')
              and change == 'inplace3') or
             (kind == 'nocopy_impl_fixed' and change == 'inplace2'))
@@ -446,13 +464,107 @@ func slot2_weight(e: Slot2) -> Int {
                            '@P@[0].renew(9)']),
 })
 
+# A value that holds, in its own bytes, a part the keep neither retains
+# nor pins (a lock, an object declared `nocopy`, an object with a `drop`
+# block, an interface value) and that a parameter therefore borrows through
+# a pointer (#2420): it is lent as the bytes it had at the call, under the
+# guard of the bytes it was read from. Every program of these kinds that
+# ends normally is checked for the value the callee read, a change of the
+# value where it is included: the callee reads the value as it was.
+GUARDED_COPY_DECLS = '''nocopy object Tok {
+    var n: Int
+    var s: String
+    init(i: Int) {
+        self.n = i
+        self.s = name(i)
+    }
+    func renew(i: Int) { self.n = i }
+}
+object Res2 {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { drops = drops + 1 }
+}
+'''
+GUARDED_COPY_KINDS = {
+    'guarded_copy_lock': (GUARDED_COPY_DECLS + '''object WithLock {
+    var n: Int
+    var tag: String
+    val m: Mutex[Int]
+    init(i: Int) {
+        self.n = i
+        self.tag = name(i)
+        self.m = Mutex[Int](i)
+    }
+@METHOD@}
+''', 'WithLock', 'return WithLock(i)', 'p.n + p.tag.upper().len()',
+                          ['@P@.n = 9', '@P@.tag = name(9)']),
+    'guarded_copy_channel': (GUARDED_COPY_DECLS + '''object WithChannel {
+    var n: Int
+    var marks: [Int]
+    val ch: Channel[Int]
+    init(i: Int) {
+        self.n = i
+        self.marks = [i, i]
+        self.ch = Channel[Int](2)
+    }
+@METHOD@}
+''', 'WithChannel', 'return WithChannel(i)', 'p.n + p.marks[1]',
+                             ['@P@.n = 9', '@P@.marks = [9, 9, 9]']),
+    'guarded_copy_nocopy': (GUARDED_COPY_DECLS + '''object WithTok {
+    var n: Int
+    var t: Tok
+    init(i: Int) {
+        self.n = i
+        self.t = Tok(i)
+    }
+@METHOD@}
+''', 'WithTok', 'return WithTok(i)', 'p.n + p.t.n + p.t.s.upper().len()',
+                            ['@P@.n = 9', '@P@.t.renew(9)', '@P@.t.n = 9', '@P@.t = Tok(9)']),
+    'guarded_copy_drop_box': (GUARDED_COPY_DECLS + '''object WithRes {
+    var n: Int
+    var r: Res2
+    var b: Box[Int]
+    init(i: Int) {
+        self.n = i
+        self.r = Res2(i)
+        self.b = Box[Int](i)
+    }
+@METHOD@}
+''', 'WithRes', 'return WithRes(i)', 'p.n + p.r.n',
+                              ['@P@.n = 9', '@P@.r = Res2(9)']),
+    'guarded_copy_interface_box': (GUARDED_COPY_DECLS + '''object WithShape {
+    var n: Int
+    var sh: Shape
+    var b: Box[Int]
+    init(i: Int) {
+        self.n = i
+        self.sh = Circle(name(i), [i, i])
+        self.b = Box[Int](i)
+    }
+@METHOD@}
+''', 'WithShape', 'return WithShape(i)', 'p.n + p.sh.area()',
+                                   ['@P@.n = 9', '@P@.sh = Dot(4)']),
+    'guarded_copy_fixed': (GUARDED_COPY_DECLS + '''object WithLock {
+    var n: Int
+    val m: Mutex[Int]
+    init(i: Int) {
+        self.n = i
+        self.m = Mutex[Int](i)
+    }
+}
+''', '[WithLock; 2]', 'return [WithLock(i), WithLock(i + 1)]', 'p[0].n + p[1].n',
+                           ['@P@[0].n = 9', '@P@[1].n = 9']),
+}
+
 PLACES = ['global', 'field', 'element', 'for', 'handle']
 ROUTES = ['callee', 'inner', 'forward', 'carried', 'later', 'function', 'method']
 
 
 def program(kind, place, route, change):
     """The text of one program, or None when the combination is not one."""
-    decls, typ, mk, read, inplace = (KINDS.get(kind) or NOCOPY_KINDS[kind])
+    decls, typ, mk, read, inplace = (KINDS.get(kind) or NOCOPY_KINDS.get(kind) or
+                                     GUARDED_COPY_KINDS[kind])
     if route == 'method' and '@METHOD@' not in decls:
         return None
     if place == 'for' and route == 'method':
@@ -538,7 +650,7 @@ def program(kind, place, route, change):
     if route in ('callee', 'inner', 'forward', 'method'):
         main.append('    if copies != copied { println("a copy block ran") }')
         main.append('    if drops > dropped + 1 { println("a drop block ran for the call") }')
-    if change.startswith('inplace'):
+    if change.startswith('inplace') and not kind.startswith('guarded_copy_'):
         main.append('    println("done")')
     else:
         main.append('    if got == want { println("ok") } else { println("WRONG {got} {want}") }')
@@ -548,7 +660,7 @@ def program(kind, place, route, change):
 
 def cases():
     changes = ['replace', 'other', 'list_replace', 'list_grow'] + [f'inplace{n}' for n in range(5)]
-    for kind in list(KINDS) + list(NOCOPY_KINDS):
+    for kind in list(KINDS) + list(NOCOPY_KINDS) + list(GUARDED_COPY_KINDS):
         for place in PLACES:
             for route in ROUTES:
                 for change in changes:
@@ -595,7 +707,7 @@ def run_one(ironc, work, name, text, valgrind):
         return name, 'guarded', r.stderr[-500:]
     if guarded(name):
         return name, 'unguarded', f'exit {r.returncode}\n{r.stdout[-500:]}{r.stderr[-1500:]}'
-    if r.returncode in (134, -6) and PIN in r.stderr:
+    if r.returncode in (134, -6) and (PIN in r.stderr or LENT_PIN in r.stderr):
         return name, 'near-miss-stopped' if near else 'stopped', r.stderr[-500:]
     if r.returncode in (134, -6) and RELEASED in r.stderr:
         return name, ('released' if released_allowed(name) or nocopy_released_allowed(name)

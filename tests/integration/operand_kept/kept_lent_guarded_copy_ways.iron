@@ -1,0 +1,153 @@
+-- #2420: the ways a value that holds a lock, an object declared
+-- `nocopy` or an object with a `drop` block reaches a by-value parameter.
+-- In each the callee runs a function value that changes a plain field of
+-- the value where the caller keeps it, and reads the field as it was at
+-- the call: a variable, a global, a field, a field of `self`, an element
+-- of a list and of an array of fixed size, the variable of a `for` loop,
+-- a parameter handed on, the receiver of a method that does not change
+-- it. Then what goes on running beside the stop of #2391: an object
+-- declared `nocopy` that is replaced as a whole (it owns nothing and has
+-- no `drop` block: the callee reads the one it was given), one in another variable that
+-- is changed, the same one changed after the call, and an element of a
+-- list inside it that is assigned (the buffer is shared with the copy,
+-- and the callee reads the new element: the mix of #2876, which is open
+-- for every value that owns a list; this line changes with it).
+nocopy object Token {
+    var n: Int
+    var items: [Int]
+    init(n: Int) {
+        self.n = n
+        self.items = [n, n]
+    }
+    func set(i: Int) { self.n = i }
+}
+nocopy object Flag {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object F {
+    var n: Int
+    var flag: Flag
+    init(n: Int) {
+        self.n = n
+        self.flag = Flag(n)
+    }
+}
+func flag_of(x: F, f: func() -> Void) -> Int {
+    f()
+    return x.flag.n
+}
+object Res {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop res {self.n}") }
+}
+object L {
+    var n: Int
+    val m: Mutex[Int]
+    init(n: Int) {
+        self.n = n
+        self.m = Mutex[Int](n)
+    }
+    func set(i: Int) { self.n = i }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.n
+    }
+}
+object T {
+    var n: Int
+    var t: Token
+    init(n: Int) {
+        self.n = n
+        self.t = Token(n)
+    }
+    func set(i: Int) { self.n = i }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.n
+    }
+}
+object D {
+    var n: Int
+    var r: Res
+    var b: Box[Int]
+    init(n: Int) {
+        self.n = n
+        self.r = Res(n)
+        self.b = Box[Int](n)
+    }
+    func set(i: Int) { self.n = i }
+}
+func read_l(x: L, f: func() -> Void) -> Int {
+    f()
+    return x.n
+}
+func read_t(x: T, f: func() -> Void) -> Int {
+    f()
+    return x.n
+}
+func read_d(x: D, f: func() -> Void) -> Int {
+    f()
+    return x.n
+}
+func token_of(x: T, f: func() -> Void) -> Int {
+    f()
+    return x.t.n * 10 + x.t.items[0]
+}
+func on_l(x: L, f: func() -> Void) -> Int { return read_l(x, f) }
+func on_t(x: T, f: func() -> Void) -> Int { return read_t(x, f) }
+object Outer {
+    var l: L
+    var t: T
+    init() {
+        self.l = L(1)
+        self.t = T(1)
+    }
+    func go_l() -> Int { return read_l(self.l, func() { self.l.set(9) }) }
+    func go_t() -> Int { return read_t(self.t, func() { self.t.set(9) }) }
+}
+var GL: L = L(1)
+var GT: T = T(1)
+func main() {
+    var l = L(1)
+    var t = T(1)
+    var d = D(1)
+    println("variable: {read_l(l, func() { l.set(2) })} {read_t(t, func() { t.set(2) })} {read_d(d, func() { d.set(2) })}")
+    println("afterwards: {l.n} {t.n} {d.n}")
+    println("assigned field: {read_l(l, func() { l.n = 3 })} {read_t(t, func() { t.n = 3 })}")
+    println("global: {read_l(GL, func() { GL.set(2) })} {read_t(GT, func() { GT.set(2) })}")
+    var o = Outer()
+    println("field: {read_l(o.l, func() { o.l.set(2) })} {read_t(o.t, func() { o.t.set(2) })}")
+    var o2 = Outer()
+    println("field of self: {o2.go_l()} {o2.go_t()}")
+    var ls: [L] = [L(1), L(5)]
+    var ts: [T] = [T(1), T(5)]
+    println("list element: {read_l(ls[0], func() { ls[0].set(2) })} {read_t(ts[0], func() { ts[0].set(2) })}")
+    var la: [L; 2] = [L(1), L(5)]
+    var ta: [T; 2] = [T(1), T(5)]
+    println("array element: {read_l(la[1], func() { la[1].set(2) })} {read_t(ta[1], func() { ta[1].set(2) })}")
+    var ls2: [L] = [L(1), L(5)]
+    var ts2: [T] = [T(1), T(5)]
+    for x in ls2 {
+        println("for variable, lock: {read_l(x, func() { ls2[0].set(x.n + 1)  ls2[1].set(x.n + 1) })}")
+    }
+    for x in ts2 {
+        println("for variable, nocopy: {read_t(x, func() { ts2[0].set(x.n + 1)  ts2[1].set(x.n + 1) })}")
+    }
+    var l2 = L(1)
+    var t2 = T(1)
+    println("handed on: {on_l(l2, func() { l2.set(2) })} {on_t(t2, func() { t2.set(2) })}")
+    var l3 = L(1)
+    var t3 = T(1)
+    println("receiver: {l3.peek(func() { l3.set(2) })} {t3.peek(func() { t3.set(2) })}")
+    var f4 = F(1)
+    println("plain field beside a nocopy part: {flag_of(f4, func() { f4.n = 4 })} then {f4.n}")
+    var t5 = T(1)
+    var other = T(1)
+    println("another object changed: {token_of(t5, func() { other.t.set(6) })} {other.t.n}")
+    t5.t.set(8)
+    println("changed after the call: {token_of(t5, func() { })}")
+    var t6 = T(1)
+    println("element of its list assigned: {token_of(t6, func() { t6.t.items[0] = 3 })}")
+}

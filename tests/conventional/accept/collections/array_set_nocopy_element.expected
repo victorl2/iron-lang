@@ -1,0 +1,27 @@
+2 2 3
+drop 1
+2 2 3
+drop 1
+2 2 3
+drop 3
+drop 3
+drop 2
+2 8 7 and 2 2 9
+index 1
+index 2
+value 6
+drop 3
+6
+end
+drop 1
+drop 2
+drop 3
+drop 1
+drop 2
+drop 6
+drop 2
+drop 2
+drop 9
+drop 2
+drop 8
+drop 7

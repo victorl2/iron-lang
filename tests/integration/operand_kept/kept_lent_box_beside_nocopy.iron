@@ -1,12 +1,13 @@
--- #2319, what is left as it was: a value that holds, beside a Box or
--- without one, a part the keep of a lent value neither retains nor pins (a
--- lock, an object declared `nocopy`, an object with a `drop` block), or an
--- interface value, is
--- lent where the caller keeps it. A second set of bytes of such a part
--- would be read after the `drop` of the caller's had run (#2320, #2420), so the
--- callee reads the variable itself and sees a change made to it there.
--- The expected output records that, beside the value that owns only a
--- Box, which is read as it was at the call.
+-- #2420 (it recorded, for #2319, what was lent where the caller keeps
+-- it): a value that holds, beside a Box or without one, a part the keep
+-- of a lent value neither retains nor pins (a lock, an object declared
+-- `nocopy`, an object with a `drop` block) or an interface value is lent
+-- as the bytes it had at the call, like the value that owns only a Box:
+-- the bytes it was read from are guarded for the call (#2390), and an
+-- object declared `nocopy` in them is recorded against a change where it
+-- lies (#2391). A plain field of such a value changed under the call is
+-- read as it was. A value that is itself declared `nocopy` is borrowed:
+-- the callee reads the variable and sees the change.
 nocopy object Token {
     var n: Int
     init(n: Int) { self.n = n }

@@ -1,7 +1,7 @@
 nocopy object: 2
-holds a nocopy object: 2
-holds a lock: 2
-has a drop block: 2
-holds an interface value: 2
+holds a nocopy object: 1
+holds a lock: 1
+has a drop block: 1
+holds an interface value: 1
 owns only a Box: 1
 drop 2

@@ -658,6 +658,15 @@ func post_size_then_rename(p: Gatepost) -> Int {
     return p.n
 }
 func quiet_stage_array_lock_reader() -> Int {
+    gateposts.forEach(func(p: Gatepost) { post_size(p) })
+    return stage_sum
+}
+-- #2420: an element that holds a lock is lent to the function as the
+-- bytes it had at the call wherever something written in between may be
+-- the place it was read from. The table of writes does not say which
+-- place a function writes: one that adds to a global is taken to write
+-- the element, and the element is kept for the call.
+func kept_stage_array_lock_summing() -> Int {
     gateposts.forEach(func(p: Gatepost) { stage_sum += post_size(p) })
     return stage_sum
 }
@@ -844,7 +853,7 @@ func main() {
             kept_stage_named_writer(sk) + quiet_stage_reduce_reader(sk) + kept_stage_reduce_writer(sk) +
             quiet_stage_enum_reader(sk) + kept_stage_enum_writer(sk) + kept_stage_bound_lambda(sk)
     println("{st}")
-    println("{quiet_stage_array_lock_reader() + kept_stage_array_lock_writer()}")
+    println("{quiet_stage_array_lock_reader() + kept_stage_array_lock_summing() + kept_stage_array_lock_writer()}")
     val hl = shared Hall()
     val sl = quiet_stage_latch_each_reader(hl) + kept_stage_latch_each_writer(hl) +
              quiet_stage_latch_named_reader(hl) + kept_stage_latch_named_writer(hl) +

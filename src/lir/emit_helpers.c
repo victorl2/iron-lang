@@ -3776,6 +3776,9 @@ bool emit_lent_value_takes(EmitCtx *ctx, const Iron_Type *t) {
     /* A value that owns a `Box` is lent through a pointer, to the kept
      * bytes where it is kept (#2319). */
     if (iron_lir_lent_by_copy(ctx->module, t)) return true;
+    /* So is one that holds a part the keep does not keep, where its keep
+     * yields the bytes (#2420; emit_settle_lent_holds asks for the guard). */
+    if (iron_lir_lent_by_guarded_copy(ctx->module, t)) return true;
     return lent_type_takes(ctx, t, 0);
 }
 
@@ -3861,7 +3864,7 @@ static void emit_copy_guard_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type 
     } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
         struct Iron_ObjectDecl *od = t->object.decl;
         if (od->is_nocopy) {
-            iron_strbuf_appendf(sb, "        iron_lent_copy_guard(%s, (const void *)&%s, sizeof(%s));\n",
+            iron_strbuf_appendf(sb, "        iron_lent_copy_guard_object(%s, (const void *)&%s, sizeof(%s));\n",
                                 key, lv, lv);
         } else {
             for (int i = 0; i < od->field_count; i++) {

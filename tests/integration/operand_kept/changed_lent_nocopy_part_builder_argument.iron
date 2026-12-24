@@ -1,0 +1,33 @@
+-- #2420: as changed_lent_nocopy_part_builder, with the builder inside an
+-- object declared `nocopy` that the lent value holds, and handed to a `var`
+-- parameter under the call: the callee of that parameter pushes to it with
+-- no question asked, so the question is asked where it is handed over.
+nocopy object Conn {
+    var sb: StringBuilder
+    var v: Int
+    init() {
+        self.sb = StringBuilder.new()
+        self.sb.push_str("abc")
+        self.v = 1
+    }
+}
+object Session {
+    var c: Conn
+    var k: Int
+    init() {
+        self.c = Conn()
+        self.k = 0
+    }
+}
+func grow_it(var b: StringBuilder) { b.reserve(100000) }
+func use(x: Session, f: func() -> Void) -> String {
+    f()
+    return "len={x.c.sb.len()} first={x.c.sb.bytes()[0]} k={x.k}"
+}
+func main() {
+    var s = Session()
+    println(use(s, func() { s.k = 4 }))
+    println("before")
+    println(use(s, func() { grow_it(s.c.sb) }))
+    println("not reached")
+}

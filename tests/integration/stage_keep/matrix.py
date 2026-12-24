@@ -33,6 +33,9 @@ builds each in the default mode and runs it under valgrind. A program
   - is stopped ("a part of a value that is in use was released") when the
     function replaces an element with a `drop` block that the stage
     handed to it, and in no other combination (#2390);
+  - is stopped ("an object that is in use was changed") when the function
+    changes, where the list keeps it, an object declared `nocopy` that
+    the element it was handed holds, and in no other combination (#2420);
   - when it ends normally after the element was replaced, read in the
     function what it was handed (the sum is that of the list as it was);
   - with a function that changes nothing, or another place, ends normally
@@ -312,6 +315,20 @@ def released_allowed(name):
     if kind.startswith('object_drop_block') and place in ('fixed', 'bounded') and change == 'next':
         return True
     return lent.released_allowed(name) or (kind in RELEASES and change not in ('other', 'none'))
+
+# An element that holds an object declared `nocopy` in its own bytes is
+# handed to the function as the bytes it had (#2420), and the object is
+# recorded where the list keeps it: a function that changes it there is
+# stopped, in every stage, form and place of a list. (The elements of an
+# array of fixed size are read by the stage in a slot of its own, #2623:
+# the function reads what the stage was given, as before.)
+CHANGED = 'an object that is in use was changed'
+
+
+def changed_required(name):
+    kind, place, change = name.split('-')[0], name.split('-')[-2], name.split('-')[-1]
+    return kind == 'part_nocopy_field' and change == 'inplace0' and place not in ('fixed', 'bounded')
+
 
 TAGGED = ('Keeper', 'return Keeper(i)', 'p.t.upper().len() * 1000 + p.n')
 
@@ -660,8 +677,12 @@ def run_one(ironc, work, name, text):
         return name, 'quiet-stopped' if quiet else 'stopped', r.stderr[-500:]
     if r.returncode in (134, -6) and lent.RELEASED in r.stderr:
         return name, 'released' if released_allowed(name) else 'released-wrongly', r.stderr[-500:]
+    if r.returncode in (134, -6) and CHANGED in r.stderr:
+        return name, 'changed' if changed_required(name) else 'changed-wrongly', r.stderr[-500:]
     if r.returncode != 0:
         return name, 'failed', f'exit {r.returncode}\n{r.stdout[-500:]}{r.stderr[-1500:]}'
+    if changed_required(name):
+        return name, 'not-stopped', r.stdout[-500:]
     last = r.stdout.strip().splitlines()[-1:] or ['']
     if 'a copy block ran' in r.stdout or 'a drop block ran' in r.stdout:
         return name, 'block', r.stdout[-500:]
@@ -714,7 +735,7 @@ def main():
         counts[verdict] = counts.get(verdict, 0) + 1
         if verdicts:
             print(f'verdict {name} {verdict}')
-        ok = verdict in ('clean', 'stopped', 'released') or (expect_unkept and verdict in ('memory', 'wrong'))
+        ok = verdict in ('clean', 'stopped', 'released', 'changed') or (expect_unkept and verdict in ('memory', 'wrong'))
         if not ok:
             bad += 1
             print(f'FAIL {name}: {verdict}\n{detail}')

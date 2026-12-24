@@ -501,6 +501,43 @@ void test_copy_guard_without_a_hold_ends_when_it_is_taken_back(void) {
     TEST_ASSERT_FALSE(iron_lent_copy_holds(&column[0], sizeof(column[0])));
 }
 
+void test_copy_guard_of_an_object_answers_for_its_replacement(void) {
+    struct { int64_t n; struct { int64_t a, b; } part; int64_t m; } place = { 1, { 2, 3 }, 4 };
+    int key = 0, other = 0;
+    iron_lent_copy_guard_object(&key, &place.part, sizeof(place.part));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&place.part.b, sizeof(place.part.b)));
+    TEST_ASSERT_TRUE(iron_lent_copy_replaced(&place.part, sizeof(place.part)));  /* the object */
+    TEST_ASSERT_TRUE(iron_lent_copy_replaced(&place, sizeof(place)));            /* what holds it */
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&place.n, sizeof(place.n)));       /* a field beside it */
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&place.m, sizeof(place.m)));
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&place.part.a, sizeof(place.part.a))); /* a part of it */
+    /* Bytes recorded for a value that is not such an object do not answer. */
+    iron_lent_copy_guard(&other, &place.m, sizeof(place.m));
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&place.m, sizeof(place.m)));
+    iron_lent_unguard(&other);
+    iron_lent_unguard(&key);
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&place, sizeof(place)));
+}
+
+void test_copy_guard_of_a_place_answers_for_an_array_inside_it(void) {
+    struct { int64_t n; int64_t arr[4]; int64_t m; } place = { 1, { 2, 3, 4, 5 }, 6 };
+    int key = 0;
+    iron_lent_copy_guard_place(&key, &place, sizeof(place));
+    TEST_ASSERT_TRUE(iron_lent_copy_rearranged(&place.arr, sizeof(place.arr)));   /* an array in it */
+    TEST_ASSERT_TRUE(iron_lent_copy_rearranged(&place, sizeof(place)));           /* the value itself */
+    /* An array the value is an element of does not lie in it. */
+    struct { int64_t before; int64_t all[8]; } around = { 0, { 0 } };
+    TEST_ASSERT_FALSE(iron_lent_copy_rearranged(&around, sizeof(around)));
+    TEST_ASSERT_FALSE(iron_lent_copy_rearranged((const char *)&place - 8, sizeof(place) + 16));
+    /* Such an entry is no record of an object: a method of the value, a
+     * store into it and its replacement do not ask it. */
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&place, sizeof(place)));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&place.n, sizeof(place.n)));
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&place, sizeof(place)));
+    iron_lent_unguard(&key);
+    TEST_ASSERT_FALSE(iron_lent_copy_rearranged(&place.arr, sizeof(place.arr)));
+}
+
 void test_many_holds(void) {
     enum { N = 200 };
     static Val places[N], copies[N];
@@ -969,6 +1006,8 @@ int main(void) {
     RUN_TEST(test_round_guard_is_asked_before_a_value_is_parked);
     RUN_TEST(test_round_guard_lets_go_what_its_own_round_parks);
     RUN_TEST(test_round_guard_and_the_places_its_round_holds);
+    RUN_TEST(test_copy_guard_of_an_object_answers_for_its_replacement);
+    RUN_TEST(test_copy_guard_of_a_place_answers_for_an_array_inside_it);
     RUN_TEST(test_many_holds);
     return UNITY_END();
 }

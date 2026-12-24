@@ -279,13 +279,17 @@ def held(kind, place, change):
     #1832: the receiver is what `get` lends of a value with a `nocopy`
     part and no interface value, and the method runs on a copy of its
     bytes; what the method releases is still named by the list or the map
-    (and by the argument, which is the element).
+    (and by the argument, which is the element). Where the method grows
+    or replaces the list of such a value the program stops since #2420:
+    the argument is lent as its bytes and the list it owns is pinned.
     #2580: a value bound with `heap` is lowered to its handle and nothing
     is kept for it.
     #2358: a list laid out in columns whose element has an interface
     field does not compile."""
     if kind in ('nocopy_string', 'nocopy_part_list') and change != 'none':
-        if place in ('get_elem', 'get_get') or (place == 'map_get' and change == 'string'):
+        stops = kind == 'nocopy_part_list' and change in ('grow', 'replace')
+        if (place in ('get_elem', 'get_get') and not stops) or \
+                (place == 'map_get' and change == 'string'):
             return '#1832', 'invalid'
     if place == 'heap' and change != 'none':
         if kind in ('list', 'map') or (kind == 'interface_list' and change != 'element') or \
