@@ -4,6 +4,7 @@ pub func name(i: Int) -> String { return "name number {i} long enough for the he
 pub interface Order {
     readonly func label() -> String
     func grow(n: Int)
+    func rename(n: Int)
 }
 -- Lies in the interface value.
 pub object Limit impl Order {
@@ -11,6 +12,7 @@ pub object Limit impl Order {
     pub init(tag: String) { self.tag = tag }
     pub readonly func label() -> String { return "L:" + self.tag }
     pub func grow(n: Int) { self.tag = name(n) }
+    pub func rename(n: Int) { self.tag = name(n) }
 }
 -- Kept in its column.
 pub object Market impl Order {
@@ -34,6 +36,12 @@ pub object Market impl Order {
     pub func grow(n: Int) {
         self.tag = name(n)
         self.pts.push(n)
+        self.a += n
+    }
+    -- Changes the value where it is and writes nothing inside its list: a
+    -- call that reads the value by value goes on (#2384).
+    pub func rename(n: Int) {
+        self.tag = name(n)
         self.a += n
     }
 }
@@ -82,6 +90,8 @@ pub func bump(var xs: [Order], i: Int) { xs[i].grow(40 + i) }
 pub func cancel(var xs: [Order], i: Int) { xs[i] = Market(name(700 + i)) }
 pub func renew(var xs: [Order], i: Int) { xs[i] = Limit(name(800 + i)) }
 pub func tweak(var o: Order) { o.grow(50) }
+pub func relabel(var xs: [Order], i: Int) { xs[i].rename(40 + i) }
+pub func retweak(var o: Order) { o.rename(50) }
 pub func put(var o: Order) { o = Limit(name(60)) }
 pub func sbump(var xs: [Solo], i: Int) { xs[i].grow(40 + i) }
 pub func srenew(var xs: [Solo], i: Int) { xs[i] = Only(name(800 + i)) }

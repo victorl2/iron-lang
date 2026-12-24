@@ -1,0 +1,10 @@
+-- A method run by a function of the program writes inside the list of a
+-- value that a call of the library reads by value: stopped, as it is
+-- within one build (#2384).
+var os: [Order] = [Limit(name(1)), Market(name(2))]
+func first() { os[0].grow(40) }
+func second() { os[1].grow(41) }
+func main() {
+    show(os[0], first)
+    show(os[1], second)
+}

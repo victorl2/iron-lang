@@ -1,0 +1,12 @@
+-- A library's method writes inside the list of a value that a call of the
+-- program reads by value: stopped, as it is within one build (#2384).
+var os: [Order] = [Limit(name(1)), Market(name(2))]
+func lent(o: Order, at: Int) {
+    println(o.label())
+    bump(os, at)
+    println(o.label())
+}
+func main() {
+    lent(os[0], 0)
+    lent(os[1], 1)
+}

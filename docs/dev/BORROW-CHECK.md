@@ -7936,14 +7936,19 @@ under its loop, and compares what each prints with a model of the rule
 (the variable of a round is the element the round started with): seeds
 1 to 120, 91 run to the end and 29, which lend an element themselves, are
 stopped at a reverse as in one build; main's compiler fails at seed 4.
-`tests/integration/library_iface_elements/` (17 programs
+`tests/integration/library_iface_elements/` (20 programs
 written by `generate.py`, which states the matrix: kinds of list by
 readers by changes, against a library that only changes elements and one
 that only reads them) in four builds under valgrind with leak checking,
 by `library_iface_elements_memcheck.sh`; the expected output of each is
 what the library's source and the program print as one program. Main's
 compiler fails 13 of the 16 that run to the end: 11 read freed memory,
-one prints the numbers the round started with, one is stopped.
+one prints the numbers the round started with, one is stopped. Four of
+the 20 stop as they do within one build: one at the pin of the loop, and
+three where a method writes inside the list of a value that a call on
+the other side of the boundary reads by value (#2384: the record and the
+question are emitted per interface and per method, so they meet across
+the boundary in both directions).
 
 Evidence: `tests/integration/for_round_iface/` (25 programs) in four
 builds under valgrind with leak checking, by

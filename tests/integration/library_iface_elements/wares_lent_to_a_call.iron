@@ -1,16 +1,16 @@
 var os: [Order] = [Limit(name(1)), Market(name(2)), Limit(name(3)), Market(name(4))]
 func lent0(o: Order, at: Int) {
-    bump(os, at)
+    relabel(os, at)
     println(o.label())
 }
 func matched0(o: Order, at: Int) {
     match o {
         Limit(l) -> {
-            bump(os, at)
+            relabel(os, at)
             println("limit {l.tag}")
         }
         Market(m) -> {
-            bump(os, at)
+            relabel(os, at)
             println("market {m.tag} {m.pts.len()} {m.a}")
         }
     }
@@ -48,17 +48,17 @@ func matched2(o: Order, at: Int) {
     }
 }
 func lent3(o: Order, at: Int) {
-    tweak(os[at])
+    retweak(os[at])
     println(o.label())
 }
 func matched3(o: Order, at: Int) {
     match o {
         Limit(l) -> {
-            tweak(os[at])
+            retweak(os[at])
             println("limit {l.tag}")
         }
         Market(m) -> {
-            tweak(os[at])
+            retweak(os[at])
             println("market {m.tag} {m.pts.len()} {m.a}")
         }
     }

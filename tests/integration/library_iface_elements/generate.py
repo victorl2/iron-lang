@@ -164,7 +164,12 @@ func main() {
         decl="    var os: [Order; 2] = [Limit(name(1)), Market(name(2))]")
     held = ["var os: [Order] = " + ORDERS]
     calls = []
-    for n, (label, change) in enumerate(ORDER_CHANGES[:5]):
+    # A method that writes inside the list of a value while a call reads
+    # the value by value stops the program (#2384, wares_stops_lent_list
+    # below), so the methods here change the value and leave its list.
+    lent_changes = [(label, change.replace("bump(", "relabel(").replace("tweak(", "retweak("))
+                    for label, change in ORDER_CHANGES[:5]]
+    for n, (label, change) in enumerate(lent_changes):
         c = change.format(xs="os", i="at")
         held.append("func lent%d(o: Order, at: Int) {\n    %s\n    println(o.label())\n}" % (n, c))
         held.append("func matched%d(o: Order, at: Int) {\n    match o {\n        Limit(l) -> {\n"
@@ -196,6 +201,37 @@ func main() {
         drop_last(os)
         println(x.label())
     }
+}
+"""
+    p["wares_stops_lent_list"] = """-- A library's method writes inside the list of a value that a call of the
+-- program reads by value: stopped, as it is within one build (#2384).
+var os: [Order] = [Limit(name(1)), Market(name(2))]
+func lent(o: Order, at: Int) {
+    println(o.label())
+    bump(os, at)
+    println(o.label())
+}
+func main() {
+    lent(os[0], 0)
+    lent(os[1], 1)
+}
+"""
+    p["walks_stops_lent_list"] = """-- A method run by a function of the program writes inside the list of a
+-- value that a call of the library reads by value: stopped, as it is
+-- within one build (#2384).
+var os: [Order] = [Limit(name(1)), Market(name(2))]
+func first() { os[0].grow(40) }
+func second() { os[1].grow(41) }
+func main() {
+    show(os[0], first)
+    show(os[1], second)
+}
+"""
+    p["walks_stops_lent_list_by_the_library"] = """-- The same where the library itself gives the element by value.
+var os: [Order] = [Market(name(1)), Limit(name(2))]
+func first() { os[0].grow(40) }
+func main() {
+    relay(os, first)
 }
 """
     walk_changes = [

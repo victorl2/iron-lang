@@ -24,10 +24,15 @@
 # Each program is accepted in the default mode, and built against the
 # library in the default mode, with --release, --debug and --no-optimize it
 # prints its expected output and runs without a memory error or a leak.
-# With the compiler before the change 13 of the 16 fail: 11 read freed
-# memory, one prints the numbers the round started with after a method
-# changed them, and one is stopped where the one-source build runs. wares_stops_pop.iron is stopped by the pin of the
-# loop, as it is within one build.
+# With the compiler before the change 13 of the 16 that run to the end
+# fail: 11 read freed memory, one prints the numbers the round started with
+# after a method changed them, and one is stopped where the one-source
+# build runs.
+#
+# Four programs stop, as they do within one build: wares_stops_pop.iron by
+# the pin of the loop, and the three *_stops_lent_list*.iron because a
+# method writes inside the list of a value that a call on the other side
+# of the boundary reads by value (#2384).
 # Usage: library_iface_elements_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -52,6 +57,7 @@ grep -qE '^ *(for|match) ' "${src}/wares/src/lib.iron" && fail "wares reads an e
 grep -qE '\] = |\.grow\(|\.pop\(' "${src}/walks/src/lib.iron" && fail "walks changes an element itself"
 
 ran=0
+stopped_runs=0
 for f in "${src}"/*.iron; do
     name="$(basename "${f}" .iron)"
     lib="${name%%_*}"
@@ -71,17 +77,34 @@ for f in "${src}"/*.iron; do
         valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
             "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
         rc=$?
-        if [ "${name}" = "wares_stops_pop" ]; then
+        case "${name}" in
+        *_stops_*)
+            case "${name}" in
+            wares_stops_pop)
+                stop='list changed while a pointer to one of its elements is in use'
+                before='L:name number 1 long enough for the heap\n' ;;
+            wares_stops_lent_list)
+                stop='a value that is in use was changed'
+                before='L:name number 1 long enough for the heap\nL:name number 1 long enough for the heap\nM:name number 2 long enough for the heap 10 3\n' ;;
+            walks_stops_lent_list)
+                stop='a value that is in use was changed'
+                before='L:name number 1 long enough for the heap\n' ;;
+            walks_stops_lent_list_by_the_library)
+                stop='a value that is in use was changed'
+                before='' ;;
+            *) fail "a program that stops has no expectation here: ${f}" ;;
+            esac
             [ "${rc}" -ne 0 ] && [ "${rc}" -ne 77 ] ||
                 { cat "${work}/${name}.vg"; fail "not stopped (${flavor:-default}, exit ${rc}): ${f}"; }
-            grep -q 'list changed while a pointer to one of its elements is in use' "${work}/${name}.vg" ||
-                { cat "${work}/${name}.vg"; fail "not stopped by the pin (${flavor:-default}): ${f}"; }
+            grep -q "${stop}" "${work}/${name}.vg" ||
+                { cat "${work}/${name}.vg"; fail "not stopped with '${stop}' (${flavor:-default}): ${f}"; }
             grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
                 { cat "${work}/${name}.vg"; fail "memory error before the stop (${flavor:-default}): ${f}"; }
-            printf 'L:name number 1 long enough for the heap\n' | cmp -s - "${work}/${name}.out" ||
+            printf "${before}" | cmp -s - "${work}/${name}.out" ||
                 { cat "${work}/${name}.out"; fail "unexpected output before the stop (${flavor:-default}): ${f}"; }
-            continue
-        fi
+            stopped_runs=$((stopped_runs + 1))
+            continue ;;
+        esac
         [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
             { cat "${work}/${name}.vg"; fail "memory error or failure at run time (${flavor:-default}, exit ${rc}): ${f}"; }
         cmp -s "${work}/${name}.out" "${f%.iron}.expected" ||
@@ -89,6 +112,7 @@ for f in "${src}"/*.iron; do
     done
     ran=$((ran + 1))
 done
-[ "${ran}" -ge 17 ] || fail "only ${ran} programs found"
+[ "${ran}" -ge 20 ] || fail "only ${ran} programs found"
+[ "${stopped_runs}" -eq 16 ] || fail "${stopped_runs} runs of the four programs that stop, 16 expected"
 
-echo "library_iface_elements_memcheck OK (${ran} programs that read an element on one side of a library boundary while the other side changes it run clean in four builds)"
+echo "library_iface_elements_memcheck OK (${ran} programs that read an element on one side of a library boundary while the other side changes it: 16 run clean in four builds, 4 stop as within one build)"
