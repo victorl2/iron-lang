@@ -1,0 +1,111 @@
+// A class index outside the classes is an error, never a read outside the
+// tensor (#2844). LibTorch's CTC kernels read log_probs at each target label
+// without checking it, so the bridge refuses such a label for the
+// operator (both overloads) and for the module; padding after a row's
+// target length is not looked at, as upstream ignores it. The other losses
+// that take class indices check them upstream, and refuse them the same way.
+import ml
+import os
+
+func kind_name(k: MlErrorKind) -> String {
+    match k {
+        MlErrorKind.Torch -> return "Torch"
+        MlErrorKind.Index -> return "Index"
+        MlErrorKind.Value -> return "Value"
+        MlErrorKind.Type -> return "Type"
+        MlErrorKind.NotImplemented -> return "NotImplemented"
+        MlErrorKind.OutOfMemory -> return "OutOfMemory"
+        MlErrorKind.InvalidArgument -> return "InvalidArgument"
+        MlErrorKind.Backend -> return "Backend"
+        MlErrorKind.DeviceUnavailable -> return "DeviceUnavailable"
+    }
+}
+
+// The first line of a LibTorch message: the rest may name source files.
+func first_line(s: String) -> String {
+    val lines = s.split("\n")
+    return lines[0]
+}
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func ints(values: [Int], sizes: [Int]) -> Tensor {
+    return must(Ml.from_ints(values, sizes, MlDevice.cpu()))
+}
+
+func report(what: String, r: MlResult[Tensor]) {
+    match r {
+        MlResult.Ok(t) -> println("{what}: ok")
+        MlResult.Err(e) -> println("{what}: {e.op} failed ({kind_name(e.kind)}): {first_line(e.message)}")
+    }
+}
+
+func loss(r: MlResult[Tensor]) -> Float {
+    match must(r).to_floats() {
+        MlResult.Ok(values) -> return values[0]
+        MlResult.Err(e) -> println("unexpected error: {e.to_string()}")
+    }
+    return 0.0
+}
+
+func main() {
+    Ml.manual_seed(1)
+    // Time 6, batch 2, classes 4 (blank 0).
+    val lp = must(must(Ml.randn([6, 2, 4])).log_softmax_int(2))
+    val lengths = ints([6, 5], [2])
+    val counts = ints([3, 2], [2])
+    val m = must(MlCTCLoss.new())
+    for label in [30, -7, 400000000, 4, -1] {
+        // Padded targets, one row per batch element: the label is counted.
+        val padded = ints([1, 2, 1, 3, label, 0], [2, 3])
+        report("ctc_loss_tensor label {label}", Ml.ctc_loss_tensor(lp, padded, lengths, counts))
+        report("ctc_loss_intlist label {label}", Ml.ctc_loss_intlist(lp, padded, [6, 5], [3, 2]))
+        report("MlCTCLoss label {label}", m.forward(lp, padded, lengths, counts))
+        // The targets of the batch one after the other.
+        val flat = ints([1, 2, 1, 3, label], [5])
+        report("ctc_loss_tensor flat label {label}", Ml.ctc_loss_tensor(lp, flat, lengths, counts))
+        report("ctc_loss_intlist flat label {label}", Ml.ctc_loss_intlist(lp, flat, [6, 5], [3, 2]))
+    }
+    // Labels in the classes, the blank among them, are taken.
+    val good = ints([1, 2, 1, 3, 3, 0], [2, 3])
+    report("ctc_loss_tensor labels in [0, 4)", Ml.ctc_loss_tensor(lp, good, lengths, counts))
+    report("ctc_loss_intlist labels in [0, 4)", Ml.ctc_loss_intlist(lp, good, [6, 5], [3, 2]))
+    // Padding after a row's target length is not a label: any value there
+    // gives the loss of the same targets padded with 0.
+    val reference = loss(Ml.ctc_loss_tensor(lp, good, lengths, counts))
+    for pad in [30, -7, 400000000] {
+        val p = ints([1, 2, 1, 3, 3, pad], [2, 3])
+        println("padding {pad}: tensor same loss {loss(Ml.ctc_loss_tensor(lp, p, lengths, counts)) == reference}," +
+                " intlist same loss {loss(Ml.ctc_loss_intlist(lp, p, [6, 5], [3, 2])) == reference}," +
+                " module same loss {loss(m.forward(lp, p, lengths, counts)) == reference}")
+    }
+    // One sequence without a batch dimension: log_probs [6, 4], targets [3].
+    val one = must(must(Ml.randn([6, 4])).log_softmax_int(1))
+    report("unbatched label 9", Ml.ctc_loss_intlist(one, ints([1, 9, 2], [3]), [6], [3]))
+    report("unbatched labels in [0, 4)", Ml.ctc_loss_intlist(one, ints([1, 3, 2], [3]), [6], [3]))
+    // A target length longer than its row is upstream's own error.
+    report("target length past the row", Ml.ctc_loss_tensor(lp, good, lengths, ints([4, 2], [2])))
+
+    // The losses that take class indices check them upstream.
+    val x = must(Ml.randn([3, 4]))
+    val logp = must(x.log_softmax_int(1))
+    val x4 = must(must(Ml.randn([2, 4, 2, 2])).log_softmax_int(1))
+    for label in [30, -7, 400000000, 4] {
+        val t = ints([1, label, 2], [3])
+        report("nll_loss label {label}", Ml.nll_loss(logp, t))
+        report("nll_loss2d label {label}", Ml.nll_loss2d(x4, ints([1, 2, label, 3, 0, 1, 2, 3], [2, 2, 2])))
+        report("cross_entropy_loss label {label}", Ml.cross_entropy_loss(x, t))
+        report("multi_margin_loss label {label}", Ml.multi_margin_loss(x, t))
+        report("multilabel_margin_loss label {label}",
+               Ml.multilabel_margin_loss(x, ints([0, label, -1, 2, 1, -1, 3, 2, 1, 0, -1, 0], [3, 4])))
+    }
+}

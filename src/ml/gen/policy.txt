@@ -5,6 +5,9 @@
 #   enable-tag TAG...       every family with an overload of this tag
 #   disable PATTERN...      not generated even when enabled
 #   handwritten ID NAME     bound by the hand-written part of ml.iron
+#   check ID FUNCTION       the bridge entry calls FUNCTION (a check of
+#                           iron_ml_bridge_internal.h) with its arguments
+#                           before the operator
 #   adapter ID REASON       needs an adapter the generator does not write
 #   skip ID REASON          outside the public C++ API
 #   rename ID NAME          the Iron name, where the derived one collides
@@ -16,6 +19,18 @@ handwritten dim Tensor.dim
 handwritten numel Tensor.numel
 handwritten storage_offset Tensor.storage_offset
 handwritten is_contiguous Tensor.is_contiguous
+
+# Arguments upstream's kernels use as indices without checking them
+# (#2844): the CTC kernels read log_probs at each target label, on the CPU
+# and on CUDA, so a label outside the classes read outside the tensor. The
+# other losses that take class indices (nll_loss and its forms,
+# cross_entropy_loss, multi_margin_loss, multilabel_margin_loss and their
+# backward operators) check their targets upstream.
+check ctc_loss.IntList check_ctc_loss
+check ctc_loss.Tensor check_ctc_loss
+check miopen_ctc_loss check_ctc_loss
+check miopen_ctc_loss.Tensor check_ctc_loss
+check miopen_ctc_loss.out check_ctc_loss
 
 # Iron keywords cannot name a method.
 rename var variance

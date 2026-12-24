@@ -579,6 +579,30 @@ inline IronMlScalar scalar_value(const at::Scalar &s) {
     return r;
 }
 
+// ── Arguments upstream uses as indices without checking ────────────────────
+// A generated entry named in a `check` line of src/ml/gen/policy.txt calls
+// the check there with its converted arguments before the operator.
+
+// CTC's targets (#2844): LibTorch's CTC kernels, on the CPU and on CUDA,
+// read log_probs at each target label without checking the label, so one
+// outside [0, classes) reads outside the tensor (a loss from other memory,
+// or a crash). This throws an ArgumentError naming the first such label
+// (`what` is put before the message). Only the labels the target lengths
+// count are looked at, as upstream ignores the padding of a row; a call
+// whose shapes or element types upstream refuses anyway is left to it.
+void check_ctc_labels(const char *what, const at::Tensor &log_probs, const at::Tensor &targets,
+                      const at::Tensor &target_lengths);
+void check_ctc_labels(const char *what, const at::Tensor &log_probs, const at::Tensor &targets,
+                      c10::IntArrayRef target_lengths);
+
+// The `check` of ctc_loss.IntList, ctc_loss.Tensor and the miopen_ctc_loss
+// forms: (log_probs, targets, input_lengths, target_lengths, ...).
+template <typename Lengths, typename... Rest>
+void check_ctc_loss(const at::Tensor &log_probs, const at::Tensor &targets, const Lengths &,
+                    const Lengths &target_lengths, const Rest &...) {
+    check_ctc_labels("", log_probs, targets, target_lengths);
+}
+
 }  // namespace iron_ml
 
 #endif  // IRON_ML_BRIDGE_INTERNAL_H

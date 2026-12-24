@@ -382,6 +382,7 @@ class Policy:
     status: Dict[str, Tuple[str, str]] = field(default_factory=dict)  # id -> (status, reason)
     rename: Dict[str, str] = field(default_factory=dict)
     handwritten: Dict[str, str] = field(default_factory=dict)
+    checks: Dict[str, str] = field(default_factory=dict)   # id -> bridge check
 
 
 def read_policy(path: str = POLICY) -> Policy:
@@ -410,6 +411,9 @@ def read_policy(path: str = POLICY) -> Policy:
             elif word == "handwritten":
                 sid, name = rest.split()
                 p.handwritten[sid] = name
+            elif word == "check":
+                sid, name = rest.split()
+                p.checks[sid] = name
             else:
                 raise GenError("policy.txt:%d: unknown word '%s'" % (n, word))
     return p
@@ -857,6 +861,7 @@ class Op:
     receiver: Optional[Param]
     otype: Optional[str] = None   # set by plan(): the options object's type
     enabled: bool = False         # declared in ml_ops.iron (else bridge only)
+    check: Optional[str] = None   # the bridge's check of the arguments (policy.txt)
 
     @property
     def qualified(self) -> str:
@@ -926,7 +931,8 @@ def build_op(row: Dict[str, str], policy: Policy) -> Op:
             options.append(p)
         else:
             params.append(p)
-    return Op(row, s, iron, method, params, options, group, result, receiver)
+    return Op(row, s, iron, method, params, options, group, result, receiver,
+              check=policy.checks.get(row["id"]))
 
 
 def family(sid: str) -> str:
@@ -1513,6 +1519,10 @@ def emit_bridge(ops: List[Op], part: int, parts: int) -> str:
             n = cname(base)
             call_args.append(lo.cpp.format(n=n))
         call = "%s::call(%s)" % (ops_struct(op.schema), ", ".join(call_args))
+        if op.check:
+            # The check runs on the same converted arguments, inside the
+            # guard, before the operator; its ArgumentError is the status.
+            call = "(%s(%s), %s)" % (op.check, ", ".join(call_args), call)
         r = op.result
         out.append("IronMlStatus iron_ml_op_%s(%s) {" % (c_ident(op), ", ".join(ps)))
         if r.kind == "tensor":

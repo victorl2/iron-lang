@@ -453,7 +453,7 @@ nonvrtc_package() {
 case "$MODE" in
 cpu)
     for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
-                hooks hook_threads; do
+                hooks hook_threads class_labels; do
         build "$name" "$HERE/$name.iron" && check "$name"
     done
     # An archive native C++ wrote against an older package still loads.
@@ -599,7 +599,7 @@ cpu)
     # CPU package.
     RUN_ASAN_OPTIONS=detect_leaks=1:protect_shadow_gap=0
     for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
-                hooks hook_threads; do
+                hooks hook_threads class_labels; do
         build "$name" "$HERE/$name.iron" && check "$name"
     done
     checkpoint_checks cpu

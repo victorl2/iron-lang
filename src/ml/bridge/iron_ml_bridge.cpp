@@ -110,7 +110,52 @@ struct CudnnCheck {
 } g_cudnn_check;
 #endif
 
+// The labels of CTC targets against the classes of log_probs; counts[r]
+// is the target length of row r (n rows).
+void check_ctc_counts(const char *what, const at::Tensor &log_probs, const at::Tensor &targets,
+                      const int64_t *counts, int64_t n) {
+    if (log_probs.dim() < 1 || !at::isIntegralType(targets.scalar_type(), false) ||
+        (targets.dim() != 1 && targets.dim() != 2))
+        return;
+    int64_t classes = log_probs.size(-1);
+    at::Tensor t = targets.detach().to(at::kCPU, at::kLong).contiguous();
+    const int64_t *labels = t.data_ptr<int64_t>();
+    // The first `want` of the `have` labels at row.
+    auto check = [&](const int64_t *row, int64_t have, int64_t want) {
+        for (int64_t k = 0; k < std::min(have, std::max<int64_t>(want, 0)); k++)
+            if (row[k] < 0 || row[k] >= classes)
+                throw ArgumentError{std::string(what) + "the target label " + std::to_string(row[k]) +
+                                    " is outside [0, " + std::to_string(classes) + ")"};
+    };
+    if (t.dim() == 2) {
+        // A row per batch element, padded to the longest target.
+        for (int64_t r = 0; r < std::min<int64_t>(t.size(0), n); r++)
+            check(labels + r * t.size(1), t.size(1), counts[r]);
+    } else {
+        // The targets of the batch one after the other.
+        int64_t at_label = 0;
+        for (int64_t r = 0; r < n && at_label < t.numel(); r++) {
+            check(labels + at_label, t.numel() - at_label, counts[r]);
+            at_label += std::max<int64_t>(counts[r], 0);
+        }
+    }
+}
+
 }  // namespace
+
+void check_ctc_labels(const char *what, const at::Tensor &log_probs, const at::Tensor &targets,
+                      const at::Tensor &target_lengths) {
+    if (!at::isIntegralType(target_lengths.scalar_type(), false)) return;
+    at::Tensor n = target_lengths.detach().to(at::kCPU, at::kLong).reshape({-1}).contiguous();
+    check_ctc_counts(what, log_probs, targets, n.data_ptr<int64_t>(), n.numel());
+}
+
+void check_ctc_labels(const char *what, const at::Tensor &log_probs, const at::Tensor &targets,
+                      c10::IntArrayRef target_lengths) {
+    check_ctc_counts(what, log_probs, targets, target_lengths.data(),
+                     static_cast<int64_t>(target_lengths.size()));
+}
+
 }  // namespace iron_ml
 
 using namespace iron_ml;
