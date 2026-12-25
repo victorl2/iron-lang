@@ -5296,6 +5296,21 @@ if(Python3_EXECUTABLE)
     set_tests_properties(test_lent_list_changed_matrix PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
         PASS_REGULAR_EXPRESSION "lent_list_changed_matrix OK")
+    # A set or a map lent by value, or owned by a value that is lent, is
+    # not changed while the callee reads it (#2862): the table, how the
+    # lent value holds it, where the value is kept, the route of the
+    # change and the change. Every add, put, remove, clear and take under
+    # the call stops at the pin, for a set as for a map; a read runs and
+    # the callee reads the table as it was at the call. One program in
+    # nine here; the whole matrix (matrix.py without --stride) when the
+    # tables of iron_runtime.h (IRON_HSET_FUNCS, IRON_HMAP_FUNCS) or the
+    # pin of a lent table (emit_lent_value) change.
+    add_test(NAME test_lent_table_changed_matrix
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/lent_table_changed/matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_table_changed_matrix -j 4 --stride 9)
+    set_tests_properties(test_lent_table_changed_matrix PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "lent_table_changed_matrix OK")
     # The variable of a `for` loop is kept for the round where the round
     # may run code that replaces its element (#2287): every kind of
     # element by where the list is, the route of the change (a function

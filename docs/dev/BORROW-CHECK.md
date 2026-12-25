@@ -4777,7 +4777,21 @@ A map or a set is pinned for the round by its storage alone
 which `rehash` and `free` hand to `iron_mem_free` before anything else,
 and `iron_mem_free` looks at the pins). The pin an operand gets
 (`__hash.pin`, on `st`) stops every `put`, `remove` and `clear`, because
-an operation may have been lent a value out of a slot. The variable of a
+an operation may have been lent a value out of a slot. It stops them for
+a second reason, which holds for a set as well: a table that is lent by
+value, or owned by a value that is, is given as the bytes of its header,
+and a `put`, an `add`, a `remove` or a `clear` that moves nothing still
+changes the length where the table is kept, so the operation would read a
+length that no longer says what the arrays hold (#2862: `2000` for a set
+of two that was cleared, two items by its length and none to visit). The
+tables of a set (`IRON_HSET_FUNCS`) looked at no pin until then: `add`
+past the capacity, `take` and an assignment stopped only where they
+handed an array to `iron_mem_free`. `add`, `remove`, `clear` and `take`
+of a set now start with the check `put`, `remove`, `clear` and `take` of
+a map start with, whether or not the entry is there: what stops is the
+operation, as the checker rejects it where it runs (`E0377`), not what
+the table happens to hold. `tests/integration/lent_table_changed/matrix.py`
+holds a set and a map to the same outcome, cell by cell. The variable of a
 loop reads the table through its own copy of the header and is lent no
 slot, so `books[i].levels.put(k, v)` run in the round goes on unless it
 has to grow the table, as it did before the round kept anything. A list

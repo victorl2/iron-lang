@@ -7159,7 +7159,7 @@ keeps an operand that is in use by value, in every mode:
   a change that would move or free the buffer (growing it past its
   capacity, removing from it, clearing it, replacing it or what holds it)
   stops the program with the same panic, and replacing an element where it
-  is, or adding within the capacity, is not stopped<!-- unreleased --> by the pin (a method of the value that writes inside one is stopped for a reason of its own, below)<!-- /unreleased -->. This reaches the
+  is, or adding within the capacity, is not stopped<!-- unreleased --> by the pin (a method of the value that writes inside one is stopped for a reason of its own, below)<!-- /unreleased -->.<!-- unreleased --> A map and a set are stricter: `put`, `add`, `remove`, `clear` and `take` under the pin stop the program, whatever the capacity and whether or not the entry was there, because the length the operation was given would no longer say what the table holds.<!-- /unreleased --> This reaches the
   parts inside an object, a tuple, an optional, a fixed array, an enum
   and another interface value that the value holds. A value in an element
   that `remove` or `insert` shifts inside a bounded vector stays held
@@ -7380,7 +7380,7 @@ keeps an operand that is in use by value, in every mode:
   (growing it past its capacity, removing from it, clearing it, replacing
   it or the value that holds it) stops the program with the same panic,
   and replacing an element where it is, or adding within the capacity, is
-  not stopped. With `func first(c: Crate) -> String` that assigns the
+  not stopped.<!-- unreleased --> A map and a set are stricter: `put`, `add`, `remove`, `clear` and `take` under the pin stop the program, whatever the capacity and whether or not the entry was there, because the length the operation was given would no longer say what the table holds.<!-- /unreleased --> With `func first(c: Crate) -> String` that assigns the
   global `g` and then reads `c.items[0]`, where `Crate` owns the list
   `items`, `first(g)` stops with that panic; when it assigns only
   `g.tag`, a `String`, it runs and reads the tag `g` had when the call
