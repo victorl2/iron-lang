@@ -455,8 +455,7 @@ PARAMETER_GAPS = {
     ('box', 'parameter', 'method'): 'WRONG 73 6',
     ('part', 'parameter', 'method'): 'WRONG 76 9',
 }
-# (A set is copied for such a parameter: the callee reads it as it was.)
-PARAMETER_RUNS = {('set', 'parameter', 'method')}
+# (A set in such a parameter is pinned like a map since #2862.)
 # The same mix in the places of #2938 that have no address for an owner of
 # a list, by every way and route to the change.
 NO_ADDRESS = ('columns', 'columns_global', 'columns_field', 'bounded', 'unwrap_columns')
@@ -477,8 +476,6 @@ def program(kind, place, way, change, named=False):
     held = PARAMETER_GAPS.get((kind, place, change))
     if held and way == 'function':
         want = 'gap:' + held
-    if (kind, place, change) in PARAMETER_RUNS and way == 'function':
-        want = 'run'
     want = listed_gap(kind, place, change) or want
     wdecl, call = WAYS[way]
     if whole and not assignable:
