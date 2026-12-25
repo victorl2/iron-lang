@@ -3754,7 +3754,11 @@ copied out.<!-- /unreleased --> A `match` subject that is a temporary (`match ma
 `match make().res { ... }`) is the exception: it lives until the match is
 done, so the arm's pattern bindings can view its payload, and is dropped
 when the arm ends or leaves the match with `return`, `break` or
-`continue`, as a subject bound with `val` first would be. Lock guards and the resource temporaries listed in section 7.3
+`continue`, as a subject bound with `val` first would be.<!-- unreleased --> So
+does a part of a list literal or of an object built where the match is
+written (`match [a, b][1] { ... }`, `match Pair(1).b { ... }`). A value
+made only to be tested with `is` (`if shape(1) is Square`) is dropped
+after the test.<!-- /unreleased --> Lock guards and the resource temporaries listed in section 7.3
 live through the enclosing full expression. Destruction runs the object's
 `drop` block, if any (section
 6.7), then the drops of its fields in reverse declaration order.

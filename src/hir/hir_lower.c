@@ -2029,6 +2029,13 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                     subject_block = iron_hir_block_create(mod);
                     sv->method_call.scoped_loan = true;
                     let->let.borrows = true;
+                } else if (!iron_hir_expr_is_place(sv)) {
+                    /* A temporary (`match shape(1) { ... }`) is the
+                     * match's own and is dropped when the match is left,
+                     * as an enum subject is (#2913); held in the block
+                     * around the match, it lived to the end of that block
+                     * and its `drop` block ran there. */
+                    subject_block = iron_hir_block_create(mod);
                 }
                 iron_hir_block_add_stmt(subject_block, let);
             }

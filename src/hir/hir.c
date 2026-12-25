@@ -909,8 +909,15 @@ bool iron_hir_expr_is_owned_temporary(const IronHIR_Expr *e) {
         e = base;
     }
     if (!e) return false;
+    /* A value built where it is written is the statement's own as much as
+     * a call's result is: a list literal (`[a, b][1]`), an object
+     * construction (`Pair().b`) and a new `shared` handle
+     * (`(shared Pair()).b`). Lowering reads a part of one out as a copy
+     * and releases the rest, as it does for a call (#2913). */
     if (e->kind == IRON_HIR_EXPR_CALL || e->kind == IRON_HIR_EXPR_AWAIT ||
-        e->kind == IRON_HIR_EXPR_ENUM_CONSTRUCT || e->kind == IRON_HIR_EXPR_TRY)
+        e->kind == IRON_HIR_EXPR_ENUM_CONSTRUCT || e->kind == IRON_HIR_EXPR_TRY ||
+        e->kind == IRON_HIR_EXPR_ARRAY_LIT || e->kind == IRON_HIR_EXPR_CONSTRUCT ||
+        e->kind == IRON_HIR_EXPR_RC)
         return true;
     if (e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.method) return false;
     if (iron_hir_map_get_lends(e)) return false;   /* the table's own value (#1313) */

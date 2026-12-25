@@ -9925,8 +9925,26 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         IronLIR_Instr *fr = iron_lir_func_ref(ctx->current_func, ctx->current_block,
                                               fname, NULL, span);
         IronLIR_ValueId args[1] = { val };
-        return iron_lir_call(ctx->current_func, ctx->current_block, NULL, fr->id,
-                             args, 1, type, span)->id;
+        IronLIR_ValueId res = iron_lir_call(ctx->current_func, ctx->current_block, NULL, fr->id,
+                                            args, 1, type, span)->id;
+        /* A value made only to be tested (`if mk()[1] is Square`,
+         * `if shape(1) is Square`) is owned by nothing after the test: it
+         * was never dropped (#2913), as a null test's was not. A part read
+         * out of a temporary with a `nocopy` part shares that part with
+         * the temporary, which has dropped it already (#2819): that copy
+         * is left as it was. */
+        IronHIR_Expr *v = expr->is_check.value;
+        if (v && v->type &&
+            (type_is_rc_like(v->type) ? rc_expr_transfers_ownership(v)
+                                      : !iron_hir_expr_is_place(v)) &&
+            !((v->kind == IRON_HIR_EXPR_FIELD_ACCESS || v->kind == IRON_HIR_EXPR_INDEX ||
+               v->kind == IRON_HIR_EXPR_CAST) &&
+              iron_type_kept_nocopy_part(v->type))) {
+            TempOwned *temps = NULL;
+            note_owned_temp(ctx, &temps, v, val, span);
+            release_owned_temps(ctx, &temps, span);
+        }
+        return res;
     }
 
     case IRON_HIR_EXPR_ENUM_CONSTRUCT: {

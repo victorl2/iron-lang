@@ -5127,6 +5127,20 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "converted_lent_matrix (OK|SKIPPED)")
     endif()
+    # A part of a temporary that a match, an `is`, a null test, a loop, a
+    # method or a call reads lives until the reader is done (#2913): every
+    # kind of part by every way of reaching it from a temporary and every
+    # reader, built in the default mode and with --release and run under
+    # valgrind. One program in five here; the whole matrix (matrix.py
+    # without --stride) when the lifetime of a temporary changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_temporary_subject_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/temporary_subject/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/temporary_subject_matrix -j 4 --stride 5)
+        set_tests_properties(test_temporary_subject_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "temporary_subject_matrix (OK|SKIPPED)")
+    endif()
     # A built-in operation that runs the glue of the elements of a list, a
     # map or a set while a `drop` or `copy` block of an element reaches the
     # same collection (#2009): every kind of collection by every operation
