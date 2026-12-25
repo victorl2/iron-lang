@@ -1,0 +1,14 @@
+-- #2843: the function that starts the task holds a view parameter, and
+-- its caller gives it a view of the global the task adds to. The clash
+-- is the caller's, as it is when the function adds to the global itself.
+-- A default build accepted it and read freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gss: [String] = [name(1), name(2)]
+func use(v: View[String]) {
+    val t = spawn("a") { for i in range(50) { gss.push(name(9)) } }
+    await t
+    println(v[0])
+}
+func main() {
+    use(gss.view())
+}

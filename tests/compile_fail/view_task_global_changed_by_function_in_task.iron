@@ -1,0 +1,15 @@
+-- #2843: the block of a task calls a function that replaces a list of a
+-- global under a view the function that starts the task holds.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var items: [String]
+    init(i: Int) { self.items = [name(i)] }
+}
+var gxs: [In] = [In(1), In(2)]
+func reitems() { gxs[0].items = [name(4)] }
+func main() {
+    val v = gxs[0].items.view()
+    val t = spawn("a") { reitems() }
+    await t
+    println(v[0])
+}

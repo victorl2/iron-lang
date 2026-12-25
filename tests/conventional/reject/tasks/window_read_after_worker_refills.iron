@@ -1,0 +1,36 @@
+// expect: E0370 every build
+// A window of the fills is taken, a worker task appends the fills of the
+// next session to the same list, and the window is read after the task
+// was awaited: the list has moved to a larger buffer by then (#2843).
+object Fill {
+    val symbol: String
+    val qty: Int
+}
+
+func session(day: Int) -> [Fill] {
+    var out: [Fill] = []
+    for i in range(40) {
+        out.push(Fill("SYM{day}-{i}", (i + 1) * 10))
+    }
+    return out
+}
+
+func total(fills: View[Fill]) -> Int {
+    var sum = 0
+    for f in fills {
+        sum += f.qty
+    }
+    return sum
+}
+
+func main() {
+    var fills = session(1)
+    val morning = fills.view().slice(0, 10)
+    val worker = spawn("next-session") {
+        for f in session(2) {
+            fills.push(f)
+        }
+    }
+    await worker
+    println("morning {total(morning)} of {fills.len()} fills")
+}

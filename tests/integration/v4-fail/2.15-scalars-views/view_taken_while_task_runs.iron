@@ -1,0 +1,11 @@
+-- #2843: the view is taken after the `spawn` and read after the `await`.
+-- The block has run when its handle is awaited, so the view is held to
+-- what the block changes there too.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var loc = [name(1)]
+    val h = spawn("t") { for i in range(50) { loc.push(name(4)) } }
+    val v = loc.view()
+    await h
+    println(v[0])
+}

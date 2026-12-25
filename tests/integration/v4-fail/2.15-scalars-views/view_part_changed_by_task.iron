@@ -1,0 +1,21 @@
+-- #2843: a view of a list inside an element, read after a task of the
+-- function replaced that list. The block of a `spawn` may run from the
+-- `spawn` on: what it changes is changed there for the views the function
+-- holds, as the same write is as a statement. Accepted in every mode
+-- before, and the read came out of the buffer the list had given back.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+    }
+}
+func main() {
+    var gs = [In(1), In(2)]
+    val v = gs[0].items.view()
+    val t = spawn("a") { gs[0].items = [name(4)] }
+    await t
+    println(v[0])
+}

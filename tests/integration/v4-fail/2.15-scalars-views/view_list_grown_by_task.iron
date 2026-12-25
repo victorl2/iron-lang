@@ -1,0 +1,13 @@
+-- #2843: a local list that a task adds to, viewed before the `spawn` and
+-- read after the `await`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var loc = [name(1)]
+    val v = loc.view()
+    val h = spawn("t") {
+        for i in range(50) { loc.push(name(4)) }
+        return 1
+    }
+    val r = await h
+    println("{v[0]} {r}")
+}

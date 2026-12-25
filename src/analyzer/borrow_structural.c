@@ -3756,15 +3756,18 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
         block_effects(w, n);
     }
     /* A lambda the function gives to a callee that calls it runs before the
-     * function returns: its body is the function's. Any other lambda, and
-     * a task, runs at a time this walk does not follow. */
+     * function returns: its body is the function's. Any other lambda runs
+     * at a time this walk does not follow. The block of a task the
+     * function starts may run from the `spawn` on, so before the function
+     * returns when it awaits the task and beside its caller when it does
+     * not: what the block changes is a change the call makes (#2843). */
     if (n->kind == IRON_NODE_LAMBDA && hmgeti(w->run_now, (const Iron_Node *)n) >= 0) return true;
     if (n->kind == IRON_NODE_LAMBDA && w->nested == 0 && w->run_by_value &&
         hmgeti(w->run_by_value, (const Iron_Node *)n) >= 0) {
         w->by_value++;
         return true;
     }
-    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) { w->nested++; return true; }
+    if (n->kind == IRON_NODE_LAMBDA) { w->nested++; return true; }
     if (w->nested > 0) return true;
     if (n->kind != IRON_NODE_ASSIGN && n->kind != IRON_NODE_CALL &&
         n->kind != IRON_NODE_METHOD_CALL && n->kind != IRON_NODE_CONSTRUCT)
@@ -3782,7 +3785,7 @@ static void effect_leave(Iron_Visitor *v, Iron_Node *n) {
         w->by_value--;
         return;
     }
-    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) w->nested--;
+    if (n->kind == IRON_NODE_LAMBDA) w->nested--;
 }
 
 /* A global a library stub declares, as the root of an effect: the stub
@@ -13827,12 +13830,15 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
             break;
         }
         case IRON_NODE_SPAWN:
+            /* The block of a task may run from here on, while everything
+             * the function holds at the `spawn` is still held: its changes
+             * are compared with those holds as the changes of a lambda
+             * that a callee runs are, and a clash with a place the caller
+             * names is the caller's (#2843). */
             arrput(c->saved, c->barrier);
             arrput(c->saved, (int)arrlen(c->holds));
             arrput(c->saved, (int)arrlen(g_subst));
-            c->barrier = (int)arrlen(c->holds);
             c->lambda_depth++;
-            c->later++;
             break;
         default:
             break;
@@ -13852,8 +13858,8 @@ static void walk_leave(Iron_Visitor *v, Iron_Node *n) {
         if (n->kind == IRON_NODE_LAMBDA && arrlen(c->sites) > 0 &&
             c->sites[arrlen(c->sites) - 1].lambda == n)
             (void)arrpop(c->sites);
-        if (n->kind == IRON_NODE_SPAWN || hmgeti(c->inline_lambdas, (const Iron_Node *)n) < 0) {
-            if (n->kind == IRON_NODE_LAMBDA && c->asked_later == c->later) c->asked_later--;
+        if (n->kind == IRON_NODE_LAMBDA && hmgeti(c->inline_lambdas, (const Iron_Node *)n) < 0) {
+            if (c->asked_later == c->later) c->asked_later--;
             c->later--;
         }
     }

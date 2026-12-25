@@ -1,0 +1,20 @@
+-- #2843: a function that starts a task and awaits it, called under a view
+-- of a global the task adds to. What the block of a task changes is a
+-- change the function that starts it makes. A default build accepted it
+-- and read freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gs: [String] = [name(1), name(2)]
+func touch() { for i in range(50) { gs.push(name(3)) } }
+func job() -> Int {
+    touch()
+    return 1
+}
+func start() -> Int {
+    val h = spawn("t") { return job() }
+    return await h
+}
+func main() {
+    val v = gs.view()
+    val r = start()
+    println("{v[0]} {r}")
+}
