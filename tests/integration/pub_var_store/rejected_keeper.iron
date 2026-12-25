@@ -1,0 +1,20 @@
+-- The accessors of a library object's `pub` field are known by the field
+-- they are named after: the stub declares them as plain methods. A call
+-- with a value that cannot be copied is E0286 on each marked line, as for
+-- an object of the program (#2880). The patch makes the two accessors
+-- implement methods of an interface, through which a call would not be
+-- seen: E0286 for each, reported where the stub declares the accessor.
+interface Keeps { func set_tok(t: Token) }
+interface Shows { readonly func tok() -> Token }
+patch object Holder impl Keeps, Shows { }
+func main() {
+    var h = Holder(1)
+    h.set_tok(Token(2)) // E0286
+    val t = h.tok() // E0286
+    Holder.set_tok(h, Token(3)) // E0286
+    println("{Holder.tok(h).n}") // E0286
+    val s = shared Holder(4)
+    s.set_tok(Token(5)) // E0286
+    h.set_nums([1])
+    println("{h.nums().len()} {t.n} {s.read()}")
+}

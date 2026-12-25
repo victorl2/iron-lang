@@ -2442,6 +2442,19 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "library_iface_elements_model (OK|SKIPPED)")
     endif()
+    # A `pub var` field given a new value is set in place (#2880): the
+    # programs of tests/integration/pub_var_store, with and without `pub`,
+    # and linked to a library whose methods replace the field, print their
+    # expected output and run clean under valgrind in two builds.
+    if(NOT WIN32)
+        add_test(
+            NAME test_pub_var_store_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/pub_var_store_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_pub_var_store_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "pub_var_store_memcheck (OK|SKIPPED)")
+    endif()
     # A type match on a field, an element or a global whose value cannot be
     # copied (#2397): the match is lent the value where the place keeps it,
     # so each object is dropped once and an arm that replaces the subject

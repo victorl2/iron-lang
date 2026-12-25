@@ -1,0 +1,36 @@
+// The getter of a `pub` field whose type is a list returns a copy of the
+// list, which the caller owns (#2880): returned as it was, the field and
+// the caller's value shared one buffer and both freed it. Read through
+// the getter on a value, on the type and through a `shared` handle; the
+// setter keeps a copy of the list it is lent (#1827).
+object Holder {
+    pub var nums: [Int]
+    pub var names: [String]
+    pub val rows: [[Int]]
+    init(i: Int) {
+        self.nums = [i, i + 1]
+        self.names = ["name number {i} long enough for the heap"]
+        self.rows = [[i], [i, i]]
+    }
+}
+func total(xs: [Int]) -> Int {
+    var t = 0
+    for x in xs { t += x }
+    return t
+}
+func main() {
+    var h = Holder(1)
+    val a = h.nums()
+    val b = h.nums().copy()
+    println("{h.nums().len()} {a.len()} {b[1]} {total(h.nums())}")
+    println("{h.names()[0]} {h.rows()[1].len()}")
+    for x in h.nums() { println("{x}") }
+    h.set_nums(h.nums())
+    h.nums.push(5)
+    h.set_names(h.names())
+    var c = h.nums()
+    c.push(9)
+    val s = shared Holder(4)
+    println("{h.nums.len()} {c.len()} {a.len()} {s.nums().len()} {Holder.nums(h).len()}")
+    println("{s.names()[0]} {h.names.len()}")
+}

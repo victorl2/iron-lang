@@ -1,0 +1,22 @@
+-- A compound assignment of a `pub var` field reads and writes the field in
+-- place, and a receiver with an effect is evaluated once (#2880).
+var calls: Int = 0
+object Counter {
+    pub var count: Int
+    pub var label: String
+    init() {
+        self.count = 0
+        self.label = "c"
+    }
+}
+func pick(c: shared Counter) -> shared Counter {
+    calls += 1
+    return c
+}
+func main() {
+    val c = shared Counter()
+    pick(c).count += 5
+    pick(c).label += "d"
+    pick(c).count = pick(c).count * 3
+    println("{c.count} {c.label} {calls}")
+}

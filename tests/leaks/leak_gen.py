@@ -1345,9 +1345,10 @@ func mth_var_$ID(var x: MthIn_$ID, i: Int) {
 }
 ''', when=listable)
 
-# A `pub var` field is written through the setter the compiler makes for
-# it, which keeps a copy of its argument (#1827: the copy was missing for a
-# list, and the field and the caller's temporary freed one buffer).
+# A `pub var` field is written in place (#2880) and through the setter the
+# compiler makes for it, called by name, which keeps a copy of its argument
+# (#1827: the copy was missing for a list, and the field and the caller's
+# temporary freed one buffer).
 scenario('pub_field_setter', '''
     var h = Pub_$ID(i)
     h.slot = mk(i + 1)

@@ -1,0 +1,19 @@
+drop 1 39
+2 token number 2 long enough for the heap
+drop 2 39
+3 token number 3 long enough for the heap
+drop 3 39
+4 token number 4 long enough for the heap
+drop 4 39
+5 token number 5 long enough for the heap true
+drop 5 39
+6 token number 6 long enough for the heap
+drop 6 39
+7 token number 7 long enough for the heap
+drop 7 39
+8 token number 8 long enough for the heap
+drop 8 39
+9 token number 9 long enough for the heap true
+drop 9 39
+10 token number 10 long enough for the heap 2 drops 9
+drop 10 40

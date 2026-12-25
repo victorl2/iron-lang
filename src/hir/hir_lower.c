@@ -109,6 +109,7 @@ typedef struct {
     /* True while lowering the body of the setter the parser makes for a
      * `pub var` field (`self.f = _v`). */
     bool             in_synth_setter;
+    bool             in_synth_getter;
 
     /* Type match bindings (#179): a binding var that is a read-only view
      * of the subject's payload. Each use lowers to CAST(subject, T). */
@@ -981,10 +982,10 @@ static bool ast_expr_is_pure(Iron_Node *n) {
         return ast_expr_is_pure(b->left) && ast_expr_is_pure(b->right);
     }
     case IRON_NODE_FIELD_ACCESS: {
+        /* A pub field is read and written in place like any other
+         * (#547, #2880). */
         Iron_FieldAccess *fa = (Iron_FieldAccess *)n;
-        /* pub-field reads lower to a synthesized getter METHOD CALL — treat
-         * as impure so they are evaluated exactly once when hoisted. */
-        return !fa->is_pub_access && ast_expr_is_pure(fa->object);
+        return ast_expr_is_pure(fa->object);
     }
     case IRON_NODE_INDEX: {
         Iron_IndexExpr *ix = (Iron_IndexExpr *)n;
@@ -1040,8 +1041,7 @@ static IronHIR_Expr *lower_ca_operand_dual(IronHIR_LowerCtx *ctx,
         if (second_out) *second_out = lower_expr_hir(ctx, node);
         return lower_expr_hir(ctx, node);
     }
-    if (node->kind == IRON_NODE_FIELD_ACCESS &&
-        !((Iron_FieldAccess *)node)->is_pub_access) {
+    if (node->kind == IRON_NODE_FIELD_ACCESS) {
         Iron_FieldAccess *fa = (Iron_FieldAccess *)node;
         IronHIR_Expr *obj_r = NULL;
         IronHIR_Expr *obj_w = lower_ca_operand_dual(ctx, fa->object, &obj_r);
@@ -1099,9 +1099,7 @@ static IronHIR_Expr *assign_target_place(IronHIR_Expr *target) {
 static IronHIR_Expr *lower_ca_target_dual(IronHIR_LowerCtx *ctx,
                                           Iron_Node *node,
                                           IronHIR_Expr **read_out) {
-    if (node && (node->kind == IRON_NODE_INDEX ||
-                 (node->kind == IRON_NODE_FIELD_ACCESS &&
-                  !((Iron_FieldAccess *)node)->is_pub_access))) {
+    if (node && (node->kind == IRON_NODE_INDEX || node->kind == IRON_NODE_FIELD_ACCESS)) {
         return assign_target_place(lower_ca_operand_dual(ctx, node, read_out));
     }
     /* IDENT and anything else: two fresh trees (previous behavior — an
@@ -1466,57 +1464,9 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     case IRON_NODE_ASSIGN: {
         Iron_AssignStmt *as = (Iron_AssignStmt *)node;
 
-        /* Phase 83-02 ACCESS-05: pub-setter dispatch.
-         * When the typechecker flagged this assign as a pub-var-field write,
-         * lower it as a call to the synthesized set_<field> method rather
-         * than a direct field store. The synth setter body runs the actual
-         * self.<field> = _v store with its own direct-access FieldAccess
-         * (is_pub_access=false), so there is no infinite loop.
-         *
-         * The target FieldAccess is NEVER lowered in this branch — its
-         * is_pub_access flag (set during LHS typecheck) is intentionally
-         * unread here. The assign becomes a statement-level method call
-         * expression. */
-        if (as->is_pub_setter && as->target &&
-            as->target->kind == IRON_NODE_FIELD_ACCESS) {
-            Iron_FieldAccess *tfa = (Iron_FieldAccess *)as->target;
-            int ca_mark = blk->stmt_count;
-            IronHIR_Expr *obj   = lower_expr_hir(ctx, tfa->object);
-            IronHIR_Expr *value = lower_expr_hir(ctx, as->value);
-            if (is_compound_assign(as->op)) {
-                /* `o.f op= v` through a setter is set_f(f() op v). Passing v
-                 * alone turned `a.balance += 5` into `a.balance = 5`. The
-                 * receiver is read twice, so it must be pure; impure
-                 * receivers are hoisted to a temp first. */
-                IronHIR_Expr *obj_read = NULL;
-                obj = lower_ca_operand_dual(ctx, tfa->object, &obj_read);
-                IronHIR_Expr **no_args = NULL;
-                IronHIR_Expr *cur = iron_hir_expr_method_call(
-                    mod, obj_read, tfa->field, no_args, 0,
-                    tfa->resolved_type, span);
-                value = iron_hir_expr_binop(
-                    mod, ast_op_to_hir_binop(compound_assign_base_op(as->op)),
-                    cur, value, expr_type(as->target), span);
-            }
-            /* Build the setter name: set_<field>. Arena-alloc so the HIR
-             * expression can reference the string stably. */
-            size_t flen = strlen(tfa->field);
-            char *setter_name = (char *)iron_arena_alloc(
-                mod->arena, flen + 5 /* "set_" + NUL */,
-                _Alignof(char));
-            if (!setter_name) iron_oom_abort("hir_lower.c:ASSIGN pub_setter name");
-            snprintf(setter_name, flen + 5, "set_%s", tfa->field);
-            /* One-arg method call: set_<field>(value). */
-            IronHIR_Expr **args = NULL;
-            arrput(args, value);
-            IronHIR_Expr *mc = iron_hir_expr_method_call(
-                mod, obj, setter_name, args, 1, NULL, span);
-            if (is_compound_assign(as->op)) hold_temps_to_next(blk, ca_mark);
-            IronHIR_Stmt *s = iron_hir_stmt_expr(mod, mc, span);
-            iron_hir_block_add_stmt(blk, s);
-            return NULL;
-        }
-
+        /* A write of a `pub var` field is a store in place, as for a
+         * field without `pub` (#2880); the synthesized setter is called
+         * only where the program writes the call. */
         if (is_compound_assign(as->op)) {
             /* Desugar: target op= value  →  target = target binop value.
              * The write-target and the RHS read share their side-effectful
@@ -1550,23 +1500,11 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             IronHIR_Stmt *s = iron_hir_stmt_assign(mod, target, binop, span);
             iron_hir_block_add_stmt(blk, s);
         } else {
-            IronHIR_Expr *target;
-            if (as->target && as->target->kind == IRON_NODE_FIELD_ACCESS &&
-                ((Iron_FieldAccess *)as->target)->is_pub_access) {
-                /* A pub field written without a setter (a `pub val` populated
-                 * in init) is a direct store. Lowering the target as a read
-                 * produced a getter call, and the store was dropped. */
-                Iron_FieldAccess *tfa = (Iron_FieldAccess *)as->target;
-                target = iron_hir_expr_field_access(
-                    mod, lower_expr_hir(ctx, tfa->object), tfa->field,
-                    tfa->resolved_type, as->target->span);
-            } else {
-                bool saved_at = ctx->lowering_assign_target;
-                ctx->lowering_assign_target = as->target &&
-                                              as->target->kind == IRON_NODE_IDENT;
-                target = assign_target_place(lower_expr_hir(ctx, as->target));
-                ctx->lowering_assign_target = saved_at;
-            }
+            bool saved_at = ctx->lowering_assign_target;
+            ctx->lowering_assign_target = as->target &&
+                                          as->target->kind == IRON_NODE_IDENT;
+            IronHIR_Expr *target = assign_target_place(lower_expr_hir(ctx, as->target));
+            ctx->lowering_assign_target = saved_at;
             IronHIR_Expr *value  = lower_expr_hir(ctx, as->value);
             /* The setter of a `pub var` field keeps a copy of its argument,
              * which the caller still owns and ends after the call. Every
@@ -2238,6 +2176,19 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     case IRON_NODE_RETURN: {
         Iron_ReturnStmt *rs = (Iron_ReturnStmt *)node;
         IronHIR_Expr    *val = rs->value ? lower_expr_hir(ctx, rs->value) : NULL;
+        /* The getter of a `pub` field returns a copy of the field, which
+         * the caller owns and ends. Every other owning type gets that
+         * copy where a place is returned; a list never does, because user
+         * code cannot return a list it does not own without `copy()` or
+         * `take()` (E0328), a rule the generated body is exempt from.
+         * Without the copy the field and the caller's list shared one
+         * buffer and both freed it (#2880; the setter: #1827). */
+        if (ctx->in_synth_getter && val && val->type &&
+            val->type->kind == IRON_TYPE_ARRAY && val->type->array.size < 0 &&
+            !val->type->array.is_bounded) {
+            IronHIR_Expr **no_args = NULL;
+            val = iron_hir_expr_method_call(mod, val, "copy", no_args, 0, val->type, span);
+        }
         IronHIR_Stmt    *s   = iron_hir_stmt_return(mod, val, span);
         s->return_stmt.deferred_names_value = deferred_names_value(ctx, rs->value);
         iron_hir_block_add_stmt(blk, s);
@@ -3173,8 +3124,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
          * it copied the whole value: `app.cfg.port` copied the Config,
          * retaining and then releasing each of its strings, which on a hot
          * path shared by threads is atomic traffic on the same counters.
-         * The visibility check is the type checker's; writes still go
-         * through the setter. */
+         * The visibility check is the type checker's. A write is a store
+         * in place as well (#2880). */
         (void)list_field;
         /* Phase 20 PTR-06 (Plan 20-02b): is_auto_deref flag (set by Plan
          * 20-02a typecheck.c when receiver resolves to IRON_TYPE_PTR)
@@ -4226,11 +4177,13 @@ static void lower_method_body_hir(IronHIR_LowerCtx *ctx, Iron_MethodDecl *md) {
 
     Iron_Block *body = (Iron_Block *)md->body;
     ctx->in_synth_setter = md->is_synth_accessor && md->param_count == 2;
+    ctx->in_synth_getter = md->is_synth_accessor && md->param_count == 1;
     for (int i = 0; i < body->stmt_count; i++) {
         lower_stmt_hir(ctx, body->stmts[i]);
         finish_boxed_match_result(ctx, body->stmts[i], fn->body);
     }
     ctx->in_synth_setter = false;
+    ctx->in_synth_getter = false;
 
     /* Phase 85 INIT-11: init always returns Self implicitly. The parser
      * forbids explicit `return <expr>` inside init (INIT-11 + E0252), so the

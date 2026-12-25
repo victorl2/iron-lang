@@ -1,0 +1,112 @@
+// The setter of a `pub var` field is lent its argument and keeps a copy of
+// it, so it cannot be given a value that cannot be copied (#2880): the new
+// value was dropped right after it was stored and again with the field.
+// The assignment `o.f = v` stores it in place. The getter of a `pub` field
+// returns a copy of the field, so it cannot be called for such a field
+// either, and neither accessor can implement a method of an interface,
+// through which the call would not be seen. One error on each marked line,
+// in every mode.
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+object Pair {
+    var tok: Token
+    init(n: Int) { self.tok = Token(n) }
+}
+object Holder {
+    pub var tok: Token
+    pub var pair: Pair
+    pub var opt: Token?
+    pub var toks: [Token]
+    pub var n: Int
+    pub var tag: String
+    init(i: Int) {
+        self.tok = Token(i)
+        self.pair = Pair(i)
+        self.opt = null
+        self.toks = []
+        self.n = i
+        self.tag = "a"
+    }
+    func renew(i: Int) {
+        self.set_tok(Token(i)) // E0286
+    }
+}
+interface Keeps { func set_tok(t: Token) }
+interface Shows { readonly func tok() -> Token }
+interface Named {
+    func set_tag(s: String)
+    readonly func tag() -> String
+}
+object KeepsIt impl Keeps {
+    pub var tok: Token // E0286
+    init(i: Int) { self.tok = Token(i) }
+}
+object ShowsIt impl Shows {
+    pub val tok: Token // E0286
+    init(i: Int) { self.tok = Token(i) }
+}
+object NamedIt impl Named {
+    pub var tag: String
+    init() { self.tag = "n" }
+}
+object Bx[T] {
+    pub var v: T
+    init(v: T) { self.v = v }
+    func renew(x: T) { self.set_v(x) }
+}
+func put[T](var b: Bx[T], x: T) { b.set_v(x) }
+// A static function or a named init of another type that is named like
+// an accessor takes the object as an argument: not a call of the accessor.
+object Other {
+    var t: Token
+    init tok(h: Holder) { self.t = Token(h.n) }
+    init set_tok(h: Holder, t: Token) { self.t = Token(h.n + t.n) }
+    static func opt(h: Holder) -> Token { return Token(h.n) }
+    static func set_opt(h: Holder, t: Token) -> Int { return h.n + t.n }
+}
+func make(i: Int) -> Token { return Token(i) }
+func main() {
+    var h = Holder(1)
+    val t = Token(2)
+    h.set_tok(Token(3)) // E0286
+    h.set_tok(make(4)) // E0286
+    h.set_tok(t) // E0286
+    h.set_pair(Pair(5)) // E0286
+    h.set_opt(Token(6)) // E0286
+    h.set_toks([Token(7)]) // E0286
+    val s = shared Holder(8)
+    s.set_tok(Token(9)) // E0286
+    val r = h.tok() // E0286
+    println("{h.tok().n}") // E0286
+    println("{h.pair().tok.n}") // E0286
+    val o = h.opt() // E0286
+    println("{h.toks().len()}") // E0286
+    println("{s.tok().n}") // E0286
+    var xs: [Holder] = []
+    xs.push(Holder(13))
+    xs[0].set_tok(Token(14)) // E0286
+    println("{xs[0].tok().n}") // E0286
+    Holder.set_tok(h, Token(15)) // E0286
+    println("{Holder.tok(h).n}") // E0286
+    Holder.set_opt(xs[0], Token(16)) // E0286
+    Holder.set_n(h, 17)
+    val o1 = Other.tok(h)
+    val o2 = Other.set_tok(h, Token(18))
+    val o3 = Other.opt(h)
+    println("{o1.t.n} {o2.t.n} {o3.n} {Other.set_opt(h, Token(19))}")
+    var nm: Named = NamedIt()
+    nm.set_tag("m")
+    var b = Bx[String]("s")
+    b.set_v("t")
+    b.renew("u")
+    put(b, "w")
+    println("{nm.tag()} {b.v()} {h.n()} {h.tag()}")
+    h.set_n(10)
+    h.set_tag("b")
+    h.tok = Token(11)
+    h.renew(12)
+    println("{h.n} {h.tag} {h.tok.n} {s.tok.n} {t.n}")
+}

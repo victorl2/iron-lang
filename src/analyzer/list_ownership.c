@@ -892,6 +892,56 @@ static bool method_may_mutate_receiver(ListOwnCtx *c, Iron_MethodCallExpr *mc) {
     return md && !md->is_readonly && !md->is_pure;
 }
 
+/* A call of an accessor of a `pub` field: the getter named after the
+ * field (no argument) or the setter `set_<field>` of a `pub var` field
+ * (one argument), written on a value (`o.set_f(v)`) or on the type
+ * (`T.set_f(o, v)`). The accessor is known by the field it is named
+ * after, not by the declaration the parser made: a library's stub
+ * declares the accessors of its objects as plain methods, and no other
+ * method can have one of these names (E0237). Returns the field, with
+ * *value the argument of a setter (NULL for a getter) and *recv the
+ * receiver; NULL for any other call. */
+static const Iron_Field *accessor_call_field(Iron_MethodCallExpr *mc, Iron_Node **recv,
+                                             Iron_Node **value) {
+    if (!mc->method || !mc->object) return NULL;
+    Iron_Node *r = mc->object;
+    Iron_Node **args = mc->args;
+    int argc = mc->arg_count;
+    const char *on_type = NULL;
+    if (r->kind == IRON_NODE_IDENT && ((Iron_Ident *)r)->resolved_sym &&
+        ((Iron_Ident *)r)->resolved_sym->sym_kind == IRON_SYM_TYPE) {
+        if (argc < 1 || !args[0]) return NULL;
+        on_type = ((Iron_Ident *)r)->name;
+        r = args[0];
+        args++;
+        argc--;
+    }
+    if (argc > 1) return NULL;
+    const Iron_Type *t = ((Iron_ExprNode *)r)->resolved_type;
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+    if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl) return NULL;
+    const Iron_ObjectDecl *od = t->object.decl;
+    /* `T.f(o)` is `o.f()` only for the type of `o` itself: a static
+     * function or a named init of another type takes `o` as an argument. */
+    if (on_type && (!od->name || strcmp(od->name, on_type) != 0)) return NULL;
+    bool setter = argc == 1;
+    const char *name = mc->method;
+    if (setter) {
+        if (strncmp(name, "set_", 4) != 0) return NULL;
+        name += 4;
+    }
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (!f || !f->is_pub || !f->name || strcmp(f->name, name) != 0) continue;
+        if (setter && !f->is_var) return NULL;
+        *recv = r;
+        *value = setter ? args[0] : NULL;
+        return f;
+    }
+    return NULL;
+}
+
 /* A field of a value nothing else owns: `mk().t`, `H(...).t`, `mk().h.t`,
  * each step a by-value object reached from a call's or a construction's
  * result. Taking it apart moves its elements out (the lowering does not
@@ -1135,6 +1185,45 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                 break;
             }
             Iron_Type *rt = mc->object ? node_type(mc->object) : NULL;
+            /* The accessors of a `pub` field copy: the setter is lent its
+             * argument, as every method is, and keeps a copy of it, and
+             * the caller drops what it passed; the getter returns a copy
+             * of the field. A value that cannot be copied (a nocopy
+             * object, or one with a nocopy part) would be dropped once
+             * for each of the two (#2880). The assignment `o.f = v`
+             * stores in place and `o.f` reads in place. */
+            Iron_Node *acc_recv = NULL, *acc_value = NULL;
+            const Iron_Field *acc = accessor_call_field(mc, &acc_recv, &acc_value);
+            if (acc) {
+                bool setter = acc_value != NULL;
+                const Iron_Type *vt = setter ? ((Iron_ExprNode *)acc_value)->resolved_type
+                                             : mc->resolved_type;
+                const Iron_Type *nc = iron_type_held_nocopy_part(vt);
+                if (nc) {
+                    const char *recv = iron_ownership_expr(acc_recv, c->arena);
+                    const char *field = acc->name;
+                    char msg[320], help[320];
+                    if (setter) {
+                        snprintf(msg, sizeof(msg),
+                                 "'%s' would keep a copy of the nocopy %s it is lent",
+                                 mc->method, iron_type_to_string(nc, c->arena));
+                        snprintf(help, sizeof(help),
+                                 "assign the field, `%s.%s = ...`, which stores the value in place",
+                                 recv ? recv : "o", field);
+                    } else {
+                        snprintf(msg, sizeof(msg),
+                                 "'%s()' would return a copy of the nocopy %s in the field",
+                                 mc->method, iron_type_to_string(nc, c->arena));
+                        snprintf(help, sizeof(help),
+                                 "read the field, `%s.%s`, which reads the value in place",
+                                 recv ? recv : "o", field);
+                    }
+                    iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR,
+                                   IRON_ERR_COPY_OF_NOCOPY_TYPE, n->span,
+                                   iron_arena_strdup(c->arena, msg, strlen(msg)),
+                                   iron_arena_strdup(c->arena, help, strlen(help)));
+                }
+            }
             if (method_may_mutate_receiver(c, mc)) {
                 Iron_Symbol *receiver = place_root_symbol(mc->object);
                 for (int i = 0; receiver && i < mc->arg_count; i++) {

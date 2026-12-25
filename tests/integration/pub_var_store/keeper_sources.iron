@@ -1,0 +1,31 @@
+-- The library's methods replace the field, then the program does, from a
+-- constructor, a local, a call's result and a parameter (#2880).
+func in_function(var h: Holder, var t: Token?) {
+    val x = t.take()
+    if x != null { h.tok = x.take() }
+}
+func main() {
+    var h = Holder(1)
+    h.from_constructor(2)
+    println("{h.read()} {h.tok.tag}")
+    h.from_local(3)
+    println("{h.read()}")
+    h.from_call(4)
+    println("{h.read()}")
+    in_library(h, 5)
+    println("{h.read()}")
+    h.tok = Token(6)
+    println("{h.read()}")
+    val t = Token(7)
+    h.tok = t.take()
+    println("{h.read()}")
+    h.tok = make(8)
+    println("{h.read()}")
+    var q: Token? = Token(9)
+    in_function(h, q)
+    println("{h.read()} {h.tok.tag} {q == null}")
+    val ns = h.nums()
+    h.set_nums([7, 8, 9])
+    h.nums.push(10)
+    println("{ns.len()} {h.nums().len()} {Holder.nums(h)[3]} {h.nums[0]}")
+}
