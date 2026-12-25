@@ -783,14 +783,15 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     /* Does the element at index i lie inside bytes an operation reads a
      * copy of (iron_lent_copy_holds, #2391)? An element kept in columns is
      * its members, each in its own column: it lies inside such bytes when
-     * every member does (#2938). `@_lent_holds` asks for the receiver of a
+     * every member that has bytes does (#2938; an object without fields
+     * has none). `@_lent_holds` asks for the receiver of a
      * method, which is the element where it lies or a reference to a row. */
     SOA("static inline bool @_lent_holds_at(@ self, int64_t i) {\n"
         "  if (!self.soa) return iron_lent_copy_holds((const void *)&self.items[i], sizeof($));\n");
     EACH iron_strbuf_appendf(sb,
-        "  if (!iron_lent_copy_holds((const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s))) return false;\n",
-        m, ms[f].name, m, ms[f].name);
-    iron_strbuf_appendf(sb, "  return %s;\n}\n", n > 0 ? "true" : "false");
+        "  if (sizeof(((%s *)0)->%s) && !iron_lent_copy_holds((const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s))) return false;\n",
+        m, ms[f].name, m, ms[f].name, m, ms[f].name);
+    SOA("  return sizeof($) != 0;\n}\n");
     SOA("static inline bool @_lent_holds(const $ *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? @_lent_holds_at(*(const @ *)r.list, r.index) "
         ": iron_lent_copy_holds((const void *)p, sizeof($)); }\n");
