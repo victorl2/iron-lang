@@ -4559,6 +4559,19 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "lent_result_matrix (OK|SKIPPED)")
     endif()
+    # A readonly method that returns an array of fixed size or a bounded
+    # vector is called like any other (#2790, #2799): what is lent by every
+    # kind of callee, each program beside the same one returning an object,
+    # in the three modes and run under valgrind, and one program against
+    # a library built on its own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_fixed_result_call_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/fixed_result_call/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/fixed_result_call_matrix -j 4)
+        set_tests_properties(test_fixed_result_call_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "fixed_result_call_matrix OK")
+    endif()
     # The same with a view (#2204): the loop is over a view of the list (as
     # it is, bound to a `val`, sliced, the read-only form of a writable
     # one), or it is over the list and the element is written through a

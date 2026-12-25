@@ -208,11 +208,19 @@ static bool vid_is_var_param(IronLIR_Func *fn, IronLIR_ValueId vid) {
  *
  * Used at BOTH function-decl and call-site emission for symmetric ABI
  * (RESEARCH Pitfall 6: asymmetric transformation produces C compile errors
- * "too many/few arguments" or "incompatible type"). */
+ * "too many/few arguments" or "incompatible type").
+ *
+ * A lifted function (a lambda, the body of a spawn or of a parallel for:
+ * the names that start with `__`) never has this form, though a lambda
+ * written in a readonly method inherits `is_readonly`: it is called through
+ * its closure, whose call is written from the function type alone and
+ * expects the array as the result (#2790: the lambda wrote through a
+ * pointer the caller never gave it). */
 static bool emit_func_use_sret(const IronLIR_Func *fn) {
     return fn && fn->is_readonly && fn->return_type &&
            fn->return_type->kind == IRON_TYPE_ARRAY &&
-           fn->return_type->array.size >= 0;
+           fn->return_type->array.size >= 0 &&
+           !(fn->name && strncmp(fn->name, "__", 2) == 0);
 }
 
 /* emit_find_lir_func_by_name: look up an IronLIR_Func in the module by its
@@ -11583,47 +11591,19 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         bool is_void = (instr->type == NULL ||
                         instr->type->kind == IRON_TYPE_VOID);
 
-        /* Phase 22 READ-08: sret call-site transformation.
-         * If the callee is a readonly function returning a fixed-size array,
-         * emit: `T_array _vN_sret; callee(&_vN_sret, args...);` and bind the
-         * result id to `_vN_sret` instead of assigning from return value.
-         * Look up callee by IR name in the LIR module to check is_readonly +
-         * return_type (Pitfall 6: both decl and call sites must agree on ABI). */
+        /* A readonly function that returns an array of fixed size or a
+         * bounded vector writes its result through a pointer the caller
+         * gives it as the first C argument (emit_func_use_sret; the
+         * declaration and every call agree on that form). The call is
+         * otherwise an ordinary one: what it is lent is pinned, its
+         * arguments are converted and its pins end after it, by the code
+         * below (#2790: a path of its own for this call wrote the
+         * arguments as plain expressions and left all of that out). */
+        bool sret_call = false;
         {
-            const char *callee_ir_name = emit_direct_callee_name(fn, instr);
-            if (callee_ir_name) {
-                const IronLIR_Func *callee_fn = emit_find_lir_func_by_name(ctx, callee_ir_name);
-                if (emit_func_use_sret(callee_fn)) {
-                    /* sret call: declare stack slot, call with &slot as first arg */
-                    const char *array_c_type = emit_type_to_c(callee_fn->return_type, ctx);
-                    if (!is_hoisted) {
-                        emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "%s ", array_c_type);
-                        emit_val(sb, instr->id);
-                        iron_strbuf_appendf(sb, ";\n");
-                    }
-                    /* Emit the call: callee_c(&_vID, args...) */
-                    emit_indent(sb, ind);
-                    const char *callee_c_name;
-                    if (instr->call.func_decl) {
-                        Iron_FuncDecl *fd2 = instr->call.func_decl;
-                        callee_c_name = (fd2->is_extern && fd2->extern_c_name)
-                            ? fd2->extern_c_name
-                            : emit_mangle_func_name(fd2->name, ctx->arena);
-                    } else {
-                        callee_c_name = emit_resolve_func_c_name(ctx, callee_ir_name);
-                    }
-                    iron_strbuf_appendf(sb, "%s(&", callee_c_name);
-                    emit_val(sb, instr->id);
-                    for (int ai = 0; ai < instr->call.arg_count; ai++) {
-                        iron_strbuf_appendf(sb, ", ");
-                        emit_expr_to_buf(sb, instr->call.args[ai], fn, ctx,
-                                         ctx->current_block_id, 0);
-                    }
-                    iron_strbuf_appendf(sb, ");\n");
-                    break;
-                }
-            }
+            const char *sret_name = emit_direct_callee_name(fn, instr);
+            if (sret_name)
+                sret_call = emit_func_use_sret(emit_find_lir_func_by_name(ctx, sret_name));
         }
 
         /* Receiver provenance (#542): the callee takes the address of (a part
@@ -11938,8 +11918,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
 
         bool c_optional_ptr = is_extern_call && emit_optional_void_ptr(instr->type);
         bool c_string_result = is_extern_call && emit_extern_string_result(instr->type);
+        if (sret_call && !is_hoisted) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
+            emit_val(sb, instr->id);
+            iron_strbuf_appendf(sb, ";\n");
+        }
         emit_indent(sb, ind);
-        if (c_optional_ptr) {
+        if (sret_call) {
+            /* The result is written through the first argument. */
+        } else if (c_optional_ptr) {
             iron_strbuf_appendf(sb, "void *_cptr%u = ", (unsigned)instr->id);
         } else if (c_string_result) {
             iron_strbuf_appendf(sb, "const char *_cstr%u = ", (unsigned)instr->id);
@@ -12157,6 +12145,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         }
 
         bool first_arg = !has_env_arg;  /* false when .env was already emitted */
+        if (sret_call) {
+            iron_strbuf_appendf(sb, "&");
+            emit_val(sb, instr->id);
+            first_arg = false;
+        }
         for (int i = 0; i < instr->call.arg_count; i++) {
             if (i > 0 && i <= 2) dbg_list.arg_end[i - 1] = sb->len;
             if (!first_arg) iron_strbuf_appendf(sb, ", ");
@@ -18944,6 +18937,12 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                     const char *callee = NULL;
                     const char *callee_ir = NULL;
                     bool wants_self_gen = false;
+                    /* A readonly implementor that returns an array of fixed
+                     * size writes it through a pointer (emit_func_use_sret):
+                     * the dispatcher, which returns the array by value,
+                     * gives it a local and returns that (#2790: it called
+                     * the method without the pointer, which did not compile). */
+                    bool callee_sret = false;
                     {
                         char want[512];
                         snprintf(want, sizeof(want), "%s_%s", impl_lower, sig->name);
@@ -18968,6 +18967,7 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                                 recv_is_ptr = f->is_mut_receiver_method &&
                                               f->param_count > 0;
                                 wants_self_gen = f->needs_self_gen;
+                                callee_sret = emit_func_use_sret(f);
                                 break;
                             }
                         }
@@ -19006,6 +19006,14 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                      * it is cleared, so no later method reads it. */
                     const char *gen_reset = (sig_is_mut && !wants_self_gen) ? "iron_self_gen = 0; " : "";
                     const char *prefix = recv_is_ptr ? "" : "*";
+                    if (callee_sret) {
+                        iron_strbuf_appendf(&ctx->lifted_funcs,
+                                            "        case %s_TAG_%s: { %s%s _r; %s(&_r, %s%s_ref_%s(%sself)%s); return _r; }\n",
+                                            iface_mangled, impl_c, gen_reset, ret_type_c,
+                                            callee, prefix, iface_mangled, impl_c, sig_is_mut ? "" : "&",
+                                            fwd_args);
+                        continue;
+                    }
                     iron_strbuf_appendf(&ctx->lifted_funcs, "        case %s_TAG_%s: %s%s",
                                         iface_mangled, impl_c, gen_reset, has_return ? "return " : "");
                     if (returns_self) iron_strbuf_appendf(&ctx->lifted_funcs, "%s_from_%s(", iface_mangled, impl_c);
