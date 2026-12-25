@@ -458,6 +458,48 @@ void test_recv_pin_row_kind(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
 }
 
+/* An interface value a call is using as one of its implementors (#2849) is
+ * found by every check that finds a receiver a method is running on: at
+ * its address, in the bytes of what it lies in, in a row that is moved.
+ * The check says which of the two it found, for the text of the panic, and
+ * the two kinds at one address are counted apart. */
+void test_narrow_pin_kind(void) {
+    char obj[48];
+    iron_narrow_pin(obj + 16, true);
+    TEST_ASSERT_TRUE(iron_recv_is_pinned(obj + 16));
+    TEST_ASSERT_TRUE(iron_recv_pinned_was_narrowed());
+    TEST_ASSERT_TRUE(iron_recv_pinned_in(obj, sizeof(obj)));
+    TEST_ASSERT_TRUE(iron_recv_row_pinned(obj, sizeof(obj)));
+    TEST_ASSERT_FALSE(iron_recv_is_pinned(obj));
+    TEST_ASSERT_FALSE(iron_recv_pinned_in(obj, 16));                 /* before it */
+    TEST_ASSERT_FALSE(iron_recv_pinned_in(obj + 17, 31));            /* inside the implementor */
+    TEST_ASSERT_FALSE(iron_recv_row_is_pinned(obj + 16));
+    /* a call under a call on the same value */
+    iron_narrow_pin(obj + 16, true);
+    iron_narrow_unpin(obj + 16);
+    TEST_ASSERT_TRUE(iron_recv_is_pinned(obj + 16));
+    /* a method running on the same value through the interface */
+    iron_recv_pin(obj + 16);
+    iron_narrow_unpin(obj + 16);
+    TEST_ASSERT_TRUE(iron_recv_is_pinned(obj + 16));
+    TEST_ASSERT_FALSE(iron_recv_pinned_was_narrowed());
+    iron_recv_unpin(obj + 16);
+    TEST_ASSERT_FALSE(iron_recv_is_pinned(obj + 16));
+    TEST_ASSERT_FALSE(iron_recv_pinned_in(obj, sizeof(obj)));
+    /* a reverse moves every element but the middle one of an odd number */
+    iron_narrow_pin(obj + 16, true);
+    TEST_ASSERT_FALSE(iron_recv_pinned_reversed(obj, 3, 16));
+    TEST_ASSERT_TRUE(iron_recv_pinned_reversed(obj, 2, 24));
+    TEST_ASSERT_TRUE(iron_recv_pinned_reversed(obj, 6, 8));
+    TEST_ASSERT_TRUE(iron_recv_pinned_reversed(obj + 16, 2, 16));
+    TEST_ASSERT_FALSE(iron_recv_pinned_reversed(obj, 1, 48));
+    TEST_ASSERT_FALSE(iron_recv_pinned_reversed(obj, 0, 16));
+    iron_narrow_unpin(obj + 16);
+    iron_narrow_pin(NULL, true);
+    iron_narrow_unpin(NULL);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
+}
+
 /* The payload generation of a row (#2316) ends where the row is replaced
  * or moved, and a write to the first field of the object leaves it. */
 void test_payload_gen_row_kind(void) {
@@ -507,6 +549,7 @@ int main(void) {
     RUN_TEST(test_payload_gen_cross_thread);
     RUN_TEST(test_recv_pin_in_range);
     RUN_TEST(test_recv_pin_row_kind);
+    RUN_TEST(test_narrow_pin_kind);
     RUN_TEST(test_payload_gen_row_kind);
     return UNITY_END();
 }

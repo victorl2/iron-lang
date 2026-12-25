@@ -4385,7 +4385,9 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         iron_strbuf_appendf(sb, "_bv->data[_bi] = _bx; _bv->len++;\n");
     } else if (strcmp(m, "reverse") == 0) {
         if (ends_payloads) {
-            iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(_bv, sizeof(*_bv)); IRON_PAYLOAD_REPLACED(_bv);\n");
+            /* (The middle element of an odd number stays where it is.) */
+            iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_REVERSED(_bv->data, _bv->len, sizeof(%s)); "
+                                    "IRON_PAYLOAD_REPLACED(_bv);\n", elem_c);
             emit_indent(sb, ind + 1);
         }
         /* The elements change places inside the vector: what is held in
@@ -11797,24 +11799,59 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
          * is held to its vectors as well, and its indexes are checked
          * again here: a later operand of the call may have shortened a
          * vector since the pointer was made. */
-        int opt_pins = 0;
+        /* Narrowed pins (#2849): an interface value on the way that an
+         * `is` test narrowed keeps its implementor in its own bytes (or
+         * behind a pointer it owns, for a large one), so the operand is
+         * an address in the interface value. It is pinned by its address
+         * for the call, and what replaces it stops the program
+         * (iron_narrow_pin, the checks of a pinned receiver). */
+        int opt_pins = 0, narrow_pins = 0;
         for (int i = 0; i < instr->call.arg_count; i++) {
             bool by_addr = (instr->call.self_by_addr && i == 0) ||
                            (instr->call.args_by_addr && instr->call.args_by_addr[i]);
             bool marked = i >= 64 || (instr->call.pin_opt_mask & ((uint64_t)1 << i));
+            bool narrow_marked = i >= 64 || (instr->call.pin_narrow_mask & ((uint64_t)1 << i));
             IronLIR_ValueId place = instr->call.args[i];
             if (!by_addr) {
                 bool optional_ptr = false;
                 IronLIR_Instr *ad = emit_lent_addr_arg(fn, place, &optional_ptr);
                 if (!ad) continue;
                 place = ad->addr_of.target;
-            } else if (!marked) {
+            } else if (!marked && !narrow_marked) {
                 continue;
             }
             IronLIR_ValueId element = IRON_LIR_VALUE_INVALID;
             for (IronLIR_ValueId ov = iron_lir_pinned_place_below(fn, place, &element);
                  ov != IRON_LIR_VALUE_INVALID && emit_vid_is_storage_path(fn, ov);
                  ov = iron_lir_pinned_place_below(fn, ov, &element)) {
+                IronLIR_Instr *nd = element != IRON_LIR_VALUE_INVALID ? emit_def_instr(fn, element) : NULL;
+                const char *n_iface = NULL, *n_impl = NULL;
+                bool n_null = false;
+                if (nd && emit_is_iface_object_view(fn, nd, &n_iface, &n_impl, &n_null)) {
+                    Iron_IfaceEntry *ne = ctx->iface_reg ? iron_iface_lookup(ctx->iface_reg, n_iface) : NULL;
+                    /* (An implementor that is never made: the call is
+                     * not reached.) */
+                    if (narrow_marked && !(ne && !iface_impl_alive(ne, n_impl))) {
+                        const char *ic = emit_mangle_name(n_iface, ctx->arena);
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "%s *_npin%u_%d = &(*", ic, (unsigned)instr->id, narrow_pins);
+                        emit_receiver_addr(sb, fn, ctx, ov, ctx->current_block_id);
+                        /* (A descriptor that lends storage kept elsewhere
+                         * names its implementor there.) */
+                        iron_strbuf_appendf(sb, ")%s; iron_narrow_pin(_npin%u_%d, "
+                                            "((unsigned)_npin%u_%d->tag & (IRON_IFACE_REF | IRON_IFACE_ROW)) || "
+                                            "_npin%u_%d->tag == %s_TAG_%s);\n",
+                                            n_null ? ".value" : "", (unsigned)instr->id, narrow_pins,
+                                            (unsigned)instr->id, narrow_pins, (unsigned)instr->id, narrow_pins,
+                                            ic, emit_c_user_identifier(n_impl, ctx->arena));
+                        narrow_pins++;
+                    }
+                    /* The value of an optional interface value is the
+                     * value of an optional as well. */
+                    if (!n_null) continue;
+                    element = IRON_LIR_VALUE_INVALID;
+                }
+                if (by_addr && !marked) continue;
                 if (element == IRON_LIR_VALUE_INVALID) {
                     /* (The value of an optional behind a pointer argument
                      * is #2806.) */
@@ -12684,6 +12721,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 "_cstr%u ? iron_cstr_len(_cstr%u) : 0)", id, id, id, id);
             iron_strbuf_appendf(sb, optional ? " };\n" : ";\n");
         }
+        /* (Before the object a handle on the way named is let go: its
+         * release may be the last one, which releases the interface
+         * value.) */
+        for (int k = narrow_pins - 1; k >= 0; k--) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "iron_narrow_unpin(_npin%u_%d);\n", (unsigned)instr->id, k);
+        }
         if (rc_holder != IRON_LIR_VALUE_INVALID) {
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "iron_rc_release(_rchold%u);\n", (unsigned)instr->id);
@@ -12704,6 +12748,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "iron_opt_unpin(_opin%u_%d);\n", (unsigned)instr->id, k);
         }
+
         if (round_recv) {
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "IRON_ROUND_REFRESH(_irow%u, _ipin%u);\n",

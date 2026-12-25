@@ -166,6 +166,7 @@ void     iron_recv_unpin(const void *addr);
 bool     iron_recv_is_pinned(const void *addr);
 bool     iron_recv_pinned_in(const void *place, size_t size);
 void     iron_recv_pinned_panic(void);
+bool     iron_recv_pinned_was_narrowed(void);
 /* The receiver pin of an element of a list of interface values lent by
  * position (`row`) is kept apart from the pins of places of interface
  * type: the element is pinned at its slot in its implementor's array,
@@ -201,6 +202,34 @@ bool     iron_recv_row_pinned(const void *slot, size_t size);
             iron_recv_pinned_in(_rc, (n)))                                          \
             iron_recv_pinned_panic();                                               \
     } while (0)
+/* The same for `count` elements of `size` bytes at `p` that are about to
+ * be reversed: every element changes places but the middle one of an odd
+ * number, which stays where it is with what a call is using in it. */
+bool     iron_recv_pinned_reversed(const void *base, size_t count, size_t size);
+#define IRON_RECV_PIN_CHECK_REVERSED(p, count, size)                                \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) &&     \
+            iron_recv_pinned_reversed((const void *)(p), (size_t)(count), (size)))  \
+            iron_recv_pinned_panic();                                               \
+    } while (0)
+/* An interface value that a call is using as one of its implementors
+ * where it is (#2849). A place of interface type keeps its implementor in
+ * its own bytes, or behind a pointer it owns when the implementor is a
+ * large one. Where an `is` test narrowed the place, a method that changes
+ * its receiver, a `var` parameter and a pointer parameter are given an
+ * address in the implementor. Code the call runs may reach the place under
+ * another name and replace the value: the call would go on with the bytes
+ * of another implementor read as its own type, or with a block that was
+ * freed. So such a call pins the interface value for as long as it runs,
+ * by its address, and what replaces or releases a pinned value stops the
+ * program at the checks of a pinned receiver (IRON_RECV_PIN_CHECK and the
+ * others above), as it does when the value itself is the receiver of a
+ * running method: also when the value written is the same implementor,
+ * which is in another block when it is a large one. `still` is whether the
+ * place holds the implementor the test found when it is pinned: an operand
+ * of the call that ran after the test may have replaced it. */
+void     iron_narrow_pin(const void *addr, bool still);
+void     iron_narrow_unpin(const void *addr);
 /* The value of an optional place that a call is using where it is (#2336).
  * A method that changes its receiver, and a `var` parameter, are given the
  * address of the value: for a place of type `T?` that a null check

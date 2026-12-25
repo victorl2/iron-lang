@@ -1201,6 +1201,26 @@ void iron_panic_receiver_pinned(uint64_t gen) {
 void iron_recv_pinned_panic(void) {
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    /* The value was in use as one of its implementors, where an `is` test
+     * narrowed the place, by a call given an address in it (#2849). */
+    if (iron_recv_pinned_was_narrowed()) {
+        if (iron_in_destructor) {
+            iron_destructor_panic_rule("an interface value was replaced while a call that uses its implementor is running", NULL, 0, "B3");
+        }
+        if (s_iron_panic_format == 1) {
+            fputs("{\"panic\":\"implementor_replaced\"}\n", stderr);
+        } else {
+            fputs("iron: an interface value was replaced while a call that uses its implementor is running\n", stderr);
+            fputs("  a method called on the implementor an `is` test found, or on a part of it,\n"
+                  "  or a call given it as a `var` or a pointer argument, is still running; the\n"
+                  "  place must keep its value until the call returns (replace it afterwards,\n"
+                  "  or work on a copy: `val v = place.part`)\n", stderr);
+        }
+        iron_borrow_audit_note(NULL, 0, "B3");
+        fflush(stdout);
+        fflush(stderr);
+        abort();
+    }
     if (iron_in_destructor) {
         iron_destructor_panic_rule("an interface value was replaced while one of its methods is running", NULL, 0, "B3");
     }

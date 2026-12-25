@@ -1,0 +1,57 @@
+-- #2849: where the pin of a narrowed interface value is taken and where it
+-- is not. narrowed_pin_memcheck.sh reads the generated C: a function named
+-- quiet_* has no iron_narrow_pin, a function named pinned_* has one and
+-- lets it go.
+interface Shape { readonly func area() -> Int }
+object El {
+    var n: Int
+    var px: Float
+    var tags: [String]
+    init(k: Int) { self.n = k  self.px = 1.0  self.tags = [] }
+    -- writes numbers only: replaces no interface value, releases nothing
+    func add(k: Int) { self.n += k }
+    readonly func worth() -> Float { return self.px * 2.0 }
+    -- releases what it replaces: what it runs may release anything
+    func tag(t: String) { self.tags = [t] }
+}
+object Sq impl Shape {
+    var e: El
+    init() { self.e = El(5) }
+    readonly func area() -> Int { return self.e.n }
+    func scale(k: Int) { self.e.n *= k }
+}
+object Other impl Shape {
+    var a: Int
+    init() { self.a = 6 }
+    readonly func area() -> Int { return self.a }
+}
+func raise(var p: El, k: Int) { p.n += k }
+func rename(var p: El, t: String) { p.tags = [t] }
+func weigh(p: *El) -> Int { return p.n }
+func relabel(p: *El, t: String) -> Int { gd.shape = Other()  return t.len() }
+object Desk {
+    var shape: Shape
+    init() { self.shape = Sq() }
+    func quiet_numbers(k: Int) { if self.shape is Sq { self.shape.e.add(k) } }
+    func quiet_whole(k: Int) { if self.shape is Sq { self.shape.scale(k) } }
+    func quiet_reader() -> Float { if self.shape is Sq { return self.shape.e.worth() } return 0.0 }
+    func quiet_var_argument(k: Int) { if self.shape is Sq { raise(self.shape.e, k) } }
+    func quiet_pointer() -> Int { if self.shape is Sq { return weigh(self.shape.e) } return 0 }
+    func pinned_tag(t: String) { if self.shape is Sq { self.shape.e.tag(t) } }
+    func pinned_var_argument(t: String) { if self.shape is Sq { rename(self.shape.e, t) } }
+    func pinned_pointer(t: String) -> Int { if self.shape is Sq { return relabel(self.shape.e, t) } return 0 }
+}
+var gd: Desk = Desk()
+func quiet_local(k: Int) -> Int {
+    var s: Shape = Sq()
+    if s is Sq { s.e.tag("local") }
+    return s.area() + k
+}
+func main() {
+    gd.quiet_numbers(2)
+    gd.quiet_whole(2)
+    gd.quiet_var_argument(3)
+    gd.pinned_tag("a")
+    gd.pinned_var_argument("b")
+    println("{gd.quiet_reader()} {gd.quiet_pointer()} {quiet_local(1)} {gd.pinned_pointer("c")}")
+}

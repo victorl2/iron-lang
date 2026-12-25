@@ -2271,6 +2271,33 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 3000
             PASS_REGULAR_EXPRESSION "bounded_pin_matrix (OK|SKIPPED)")
     endif()
+    # An interface value replaced under a call that was given an address
+    # in the implementor an `is` test found (#2849): the program stops,
+    # under valgrind.
+    if(NOT WIN32)
+        add_test(
+            NAME test_narrowed_pin_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/narrowed_pin_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_narrowed_pin_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "narrowed_pin_memcheck (OK|SKIPPED)")
+    endif()
+    # The same, generated (#2849): where the interface value is, how the
+    # call is given a part of the implementor, what is done to the place,
+    # and whether the implementor is kept in the value or behind a
+    # pointer. A stop exactly where the value is replaced or released
+    # under the call, the computed output everywhere else.
+    if(NOT WIN32)
+        add_test(
+            NAME test_narrowed_iface_pin_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/narrowed_iface_pin_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_narrowed_iface_pin_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 3000
+            PASS_REGULAR_EXPRESSION "narrowed_iface_pin_matrix (OK|SKIPPED)")
+    endif()
     # `set` and `set_unchecked` replace an element as `xs[i] = v` does on
     # an array of fixed size, a bounded vector and a list (#2373): every
     # kind of element, the replaced one released once and at the same

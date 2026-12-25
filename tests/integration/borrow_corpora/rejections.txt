@@ -237,6 +237,8 @@ tests/integration/match_held/second_handle.iron | E0377 | correct-rejection
 tests/integration/match_held/under_guarded_round.iron | E0377 | correct-rejection
 tests/integration/match_held/var_parameter_twice.iron | E0377 | correct-rejection
 tests/integration/match_held_quiet.iron | E0377 | over-rejection
+tests/integration/narrowed_pin/stopped_bounded_element.iron | E0377 | correct-rejection
+tests/integration/narrowed_pin/stopped_function_value.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_large_variant_nocopy.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_list_element_push.iron | E0377 | correct-rejection
