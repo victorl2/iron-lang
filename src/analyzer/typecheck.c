@@ -11557,6 +11557,15 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     self_check_id->name = ctx->enclosing_type_name;
                     /* In an interface default this name stands for Self (#1594). */
                     if (ctx->in_iface_default) self_check_id->stands_for_self = true;
+                    /* The resolver gave `Self` no symbol. The passes that
+                     * read the init a call runs go by the symbol of the
+                     * callee, as for the type written by its name (#2823:
+                     * a `var` view parameter of the init was not seen). In
+                     * an interface default too, which is checked once for
+                     * each implementor, under its name. */
+                    if (!self_check_id->resolved_sym)
+                        self_check_id->resolved_sym =
+                            iron_scope_lookup(ctx->global_scope, ctx->enclosing_type_name);
                 }
             }
 

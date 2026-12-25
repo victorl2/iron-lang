@@ -948,7 +948,18 @@ assigned only a view that comes from a view, String or list parameter of
 the function (`E0369`), and after the call the variable that was given
 for it borrows the argument the function assigns it from (every view,
 String or list argument of a fitting type when the function is called
-through an interface or is generic), which cannot be a temporary. The
+through an interface or is generic), which cannot be a temporary. A
+function that assigns the parameter on every way to its end, before
+anything reads it, replaces what the variable held: the call does not
+read the variable, and afterwards the variable borrows only what the
+function assigns it from. Any other function (one that reads the
+parameter first or leaves it as it is on some way, one with a lambda
+that names the parameter, a method called through an interface) is
+given the variable as it is: the call reads the view it holds, and
+afterwards the variable may hold that view still. A list or a String
+reached through a `shared`, heap or pointer handle cannot be the argument
+such a function assigns the parameter from (`E0370`), as it cannot be
+borrowed where the call is written. The
 return of the function reads what the parameter holds, so the function
 cannot change the source of that view after assigning it (`E0370`). A list
 stage (`forEach`, `map`, `filter`, `reduce`) and a method called through
@@ -1013,7 +1024,12 @@ and may be read there. Reading it after that block has ended (after the
 `if`, on a later round of the loop, in a deferred statement of a block
 around it) is `E0369` on every build, written where the view was taken. A
 variable that is assigned another view before the block ends, or that is
-not read again, holds nothing wrong.
+not read again, holds nothing wrong. A variable that a call is given for
+a `var` view parameter is held the same way: it borrows the argument the
+function assigns it from, so reading it after the block of that argument
+has ended is `E0369`, written at the argument. An argument reached
+through the variable of a loop or a binding of a `match` arm is what a
+view taken of it there is a view of (next paragraph).
 
 The variable of a `for` loop and a binding of a `match` arm are names for
 a value that sits somewhere else: the element in what the loop is over,

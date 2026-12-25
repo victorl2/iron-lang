@@ -6687,6 +6687,47 @@ static void add_view(Operands *c, const Iron_Node *decl, const char *name, int m
     arrput(c->views, v);
 }
 
+/* A binding may be a view of several subjects: a variable that is
+ * assigned in two arms, or given to a function beside two payloads, and
+ * what is made out of it (#2823). One entry of Operands.views for each;
+ * view_of() gives the first, which for the variable of a loop and the
+ * binding of an arm is the loop or the match itself. The next entry for
+ * the binding from `from` on, or -1. */
+static int view_entry_next(const Operands *c, Iron_FlowBinding b, int from) {
+    for (int i = from; b.decl && b.name && i < (int)arrlen(c->views); i++) {
+        const ViewBinding *v = &c->views[i];
+        if (v->binding.decl == b.decl && v->binding.name && strcmp(v->binding.name, b.name) == 0)
+            return i;
+    }
+    return -1;
+}
+
+/* The same for the binding the name `root` is. */
+static int view_next(const Operands *c, const Iron_Node *root, int from) {
+    if (!root || root->kind != IRON_NODE_IDENT) return -1;
+    return view_entry_next(c, iron_flow_ident_binding(root), from);
+}
+
+/* Is the binding a view of match `match`? */
+static bool view_is_of(const Operands *c, const Iron_Node *decl, const char *name, int match) {
+    Iron_FlowBinding b = { decl, name };
+    for (int i = view_entry_next(c, b, 0); i >= 0; i = view_entry_next(c, b, i + 1))
+        if (c->views[i].match == match) return true;
+    return false;
+}
+
+/* The binding is a view, not its own, of every subject the name `root`
+ * is a view of beside `first`. */
+static void add_views_of(Operands *c, const Iron_Node *decl, const char *name,
+                         const Iron_Node *root, int first, bool loop) {
+    if (!decl || !name) return;
+    int count = (int)arrlen(c->views);
+    for (int i = view_next(c, root, 0); i >= 0 && i < count; i = view_next(c, root, i + 1)) {
+        int m = c->views[i].match;
+        if (m != first && !view_is_of(c, decl, name, m)) add_view(c, decl, name, m, false, loop);
+    }
+}
+
 /* The bindings of `pat`, a pattern of an enum of type `et`, that view the
  * payload: added as views of `match`. Returns how many. */
 static int pattern_views(Operands *c, const Iron_Node *pat, const Iron_Type *et, int match,
@@ -6844,9 +6885,14 @@ static void note_match(Operands *c, const Iron_Node *n) {
     /* A match on a view, or on a part of one: its bindings are views of
      * the same subject. */
     int outer = -1;
-    bool derived = view_root(c, ms->subject, &outer) != NULL;
+    const Iron_Node *over = view_root(c, ms->subject, &outer);
+    bool derived = over != NULL;
     int at = derived ? outer : (int)arrlen(c->matches);
     int found = 0;
+    /* (Of each subject the view matched on is a view of.) */
+    int *others = NULL;
+    for (int i = view_next(c, over, 0); i >= 0; i = view_next(c, over, i + 1))
+        if (c->views[i].match != outer) arrput(others, c->views[i].match);
     for (int i = 0; i < ms->case_count; i++) {
         const Iron_MatchCase *mc = (const Iron_MatchCase *)ms->cases[i];
         if (!mc || mc->kind != IRON_NODE_MATCH_CASE || !mc->pattern ||
@@ -6857,12 +6903,17 @@ static void note_match(Operands *c, const Iron_Node *n) {
             for (int k = 0; k < p->binding_count; k++) {
                 if (!p->binding_names || !p->binding_names[k]) continue;
                 add_view(c, mc->pattern, p->binding_names[k], at, !derived, false);
+                for (int o = 0; o < (int)arrlen(others); o++)
+                    add_view(c, mc->pattern, p->binding_names[k], others[o], false, false);
                 found++;
             }
         } else {
             found += pattern_views(c, mc->pattern, base, at, !derived, 0);
+            for (int o = 0; o < (int)arrlen(others); o++)
+                pattern_views(c, mc->pattern, base, others[o], false, 0);
         }
     }
+    arrfree(others);
     if (derived || found == 0) return;
     if (subject_is_temporary(ms->subject)) {
         arrsetlen(c->views, arrlen(c->views) - found);
@@ -6923,7 +6974,8 @@ static void note_for(Operands *c, const Iron_Node *n) {
         arrput(c->matches, vm);
         return;
     }
-    if (arrlen(c->views) == 0 || !view_root(c, fs->iterable, &m)) {
+    const Iron_Node *over = arrlen(c->views) > 0 ? view_root(c, fs->iterable, &m) : NULL;
+    if (!over) {
         note_loop(c, n, -1);
         return;
     }
@@ -6935,10 +6987,16 @@ static void note_for(Operands *c, const Iron_Node *n) {
     if (c->matches[m].loop && is_expression(fs->iterable) &&
         ((const Iron_ExprNode *)fs->iterable)->resolved_type &&
         ((const Iron_ExprNode *)fs->iterable)->resolved_type->kind == IRON_TYPE_VIEW &&
-        note_loop(c, n, m))
+        note_loop(c, n, m)) {
+        add_views_of(c, n, fs->var_name, over, m, true);
+        add_views_of(c, n, fs->var_name2, over, m, true);
         return;
+    }
     add_view(c, n, fs->var_name, m, false, true);
     add_view(c, n, fs->var_name2, m, false, true);
+    /* (Of each subject the view looped over is a view of.) */
+    add_views_of(c, n, fs->var_name, over, m, true);
+    add_views_of(c, n, fs->var_name2, over, m, true);
 }
 
 /* The list a `shared [T]` handle holds, or NULL. */
@@ -7199,6 +7257,41 @@ static int mentions_view(const Operands *c, const Iron_Node *e) {
     return mt.match;
 }
 
+typedef struct {
+    Operands         *c;
+    const Iron_Node  *decl;
+    const char       *name;
+    int               added;
+} Mentions;
+
+static bool mentions_visit(Iron_Visitor *v, Iron_Node *n) {
+    Mentions *mt = v->ctx;
+    if (n->kind != IRON_NODE_IDENT) return true;
+    Iron_FlowBinding b = iron_flow_ident_binding(n);
+    if (!b.decl || !b.name) return true;
+    int count = (int)arrlen(mt->c->views);
+    for (int i = 0; i < count; i++) {
+        ViewBinding e = mt->c->views[i];
+        if (e.binding.decl != b.decl || !e.binding.name || strcmp(e.binding.name, b.name) != 0)
+            continue;
+        if (view_is_of(mt->c, mt->decl, mt->name, e.match)) continue;
+        add_view(mt->c, mt->decl, mt->name, e.match, false, false);
+        mt->added++;
+    }
+    return true;
+}
+
+/* The binding `decl` is a view of every match a view named anywhere in
+ * `e` belongs to. Returns how many it was not one of before. */
+static int add_views_mentioned(Operands *c, const Iron_Node *decl, const char *name,
+                               const Iron_Node *e) {
+    Mentions mt = { c, decl, name, 0 };
+    Iron_Visitor v = { &mt, mentions_visit, NULL };
+    if (e && decl && name) iron_ast_walk((Iron_Node *)e, &v);
+    return mt.added;
+}
+
+
 /* A binding that is given something made out of a view and may refer to
  * it afterwards: `val f = func() { ... v ... }`, `val p: *Token = v`,
  * `val w = v.steps.view()`, `val h = Holder(v)` with a pointer field,
@@ -7226,11 +7319,53 @@ static void note_bound(Operands *c, const Iron_Node *n) {
         type = expr_type(as->target);
     }
     if (!init || !name || !decl) return;
-    if (view_of(c, (Iron_FlowBinding){ decl, name }, NULL) >= 0) return;
+    /* (The variable of a loop and the binding of an arm are not assigned.) */
+    const ViewBinding *is = NULL;
+    if (view_of(c, (Iron_FlowBinding){ decl, name }, &is) >= 0 && (is->own || is->loop)) return;
     if (!type && is_expression(init)) type = ((const Iron_ExprNode *)init)->resolved_type;
     if (init->kind != IRON_NODE_LAMBDA && type && !carries_reference(type, 0)) return;
-    int m = mentions_view(c, init);
-    if (m >= 0) add_view(c, decl, name, m, false, false);
+    add_views_mentioned(c, decl, name, init);
+}
+
+/* A view variable given for a `var` parameter beside something made out of
+ * a view: the function may assign it a view of that argument (manual
+ * 2.3.1), so afterwards it is a view of the same subject, as the binding
+ * `keep = first(p)` gives the result to is (#2823). An argument the
+ * function assigns the parameter from when its body is read
+ * (iron_view_var_param_from), else by the types, as the view rule does:
+ * an argument that can hold what such a view is a view of. */
+static void note_given(Operands *c, const Iron_Node *n) {
+    Iron_Node **args;
+    int argc;
+    const Iron_Node *receiver;
+    call_parts(n, &receiver, &args, &argc);
+    const Iron_Node *callee = iron_borrow_call_target(c->summaries, (Iron_Node *)n);
+    if (!callee) return;
+    Iron_Node **params = NULL;
+    int pcount = 0, recv = 0;
+    decl_params(callee, &params, &pcount, &recv);
+    if (pcount - recv != argc) return;
+    for (int i = 0; i < argc; i++) {
+        const Iron_Param *p = params[recv + i] && params[recv + i]->kind == IRON_NODE_PARAM
+                                  ? (const Iron_Param *)params[recv + i] : NULL;
+        const Iron_Type *dt = args[i] ? expr_type(args[i]) : NULL;
+        if (!p || !p->is_var || !dt || dt->kind != IRON_TYPE_VIEW ||
+            args[i]->kind != IRON_NODE_IDENT)
+            continue;
+        Iron_FlowBinding b = iron_flow_ident_binding(args[i]);
+        const ViewBinding *is = NULL;
+        if (!b.decl || !b.name || (view_of(c, b, &is) >= 0 && (is->own || is->loop))) continue;
+        for (int j = 0; j < argc; j++) {
+            const Iron_Type *at = j != i && args[j] ? expr_type(args[j]) : NULL;
+            if (!at || (at->kind != IRON_TYPE_VIEW && !iron_borrow_view_source_in(at, dt))) continue;
+            if (params[recv + j] && params[recv + j]->kind == IRON_NODE_PARAM &&
+                !iron_borrow_decl_is_foreign(callee) && !iron_borrow_operand_is_signature(callee) &&
+                !iron_view_var_param_from((Iron_Program *)iron_borrow_structural_program(), callee,
+                                          (const Iron_Node *)p, params[recv + j]))
+                continue;
+            add_views_mentioned(c, b.decl, b.name, args[j]);
+        }
+    }
 }
 
 /* The state of the flow: for each match, in this order, a bit for "the
@@ -7705,7 +7840,12 @@ static void view_operand(Iron_Flow *f, uint64_t *state, const Iron_Node *operand
     ViewFlow *vf = iron_flow_ctx(f);
     int m = -1;
     const Iron_Node *root = held_view(vf->c, operand, &m);
-    if (root) view_report(f, state, m, root, ((const Iron_Ident *)root)->name);
+    if (!root) return;
+    view_report(f, state, m, root, ((const Iron_Ident *)root)->name);
+    /* (Each subject the name is a view of.) */
+    for (int i = view_next(vf->c, root, 0); i >= 0; i = view_next(vf->c, root, i + 1))
+        if (vf->c->views[i].match != m)
+            view_report(f, state, vf->c->views[i].match, root, ((const Iron_Ident *)root)->name);
 }
 
 /* The operands `n` uses when it runs, each given to `operand`. */
@@ -7774,14 +7914,18 @@ static void view_uses(Iron_Flow *f, uint64_t *state, Iron_Node *n) {
  * of the subject itself would (the rule for operands above). */
 static void view_lent(Iron_Flow *f, uint64_t *state, const uint64_t *before, const Iron_Node *operand) {
     ViewFlow *vf = iron_flow_ctx(f);
-    int m = -1;
-    const Iron_Node *root = held_view(vf->c, operand, &m);
+    int first = -1;
+    const Iron_Node *root = held_view(vf->c, operand, &first);
     if (!root) return;
-    ViewMatch *vm = &vf->c->matches[m];
-    bool always = bit_get(state, m) && !bit_get(before, m);
-    bool checked = bit_get(state + vf->words, m) && !bit_get(before + vf->words, m);
-    if ((!always && !checked) || !vm->has_cause) return;
-    view_emit(f, m, always, &vm->cause, root, ((const Iron_Ident *)root)->name, VIEW_LENT);
+    /* (Each subject the name is a view of.) */
+    for (int i = view_next(vf->c, root, 0); i >= 0; i = view_next(vf->c, root, i + 1)) {
+        int m = vf->c->views[i].match;
+        ViewMatch *vm = &vf->c->matches[m];
+        bool always = bit_get(state, m) && !bit_get(before, m);
+        bool checked = bit_get(state + vf->words, m) && !bit_get(before + vf->words, m);
+        if ((!always && !checked) || !vm->has_cause) continue;
+        view_emit(f, m, always, &vm->cause, root, ((const Iron_Ident *)root)->name, VIEW_LENT);
+    }
 }
 
 static void view_expr(Iron_Flow *f, void *state, Iron_Node *n) {
@@ -7845,23 +7989,26 @@ static bool view_task_visit(Iron_Visitor *v, Iron_Node *n) {
     ViewFlow *vf = iron_flow_ctx(t->f);
     if (n->kind == IRON_NODE_FOR) arrput(t->loops, (const Iron_Node *)n);
     if (n->kind != IRON_NODE_IDENT) return true;
-    int m = view_of(vf->c, iron_flow_ident_binding(n), NULL);
-    if (m < 0) return true;
-    ViewMatch *vm = &vf->c->matches[m];
-    /* The variable of a loop that is written in the task itself: the task
-     * reads its own element, round by round, and no view of this
-     * function's. */
-    for (int i = 0; vm->loop && i < (int)arrlen(t->loops); i++)
-        if (t->loops[i] == vm->match) return true;
-    view_report(t->f, t->state, m, n, ((const Iron_Ident *)n)->name);
-    /* A task of an earlier round or of another `spawn` may still run, and
-     * a task without a handle is never awaited. */
-    if (!t->before || bit_get(t->before, m) || (vm->task && vm->task != t->spawn) ||
-        !((const Iron_SpawnStmt *)t->spawn)->handle_name)
-        vm->task_many = true;
-    bit_set(t->state + 3 * vf->words, m, true);
-    if (!vm->task_use) vm->task_use = n;
-    if (!vm->task) vm->task = t->spawn;
+    for (int k = view_next(vf->c, n, 0); k >= 0; k = view_next(vf->c, n, k + 1)) {
+        int m = vf->c->views[k].match;
+        ViewMatch *vm = &vf->c->matches[m];
+        /* The variable of a loop that is written in the task itself: the
+         * task reads its own element, round by round, and no view of
+         * this function's. */
+        bool own = false;
+        for (int i = 0; vm->loop && i < (int)arrlen(t->loops) && !own; i++)
+            own = t->loops[i] == vm->match;
+        if (own) continue;
+        view_report(t->f, t->state, m, n, ((const Iron_Ident *)n)->name);
+        /* A task of an earlier round or of another `spawn` may still run,
+         * and a task without a handle is never awaited. */
+        if (!t->before || bit_get(t->before, m) || (vm->task && vm->task != t->spawn) ||
+            !((const Iron_SpawnStmt *)t->spawn)->handle_name)
+            vm->task_many = true;
+        bit_set(t->state + 3 * vf->words, m, true);
+        if (!vm->task_use) vm->task_use = n;
+        if (!vm->task) vm->task = t->spawn;
+    }
     return true;
 }
 
@@ -7942,6 +8089,15 @@ static void view_declare(Iron_Flow *f, void *state, Iron_FlowBinding binding, co
         int rm = -1;
         const Iron_Node *root = view_root(vf->c, fs->iterable, &rm);
         if (root) view_report(f, state, m, root, ((const Iron_Ident *)root)->name);
+    }
+    /* (And each other subject the view looped over is a view of.) */
+    for (int i = view_entry_next(vf->c, binding, 0); i >= 0;
+         i = view_entry_next(vf->c, binding, i + 1)) {
+        const ViewBinding *o = &vf->c->views[i];
+        if (o == v || o->own || !o->loop || o->match == m) continue;
+        const Iron_ForStmt *fs = (const Iron_ForStmt *)binding.decl;
+        const Iron_Node *root = view_root(vf->c, fs->iterable, &(int){ 0 });
+        if (root) view_report(f, state, o->match, root, ((const Iron_Ident *)root)->name);
     }
 }
 
@@ -8101,6 +8257,9 @@ static bool round_note_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL: case IRON_NODE_ASSIGN:
             if (arrlen(c->views) > 0) note_bound(c, n);
             break;
+        case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: case IRON_NODE_CONSTRUCT:
+            if (arrlen(c->views) > 0) note_given(c, n);
+            break;
         default:
             break;
     }
@@ -8215,16 +8374,22 @@ static bool round_within(const RoundFacts *r, int m, int loop) {
 static void round_operand(Iron_Flow *f, uint64_t *state, const Iron_Node *operand) {
     RoundFacts *r = iron_flow_ctx(f);
     int m = -1;
-    if (held_view(&r->c, operand, &m)) round_read(r, state, m);
+    const Iron_Node *root = held_view(&r->c, operand, &m);
+    if (!root) return;
+    round_read(r, state, m);
+    for (int i = view_next(&r->c, root, 0); i >= 0; i = view_next(&r->c, root, i + 1))
+        if (r->c.views[i].match != m) round_read(r, state, r->c.views[i].match);
 }
 
 typedef struct { RoundFacts *r; int loop; bool found; } RoundNamed;
 
 static bool round_named_visit(Iron_Visitor *v, Iron_Node *n) {
     RoundNamed *x = v->ctx;
-    if (!x->found && n->kind == IRON_NODE_IDENT &&
-        round_within(x->r, view_of(&x->r->c, iron_flow_ident_binding(n), NULL), x->loop))
-        x->found = true;
+    if (!x->found && n->kind == IRON_NODE_IDENT) {
+        for (int i = view_next(&x->r->c, n, 0); i >= 0 && !x->found;
+             i = view_next(&x->r->c, n, i + 1))
+            x->found = round_within(x->r, x->r->c.views[i].match, x->loop);
+    }
     return !x->found;
 }
 
@@ -8270,15 +8435,17 @@ static bool round_task_visit(Iron_Visitor *v, Iron_Node *n) {
     RoundTask *t = v->ctx;
     if (n->kind == IRON_NODE_FOR) arrput(t->loops, (const Iron_Node *)n);
     if (n->kind != IRON_NODE_IDENT) return true;
-    int m = view_of(&t->r->c, iron_flow_ident_binding(n), NULL);
-    for (int guard = 0; m >= 0 && guard < 64; guard++) {
-        const ViewMatch *vm = &t->r->c.matches[m];
-        if (!vm->noted) break;
-        /* (The variable of a loop written in the task is the task's own.) */
-        bool own = false;
-        for (int i = 0; i < (int)arrlen(t->loops) && !own; i++) own = t->loops[i] == vm->match;
-        if (!own) hmput(t->r->read, vm->match, 1);
-        m = vm->outer_round - 1;
+    for (int e = view_next(&t->r->c, n, 0); e >= 0; e = view_next(&t->r->c, n, e + 1)) {
+        int m = t->r->c.views[e].match;
+        for (int guard = 0; m >= 0 && guard < 64; guard++) {
+            const ViewMatch *vm = &t->r->c.matches[m];
+            if (!vm->noted) break;
+            /* (The variable of a loop written in the task is the task's own.) */
+            bool own = false;
+            for (int i = 0; i < (int)arrlen(t->loops) && !own; i++) own = t->loops[i] == vm->match;
+            if (!own) hmput(t->r->read, vm->match, 1);
+            m = vm->outer_round - 1;
+        }
     }
     return true;
 }
@@ -8421,6 +8588,13 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL:
             if (arrlen(c->views) > 0) note_bound(c, n);
             break;
+        case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: case IRON_NODE_CONSTRUCT:
+            if (arrlen(c->views) > 0) note_given(c, n);
+            break;
+        default:
+            break;
+    }
+    switch ((int)n->kind) {
         case IRON_NODE_METHOD_CALL: {
             /* A built-in method of a list, a map or a set, and `copy()`:
              * the operation ends or copies the values in its receiver. */

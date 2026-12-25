@@ -1,0 +1,227 @@
+-- #2823: the near misses of reject_var_parameter.iron. A view variable
+-- given to a function for a `var` view parameter, with an argument of an
+-- inner block, is a correct program when the variable is assigned another
+-- view before the block ends, is read inside the block only, is not read
+-- again, or when the argument is declared around the variable. A list
+-- reached through the variable of a loop or the binding of a match arm is
+-- read where it is, so the view may be kept past the loop or the arm.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+var ns: [Int] = [1, 2, 3]
+
+object Row {
+    val tag: String
+    val items: [String]
+}
+
+enum Msg {
+    Text(String),
+    Items([String]),
+    Empty,
+}
+
+func put(l: [String], var out: View[String]) { out = l.view().slice(0, 1) }
+func put_view(v: View[String], var out: View[String]) { out = v }
+func put_bytes(s: String, var out: Bytes) { out = s.bytes().slice(1, s.len()) }
+func put_ints(v: View[Int], var out: View[Int]) { out = v.slice(0, 1) }
+func relay(l: [String], var out: View[String]) { put(l, out) }
+func put_any[T](l: [T], var out: View[T]) { out = l.view() }
+func with_a_stage(l: [String], var out: View[String]) {
+    l.forEach(func(s) { println("{s.len()}") })
+    out = l.view()
+}
+func keeps_its_own(l: [String], var out: View[String]) { println("{l.len()} {out.len()}") }
+
+object Maker {
+    var n: Int
+    init(l: [String], var out: View[String]) {
+        self.n = 1
+        out = l.view()
+    }
+}
+
+interface Putter { func put(var out: View[String], l: [String]) -> Void }
+object Whole impl Putter {
+    var n: Int
+    init() { self.n = 0 }
+    func put(var out: View[String], l: [String]) -> Void { out = l.view() }
+    func own(l: [String], var out: View[String]) { out = l.view() }
+}
+
+func assigned_again_before_the_block_ends() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(11), name(2)]
+        put(t, keep)
+        println("{keep[0]}")
+        keep = ys.view()
+    }
+    println("{keep[0]}")
+}
+
+func given_again_before_the_block_ends() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(12), name(2)]
+        put(t, keep)
+        println("{keep[0]}")
+        put(ys, keep)
+    }
+    println("{keep[0]}")
+}
+
+func read_inside_only() {
+    var keep = ys.view()
+    var kb = ys[0].bytes()
+    for i in range(2) {
+        val t = [name(13 + i), name(2)]
+        put(t, keep)
+        put_bytes(t[1], kb)
+        println("{keep[0]} {kb.to_string()}")
+    }
+    println("done")
+}
+
+func a_function_with_a_lambda_that_reads_something_else() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(30 + i)]
+        with_a_stage(t, keep)
+        println("{keep[0]}")
+    }
+}
+
+func not_read_again() {
+    var keep = ys.view()
+    println("{keep[0]}")
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        put(t, keep)
+    }
+    println("done")
+}
+
+func declared_around() {
+    var keep = ys.view()
+    var kb = ys[0].bytes()
+    var ki = ns.view()
+    val t = [name(15), name(2)]
+    val s = name(16)
+    val a: [Int; 3] = [4, 5, 6]
+    val short = "short"
+    if xs.len() > 0 {
+        put(t, keep)
+        put_bytes(s, kb)
+        put_ints(a.view(), ki)
+    }
+    println("{keep[0]} {kb.to_string()} {ki[0]}")
+    while true {
+        put_bytes(short, kb)
+        break
+    }
+    println("{kb.to_string()}")
+}
+
+func the_function_assigns_nothing() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        keeps_its_own(t, keep)
+    }
+    println("{keep[0]}")
+}
+
+func list_of_the_loop_variable() {
+    val rows = [Row(name(17), [name(18)]), Row(name(19), [name(20)])]
+    var keep = ys.view()
+    for r in rows {
+        put(r.items, keep)
+    }
+    val w = [name(5), name(6)]
+    println("{keep[0]} {w.len()}")
+}
+
+func row_of_a_list_of_lists() {
+    val grid = [[name(21)], [name(22)]]
+    var keep = ys.view()
+    for row in grid {
+        put(row, keep)
+    }
+    val w = [name(5), name(6)]
+    println("{keep[0]} {w.len()}")
+}
+
+func bytes_of_the_loop_variable_inside() {
+    var kb = ys[0].bytes()
+    for s in xs {
+        put_bytes(s, kb)
+        println("{kb.to_string()}")
+    }
+    println("done")
+}
+
+func list_payload_of_an_arm() {
+    var keep = ys.view()
+    val m = Msg.Items([name(23)])
+    match m {
+        Msg.Items(p) -> {
+            put(p, keep)
+        }
+        else -> {}
+    }
+    val w = [name(5), name(6)]
+    println("{keep[0]} {w.len()}")
+}
+
+var gm: Msg = Msg.Items([name(40)])
+func wipe() { gm = Msg.Empty }
+func step(l: [String], var cur: View[String]) { cur = cur.slice(l.len(), cur.len()) }
+
+func a_cursor_beside_a_payload() {
+    var cur = ys.view()
+    match gm {
+        Msg.Items(p) -> {
+            step(p, cur)
+        }
+        else -> {}
+    }
+    wipe()
+    println("{cur[0]}")
+}
+
+func through_the_other_ways() {
+    var keep = ys.view()
+    val t = [name(24), name(2)]
+    var w = Whole()
+    var p: Putter = Whole()
+    if xs.len() > 0 {
+        p.put(keep, t)
+        println("{keep[0]}")
+        relay(t, keep)
+        println("{keep[0]}")
+        w.own(t, keep)
+        println("{keep[0]}")
+        put_any(t, keep)
+        println("{keep[0]}")
+        val m = Maker(t, keep)
+        println("{keep[0]} {m.n}")
+    }
+    println("{keep[0]}")
+}
+
+func main() {
+    assigned_again_before_the_block_ends()
+    given_again_before_the_block_ends()
+    read_inside_only()
+    a_function_with_a_lambda_that_reads_something_else()
+    not_read_again()
+    declared_around()
+    the_function_assigns_nothing()
+    list_of_the_loop_variable()
+    row_of_a_list_of_lists()
+    bytes_of_the_loop_variable_inside()
+    list_payload_of_an_arm()
+    through_the_other_ways()
+    a_cursor_beside_a_payload()
+}

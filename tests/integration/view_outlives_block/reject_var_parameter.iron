@@ -1,0 +1,726 @@
+-- #2823: a view a function assigns to its `var` view parameter comes from
+-- another argument (manual 2.3.1). The caller's variable keeps it after
+-- the call, so the argument may not be a value of a block that ends before
+-- the variable is read. Kinds of source by kinds of block by ways of
+-- reaching the function. Each marked line is the call, where the error is
+-- written at the argument; before the fix every function was accepted in
+-- every mode.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+var ns: [Int] = [1, 2, 3]
+
+object Row {
+    val tag: String
+    val items: [String]
+}
+
+enum Msg {
+    Text(String),
+    Items([String]),
+    Empty,
+}
+
+func put(l: [String], var out: View[String]) { out = l.view().slice(0, 1) }
+func put_view(v: View[String], var out: View[String]) { out = v }
+func put_bytes(s: String, var out: Bytes) { out = s.bytes().slice(1, s.len()) }
+func put_same(b: Bytes, var out: Bytes) { out = b }
+func put_elem(l: [String], var out: Bytes) { out = l[0].bytes() }
+func put_ints(v: View[Int], var out: View[Int]) { out = v.slice(0, 1) }
+func put_mut(v: ViewMut[String], var out: ViewMut[String]) { out = v }
+func relay(l: [String], var out: View[String]) { put(l, out) }
+func put_any[T](l: [T], var out: View[T]) { out = l.view() }
+
+func first(v: View[String]) -> View[String] { return v.slice(0, 1) }
+func swap(var a: View[String], var b: View[String]) {
+    val c = a
+    a = b
+    b = c
+}
+object Maker {
+    var n: Int
+    init(l: [String], var out: View[String]) {
+        self.n = 1
+        out = l.view()
+    }
+    static func through_self() {
+        var keep = ys.view()
+        if xs.len() > 0 {
+            val t = [name(1), name(2)]
+            val m = Self(t, keep) // E0369
+            println("{m.n}")
+        }
+        println("{keep[0]}")
+    }
+    static func through_self_changed_after() {
+        var zs = [name(1), name(2)]
+        var keep = ys.view()
+        val m = Self(zs, keep)
+        zs.push(name(m.n)) // E0370
+        println("{keep[0]}")
+    }
+}
+
+interface Made {
+    readonly func count() -> Int
+    func in_a_default_body() {
+        var keep = ys.view()
+        if xs.len() > 0 {
+            val t = [name(1), name(2)]
+            val m = Self(t, keep) // E0369
+            println("{m.count()}")
+        }
+        println("{keep[0]}")
+    }
+}
+object MadeOne impl Made {
+    var k: Int
+    init(l: [String], var out: View[String]) {
+        self.k = 1
+        out = l.view()
+    }
+    readonly func count() -> Int { return self.k }
+}
+
+object Shelf {
+    var items: [String]
+    init() { self.items = [name(1)] }
+    func grow() { for i in range(40) { self.items.push(name(i)) } }
+}
+
+var gm: Msg = Msg.Items([name(1)])
+var gm2: Msg = Msg.Items([name(5)])
+func wipe() { gm = Msg.Empty }
+func wipe2() { gm2 = Msg.Empty }
+func put_either(a: [String], b: [String], var out: View[String]) {
+    if a.len() > 5 { out = a.view() } else { out = b.view() }
+}
+
+interface Putter { func put(var out: View[String], l: [String]) -> Void }
+object Whole impl Putter {
+    var n: Int
+    init() { self.n = 0 }
+    func put(var out: View[String], l: [String]) -> Void { out = l.view() }
+    func own(l: [String], var out: View[String]) { out = l.view() }
+}
+
+-- kinds of source
+
+func a_string() {
+    var keep = xs[0].bytes()
+    if xs.len() > 0 {
+        val t = name(7)
+        put_bytes(t, keep) // E0369
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func a_short_string() {
+    var keep = xs[0].bytes()
+    if xs.len() > 0 {
+        val t = "short"
+        val u = t + "er"
+        put_bytes(u, keep) // E0369
+    }
+    println("{keep.len()} {keep[0]}")
+}
+
+func a_list() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        put(t, keep) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func a_view_of_a_list() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        put_view(t.view(), keep) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func a_bound_view() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        val v = t.view() // E0369
+        put_view(v, keep)
+    }
+    println("{keep[0]}")
+}
+
+func the_bytes() {
+    var keep = xs[0].bytes()
+    if xs.len() > 0 {
+        val t = name(7)
+        put_same(t.bytes(), keep) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func a_writable_view() {
+    var zs = [name(8)]
+    var keep = zs.view_mut()
+    if xs.len() > 0 {
+        var t = [name(1), name(2)]
+        put_mut(t.view_mut(), keep) // E0369
+    }
+    keep[0] = name(4)
+    println("{zs[0]}")
+}
+
+func a_field() {
+    var keep = ys.view()
+    var kb = ys[0].bytes()
+    if xs.len() > 0 {
+        val r = Row(name(1), [name(2)])
+        put(r.items, keep) // E0369
+        put_bytes(r.tag, kb) // E0369
+    }
+    println("{keep[0]} {kb[0]}")
+}
+
+func an_element() {
+    var kb = ys[0].bytes()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        put_bytes(t[1], kb) // E0369
+    }
+    println("{kb[0]}")
+}
+
+func under_an_element() {
+    var kb = ys[0].bytes()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        put_elem(t, kb) // E0369
+    }
+    println("{kb[0]}")
+}
+
+func a_fixed_array() {
+    var keep = ns.view()
+    if xs.len() > 0 {
+        val a: [Int; 3] = [4, 5, 6]
+        put_ints(a.view(), keep) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func a_fixed_array_of_strings() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val a: [String; 2] = [name(1), name(2)]
+        put_view(a, keep) // E0369
+    }
+    println("{keep[0]}")
+}
+
+-- kinds of block
+
+func in_else() {
+    var keep = ys.view()
+    if xs.len() > 5 {
+        println("a")
+    } else {
+        val t = [name(1), name(2)]
+        put(t, keep) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func in_while_read_next_round() {
+    var keep = ys.view()
+    var i = 0
+    while i < 2 {
+        println("{keep[0]}")
+        val t = [name(i), name(2)]
+        put(t, keep) // E0369
+        i += 1
+    }
+}
+
+func in_for() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        put(t, keep) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func in_match_arm() {
+    var keep = ys.view()
+    match xs.len() {
+        2 -> {
+            val t = [name(1), name(2)]
+            put(t, keep) // E0369
+        }
+        else -> {}
+    }
+    println("{keep[0]}")
+}
+
+func left_by_break() {
+    var keep = ys.view()
+    while true {
+        val t = [name(1), name(2)]
+        put(t, keep) // E0369
+        break
+    }
+    println("{keep[0]}")
+}
+
+func read_in_defer() {
+    var keep = ys.view()
+    defer { println("{keep[0]}") }
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        put(t, keep) // E0369
+    }
+}
+
+func through_a_variable_between() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        var inner = ys.view()
+        if xs.len() > 1 {
+            val t = [name(1), name(2)]
+            put(t, inner) // E0369
+        }
+        keep = inner
+    }
+    println("{keep[0]}")
+}
+
+-- names for a value elsewhere
+
+func bytes_of_the_loop_variable() {
+    var kb = ys[0].bytes()
+    for s in xs {
+        put_bytes(s, kb) // E0369
+    }
+    println("{kb[0]}")
+}
+
+func bytes_of_the_loop_variable_next_round() {
+    var kb = ys[0].bytes()
+    for s in xs {
+        println("{kb[0]}")
+        put_bytes(s, kb) // E0369
+    }
+}
+
+func list_of_the_loop_variable_over_inner() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val rows = [Row(name(1), [name(2)])]
+        for r in rows {
+            put(r.items, keep) // E0369
+        }
+    }
+    println("{keep[0]}")
+}
+
+func list_of_the_loop_variable_over_a_temporary() {
+    var keep = ys.view()
+    for r in [Row(name(1), [name(2)])] {
+        put(r.items, keep) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func list_of_the_loop_variable_changed_after() {
+    var rows = [Row(name(1), [name(2)]), Row(name(3), [name(4)])]
+    var keep = ys.view()
+    for r in rows {
+        put(r.items, keep)
+    }
+    rows[1] = Row(name(9), [name(10)]) // E0370
+    println("{keep[0]}")
+}
+
+func row_of_a_list_of_lists_changed_after() {
+    var grid = [[name(1)], [name(2)]]
+    var keep = ys.view()
+    for row in grid {
+        put(row, keep)
+    }
+    grid.push([name(3)]) // E0370
+    println("{keep[0]}")
+}
+
+func payload_of_an_arm() {
+    var kb = ys[0].bytes()
+    val m = Msg.Text(name(1))
+    match m {
+        Msg.Text(p) -> {
+            put_bytes(p, kb) // E0369
+        }
+        else -> {}
+    }
+    println("{kb[0]}")
+}
+
+func list_payload_of_an_arm_over_inner() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val m = Msg.Items([name(1)])
+        match m {
+            Msg.Items(p) -> {
+                put(p, keep) // E0369
+            }
+            else -> {}
+        }
+    }
+    println("{keep[0]}")
+}
+
+func list_payload_of_an_arm_changed_after() {
+    var keep = ys.view()
+    var m = Msg.Items([name(1)])
+    match m {
+        Msg.Items(p) -> {
+            put(p, keep)
+        }
+        else -> {}
+    }
+    m = Msg.Empty // E0370
+    println("{keep[0]}")
+}
+
+func payload_of_the_loop_variable() {
+    var keep = ys.view()
+    val ms = [Msg.Items([name(1)]), Msg.Empty]
+    for m in ms {
+        match m {
+            Msg.Items(p) -> {
+                put(p, keep) // E0369
+            }
+            else -> {}
+        }
+    }
+    println("{keep[0]}")
+}
+
+-- ways of reaching the function
+
+func through_a_function_that_hands_on() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        relay(t, keep) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func through_a_method() {
+    var keep = ys.view()
+    var w = Whole()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        w.own(t, keep) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func through_an_interface() {
+    var keep = ys.view()
+    var p: Putter = Whole()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        p.put(keep, t) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func through_a_generic_function() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        put_any(t, keep) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func through_an_init() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        val m = Maker(t, keep) // E0369
+        println("{m.n}")
+    }
+    println("{keep[0]}")
+}
+
+-- a list behind a handle is not the handle's to lend, and a subject or a
+-- global that a function changes afterwards
+
+func behind_a_shared_handle() {
+    var keep = ys.view()
+    val d = shared Shelf()
+    put(d.items, keep) // E0370
+    d.grow() // E0377 checked
+    println("{keep[0]}")
+}
+
+func payload_of_a_global_changed_by_a_function() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(p) -> {
+            put(p, keep)
+        }
+        else -> {}
+    }
+    wipe() // E0377
+    println("{keep[0]}")
+}
+
+func payload_of_a_global_handed_on() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(p) -> {
+            relay(p, keep)
+        }
+        else -> {}
+    }
+    wipe() // E0377
+    println("{keep[0]}")
+}
+
+func view_of_the_payload_of_a_global() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(p) -> {
+            put_view(p.view(), keep)
+        }
+        else -> {}
+    }
+    wipe() // E0377
+    println("{keep[0]}")
+}
+
+-- a variable that is a view of two subjects
+
+func given_in_one_arm_then_assigned_in_another() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(p) -> {
+            put(p, keep)
+        }
+        else -> {}
+    }
+    match gm2 {
+        Msg.Items(q) -> {
+            keep = q.view()
+        }
+        else -> {}
+    }
+    wipe2() // E0377
+    println("{keep[0]}")
+}
+
+func given_in_two_arms() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(p) -> {
+            put(p, keep)
+        }
+        else -> {}
+    }
+    match gm2 {
+        Msg.Items(q) -> {
+            put(q, keep)
+        }
+        else -> {}
+    }
+    wipe2() // E0377
+    println("{keep[0]}")
+}
+
+func assigned_in_two_arms() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(p) -> {
+            keep = p.view()
+        }
+        else -> {}
+    }
+    match gm2 {
+        Msg.Items(q) -> {
+            keep = q.view()
+        }
+        else -> {}
+    }
+    wipe2() // E0377
+    println("{keep[0]}")
+}
+
+func two_payloads_in_one_call() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(p) -> {
+            match gm2 {
+                Msg.Items(q) -> {
+                    put_either(p, q, keep)
+                }
+                else -> {}
+            }
+        }
+        else -> {}
+    }
+    wipe2() // E0377
+    println("{keep[0]}")
+}
+
+func loop_over_a_view_of_two() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(p) -> {
+            put(p, keep)
+        }
+        else -> {}
+    }
+    match gm2 {
+        Msg.Items(q) -> {
+            keep = q.view()
+        }
+        else -> {}
+    }
+    for s in keep {
+        wipe2() // E0377
+        println(s)
+    }
+}
+
+func loop_over_a_view_given_twice() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(p) -> {
+            put(p, keep)
+        }
+        else -> {}
+    }
+    match gm2 {
+        Msg.Items(q) -> {
+            put(q, keep)
+        }
+        else -> {}
+    }
+    for s in keep {
+        wipe2() // E0377
+        println(s)
+    }
+}
+
+func wipe2_then_read(v: View[String]) {
+    wipe2()
+    println(v[0])
+}
+
+func view_of_two_lent_to_a_changer() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(p) -> {
+            put(p, keep)
+        }
+        else -> {}
+    }
+    match gm2 {
+        Msg.Items(q) -> {
+            put(q, keep)
+        }
+        else -> {}
+    }
+    wipe2_then_read(keep) // E0377
+}
+
+func through_two_calls() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        var a = ys.view()
+        put(t, a) // E0369
+        put_view(a, keep)
+    }
+    println("{keep[0]}")
+}
+
+func through_a_swap() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        var a = t.view() // E0369
+        swap(a, keep)
+    }
+    println("{keep[0]}")
+}
+
+func through_the_result_of_a_function() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        put_view(first(t), keep) // E0369
+    }
+    println("{keep[0]}")
+}
+
+func main() {
+    through_an_init()
+    Maker.through_self()
+    var made_keep = ys.view()
+    var made = MadeOne(ys, made_keep)
+    made.in_a_default_body()
+    Maker.through_self_changed_after()
+    behind_a_shared_handle()
+    payload_of_a_global_changed_by_a_function()
+    payload_of_a_global_handed_on()
+    view_of_the_payload_of_a_global()
+    given_in_one_arm_then_assigned_in_another()
+    given_in_two_arms()
+    assigned_in_two_arms()
+    two_payloads_in_one_call()
+    loop_over_a_view_of_two()
+    loop_over_a_view_given_twice()
+    view_of_two_lent_to_a_changer()
+    through_two_calls()
+    through_a_swap()
+    through_the_result_of_a_function()
+    list_of_the_loop_variable_over_a_temporary()
+    list_of_the_loop_variable_changed_after()
+    row_of_a_list_of_lists_changed_after()
+    list_payload_of_an_arm_changed_after()
+    a_string()
+    a_short_string()
+    a_list()
+    a_view_of_a_list()
+    a_bound_view()
+    the_bytes()
+    a_writable_view()
+    a_field()
+    an_element()
+    under_an_element()
+    a_fixed_array()
+    a_fixed_array_of_strings()
+    in_else()
+    in_while_read_next_round()
+    in_for()
+    in_match_arm()
+    left_by_break()
+    read_in_defer()
+    through_a_variable_between()
+    bytes_of_the_loop_variable()
+    bytes_of_the_loop_variable_next_round()
+    list_of_the_loop_variable_over_inner()
+    payload_of_an_arm()
+    list_payload_of_an_arm_over_inner()
+    payload_of_the_loop_variable()
+    through_a_function_that_hands_on()
+    through_a_method()
+    through_an_interface()
+    through_a_generic_function()
+}

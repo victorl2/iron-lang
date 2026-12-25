@@ -1,0 +1,242 @@
+-- #2823: a call that is given a view variable for a `var` view parameter
+-- reads what the variable holds, unless the function assigns the
+-- parameter on every way to its end before anything reads it. Each
+-- function below is called on every round of a loop with a list of the
+-- round, so on the second round the variable holds a view of the list of
+-- the first, which is gone: each function here reads it, or may leave it
+-- where it is. Each marked line is the call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+
+func show(v: View[String]) { println("{v.len()}") }
+func put(l: [String], var out: View[String]) { out = l.view() }
+
+func reads_an_element(l: [String], var out: View[String]) {
+    println("{out[0]}")
+    out = l.view()
+}
+func reads_the_length(l: [String], var out: View[String]) {
+    val n = out.len()
+    out = l.view().slice(0, 1)
+    println("{n}")
+}
+func loops_over_it(l: [String], var out: View[String]) {
+    for s in out { println("{s}") }
+    out = l.view()
+}
+func slices_it(l: [String], var out: View[String]) {
+    if l.len() > 5 { out = l.view() } else { out = out.slice(0, 1) }
+}
+func assigns_on_one_way(l: [String], var out: View[String]) {
+    if l.len() > 5 { out = l.view() }
+}
+func returns_early(l: [String], var out: View[String]) {
+    if l.len() > 5 { return }
+    out = l.view()
+}
+func assigns_in_a_loop(l: [String], var out: View[String]) {
+    for i in range(l.len() - 2) { out = l.view() }
+}
+func writes_through_it(l: [String], var out: ViewMut[String], m: ViewMut[String]) {
+    out[0] = name(l.len())
+    out = m
+}
+func gives_it_on(l: [String], var out: View[String]) {
+    show(out)
+    out = l.view()
+}
+func gives_it_to_one_that_reads(l: [String], var out: View[String]) {
+    reads_an_element(l, out)
+}
+func binds_it(l: [String], var out: View[String]) {
+    val c = out
+    out = l.view()
+    println("{c.len()}")
+}
+func reads_it_in_a_defer(l: [String], var out: View[String]) {
+    defer { println("{out.len()}") }
+    if l.len() > 5 { return }
+    out = l.view()
+}
+func each(l: [String], f: func(String) -> Void) { for s in l { f(s) } }
+func reads_it_in_a_stage(l: [String], var out: View[String]) {
+    l.forEach(func(s) { println("{s.len()} {out.len()}") })
+    out = l.view()
+}
+func reads_it_in_a_lambda_it_gives(l: [String], var out: View[String]) {
+    each(l, func(s) { println("{s.len()} {out[0]}") })
+    out = l.view()
+}
+func reads_at_the_end_of_itself(l: [String], var out: View[String], n: Int) {
+    if n > 0 {
+        reads_at_the_end_of_itself(l, out, n - 1)
+        return
+    }
+    println("{out.len()}")
+    out = l.view()
+}
+func reads_in_the_condition(l: [String], var out: View[String]) {
+    while out.len() > 100 { out = l.view() }
+    out = l.view()
+}
+object Reader {
+    var n: Int
+    init() { self.n = 0 }
+    func take(l: [String], var out: View[String]) {
+        self.n = out.len()
+        out = l.view()
+    }
+}
+
+func an_element() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        reads_an_element(t, keep) // E0369
+    }
+}
+func the_length() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        reads_the_length(t, keep) // E0369
+    }
+}
+func a_loop() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        loops_over_it(t, keep) // E0369
+    }
+}
+func a_slice() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        slices_it(t, keep) // E0369
+    }
+}
+func one_way() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        assigns_on_one_way(t, keep) // E0369
+    }
+}
+func one_way_read_after() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2), name(3), name(4), name(5), name(6)]
+        put(t, keep) // E0369
+        assigns_on_one_way(ys, keep)
+    }
+    println("{keep[0]}")
+}
+func an_early_return() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        returns_early(t, keep) // E0369
+    }
+}
+func a_loop_that_may_not_run() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        assigns_in_a_loop(t, keep) // E0369
+    }
+}
+func a_write() {
+    var zs = [name(8)]
+    var keep = zs.view_mut()
+    for i in range(2) {
+        var t = [name(i), name(2)]
+        writes_through_it(ys, keep, t.view_mut()) // E0369
+    }
+}
+func given_on() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        gives_it_on(t, keep) // E0369
+    }
+}
+func given_to_one_that_reads() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        gives_it_to_one_that_reads(t, keep) // E0369
+    }
+}
+func bound() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        binds_it(t, keep) // E0369
+    }
+}
+func a_defer() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        reads_it_in_a_defer(t, keep) // E0369
+    }
+}
+func a_stage() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        reads_it_in_a_stage(t, keep) // E0369
+    }
+}
+func a_lambda_given() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        reads_it_in_a_lambda_it_gives(t, keep) // E0369
+    }
+}
+func a_function_that_calls_itself() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        reads_at_the_end_of_itself(t, keep, 2) // E0369
+    }
+}
+func a_condition() {
+    var keep = ys.view()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        reads_in_the_condition(t, keep) // E0369
+    }
+}
+func a_method() {
+    var keep = ys.view()
+    var r = Reader()
+    for i in range(2) {
+        val t = [name(i), name(2)]
+        r.take(t, keep) // E0369
+    }
+}
+
+func main() {
+    an_element()
+    the_length()
+    a_loop()
+    a_slice()
+    one_way()
+    one_way_read_after()
+    an_early_return()
+    a_loop_that_may_not_run()
+    a_write()
+    given_on()
+    given_to_one_that_reads()
+    bound()
+    a_defer()
+    a_stage()
+    a_lambda_given()
+    a_function_that_calls_itself()
+    a_condition()
+    a_method()
+}

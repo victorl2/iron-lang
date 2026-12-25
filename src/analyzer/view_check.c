@@ -59,12 +59,23 @@ typedef struct {
 } ViewCtx;
 
 /* A function may leave in its `var` view parameter `dst` a view of its
- * parameter `src`; `part`: of something stored under it. */
+ * parameter `src`; `part`: of something stored under it. `src` is `dst`
+ * itself: the function may read the view the caller's variable holds, or
+ * leave it there (#2823). Without that pair the function assigns `dst` on
+ * every way to its end before anything reads it, so the call replaces
+ * what the variable holds and does not read it. */
 #define OUT_SITES_EXACT 32
 
 typedef struct OutPair { const Iron_Node *dst, *src; bool part; } OutPair;
-/* The same at a call, in arguments. */
-typedef struct { Iron_Node *dst, *src; bool part; } OutArg;
+/* The same at a call, in arguments. `take`: `src` is a String or a list
+ * reached through a name binding (collect_name_take), and `written` is
+ * its place as the code wrote it, rooted at the binding (#2823). */
+typedef struct {
+    Iron_Node *dst, *src;
+    bool part;
+    int take;
+    const Iron_FlowPlace *written;
+} OutArg;
 
 static void report(ViewCtx *ctx, int code, Iron_Span span, const char *msg, const char *help) {
     if (ctx->live || ctx->quiet) return;
@@ -340,6 +351,11 @@ typedef struct {
     /* For a call: the view variables it is given for a `var` parameter,
      * each with an argument the callee may leave a view of in it (#2690). */
     struct { Iron_Node *key; OutArg *value; } *view_outs;
+    /* A view variable written as the argument of a `var` parameter: 1
+     * when the one function the call runs always assigns the parameter
+     * before it reads it (the argument is not read and the variable holds
+     * only what the call leaves, #2823), 2 otherwise. */
+    struct { const Iron_Node *key; int value; } *out_assigned;
     /* The number of such pairs in the body, and for each list or String
      * variable given in one the first argument that names it. A value is
      * known by the argument it is a view of, so a body with many calls
@@ -385,8 +401,9 @@ typedef struct {
      * a view (what a change of the list does to the loop variable is not
      * a rule of this file). */
     struct { const Iron_Node *key; bool value; } *name_nodes;
-    /* A view is assigned to a variable: the one way a view value is still
-     * held after the block of its source was left. */
+    /* A view is assigned to a variable, here or by a call that is given
+     * the variable for a `var` parameter (view_outs, #2823): the two ways
+     * a view value is still held after the block of its source was left. */
     bool assigns_view;
     /* For the other reader: the view expressions that are no name and
      * that a call borrows an element through (`use(xs.view()[0])`). Their
@@ -498,6 +515,7 @@ static bool view_source_type(const Iron_Type *t) {
 
 static OutPair *callee_outs(ViewCtx *ctx, const Iron_Node *decl, bool *known);
 static bool collect_projection(FnCtx *f, Iron_Node *n);
+static int collect_name_take(FnCtx *f, Iron_Node *source);
 
 /* The arguments of `call` that `decl` takes as `var` parameters: each is
  * changed by the call. A view variable among them may hold, after the
@@ -507,7 +525,7 @@ static bool collect_projection(FnCtx *f, Iron_Node *n);
  * a view of (a method called through an interface, whose implementors are
  * not read; a generic function). */
 static void var_arguments(FnCtx *f, Iron_Node *call, const Iron_Node *decl, Iron_Node **params,
-                          int param_count, int first, Iron_Node **args, int count) {
+                          int param_count, int first, Iron_Node **args, int count, bool sole) {
     for (int i = 0; i < count && first + i < param_count; i++) {
         Iron_Param *p = (Iron_Param *)params[first + i];
         if (!p || p->kind != IRON_NODE_PARAM || !p->is_var) continue;
@@ -526,11 +544,18 @@ static void var_arguments(FnCtx *f, Iron_Node *call, const Iron_Node *decl, Iron
         if (!is_view(dt) || args[i]->kind != IRON_NODE_IDENT) continue;
         bool known = false;
         OutPair *pairs = callee_outs(f->ctx, decl, &known);
+        /* Does this function, the only one the call may run, assign the
+         * parameter before it reads it, whichever way it goes? */
+        bool keeps = !known || !sole;
+        for (ptrdiff_t k = 0; !keeps && k < arrlen(pairs); k++)
+            keeps = pairs[k].dst == (const Iron_Node *)p && pairs[k].src == (const Iron_Node *)p;
+        if (keeps || hmgeti(f->out_assigned, (const Iron_Node *)args[i]) < 0)
+            hmput(f->out_assigned, (const Iron_Node *)args[i], keeps ? 2 : 1);
         for (int j = 0; j < count && first + j < param_count; j++) {
             Iron_Param *q = (Iron_Param *)params[first + j];
             Iron_Type *at = expr_type(args[j]);
             if (j == i || !q || q->kind != IRON_NODE_PARAM || !view_source_type(at)) continue;
-            OutArg out = { args[i], args[j], false };
+            OutArg out = { .dst = args[i], .src = args[j] };
             if (known) {
                 bool found = false;
                 for (ptrdiff_t k = 0; k < arrlen(pairs); k++) {
@@ -558,6 +583,26 @@ static void var_arguments(FnCtx *f, Iron_Node *call, const Iron_Node *decl, Iron
                 hmput(f->view_outs, call, outs);
                 f->out_sites++;
                 if (is_view(at)) continue;
+                /* The variable may hold a view of this argument when the
+                 * block of the argument is left (view_scope_exit, #2823).
+                 * An argument reached through the variable of a loop or
+                 * the binding of a match arm is what a view taken of it
+                 * there is a view of: a list read where it is, or a value
+                 * of the round or the arm (collect_name_take). */
+                Iron_FlowPlace given;
+                if (iron_flow_place_of(args[j], &given) && given.root.decl) {
+                    hmput(f->source_roots, given.root.decl, true);
+                    int take = f->ctx->live ? 0 : collect_name_take(f, args[j]);
+                    if (take) {
+                        Iron_FlowPlace *written = ARENA_ALLOC(f->ctx->arena, Iron_FlowPlace);
+                        if (!written) iron_oom_abort("view flow");
+                        *written = given;
+                        outs = hmget(f->view_outs, call);
+                        outs[arrlen(outs) - 1].take = take;
+                        outs[arrlen(outs) - 1].written = written;
+                        continue;
+                    }
+                }
                 /* `r[0]`, `r[1].tags` with `r` a view: a place under what
                  * `r` is a view of, as the flow knows it at the call. */
                 collect_projection(f, args[j]);
@@ -585,6 +630,13 @@ static void check_out_sources(FnCtx *f, Iron_Node *call) {
             report(f->ctx, IRON_ERR_VIEW_SOURCE, src->span,
                    "a view cannot borrow a temporary value: it is freed at the end of the statement",
                    "bind the value to a variable first (`val s = make()`, then `s.bytes()`)");
+        } else if (place_root(src) == ROOT_HANDLE) {
+            /* (As check_borrowable() for the view taken where the call is
+             * written, #2823.) */
+            report(f->ctx, IRON_ERR_VIEW_SOURCE, src->span,
+                   "a view cannot borrow a list or String reached through a shared, heap or pointer "
+                   "handle: another owner could change or free it",
+                   "copy it into a local first (`val s = p.name`, or `p.items.copy()`)");
         }
     }
 }
@@ -740,7 +792,8 @@ static void call_var_arguments(FnCtx *f, Iron_Node *n) {
     int argc, k = callees_of(f->ctx, n, cs, 8, &args, &argc);
     view_mut_arguments(f, n, cs, k, args, argc);
     for (int i = 0; i < k; i++)
-        var_arguments(f, n, cs[i].decl, cs[i].params, cs[i].count, cs[i].first, args, argc);
+        var_arguments(f, n, cs[i].decl, cs[i].params, cs[i].count, cs[i].first, args, argc,
+                      k == 1);
     if (k) check_out_sources(f, n);
 }
 
@@ -1575,9 +1628,27 @@ static void lend_view(Iron_Flow *flow, Fact **set, const Iron_Node *from, const 
     *set = head;
 }
 
+/* While a body is read for callee_outs(): the view the caller's variable
+ * holds when the function starts is read, or is still in the parameter
+ * when the function returns (view_exit reads it). */
+static void collect_kept(FnCtx *f, const Iron_Node *param) {
+    for (ptrdiff_t i = 0; i < arrlen(*f->collect); i++)
+        if ((*f->collect)[i].dst == param && (*f->collect)[i].src == param) return;
+    OutPair pair = { param, param, false };
+    arrput(*f->collect, pair);
+}
+
+static bool var_view_param(const Iron_Node *d) {
+    return d && d->kind == IRON_NODE_PARAM && ((const Iron_Param *)d)->is_var &&
+           is_view(((const Iron_Param *)d)->resolved_type);
+}
+
 static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
     if (!value || !iron_flow_final(flow)) return;
     FnCtx *f = iron_flow_ctx(flow);
+    if (f->collect)
+        for (Fact *p = *value; p; p = p->next)
+            if (var_view_param(p->source.root.decl)) collect_kept(f, p->source.root.decl);
     for (Fact *p = *value; p; p = p->next) {
         Change *c = p->change;
         if (!c || c->reported) continue;
@@ -1891,7 +1962,24 @@ static Fact **view_outs_given(Iron_Flow *flow, Fact **state, Iron_Node *n) {
     for (ptrdiff_t k = 0; k < arrlen(outs); k++) {
         Fact *given = NULL;
         Fact **value = slot(f, state, outs[k].src);
-        if (is_view(expr_type(outs[k].src)) || value) {
+        if (outs[k].take) {
+            /* A list read where it is: a view of the places the binding
+             * names, as they were named (view_expr). Else a value of the
+             * round or the arm, which ends with it. */
+            for (Fact *p = outs[k].take == 1 && value ? *value : NULL; p; p = p->next) {
+                if (p->change) continue;
+                Fact taken = *p;
+                taken.origin = outs[k].src;
+                taken.part = taken.part || outs[k].part;
+                taken.written = outs[k].written;
+                arrput(given, taken);
+            }
+            if (!given) {
+                Fact of = { .origin = outs[k].src, .part = outs[k].part };
+                of.source = *outs[k].written;
+                arrput(given, of);
+            }
+        } else if (is_view(expr_type(outs[k].src)) || value) {
             for (Fact *p = value ? *value : NULL; p; p = p->next) {
                 Fact through = *p;
                 through.part = through.part || outs[k].part;
@@ -1914,6 +2002,17 @@ static void view_outs(Iron_Flow *flow, Fact **state, Iron_Node *n, Fact **all) {
     FnCtx *f = iron_flow_ctx(flow);
     OutArg *outs = hmlen(f->view_outs) ? hmget(f->view_outs, n) : NULL;
     bool judged = !f->in_callback && iron_flow_final(flow) && (f->collect || !f->ctx->live);
+    if (hmlen(f->out_assigned)) {
+        /* What the function always assigns holds nothing it held. */
+        Iron_Node **args, *receiver;
+        int count = call_operands(n, &args, &receiver);
+        for (int i = 0; i < count; i++) {
+            if (!args[i] || args[i]->kind != IRON_NODE_IDENT ||
+                hmget(f->out_assigned, (const Iron_Node *)args[i]) != 1) continue;
+            Fact **held = slot(f, state, iron_flow_ident_binding(args[i]).decl);
+            if (held) *held = NULL;
+        }
+    }
     for (ptrdiff_t k = 0; k < arrlen(outs) && k < arrlen(all); k++) {
         const Iron_Node *decl = iron_flow_ident_binding(outs[k].dst).decl;
         Fact **dst = slot(f, state, decl);
@@ -1921,6 +2020,9 @@ static void view_outs(Iron_Flow *flow, Fact **state, Iron_Node *n, Fact **all) {
         bool var_param = decl && decl->kind == IRON_NODE_PARAM && ((const Iron_Param *)decl)->is_var;
         bool bad = false;
         arrsetlen(f->batch, 0);
+        /* (A lambda that gives a view variable of the function around it
+         * is an error already, check_outer_assigns: one error.) */
+        if (hmlen(f->bad_returns) && hmget(f->bad_returns, outs[k].dst)) dst = NULL;
         for (ptrdiff_t g = 0; dst && g < arrlen(given); g++) {
             const Fact *p = &given[g];
             arrput(f->batch, p);
@@ -2035,6 +2137,14 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
             lend_view(flow, slot(f, state, view->kind == IRON_NODE_IDENT
                                                ? iron_flow_ident_binding(view).decl : view),
                       NULL, f->lent_places[at].value);
+    }
+    /* The variable given to a function that assigns it before it reads
+     * it: what it holds is not read here. */
+    bool replaced = n->kind == IRON_NODE_IDENT && hmlen(f->out_assigned) &&
+                    hmget(f->out_assigned, (const Iron_Node *)n) == 1;
+    if (replaced) {
+        if (out) *out = NULL;
+        out = NULL;
     }
     if (out && n->kind == IRON_NODE_IDENT) tell_named(f, state, n);
     if (out) {
@@ -2427,7 +2537,7 @@ static void view_scope_exit(Iron_Flow *flow, void *s, const Iron_Node *scope,
                             const Iron_FlowBinding *locals, int count, Iron_FlowExitKind kind) {
     (void)scope; (void)kind;
     FnCtx *f = iron_flow_ctx(flow);
-    if (f->ctx->live || !f->assigns_view) return;
+    if (f->ctx->live || (!f->assigns_view && !hmlen(f->view_outs))) return;
     bool any = false;
     for (int k = 0; k < count && !any; k++) any = hmgeti(f->source_roots, locals[k].decl) >= 0;
     if (!any) return;
@@ -2584,6 +2694,15 @@ static void check_outer_assigns(FnCtx *f, Iron_Node *lambda) {
     hmfree(o.own);
 }
 
+static bool closure_names_visit(Iron_Visitor *v, Iron_Node *n) {
+    FnCtx *f = v->ctx;
+    if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Node *decl = iron_flow_ident_binding(n).decl;
+        if (var_view_param(decl)) collect_kept(f, decl);
+    }
+    return true;
+}
+
 static void check_flow(FnCtx *f, Iron_Node *root) {
     if (!f->ctx->live) {
         Iron_Visitor subjects = { f, subjects_visit, NULL };
@@ -2597,6 +2716,13 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
     }
     for (ptrdiff_t i = 0; !f->ctx->live && !f->collect && i < arrlen(f->closures); i++)
         check_outer_assigns(f, f->closures[i]);
+    /* A lambda written as an argument may read a view of the function
+     * around it, and its body is read on its own: a `var` view parameter
+     * that a lambda or a spawn of the body names counts as read. */
+    for (ptrdiff_t i = 0; f->collect && i < arrlen(f->closures); i++) {
+        Iron_Visitor names = { f, closure_names_visit, NULL };
+        iron_ast_walk(f->closures[i], &names);
+    }
     if (hmlen(f->changes) || f->result_source || hmlen(f->lambda_sources) || f->assigns_view ||
         f->var_view_params || hmlen(f->view_outs) ||
         (f->ctx->live && hmlen(f->slots))) {
@@ -2633,6 +2759,7 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
     hmfree(f->lambda_sources);
     for (ptrdiff_t i = 0; i < hmlen(f->view_outs); i++) arrfree(f->view_outs[i].value);
     hmfree(f->view_outs);
+    hmfree(f->out_assigned);
     hmfree(f->out_first);
     arrfree(f->batch);
     hmfree(f->bad_returns);
@@ -3001,6 +3128,25 @@ bool iron_view_var_param_keeps(Iron_Program *program, void **memo, const Iron_No
     iron_method_index_free(ctx.methods);
     iron_arena_free(&scratch);
     return keeps;
+}
+
+bool iron_view_var_param_from(Iron_Program *program, const Iron_Node *callee,
+                              const Iron_Node *dst, const Iron_Node *src) {
+    if (!program || !callee || !dst || !src) return true;
+    Iron_Arena scratch = iron_arena_create(4096);
+    ViewCtx ctx = { 0 };
+    ctx.program = program;
+    ctx.arena = &scratch;
+    ctx.quiet = 1;
+    bool known = false;
+    OutPair *pairs = callee_outs(&ctx, callee, &known);
+    bool from = !known;
+    for (ptrdiff_t i = 0; !from && i < arrlen(pairs); i++)
+        from = pairs[i].dst == dst && pairs[i].src == src;
+    free_outs(&ctx);
+    iron_method_index_free(ctx.methods);
+    iron_arena_free(&scratch);
+    return from;
 }
 
 void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena *arena,
