@@ -16,6 +16,12 @@
 #   compile_fail/view_global_*.iron, view_shared_local_*.iron   the same
 #       rule on every build (#2840): no hint, E0377 and nothing else in the
 #       three modes, and an invalid read when --no-borrow-check builds it.
+#   compile_fail/view_element_held_*.iron   the same for a view of
+#       anything, a local, a parameter or a field among them, when the
+#       change runs under a pointer to an element reached through the view
+#       that a call holds (#2821): a later argument, the callee, the
+#       caller that gives one object for the view and for the change, a
+#       method of the library that reads an array where it lies.
 #   borrow_accept/view_read_near_misses.iron, view_route_near_misses.iron,
 #   view_handle_near_misses.iron, view_handle_other_places.iron
 #       accepted in the three modes; each prints its expected output and
@@ -171,9 +177,12 @@ done
 # The same rule on every build (#2840): a view of a global, of a part of
 # one or of a local that a closure shares, read after code that is called
 # changed its source. No hint: E0377 alone in the three modes, and an
-# invalid read when the rule is waived.
+# invalid read when the rule is waived. And the change that runs while a
+# call holds a pointer to an element reached through a view of anything
+# (#2821).
 global=0
-for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view_shared_local_*.iron; do
+for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view_shared_local_*.iron \
+         "${TESTS}"/compile_fail/view_element_held_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" && fail "an error of every build carries no hint: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -192,7 +201,7 @@ for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
     global=$((global + 1))
 done
-[ "${global}" -ge 12 ] || fail "only ${global} fixtures of a view rejected on every build"
+[ "${global}" -ge 20 ] || fail "only ${global} fixtures of a view rejected on every build"
 
 # A pointer to an element reached through a view that is kept after the
 # call it was lent to returned (#2747): E0376 in the three modes, as for
@@ -310,7 +319,11 @@ done
 # value out of storage. The marked calls are E0377 with the checker on
 # and with strict, a plain check accepts the program, and it runs clean
 # in two builds.
-f="${TESTS}/integration/view_global_rounds.iron"
+# view_element_held_near_misses.iron: the same for what #2821 leaves with
+# the checker (a receiver that is read out of a copy), beside the near
+# misses every mode accepts.
+for f in "${TESTS}/integration/view_global_rounds.iron" \
+         "${TESTS}/integration/view_element_held_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 want="$(grep -n '// E0377' "${f}" | cut -d: -f1 | paste -sd' ' -)"
 [ -n "${want}" ] || fail "no marked line: ${f}"
@@ -332,6 +345,7 @@ for flavor in "" "--release"; do
         { cat "${work}/rounds.vg"; fail "memory error, leak or failure at run time (${flavor:-default}, exit ${rc}): ${f}"; }
     cmp -s "${work}/rounds.out" "${f%.iron}.expected" ||
         { diff "${work}/rounds.out" "${f%.iron}.expected"; fail "unexpected output (${flavor:-default}): ${f}"; }
+done
 done
 
 gaps=0

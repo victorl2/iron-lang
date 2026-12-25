@@ -4449,8 +4449,10 @@ no such hold: its index is checked again when the call is made, and the
 call pins it ("An element of a bounded vector given by address", #2483).
 Not held: the
 value of a null-checked optional place given to a pointer parameter
-(#2806), and an element reached through a view, which carries no list to
-pin (#2821). `prog_fuzz.py borrow` with `PF_BORROW_AREAS=operand` draws
+(#2806). An element reached through a view carries no list to pin and is
+not held either: the change under it is E0377 on every build instead
+("A change under a pointer to an element reached through a view", #2821).
+`prog_fuzz.py borrow` with `PF_BORROW_AREAS=operand` draws
 the form (`pointer`: the element of a local or a global list given to a
 `*String` parameter, with the near misses of the call form; an element
 replaced where it lies is read through the pointer and is no break),
@@ -4666,8 +4668,7 @@ Not covered, each the same before the fix: what #2336 lists (an `init`
 called by name, a write through an unchecked pointer); the value of an
 optional given to a pointer parameter (#2806: a pointer argument pins the
 vectors on its way and not the optionals); a pointer to an element kept in
-a binding and read when no call is running (#2848); an element reached
-through a view (#2821); a task that shortens a vector a call of another
+a binding and read when no call is running (#2848); a task that shortens a vector a call of another
 task is using is seen by the task that pinned after an `await` or a
 `parallel` loop, as for an optional (`borrow_accept/thread_bounded_pins`:
 two tasks that each pin elements of a vector of their own, no report
@@ -15276,6 +15277,199 @@ that a default build rejects without their hint. The generated areas
 (`pf_borrow.classify`) build a program that a default build rejects with
 E0377 on a view with the rule waived, and `settle_every_build` requires a
 break to fail at run time there and a near miss never to be rejected.
+
+### A change under a pointer to an element reached through a view (#2821)
+
+`two(v[0], grow(ys))` with `val v = ys.view()` and `func two(p: *Holder,
+n: Int)`: the address of the element is made where the argument is
+written, the later argument grows the list, and the callee reads its
+pointer in the buffer the list gave back. With the list by its name
+(`two(ys[0], grow(ys))`) the list is pinned from the argument to the
+return of the call (#543, #2791, #2767) and the change stops the program.
+A view is a buffer and a length: the hold of the operand
+(`hold_address_place` in `hir_to_lir.c`) and the pin of the call
+(`emit_elem_list`) walk to a list and find none. The checker reported
+E0377 (#2747) where it runs; a default build accepted the program and
+read freed memory, for a view of a local, of a parameter, of a field of
+the receiver or of a local, of a list in an element. For a view of a
+global #2840 had made the report one of every build; the rule of #2840
+stops at what a callee reaches without being given it, and here the list
+is given (`grow(ys)`, `self.more()`, `grows(v[0], ys)`).
+
+The rule of every build that reads the call alone (E0370, the `var`
+parameter rule) does not see it either: it asks whether the view is read
+after the change, and the view was read before, where the address was
+made. `f(grow(ys), v[0])`, `two(v[grow(ys)], 1)` and the two statements
+`grow(ys)`, `two(v[0], 1)` are E0370 on every build for that reason and
+were before.
+
+**The rule.** E0377 on every build when an event changes what a view
+reads while a call holds a pointer to an element reached through that
+view, whatever the view is a view of. "Holds a pointer" is narrower than
+what #2747 calls a borrowed operand (`held_views`): the callee is given
+the address of the place for certain (`view_call_holds` answers 2,
+`held_views` notes the place). That is
+
+- a place whose address is taken for a pointer parameter;
+- a place given to a `var` parameter, of a method called through an
+  interface too (its signature says so);
+- the receiver of a method the code names that is not `readonly`, or
+  that is `readonly` on a `nocopy` value, which is never read out of a
+  copy;
+- the receiver of a method of the library or of an interface, which reads
+  its receiver where it lies (a list, an array of fixed size, a bounded
+  vector, a map, a set, an interface value: `v[1].fa.contains(grow(ys))`
+  compared the Strings of the array in the buffer the list had left),
+  unless the receiver is a String, a Bool or a number;
+- such a place inside a call, a construction, a literal, an enum value,
+  `heap e`, `shared e` or the `copy()` of one of these, whose result
+  carries the pointer.
+
+What may be read out of a copy stays with the checker: the receiver of a
+`readonly` method the code names (`v[1].peek(grow(ys))` runs right in a
+default build, as it does with the list by its name), a value given to a
+parameter that is lent and not copied (#2734), and a String, a Bool or a
+number, which is read out before the arguments run, also where it is a
+part of something that carries the pointer
+(`first(v[1]).note.contains(text(grow(ys)))`) or the receiver behind a
+pointer that came back (`first(v[1]).contains(s)` with a `*String`). "While" is from
+the place where the address is made to the return of the outermost call
+that holds it: the operands evaluated after the element, a callee that is
+an expression, the callee itself. An event that ran before the address
+was made is not under the pointer and stays where it was (E0370 on every
+build when the call shows it, E0377 with the checker otherwise).
+
+**How it is known.** The flow of the views (`view_check.c`) reads the
+body in the order it is evaluated, so it is the flow that knows what runs
+after the address was made. Before the flow, `held_views` notes each
+borrowed place with the outermost call that holds it
+(`FnCtx.lent_places`). When the flow reaches such a place it marks the
+values its view may be that no event has reached (`lend_view`,
+`Fact.lent_to`); an event that reaches a marked value yields a changed
+value that carries the mark (`ask_source` copies the value); when the
+call that holds the place has run, its marks are taken off the values of
+a named view (a view with no name ends there). A call around another
+that holds the view takes its marks over where its own place is reached
+(`lends`): in `two(pick(v[0], v[1]), grow(ys))` the inner call holds
+`v[0]` and returns before `grow` runs, and `two` holds the `v[1]` that
+came back. `read_view` tells the client `under` for a changed value that
+carries a mark; the change the holding call makes itself reaches the
+marked values before the marks come off. `view_is_live` keeps it in the hold (`Hold.under`,
+and a pair that was told without it is told again), and
+`view_reached_unseen` answers yes for such a hold after the two
+exemptions that still stand: a view of a `val` (`place_is_constant`),
+and through `view_every_build` the view of a part of the variable of a
+`for` loop in its round, which the round keeps or pins.
+
+The report of the first walk for the same call (`HOLD_ELEMENT`, "while a
+pointer to one of its elements is in use", the list the view is a view
+of) goes through the labelled door and is promoted by the second walk
+(`view_reported`), as for a view of a global.
+
+A mark can outlive its call on a path that leaves the call between the
+address and the return (none is known in the language as it is). It
+would turn a later E0377 of the checker on the same view into one of
+every build, and never make a report: every report is one the checker
+makes already.
+
+`heap e` and `shared e` were not looked through by `held_views`: the
+hold of #2747 did not see `use(heap Keep(v[0]), grow(ys))`, with the
+checker either (E0376 alone). They hold what `e` holds now. And `copy()`
+was a new value whatever it was called on (`view_call_carries`): the
+copy of a place is, the copy of a value that carries a pointer carries it
+(`use(Keep(v[0]).copy(), grow(ys))`).
+
+**The caller that gives one object twice.** `func run(var a: Crate, var
+b: Crate) { val v = a.hs.view()  two(v[1], b.more()) }` breaks no rule
+by itself; `run(cs[0], cs[0])` gives one object for both, and the rule
+of one thing given twice (E0328) compares plain names. The clash the
+function records for its callers carries the fact (`Clash.under`, from
+the hold of the view and from the hold of the element the first walk
+makes for the list the view is a view of, `element_lists`), and the
+report at the caller goes through the door of every build
+(`report_clash`). With the list by its name (`two(a.hs[1], b.more())`)
+the program stops at the pin.
+
+**Two elements are not told apart.** Places are compared without their
+subscripts (I4), so a view of `cs[0].hs` and a change of `cs[1].hs` are
+one place, and `run(cs[0], cs[1])` gives one place for both parameters:
+E0377 on every build, though those two programs run right (#3002). An
+exemption for two whole numbers that differ was written and taken out:
+`reverse()` or `insert(0, ..)` of the outer list between the view and
+the change moves the elements without a change of `cs[..].hs`, so
+`cs[1]` is then what the view looks at, and at a caller the first clash
+of a callee stood for a second one (`run(cs[0], cs[1], cs[0])`). Both
+read freed memory in a default build. Telling elements apart needs the
+places of a view to follow such moves; until then nothing is told apart.
+
+**What it rejects that runs right.** Nothing the checker does not reject
+already. Of those, in a default build: `two(v[0].subs[1], grow(ys))`
+(the pointer is into the inner list, whose buffer stays where it is when
+the outer list grows; by its name every list on the way is pinned and
+the program stops), and a callee that changes the list and does not read
+its pointer afterwards (by name: stopped at the pin). Left as they were:
+an element replaced where it lies under the pointer (`l[1] = Holder(7)`,
+accepted in every mode: the callee reads the new element), a change of a
+list that is on the way after the view (`two(v[0].subs[1],
+grow(ys[0].subs))`: `subs` is a list and is pinned, the program stops),
+a view of a list inside an element when the outer list grows
+(`val v = ys[0].subs.view()`, `two(v[1], grow(ys))`: runs right,
+rejected by the rule of the operands with the checker only).
+
+**Not closed here** (each reads freed memory or a wrong value in a
+default build through a view, and is its own cause): the view itself
+read after the change, with no address held, in a function whose caller
+gives one object twice (`run(cs[0], cs[0])` with `b.more()` and then
+`v[1].note` in `run`: the rule of one thing given twice compares names,
+#3001); a pointer that
+outlives the call it was lent to (E0376 with the checker; by its name
+the pointer is stamped and the read stops, through a view it is not),
+which is also what a `match` or a `try` used as an argument becomes
+(#2998); an operand that the rule of the operands reports with the
+checker and nothing keeps through a view (an interface value replaced
+where it lies under a `readonly` receiver, a subscript whose index
+changes the list: `v[1].fa[grow(ys)]`, #2999); an element of a bounded
+vector reached through a view of the list around it, shifted by `remove`
+under the pointer (E0330 by its name, #3000).
+
+**Tests.** `tests/integration/view_element_held/matrix.py` writes 1,799
+programs: what the view is a view of (a local, a `var` parameter, a
+field of the receiver, a field of a local, a list in an element, a
+global, a field of a `var` parameter changed through another that the
+caller gives the same object for) by the view (bound, a slice,
+writable, writable with no name) by
+how the element is given (`*T`, `?*T`, a field of it, through a function
+that returns the pointer, a method, a lambda, a function value, the
+receiver, a `var` parameter, a `var` parameter of a method called
+through an interface, the second of two elements of which an
+inner call holds the first, an object that keeps the pointer under
+`heap`, under `shared` and copied, an array of fixed size as the
+receiver of a method of the library, and the four receivers that are
+read out of a copy) by what runs under the pointer (a later
+argument that grows, clears, pops, replaces, the growth in another call,
+a method of the owner, the callee) and two near misses. Every change is
+E0377 in the three modes and, built with `--no-borrow-check`, makes an
+invalid read or prints the wrong String; every near miss is accepted and
+runs clean under valgrind; a receiver that is read out of a copy is
+accepted by a plain check and runs right whatever runs beside it. With
+the compiler from before the change 971 of the 1,799 are accepted by a
+plain check, and each of those fails that
+way in a default build (`--expect-open`), but the 12 where a `pop` lets
+go of the Strings of an array and the String of the argument takes their
+place in the heap. The suite runs one program in
+seven (`test_view_element_held_matrix`). `compile_fail/
+view_element_held_*.iron` are the two programs of the issue (a local
+list and a field, grown by a later argument), the callee that is given
+the list, the receiver through a writable view, the caller that gives
+one object twice, the array as a receiver, the `nocopy` receiver of a
+`readonly` method and the `var` parameter of an interface method;
+`borrow_view_read_memcheck.sh` requires E0377 alone in the three modes
+and an invalid read without the rule.
+`tests/integration/view_element_held_near_misses.iron` is what the rule
+leaves alone: accepted by a plain check, clean under valgrind in two
+builds, E0377 with the checker at its marked lines. `compile_fail/view_carried_element_*.iron` are the
+pointer an inner call returns and the keeper made with `heap` (E0376
+beside it with the checker).
 
 ### Globals of a library in its consumers (#1612)
 

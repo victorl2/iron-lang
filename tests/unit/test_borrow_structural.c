@@ -1261,6 +1261,49 @@ void test_view_near_misses(void) {
                           "    for x in m {\n        m[0] = x\n    }\n}\n");
 }
 
+/* ── A change under a pointer to an element reached through a view (#2821) ─ */
+
+#define LENT                                                                 \
+    "func lgrow(var l: [Int]) -> Int {\n"                                    \
+    "    l.push(4)\n"                                                        \
+    "    return 1\n"                                                         \
+    "}\n"                                                                    \
+    "func lnone() -> Int {\n"                                                \
+    "    return 1\n"                                                         \
+    "}\n"                                                                    \
+    "func ltake(p: *Int, n: Int) {\n"                                        \
+    "}\n"                                                                    \
+    "func lfirst(n: Int, p: *Int) {\n"                                       \
+    "}\n"                                                                    \
+    "func lgrows(p: *Int, var l: [Int]) {\n"                                 \
+    "    l.push(4)\n"                                                        \
+    "}\n"
+
+void test_change_under_a_pointer_through_a_view_of_a_local(void) {
+    /* A view carries no list to pin: an error of every build, whatever it
+     * is a view of. The later argument, and the growth inside another
+     * call. */
+    const char *later = "cannot call `lgrow`, which adds to or removes from `ys`, while a view "
+                        "of it is in use";
+    expect_b3_always(LENT "func f() {\n    var ys = [1, 2, 3]\n    val v = ys.view()\n"
+                          "    ltake(v[0], lgrow(ys))\n}\n", later);
+    expect_b3_always(LENT "func f(var ys: [Int]) {\n    val v = ys.view()\n"
+                          "    ltake(v[0], lnone() + lgrow(ys))\n}\n", later);
+    /* The callee that is given the list. */
+    expect_b3_always(LENT "func f() {\n    var ys = [1, 2, 3]\n    val v = ys.view()\n"
+                          "    lgrows(v[0], ys)\n}\n",
+                     "cannot call `lgrows`, which changes list `ys`, while a pointer to one of "
+                     "its elements is in use");
+    /* Near misses: nothing is changed, another list is, and the call that
+     * held the pointer has returned when the list grows. */
+    expect_verified(LENT "func f() {\n    var ys = [1, 2, 3]\n    val v = ys.view()\n"
+                         "    ltake(v[0], lnone())\n}\n");
+    expect_verified(LENT "func f() {\n    var ys = [1, 2, 3]\n    var zs = [1, 2, 3]\n"
+                         "    val v = ys.view()\n    ltake(v[0], lgrow(zs))\n}\n");
+    expect_verified(LENT "func f() {\n    var ys = [1, 2, 3]\n    val v = ys.view()\n"
+                         "    ltake(v[0], 1)\n    lgrow(ys)\n}\n");
+}
+
 /* ── A view is held until it is last read (#2228) ────────────────────────── */
 
 void test_view_read_after_a_callee_changed_its_list(void) {
@@ -1433,6 +1476,7 @@ int main(void) {
     RUN_TEST(test_loop_over_a_view_holds_the_list);
     RUN_TEST(test_callee_loops_over_the_view_it_is_given);
     RUN_TEST(test_view_near_misses);
+    RUN_TEST(test_change_under_a_pointer_through_a_view_of_a_local);
     RUN_TEST(test_view_read_after_a_callee_changed_its_list);
     RUN_TEST(test_view_behind_a_handle_read_out_of_a_field);
     RUN_TEST(test_function_given_by_name_changes_behind_its_handle_parameter);

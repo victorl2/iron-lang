@@ -319,6 +319,11 @@ typedef struct Fact {
     /* iron_flow_arena_depth() of the arena it is in (fact_new); 0 too for
      * one that is in no arena of the flow. See view_rehome(). */
     int home;
+    /* For the other reader: the call that has taken the address of an
+     * element reached through this value, or been lent one, and has not
+     * returned (lend_view, #2821). An event that reaches the value now
+     * runs under a pointer into what the view reads, which nothing pins. */
+    const Iron_Node *lent_to;
 } Fact;
 
 typedef struct { const Iron_Node *origin, *call; Iron_Span at; } ThroughTold;
@@ -389,6 +394,11 @@ typedef struct {
     struct { const Iron_Node *key; bool value; } *kept;
     /* The call whose borrowed element is being read (view_expr). */
     const Iron_Node *holder;
+    /* For the other reader: a place reached through a view that a call
+     * borrows until it returns (held_views) -> the outermost such call.
+     * `marking` is that call while the places are collected. */
+    struct { const Iron_Node *key; const Iron_Node *value; } *lent_places;
+    const Iron_Node *marking;
     /* The views a change through a view was reported for, with the line
      * of the change (read_view). */
     ThroughTold *through_told;
@@ -970,6 +980,10 @@ static bool carries_pointer(const Iron_Type *t, int depth) {
  *   - a list or tuple literal and an enum value written as the operand,
  *     which hold what their elements hold (`take([v[0], v[1]])`).
  * Appended to `out` (stb_ds). */
+static bool span_within(Iron_Span in, Iron_Span out);
+static void held_views_of(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_Node *place,
+                          bool taken, Iron_Node ***out, int depth);
+
 static void held_views(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_Node ***out,
                        int depth) {
     const Iron_ViewLive *live = f->ctx->live;
@@ -981,7 +995,35 @@ static void held_views(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_Node 
         place = ((Iron_UnaryExpr *)place)->operand;
         taken = true;
     }
+    /* `heap e` and `shared e` hold what `e` holds (`use(heap Keep(v[0]))`). */
+    while (place && (place->kind == IRON_NODE_HEAP || place->kind == IRON_NODE_RC))
+        place = place->kind == IRON_NODE_HEAP ? ((Iron_HeapExpr *)place)->inner
+                                              : ((Iron_RcExpr *)place)->inner;
     if (!place) return;
+    /* A String or a number that is not given by address is read out of
+     * what holds the pointer before anything else runs
+     * (`first(v[0]).note.contains(text(grow(xs)))`): the views are held
+     * for the checker as they were, and no place is noted (#2821). */
+    const Iron_Node *marking = f->marking;
+    if (marking && depth == 0 && !taken) {
+        const Iron_Type *ot = expr_type(operand);
+        int how = live->holds(live->ctx, call, operand);
+        /* (A receiver that is a pointer is read through: `first(v[0])
+         * .contains(s)` with a `*String`. A pointer that is an argument
+         * is the pointer.) */
+        if (how == 1 && ot && ot->kind == IRON_TYPE_PTR) ot = ot->ptr.pointee;
+        if (ot && (ot->kind == IRON_TYPE_STRING || ot->kind == IRON_TYPE_BOOL ||
+                   iron_type_is_numeric(ot)) &&
+            how != 2)
+            f->marking = NULL;
+    }
+    held_views_of(f, call, operand, place, taken, out, depth);
+    f->marking = marking;
+}
+
+static void held_views_of(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_Node *place,
+                          bool taken, Iron_Node ***out, int depth) {
+    const Iron_ViewLive *live = f->ctx->live;
     /* A part of the result of a call, or of a literal, is what the whole
      * holds. */
     Iron_Node *root = place;
@@ -1023,7 +1065,15 @@ static void held_views(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_Node 
     if (!view) return;
     /* (An element of a literal that is read by value is a copy: it is no
      * operand of `call`, and the client says no.) */
-    if (!taken && !live->holds(live->ctx, call, operand)) return;
+    int how = taken ? 2 : live->holds(live->ctx, call, operand);
+    if (!how) return;
+    if (f->marking && how == 2) {
+        /* The outermost call that holds it: the pointer lives until that
+         * one has run (`use(first(v[0]), grow())`). */
+        ptrdiff_t at = hmgeti(f->lent_places, (const Iron_Node *)place);
+        if (at < 0 || span_within(f->lent_places[at].value->span, f->marking->span))
+            hmput(f->lent_places, (const Iron_Node *)place, f->marking);
+    }
     for (ptrdiff_t i = 0; i < arrlen(*out); i++)
         if ((*out)[i] == view) return;
     arrput(*out, view);
@@ -1305,7 +1355,9 @@ static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
          n->kind == IRON_NODE_CONSTRUCT)) {
         Iron_Node **args, *receiver, **views = NULL;
         int count = call_operands(n, &args, &receiver);
+        f->marking = n;
         for (int i = -1; i < count; i++) held_views(f, n, i < 0 ? receiver : args[i], &views, 0);
+        f->marking = NULL;
         for (ptrdiff_t i = 0; i < arrlen(views); i++)
             if (views[i]->kind != IRON_NODE_IDENT) hmput(f->kept, views[i], true);
         arrfree(views);
@@ -1338,6 +1390,7 @@ static Fact **slot(FnCtx *f, Fact **state, const Iron_Node *n) {
 
 static bool same_fact(const Fact *p, const Fact *fact) {
     return p->origin == fact->origin && p->change == fact->change && p->part == fact->part &&
+           p->lent_to == fact->lent_to &&
            p->source.depth == fact->source.depth &&
            iron_flow_place_is_prefix(&p->source, &fact->source);
 }
@@ -1485,6 +1538,43 @@ static bool span_within(Iron_Span in, Iron_Span out) {
     return in.end_line < out.end_line || (in.end_line == out.end_line && in.end_col <= out.end_col);
 }
 
+/* For the other reader (#2821). `to` set: the call `to` takes the address
+ * of an element reached through the view whose values are `set`, or is
+ * lent one, here: the values no event has reached are marked, and those a
+ * call inside this one holds are held by this one from here; a call
+ * around this one that holds them already keeps them. `to` NULL: the call `from` has
+ * returned, and its marks are taken off. Sets are immutable and the
+ * values no event has reached stay at the front, so the set is copied in
+ * its order. */
+static bool lends(const Fact *p, const Iron_Node *from, const Iron_Node *to) {
+    if (!to) return p->lent_to == from;
+    if (!p->lent_to) return !p->change;
+    /* A call inside `to` holds it: `to` returns after that one, and takes
+     * the mark over (`two(pick(v[0], v[1]), grow())`, where `pick` holds
+     * `v[0]` and `two` the `v[1]` it was returned). */
+    return p->lent_to != to && span_within(p->lent_to->span, to->span);
+}
+
+static void lend_view(Iron_Flow *flow, Fact **set, const Iron_Node *from, const Iron_Node *to) {
+    if (!set) return;
+    bool any = false;
+    for (Fact *p = *set; p && !any; p = p->next) any = lends(p, from, to);
+    if (!any) return;
+    Fact *head = NULL, **tail = &head;
+    for (Fact *p = *set; p; p = p->next) {
+        Fact copy = *p;
+        if (lends(p, from, to)) copy.lent_to = to;
+        bool have = false;
+        for (Fact *q = head; q && !have; q = q->next) have = same_fact(q, &copy);
+        if (have) continue;
+        Fact *q = fact_new(flow, &copy);
+        q->next = NULL;
+        *tail = q;
+        tail = &q->next;
+    }
+    *set = head;
+}
+
 static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
     if (!value || !iron_flow_final(flow)) return;
     FnCtx *f = iron_flow_ctx(flow);
@@ -1493,7 +1583,7 @@ static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
         if (!c || c->reported) continue;
         if (f->ctx->live) {
             f->ctx->live->live(f->ctx->live->ctx, c->site, p->origin, p->part,
-                               c->site == f->holder);
+                               c->site == f->holder, p->lent_to != NULL);
             continue;
         }
         char msg[320];
@@ -1934,6 +2024,18 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
     if (n->kind == IRON_NODE_AWAIT) await_runs(flow, s, n);
     Fact **state = s, **out = slot(f, state, n);
     Fact *result = NULL;
+    if (hmlen(f->lent_places)) {
+        /* The address of this place is made now, for a call that holds it
+         * until it returns: what runs from here to that return runs under
+         * the pointer (the operands written after it, the callee). */
+        ptrdiff_t at = hmgeti(f->lent_places, (const Iron_Node *)n);
+        Change steps = { 0 };
+        Iron_Node *view = at >= 0 ? place_through_view(n, &steps) : NULL;
+        if (view)
+            lend_view(flow, slot(f, state, view->kind == IRON_NODE_IDENT
+                                               ? iron_flow_ident_binding(view).decl : view),
+                      NULL, f->lent_places[at].value);
+    }
     if (out && n->kind == IRON_NODE_IDENT) tell_named(f, state, n);
     if (out) {
         Iron_Node *parent = place_parent(n);
@@ -2057,6 +2159,7 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
             read_view(flow, value, n);
             f->holder = NULL;
             if (!named) *value = NULL;
+            else lend_view(flow, value, n, NULL);
         }
         arrfree(views);
     }
@@ -2542,6 +2645,7 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
     hmfree(f->changes);
     hmfree(f->slots);
     hmfree(f->kept);
+    hmfree(f->lent_places);
     arrfree(f->closures);
     arrfree(f->through_told);
     arrfree(f->await_read);

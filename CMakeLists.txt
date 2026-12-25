@@ -5649,6 +5649,20 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_pointer_operand_held_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "pointer_operand_held_matrix (OK|SKIPPED)")
+        # A change under a pointer to an element reached through a view is
+        # E0377 on every build (#2821): what the view is a view of by how
+        # the element is reached, how it is given and what runs under the
+        # pointer. A change is rejected in the three modes; a near miss is
+        # accepted and runs clean under valgrind. One program in seven
+        # here; the whole matrix with --prove (each rejected program built
+        # with --no-borrow-check reads freed memory or prints a wrong
+        # value) when the rule of the views changes.
+        add_test(NAME test_view_element_held_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/view_element_held/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_element_held_matrix -j 4 --stride 7 --prove)
+        set_tests_properties(test_view_element_held_matrix PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "view_element_held_matrix (OK|SKIPPED)")
         # A value lent beside the place it lies in, given by address (#2542).
         add_test(NAME test_operand_beside_address_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/operand_beside_address/matrix.py

@@ -1,0 +1,48 @@
+-- #2821: what the rule of a change under a pointer to an element reached
+-- through a view leaves alone. Accepted by a plain check, and a default
+-- build runs right: nothing here reads an element in the buffer a list
+-- has left. The marked lines are E0377 with the checker, which holds a
+-- receiver whatever reads it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    var n: Int
+    init(i: Int) {
+        self.note = name(i + 10)
+        self.n = i
+    }
+    readonly func peek(k: Int) -> Int { return self.note.len() + k }
+}
+func two(p: *Holder, n: Int) { println(p.note.upper()) }
+func first(p: *Holder) -> *Holder { return p }
+func grl(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func set1(var l: [Holder]) -> Int {
+    l[1] = Holder(7)
+    return 1
+}
+func none() -> Int { return 1 }
+func text(n: Int) -> String { return "number 12" }
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    var zs: [Holder] = [Holder(3)]
+    -- nothing is changed, and another list is
+    val v = ys.view()
+    two(v[1], none())
+    two(v[1], grl(zs))
+    -- the element is replaced where it lies: the callee reads the new one
+    two(v[1], set1(ys))
+    -- the receiver of a `readonly` method and of a method of String is
+    -- read out of a copy before the argument runs
+    val w = ys.view()
+    println("{w[1].peek(grl(ys))}")   // E0377
+    val x = ys.view()
+    if x[0].note.contains(text(grl(ys))) { println("no") } else { println("read out first") }   // E0377
+    -- the call that held the pointer has returned when the list grows
+    val y = ys.view()
+    two(y[0], 1)
+    grl(ys)
+    println("end")
+}

@@ -1,0 +1,31 @@
+-- #2821: an element reached through a writable view is given to a `var`
+-- parameter of a method called through an interface, and the argument
+-- after it grows the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    var n: Int
+    init(i: Int) {
+        self.note = name(i + 10)
+        self.n = i
+    }
+}
+interface Sink { func sink(var h: Holder, n: Int) }
+object Drain impl Sink {
+    var k: Int
+    init(k: Int) { self.k = k }
+    func sink(var h: Holder, n: Int) {
+        h.n = h.n + n
+        println(h.note.upper())
+    }
+}
+func grl(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    var v = ys.view_mut()
+    var k: Sink = Drain(1)
+    k.sink(v[1], grl(ys))
+}

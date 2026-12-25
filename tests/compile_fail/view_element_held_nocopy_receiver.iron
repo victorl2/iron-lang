@@ -1,0 +1,18 @@
+-- #2821: the receiver of a `readonly` method is read out of a copy, but a
+-- `nocopy` value is never copied: the method reads the element where it
+-- lies while its argument grows the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+    readonly func show(k: Int) -> String { return self.note.upper() }
+}
+func grl(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    val v = ys.view()
+    println(v[1].show(grl(ys)))
+}
