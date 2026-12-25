@@ -60,6 +60,40 @@ func describe(s: Shape) -> String {
     }
 }
 
+// The match leaves through `return`: the subject is released on the way.
+func early(i: Int) -> String {
+    match [Shape.Sq(i, name(i)), Shape.Circle(name(i))][i % 2] {
+        Shape.Circle(s) -> { return s }
+        Shape.Sq(n, s) -> { return "{n} {s}" }
+    }
+}
+
+func in_generic[T](x: T) -> Int {
+    match [Shape.Sq(1, name(1)), Shape.Sq(2, name(2))][1] {
+        Shape.Sq(n, s) -> { return n + s.len() }
+        Shape.Circle(_) -> { return 0 }
+    }
+}
+
+// A type match on a temporary that leaves through `continue`, `break` and
+// `return`: the lamp goes off before the next line each time.
+func lamps() -> Int {
+    var n = 0
+    for i in range(4) {
+        match lamp(i) {
+            Lamp(l) -> {
+                if i == 1 { continue }
+                if i == 2 { break }
+                n += l.n + 10
+            }
+        }
+        println("round {i}")
+    }
+    match lamp(8) {
+        Lamp(l) -> { return n + l.n }
+    }
+}
+
 func main() {
     match [Shape.Sq(11, name(11)), Shape.Sq(22, name(22))][1] {
         Shape.Circle(s) -> println(s)
@@ -89,5 +123,30 @@ func main() {
     match lamp(4) {
         Lamp(l) -> println("lamp {l.n} on")
     }
-    println("after the lamp")
+    println("after the lamp")    match [[Shape.Sq(12, name(12)), Shape.Sq(13, name(13))], [Shape.Circle(name(14))]][0][1] {
+        Shape.Circle(s) -> println(s)
+        Shape.Sq(n, s) -> println("{n} {s}")
+    }
+    val kept = [Shape.Sq(15, name(15)), Shape.Sq(16, name(16))]
+    match [kept[0], kept[1]][1] {
+        Shape.Circle(s) -> println(s)
+        Shape.Sq(n, s) -> println("{n} {s}")
+    }
+    match kept[0] {
+        Shape.Circle(s) -> println(s)
+        Shape.Sq(n, s) -> println("{n} {s}")
+    }
+    println("{early(0)} / {early(1)} / {in_generic(1)}")
+    var total = 0
+    for i in range(4) {
+        match [Shape.Sq(i, name(i)), Shape.Circle(name(i))][i % 2] {
+            Shape.Sq(n, s) -> {
+                if n == 2 { break }
+                total += s.len()
+            }
+            Shape.Circle(_) -> { continue }
+        }
+    }
+    println("{total}")
+    println("{lamps()}")
 }
