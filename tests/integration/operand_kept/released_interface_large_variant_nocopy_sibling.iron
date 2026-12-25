@@ -1,0 +1,82 @@
+-- #2891: the implementor that is lent has a part with a `drop` block and
+-- lies behind a pointer, and another implementor of the interface holds an
+-- object declared `nocopy` (`Tag`, constructed). The interface was left
+-- where it was for every implementor then, with no guard on the cell: the
+-- part was replaced under the callee, its `drop` block ran and the callee
+-- read the new part. The callee reads a copy of the cell of `Wide`, and
+-- the cell is guarded as it is without a `Tag`
+-- (released_interface_large_variant_drop_part).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+}
+object Part {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = name(n)
+    }
+    drop { println("drop part {self.n}") }
+}
+interface Shape {
+    readonly func size() -> Int
+    func rename(s: String)
+    func renew(i: Int)
+}
+object Tag impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func size() -> Int { return self.tok.read() }
+    func rename(s: String) { self.tok = Token(s.len()) }
+    func renew(i: Int) { self.tok = Token(i) }
+}
+object Wide impl Shape {
+    var tag: String
+    var p: Part
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var j: Int
+    var k: Int
+    var l: Int
+    var m: Int
+    init(s: String) {
+        self.tag = s
+        self.p = Part(7)
+        self.a = 0
+        self.b = 0
+        self.c = 0
+        self.d = 0
+        self.e = 0
+        self.f = 0
+        self.g = 0
+        self.h = 0
+        self.j = 0
+        self.k = 0
+        self.l = 0
+        self.m = 0
+    }
+    readonly func size() -> Int { return self.tag.len() * 1000 + self.p.s.len() }
+    func rename(s: String) { self.tag = s }
+    func renew(i: Int) { self.p = Part(i) }
+}
+func go(a: Shape, f: func() -> Void) -> Int {
+    f()
+    return a.size()
+}
+func main() {
+    var sh: Shape = Wide(name(1))
+    val t: Shape = Tag(3)
+    println("{go(sh, func() { sh.rename(name(10)) })} now {sh.size()} {t.size()}")
+    println("before")
+    println("{go(sh, func() { sh.renew(1000) })}")
+    println("not reached")
+}

@@ -48,7 +48,11 @@ builds each in the default mode and runs it under valgrind. A program
     while a for loop is reading the element it is in", #2539) where the
     change moves or gives away the buffer of a builder the variable of the
     round under way has in its bytes: the builder is added to past its
-    capacity, given room, or finished, or
+    capacity, given room, or finished; where the builder is in an
+    implementor of an interface value in the element, by "an object that
+    is in use was changed" as the method that changes the implementor is
+    entered (#2891: the implementor holds an object declared `nocopy` and
+    is not copied for the round), or
   - is stopped by the guard of the round ("an element that a for loop is
     reading was released", #2382) where the change would run the `drop`
     block of an object the variable is reading: the element of the round
@@ -85,6 +89,10 @@ TAKEN = 'take() of a value that is in use'
 GUARD = 'an element that a for loop is reading was released'
 # The buffer of a builder in the element is pinned for the round (#2539).
 BUILDER = 'StringBuilder changed while a for loop is reading the element it is in'
+# An implementor of an interface value in the element that holds an object
+# declared `nocopy` (a builder) is recorded for the round, and a method
+# that changes it where the element keeps it stops the program (#2891).
+NOCOPY = 'an object that is in use was changed'
 
 
 def name_len(i):
@@ -105,6 +113,9 @@ def name_len(i):
 # its new token and its old number.
 # 'bstop' the pin of a builder's buffer stops the program when the element
 # is that of the round under way, and is 'part' when it is another.
+# 'nstop' the same where the builder is in an implementor of an interface
+# value: the method that changes the implementor stops the program as it
+# is entered (#2891), before the builder grows.
 # The reads of the kinds of #2326 go through the bytes of each String
 # (`upper()`), so a String that was freed is a memory error under valgrind
 # and not only a wrong value: `len()` reads the value alone.
@@ -777,7 +788,7 @@ object Out {
 }
 var spare_sink: Sink = Count()
 ''', 'Out', 'Out({i})', 'x.s.size() + x.n', lambda i: name_len(i) * 1000 + i,
-             {'grow': ('for k in range(40) {{ {at}.s.write(name({v})) }}', 'bstop')}),
+             {'grow': ('for k in range(40) {{ {at}.s.write(name({v})) }}', 'nstop')}),
     # A part in an array of fixed size replaced with `set` as with an
     # index (#2373): an interface value, and an object with a `drop`
     # block, whose block the guard of the round keeps from running under
@@ -963,10 +974,11 @@ def expected(kind, change, target, exit_, place='self', container='list'):
         if target == 'own' or (target == 'next' and container != 'list'):
             return GUARD
         effect = 'new' if effect == 'guard' else 'tok'
-    if effect == 'bstop':
+    if effect in ('bstop', 'nstop'):
         # the pin is on the buffer the variable of the round under way reads
+        # (the record on the implementor that holds it, 'nstop')
         if target == 'own':
-            return BUILDER
+            return BUILDER if effect == 'bstop' else NOCOPY
         effect = 'part'
     if effect == 'stop':
         # the pin is on what the variable of the round under way reads
@@ -1101,9 +1113,9 @@ def run_one(ironc, work, case, expect_unkept):
     elif want is None:
         if not (p.returncode in (134, -6) and (TAKEN if change == 'take' else PIN) in p.stderr):
             bad = f'expected the pin to stop it (exit {p.returncode}):\n{p.stdout[-300:]}{p.stderr[:600]}'
-    elif want == BUILDER:
-        if not (p.returncode in (134, -6) and BUILDER in p.stderr):
-            bad = f'expected the pin of the builder to stop it (exit {p.returncode}):\n{p.stdout[-300:]}{p.stderr[:600]}'
+    elif want in (BUILDER, NOCOPY):
+        if not (p.returncode in (134, -6) and want in p.stderr):
+            bad = f'expected "{want}" (exit {p.returncode}):\n{p.stdout[-300:]}{p.stderr[:600]}'
     elif want == GUARD:
         # stopped before the `drop` block ran: nothing was printed after it
         if not (p.returncode in (134, -6) and GUARD in p.stderr and 'drops' not in p.stdout):
@@ -1113,7 +1125,7 @@ def run_one(ironc, work, case, expect_unkept):
     elif p.stdout.split('\n')[:-1] != want:
         bad = f'printed {p.stdout.splitlines()} expected {want}'
     if bad is None:
-        return tag, 'stop' if want is None or want == BUILDER else 'guard' if want == GUARD else 'ok', ''
+        return tag, 'stop' if want is None or want in (BUILDER, NOCOPY) else 'guard' if want == GUARD else 'ok', ''
     return (tag, 'unkept', bad) if expect_unkept else (tag, 'fail', bad)
 
 

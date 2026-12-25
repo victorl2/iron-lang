@@ -516,6 +516,46 @@ void   iron_lent_guard(const void *key, const void *addr, size_t size);
  * its implementor, which an operation or a round of a `for` loop reads a
  * copy of: any byte of it counts, also when the part is all of it. */
 void   iron_lent_guard_object(const void *key, const void *addr, size_t size);
+/* The cell of a large implementor that an operation or a round reads a
+ * copy of (`<Iface>_lent_take`, #2891), when the implementor is or holds
+ * such a part. The copy is the bytes of the cell: it keeps a String, a
+ * handle, a list by what it owns, a lock and a channel by a count, and
+ * runs no `drop` block. The cell is guarded as the bytes of a small
+ * variant are, by the copy (`key`) until `_lent_untake` frees it: with
+ * `how` IRON_LENT_CELL_OPERATION as by the hold of an operation (every
+ * release of such a part there counts, iron_lent_guard), with
+ * IRON_LENT_CELL_ROUND as by the guard of a round (only a release that
+ * runs a `drop` block, iron_lent_guard_round). Any byte of the cell
+ * counts, as for an object a list keeps (iron_lent_guard_object): the
+ * implementor can be all of its only field, and the cell is released
+ * whole by the drop of its interface value, which is parked where a hold
+ * is on its place (the drop then runs when the hold ends, after the copy
+ * is freed) and otherwise would run the `drop` block under the copy. With
+ * IRON_LENT_CELL_LOOP the cell was copied by a loop over an array of fixed
+ * size or a bounded vector that guards its elements where the array lies
+ * (iron_lent_guard_span, #2398), and is guarded as those are: like a
+ * round, from the start of the loop until the round of its element has
+ * read its variable for the last time. `owner` is the interface value in
+ * the loop's copy that was pointed at the copy of the cell; at the start
+ * of the round of an element, IRON_LENT_GUARD_CELLS_NEXT hands the guards
+ * of the cells owned from the bytes of that element in the loop's copy
+ * (and from the copies of those cells) to the key of the round, or ends
+ * them where the round keeps no guard, as iron_lent_guard_span_next does
+ * for the element itself. With IRON_LENT_CELL_NONE nothing is guarded: the
+ * copy of a loop that does not guard its elements (#2136). */
+#define IRON_LENT_CELL_OPERATION 0
+#define IRON_LENT_CELL_ROUND     1
+#define IRON_LENT_CELL_NONE      2
+#define IRON_LENT_CELL_LOOP      3
+void   iron_lent_guard_cell(const void *key, const void *addr, size_t size, int how,
+                            const void *owner);
+void   iron_lent_guard_cells_next(const void *element, size_t size, const void *key);
+#define IRON_LENT_GUARD_CELLS_NEXT(element, size, key)                              \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_guard_cells_next((const void *)(element), (size_t)(size),     \
+                                       (const void *)(key));                        \
+    } while (0)
 /* An object declared `nocopy` that is changed where it is (#2391). An
  * operation that was lent an interface value reads a copy of its bytes.
  * When the value is or holds an object declared `nocopy`, the copy is a

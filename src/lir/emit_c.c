@@ -3703,6 +3703,32 @@ static bool emit_lent_param_part(IronLIR_Func *fn, IronLIR_ValueId vid) {
 /* The `$loop_guard(array, span[, held])` call of `fn` that `slot` belongs to
  * (hir_to_lir.c, loop_guard_start, #2398): `slot` is its span, or the key
  * a `$loop_guard_skip(span, index, key)` gives a round. NULL: none. */
+static IronLIR_Instr *emit_loop_guard_of(IronLIR_Func *fn, IronLIR_ValueId slot);
+
+/* Whether the loop whose copy of its array is the slot `copy` guards the
+ * elements where the array lies (`$loop_guard(array, span, copy)`), and
+ * the guard writes something (an element holds an object with a `drop`
+ * block): the cells the loop copies are then guarded with it (#2891). */
+static bool emit_loop_copy_guarded(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId copy) {
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 3 ||
+                in->call.args[2] != copy)
+                continue;
+            IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+            if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
+                strcmp(ref->func_ref.func_name, "$loop_guard") != 0)
+                continue;
+            Iron_Type *lt = emit_get_value_type(fn, in->call.args[0]);
+            return lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
+                   emit_type_drop_part(ctx, lt->array.elem);
+        }
+    }
+    return false;
+}
+
 static IronLIR_Instr *emit_loop_guard_of(IronLIR_Func *fn, IronLIR_ValueId slot) {
     for (int pass = 0; pass < 2; pass++)
         for (int bi = 0; bi < fn->block_count; bi++) {
@@ -8755,7 +8781,17 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* For the round of a `for` loop (keep_for_round) a map or
                  * a set is pinned by its storage alone. */
                 ctx->lent_storage = strstr(gname, "_round") != NULL;
+                /* The cell of an interface value that is taken is guarded
+                 * as the bytes of the place: by the guard of an operation
+                 * (`$lent_guard`, #2390), or by that of a round, which
+                 * counts only a release that runs a `drop` block (#2382,
+                 * #2891). */
+                /* (The copy of an array a loop owns is kept this way only
+                 * for an element that holds no interface value, #2136:
+                 * nothing is taken there.) */
+                ctx->lent_take_how = ctx->lent_storage ? "IRON_LENT_CELL_ROUND" : "IRON_LENT_CELL_OPERATION";
                 emit_lent_value(ctx, &walk, kt, "(*_lent)", gname[6] == 'p', take);
+                ctx->lent_take_how = NULL;
                 ctx->lent_storage = false;
                 if (walk.len > 0) {
                     emit_indent(sb, ind);
@@ -8808,6 +8844,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* A map or a set is pinned by its storage alone, as for the
                  * round of a loop over a list. */
                 ctx->lent_storage = true;
+                /* The cell the loop takes a copy of is guarded as the
+                 * elements are where the array keeps them (#2891): by the
+                 * guard of the loop and of its rounds where the loop has
+                 * one (`$loop_guard` with this slot, #2398: the round of
+                 * an element takes the guard over,
+                 * IRON_LENT_GUARD_CELLS_NEXT below), and not at all where
+                 * it has none, and what a round replaces there runs its
+                 * `drop` block when it is replaced (#2136). */
+                ctx->lent_take_how = emit_loop_copy_guarded(ctx, fn, ka) ? "IRON_LENT_CELL_LOOP"
+                                                                          : "IRON_LENT_CELL_NONE";
                 /* An interface value in an element that can lie behind a
                  * pointer is pointed at a copy of its cell (`_lent_take`,
                  * #2088): every round reads its element out of the slot,
@@ -8820,6 +8866,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 else
                     emit_lent_value(ctx, &walk, kt->array.elem, "(*_lent).data[_at]", false, true);
                 ctx->lent_storage = false;
+                ctx->lent_take_how = NULL;
                 if (walk.len > 0) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "{ %s *_lent = (%s *)", ktc, ktc);
@@ -9497,6 +9544,32 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     else
                         iron_strbuf_appendf(sb, "NULL");
                     iron_strbuf_appendf(sb, ");\n");
+                    /* The cells the loop copied for the interface values
+                     * in this element go the same way (#2891,
+                     * IRON_LENT_CELL_LOOP): to the guard of the round, or
+                     * nowhere; and so does what the holds of its parts
+                     * recorded of an object declared `nocopy`. The element
+                     * is the one in the loop's copy. */
+                    IronLIR_Instr *cin = start->call.arg_count == 3
+                                         ? emit_def_instr(fn, start->call.args[2]) : NULL;
+                    Iron_Type *ct = cin && cin->kind == IRON_LIR_ALLOCA ? cin->alloca.alloc_type : NULL;
+                    if (ct && ct->kind == IRON_TYPE_ARRAY && ct->array.elem &&
+                        (emit_lent_value_takes(ctx, ct->array.elem) ||
+                         emit_type_lent_single(ctx, ct->array.elem)) &&
+                        emit_loop_copy_guarded(ctx, fn, start->call.args[2])) {
+                        const char *ctc = emit_type_to_c(ct, ctx);
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "IRON_LENT_GUARD_CELLS_NEXT(&((%s *)", ctc);
+                        emit_receiver_addr(sb, fn, ctx, start->call.args[2], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ")->data[");
+                        emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, "], sizeof(((%s *)0)->data[0]), ", ctc);
+                        if (instr->call.arg_count == 3)
+                            emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
+                        else
+                            iron_strbuf_appendf(sb, "NULL");
+                        iron_strbuf_appendf(sb, ");\n");
+                    }
                     break;
                 }
                 const char *ltc = emit_type_to_c(lt, ctx);
@@ -9747,6 +9820,22 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                     if (kt != kit) iron_strbuf_appendf(sb, ").value");
                     iron_strbuf_appendf(sb, ").data, sizeof(((%s *)0)->data));\n", nkc);
+                    /* A large implementor lies outside those bytes and is
+                     * read where it is: its cell is recorded (#2891). */
+                    if (emit_ensure_iface_lent_cells(ctx, kit)) {
+                        const char *nktc = emit_type_to_c(kt, ctx);
+                        emit_indent(sb, ind);
+                        if (kt != kit) {
+                            iron_strbuf_appendf(sb, "if ((*(const %s *)", nktc);
+                            emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                            iron_strbuf_appendf(sb, ").has_value) ");
+                        }
+                        iron_strbuf_appendf(sb, "%s_lent_cells((const void *)", nkc);
+                        emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ", &(*(const %s *)", nktc);
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ")%s, IRON_LENT_CELL_OPERATION);\n", kt != kit ? ".value" : "");
+                    }
                     break;
                 }
                 if (iface) emit_ensure_iface_glue(ctx, kit, true);
@@ -9889,7 +9978,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * the end of the hold. */
                     bool refp = kt == kit && emit_held_ref_place(ctx, fn, ka) != IRON_LIR_VALUE_INVALID;
                     if (refp) {
-                        emit_ensure_iface_lent_glue(ctx, kit, true);
+                        const char *rsfx = emit_ensure_iface_lent_ref_glue(ctx, kit);
                         emit_ensure_iface_ref_glue(ctx, kit);
                         emit_indent(sb, ind);
                         if (hold) {
@@ -9905,9 +9994,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                             iron_strbuf_appendf(sb, ");\n");
                             emit_indent(sb, ind + 1);
-                            iron_strbuf_appendf(sb, "%s_lent_take((%s *)", kc, kc);
+                            iron_strbuf_appendf(sb, "%s_lent_take%s((%s *)", kc, rsfx, kc);
                             emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
-                            iron_strbuf_appendf(sb, ");\n");
+                            /* (The implementor itself is guarded by
+                             * `_lent_ref_guard` below as well; the guard
+                             * of the take reaches a cell held inside it,
+                             * #2891.) */
+                            iron_strbuf_appendf(sb, ", IRON_LENT_CELL_OPERATION);\n");
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb, "iron_match_hold(%s_lent_ref_place((%s *)", kc, kc);
                             emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
@@ -9923,7 +10016,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_indent(sb, ind);
                             iron_strbuf_appendf(sb, "} else {\n");
                         } else {
-                            iron_strbuf_appendf(sb, "if (_hd%u) %s_lent_untake((%s *)", (unsigned)ka, kc, kc);
+                            iron_strbuf_appendf(sb, "if (_hd%u) %s_lent_untake%s((%s *)", (unsigned)ka, kc, rsfx, kc);
                             emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                             iron_strbuf_appendf(sb, ");\n");
                             emit_indent(sb, ind);
@@ -9936,8 +10029,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * as they are and the rest as it was, so the cell is
                      * recorded for the hold and a method that changes the
                      * object there stops the program (#2384,
-                     * IRON_LENT_LIST_CHANGE_CHECK). */
-                    if (hold && take && !instr->call.subject_hold &&
+                     * IRON_LENT_LIST_CHANGE_CHECK). The cell of one that
+                     * is or holds an object declared `nocopy` is not
+                     * copied (emit_iface_lent_takes) and is recorded the
+                     * same way: a method that changes it there stops the
+                     * program as for one that lies in the bytes (#2891,
+                     * IRON_LENT_CHANGE_CHECK). */
+                    if (hold && (take || emit_type_lent_single(ctx, kit)) && !instr->call.subject_hold &&
                         emit_ensure_iface_lent_cells(ctx, kit)) {
                         emit_indent(sb, ind);
                         if (kt != kit) {
@@ -9949,7 +10047,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                         iron_strbuf_appendf(sb, ", &(*(const %s *)", ktc);
                         emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
-                        iron_strbuf_appendf(sb, ")%s);\n", kt != kit ? ".value" : "");
+                        iron_strbuf_appendf(sb, ")%s, IRON_LENT_CELL_OPERATION);\n", kt != kit ? ".value" : "");
                     }
                     emit_indent(sb, ind);
                     if (hold) {
@@ -9976,7 +10074,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "%s_lent_%s(&(*(%s *)", kc,
                                         take ? (hold ? "take" : "untake") : (hold ? "pin" : "unpin"), ktc);
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
-                    iron_strbuf_appendf(sb, ")%s);\n", kt != kit ? ".value" : "");
+                    /* (the cell a copy is made from is guarded as the
+                     * bytes of the place are, below: #2891) */
+                    iron_strbuf_appendf(sb, ")%s%s);\n", kt != kit ? ".value" : "",
+                                        take && hold ? ", IRON_LENT_CELL_OPERATION" : "");
                 }
                 emit_indent(sb, ind);
                 if (hold) {
@@ -9995,8 +10096,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                          * is still the caller's, where the value lies:
                          * releasing it there, or moving it out, while the
                          * hold is armed stops the program (#2320). A
-                         * variant kept behind a pointer is read where it
-                         * is and lies outside these bytes. */
+                         * variant kept behind a pointer lies outside these
+                         * bytes: it is copied, and `_lent_take` guards the
+                         * cell the same way (#2891); one that is or holds
+                         * an object declared `nocopy` is read where it is,
+                         * and its cell was recorded above. */
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "iron_lent_guard((const void *)");
                         emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);

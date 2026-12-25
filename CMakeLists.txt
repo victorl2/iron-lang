@@ -5290,8 +5290,9 @@ if(Python3_EXECUTABLE)
     # view, an array of fixed size, a bounded vector, in a lambda, a part
     # of the variable of an outer loop), in the three layouts (a small
     # implementor, a large one that is the only one constructed, a large
-    # one behind a pointer), under valgrind against one model. The kinds
-    # of the known gap #2891 must read what they read today.
+    # one behind a pointer), under valgrind against one model: also an
+    # implementor with a `drop` block or a lock, and one with a `nocopy`
+    # object, which stops where it is changed under the round (#2891).
     if(IRON_MATCHHELD_VALGRIND)
         add_test(NAME test_for_round_cell_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/cell_matrix.py

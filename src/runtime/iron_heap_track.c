@@ -734,6 +734,12 @@ static struct {
      * `size` bytes each, the first of which has the index `first` in the
      * copy the loop reads. 1 and 0 on every other entry. */
     size_t count; size_t first;
+    /* The guard of a cell that a loop over such an array copied
+     * (iron_lent_guard_cell, IRON_LENT_CELL_LOOP, #2891): the interface
+     * value in the loop's copy that was pointed at the copy of the cell,
+     * until the round of its element takes the guard over. 0 on every
+     * other entry. */
+    uintptr_t owner;
 } *s_guards;
 static size_t s_nguards, s_guardcap;
 
@@ -862,6 +868,7 @@ static void guard_add_kind(const void *key, const void *addr, size_t size, bool 
     s_guards[s_nguards].slot_size = slot ? slot_size : 0;
     s_guards[s_nguards].count = 1;
     s_guards[s_nguards].first = 0;
+    s_guards[s_nguards].owner = 0;
     s_nguards++;
     atomic_fetch_add_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
     /* The moves the holds follow are followed by the guards as well. */
@@ -984,6 +991,60 @@ void iron_lent_guard(const void *key, const void *addr, size_t size) {
 
 void iron_lent_guard_object(const void *key, const void *addr, size_t size) {
     guard_add(key, addr, size, true, false, false, NULL, 0);
+}
+
+void iron_lent_guard_cell(const void *key, const void *addr, size_t size, int how,
+                          const void *owner) {
+    if (how == IRON_LENT_CELL_NONE || !addr || size == 0) return;
+    guard_add(key, addr, size, true, false, how != IRON_LENT_CELL_OPERATION, NULL, 0);
+    if (how != IRON_LENT_CELL_LOOP || !owner) return;
+    pin_lock();
+    for (size_t g = s_nguards; g-- > 0;) {
+        if (s_guards[g].key != key || s_guards[g].at != (uintptr_t)addr) continue;
+        s_guards[g].owner = (uintptr_t)owner;
+        break;
+    }
+    pin_unlock();
+}
+
+/* The round that reads an element of a loop over an array of fixed size
+ * or a bounded vector has started (#2891, beside iron_lent_guard_span_next):
+ * the guards of the cells the loop copied for the interface values in the
+ * `size` bytes at `lo`, the element in the loop's copy, are handed to
+ * `key`, the guard of the round, which ends when the round is done with
+ * its variable; without a `key` they end here. A cell that was copied may
+ * hold an interface value whose cell was copied in turn: the copy of the
+ * cell is the key of its guard, and is gone through the same way. The
+ * records the holds of the parts of that element wrote under their keys,
+ * which lie in those bytes, go with them. Called with the pin lock held. */
+static void guard_cells_next(uintptr_t lo, size_t size, const void *key, int depth) {
+    for (size_t g = 0; g < s_nguards; g++) {
+        bool owned = s_guards[g].owner && s_guards[g].owner - lo < size;
+        /* What the hold of a part of the element recorded under its key,
+         * which lies in the loop's copy: the bytes and the cells of an
+         * object declared `nocopy` that is read where it is (#2391). */
+        bool keyed = !owned && depth == 0 && (uintptr_t)s_guards[g].key - lo < size;
+        if (!owned && !keyed) continue;
+        uintptr_t copy = (uintptr_t)s_guards[g].key;
+        size_t    copy_size = s_guards[g].size;
+        if (key) {
+            s_guards[g].key = key;
+            s_guards[g].owner = 0;
+        } else {
+            guard_del_span(g);
+        }
+        if (owned && depth < 24) guard_cells_next(copy, copy_size, key, depth + 1);
+        /* the table changed under the scan: from the start again (every
+         * pass takes one owner out) */
+        g = (size_t)-1;
+    }
+}
+
+void iron_lent_guard_cells_next(const void *element, size_t size, const void *key) {
+    if (!element || size == 0) return;
+    pin_lock();
+    guard_cells_next((uintptr_t)element, size, key, 0);
+    pin_unlock();
 }
 
 void iron_lent_copy_guard(const void *key, const void *addr, size_t size) {

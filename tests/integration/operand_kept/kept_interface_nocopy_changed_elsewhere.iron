@@ -1,7 +1,9 @@
 -- #2391: what goes on running for an interface that can hold a `nocopy`
--- object. A large value is lent where the variable keeps it, so the callee
--- reads the object that is there and sees the change. An implementor
--- without such a part is read as it was at the call (#2088). Changing the
+-- object. An implementor without such a part is read as it was at the call
+-- (#2088). (A large value that holds one is lent where the caller keeps it
+-- and stops the program when it is changed there, as a small one does,
+-- #2891: changed_interface_large_variant_nocopy,
+-- changed_interface_nocopy_large_field.) Changing the
 -- object when the call is done, reading it under the call, changing another
 -- value, and assigning the whole value and then changing the value that took
 -- its place (the callee reads the one it was given, which is parked) are not
@@ -62,15 +64,9 @@ func use(l: Link, f: func() -> Void) -> Bool {
     f()
     return l.usable()
 }
-object Holder {
-    var l: Link
-    init() { self.l = Big() }
-}
 func main() {
     var b: Link = Big()
-    println("large: {use(b, func() { b.close() })} then {b.usable()}")
-    var h = Holder()
-    println("large in a field: {use(h.l, func() { h.l.close() })} then {h.l.usable()}")
+    println("large: {use(b, func() { })} then {b.usable()}")
     var p: Link = Plain()
     println("no such part: {use(p, func() { p.close() })} then {p.usable()}")
     var l: Link = Tcp()

@@ -1,4 +1,8 @@
+-- Panic: an object that is in use was changed
 -- Default build only
+-- #2891: the part is declared `nocopy`, so the program stops where the
+-- method that replaces it is entered, before the guard of the loop is
+-- asked (loop_bounded_interface_drop_part has a part that can be copied).
 -- #2398: the same for a bounded vector of interface values, where the first
 -- round replaces the part of the element the second round reads. The loop
 -- reads a copy of the whole vector, so the second round would read an

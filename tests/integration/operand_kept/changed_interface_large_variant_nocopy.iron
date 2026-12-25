@@ -1,13 +1,13 @@
--- #2088: a large variant is given to a by-value parameter as a copy of its
--- cell, except where an implementor of the interface is or holds a
--- `nocopy` object. The copy would be a second set of bytes of an object
--- there may be one of, and the callee would read it after its `drop`
--- block had run when a function value replaces it in the caller's
--- variable. Such a value is lent where the caller keeps it, as before: the
--- callee reads the token that is there, and each token is dropped once,
--- never before it was last read. (A small variant that holds a `nocopy`
--- object is lent by its bytes: replacing the object there stops the
--- program, released_interface_nocopy_part, #2320.)
+-- #2088, #2891: a large variant is given to a by-value parameter as a copy
+-- of its cell, except where the implementor is or holds a `nocopy`
+-- object: the copy would be a second set of bytes of an object there is
+-- one of. Such a value is lent where the caller keeps it, and its cell is
+-- recorded and guarded for the call as the bytes of a small variant are
+-- (#2391, #2320): a method that changes the implementor there stops the
+-- program, whichever other implementors the program constructs (here
+-- `Dot`, which puts `Big` behind a pointer). It read the change before.
+-- Assigning the whole value goes on running: the callee reads the value it
+-- was given, which is parked, and each token is dropped once.
 nocopy object Token {
     var n: Int
     init(n: Int) { self.n = n }
@@ -65,9 +65,10 @@ func go(a: Shape, f: func() -> Void) -> Int {
 }
 func main() {
     var sh: Shape = Big(1)
-    println("{go(sh, func() { sh.touch(2) })} now {sh.area()}")
-    println("{go(sh, func() { sh.renew(3) })} now {sh.area()}")
     println("{go(sh, func() { sh = Big(4) })} now {sh.area()}")
     println("{go(sh, func() { sh = Dot(5) })} now {sh.area()}")
-    println("end")
+    sh = Big(6)
+    println("before")
+    println("{go(sh, func() { sh.touch(2) })} now {sh.area()}")
+    println("not reached")
 }

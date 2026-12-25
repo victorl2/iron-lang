@@ -1,0 +1,42 @@
+-- Default build only
+-- #2398: the same for a bounded vector of interface values, where the first
+-- round replaces the part of the element the second round reads. The loop
+-- reads a copy of the whole vector, so the second round would read an
+-- object the first one dropped. (With the checker the loop is E0377.)
+-- The part can be copied: one declared `nocopy` stops earlier
+-- (loop_bounded_interface_part).
+object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+    func renew(i: Int) { self.tok = Token(i) }
+}
+var bv: [Shape; <= 4] = []
+var armed = false
+func chgb(i: Int) {
+    if armed { bv[i].renew(8) }
+}
+func run() {
+    for s in bv {
+        chgb(1)
+        println("bounded vector round reads {s.area()}")
+    }
+}
+func main() {
+    bv.push(Small(11))
+    bv.push(Small(12))
+    run()
+    println("before")
+    armed = true
+    run()
+}

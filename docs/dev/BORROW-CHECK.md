@@ -4810,16 +4810,17 @@ fixed size or a bounded vector owns (`$loop_pin`) takes the cells of
 every element in the same way when the loop starts, and `$loop_unpin_at`
 and `$loop_unpin_rest` free them: every round reads its element out of
 that slot already. The element of a list of interface values is not such
-a copy (it is held by its entry and reads what a method left, #2327), and
-an interface with an implementor the keep does not copy (`lent_type_unkept`:
-a `drop` block, a lock, a channel, a file, a `nocopy` object) is not
-taken: for it the difference between the layouts stays (#2891).
-`tests/integration/for_round/cell_matrix.py` (426 programs: the ways the
-value lies in the element by what is looped over, in the three layouts,
-under valgrind) holds each combination to one model and the kinds of
-#2891 to what they read today; the kinds `wide` and `iwide` of
-`matrix.py` and `array_pins_matrix.py` model the change where it is as
-not seen.
+a copy (it is held by its entry and reads what a method left, #2327).
+An implementor that has a `drop` block or holds a lock, a channel or a
+file is taken like any other since #2891 (below, "The copy a lent
+interface value is given from"); one that is or holds an object declared
+`nocopy` is not, and the round records it instead.
+`tests/integration/for_round/cell_matrix.py` (the ways the value lies in
+the element by what is looped over, in the three layouts, under
+valgrind) holds each combination to one model, the kinds `dropimpl`,
+`lockimpl` and `nocopy` of #2891 included; the kinds `wide` and `iwide`
+of `matrix.py` and `array_pins_matrix.py` model the change where it is
+as not seen.
 
 *Parts held by their place (#2326).* An element kept by what it owns may
 hold, in its own bytes (a field, an element of a tuple, the value of an
@@ -6983,18 +6984,75 @@ the hold instead of the place:
   the element holds, in the key or in that copy, as `_lent_take` does:
   the callee read the inner value where the list keeps it otherwise
   (`kept_interface_list_element_nested`).
-- An interface whose values can hold, by value, a part that the keep
-  neither retains nor pins and whose release runs code or gives a resource
-  back is not taken (`lent_type_unkept`: a lock, a channel, a file, an
-  object declared `nocopy` other than a `Box`, whose cell is pinned, and
-  an object with a `drop` block, in an implementor or in a value it holds
-  by value). `emit_iface_lent_takes` is false for it and the callee is
-  lent the cell where the caller keeps it, as before #2088. The copy
-  would be a second set of bytes of such a part, and the callee would read
-  it after the `drop` of the caller's had run
-  (`kept_interface_large_variant_nocopy`). A small variant is lent that
-  way already, by its bytes: that is #2320, and the difference between
-  the sizes stays for such an interface until it is closed.
+- An implementor that has a `drop` block or holds, by value, a lock, a
+  channel or a file (`lent_type_unkept` without the objects declared
+  `nocopy`) is taken like any other (#2891): what a callee and the
+  variable of a `for` loop read does not depend on which other
+  implementors the program constructs. The copy is the bytes of the cell;
+  the walk keeps a String, a handle and a list from it, a lock and a
+  channel by a count, and never runs a `drop` block, and `_lent_untake`
+  lets those go and frees the copy. What the copy cannot keep is guarded
+  where it lies, as the bytes of a small variant are:
+  `_lent_take(self, how)` guards the cell it copied, keyed by the copy,
+  until `_lent_untake` (`iron_lent_guard_cell`, any byte of the cell
+  counts). `how` is the guard of the bytes of the place: that of an
+  operation (`IRON_LENT_CELL_OPERATION`, as `iron_lent_guard` and
+  `$lent_guard`, #2320, #2390: every release of such a part), that of the
+  round of a loop over a list (`IRON_LENT_CELL_ROUND`, as
+  `iron_lent_guard_round`, #2382: only a release that runs a `drop`
+  block; a lock or a channel is kept by its count), or that of a loop
+  over an array of fixed size or a bounded vector (`IRON_LENT_CELL_LOOP`).
+  Such a loop guards its elements where the array lies from its start
+  until the round of each has read its variable for the last time
+  (`$loop_guard`, #2398), and the cell it copied is guarded for exactly as
+  long: the guard is made when the loop takes the cell, with the
+  interface value in the loop's copy as its `owner`, and where the round
+  of the element starts (`$loop_guard_skip`) `IRON_LENT_GUARD_CELLS_NEXT`
+  hands the guards owned from that element of the copy, those of the
+  cells copied inside them, and what the holds of its parts recorded of
+  an object declared `nocopy`, to the key of the round's guard, or ends
+  them where the round keeps none. (Guarded until the copy is freed at
+  the end of the round, a release after the round's last read of its
+  variable stopped behind a pointer and ran inline.) A loop that does not
+  guard its elements takes with `IRON_LENT_CELL_NONE`: nothing is
+  guarded in either layout (#2136). An interface value
+  in a cell that is taken is taken with the `how` of the one that holds
+  it. Releasing a part of the cell, or the whole cell where no hold parks
+  the interface value (the value in a field of an object lent by value),
+  stops the program before a `drop` block runs; replacing the value at a
+  held place parks it, and its `drop` block runs when the hold ends,
+  after the copy is freed. The release checks are those of a small
+  variant (`IRON_LENT_GUARD_CHECK` in the drop of the implementor, the
+  checks of `$match_moved` and `$take_check`), now hit in the cell too.
+- An implementor that is or holds an object declared `nocopy` (a `Box`
+  aside, whose cell is pinned) cannot be copied, and the operation reads
+  its cell where the caller keeps it. That is decided for each
+  implementor (`emit_impl_lent_single`), not for the interface:
+  `_lent_take` leaves such an implementor where it is, pinned as
+  `_lent_pin` pins it, and copies the others, and
+  `emit_iface_lent_takes` is true when an implementor that can be copied
+  gives the interface something to take. (Decided for the interface, one
+  implementor with a `nocopy` object constructed anywhere in the program
+  left every other implementor where it was, read as it is now and
+  without a guard: `kept_interface_large_variant_nocopy_sibling`,
+  `released_interface_large_variant_nocopy_sibling`.) The take of the
+  value behind a descriptor (#2585) copies every implementor, as it did
+  (`_lent_take_ref`, written only for an interface with such an
+  implementor). `<Iface>_lent_cells(key, self,
+  how)` records the cell that is read in place under the key of the hold, as the bytes of a
+  small variant are (#2391), and guards it as above: a method that
+  changes the implementor there stops the program with "an object that is
+  in use was changed" in both layouts
+  (`changed_interface_large_variant_nocopy`,
+  `changed_interface_nocopy_large_field`; it read the change before). The
+  record is written at the hold of an interface value, at the guard of a
+  value that holds one (`emit_copy_guard_value`) and at each hold of a
+  part of the variable of a `for` loop (`emit_parts_hold_stmt`, the
+  rounds of a loop over a list and the loop over an array that holds its
+  parts): the round records the bytes of the element, or the cell, as an
+  operation does, which is new for the round in either layout; it ends
+  with the hold, and does not count once the value of the place has been
+  parked.
 - Cost, measured with callgrind on a release build (`--release`), one
   call of `read(l, f)` with a large variant of nine `Int` fields: see the
   pull request of #2088. It falls only on calls that are held and whose

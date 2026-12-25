@@ -1,4 +1,8 @@
+-- Panic: an object that is in use was changed
 -- Default build only
+-- #2891: the part is declared `nocopy`, so the program stops where the
+-- method that replaces it is entered, before the guard of the loop is
+-- asked (loop_fixed_interface_drop_part has a part that can be copied).
 -- #2398: a loop over an array of fixed size of interface values reads a copy
 -- of the array. The implementor lies in the interface value and holds an
 -- object with a `drop` block, which a function the round calls replaces

@@ -43,11 +43,18 @@ of the model:
   - the element of a list of interface values is not a copy: it reads
     what the method left, in every layout (#2327).
 
-Known gap, #2891 (kinds `dropimpl` and `lockimpl`): an interface with an
-implementor that has a `drop` block or holds a lock is not copied, and its
-`spare` layout still reads the value as it is now. These programs must
-read what they read today: the test fails when they change, so that the
-model is updated with the fix.
+An interface with an implementor that has a `drop` block or holds a lock
+(kinds `dropimpl` and `lockimpl`) is read the same way: the cell is
+copied, bytes only, and the cell it was copied from is guarded for the
+round (#2891). An implementor that holds an object declared `nocopy`
+(kind `nocopy`) cannot be copied: the round records the bytes of the
+element (an implementor that lies in them) or the cell where the element
+keeps it, and a method that changes such an implementor there while the
+round reads it stops the program, in both layouts (#2391, #2891). The
+model of those programs: the element of the round under way, or every
+element the copy of an array has still to give, changed with the large
+implementor in it, stops with "an object that is in use was changed";
+the small implementor holds no such object and reads as above.
 
   cell_matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]
                  [--expect-unkept]
@@ -98,6 +105,11 @@ func osz(s: Shape?) -> Int {{
 
 
 PLAIN = ('', '', '')
+TOKEN = '''nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+'''
 HOLDER = '''object Holder {
     var shape: Shape
     var n: Int
@@ -213,13 +225,18 @@ TAGSPARE''', 'Holder', 'Holder({i})', 'x.shape.size()', '{at}.shape.rename(name(
                 'x.shape.size()', '{at}.shape.rename(name({v}))'),
     'listimpl': (('    var items: [Int]\n', '        self.items = [1, 2]\n', ''), HOLDER, 'Holder', 'Holder({i})',
                  'x.shape.size()', '{at}.shape.rename(name({v}))'),
-    # Known gap, #2891: such an interface is not copied.
+    # A part whose release runs code or gives a resource back: the cell
+    # is copied all the same, and guarded where the element keeps it.
     'dropimpl': (('', '', '    drop { drops = drops + 1 }\n'), HOLDER, 'Holder', 'Holder({i})',
                  'x.shape.size()', '{at}.shape.rename(name({v}))'),
     'lockimpl': (('    var m: Mutex[Int]\n', '        self.m = Mutex(1)\n', ''), HOLDER, 'Holder', 'Holder({i})',
                  'x.shape.size()', '{at}.shape.rename(name({v}))'),
+    # An object declared `nocopy` in the large implementor: not copied,
+    # and changing the implementor under the round stops the program.
+    'nocopy': (('    var tok: Token\n', '        self.tok = Token(1)\n', ''), TOKEN + HOLDER, 'Holder',
+               'Holder({i})', 'x.shape.size()', '{at}.shape.rename(name({v}))'),
 }
-GAP = ('dropimpl', 'lockimpl')
+STOP = 'an object that is in use was changed'
 LOOPS = ('list', 'handle', 'param', 'view', 'lambda', 'array', 'bvec', 'arraylambda', 'part')
 # The loops that read a copy of the whole array, taken when the loop starts.
 ARRAYS = ('array', 'bvec', 'arraylambda')
@@ -309,7 +326,7 @@ func main() {{
 
 
 def expected(kind, loop, target, exit_, layout):
-    """The lines the program prints."""
+    """The lines the program prints, and whether it then stops."""
     # the name each element has, by the id it was last given
     state = [i + 1 for i in range(N)]
     lines = []
@@ -326,26 +343,29 @@ def expected(kind, loop, target, exit_, layout):
                 lines.append(str(name_len(at_start[k])))
                 if exit_ == 'break' and r == 1:
                     break
-        return lines
+        return lines, False
     at_loop = list(state)
     for r in range(N):
         at_start = state[r]
         t = r if target == 'own' else (r + 1) % N
+        # An implementor with a `nocopy` object, changed where the loop
+        # reads it: the element of the round under way, or one the copy of
+        # an array has still to give (a loop in a lambda over an array is
+        # given the whole array by the call).
+        if kind == 'nocopy' and layout != 'small' and \
+                (t == r or (loop in ('array', 'bvec') and t > r) or loop == 'arraylambda'):
+            return lines, True
         state[t] = 10 + r
         if kind == 'iface' and loop not in ARRAYS:
             seen = state[r]             # the element itself (#2327)
         elif loop in ARRAYS:
             seen = at_loop[r]
-        elif kind in GAP and layout == 'spare':
-            seen = state[r]             # known gap, #2891
         else:
             seen = at_start
-        if kind in GAP and layout == 'spare' and loop in ARRAYS:
-            seen = state[r]             # known gap, #2891
         lines.append(str(name_len(seen)))
         if exit_ == 'break' and r == 0:
             break
-    return lines
+    return lines, False
 
 
 def cases():
@@ -385,16 +405,19 @@ def run_one(ironc, work, case, expect_unkept):
                         '--errors-for-leak-kinds=definite,indirect', exe],
                        capture_output=True, text=True, timeout=600, cwd=work)
     os.remove(exe)
-    want = expected(*case)
+    want, stops = expected(*case)
     bad = None
-    if 'Invalid ' in p.stderr or p.returncode == 77 or 'definitely lost' in p.stderr:
+    # (a program that stops leaves what it holds: only an access counts)
+    if 'Invalid ' in p.stderr or p.returncode == 77 or (not stops and 'definitely lost' in p.stderr):
         bad = 'memory error:\n' + p.stderr[:900]
-    elif p.returncode != 0:
+    elif stops and (p.returncode == 0 or f'iron: {STOP}' not in p.stderr):
+        bad = f'exit {p.returncode}, expected to stop with "{STOP}":\n{p.stdout[-300:]}{p.stderr[:600]}'
+    elif not stops and p.returncode != 0:
         bad = f'exit {p.returncode}:\n{p.stderr[:900]}'
     elif p.stdout.split('\n')[:-1] != want:
         bad = f'printed {p.stdout.splitlines()} expected {want}'
     if bad is None:
-        return tag, 'gap' if case[0] in GAP else 'ok', ''
+        return tag, 'stop' if stops else 'ok', ''
     return (tag, 'unkept', bad) if expect_unkept else (tag, 'fail', bad)
 
 
@@ -429,7 +452,7 @@ def main():
         print('for_round_cell_matrix SKIPPED (no valgrind)')
         return 0
     os.makedirs(work, exist_ok=True)
-    counts = {'ok': 0, 'gap': 0, 'unkept': 0, 'fail': 0}
+    counts = {'ok': 0, 'stop': 0, 'unkept': 0, 'fail': 0}
     failed = []
     with ThreadPoolExecutor(max_workers=jobs) as ex:
         for tag, status, detail in ex.map(lambda c: run_one(ironc, work, c, expect_unkept), todo):
@@ -440,7 +463,7 @@ def main():
         if status == 'fail' or expect_unkept:
             print(f'{status.upper()} {tag}: {detail}')
     summary = (f'{len(todo)} programs: {counts["ok"]} read what the model says in every layout, '
-               f'{counts["gap"]} of the known gap #2891 read what they read today')
+               f'{counts["stop"]} stop where an object declared nocopy is changed')
     if expect_unkept:
         print(f'for_round_cell_matrix with a compiler from before the change: {summary}, '
               f'{counts["unkept"]} with a memory error or another value')

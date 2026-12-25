@@ -1,0 +1,41 @@
+-- Default build only
+-- #2398: a loop over an array of fixed size of interface values reads a copy
+-- of the array. The implementor lies in the interface value and holds an
+-- object with a `drop` block, which a function the round calls replaces
+-- where the array keeps it. The loop guards the elements it has not
+-- finished reading, and the program stops before the block runs. (With the
+-- checker the loop is E0377.) The part can be copied: one declared `nocopy`
+-- stops earlier (loop_fixed_interface_part).
+object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func renew(i: Int)
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+    func renew(i: Int) { self.tok = Token(i) }
+}
+var fa: [Shape; 2] = [Small(1), Small(2)]
+var armed = false
+func chg(i: Int) {
+    if armed { fa[i].renew(7) }
+}
+func run() {
+    for s in fa {
+        chg(0)
+        println("fixed array round reads {s.area()}")
+    }
+}
+func main() {
+    run()
+    println("before")
+    armed = true
+    run()
+}
