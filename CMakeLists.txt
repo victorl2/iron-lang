@@ -5387,11 +5387,14 @@ if(Python3_EXECUTABLE)
     endif()
     # A `var` parameter of interface type that is given a descriptor of its
     # place (an element of a list of interface values, an object of the
-    # implementor's type) and lent on by value, read or assigned in a
-    # lambda (#2585): every kind of implementor by place, way and change,
-    # built in the default mode and run under valgrind. One program in
-    # seven here; the whole matrix (matrix.py without --stride) when the
-    # hold of an interface value or the descriptors change.
+    # implementor's type, a row of a list of it kept in columns, #2924) and
+    # lent on by value, read or assigned in a lambda, changed and read
+    # (#2585): every kind of implementor by place, way and change, built in
+    # the default mode and run under valgrind, and the written programs of
+    # var_iface_ref/written in both layouts of their list. One generated
+    # program in seven here; the whole matrix (matrix.py without --stride)
+    # when the hold of an interface value, the descriptors or the glue of
+    # a row lent out of a list in columns change.
     if(IRON_MATCHHELD_VALGRIND)
         add_test(NAME test_var_iface_ref_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/var_iface_ref/matrix.py

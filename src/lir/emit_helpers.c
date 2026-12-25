@@ -5801,6 +5801,17 @@ bool emit_list_has_columns(EmitCtx *ctx, const Iron_Type *t) {
     const char *name = emit_mangle_name(t->array.elem->object.decl->name, ctx->arena);
     return shgeti(ctx->soa_object_types, name) >= 0;
 }
+/* The C name of the object type `type_name` when some list of the program
+ * keeps objects of it in columns, NULL otherwise. An object of such a type
+ * reached through an address may be a row lent out of such a list
+ * (iron_row_lend): the bytes behind the address are then a copy that only
+ * names the row, and what reads, assigns, releases or guards the object
+ * goes to the columns (`Iron_List_<T>_read_ref` and its kin). */
+const char *emit_object_in_columns(EmitCtx *ctx, const char *type_name) {
+    if (!type_name || !ctx->soa_object_types) return NULL;
+    const char *name = emit_mangle_name(type_name, ctx->arena);
+    return shgeti(ctx->soa_object_types, name) >= 0 ? name : NULL;
+}
 static void prescan_soa_type(EmitCtx *ctx, Iron_Type *t, int depth) {
     if (!t || depth > 32) return;
     if (t->kind == IRON_TYPE_ARRAY) {

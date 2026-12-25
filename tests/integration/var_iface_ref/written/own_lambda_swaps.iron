@@ -1,0 +1,43 @@
+interface Link {
+    readonly func state() -> String
+    func close()
+}
+object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+    drop { println("drop <{self.name}>") }
+}
+object Tcp impl Link {
+    var c: Conn
+    var tag: String
+    init(i: Int) { self.c = Conn(i)
+        self.tag = "tag number {i} long enough for the heap ........" }
+    readonly func state() -> String { return "{self.c.name} / {self.tag}" }
+    func close() { self.c.name = "closed {self.c.name}"
+        self.tag = "x{self.tag}" }
+}
+object Udp impl Link {
+    var n: Int
+    var s: String
+    init(i: Int) { self.n = i
+        self.s = "udp string number {i} long enough for the heap" }
+    readonly func state() -> String { return "udp {self.n} {self.s}" }
+    func close() { self.n = self.n + 1
+        self.s = "closed {self.s}" }
+}
+func run(f: func() -> Void) { f() }
+func use(l: Link, f: func() -> Void) -> String {
+    f()
+    return l.state()
+}
+func swap(var a: Tcp, var b: Tcp) {
+ run(func() { val t = a
+ a = b
+ b = t })
+}
+func main() {
+    var ts: [Tcp, layout: soa] = [Tcp(0), Tcp(1), Tcp(2)]
+    swap(ts[0], ts[2])
+    println("after <{ts[0].state()}> <{ts[1].state()}> <{ts[2].state()}>")
+    println("end")
+}

@@ -9338,6 +9338,84 @@ the change: 130 memory errors, 84 leaks, 190 wrong reads),
 `changed_interface_list_var_row.iron`, `kept_interface_var_ref_lent` and
 `kept_interface_var_ref_lambda`.
 
+**The object is a row of a list kept in columns (#2924).** An element of a
+`[Tcp, layout: soa]` has no address: `emit_receiver_addr` gathers a copy
+of the row into a local of the caller (`_sb<id>`), registers it
+(`iron_row_lend`: the address of the copy, the list, the position) and
+gives the address of the copy, to a `var t: Tcp` parameter as it is and to
+a `var l: Link` parameter in a descriptor (`IRON_IFACE_REF | tag`). The
+copy is only the name of the row. A field read or written through the
+address finds its column (`Iron_List_<T>_ref_<field>`, `iron_row_find`),
+and so does a method of the implementor, whose receiver is that address.
+What took the object as a whole did not, and read or released the copy,
+which is stale after the first write to a column:
+
+- `<I>_read_ref`, `<I>_lent_ref_value` and `<I>_borrowed_value` read
+  `*<I>_ref_<T>(p)`: after `l.close()` had replaced a String in its
+  column, `l.state()` read the one the copy still named (the first
+  program of the issue: invalid reads and an invalid free);
+- `<I>_store_ref` copied the new object over the copy: the element kept
+  its value and the new one leaked (the second program);
+- `<I>_drop_ref` left a row alone (#2585 wrote that exception, since the
+  assignment did not reach the columns), and the release before an
+  assignment through a parameter of the object's own type was
+  `<T>_drop(p)` on the copy: after a field write through the parameter it
+  released what the write had released already;
+- `<I>_lent_ref_guard` guarded the bytes of the copy, where nothing is
+  released.
+
+Each of these now goes to the columns, for an implementor that some list
+of the program keeps in columns (`emit_object_in_columns`; whether the
+object behind the address is a row is known when the code runs, so the
+glue asks `iron_row_find`, which is one load of a counter when no row is
+lent): the value is read with `Iron_List_<T>_read_ref`, or gathered into
+the copy again where the reader is given an address
+(`Iron_List_<T>_fresh_ref`, for an implementor the interface value keeps
+behind a pointer); it is assigned with `Iron_List_<T>_store_ref`; it is
+released with `Iron_List_<T>_drop_ref`, which puts the old row together
+out of the columns and releases it there, after the holds and guards on
+its members and on the address of the copy have followed it (`_moved`,
+`iron_match_moved_slow`), so that the release of a part that is guarded
+stops the program as it does for a list in rows; and the guard of #2320
+is on the members in their columns (`Iron_List_<T>_lent_guard_ref`). The
+release before an assignment through a `var` parameter of the object's
+own type is `Iron_List_<T>_drop_ref` as well.
+
+Three more sites took the copy for the object, for a parameter of the
+object's own type (found by probing the change; the same before it):
+
+- a lambda that captured the parameter, or the receiver of a method
+  running on a row, read `*_e->t` and assigned `*_e->t = value`. It now
+  reads with `Iron_List_<T>_read_ref` and assigns with
+  `Iron_List_<T>_store_ref`, as the parameter's own function does (a
+  captured variable that is no row takes the other branch of both);
+- the guard of the parameter lent on by value (`use(t, ...)` in
+  `f(var t: Tcp)`, #2390) was `iron_lent_guard_object` on the address of
+  the copy, so a part with a `drop` block replaced in its column under
+  the call was released and nothing stopped, where a list in rows stops.
+  It is `Iron_List_<T>_lent_guard_ref` for an object of a type some list
+  keeps in columns that is reached through an address. The caller that
+  lent the row holds the pin of its list for the call.
+
+Not changed: the record of a copy of an object that is or holds an object
+declared `nocopy`, a list, a map, a set or a `Box` is still on the address
+of the copy. A method called through the parameter has that address for
+its receiver and stops; a change written on the element of the list by
+its name (`ts[1].close()` in a function value the caller gave) does not,
+and the callee reads the value as it was at the call. That is the place
+#2938 holds; the matrix holds those eight programs to what they do.
+
+Tests: `var_iface_ref/matrix.py` has the places `columns_elem`,
+`columns_field` and `beside_columns` (an implementor some other list keeps
+in columns, in a variable) and the ways `calls`, `replaces`,
+`calls_replaces` and `narrows`, and runs the programs of
+`var_iface_ref/written/` in both layouts of their list (the programs of
+the issue, and a parameter of the object's own type that is assigned
+after a field write, given a second object, swapped, assigned part by
+part and lent on by value; a lambda that reads, assigns and swaps the
+captured parameter, `self` captured on a row, a generic function; the
+three lends that stop in both layouts).
+
 **A write inside a list of a lent interface value (#2384, operator
 decision of 2026-12-22).** The same copy of the bytes has a second way to
 go wrong. A list, a map, a set and a `Box` the value owns are not copied

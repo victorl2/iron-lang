@@ -1,0 +1,40 @@
+// stops: a part of a value that is in use was released
+interface Link {
+    readonly func state() -> String
+    func close()
+}
+func run(f: func() -> Void) { f() }
+func use(l: Link, f: func() -> Void) -> String {
+    f()
+    return l.state()
+}
+func uset(t: X, f: func() -> Void) -> String {
+    f()
+    return t.state()
+}
+object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+    drop { println("drop <{self.name}>") }
+}
+object X impl Link {
+ var o: Conn?
+ var s: String?
+ init(i: Int) { self.o = Conn(i)
+ self.s = "optional string number {i} long enough for the heap ..." }
+ readonly func state() -> String { var r = "none"
+ if self.s != null { r = "some" }
+ return r }
+ func close() { self.o = null
+ self.s = null }
+}
+func way(var t: X) -> String {
+ val a = uset(t, func() { t.close() })
+ return "{a} | {t.state()}"
+}
+func main() {
+    var ts: [X, layout: soa] = [X(0), X(1), X(2)]
+    println(way(ts[1]))
+    println("after <{ts[0].state()}> <{ts[1].state()}> <{ts[2].state()}>")
+    println("end")
+}

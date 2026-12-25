@@ -1,0 +1,7 @@
+drop cell <shared cell number 1 long enough for the heap ......>
+1 shared cell number 1 long enough for the heap ...... | 9 shared cell number 9 long enough for the heap ......
+after <0 shared cell number 0 long enough for the heap ......> <9 shared cell number 9 long enough for the heap ......> <2 shared cell number 2 long enough for the heap ......>
+end
+drop cell <shared cell number 0 long enough for the heap ......>
+drop cell <shared cell number 9 long enough for the heap ......>
+drop cell <shared cell number 2 long enough for the heap ......>

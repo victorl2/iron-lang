@@ -2977,9 +2977,15 @@ static const char *emit_ensure_iface_ref_glue(EmitCtx *ctx, const Iron_Type *it)
         Iron_IfaceImpl *im = &e->impls[j];
         if (!im->is_alive) continue;
         const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
-        iron_strbuf_appendf(sb, "    case %s_TAG_%s: return (%s){ .tag = %s_TAG_%s, .data.%s = %s%s_ref_%s(p) };\n",
+        /* (A row of a list kept in columns is gathered where it is read:
+         * the bytes behind the address only name it, #2924.) */
+        const char *cols = emit_object_in_columns(ctx, im->type_name);
+        char at[700];
+        if (cols) snprintf(at, sizeof(at), "Iron_List_%s_fresh_ref(%s_ref_%s(p))", cols, ic, member);
+        else snprintf(at, sizeof(at), "%s_ref_%s(p)", ic, member);
+        iron_strbuf_appendf(sb, "    case %s_TAG_%s: return (%s){ .tag = %s_TAG_%s, .data.%s = %s%s };\n",
                             ic, member, ic, ic, member, member,
-                            iface_variant_is_indirect(ctx, ic, im->type_name) ? "" : "*", ic, member);
+                            iface_variant_is_indirect(ctx, ic, im->type_name) ? "" : "*", at);
     }
     iron_strbuf_appendf(sb, "    default: __builtin_trap();\n    }\n}\n");
     iron_strbuf_appendf(sb, "static inline const void *%s_lent_ref_place(%s *p) { return ", ic, ic);
@@ -2995,7 +3001,10 @@ static const char *emit_ensure_iface_ref_glue(EmitCtx *ctx, const Iron_Type *it)
         if (!unkept && !changed) continue;
         const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
         iron_strbuf_appendf(sb, "    case %s_TAG_%s:", ic, member);
-        if (unkept)
+        const char *cols = emit_object_in_columns(ctx, im->type_name);
+        if (unkept && cols)
+            iron_strbuf_appendf(sb, " Iron_List_%s_lent_guard_ref(%s_ref_%s(p), key);", cols, ic, member);
+        else if (unkept)
             iron_strbuf_appendf(sb, " iron_lent_guard_object(key, (const void *)%s_ref_%s(p), sizeof(*%s_ref_%s(p)));",
                                 ic, member, ic, member);
         if (changed)
@@ -3033,12 +3042,15 @@ static void emit_ensure_iface_drop_ref(EmitCtx *ctx, const Iron_Type *it) {
         const char *impl_t = emit_mangle_name(im->type_name, ctx->arena);
         const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
         emit_ensure_drop(ctx, impl_t, im->decl);
-        /* (Not a row of a list kept in columns, which is lent as a copy
-         * of the row, iron_row_lend: the columns own what the copy names,
-         * and an assignment of the whole row does not reach them.) */
-        iron_strbuf_appendf(&arms, "    case IRON_IFACE_REF | %s_TAG_%s: { IronRowRef _row; "
-                                   "if (!iron_row_find((const void *)%s_ref_%s(p), &_row)) %s_drop(%s_ref_%s(p)); break; }\n",
-                            ic, member, ic, member, impl_t, ic, member);
+        /* (A row of a list kept in columns is lent as a copy of the row,
+         * iron_row_lend: what the columns own is released, #2924.) */
+        const char *cols = emit_object_in_columns(ctx, im->type_name);
+        if (cols)
+            iron_strbuf_appendf(&arms, "    case IRON_IFACE_REF | %s_TAG_%s: Iron_List_%s_drop_ref(%s_ref_%s(p)); break;\n",
+                                ic, member, cols, ic, member);
+        else
+            iron_strbuf_appendf(&arms, "    case IRON_IFACE_REF | %s_TAG_%s: %s_drop(%s_ref_%s(p)); break;\n",
+                                ic, member, impl_t, ic, member);
     }
     iron_strbuf_appendf(&ctx->lifted_funcs,
         "static void %s_drop_ref(%s *p) {\n    switch ((unsigned)p->tag) {\n%s"
@@ -8115,6 +8127,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     const char *ic = emit_type_to_c(cap->type, ctx);
                     iron_strbuf_appendf(sb, "%s_read_ref((%s *)_e->%s);\n", ic, ic,
                                         cap_c_name(cap->name, ctx));
+                } else if ((cap->is_mutable || cap->is_borrowed) && column_object(ctx, cap->type)) {
+                    /* A captured `var` parameter or receiver of a type
+                     * some list keeps in columns may be a row lent out of
+                     * such a list: the bytes behind the address only name
+                     * it, and the value is read in the columns, as the
+                     * parameter's own function reads it (#2924). */
+                    const char *row = column_object(ctx, cap->type);
+                    iron_strbuf_appendf(sb, "Iron_List_%s_read_ref((%s *)_e->%s);\n", row, row,
+                                        cap_c_name(cap->name, ctx));
                 } else if (cap->is_mutable || cap->is_borrowed) {
                     /* var capture or nocopy borrow: dereference pointer field */
                     iron_strbuf_appendf(sb, "*_e->%s;\n", cap_c_name(cap->name, ctx));
@@ -8246,8 +8267,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * assigned by its own function (`<I>_store_ref`). */
                     bool ref_store = !cap->is_heap_handle && cap->type &&
                                      cap->type->kind == IRON_TYPE_INTERFACE && cap->type->interface.decl;
+                    /* (And one of a type some list keeps in columns may
+                     * be a row lent out of such a list: the assignment
+                     * goes to the columns, #2924.) */
+                    const char *row_store = cap->is_heap_handle ? NULL : column_object(ctx, cap->type);
+                    if (row_store) ref_store = true;
                     emit_indent(sb, ind);
-                    if (ref_store)
+                    if (row_store)
+                        iron_strbuf_appendf(sb, "Iron_List_%s_store_ref(_e->%s, ", row_store,
+                                            cap_c_name(cap->name, ctx));
+                    else if (ref_store)
                         iron_strbuf_appendf(sb, "%s_store_ref(_e->%s, ", emit_type_to_c(cap->type, ctx),
                                             cap_c_name(cap->name, ctx));
                     else
@@ -9672,7 +9701,23 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ");\n");
                     break;
                 }
+                /* An object of a type some list keeps in columns, reached
+                 * through an address (a `var` parameter, a captured one,
+                 * the receiver): it may be a row lent out of such a list,
+                 * whose members lie in their columns and not behind the
+                 * address (#2924). `_lent_guard_ref` asks when the code
+                 * runs; the caller that lent the row pinned the list. */
+                const char *row_guard = unkept && !behind_rc ? column_object(ctx, gt) : NULL;
+                if (row_guard) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "Iron_List_%s_lent_guard_ref((%s *)", row_guard, row_guard);
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", (const void *)");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
+                }
                 if (unkept) {
+                if (!row_guard) {
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "iron_lent_guard_object((const void *)");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
@@ -9682,6 +9727,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 else
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(gt, ctx));
+                }
                 /* The object behind a `shared` handle: the key holds the
                  * handle, which is retained until the guard has ended
                  * (the last release of the handle drops the object, and
@@ -11148,7 +11194,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         if (is_drop) emit_ensure_drop(ctx, gc, god);
                         else         emit_ensure_copy_fixup(ctx, gc, god);
                         emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "%s_%s(", gc, is_drop ? "drop" : "copied");
+                        /* The place may be a row lent out of a list kept
+                         * in columns (a `var` parameter given `xs[i]`):
+                         * what the columns own is released, not the copy
+                         * of the row behind the address (#2924). */
+                        const char *row = is_drop ? column_object(ctx, gt) : NULL;
+                        if (row) iron_strbuf_appendf(sb, "Iron_List_%s_drop_ref(", row);
+                        else iron_strbuf_appendf(sb, "%s_%s(", gc, is_drop ? "drop" : "copied");
                         emit_receiver_addr(sb, fn, ctx, ga, ctx->current_block_id);
                         iron_strbuf_appendf(sb, ");\n");
                     }

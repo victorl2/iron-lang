@@ -1,0 +1,27 @@
+interface Link {
+    readonly func state() -> String
+    func close()
+}
+object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+    drop { println("drop <{self.name}>") }
+}
+object Tcp impl Link {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+    readonly func state() -> String { return self.c.name }
+    func close() { self.c.name = "closed {self.c.name}" }
+}
+func way(var l: Link) -> String {
+    l.close()
+    return l.state()
+}
+func main() {
+    var ts: [Tcp, layout: soa] = [Tcp(0), Tcp(1)]
+    println("before")
+    val got = way(ts[1])
+    println("callee <{got}>")
+    println("after <{ts[1].state()}>")
+    println("end")
+}

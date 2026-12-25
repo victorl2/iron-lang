@@ -1,0 +1,47 @@
+// stops: a part of a value that is in use was released
+interface Link {
+    readonly func state() -> String
+    func close()
+}
+object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+    drop { println("drop <{self.name}>") }
+}
+object Tcp impl Link {
+    var c: Conn
+    var tag: String
+    init(i: Int) { self.c = Conn(i)
+        self.tag = "tag number {i} long enough for the heap ........" }
+    readonly func state() -> String { return "{self.c.name} / {self.tag}" }
+    func close() { self.c.name = "closed {self.c.name}"
+        self.tag = "x{self.tag}" }
+}
+object Udp impl Link {
+    var n: Int
+    var s: String
+    init(i: Int) { self.n = i
+        self.s = "udp string number {i} long enough for the heap" }
+    readonly func state() -> String { return "udp {self.n} {self.s}" }
+    func close() { self.n = self.n + 1
+        self.s = "closed {self.s}" }
+}
+func run(f: func() -> Void) { f() }
+func use(l: Link, f: func() -> Void) -> String {
+    f()
+    return l.state()
+}
+func uset(t: Tcp, f: func() -> Void) -> String {
+ f()
+ return t.state()
+}
+func way(var t: Tcp) -> String {
+ val a = uset(t, func() { t.c = Conn(5) })
+ return "{a} | {t.state()}"
+}
+func main() {
+    var ts: [Tcp, layout: soa] = [Tcp(0), Tcp(1), Tcp(2)]
+    println(way(ts[1]))
+    println("after <{ts[0].state()}> <{ts[1].state()}> <{ts[2].state()}>")
+    println("end")
+}

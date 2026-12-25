@@ -23,7 +23,11 @@ This writes one program for every combination of
           interface values), `row_field` (the same in a field of a global),
           `concrete` (a variable of the implementor's type),
           `concrete_field`, `concrete_elem` (a field, an element of a list
-          of the implementor's type), and as controls `variable` (a
+          of the implementor's type), `columns_elem`, `columns_field` (an
+          element of a `layout: soa` list of the implementor's type, which
+          is lent as a copy of the row that names the columns, #2924),
+          `beside_columns` (a variable of an implementor some other list
+          keeps in columns), and as controls `variable` (a
           variable of interface type) and `fixed` (an element of an array
           of fixed size), which are given by their address
   way     how the function lends the parameter on by value and who changes
@@ -33,16 +37,29 @@ This writes one program for every combination of
           that is given the parameter), `nested` (the call is in a lambda),
           and the ways that lend nothing: `reads` (a lambda takes a type
           match on the captured parameter and gives it to a function by
-          value) and `assigns` (a lambda assigns it)
+          value), `assigns` (a lambda assigns it), `calls` (a method that
+          changes the object, then one that reads it), `replaces` (the
+          parameter is assigned and read), `calls_replaces` (changed,
+          assigned, changed again and read) and `narrows` (changed under
+          `is`, read in the arm of a type match)
   change  what is done under the call: `method` (a method changes the
           object where it is), `assign` (the value is replaced), `none`
 
-builds each in the default mode and runs it under valgrind. A program
+and the programs of written/ (#2924), each with its list in columns as
+written and a second time in rows (`, layout: soa` taken out): the two
+print the same (`<name>.expected`), or stop with the message their first
+line names (`// stops: ...`), and neither makes a memory error or loses
+memory. They hold what the generated programs do not write: a `var`
+parameter of the object's own type given a row and assigned, and the
+programs of the issue.
+
+It builds each in the default mode and runs it under valgrind. A program
 
   - never makes a memory error and loses no memory (a large implementor
     read through a `var` parameter still leaks its copy, #2051: the
     `big_*` programs of the way `reads`, where a lambda reads the
-    parameter, are held to no invalid read only);
+    parameter, and of the way `narrows` on an element of a list of
+    interface values are held to no invalid read only);
   - ends normally, or is stopped by one of the stops the language has;
   - where a method changes an implementor that is or holds an object
     declared nocopy, or writes into its list, while the callee reads its
@@ -52,9 +69,15 @@ builds each in the default mode and runs it under valgrind. A program
   - where it ends normally, the callee read the value as it was at the
     call and the place holds what the change left;
   - `reads`: the type match and the function see the implementor that is
-    in the place; `assigns`: the place holds the new value afterwards.
+    in the place; `assigns`: the place holds the new value afterwards;
+  - `calls`, `replaces`, `calls_replaces`, `narrows`: the function reads
+    what it left in the place, and so does `main` afterwards;
+  - `given` with a method on an element of a list in columns, for an
+    implementor whose changed copy stops elsewhere: the callee reads the
+    value as it was at the call and nothing stops (#2938).
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
+            (--only written runs the programs of written/ alone)
             [--expect-broken] [--verdicts]
 
 --expect-broken is for a compiler from before the change: failures are
@@ -119,10 +142,19 @@ PLACES = {
     'concrete_field': ('object Holder {\n    var t: Tcp\n    init() { self.t = Tcp(1) }\n}\n'
                        'var holder: Holder = Holder()\n', '', 'holder.t', 'holder.t.state()'),
     'concrete_elem': ('', 'var ts: [Tcp] = [Tcp(0), Tcp(1)]', 'ts[1]', 'ts[1].state()'),
+    'columns_elem': ('', 'var ts: [Tcp, layout: soa] = [Tcp(0), Tcp(1)]', 'ts[1]', 'ts[1].state()'),
+    'columns_field': ('object Rack {\n    var ts: [Tcp, layout: soa]\n    init() { self.ts = [Tcp(0), Tcp(1)] }\n}\n'
+                      'var rack: Rack = Rack()\n', '', 'rack.ts[1]', 'rack.ts[1].state()'),
+    'beside_columns': ('var others: [Tcp, layout: soa] = []\n', 'var t = Tcp(1)', 't', 't.state()'),
     'variable': ('', 'var v: Link = Tcp(1)', 'v', 'v.state()'),
     'fixed': ('var fa: [Link; 2] = [Udp(), Tcp(1)]\n', '', 'fa[1]', 'fa[1].state()'),
 }
-DESCRIPTORS = ('row', 'row_field', 'concrete', 'concrete_field', 'concrete_elem')
+DESCRIPTORS = ('row', 'row_field', 'concrete', 'concrete_field', 'concrete_elem',
+               'columns_elem', 'columns_field', 'beside_columns')
+
+CONCRETE = ('concrete', 'concrete_field', 'concrete_elem', 'columns_elem', 'columns_field', 'beside_columns')
+
+COLUMNS = ('columns_elem', 'columns_field')
 
 CHANGES = {'method': '@X@.close()', 'assign': '@X@ = Tcp(9)', 'none': 'noop()'}
 
@@ -142,9 +174,18 @@ WAYS = {
               'func way(var l: Link) -> String {\n    var r = ""\n    run(func() {\n        match l {\n'
               '            Tcp(t) -> { r = "arm tcp, {kind(l)}" }\n            Udp(u) -> { r = "arm udp, {kind(l)}" }\n'
               '        }\n    })\n    return r\n}\n', 'way(@P@)'),
+    'calls': ('func way(var l: Link) -> String {\n    l.close()\n    return l.state()\n}\n', 'way(@P@)'),
+    'replaces': ('func way(var l: Link) -> String {\n    l = Tcp(9)\n    return l.state()\n}\n', 'way(@P@)'),
+    'calls_replaces': ('func way(var l: Link) -> String {\n    l.close()\n    l = Tcp(9)\n    l.close()\n'
+                       '    return l.state()\n}\n', 'way(@P@)'),
+    'narrows': ('func way(var l: Link) -> String {\n    if l is Tcp { l.close() }\n'
+                '    match l {\n        Tcp(t) -> { return "tcp {t.state()}" }\n        Udp(u) -> { return "udp" }\n    }\n'
+                '    return "none"\n}\n', 'way(@P@)'),
     'assigns': ('func way(var l: Link) -> String {\n    run(func() { l = Tcp(9) })\n    return l.state()\n}\n',
                 'way(@P@)'),
 }
+
+LEND_NOTHING = ('reads', 'assigns', 'calls', 'replaces', 'calls_replaces', 'narrows')
 
 PRELUDE = ('interface Link {\n    readonly func state() -> String\n    func close()\n}\n'
            'object Udp impl Link {\n    var n: Int\n    init() { self.n = 0 }\n'
@@ -158,7 +199,7 @@ def programs():
     for impl in IMPLS:
         for place in PLACES:
             for way in WAYS:
-                changes = ('none',) if way in ('reads', 'assigns') else CHANGES
+                changes = ('none',) if way in LEND_NOTHING else CHANGES
                 for change in changes:
                     out.append((impl, place, way, change))
     return out
@@ -198,18 +239,24 @@ def expected(case):
     was = state_of(impl, 1, False)
     if way == 'reads':
         return ('ok', f'arm tcp, tcp {was}', was)
-    if way == 'assigns':
+    if way in ('assigns', 'replaces'):
         new = state_of(impl, 9, False)
         return ('ok', new, new)
+    if way == 'calls':
+        return ('ok', state_of(impl, 1, True), state_of(impl, 1, True))
+    if way == 'calls_replaces':
+        return ('ok', state_of(impl, 9, True), state_of(impl, 9, True))
+    if way == 'narrows':
+        return ('ok', 'tcp ' + state_of(impl, 1, True), state_of(impl, 1, True))
     if change == 'none':
         return ('ok', was, was)
     if change == 'assign':
         # An object of a concrete type has no entry to park the value it
         # held: the release of a part with a drop block, or of a list the
         # keep has pinned, stops there.
-        if place.startswith('concrete') and impl == 'drop':
+        if place in CONCRETE and impl == 'drop':
             return ('stop', RELEASED)
-        if place.startswith('concrete') and impl == 'list':
+        if place in CONCRETE and impl == 'list':
             return ('stop', PINNED)
         # (and the assignment of an element of a list of the implementor's
         # type by its name stops for an implementor that is or holds an
@@ -218,6 +265,13 @@ def expected(case):
             return ('stop', RELEASED)
         return ('ok', was, state_of(impl, 9, False))
     # a method changes the object where it is
+    if stops and place in COLUMNS and way == 'given':
+        # The change is written on the element of the list in columns
+        # itself, which is not the address the record of the copy is on:
+        # the callee reads the value as it was at the call (a list it
+        # shares, as the change left it). Held here by name, #2938.
+        seen = 'list 1 of 1 sum 101' if impl == 'list' else was
+        return ('ok', seen, state_of(impl, 1, True))
     if impl == 'big_nocopy' and place not in DESCRIPTORS:
         # A large implementor in a place given by its address is read
         # where it is or stopped, as before (#2391): either, here.
@@ -262,13 +316,66 @@ def run_one(ironc, workdir, case):
     if 'iron:' in err or r.returncode not in (0, 99):
         first = next((ln for ln in err.splitlines() if ln.startswith('iron:')), f'exit {r.returncode}')
         return name, 'ABORT', first
-    if lost and not (IMPLS[case[0]][2] and case[2] == 'reads'):
+    if lost and not (IMPLS[case[0]][2] and (case[2] == 'reads' or (case[2] == 'narrows' and case[1] in ('row', 'row_field')))):
         return name, 'LEAK', ''
     callee = next((ln[8:-1] for ln in out.splitlines() if ln.startswith('callee <')), None)
     after = next((ln[7:-1] for ln in out.splitlines() if ln.startswith('after <')), None)
     if callee is None or after is None or 'end' not in out.splitlines():
         return name, 'NO-OUTPUT', ''
     return name, 'ok', (callee, after)
+
+
+WRITTEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'written')
+
+
+def written_programs():
+    """The programs of written/, each in the two layouts of its list."""
+    names = sorted(f[:-5] for f in os.listdir(WRITTEN) if f.endswith('.iron'))
+    return [(n, layout) for n in names for layout in ('columns', 'rows')]
+
+
+def run_written(ironc, workdir, case):
+    """None, or what is wrong with the written program `case`."""
+    name, layout = case
+    with open(os.path.join(WRITTEN, name + '.iron')) as f:
+        text = f.read()
+    if ', layout: soa' not in text:
+        return 'no list in columns in the program'
+    if layout == 'rows':
+        text = text.replace(', layout: soa', '')
+    first = text.splitlines()[0]
+    stops = first[len('// stops: '):] if first.startswith('// stops: ') else None
+    src = os.path.join(workdir, f'written_{name}_{layout}.iron')
+    exe = src[:-5] + '.bin'
+    with open(src, 'w') as f:
+        f.write(text)
+    try:
+        b = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True, timeout=300)
+        if b.returncode != 0:
+            errs = [ln for ln in (b.stdout + b.stderr).splitlines() if ln.startswith('error')]
+            return 'BUILD-FAILED ' + (errs[0] if errs else '')
+        r = subprocess.run(['valgrind', '-q', '--leak-check=full', '--errors-for-leak-kinds=definite',
+                            '--error-exitcode=99', exe], capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return 'TIMEOUT'
+    try:
+        os.remove(exe)
+    except OSError:
+        pass
+    err = r.stderr
+    if 'Invalid read' in err or 'Invalid write' in err or 'Invalid free' in err or 'uninitialised' in err:
+        return 'MEMORY-ERROR'
+    if stops is not None:
+        return None if stops in err else f'did not stop with "{stops}"'
+    if 'iron:' in err or r.returncode not in (0, 99):
+        return next((ln for ln in err.splitlines() if ln.startswith('iron:')), f'exit {r.returncode}')
+    if 'definitely lost' in err:
+        return 'LEAK'
+    with open(os.path.join(WRITTEN, name + '.expected')) as f:
+        want = f.read()
+    if r.stdout != want:
+        return 'printed\n' + r.stdout + 'expected\n' + want
+    return None
 
 
 def judge(case, verdict, detail):
@@ -325,9 +432,18 @@ def main():
             why = judge(by_name[name], verdict, detail)
             if why:
                 failures.append((name, why))
+    written = [] if only and 'written' not in only else written_programs()
+    if only and 'written' in only:
+        cases = []
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for case, why in zip(written, pool.map(lambda c: run_written(ironc, workdir, c), written)):
+            if '--verdicts' in flags:
+                print(f'written {case[0]} {case[1]}: {why or "ok"}')
+            if why:
+                failures.append((f'written {case[0]} ({case[1]})', why))
     for name, why in failures:
         print(f'FAIL {name}: {why}')
-    print(f'{len(cases)} programs, {len(failures)} failures')
+    print(f'{len(cases)} programs and {len(written)} written, {len(failures)} failures')
     if '--expect-broken' in flags:
         if failures:
             print('var_iface_ref_matrix OK (failures expected from this compiler)')

@@ -1,0 +1,16 @@
+interface Link {
+    readonly func state() -> String
+}
+object Tcp impl Link {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+    readonly func state() -> String { return self.name }
+}
+func way(var l: Link) {
+    l = Tcp(9)
+}
+func main() {
+    var ts: [Tcp, layout: soa] = [Tcp(0), Tcp(1)]
+    way(ts[1])
+    println("after <{ts[1].state()}>")
+}
