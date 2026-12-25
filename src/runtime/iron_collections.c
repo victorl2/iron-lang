@@ -57,6 +57,7 @@ void Iron_List_Iron_String_clear(Iron_List_Iron_String *self) {
     IRON_LIST_PIN_CHECK(self->items);
     IRON_LIST_CANCEL_SPARE(self);
     for (int64_t i = 0; i < self->count; i++) iron_string_release(&self->items[i]);
+    IRON_SLOT_LEFT(self->items, (size_t)self->count * sizeof(*self->items));
     self->count = 0;
 }
 void Iron_List_Iron_String_free(Iron_List_Iron_String *self) {
@@ -227,6 +228,7 @@ void Iron_List_Iron_Closure_clear(Iron_List_Iron_Closure *self) {
     for (int64_t i = 0; i < _walk.count; i++) iron_closure_release(_walk.items[i]);
     IRON_LIST_WALK_END(self);
     self->items = _walk.items; self->capacity = _walk.capacity;
+    IRON_SLOT_LEFT(self->items, (size_t)_walk.count * sizeof(*self->items));
     self->count = 0;
 }
 void Iron_List_Iron_Closure_free(Iron_List_Iron_Closure *self) {

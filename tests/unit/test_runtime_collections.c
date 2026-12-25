@@ -175,6 +175,58 @@ void test_list_string(void) {
     Iron_List_Iron_String_free(&list);
 }
 
+/* A slot the list gives up holds bytes that own nothing (#2772): a view
+ * taken before the element left still reaches the slot, and the round of
+ * a loop over it takes its keep from those bytes. */
+static bool slot_is_zero(const Iron_String *slot) {
+    static const Iron_String zero;
+    return memcmp(slot, &zero, sizeof zero) == 0;
+}
+
+void test_list_slot_left_owns_nothing(void) {
+    Iron_List_Iron_String list = Iron_List_Iron_String_create();
+    Iron_List_Iron_String_push(&list, S("hello"));
+    Iron_List_Iron_String_push(&list, S("world"));
+    Iron_List_Iron_String_push(&list, S("iron"));
+    const Iron_String *slots = list.items;
+
+    /* pop: the slot handed out. */
+    Iron_String last = Iron_List_Iron_String_pop(&list);
+    Iron_String ex_iron = S("iron");
+    TEST_ASSERT_TRUE(iron_string_equals(&last, &ex_iron));
+    TEST_ASSERT_TRUE(slot_is_zero(&slots[2]));
+    TEST_ASSERT_FALSE(slot_is_zero(&slots[1]));
+    iron_string_release(&last);
+
+    /* remove: the last slot after the shift; the one before it holds the
+     * element that moved down. */
+    Iron_String first = Iron_List_Iron_String_remove(&list, 0);
+    Iron_String ex_hello = S("hello");
+    Iron_String ex_world = S("world");
+    TEST_ASSERT_TRUE(iron_string_equals(&first, &ex_hello));
+    TEST_ASSERT_TRUE(iron_string_equals(&slots[0], &ex_world));
+    TEST_ASSERT_TRUE(slot_is_zero(&slots[1]));
+    iron_string_release(&first);
+
+    /* A slot filled again holds an element again. */
+    Iron_List_Iron_String_push(&list, S("again"));
+    TEST_ASSERT_EQUAL_PTR(slots, list.items);
+    TEST_ASSERT_FALSE(slot_is_zero(&slots[1]));
+
+    /* clear: every slot; an empty list has none. */
+    Iron_List_Iron_String_clear(&list);
+    TEST_ASSERT_EQUAL_PTR(slots, list.items);
+    TEST_ASSERT_TRUE(slot_is_zero(&slots[0]));
+    TEST_ASSERT_TRUE(slot_is_zero(&slots[1]));
+    Iron_List_Iron_String_clear(&list);
+    Iron_List_Iron_String_free(&list);
+
+    Iron_List_Iron_String none = Iron_List_Iron_String_create();
+    Iron_List_Iron_String_clear(&none);
+    TEST_ASSERT_NULL(none.items);
+    Iron_List_Iron_String_free(&none);
+}
+
 void test_list_free(void) {
     /* Verifies that free does not crash and resets the list state.
      * ASan will catch any leaks or double-frees if they occur. */
@@ -310,6 +362,7 @@ int main(void) {
     RUN_TEST(test_list_pop);
     RUN_TEST(test_list_grow);
     RUN_TEST(test_list_string);
+    RUN_TEST(test_list_slot_left_owns_nothing);
     RUN_TEST(test_list_free);
 
     /* List lifecycle (COLL-01) */

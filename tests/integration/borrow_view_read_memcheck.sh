@@ -95,6 +95,7 @@ called=0
 every=0
 kept_round=0
 stopped_builder=0
+left_slot=0
 for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
@@ -131,6 +132,14 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
         # the call (#2420): the push through the global stops the program
         # before the builder moves its buffer, where it read freed memory.
         # (A builder that is lent itself is borrowed and still reads it.)
+        # A bounded vector popped under the view: the slot it gave up owns
+        # nothing (#2772), so the view reads an empty string there and no
+        # freed memory. The rule rejects it for the element that left.
+        view_read_by_bounded)
+            [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
+                { cat "${work}/${name}.vg"; fail "the slot of an element that left owns nothing, and a failure at run time (exit ${rc}): ${f}"; }
+            left_slot=$((left_slot + 1))
+            continue ;;
         view_read_by_builder_*)
             if [ "${rc}" -eq 134 ] && grep -q 'an object that is in use was changed' "${work}/${name}.vg"; then
                 grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
@@ -144,6 +153,7 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     called=$((called + 1))
 done
 [ "${kept_round}" -eq 1 ] || fail "${kept_round} fixtures kept by the round of a loop over a view, expected 1"
+[ "${left_slot}" -eq 1 ] || fail "${left_slot} fixtures that read the slot of an element that left, expected 1"
 [ "${stopped_builder}" -eq 5 ] || fail "${stopped_builder} fixtures stopped at the push to a lent builder, expected 5"
 [ "${called}" -ge 490 ] || fail "only ${called} fixtures of a view read after a call"
 [ "${every}" -ge 1 ] || fail "no fixture of a view read after a call is an error of every build (#2840)"
