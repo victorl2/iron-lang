@@ -1,0 +1,32 @@
+// A function that returns a view of its String parameter is given a
+// StringBuilder of the variable beside the String: the builder is no
+// source of the view (no function returns a view of a builder, E0369), the
+// String is kept, and the view reads the text it was made of after a
+// function replaced the String and added to the builder (#2883).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    func retag(n: Int)
+}
+object Dot impl Shape {
+    var sb: StringBuilder
+    var tag: String
+    init(s: Int) { self.tag = name(s + 5)  self.sb = StringBuilder()  self.sb.push_str(name(s)) }
+    func retag(n: Int) { self.tag = name(n)  for k in range(20) { self.sb.push_str(name(n)) } }
+}
+object Slab impl Shape {
+    var n: Int
+    init(s: Int) { self.n = s }
+    func retag(n: Int) { self.n = n }
+}
+var xs: [Shape] = [Dot(1), Slab(2)]
+func touch(n: Int) { for i in range(xs.len()) { xs[i].retag(n) } }
+func pick(sb: StringBuilder, s: String) -> View[UInt8] { if sb.len() > 100000 { return s.bytes().slice(0, 1) }  return s.bytes() }
+func main() {
+    for x in xs {
+        if x is Dot {
+            val b = pick(x.sb, x.tag)
+            touch(100)
+            println(b.to_string())
+        }
+    }
+}

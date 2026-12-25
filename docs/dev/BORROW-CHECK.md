@@ -11048,6 +11048,43 @@ left. A list that is replaced, or grows out of its buffer, under a view
 made in the round stops the program at the pin, as it does under the
 variable of a loop over objects.
 
+**The bytes of a builder (#2883).** A `StringBuilder` is a source of the
+same kind (`view_keep_source_type`): `x.out.bytes()` is a view of the
+buffer the builder had, `push_str` past the capacity moves that buffer
+(`iron_sb_grow_to` is a `realloc`), `finish()` gives it to a `String`,
+and a builder that is replaced or dropped frees it. #2505 kept a `String`
+and a list and left the builder out, and the pin #2858 gave the round of
+a loop over objects is not there for a loop over interface values, whose
+variable is no value of its own: a default build read freed memory, by
+every route of the change. The keep of a builder pins its buffer
+(`iron_view_keep_list` on `.data`, read through the address the call is
+given, since a builder is never copied), and the three places of the
+runtime that move the buffer or give it away already ask the pins
+(`IRON_SB_PIN_CHECK`, #2539) and stop with `StringBuilder changed while a
+for loop is reading the element it is in`. `clear()`, `commit(n)` and
+what is added within the capacity move nothing: the view goes on reading
+the bytes of the buffer, as the variable of a loop over objects does. A
+builder that owns no buffer yet has nothing to pin and its view is
+empty. Only `bytes()` makes such a view: `spare(n)` needs a `var`
+receiver, which the variable of a loop is not (E0235), and no function
+returns a view of a builder parameter (E0369). The builder is reached
+like a `String` is (a field, an element of a list, of an array of fixed
+size or of a bounded vector in the variable, through an object in it).
+Replacing a builder in an implementor that lies in the interface value
+stops earlier, at the guard of the round (a builder has a `drop` block,
+#2382), with or without a view.
+
+The keeps of a round hang off one slot and end together, so a builder
+that grows after the last read of its own bytes stops while another view
+of the round is alive (`val t = x.tag.bytes()`, `show(x.out.bytes())`,
+a call that adds to `x.out`, `show(t)`), as a list does since #2505. The
+checker rejects that program where it sees the change (E0377: the
+element is changed before the round is done with `t`). Not covered: a
+view that a function makes of its own parameter when it is given the
+narrowed variable (`if x is Dot { f(x) }`, `f` takes `d.out.bytes()`):
+the view is not made in the round, and the call leans on the round for
+the variable (#3027, the same for a list).
+
 **Where the keep ends early** (`view_keep_offer`, `view_keeps_settle`).
 A pin that lasted to the end of the round would stop programs every mode
 accepts: `val v = x.pts.view()`, `sum(v)`, then a call that grows the

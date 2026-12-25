@@ -1,0 +1,28 @@
+// #2883 as it was filed: the bytes of a StringBuilder of the `for` variable
+// are read after a function the round calls added to the builder, which
+// moved its buffer. The program stops at the pin of the view's keep.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    func retag(n: Int)
+}
+object Dot impl Shape {
+    var sb: StringBuilder
+    init(s: Int) { self.sb = StringBuilder()  self.sb.push_str(name(s)) }
+    func retag(n: Int) { for k in range(20) { self.sb.push_str(name(n)) } }
+}
+object Slab impl Shape {
+    var n: Int
+    init(s: Int) { self.n = s }
+    func retag(n: Int) { self.n = n }
+}
+var xs: [Shape] = [Dot(1), Slab(2)]
+func touch(n: Int) { for i in range(xs.len()) { xs[i].retag(n) } }
+func main() {
+    for x in xs {
+        if x is Dot {
+            val b = x.sb.bytes()
+            touch(100)
+            println(b.to_string())
+        }
+    }
+}

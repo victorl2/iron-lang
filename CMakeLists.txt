@@ -2657,7 +2657,10 @@ if(NOT WIN32)
     # run clean in four builds (the view reads the text it was made of, a
     # list changed after the last read of its view is no stop, a round
     # that changes nothing keeps nothing); those of
-    # for_round_iface_view_stops stop at the pin of the keep.
+    # for_round_iface_view_stops stop at the pin of the keep. The bytes of
+    # a StringBuilder in the variable are kept the same way (#2883): the
+    # buffer of the builder is pinned, and the builder_* programs stop
+    # where it would move or be given away under the view.
     if(NOT WIN32)
         add_test(
             NAME test_for_round_iface_view_memcheck
@@ -2668,8 +2671,9 @@ if(NOT WIN32)
             PASS_REGULAR_EXPRESSION "for_round_iface_view_memcheck (OK|SKIPPED)")
         # The matrix of the same: the layout of the implementor by the part
         # that is viewed, who changes the element, how the variable is
-        # narrowed, the change, and whether the view is read after it (288
-        # programs, 144 of which read freed memory before the keep).
+        # narrowed, the change, and whether the view is read after it (432
+        # programs: 144 read freed memory before the keep of #2505, and 32
+        # of the 144 with a builder did until #2883).
         add_test(NAME test_for_round_iface_view_matrix
             COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/for_round_iface_view/matrix.py
                 $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_iface_view_matrix -j 4)

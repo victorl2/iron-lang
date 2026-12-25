@@ -1,0 +1,107 @@
+// The builder is changed after the last read of its bytes (a view that
+// is read and then left, a view given to a function, a view read in a
+// condition), by a function that adds to it and by finish(): every
+// mode accepts it and the keep ends where the view is last read, so
+// nothing stops.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func retag(n: Int)
+    func seal()
+    func sweep()
+}
+object Inner {
+    var sb: StringBuilder
+    init(s: Int) {
+        self.sb = StringBuilder()
+        self.sb.push_str(name(s))
+    }
+}
+// Lies in the interface value.
+object Dot impl Shape {
+    var sb: StringBuilder
+    var tag: String
+    init(s: Int) {
+        self.sb = StringBuilder()
+        self.sb.push_str(name(s))
+        self.tag = ""
+    }
+    readonly func label() -> String { return "dot {self.sb.len()} {self.tag.len()}" }
+    func retag(n: Int) {
+        for k in range(20) { self.sb.push_str(name(n)) }
+    }
+    func seal() { self.tag = self.sb.finish() }
+    func sweep() {
+    }
+}
+// Kept in the column of its implementor.
+object Slab impl Shape {
+    var sb: StringBuilder
+    var sbs: [StringBuilder]
+    var pair: [StringBuilder; 2]
+    var inn: Inner
+    var tag: String
+    var a: Int
+    var b: Int
+    var c: Int
+    init(s: Int) {
+        self.sb = StringBuilder()
+        self.sb.push_str(name(s))
+        self.sbs = []
+        self.sbs.push(StringBuilder())
+        self.sbs[0].push_str(name(s + 10))
+        self.pair = [StringBuilder(), StringBuilder()]
+        self.pair[1].push_str(name(s + 20))
+        self.inn = Inner(s + 30)
+        self.tag = ""
+        self.a = s
+        self.b = 0
+        self.c = 0
+    }
+    readonly func label() -> String { return "slab {self.sb.len()} {self.tag.len()}" }
+    func retag(n: Int) {
+        for k in range(20) {
+            self.sb.push_str(name(n))
+            self.sbs[0].push_str(name(n))
+            self.pair[1].push_str(name(n))
+            self.inn.sb.push_str(name(n))
+        }
+    }
+    func seal() { self.tag = self.sb.finish() }
+    func sweep() {
+    }
+}
+var xs: [Shape] = [Dot(1), Slab(2)]
+func touch(n: Int) {
+    for i in range(xs.len()) { xs[i].retag(n + i) }
+}
+func seal_all() {
+    for i in range(xs.len()) { xs[i].seal() }
+}
+var fs: [func(Int) -> Void] = [touch]
+func total(v: View[UInt8]) -> Int {
+    var t = 0
+    for c in v { t += Int(c) }
+    return t
+}
+func show() {
+    for i in range(xs.len()) { println(xs[i].label()) }
+}
+func main() {
+    for x in xs {
+        match x {
+            Dot(d) -> {
+                val b = d.sb.bytes()
+                println(b.to_string())
+                touch(100)
+            }
+            Slab(s) -> {
+                val p = s.pair[1].bytes()
+                println("{total(p)}")
+                println("{s.sbs[0].bytes().len()} {s.inn.sb.bytes().len()}")
+                if total(s.sb.bytes()) > 0 { seal_all() }
+            }
+        }
+    }
+    show()
+}

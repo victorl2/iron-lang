@@ -6217,7 +6217,15 @@ compiled code", below):
   so a change that would move or free it (replacing the list, growing it
   past its capacity, removing from it, clearing it) stops the program
   with the same panic. A list that is changed after the last read of its
-  view is not stopped.
+  view is not stopped. The bytes of a `StringBuilder` in that variable
+  (`x.out.bytes()`) pin the buffer of the builder in the same way: what
+  would move it or give it away while the view can still be read (adding
+  to the builder past its capacity, `reserve`, `finish()`, replacing or
+  dropping the builder) stops the program with the panic of a builder
+  described below. The pins of a round end together, where no view made
+  in it can be read any more: a builder or a list that is changed after
+  that is not stopped, and one that is changed while another view of the
+  round is still to be read is.
 - A `Box` and a `nocopy` object are never copied either. An element that
   holds one, or an interface value one of whose implementors does, is
   kept by what it owns: a `nocopy` object like any other object, part by
