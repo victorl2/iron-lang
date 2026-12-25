@@ -30,7 +30,7 @@ A scenario is a function `sN(i: Int) -> Int` that creates values of the
 kind, uses, passes, stores, replaces and drops them, and returns with
 nothing alive: bindings and temporaries, calls and results, early returns,
 `break` and `continue`, the `Err` path of a `Result`, `defer`, lists, maps,
-sets, optionals, tuples, fields, `pub var` fields set through their setter,
+sets, optionals, tuples, fields, `pub var` fields set in place and through their setter,
 a field or an element stored through a handle a call returned (a guard's
 `get()`), a field behind such a handle changed by a method, a `var`
 parameter or a `push`, `reduce` with an accumulator that owns storage, `heap` and

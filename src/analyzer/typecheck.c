@@ -185,11 +185,10 @@ typedef struct {
     const char        *current_method_type;  /* owning type name if in method */
     /* Phase 83-02 ACCESS-05: true when the currently-checked method is a
      * parser-synthesized accessor (getter or setter for a pub field). The
-     * typechecker uses this to suppress its own is_pub_access/is_pub_setter
-     * rewrites inside accessor bodies — the synth getter's `self.field` read
-     * and synth setter's `self.field = _v` write are supposed to be direct
-     * field accesses, otherwise HIR would infinitely re-dispatch through the
-     * same accessor. */
+     * typechecker uses this to suppress its own is_pub_access flag and the
+     * pub-field write checks inside accessor bodies: the synth getter's
+     * `self.field` read and synth setter's `self.field = _v` write are
+     * direct field accesses. */
     bool               in_synth_accessor;
     /* Type of the innermost enclosing `match` subject, so case patterns bind
      * payloads with the subject's instantiated payload types. */
@@ -14361,11 +14360,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
              * would infinitely re-dispatch through the same getter.
              *
              * NOTE: this fires for every FIELD_ACCESS the typechecker sees,
-             * including the LHS of an assignment. The assign handler below
-             * may further set Iron_AssignStmt.is_pub_setter on the parent
-             * AssignStmt; when is_pub_setter is true, HIR ignores the
-             * target's is_pub_access (the target is never lowered — the
-             * assign is lowered as set_<field>(value) directly). */
+             * including the LHS of an assignment, which HIR lowers as a
+             * store in place (#2880). */
             fa->is_pub_access = (!ctx->in_synth_accessor &&
                                  matched_field && matched_field->is_pub &&
                                  !pub_fields_in_place(od));
@@ -17472,20 +17468,21 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
-            /* Phase 83-02 ACCESS-05: pub-field write dispatch.
-             * When the LHS is a direct field-access on an object field marked
-             * `pub var`, flag the assign so HIR lowers it as a call to the
-             * synthesized set_<field> method. `pub val` rejects the write
-             * with IRON_ERR_VAL_REASSIGN — pub val is read-only.
+            /* A write of a `pub` field. `pub val` rejects the write with
+             * IRON_ERR_VAL_REASSIGN: pub val is read-only outside init.
+             * A `pub var` field is set in place, as a field without `pub`
+             * is (#2880): the store drops the old value and keeps the new
+             * one. Through the synthesized setter the argument was lent,
+             * the setter kept a copy and the caller dropped what it
+             * passed, so a value that cannot be copied (a nocopy object,
+             * or one holding a nocopy part) was dropped right after it
+             * was stored and again with the field. Reads are in place
+             * since #547.
              *
-             * Suppressed inside synth accessor bodies — the synth setter's
-             * own `self.field = _v` must remain a direct store, otherwise
-             * the lowered setter would infinitely call itself.
+             * Suppressed inside synth accessor bodies.
              *
              * Only the innermost field-access matters (chained field writes
-             * like a.b.c = v treat `c` as the target; the earlier chain
-             * already went through FIELD_ACCESS typecheck which set
-             * is_pub_access on each link). */
+             * like a.b.c = v treat `c` as the target). */
             if (!ctx->in_synth_accessor &&
                 as->target && as->target->kind == IRON_NODE_FIELD_ACCESS) {
                 Iron_FieldAccess *tfa = (Iron_FieldAccess *)as->target;
@@ -17512,24 +17509,12 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                             break;
                         }
                     }
-                    bool self_in_init = ctx->in_init_method && tfa->object &&
-                        tfa->object->kind == IRON_NODE_IDENT &&
-                        ((Iron_Ident *)tfa->object)->name &&
-                        strcmp(((Iron_Ident *)tfa->object)->name, "self") == 0;
-                    if (mf && mf->is_pub) {
-                        if (mf->is_var && self_in_init) {
-                            /* An init's `self.f = v` is the field's first
-                             * value: a direct store. Through the setter it
-                             * destroyed the uninitialized old value (a
-                             * list field crashed). */
-                        } else if (mf->is_var) {
-                            /* pub var: route through synthesized setter. */
-                            as->is_pub_setter = !pub_fields_in_place(od);
-                        } else if (!(ctx->in_init_method && tfa->object &&
-                                     tfa->object->kind == IRON_NODE_IDENT &&
-                                     ((Iron_Ident *)tfa->object)->name &&
-                                     strcmp(((Iron_Ident *)tfa->object)->name, "self") == 0) &&
-                                   !generated_val_field_write(ctx, tfa, od)) {
+                    if (mf && mf->is_pub && !mf->is_var) {
+                        if (!(ctx->in_init_method && tfa->object &&
+                              tfa->object->kind == IRON_NODE_IDENT &&
+                              ((Iron_Ident *)tfa->object)->name &&
+                              strcmp(((Iron_Ident *)tfa->object)->name, "self") == 0) &&
+                            !generated_val_field_write(ctx, tfa, od)) {
                             /* pub val: read-only outside init — cannot be
                              * written.  Init bodies are the sole place where
                              * val fields may be populated (Phase 88 E0264
@@ -20530,8 +20515,57 @@ static Iron_MethodDecl *find_method_for_object(TypeCtx *ctx,
 static bool check_iface_impl_signature(TypeCtx *ctx, Iron_ObjectDecl *od,
                                        const char *iface_name, Iron_FuncDecl *sig,
                                        Iron_MethodDecl *impl) {
-    if (impl->is_iface_default || impl->is_synth_accessor) return true;
+    if (impl->is_iface_default) return true;
     char msg[512];
+    /* The accessors of a `pub` field copy the value: the setter keeps a
+     * copy of what it is lent and the getter returns a copy of the field.
+     * For a value that cannot be copied the program reads and assigns the
+     * field in place, and a call of the accessor is E0286; a call through
+     * the interface would reach it unseen and drop the value twice
+     * (#2880). The accessor is known by the field it is named after: the
+     * stub of a library declares it as a plain method, which a patch in
+     * the program can name in an `impl`. */
+    int n_own = impl->param_count - iron_method_recv_count(impl);
+    if (!impl->is_static && sig->name && (n_own == 0 || n_own == 1)) {
+        bool setter = n_own == 1;
+        const char *fname = sig->name;
+        if (setter) fname = strncmp(fname, "set_", 4) == 0 ? fname + 4 : NULL;
+        const Iron_Field *field = NULL;
+        for (int i = 0; fname && i < od->field_count; i++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[i];
+            if (f && f->is_pub && f->name && strcmp(f->name, fname) == 0 &&
+                (!setter || f->is_var)) {
+                field = f;
+                break;
+            }
+        }
+        if (field) {
+            Iron_Type *vt = NULL;
+            const char *saved = ctx->enclosing_type_name;
+            ctx->enclosing_type_name = od->name;
+            if (setter) {
+                Iron_Param *ip = (Iron_Param *)impl->params[impl->param_count - 1];
+                if (ip && ip->kind == IRON_NODE_PARAM) vt = resolve_type_annotation(ctx, ip->type_ann);
+            } else if (impl->return_type) {
+                vt = resolve_type_annotation(ctx, impl->return_type);
+            }
+            ctx->enclosing_type_name = saved;
+            const Iron_Type *nc = vt ? iron_type_held_nocopy_part(vt) : NULL;
+            if (nc) {
+                snprintf(msg, sizeof(msg),
+                         setter ? "the setter of field '%s.%s' cannot implement '%s.%s': it would "
+                                  "keep a copy of the nocopy %s it is lent"
+                                : "the getter of field '%s.%s' cannot implement '%s.%s': it would "
+                                  "return a copy of the nocopy %s in the field",
+                         od->name, fname, iface_name, sig->name,
+                         iron_type_to_string(nc, ctx->arena));
+                emit_error(ctx, IRON_ERR_COPY_OF_NOCOPY_TYPE, impl->span, msg,
+                           "remove `pub` from the field and write the method");
+                return false;
+            }
+        }
+    }
+    if (impl->is_synth_accessor) return true;
     if (impl->is_static != sig->is_static) {
         snprintf(msg, sizeof(msg),
                  sig->is_static

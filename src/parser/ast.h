@@ -837,12 +837,6 @@ typedef struct {
      * receives it (Iron_VarDecl.match_result): an initialization, not a
      * reassignment. */
     bool          match_arm_value;
-    /* Phase 83-02 ACCESS-05: set to true by the typechecker when the LHS is
-     * a field access on a `pub var` field. HIR reads this bit to lower the
-     * assign as a `set_<field>(value)` method call against the synthesized
-     * setter instead of emitting a direct field store. Default false at
-     * every construction site; arena zero-init covers non-pub assigns. */
-    bool          is_pub_setter;
 } Iron_AssignStmt;
 
 typedef struct {

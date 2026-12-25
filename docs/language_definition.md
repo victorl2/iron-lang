@@ -2803,7 +2803,13 @@ static function (`Self`, `Self?`, `[Self]`), and `Self(args)` and
 the object by default. `pub` on a field synthesizes a getter named after the
 field and, for `pub var`, a setter `set_<field>`; call sites keep using
 `obj.field` and `obj.field = v`, and a user method with one of those names
-is an error (`E0237`). `pub` on a method or `init` exports it; `pub init`
+is an error (`E0237`).<!-- unreleased --> `obj.field` and `obj.field = v` read and set the
+field in place, as for a field without `pub`. The accessors copy: the
+getter returns a copy of the field and the setter keeps a copy of the
+argument it is lent, as every method is. A call of either with a value
+that cannot be copied (a `nocopy` object or a value holding one) is
+`E0286`, and so is an object whose accessor of such a field would
+implement a method of an interface.<!-- /unreleased --> `pub` on a method or `init` exports it; `pub init`
 is only allowed inside a `pub object`. See section 5.10 for cross-file
 rules.
 

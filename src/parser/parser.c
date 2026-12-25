@@ -4596,9 +4596,6 @@ static Iron_Node *iron_parse_stmt_impl(Iron_Parser *p) {
                 a->target        = expr;
                 a->value         = val;
                 a->op            = (Iron_OpKind)op;
-                /* Phase 83-02: defensive default; typecheck flips it for
-                 * writes to pub var fields so HIR emits set_<field>(value). */
-                a->is_pub_setter = false;
                 return (Iron_Node *)a;
             }
 
@@ -6090,10 +6087,6 @@ static Iron_Node *iron_parse_object_decl(Iron_Parser *p, bool is_private, bool i
             s_as->target        = (Iron_Node *)s_fa;
             s_as->value         = (Iron_Node *)s_v_ref;
             s_as->op            = IRON_TOK_ASSIGN;
-            /* Synth setter body's own assign: direct store, not a recursive
-             * dispatch. The typechecker's synth-accessor guard leaves this
-             * false so HIR emits `set_field %self.field, _v`. */
-            s_as->is_pub_setter = false;
 
             Iron_Block *s_body = ARENA_ALLOC(p->arena, Iron_Block);
             if (!s_body) iron_oom_abort("parser.c:iron_parse_object_decl synth setter body");

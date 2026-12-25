@@ -1,0 +1,21 @@
+drop token 1
+pair 2 part number 2 long enough for the heap
+drop token 3
+drop token 4
+opt true
+drop token 101
+toks 2 part number 6 long enough for the heap
+drop plain 38
+plain part number 12 long enough for the heap
+drop token 20
+shared 21
+drop token 30
+cell part number 31 long enough for the heap
+drop token 31
+drop plain 39
+drop token 120
+drop token 21
+drop plain 39
+drop token 5
+drop token 6
+drop token 2

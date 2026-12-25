@@ -1796,10 +1796,9 @@ void test_typecheck_nested_tuple(void) {
 
 /* ── Phase 83-02 Task 2: property-syntax dispatch flag plumbing ─────────────
  * typecheck sets Iron_FieldAccess.is_pub_access when the resolved field
- * carries is_pub, and sets Iron_AssignStmt.is_pub_setter when the assignment
- * target is a pub var field. Writing to a pub val field (pub without var)
- * emits IRON_ERR_VAL_REASSIGN with a message naming 'pub val'. HIR consumes
- * these bits in a separate end-to-end smoke-compile test. */
+ * carries is_pub. A write of a pub var field is a store in place (#2880).
+ * Writing to a pub val field (pub without var) emits IRON_ERR_VAL_REASSIGN
+ * with a message naming 'pub val'. */
 
 /* Find the FieldAccess expression in the first println/val-init statement of
  * the function named `func_name`. Returns NULL when not found. Walks
@@ -1836,25 +1835,6 @@ static Iron_FieldAccess *find_field_access_in_func(Iron_Program *prog,
     return NULL;
 }
 
-/* Find the first IRON_NODE_ASSIGN statement in the function body. */
-static Iron_AssignStmt *find_assign_in_func(Iron_Program *prog,
-                                            const char *func_name) {
-    for (int di = 0; di < prog->decl_count; di++) {
-        Iron_Node *dn = prog->decls[di];
-        if (dn->kind != IRON_NODE_FUNC_DECL) continue;
-        Iron_FuncDecl *fd = (Iron_FuncDecl *)dn;
-        if (!fd->name || strcmp(fd->name, func_name) != 0) continue;
-        Iron_Block *body = (Iron_Block *)fd->body;
-        if (!body) return NULL;
-        for (int si = 0; si < body->stmt_count; si++) {
-            if (body->stmts[si]->kind == IRON_NODE_ASSIGN) {
-                return (Iron_AssignStmt *)body->stmts[si];
-            }
-        }
-    }
-    return NULL;
-}
-
 void test_pub_field_read_sets_is_pub_access(void) {
     Iron_Program *prog = parse_and_resolve(
         "object P {\n"
@@ -1872,22 +1852,6 @@ void test_pub_field_read_sets_is_pub_access(void) {
     TEST_ASSERT_TRUE(fa->is_pub_access);
 }
 
-void test_pub_field_write_sets_is_pub_setter(void) {
-    Iron_Program *prog = parse_and_resolve(
-        "object Q {\n"
-        "  pub var h: Int\n"
-        "}\n"
-        "func main() {\n"
-        "  var q: Q = Q(0)\n"
-        "  q.h = 5\n"
-        "}\n"
-    );
-    TEST_ASSERT_FALSE(has_error(IRON_ERR_TYPE_MISMATCH));
-    Iron_AssignStmt *as = find_assign_in_func(prog, "main");
-    TEST_ASSERT_NOT_NULL(as);
-    TEST_ASSERT_TRUE(as->is_pub_setter);
-}
-
 void test_non_pub_field_read_is_pub_access_false(void) {
     Iron_Program *prog = parse_and_resolve(
         "object R {\n"
@@ -1903,22 +1867,6 @@ void test_non_pub_field_read_is_pub_access_false(void) {
     TEST_ASSERT_NOT_NULL(fa);
     TEST_ASSERT_EQUAL_STRING("unsealed", fa->field);
     TEST_ASSERT_FALSE(fa->is_pub_access);
-}
-
-void test_non_pub_field_write_is_pub_setter_false(void) {
-    Iron_Program *prog = parse_and_resolve(
-        "object S {\n"
-        "  var m: Int\n"
-        "}\n"
-        "func main() {\n"
-        "  var s: S = S(0)\n"
-        "  s.m = 9\n"
-        "}\n"
-    );
-    TEST_ASSERT_FALSE(has_error(IRON_ERR_TYPE_MISMATCH));
-    Iron_AssignStmt *as = find_assign_in_func(prog, "main");
-    TEST_ASSERT_NOT_NULL(as);
-    TEST_ASSERT_FALSE(as->is_pub_setter);
 }
 
 void test_pub_val_assign_rejected_with_val_reassign(void) {
@@ -4363,9 +4311,7 @@ int main(void) {
 
     /* Phase 83-02 Task 2: pub-field dispatch flag plumbing. */
     RUN_TEST(test_pub_field_read_sets_is_pub_access);
-    RUN_TEST(test_pub_field_write_sets_is_pub_setter);
     RUN_TEST(test_non_pub_field_read_is_pub_access_false);
-    RUN_TEST(test_non_pub_field_write_is_pub_setter_false);
     RUN_TEST(test_pub_val_assign_rejected_with_val_reassign);
 
     /* Phase 84 MUTTIER-02 Task 1: readonly tier enforcement. */

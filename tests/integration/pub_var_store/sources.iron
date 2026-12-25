@@ -1,0 +1,71 @@
+-- A `pub var` field of a nocopy type given a new value from a constructor,
+-- a local, a call's result and a parameter, by a method of the object, by
+-- the program on a local and by a function on a `var` parameter (#2880).
+-- The old value is dropped once, where it is replaced, and the new one is
+-- kept until the next replacement or the end.
+func name(i: Int) -> String { return "token number {i} long enough for the heap" }
+var drops: Int = 0
+nocopy object Token {
+    var n: Int
+    var tag: String
+    init(n: Int) {
+        self.n = n
+        self.tag = name(n)
+    }
+    readonly func read() -> Int { return self.n }
+    drop {
+        drops += 1
+        println("drop {self.n} {self.tag.len()}")
+    }
+}
+func make(i: Int) -> Token { return Token(i) }
+object Holder {
+    pub var tok: Token
+    pub var count: Int
+    init(i: Int) {
+        self.tok = Token(i)
+        self.count = 0
+    }
+    readonly func read() -> Int { return self.tok.read() }
+    func from_constructor(i: Int) { self.tok = Token(i) }
+    func from_local(i: Int) {
+        val t = Token(i)
+        self.tok = t.take()
+    }
+    func from_call(i: Int) { self.tok = make(i) }
+    func from_parameter(var t: Token?) {
+        val x = t.take()
+        if x != null { self.tok = x.take() }
+    }
+}
+func in_function(var h: Holder, i: Int) { h.tok = Token(i) }
+func in_function_from_parameter(var h: Holder, var t: Token?) {
+    val x = t.take()
+    if x != null { h.tok = x.take() }
+}
+func main() {
+    var h = Holder(1)
+    h.from_constructor(2)
+    println("{h.read()} {h.tok.tag}")
+    h.from_local(3)
+    println("{h.read()} {h.tok.tag}")
+    h.from_call(4)
+    println("{h.read()} {h.tok.tag}")
+    var p: Token? = Token(5)
+    h.from_parameter(p)
+    println("{h.read()} {h.tok.tag} {p == null}")
+    h.tok = Token(6)
+    println("{h.read()} {h.tok.tag}")
+    val t = Token(7)
+    h.tok = t.take()
+    println("{h.read()} {h.tok.tag}")
+    h.tok = make(8)
+    println("{h.read()} {h.tok.tag}")
+    var q: Token? = Token(9)
+    in_function_from_parameter(h, q)
+    println("{h.read()} {h.tok.tag} {q == null}")
+    in_function(h, 10)
+    h.count += 1
+    h.count = h.count + 1
+    println("{h.read()} {h.tok.tag} {h.count} drops {drops}")
+}

@@ -92,7 +92,7 @@ existing structs (`Iron_ObjectDecl.is_patch` + `target_type_name`,
 `Iron_MethodDecl.is_init` + `init_name` + `is_readonly` + `is_pure`,
 `Iron_FuncDecl.is_readonly` + `is_pure` on interface method sigs,
 `Iron_Field.is_pub`, `Iron_FieldAccess.is_pub_access`,
-`Iron_Param.is_mut_receiver`, `Iron_AssignStmt.is_pub_setter`).
+`Iron_Param.is_mut_receiver`).
 
 These additions are covered transitively by the existing sealed-tree
 contract: every flag field is part of the `Iron_Program` graph

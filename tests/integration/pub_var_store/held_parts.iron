@@ -1,0 +1,64 @@
+-- `pub var` fields whose type holds a nocopy part, or is copied with a
+-- drop block of its own, replaced in place (#2880): an object with a nocopy
+-- field, an optional, a list of nocopy objects, a field reached through a
+-- `shared` handle, a field of a generic object, and a copyable object with
+-- a `drop` block, which runs once per value as for a field without `pub`.
+func name(i: Int) -> String { return "part number {i} long enough for the heap" }
+nocopy object Token {
+    var n: Int
+    var tag: String
+    init(n: Int) {
+        self.n = n
+        self.tag = name(n)
+    }
+    drop { println("drop token {self.n}") }
+}
+object Pair {
+    var tok: Token
+    var k: Int
+    init(n: Int) {
+        self.tok = Token(n)
+        self.k = n
+    }
+}
+object Plain {
+    var tag: String
+    init(n: Int) { self.tag = name(n) }
+    drop { println("drop plain {self.tag.len()}") }
+}
+object Cell[T] {
+    pub var v: T?
+    init() { self.v = null }
+}
+object Holder {
+    pub var pair: Pair
+    pub var opt: Token?
+    pub var toks: [Token]
+    pub var plain: Plain
+    init(i: Int) {
+        self.pair = Pair(i)
+        self.opt = null
+        self.toks = [Token(i + 100)]
+        self.plain = Plain(i)
+    }
+}
+func main() {
+    var h = Holder(1)
+    h.pair = Pair(2)
+    println("pair {h.pair.k} {h.pair.tok.tag}")
+    h.opt = Token(3)
+    h.opt = Token(4)
+    h.opt = null
+    println("opt {h.opt == null}")
+    h.toks = [Token(5), Token(6)]
+    println("toks {h.toks.len()} {h.toks[1].tag}")
+    h.plain = Plain(12)
+    println("plain {h.plain.tag}")
+    val s = shared Holder(20)
+    s.pair = Pair(21)
+    println("shared {s.pair.k}")
+    var c = Cell[Token]()
+    c.v = Token(30)
+    c.v = Token(31)
+    if c.v != null { println("cell {c.v.tag}") }
+}

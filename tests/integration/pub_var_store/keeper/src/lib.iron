@@ -1,0 +1,33 @@
+-- A library whose object has a `pub var` field of a nocopy type that its
+-- own methods replace from a constructor, a local, a call's result and a
+-- `var` parameter (#2880). The program sets the same field in place. (A
+-- library build does not take from an optional parameter yet, #2540.)
+-- The program reads the list field through its getter, which returns a
+-- copy, and may not call the accessors of the nocopy field.
+pub func name(i: Int) -> String { return "kept number {i} long enough for the heap" }
+pub nocopy object Token {
+    pub var n: Int
+    pub var tag: String
+    pub init(n: Int) {
+        self.n = n
+        self.tag = name(n)
+    }
+    drop { println("drop {self.n} {self.tag}") }
+}
+pub func make(i: Int) -> Token { return Token(i) }
+pub object Holder {
+    pub var tok: Token
+    pub var nums: [Int]
+    pub init(i: Int) {
+        self.tok = Token(i)
+        self.nums = [i, i]
+    }
+    pub readonly func read() -> Int { return self.tok.n }
+    pub func from_constructor(i: Int) { self.tok = Token(i) }
+    pub func from_local(i: Int) {
+        val t = Token(i)
+        self.tok = t.take()
+    }
+    pub func from_call(i: Int) { self.tok = make(i) }
+}
+pub func in_library(var h: Holder, i: Int) { h.tok = Token(i) }

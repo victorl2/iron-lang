@@ -1,0 +1,18 @@
+drop 1 kept number 1 long enough for the heap
+2 kept number 2 long enough for the heap
+drop 2 kept number 2 long enough for the heap
+3
+drop 3 kept number 3 long enough for the heap
+4
+drop 4 kept number 4 long enough for the heap
+5
+drop 5 kept number 5 long enough for the heap
+6
+drop 6 kept number 6 long enough for the heap
+7
+drop 7 kept number 7 long enough for the heap
+8
+drop 8 kept number 8 long enough for the heap
+9 kept number 9 long enough for the heap true
+2 4 10 7
+drop 9 kept number 9 long enough for the heap
