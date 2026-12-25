@@ -1,0 +1,8 @@
+global: name number 1 long enough for the heapname number 1 long enough for the heap
+element of a global list: name number 4 long enough for the heapname number 4 long enough for the heap
+field of a global object: name number 3 long enough for the heapname number 3 long enough for the heap
+field of an element of a global list: name number 6 long enough for the heapname number 6 long enough for the heap
+element under a view: name number 1 long enough for the heapname number 1 long enough for the heap
+a field deeper: name number 21 long enough for the heapname number 21 long enough for the heap
+list of handles under a view: name number 1 long enough for the heapname number 1 long enough for the heap
+quiet: 60000

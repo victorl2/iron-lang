@@ -717,6 +717,15 @@ struct IronLIR_Instr {
              * keep is removed the operation is given `fp`, as it was
              * before the object was read (prune_iter_pins). */
             bool               lent_whole;
+            /* The same for a method that is given the object by value
+             * (#2864): the call is given this read. `lent_value` says the
+             * keep is the pin of what the object owns, stored from this
+             * read; where it is removed, the handle retained for it
+             * (rc_retain.for_kept_receiver) is let go with it, and with
+             * `read_at_call` (no later operand runs code) the call is
+             * given `fp` again and reads the object where it is made. */
+            bool               lent_value;
+            bool               read_at_call;
         } ptr_load;
 
         /* IRON_LIR_PTR_STORE — Phase 20 PTR-06 OQ-A write half.

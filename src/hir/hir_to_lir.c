@@ -6372,6 +6372,30 @@ static Iron_Type *receiver_object_behind(const IronHIR_Expr *recv) {
     return behind && behind->kind == IRON_TYPE_OBJECT ? behind : NULL;
 }
 
+/* Whether an operand after operand `i` may run code that changes a place:
+ * a value read through a handle before it is then not the one read after
+ * it. */
+static bool later_operand_runs(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n, int i) {
+    for (int j = i + 1; j < n; j++) {
+        OperandScan s = { IRON_HIR_VAR_INVALID, false, false, ctx, true, true };
+        if (ops[j]) operand_scan(ops[j], &s, 0);
+        if (s.runs) return true;
+    }
+    return false;
+}
+
+/* The type of the object behind the receiver `recv` of a call of `callee`,
+ * a method of the program that is given its receiver by value (it does not
+ * change it and does not borrow it through a pointer), when the receiver
+ * is a `shared` handle or a pointer: NULL otherwise (#2864). */
+static Iron_Type *value_receiver_behind(const IronHIR_Func *callee, bool pointer_receiver_callee,
+                                        const IronHIR_Expr *recv) {
+    if (!callee || pointer_receiver_callee || callee->is_lent_receiver_method ||
+        !func_runs_program_code(callee) || lent_parameter(callee, 0))
+        return NULL;
+    return receiver_object_behind(recv);
+}
+
 /* Whether the `shared` handle `v` was read from a place the callee can
  * reach and replace: a field, an element, a global or a variable a closure
  * shares. The generated code retains such a handle around a call that is
@@ -9254,6 +9278,99 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                  * operand like the receiver of #2319: where it is kept,
                  * the method is given the address of the kept bytes. */
                 Iron_Type *behind = receiver_behind_handle(ctx, callee_tf, expr->method_call.object);
+                /* A method that is given its receiver by value (#2864): the
+                 * generated call read the object through the handle where
+                 * the call is made, after the later arguments had run, and
+                 * nothing kept what the object owns while the method ran.
+                 * The object is an operand in the same way: it is read
+                 * where the receiver is written when a later operand runs
+                 * code, and where it is kept the method is given the bytes
+                 * that are kept, as it is for a receiver that is a
+                 * variable. */
+                bool value_behind = false;
+                if (!behind) {
+                    behind = value_receiver_behind(callee_tf, pointer_receiver_callee,
+                                                   expr->method_call.object);
+                    value_behind = behind != NULL;
+                }
+                if (value_behind && self_val != IRON_LIR_VALUE_INVALID && ctx->current_block &&
+                    !block_is_terminated(ctx->current_block)) {
+                    IronHIR_Expr *whole = iron_hir_expr_deref(ctx->hir, expr->method_call.object,
+                                                              IRON_HIR_GEN_STACK, behind, span);
+                    mops[0] = whole;
+                    bool saved_no_guard = ctx->no_lent_guard;
+                    ctx->no_lent_guard = true;   /* the guard is taken below, by the handle */
+                    int hold_whole = operand_needs_hold(ctx, mops, mop_count, 0, false, mop_by_addr,
+                                                        method_runs);
+                    bool later_runs = later_operand_runs(ctx, mops, mop_count, 0);
+                    if (hold_whole != HOLD_NO || later_runs) {
+                        IronLIR_Instr *whole_read = iron_lir_ptr_load(ctx->current_func,
+                                                                      ctx->current_block, self_val,
+                                                                      IRON_LIR_GEN_STACK, behind, span);
+                        IronLIR_ValueId read = whole_read->id;
+                        ptrdiff_t whole_temps = arrlen(temps);
+                        self_val = hold_whole != HOLD_NO
+                                   ? note_operand(ctx, &temps, whole, read, hold_whole, NULL, span)
+                                   : read;
+                        /* What keeps the handle is let go after the keep
+                         * of the object, as above. */
+                        ptrdiff_t end = arrlen(temps);
+                        bool pinned = false;
+                        for (ptrdiff_t k = whole_temps; k < end; k++) pinned = pinned || temps[k].lent;
+                        for (ptrdiff_t k = handle_temps; k < whole_temps && whole_temps < end; k++) {
+                            TempOwned moved = temps[handle_temps];
+                            arrdel(temps, handle_temps);
+                            arrput(temps, moved);
+                        }
+                        /* The keep is the pin of what the object owns
+                         * (a temporary that names the slot the read was
+                         * stored in): a handle that only the
+                         * method itself could replace (`g.rd()` where `rd`
+                         * assigns `g`) is retained until the pin has
+                         * ended, so that the last release of the handle
+                         * ends the object after the call, as it does where
+                         * the handle is an argument. The generated code
+                         * retains such a handle only around a call that is
+                         * given it as an address. Where the pin is removed
+                         * the retain goes with it (prune_iter_pins). */
+                        Iron_Type *ht = expr->method_call.object->type;
+                        if (pinned) {
+                            whole_read->ptr_load.lent_value = true;
+                            whole_read->ptr_load.read_at_call = !later_runs && self_val == read;
+                        }
+                        if (pinned && hold_recv == HOLD_NO && ht->kind == IRON_TYPE_RC &&
+                            handle_read_from_shared_place(ctx, lowered_self, 0) &&
+                            ctx->current_block && !block_is_terminated(ctx->current_block)) {
+                            IronLIR_Instr *ret = iron_lir_rc_retain(ctx->current_func,
+                                                                    ctx->current_block, lowered_self, span);
+                            if (ret) {
+                                ret->rc_retain.for_kept_receiver = true;
+                                ret->rc_retain.kept_read = read;
+                                TempOwned to = { read, ht, false, false, false, false,
+                                                 KEPT_RECEIVER_HANDLE, false, false, false };
+                                arrput(temps, to);
+                            }
+                        }
+                    }
+                    ctx->no_lent_guard = saved_no_guard;
+                    mops[0] = expr->method_call.object;
+                    behind = NULL;
+                }
+                /* The same for a `heap` or an arena binding, which has the
+                 * type of its value and is lowered to its handle: where
+                 * nothing is kept of the object (note_operand reads the
+                 * one that is kept), it is read here when a later operand
+                 * runs code. */
+                IronLIR_GenSource recv_source = IRON_LIR_GEN_HEAP;
+                Iron_Type *recv_type = expr->method_call.object->type;
+                if (!pointer_receiver_callee && callee_tf && !callee_tf->is_lent_receiver_method &&
+                    func_runs_program_code(callee_tf) && !lent_parameter(callee_tf, 0) &&
+                    recv_type && recv_type->kind == IRON_TYPE_OBJECT && self_val == lowered_self &&
+                    fat_handle_value_source(ctx, self_val, &recv_source) &&
+                    later_operand_runs(ctx, mops, mop_count, 0) && ctx->current_block &&
+                    !block_is_terminated(ctx->current_block))
+                    self_val = iron_lir_ptr_load(ctx->current_func, ctx->current_block, self_val,
+                                                 recv_source, recv_type, span)->id;
                 if (behind && self_val != IRON_LIR_VALUE_INVALID && ctx->current_block &&
                     !block_is_terminated(ctx->current_block)) {
                     IronHIR_Expr *whole = iron_hir_expr_deref(ctx->hir, expr->method_call.object,

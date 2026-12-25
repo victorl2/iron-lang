@@ -1,0 +1,11 @@
+variable: 1 11
+handle: 1 11
+handle, a String: name number 11 long enough for the heap 21
+global handle: 1 11
+handle in a field: 1 11
+field of self: 11 21
+element: 1 11
+for variable: 11 21
+pointer: 1 11
+heap binding: 1 11
+quiet: 740000

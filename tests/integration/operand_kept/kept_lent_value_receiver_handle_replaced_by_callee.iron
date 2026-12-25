@@ -1,0 +1,84 @@
+-- #2864: the receiver of a `readonly` method is the object behind a
+-- `shared` handle, and the method itself lets go of the last handle to
+-- it: it assigns the global, the element or the field the handle was read
+-- from, or replaces the element through a writable view it is given. The
+-- method is given the object by value and nothing kept the handle for the
+-- call, so the object ended under the method, which read the String and
+-- the list it had owned. The handle is retained while what the object
+-- owns is kept, as it is where the handle is an argument: each line shows
+-- the object the receiver named when the call was written. The last line
+-- calls a method that changes nothing ten thousand times: no pin and no
+-- count is left behind.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Cr {
+    var tag: String
+    var items: [String]
+    init(i: Int) {
+        self.tag = name(i)
+        self.items = [name(i), name(i)]
+    }
+    readonly func rd(k: Int) -> String {
+        swap(k)
+        return self.tag + self.items[1]
+    }
+    readonly func rdsw(m: ViewMut[shared Cr]) -> String {
+        m[0] = m[1]
+        return self.tag + self.items[1]
+    }
+    readonly func rdv(m: ViewMut[W]) -> String {
+        m[0] = W(9)
+        return self.tag + self.items[1]
+    }
+    readonly func quiet() -> Int { return self.items.len() }
+}
+object Mid {
+    var sc: shared Cr
+    var fx: [shared Cr]
+    init(i: Int) {
+        self.sc = shared Cr(i)
+        self.fx = [shared Cr(i + 10), shared Cr(i + 11)]
+    }
+}
+object W {
+    var sc: shared Cr
+    var mid: Mid
+    var mids: [Mid]
+    init(i: Int) {
+        self.sc = shared Cr(i)
+        self.mid = Mid(i + 20)
+        self.mids = [Mid(i + 30), Mid(i + 31)]
+    }
+}
+object Go {
+    var sc: shared Cr
+    init() { self.sc = shared Cr(3) }
+}
+var gh: shared Cr = shared Cr(1)
+var other: shared Cr = shared Cr(2)
+var gxs: [shared Cr] = [shared Cr(4), shared Cr(5)]
+var go: Go = Go()
+var gws: [W] = [W(6), W(7)]
+func swap(k: Int) {
+    if k == 0 { gh = other }
+    if k == 1 { gxs[0] = gxs[1] }
+    if k == 2 { go.sc = shared Cr(8) }
+    if k == 3 { gws[0] = W(9) }
+}
+func main() {
+    println("global: {gh.rd(0)}")
+    println("element of a global list: {gxs[0].rd(1)}")
+    println("field of a global object: {go.sc.rd(2)}")
+    println("field of an element of a global list: {gws[0].sc.rd(3)}")
+    var ws: [W] = [W(1), W(2)]
+    val m = ws.view_mut()
+    println("element under a view: {ws[0].sc.rdv(m)}")
+    var ws2: [W] = [W(1), W(2)]
+    val m2 = ws2.view_mut()
+    println("a field deeper: {ws2[0].mid.sc.rdv(m2)}")
+    var xs: [shared Cr] = [shared Cr(1), shared Cr(2)]
+    val mx = xs.view_mut()
+    println("list of handles under a view: {xs[0].rdsw(mx)}")
+    var total = 0
+    for i in range(10000) { total = total + gh.quiet() + gxs[0].quiet() + go.sc.quiet() }
+    println("quiet: {total}")
+}

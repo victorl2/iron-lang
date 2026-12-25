@@ -256,6 +256,15 @@
 #       Box by each way of reaching the receiver.
 #       kept_lent_box_type_method_temporary.iron (#2870): `T.m(make())`
 #       drops its temporary after the call.
+#       kept_value_receiver_behind_handle.iron,
+#       kept_lent_value_receiver_handle_replaced_by_callee.iron,
+#       stopped_lent_value_receiver_behind_handle.iron, _behind_pointer.iron,
+#       _later_argument.iron (#2864): a receiver that owns no Box, given
+#       by value to a method that does not change it, behind a `shared`
+#       handle, a pointer or a `heap` binding. The object is read where
+#       the receiver is written and what it owns is pinned; the handle
+#       it was read through is kept while the method runs. (The shapes
+#       by kind, route and change: receiver_behind_handle/matrix.py.)
 #   operand_kept/kept_lent_box_beside_nocopy.iron,
 #   kept_lent_guarded_copy_ways.iron, changed_lent_nocopy_part_*.iron,
 #   released_lent_copy_lock_replaced.iron   a value that holds, in its own

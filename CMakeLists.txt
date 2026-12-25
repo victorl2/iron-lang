@@ -5674,6 +5674,15 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_operand_beside_address_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "operand_beside_address_matrix (OK|SKIPPED)")
+        # The receiver of a method that is given it by value, behind a
+        # handle, a pointer or a heap binding (#2864): each program ends as
+        # its twin with the object in a variable does.
+        add_test(NAME test_receiver_behind_handle_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/receiver_behind_handle/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/receiver_behind_handle_matrix -j 4 --stride 13)
+        set_tests_properties(test_receiver_behind_handle_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "receiver_behind_handle_matrix (OK|SKIPPED)")
         # The places a value lent by value is guarded in (#2390, #2580): a
         # part with a drop block, a nocopy object or a lock, by the place
         # the value lies in and the way the operand reaches it, by the

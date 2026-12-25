@@ -1,0 +1,18 @@
+-- #2864: as stopped_lent_value_receiver_behind_handle, with the receiver
+-- reached through a pointer parameter.
+object Book {
+    var prices: [Int]
+    init() { self.prices = [1, 2, 3] }
+    func add(n: Int) { for i in range(n) { self.prices.push(i) } }
+    readonly func first_after(f: func() -> Void) -> Int {
+        f()
+        return self.prices[0]
+    }
+}
+func through(p: *Book, f: func() -> Void) -> Int { return p.first_after(f) }
+func main() {
+    var b = Book()
+    println("before")
+    println("{through(b, func() { b.add(64) })}")
+    println("not reached")
+}

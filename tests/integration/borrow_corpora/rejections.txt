@@ -563,3 +563,4 @@ tests/integration/operand_kept/kept_lent_drop_part_string_reasons.iron | E0377 |
 tests/integration/operand_kept/kept_lent_drop_part_string_ways.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_part_string_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_part_string_tuple.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_value_receiver_behind_handle.iron | E0377 | correct-rejection
