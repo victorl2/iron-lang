@@ -7759,20 +7759,44 @@ static IronLIR_ValueId opt_pointer_arg_place(IronLIR_Func *fn, IronLIR_ValueId v
     return IRON_LIR_VALUE_INVALID;
 }
 
-/* Whether the way of `place` to its storage goes through an element of a
- * bounded vector. */
-static bool opt_place_in_bounded(IronLIR_Func *fn, IronLIR_ValueId place) {
+/* What the way of `place` to its storage goes through: bit 0 the value of
+ * an optional, bit 1 an element of a bounded vector, bit 2 the implementor
+ * of an interface value that an `is` test narrowed (#2849). */
+enum { OPT_WAY_OPTIONAL = 1, OPT_WAY_ELEMENT = 2, OPT_WAY_NARROWED = 4 };
+static int opt_place_way(IronLIR_Func *fn, IronLIR_ValueId place) {
+    int way = 0;
     for (int depth = 0; depth < 64 && place != IRON_LIR_VALUE_INVALID; depth++) {
         IronLIR_ValueId element = IRON_LIR_VALUE_INVALID;
         place = iron_lir_pinned_place_below(fn, place, &element);
-        if (element != IRON_LIR_VALUE_INVALID) return true;
+        if (place == IRON_LIR_VALUE_INVALID) break;
+        IronLIR_Instr *ed = element != IRON_LIR_VALUE_INVALID &&
+                            element < (IronLIR_ValueId)arrlen(fn->value_table)
+                            ? fn->value_table[element] : NULL;
+        if (!ed) {
+            way |= OPT_WAY_OPTIONAL;
+        } else if (ed->kind == IRON_LIR_CAST) {
+            way |= OPT_WAY_NARROWED;
+            /* (`I?` read as an implementor is the value of an optional
+             * too.) */
+            Iron_Type *st = gencheck_value_type(fn, ed->cast.value);
+            if (st && st->kind == IRON_TYPE_NULLABLE) way |= OPT_WAY_OPTIONAL;
+        } else {
+            way |= OPT_WAY_ELEMENT;
+        }
     }
-    return false;
+    return way;
+}
+
+/* Whether the way of `place` to its storage goes through an element of a
+ * bounded vector. */
+static bool opt_place_in_bounded(IronLIR_Func *fn, IronLIR_ValueId place) {
+    return (opt_place_way(fn, place) & OPT_WAY_ELEMENT) != 0;
 }
 
 static void mark_optional_pins(IronLIR_Module *module) {
     IronLIR_SharedChangeEntry *nulls = NULL;
-    bool have = false;
+    IronLIR_FuncSummaryEntry *summaries = NULL;
+    bool have = false, have_summaries = false;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -7788,19 +7812,24 @@ static void mark_optional_pins(IronLIR_Module *module) {
                 }
                 if (in->kind != IRON_LIR_CALL) continue;
                 in->call.pin_opt_mask = 0;
+                in->call.pin_narrow_mask = 0;
                 for (int ai = 0; ai < in->call.arg_count && ai < 64; ai++) {
                     bool by_addr = (in->call.self_by_addr && ai == 0) ||
                                    (in->call.args_by_addr && in->call.args_by_addr[ai]);
                     IronLIR_ValueId place = in->call.args[ai];
+                    int way;
                     if (!by_addr) {
                         /* A pointer made from a place for this argument
                          * (`*T`, `?*T`): what counts on its way is an
-                         * element of a bounded vector (#2483). */
+                         * element of a bounded vector (#2483) and a
+                         * narrowed interface value (#2849). */
                         place = opt_pointer_arg_place(fn, place);
-                        if (place == IRON_LIR_VALUE_INVALID || !opt_place_in_bounded(fn, place)) continue;
-                    } else if (iron_lir_pinned_place_below(fn, place, NULL) == IRON_LIR_VALUE_INVALID) {
-                        continue;
+                        if (place == IRON_LIR_VALUE_INVALID) continue;
+                        way = opt_place_way(fn, place) & (OPT_WAY_ELEMENT | OPT_WAY_NARROWED);
+                    } else {
+                        way = opt_place_way(fn, place);
                     }
+                    if (!way) continue;
                     /* A receiver that is a handle: the method is given the
                      * handle, which the call retains, and no address in the
                      * place the handle was read from. (A `var` argument of
@@ -7818,21 +7847,40 @@ static void mark_optional_pins(IronLIR_Module *module) {
                         continue;
                     const char *cname = call_callee_name(fn, in);
                     IronLIR_Func *cf = gencheck_find_func(module, cname);
-                    bool may = true;
+                    bool may = true, replaces = true;
                     if (cf && !cf->is_extern && cf->block_count > 0) {
-                        if (!have) { nulls = iron_lir_null_change_compute(module); have = true; }
-                        may = iron_lir_shared_change_lookup(nulls, cname);
+                        if (way & (OPT_WAY_OPTIONAL | OPT_WAY_ELEMENT)) {
+                            if (!have) { nulls = iron_lir_null_change_compute(module); have = true; }
+                            may = iron_lir_shared_change_lookup(nulls, cname);
+                        }
+                        if (way & OPT_WAY_NARROWED) {
+                            /* What replaces an interface value: a store of
+                             * one (ends_payload), the release of what the
+                             * old one owned, a task (the facts by which a
+                             * method pins its interface receiver, #650). */
+                            if (!have_summaries) {
+                                summaries = iron_lir_compute_func_summaries(module);
+                                have_summaries = true;
+                            }
+                            IronLIR_FuncSummary sm = iron_lir_func_summary_lookup(summaries, cname);
+                            replaces = sm.may_free || sm.may_spawn || sm.ends_payload;
+                        }
                     } else if (iron_lir_list_call_runs_no_code(module, fn, in)) {
                         /* `place.items.push(v)` on a list of plain values:
                          * the runtime writes that list alone. */
                         may = false;
+                        replaces = false;
                     }
-                    if (may) in->call.pin_opt_mask |= (uint64_t)1 << ai;
+                    if (may && (way & (OPT_WAY_OPTIONAL | OPT_WAY_ELEMENT)))
+                        in->call.pin_opt_mask |= (uint64_t)1 << ai;
+                    if (replaces && (way & OPT_WAY_NARROWED))
+                        in->call.pin_narrow_mask |= (uint64_t)1 << ai;
                 }
             }
         }
     }
     if (have) iron_lir_shared_change_free(nulls);
+    if (have_summaries) iron_lir_func_summaries_free(summaries);
 }
 
 /* ── Pointer escape (#537 scope cost) ─────────────────────────────────────

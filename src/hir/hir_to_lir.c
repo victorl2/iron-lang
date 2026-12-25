@@ -2302,6 +2302,23 @@ static bool operand_place_has_address(const IronHIR_Expr *e) {
              * to a field of it (`self.a.t` where `a` is an `A?`): the value
              * is at the address of the optional. */
             e = e->cast.value;
+        } else if (e->kind == IRON_HIR_EXPR_CAST && e->type && e->type->kind == IRON_TYPE_OBJECT &&
+                   e->cast.value && e->cast.value->kind == IRON_HIR_EXPR_FIELD_ACCESS &&
+                   e->cast.value->type &&
+                   (e->cast.value->type->kind == IRON_TYPE_INTERFACE ||
+                    (e->cast.value->type->kind == IRON_TYPE_NULLABLE &&
+                     e->cast.value->type->nullable.inner &&
+                     e->cast.value->type->nullable.inner->kind == IRON_TYPE_INTERFACE))) {
+            /* The implementor of an interface value that an `is` test
+             * narrowed, on the way to a part of it (`self.shape.inner`
+             * where `shape` is a `Shape` found to be a `Sq`, #2849): the
+             * part is released where the interface value keeps the
+             * implementor, at one address for as long as the value is
+             * there. Only a path of fields: a binding read as an
+             * implementor is the binding of an arm of a type match, which
+             * is lent what it owns (#2397), or a local nothing else
+             * reaches. */
+            e = e->cast.value;
         } else if (e->kind == IRON_HIR_EXPR_INDEX) {
             const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
             if (!at || at->kind != IRON_TYPE_ARRAY || !at->array.elem) return false;

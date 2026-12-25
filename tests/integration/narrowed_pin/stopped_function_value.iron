@@ -1,0 +1,44 @@
+-- #2849: the place is replaced by a function value the callee runs.
+object El {
+    var n: Int
+    var xs: [Int]
+    init(k: Int) { self.n = k  self.xs = [k, k, k] }
+    func go() -> Int {
+        change()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+}
+interface Shape { readonly func area() -> Int }
+object Sq impl Shape {
+    var e: El
+    var v: [El; <=3]
+    init() { self.e = El(5)  self.v = [El(1), El(2)] }
+    readonly func area() -> Int { return 1 }
+}
+object Other impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    init() { self.a = 6666  self.b = 6666  self.c = 6666  self.d = 6666 }
+    readonly func area() -> Int { return self.a }
+}
+object Desk {
+    var shape: Shape
+    init() { self.shape = Sq() }
+    func run() -> Int {
+        if self.shape is Sq { return self.shape.e.go() }
+        return -1
+    }
+}
+var gd: Desk = Desk()
+var gf: func() -> Void = func() {}
+func swap_it() { gd.shape = Other() }
+func change() { gf() }
+func main() {
+    gf = swap_it
+    println("before")
+    println("{gd.run()}")
+    println("{gd.shape.area()}")
+}

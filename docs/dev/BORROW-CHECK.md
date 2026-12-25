@@ -4665,11 +4665,7 @@ local, a pointer argument of a callee that reads; `pinned_*`).
 Not covered, each the same before the fix: what #2336 lists (an `init`
 called by name, a write through an unchecked pointer); the value of an
 optional given to a pointer parameter (#2806: a pointer argument pins the
-vectors on its way and not the optionals); a vector in an implementor
-reached through an interface field that `is` narrowed, when the field is
-given another implementor (#2849: the bytes the pin reads are then those
-of the other implementor, and the same call on a plain field of the
-implementor reads them as its own type); a pointer to an element kept in
+vectors on its way and not the optionals); a pointer to an element kept in
 a binding and read when no call is running (#2848); an element reached
 through a view (#2821); a task that shortens a vector a call of another
 task is using is seen by the task that pinned after an `await` or a
@@ -4685,6 +4681,121 @@ that held no vector, and what it pushed was never released. The address
 is made with the check now (`place_addr_checked`), as the address of a
 receiver of any other method is
 (`bounded_pin/stopped_index_inner_vector_push`).
+
+**An address in the implementor of a narrowed interface value (#2849).**
+A place of interface type keeps its implementor in its own bytes (the
+tagged union `{ tag; data }`), or behind a pointer the value owns when
+the implementor is a large one (`indirect_variants`: more than 64 bytes
+and more than twice the smallest). Where an `is` test narrowed a path of
+fields, the place is read as the implementor through a CAST, and a method
+that changes its receiver, a `var` parameter and a pointer parameter are
+given an address in the implementor: `self.shape.own()`,
+`self.shape.e.go()`, `bump(self.shape.e)`, `peek(self.shape.e)`. No rule
+held the interface value for such a call. The narrowing of a path ends at
+a call for the statements after it (#2080), but the call itself is on its
+way with the address; code it runs that reached the place under another
+name and replaced it left the callee with the bytes of the other
+implementor read as its own type (measured on main at 08961f1d with the
+matrix below: 562 of 1246 cells, segmentation faults and invalid reads;
+`check` accepts every one in all three modes), and with a freed block
+where the implementor is kept behind a pointer, also when the value
+written is the same implementor again.
+
+The walk that finds what an operand given by address lies in
+(`iron_lir_pinned_place_below`, #2336 and #2483) ended at that CAST. It
+now goes through it as a third kind of step (the result names the
+interface value, `*element` the CAST; `opt_place_way` in
+`lir_optimize.c` says which kinds are on the way), which also gives the
+optionals and the bounded vectors beyond it their pins
+(`self.od.shape.e.go()` with `od: Desk?` pinned nothing before).
+`mark_optional_pins` sets `call.pin_narrow_mask` for an operand given by
+address, and for an argument that is a pointer made from a place, with a
+narrowed interface value on its way, under the conditions of the other
+pins: not for a private local, and not where the callee replaces no
+interface value (`ends_payload` of its summary), releases nothing and
+starts no task (`may_free`, `may_spawn`: the facts by which a method
+called through the interface pins its receiver, #650); a callee without a
+body counts as one that may, except a method of a growable list that runs
+no code. The call emission (`emit_c.c`, "Narrowed pins") pins each such
+interface value by its address for the call (`iron_narrow_pin`, let go
+before the hold of a handle on the way is released, whose release may be
+the one that releases the value) and checks that the place still holds
+the implementor the test found.
+
+Not a narrowed place, and not pinned (`narrowed_source_is_held` in
+`lir.c`): the binding of an arm of a type match, which is read in the
+slot the match keeps its subject in (`__type_match`) or through the view
+the runtime moves to the parked value when the subject is replaced
+(`__type_view`, #2024: a pin there stopped
+`type_match_view/runs_*`, which go on by design), and the variable of a
+`for` loop that the round keeps (#2218).
+
+The pin is a fourth kind of entry in the table of the receiver pins
+(kind 3, `iron_heap_track.c`), and every check that looks for a receiver
+a method is running on finds it too (`recv_pin_at`): the release of an
+interface value (`Iron_<I>_drop`), a store over one or over bytes that
+hold one (`IRON_RECV_PIN_CHECK`, `IRON_RECV_PIN_CHECK_IN`), a row of a
+list of interface values moved or replaced (`IRON_RECV_ROW_CHECK`), the
+methods of a bounded vector, `reverse()`. So nothing new decides where an
+interface value can be replaced: the sites are those of #650, #2105 and
+#2316. The panic names the case (`iron_recv_pinned_was_narrowed`):
+"an interface value was replaced while a call that uses its implementor
+is running". One of those sites looked at more than it moves:
+`reverse()` of an odd number of elements leaves the middle one where it
+is, and stopped for a value pinned in it (the same for a receiver pinned
+through the interface, before this change). The check of a reverse is now
+of the two halves that change places (`iron_recv_pinned_reversed`: lists
+and arrays in `iron_list_reversing_slow`, a bounded vector with
+`IRON_RECV_PIN_CHECK_REVERSED`; `narrowed_pin/kept_reverse_middle`,
+`stopped_reverse_moves`).
+
+The stop is at the replacement, whatever the new value is. The same
+implementor assigned again ran on main where the implementor is kept in
+the value (the callee went on with the new one in the same bytes) and
+read a freed block where it is kept behind a pointer; which of the two a
+type gets depends on the sizes of the other implementors of its
+interface, so the rule does not: it is the rule of the receiver of a
+method called through the interface (#650), which stops for every
+replacement too. What the callee writes inside the implementor (a field,
+a list in it, the whole part through its `var` parameter, an interface
+value kept in it) replaces nothing and goes on.
+
+Not given an address: a `readonly` method and an argument taken by value
+read a copy that shares what the implementor owns, and the hold of the
+operand pins the list it owns (a replacement under such a call stopped
+already, with the panic of a pinned list). One kind of part had no keep
+at all: a part that is an interface value itself
+(`self.shape.inner.rd()` with `rd` readonly, `take(self.shape.inner)`).
+An interface value is kept by the hold of its place (`HOLD_PLACE`,
+#2023), and the walk that asks whether a place has one address
+(`operand_place_has_address` in `hir_to_lir.c`) ended at the narrowing
+CAST as at any converted place, so the call was given the bytes with no
+hold and read what the replacement freed (54 of 178 such cells of the
+matrix built by main). It goes through the CAST of a path of fields now:
+the part is released where the interface value keeps the implementor,
+and the hold parks it there. A binding read as an implementor (the
+binding of an arm of a type match, a local) is left as it was: the arm is
+lent what it owns (#2397, `type_match_lent/stops_view_changed`).
+
+`narrowed_iface_pin_matrix.py` (`test_narrowed_iface_pin_matrix`): the
+place (a field of `self`, of type `I?`, of a nested object, of an object
+behind a handle, of `self` behind a handle, of the value of an optional
+field, of an element of a list, of the implementor of another narrowed
+field) by the use (12: a part, a part of a part, the implementor, each as
+a receiver, a `var` argument and a pointer argument; an element of a
+fixed array and of a bounded vector, the value of an optional field; a
+reader and a by-value argument) by the change (another implementor, the
+holder replaced, through a function value, null, the same implementor,
+another place, nothing, after the call) by the layout: 1246 programs, 616
+that stop after printing "before" with no memory error and 630 that print
+the computed number with no error and no leak. `narrowed_pin_memcheck.sh`
+(`test_narrowed_pin_memcheck`): `narrowed_pin/stopped_*` (the forms of
+the issue, in the default build, the release build and with
+`--borrow-check=strict`, where two are `E0377`), `kept_values` (what the
+callee changes inside the implementor, a call under a call, 80 calls
+deep, 200 calls in a row and then the place replaced: every pin was let
+go), `cost.iron` (`quiet_*`: a callee that writes numbers, a reader, a
+local; `pinned_*`).
 
 **An interface value in a null-checked field (#2336).** `self.t.peek()`
 with `t: Tag?` and `peek` `readonly` gives the callee the bytes of the

@@ -1798,6 +1798,23 @@ path does (section 2.2): at the next call, among others. To work on an
 interface value held in a field across calls, use `match`: an arm keeps
 the value it matched.
 
+<!-- unreleased -->
+A method that changes its receiver, a `var` parameter and a `*T` parameter
+work on the implementor where it is, inside the interface value:
+`if self.shape is Circle { self.shape.grow(2) }`,
+`self.shape.center.move(1, 0)`, `bump(self.shape.center)`. Code such a
+call runs may reach the field under another name. When it replaces the
+interface value while the call is still running (the field assigned
+another value, of another type or of the same one; `null` assigned to a
+field of type `I?`; the object the field belongs to replaced or
+released), the program stops with
+`an interface value was replaced while a call that uses its implementor is running`:
+the call would go on with the bytes of another value. What the call
+changes inside the implementor does not stop it. A `readonly` method and
+a parameter that is not `var` are given the value the test found, which
+is kept for the call (6.8).
+<!-- /unreleased -->
+
 The test narrows a binding only while nothing the block cannot see can
 replace it with a value of another type. These are tested as any other
 binding, and the test is `true` or `false` as usual, but they stay of

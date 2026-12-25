@@ -1,0 +1,41 @@
+-- #2849: `reverse()` leaves the middle element of an odd number where it
+-- is, with the interface value a call is using in it: the call goes on, for
+-- a list, a bounded vector and an array of fixed size.
+object El {
+    var n: Int
+    var xs: [Int]
+    init(k: Int) { self.n = k  self.xs = [k, k, k] }
+}
+interface Shape { readonly func area() -> Int }
+object Sq impl Shape {
+    var e: El
+    init(k: Int) { self.e = El(k) }
+    readonly func area() -> Int { return self.e.n }
+}
+object Other impl Shape {
+    var a: Int
+    var b: Int
+    init() { self.a = 6666  self.b = 6666 }
+    readonly func area() -> Int { return self.a }
+}
+func peek(p: *El) -> Int {
+    gds.reverse()
+    gbv.reverse()
+    garr.reverse()
+    return p.n + p.xs.sum()
+}
+object Desk {
+    var shape: Shape
+    init(k: Int) { self.shape = Sq(k) }
+    func run() -> Int {
+        if self.shape is Sq { return peek(self.shape.e) }
+        return -1
+    }
+}
+var gds: [Desk] = [Desk(7), Desk(5), Desk(8)]
+var gbv: [Desk; <=4] = [Desk(1), Desk(2), Desk(3)]
+var garr: [Desk; 3] = [Desk(4), Desk(6), Desk(9)]
+func main() {
+    println("{gds[1].run()} {gbv[1].run()} {garr[1].run()}")
+    println("{gds[0].shape.area()} {gbv[0].shape.area()} {garr[0].shape.area()}")
+}

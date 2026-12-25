@@ -498,6 +498,14 @@ struct IronLIR_Instr {
              * that may shorten a vector (#2483). An argument past the 64th
              * is not marked and is pinned always. */
             uint64_t        pin_opt_mask;
+            /* Narrowed pins (#2849). Bit i: argument i is given by address,
+             * or is a pointer made from a place where the argument is
+             * written, the address lies in the implementor of an interface
+             * value that an `is` test narrowed and other code can reach,
+             * and the callee may replace an interface value: the interface
+             * value is pinned for the call, and what replaces it stops the
+             * program (iron_narrow_pin). */
+            uint64_t        pin_narrow_mask;
             /* 2026-07 remediation (ARENA-10 arena-OOM panic name): when the
              * call is an Arena ctor stub (arena_new / arena_new_threadsafe /
              * arena_with_capacity) bound by a LET, hir_to_lir records the
@@ -1278,10 +1286,14 @@ void iron_lir_module_add_extern(IronLIR_Module *mod,
  *     narrowed it): returns the value that names the optional, with
  *     `*element` IRON_LIR_VALUE_INVALID;
  *   - an element of a bounded vector: returns the value that names the
- *     vector, with `*element` the GET_INDEX that reads the element.
+ *     vector, with `*element` the GET_INDEX that reads the element;
+ *   - an implementor of an interface value (`I` or `I?` read as one of
+ *     its implementors where an `is` test narrowed it, #2849): returns
+ *     the value that names the interface value, with `*element` the CAST
+ *     that reads it as the implementor.
  * IRON_LIR_VALUE_INVALID when there is none on the way: the walk ends at
- * a handle, a pointer, an element of a list that grows, an interface
- * value read as its implementor, and at anything that is not a place.
+ * a handle, a pointer, an element of a list that grows, and at anything
+ * that is not a place.
  * Call it again with the result for the next one the first lies in. */
 IronLIR_ValueId iron_lir_pinned_place_below(IronLIR_Func *fn, IronLIR_ValueId v,
                                             IronLIR_ValueId *element);

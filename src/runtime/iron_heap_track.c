@@ -217,7 +217,9 @@ uint64_t iron_heap_next_gen(void) {
  * by the fast path of IRON_LIST_PIN_CHECK. */
 _Atomic uint64_t iron_list_pin_count;
 static atomic_flag s_pin_lock = ATOMIC_FLAG_INIT;
-static struct { const void *buf; uint64_t count; int kind; } *s_pins;   /* kind 0 list, 1 receiver */
+/* kind 0 list, 1 receiver, 2 the row of a receiver, 3 an interface value
+ * used as one of its implementors */
+static struct { const void *buf; uint64_t count; int kind; } *s_pins;
 static size_t s_npins, s_pincap;
 
 static void pin_lock(void)   { while (atomic_flag_test_and_set_explicit(&s_pin_lock, memory_order_acquire)) { } }
@@ -254,6 +256,20 @@ static void addr_unpin(const void *buf, int kind) {
         break;
     }
     pin_unlock();
+}
+
+/* Whether the last pinned interface value a check of this thread found
+ * was one a call uses as an implementor (kind 3), for the text of the
+ * panic. */
+static _Thread_local bool s_recv_hit_narrowed;
+bool iron_recv_pinned_was_narrowed(void) { return s_recv_hit_narrowed; }
+
+/* An interface value at `buf` that a method is running on (kind 1) or a
+ * call is using as one of its implementors (kind 3). Under the pin lock. */
+static bool recv_pin_at(size_t i) {
+    if (s_pins[i].kind != 1 && s_pins[i].kind != 3) return false;
+    s_recv_hit_narrowed = s_pins[i].kind == 3;
+    return true;
 }
 
 static bool addr_is_pinned(const void *buf, int kind) {
@@ -636,7 +652,25 @@ void iron_view_keeps_end(int64_t *head) {
 }
 void iron_recv_pin(const void *addr) { if (addr) addr_pin(addr, 1); }
 void iron_recv_unpin(const void *addr) { if (addr) addr_unpin(addr, 1); }
-bool iron_recv_is_pinned(const void *addr) { return addr_is_pinned(addr, 1); }
+bool iron_recv_is_pinned(const void *addr) {
+    bool pinned = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !pinned; i++)
+        pinned = s_pins[i].buf == addr && recv_pin_at(i);
+    pin_unlock();
+    return pinned;
+}
+/* An interface value a call is using as one of its implementors (#2849,
+ * iron_runtime.h). */
+void iron_narrow_pin(const void *addr, bool still) {
+    if (!addr) return;
+    if (!still) {
+        s_recv_hit_narrowed = true;
+        iron_recv_pinned_panic();
+    }
+    addr_pin(addr, 3);
+}
+void iron_narrow_unpin(const void *addr) { if (addr) addr_unpin(addr, 3); }
 /* An element of a list of interface values lent by position is pinned at
  * its slot in its implementor's array, which holds the object itself: the
  * slot is also the address of the first field of the object. So the pin of
@@ -654,7 +688,7 @@ bool iron_recv_row_pinned(const void *slot, size_t size) {
     pin_lock();
     for (size_t i = 0; i < s_npins && !pinned; i++)
         pinned = (s_pins[i].kind == 2 && s_pins[i].buf == slot) ||
-                 (s_pins[i].kind == 1 && (uintptr_t)s_pins[i].buf - lo < size);
+                 ((uintptr_t)s_pins[i].buf - lo < size && recv_pin_at(i));
     pin_unlock();
     return pinned;
 }
@@ -664,9 +698,18 @@ bool iron_recv_pinned_in(const void *place, size_t size) {
     if (!place || size == 0) return false;
     pin_lock();
     for (size_t i = 0; i < s_npins && !pinned; i++)
-        pinned = s_pins[i].kind == 1 && (uintptr_t)s_pins[i].buf - lo < size;
+        pinned = (uintptr_t)s_pins[i].buf - lo < size && recv_pin_at(i);
     pin_unlock();
     return pinned;
+}
+
+/* An interface value pinned in an element that a reverse of `count`
+ * elements moves: all but the middle one of an odd number. */
+bool iron_recv_pinned_reversed(const void *base, size_t count, size_t size) {
+    size_t half = count / 2;
+    if (!base || half == 0 || size == 0) return false;
+    return iron_recv_pinned_in(base, half * size) ||
+           iron_recv_pinned_in((const char *)base + (count - half) * size, half * size);
 }
 
 /* ── Match subjects held for an arm (iron_runtime.h, #1994) ──────────────
@@ -1454,7 +1497,7 @@ void iron_match_reversed_slow(const void *base, size_t count, size_t size) {
 void iron_list_reversing_slow(const void *base, size_t count, size_t size) {
     if (!base || count < 2 || size == 0) return;
     if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) &&
-        iron_recv_pinned_in(base, count * size))
+        iron_recv_pinned_reversed(base, count, size))
         iron_recv_pinned_panic();
     iron_payload_replaced(base, count * size);
     if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))

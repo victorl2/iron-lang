@@ -1,0 +1,116 @@
+-- #2849: what goes on running. The interface value a call was given an
+-- address in keeps its implementor until the call returns: the callee
+-- changes the implementor where it is, replaces a part of it, replaces
+-- another place, and the place is given another implementor once the call
+-- has returned (every pin was let go: a call under a call, an early
+-- return, 80 calls deep, 200 calls in a row).
+interface Shape { readonly func area() -> Int }
+interface Mark { readonly func code() -> Int }
+object Dot impl Mark { var c: Int  init(c: Int) { self.c = c }  readonly func code() -> Int { return self.c } }
+object Dash impl Mark {
+    var name: String
+    init(n: Int) { self.name = "a dash long enough for the heap {n}" }
+    readonly func code() -> Int { return self.name.len() }
+}
+object El {
+    var n: Int
+    var xs: [Int]
+    var mark: Mark
+    init(k: Int) { self.n = k  self.xs = [k, k, k]  self.mark = Dot(k) }
+    -- changes the receiver where it is
+    func grow() -> Int {
+        self.n += 1
+        self.xs.push(self.n)
+        self.xs = [self.n, self.n]
+        return self.n + self.xs.sum()
+    }
+    -- replaces an interface value kept in the receiver
+    func remark(k: Int) -> Int {
+        self.mark = Dash(k)
+        return self.mark.code()
+    }
+    -- replaces other places: a sibling field of the holder, another holder
+    func aside() -> Int {
+        gd.side = Other()
+        gother.shape = Other()
+        self.n += 1
+        return self.n + gd.side.area() + gother.shape.area()
+    }
+    -- a call under a call on the same place
+    func deep(k: Int) -> Int {
+        if k == 0 { return self.n }
+        self.n += 1
+        return gd.again(k - 1)
+    }
+    func early(stop: Bool) -> Int {
+        if stop { return -7 }
+        self.n += 1
+        return self.n
+    }
+}
+object Sq impl Shape {
+    var e: El
+    var v: [El; <=3]
+    init(k: Int) { self.e = El(k)  self.v = [El(k), El(k + 1)] }
+    readonly func area() -> Int { return self.e.n }
+    func widen() -> Int { self.e = El(40)  return self.e.n }
+}
+object Other impl Shape {
+    var a: Int
+    var b: Int
+    init() { self.a = 6666  self.b = 6666 }
+    readonly func area() -> Int { return self.a }
+}
+func bump(var p: El) -> Int {
+    p.n += 1
+    return p.n
+}
+-- assigns the whole part through the `var` parameter
+func renew(var p: El) -> Int {
+    p = El(30)
+    return p.n + p.xs.sum()
+}
+func renew_whole(var p: Sq) -> Int {
+    p = Sq(50)
+    return p.e.n
+}
+func peek(p: *El) -> Int { return p.n + p.xs.sum() }
+object Desk {
+    var shape: Shape
+    var side: Shape
+    init(k: Int) { self.shape = Sq(k)  self.side = Sq(k) }
+    func grow() -> Int { if self.shape is Sq { return self.shape.e.grow() } return -1 }
+    func remark(k: Int) -> Int { if self.shape is Sq { return self.shape.e.remark(k) } return -1 }
+    func aside() -> Int { if self.shape is Sq { return self.shape.e.aside() } return -1 }
+    func again(k: Int) -> Int { if self.shape is Sq { return self.shape.e.deep(k) } return -1 }
+    func early(stop: Bool) -> Int { if self.shape is Sq { return self.shape.e.early(stop) } return -1 }
+    func element() -> Int { if self.shape is Sq { return self.shape.v[1].grow() } return -1 }
+    func widen() -> Int { if self.shape is Sq { return self.shape.widen() } return -1 }
+    func bump() -> Int { if self.shape is Sq { return bump(self.shape.e) } return -1 }
+    func renew() -> Int { if self.shape is Sq { return renew(self.shape.e) } return -1 }
+    func renew_whole() -> Int { if self.shape is Sq { return renew_whole(self.shape) } return -1 }
+    func peek() -> Int { if self.shape is Sq { return peek(self.shape.e) } return -1 }
+}
+var gd: Desk = Desk(5)
+var gother: Desk = Desk(9)
+-- a local nothing else reaches
+func local() -> Int {
+    var s: Shape = Sq(3)
+    if s is Sq { return s.e.grow() }
+    return -1
+}
+func main() {
+    println("{gd.grow()} {gd.remark(1)} {gd.aside()} {gd.element()}")
+    println("{gd.again(80)} {gd.early(true)} {gd.early(false)}")
+    println("{gd.bump()} {gd.renew()} {gd.peek()} {gd.widen()} {gd.renew_whole()} {local()}")
+    var total = 0
+    for i in range(200) { total += gd.grow() + i }
+    println("{total}")
+    -- nothing is pinned any more: the place takes another implementor,
+    -- and the same one again
+    gd.shape = Other()
+    println("{gd.shape.area()} {gd.grow()}")
+    gd.shape = Sq(2)
+    gd.shape = Sq(3)
+    println("{gd.shape.area()} {gd.grow()}")
+}

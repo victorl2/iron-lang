@@ -1093,6 +1093,29 @@ bool iron_lir_store_replaces_iface(IronLIR_Func *fn, IronLIR_Instr *in) {
 /* ── Optional places a call is given the value of by address (#2336), and
  * elements of bounded vectors (#2483) ─────────────────────────────────── */
 
+/* The interface value a narrowing CAST reads is the binding of an arm of
+ * a type match or the variable of a `for` loop: the arm reads the value it
+ * matched in the slot of the match, or through a view the runtime moves
+ * when the subject is replaced (#2024), and the round keeps what its
+ * element owns (#2218), so neither is a place that is replaced under the
+ * call. */
+static bool narrowed_source_is_held(IronLIR_Func *fn, IronLIR_ValueId src) {
+    IronLIR_Instr *d = src != IRON_LIR_VALUE_INVALID && src < (IronLIR_ValueId)arrlen(fn->value_table)
+                       ? fn->value_table[src] : NULL;
+    if (!d || d->kind != IRON_LIR_LOAD) return false;
+    IronLIR_ValueId slot = d->load.ptr;
+    IronLIR_Instr *a = slot != IRON_LIR_VALUE_INVALID && slot < (IronLIR_ValueId)arrlen(fn->value_table)
+                       ? fn->value_table[slot] : NULL;
+    if (!a || a->kind != IRON_LIR_ALLOCA) return false;
+    if (a->alloca.for_variable) return true;
+    const char *hint = a->alloca.name_hint;
+    if (!hint) return false;
+    /* The view of an arm, and the slot a match keeps its subject in:
+     * no other code names that slot. */
+    return (a->alloca.reference_param != 0 && strcmp(hint, "__type_view") == 0) ||
+           strcmp(hint, "__type_match") == 0;
+}
+
 IronLIR_ValueId iron_lir_pinned_place_below(IronLIR_Func *fn, IronLIR_ValueId v,
                                             IronLIR_ValueId *element) {
     bool known = false;
@@ -1105,17 +1128,32 @@ IronLIR_ValueId iron_lir_pinned_place_below(IronLIR_Func *fn, IronLIR_ValueId v,
         if (d->kind == IRON_LIR_CAST) {
             Iron_Type *dst = d->cast.target_type;
             Iron_Type *src = replaced_value_type(fn, d->cast.value, &known);
-            if (!known || !src || !dst || src->kind != IRON_TYPE_NULLABLE ||
-                dst->kind == IRON_TYPE_NULLABLE)
+            if (!known || !src || !dst) return IRON_LIR_VALUE_INVALID;
+            /* An interface value read as one of its implementors where an
+             * `is` test narrowed it (#2849): the place is in the bytes of
+             * the interface value, for as long as it holds that
+             * implementor. */
+            if (src->kind == IRON_TYPE_INTERFACE && dst->kind == IRON_TYPE_OBJECT) {
+                if (narrowed_source_is_held(fn, d->cast.value)) return IRON_LIR_VALUE_INVALID;
+                if (element) *element = v;
+                return d->cast.value;
+            }
+            if (src->kind != IRON_TYPE_NULLABLE || dst->kind == IRON_TYPE_NULLABLE)
                 return IRON_LIR_VALUE_INVALID;
             /* An optional handle read as the handle: the place is the
              * object behind it. An optional interface value read as one
-             * of its implementors: the place is in the interface value. */
+             * of its implementors: the place is in the interface value,
+             * which is the value of the optional (the narrowed kind of
+             * step, as above). */
             Iron_Type *inner = src->nullable.inner;
             if (dst->kind == IRON_TYPE_RC || dst->kind == IRON_TYPE_WEAK_RC ||
-                dst->kind == IRON_TYPE_PTR ||
-                (inner && inner->kind == IRON_TYPE_INTERFACE && dst->kind != IRON_TYPE_INTERFACE))
+                dst->kind == IRON_TYPE_PTR)
                 return IRON_LIR_VALUE_INVALID;
+            if (inner && inner->kind == IRON_TYPE_INTERFACE && dst->kind != IRON_TYPE_INTERFACE) {
+                if (dst->kind != IRON_TYPE_OBJECT || narrowed_source_is_held(fn, d->cast.value))
+                    return IRON_LIR_VALUE_INVALID;
+                if (element) *element = v;
+            }
             return d->cast.value;
         }
         if (d->kind == IRON_LIR_GET_FIELD) {
