@@ -1,0 +1,86 @@
+// #2857: the implementor is kept in the column of its implementor.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var dropped: Int = 0
+interface Shape {
+    func retag(n: Int)
+    func sweep()
+}
+object In {
+    var pair: [String; 2]
+    init(s: Int) { self.pair = [name(s), name(s + 1)] }
+}
+object Inner {
+    var pts: [Int]
+    init(s: Int) { self.pts = [s, s + 1] }
+}
+object Res {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    drop { dropped += 1 }
+}
+object Dot impl Shape {
+    var pair: [String; 2]
+    var some: [String; <=4]
+    var inn: In
+    var items: [In]
+    var grid: [[String; 2]; 2]
+    var karr: [Inner; 2]
+    var lists: [[Int]; 2]
+    var res: [Res; 2]
+    var p0: Int
+    var p1: Int
+    var p2: Int
+    var p3: Int
+    var p4: Int
+    var p5: Int
+    init(s: Int) {
+        self.pair = [name(s), name(s + 1)]
+        self.some = [name(s), name(s + 1)]
+        self.inn = In(s + 10)
+        self.items = [In(s + 20), In(s + 30)]
+        self.grid = [[name(s + 40), name(s + 41)], [name(s + 42), name(s + 43)]]
+        self.karr = [Inner(s), Inner(s + 1)]
+        self.lists = [[s, s + 1], [s + 2, s + 3]]
+        self.res = [Res(s), Res(s + 1)]
+        self.p0 = 0
+        self.p1 = 0
+        self.p2 = 0
+        self.p3 = 0
+        self.p4 = 0
+        self.p5 = 0
+    }
+    func retag(n: Int) {
+        self.pair = [name(n), name(n + 1)]
+        self.some = [name(n), name(n + 1), name(n + 2)]
+        self.inn = In(n + 10)
+        self.items[0] = In(n + 20)
+        self.grid = [[name(n + 40), name(n + 41)], [name(n + 42), name(n + 43)]]
+    }
+    func sweep() {
+    }
+}
+object Sq impl Shape {
+    var n: Int
+    init(s: Int) { self.n = s }
+    func retag(n: Int) { self.n = n }
+    func sweep() { }
+}
+var xs: [Shape] = [Dot(1), Sq(5)]
+func touch(n: Int) {
+    for i in range(xs.len()) { xs[i].retag(n + i) }
+}
+func bump(var s: Shape) { s.retag(300) }
+func by_var_parameter() { bump(xs[0]) }
+var fs: [func(Int) -> Void] = [touch]
+func main() {
+    for x in xs {
+        if x is Dot {
+            for s in x.pair {
+                touch(100)
+                println(s)
+            }
+            println(x.pair[0])
+        }
+    }
+    println("done")
+}

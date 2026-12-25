@@ -10877,8 +10877,9 @@ after, and is E0377 with the checker on):
   after an assignment (no memory error).
 
 An inner loop over an array of fixed size or a bounded vector in the
-variable (`for s in x.pair`) reads a copy of the array that owns
-nothing, with or without a view: another cause (#2857).
+variable (`for s in x.pair`) read a copy of the array that owned
+nothing, with or without a view: another cause, closed by #2857 (the
+next section).
 
 Evidence: `tests/integration/for_round_iface_view/` (20 programs) in
 four builds under valgrind with leak checking, by
@@ -10894,6 +10895,101 @@ it): with the compiler before, the 144 whose view is read after the
 change read freed memory; now 192 run to their end and 96 stop at the
 pin, in a default, a `--release`, a `--debug` and a `--no-optimize`
 build (`test_for_round_iface_view_matrix` runs the default build).
+
+### A loop over an array in the variable of a loop over interface values (#2857)
+
+A loop over an array of fixed size or a bounded vector reads its elements
+out of the bytes the array had when the loop started, and owns what those
+bytes name (`loop_copy_kind`, #2136): a count for every `String` and
+handle, a pin for every buffer and cell, a guard for an object with a
+`drop` block. One source was left out: an array in the variable of an
+enclosing loop "that nothing keeps" (`for_vars_unkept`), because the
+bytes of such a variable may name what an earlier round released, and a
+copy made of them would count, and later release, what is freed. The
+variable of a loop over a list of interface values was in that set, since
+neither `keep_for_round` nor a copy of the loop keeps it: it is held by
+its entry in the order of the list (`$round_hold`, #2218).
+
+That hold is a keep of another kind. An assignment of the element parks
+the value it replaces until the round ends; a method that changed the
+element where it lies gives the variable the element again
+(`IRON_ROUND_REFRESH`, #2327); a round that runs under a method of its
+element reads the element itself (#2473). So the bytes of the variable
+name what is alive whenever they are read, and they are what the next
+change in place releases. The inner loop went on reading the bytes it
+took at its start:
+
+    for x in xs {                 // xs: [Shape]
+        if x is Dot {
+            for s in x.pair {     // pair: [String; 2]
+                touch()           // xs[0].retag(): self.pair = [...]
+                println(s)        // the String retag released
+            }
+        }
+    }
+
+A default build accepted this and read freed memory, whoever made the
+change (a function, a function value, a `var` parameter, a statement of
+the method the round runs under, a method of the receiver), for an array
+in the narrowed variable, in an object in a field of it, in an element of
+a list of it, and for a loop over one row of an array of arrays. With the
+checker on each is E0377. The binding of an arm of a type match
+(`Dot(d) -> for s in d.pair`) was never in the set, and its loop took the
+copy all along.
+
+**The change.** A variable the round holds (`keep_round`) is not put in
+`for_vars_unkept`. The inner loop then takes the copy every other loop
+over an array takes, by the kind of its element, and gives it back on
+every way out of the loop. What the program does is what the same loop
+does over an array in a global, in a local or in the variable of a loop
+over objects:
+
+- elements kept by a copy or by a count (a `String`, a shared handle, an
+  object or an enum that owns `String`s, an array of those): the loop
+  reads what the array held when the loop started, and the variable of
+  the outer loop reads what the change left;
+- elements that are or own a list, a map, a set or a `Box`: the program
+  stops at the pin when a buffer or a cell of an element the loop has
+  still to read is freed or moved;
+- elements with a `drop` block: the copy counts what they own, so the
+  loop reads memory it still owns, and the block of an element that is
+  replaced runs when it is replaced, as it did. Where a guard of the
+  block lies on the element (#2382, #2398) the change stops the program
+  first; that depends on the layout of the implementor and on what the
+  outer loop runs over, as it did for the binding of an arm, and is not
+  changed here: an implementor kept in its column has no guard, and its
+  loop reads an element after the block ran (#3018; the matrix accepts
+  either for these cells).
+
+Where nothing the loop runs may change a place that is not a local of
+the function the copy is taken out again (`iron_lir_prune_round_keeps`),
+so a round that only reads has the code it had, with other value
+numbers.
+
+**Not a change of what is accepted.** No verdict of `check` moves in any
+mode: the analyzer is not touched. A default build that replaced an
+array of lists under such a loop and never read the stale elements again
+(a `break` right after the change) ran to its end before and stops at
+the pin now, as it does over an array anywhere else (the decision on
+#2136).
+
+Evidence: `tests/integration/for_round_iface_inner_array/` (17 programs)
+in four builds under valgrind with leak checking, by
+`for_round_iface_inner_array_memcheck.sh`: the 16 `kept_*` programs read
+freed memory with the compiler before and now print what the array held
+when the loop started; `quiet_no_change` is accepted in the three modes
+and takes no copy. `for_round_iface_inner_array_stops/` (3 programs)
+stop at the pin. `for_round_iface_inner_array/matrix.py` writes 4320
+programs (what the outer loop runs over, the layout of the implementor,
+array or bounded vector, nine kinds of element, who changes the element,
+how the variable is narrowed, the change), each built by a default build
+and run under valgrind with leak checking: with the compiler before,
+784 read freed memory (every program whose outer loop runs over a list,
+whose variable is narrowed by `is` and whose element is changed in
+place, the 80 that a guard of a `drop` block stops excepted); now none
+does, 592 of those run to their end and 192 stop at the pin, and the
+other 3536 do what they did (2608 run, 576 stop at the pin, 352 at a
+guard). `test_for_round_iface_inner_array_matrix` runs every 19th.
 
 ### A view of a part of an element of a view that has no one name (#2721)
 

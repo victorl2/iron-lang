@@ -508,8 +508,9 @@ typedef struct {
     /* for-loop variable -> where its loop reads the element (ForVarElement) */
     struct { IronHIR_VarId key; struct ForVarElement value; } *for_var_elements;
     /* The `for` variables of the loops being lowered that nothing keeps for
-     * their round: no keep_for_round and no copy the loop owns
-     * (loop_copy_kind). Their bytes may name what a round released. */
+     * their round: no keep_for_round, no copy the loop owns
+     * (loop_copy_kind) and no hold of an interface value (#2218). Their
+     * bytes may name what a round released. */
     VarValEntry     *for_vars_unkept;
     /* The `for` variables of the loops being lowered whose bytes stay good
      * for their round: the round keeps the element (keep_for_round), the
@@ -13743,7 +13744,16 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                            !iter_is_view && pin_scope_depth != 0, span);
         int round = ctx->round_made;
         ctx->round_made = 0;
-        if (round <= 0 && !loop_keep) hmput(ctx->for_vars_unkept, stmt->for_loop.var_id, 1);
+        /* The variable of a loop over interface values that the round
+         * holds (keep_round) is not among them: the hold parks what an
+         * assignment of the element replaces, and a method that changed
+         * the element where it lies gives the variable the element again
+         * (#2218, #2327, #2473), so its bytes name what is alive whenever
+         * they are read. A loop over an array in it takes the copy any
+         * other loop over an array takes (#2857): without one it read the
+         * bytes the array had when the loop started, which name what a
+         * later change in place released. */
+        if (round <= 0 && !loop_keep && !keep_round) hmput(ctx->for_vars_unkept, stmt->for_loop.var_id, 1);
         /* (An array or a list that is a temporary is the loop's own:
          * nothing else names it, and it is dropped when the loop is left.) */
         if (round > 0 || loop_keep || loop_fixed_val ||
