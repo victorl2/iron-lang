@@ -95,6 +95,11 @@ void iron_view_live_forget(void **memo);
 bool iron_view_var_param_keeps(Iron_Program *program, void **memo, const struct Iron_Node *callee,
                                const struct Iron_Node *param);
 
+/* May `callee` leave in its `var` view parameter `dst` a view of its
+ * parameter `src`? True too when the body of `callee` is not read. */
+bool iron_view_var_param_from(Iron_Program *program, const struct Iron_Node *callee,
+                              const struct Iron_Node *dst, const struct Iron_Node *src);
+
 void iron_view_live(Iron_Program *program, Iron_Node *root, Iron_Arena *arena,
                     const Iron_ViewLive *client);
 

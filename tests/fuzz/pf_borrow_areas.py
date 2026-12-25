@@ -7516,7 +7516,20 @@ def area_viewblock(g):
     `after_change`, the change comes before the loop or the match).
 
     `where`: the statements are the scenario's (`body`) or a function's it
-    calls (`callee`)."""
+    calls (`callee`).
+
+    `route` (#2823, `kind` `direct`, on a copy of the stream): the variable
+    is not assigned where the view is taken. It is given to a function for
+    a `var` view parameter, beside the value of the inner block, and the
+    function assigns the parameter a view of that argument: a named
+    function (`fn`), one that hands both on to it (`relay`), a method
+    (`method`), a method called through an interface (`iface`, breaks
+    only: an interface method is judged by its signature, #2741). The
+    same errors and the same near misses as for the assignment. `reads`:
+    the function reads the parameter before it assigns it, and the call
+    is in a loop with the read inside the round only, which is a near
+    miss for a function that assigns first: here the call of the second
+    round reads the view of the list of the first, E0369."""
     g.family = 'viewblock'
     top(g, 'func vbname(i: Int) -> String {\n    return "name number {i} long enough for the heap"\n}')
     top(g, 'func vbflag() -> Bool {\n    return true\n}')
@@ -7533,6 +7546,20 @@ def area_viewblock(g):
         near = g.pick(None, None, None, 'reassign', 'inside', 'unread', 'outer')
         if near in ('reassign', 'inside', 'unread') and block in ('break', 'continue', 'defer', 'between'):
             block = g.pick('if', 'else', 'while', 'for', 'arm')
+        # How the view gets into the variable (#2823). Drawn from a copy
+        # of the stream, so the programs of the other seeds are the ones
+        # they were before it was drawn.
+        side = random.Random()
+        side.setstate(g.rng.getstate())
+        route = side.choice((None, None, None, 'fn', 'relay', 'method', 'iface', 'reads'))
+        given = {'list': ('l', 't'), 'slice': ('s', 't'), 'bytes': ('b', 't'), 'copy': ('v', 'w'),
+                 'field': ('l', 't.items'), 'elem': ('b', 't[1]')}.get(source)
+        if not given or (route == 'iface' and near):
+            route = None
+        if route == 'reads':
+            near = None
+            if block not in ('while', 'for'):
+                block = side.choice(('while', 'for'))
         g.tag('viewblock', kind, where, block, source, near or 'breaks')
         keep0 = 'vbys.view()'
         decl = ['val t = [vbname(1), vbname(2)]']
@@ -7561,10 +7588,40 @@ def area_viewblock(g):
         elif source == 'elem':
             keep0 = 'vbys[0].bytes()'
             take = 't[1].bytes()'
+        give = None
+        if route:
+            g.tag('varparam', route)
+            form, arg = given
+            ptype, vtype, value = {
+                'l': ('[String]', 'View[String]', 'a.view()'),
+                's': ('[String]', 'View[String]', 'a.view().slice(0, 1)'),
+                'b': ('String', 'Bytes', 'a.bytes()'),
+                'v': ('View[String]', 'View[String]', 'a')}[form]
+            sig = f'(a: {ptype}, var out: {vtype})'
+            body1 = f'out = {value}'
+            if route == 'reads':
+                top(g, f'func vbread{form}{sig} {{\n    println("{{out.len()}}")\n    {body1}\n}}')
+                give = f'vbread{form}({arg}, {{}})'
+            elif route in ('fn', 'relay'):
+                top(g, f'func vbput{form}{sig} {{\n    {body1}\n}}')
+                give = f'vbput{form}({arg}, {{}})'
+                if route == 'relay':
+                    top(g, f'func vbrelay{form}{sig} {{\n    vbput{form}(a, out)\n}}')
+                    give = f'vbrelay{form}({arg}, {{}})'
+            else:
+                top(g, f'interface VBPuts{form} {{\n    func put{sig} -> Void\n}}')
+                top(g, f'object VBPut{form} impl VBPuts{form} {{\n    var n: Int\n    init() {{\n        self.n = 0\n    }}\n'
+                       f'    func put{sig} -> Void {{\n        {body1}\n    }}\n}}')
+                stmts.append(f'var vbp = VBPut{form}()' if route == 'method' else
+                             f'var vbp: VBPuts{form} = VBPut{form}()')
+                give = f'vbp.put({arg}, {{}})'
         stmts.append(f'var keep = {keep0}')
         outer = decl if near == 'outer' else []
-        inner = ([] if near == 'outer' else list(decl)) + [f'keep = {take}']
+        inner = ([] if near == 'outer' else list(decl)) + [give.format('keep') if give else f'keep = {take}']
         after = [read]
+        if route == 'reads':
+            inner.append(read)
+            after = ['println("done")']
         if near == 'reassign':
             inner += [read, f'keep = {keep0}']
         elif near == 'inside':
@@ -7598,7 +7655,7 @@ def area_viewblock(g):
             stmts.append('if vbflag() {\n    ' + body + '\n}')
             after = []
         else:
-            mid = ([] if near == 'outer' else list(decl)) + [f'inner = {take}']
+            mid = ([] if near == 'outer' else list(decl)) + [give.format('inner') if give else f'inner = {take}']
             stmts.append(f'if vbflag() {{\n    var inner = {keep0}\n    if vbflag() {{\n        ' +
                          '\n        '.join(ind(x, 2) for x in mid) + '\n    }\n    keep = inner\n}')
         stmts += after
