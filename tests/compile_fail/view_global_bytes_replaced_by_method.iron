@@ -1,0 +1,15 @@
+-- #2840 (comment of 12:45): the bytes of a String in an element of a
+-- global, and the method that runs on that element assigns the String.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Dot {
+    var tag: String
+    var pts: [Int]
+    init(s: Int) { self.tag = name(s)  self.pts = [s, s + 1] }
+    func sweep() {
+        val b = xs[0].tag.bytes()
+        self.tag = name(9)
+        println("{b[0]}")
+    }
+}
+var xs: [Dot] = [Dot(1), Dot(2)]
+func main() { xs[0].sweep() }

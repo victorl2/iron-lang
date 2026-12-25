@@ -1,0 +1,17 @@
+-- #2840: the function loops over the view it is given and adds to the
+-- global list under its name. A loop over a view pins nothing, so the
+-- call that gives a view of that global is an error of every build.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gs: [String] = [name(1), name(2)]
+func grow() {
+    for i in range(60) { gs.push(name(3)) }
+}
+func use(v: View[String]) {
+    for s in v {
+        grow()
+        println(s)
+    }
+}
+func main() {
+    use(gs.view())
+}

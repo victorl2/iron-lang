@@ -8,7 +8,9 @@
 #     for_element_by_*   carry //iron:borrow: the change is made by
 #       something the body of the loop calls (a function, a method, a
 #       closure a callee runs, a `drop` block, the callee's own loop).
-#       Without the hint the default mode accepts them.
+#       Without the hint the default mode accepts them, or rejects them
+#       with E0377 alone where the loop is over a view of a global that
+#       what the call runs changes (#2840).
 #     the others         carry no hint: an error on every build. The change
 #       is a statement of the body of the loop. Nothing but
 #       --no-borrow-check builds them.
@@ -307,6 +309,7 @@ trap 'rm -rf "${work}"' EXIT
 
 always=0
 called=0
+called_every=0
 kept=0
 stopped=0
 unkept=0
@@ -325,9 +328,16 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     case "${name}" in
         for_element_by_*)
             grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
-            (cd "${work}" && "${IRONC}" check "${name}.iron" > "${name}.log" 2>&1) ||
-                { cat "${work}/${name}.log"; fail "rejected in the default mode without the hint: ${f}"; }
-            (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
+            # Without the hint a default build accepts it, or rejects it
+            # with E0377 alone: a view of a global that the function a call
+            # runs changes is an error of every build (#2840).
+            if ! (cd "${work}" && "${IRONC}" check "${name}.iron" > "${name}.log" 2>&1); then
+                grep -q 'error\[E0377\]' "${work}/${name}.log" &&
+                    [ -z "$(grep -o 'error\[E[0-9]*\]' "${work}/${name}.log" | grep -v E0377)" ] ||
+                    { cat "${work}/${name}.log"; fail "rejected in the default mode without the hint: ${f}"; }
+                called_every=$((called_every + 1))
+            fi
+            (cd "${work}" && "${IRONC}" build --no-borrow-check "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
                 { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
             called=$((called + 1)) ;;
         *)
@@ -462,6 +472,17 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
     done
 done
 
+# A fixture of the default build whose view is of a part of a global that
+# code which is called changes is rejected there with E0377 alone (#2840,
+# an error of every build); --no-borrow-check builds it.
+every=0
+every_build() {
+    [ -z "$3" ] && grep -q '^-- Default build only' "$2" && grep -q 'error\[E0377\]' <<< "$1" &&
+        [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "$1" | grep -v E0377)" ] ||
+        { echo "$1"; fail "rejected (${3:-default}): $2"; }
+    every=$((every + 1))
+}
+
 stops=0
 for f in "${TESTS}"/integration/borrow_for_element_stops/*.iron; do
     [ -e "${f}" ] || continue
@@ -472,10 +493,10 @@ for f in "${TESTS}"/integration/borrow_for_element_stops/*.iron; do
         # A fixture that says so is for the default build: the checker has
         # a rule for it.
         [ -n "${mode}" ] && grep -q '^-- Default build only' "${f}" && continue
-        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || every_build "${out}" "${f}" "${mode}"
     done
     for flavor in "" "--release"; do
-        (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
+        (cd "${work}" && "${IRONC}" build --no-borrow-check ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${flavor:-default}): ${f}"; }
         valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
         rc=$?
@@ -496,10 +517,10 @@ for f in "${TESTS}"/integration/borrow_for_element_drops/*.iron; do
     [ -n "${message}" ] || message='an element that a for loop is reading was released'
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
         [ -n "${mode}" ] && grep -q '^-- Default build only' "${f}" && continue
-        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || every_build "${out}" "${f}" "${mode}"
     done
     for flavor in "" "--release"; do
-        (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
+        (cd "${work}" && "${IRONC}" build --no-borrow-check ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${flavor:-default}): ${f}"; }
         valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
         rc=$?
@@ -563,4 +584,4 @@ for f in "${TESTS}"/integration/borrow_for_element_gaps/*.iron; do
     gaps=$((gaps + 1))
 done
 
-echo "borrow_for_element_memcheck OK (${always} errors on every build, ${called} with the checker; ${kept} kept for the round, ${stopped} stopped at the pin, ${builder} at the pin of a builder, ${guarded} by the guard of a round, ${unkept} not kept; near misses and the kept loops clean, ${stops} stopped by a pin, ${drops} by the guard of a round, ${gaps} known gaps of which ${gaps_kept} kept, ${gaps_guarded} stopped by the guard and ${gaps_builder} by the pin of a builder)"
+echo "borrow_for_element_memcheck OK (${always} errors on every build, ${called} with the checker (${called_every} of them rejected on every build without the hint); ${kept} kept for the round, ${stopped} stopped at the pin, ${builder} at the pin of a builder, ${guarded} by the guard of a round, ${unkept} not kept; near misses and the kept loops clean, ${stops} stopped by a pin, ${drops} by the guard of a round (${every} of the two rejected on every build), ${gaps} known gaps of which ${gaps_kept} kept, ${gaps_guarded} stopped by the guard and ${gaps_builder} by the pin of a builder)"

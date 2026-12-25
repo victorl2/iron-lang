@@ -5,8 +5,9 @@
 // it. A function that holds a view or loops while it calls a global `val`
 // bound to a lambda runs a function value read out of storage, as it does
 // through a global bound to a named function. Every marked line is E0377
-// with the checker on and strict; the file is accepted with the checker
-// off, where only functions marked `//iron:borrow` are read.
+// with the checker on and strict. With the checker off only the lines
+// marked `every build` are: a view of the global `xs` read after a call
+// changed it (#2840); the loops over `xs` itself are left to the checker.
 func name(i: Int) -> String {
     return "name number {i} long enough for the heap"
 }
@@ -23,20 +24,20 @@ func grow() {
 // global list, a field of a global object, a lambda in a lambda.
 val held: func() -> String = func() -> String {
     val v = xs.view()
-    grow() // E0377
+    grow() // E0377 every build
     return v[0].upper()
 }
 
 var rebound: func() -> String = func() -> String {
     val v = xs.view()
-    grow() // E0377
+    grow() // E0377 every build
     return v[0].upper()
 }
 
 val table: [func() -> String] = [
     func() -> String {
         val v = xs.view()
-        grow() // E0377
+        grow() // E0377 every build
         return v[0].upper()
     },
 ]
@@ -47,14 +48,14 @@ object Keeper {
 
 val keeper: Keeper = Keeper(func() -> String {
     val v = xs.view()
-    grow() // E0377
+    grow() // E0377 every build
     return v[0].upper()
 })
 
 val maker: func() -> func() -> String = func() -> func() -> String {
     return func() -> String {
         val v = xs.view()
-        grow() // E0377
+        grow() // E0377 every build
         return v[0].upper()
     }
 }
@@ -95,9 +96,9 @@ func total(v: View[String], f: func() -> Void) -> Int {
     return n
 }
 
-var peeked: Int = peek(xs.view()) // E0377
-var indexed: Int = xs.view()[first()].len() // E0377
-val totalled: Int = total(xs.view(), drop_last) // E0377
+var peeked: Int = peek(xs.view()) // E0377 every build
+var indexed: Int = xs.view()[first()].len() // E0377 every build
+val totalled: Int = total(xs.view(), drop_last) // E0377 every build
 
 // A function that calls a global `val` bound to a lambda.
 val grower: func() -> Void = func() {
@@ -111,7 +112,7 @@ val reader: func(View[String]) -> String = func(v: View[String]) -> String {
 
 func under_view() -> String {
     val v = xs.view()
-    grower() // E0377
+    grower() // E0377 every build
     return v[0].upper()
 }
 
@@ -125,7 +126,7 @@ func under_loop() -> Int {
 }
 
 func given_view() -> String {
-    return reader(xs.view()) // E0377
+    return reader(xs.view()) // E0377 every build
 }
 
 func main() {

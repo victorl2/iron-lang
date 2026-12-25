@@ -12617,6 +12617,31 @@ def classify(g, ironc, d, name, build=None):
     return settle(g, res)
 
 
+def settle_every_build(g, res):
+    """A break the checker holds (`checker`) that is rejected without a flag
+    by E0377 on a view (#2840: a view of a global, of a part of one or of a
+    local that a closure shares, changed by code that is called). The
+    program built with the rule waived (pf_borrow.classify, `waived`) must
+    fail at run time, but where the generator knows it reads no freed memory
+    (`stale_only`: the slots are zeroed) or the round keeps what the view
+    reads (`kept`, `loop_stops`, `guard_stops`, `builder_stops`)."""
+    import os
+    waived = res.get('waived')
+    quiet = any(getattr(g, a, False) for a in ('stale_only', 'kept', 'loop_stops', 'guard_stops',
+                                                 'builder_stops'))
+    if getattr(g, 'safe', False):
+        res['detail'] = f'a near miss that is rejected ({",".join(g.tags)}): {res.get("detail", "")}'
+        res['status'] = 'over_reject'
+    elif waived == 'cfail':
+        res['detail'] = f'rejected on every build, and does not build with the rule waived ({",".join(g.tags)})'
+        res['status'] = 'missed'
+    elif waived == 'clean' and os.environ.get('PF_BORROW_MEMCHECK') and not quiet:
+        res['detail'] = f'rejected on every build, and runs clean with the rule waived ({",".join(g.tags)}): {res.get("detail", "")}'
+        res['status'] = 'over_reject'
+    else:
+        res['status'] = 'agree'
+
+
 def settle(g, res):
     """The outcome after the generator's own knowledge: a definite violation
     no run-time check sees, and the listed gaps that reject correct code."""
@@ -12654,6 +12679,14 @@ def settle(g, res):
             if st != 'rejected' or res.get('code') not in codes:
                 res['detail'] = f'an element changed in the body of the loop over its list and not rejected without a flag ({",".join(g.tags)}): {st}'
                 st = res['status'] = 'missed'
+        elif st == 'rejected' and res.get('waived'):
+            # a view of a global, of a part of one or of a local that a
+            # closure shares: E0377 on every build (#2840). Built with the
+            # rule waived the break fails at run time, but where the slots
+            # are zeroed (`stale_only`) or the round keeps what the view
+            # reads (`kept`)
+            settle_every_build(g, res)
+            st = res['status']
         elif st == 'rejected':
             res['detail'] = f'a change made by a callee is rejected without a flag ({",".join(g.tags)}): {res.get("detail", "")}'
             st = res['status'] = 'over_reject'
@@ -12754,6 +12787,12 @@ def settle(g, res):
             if st != 'rejected' or res.get('code') != g.code:
                 res['detail'] = f'a view rule of every build in a global initializer that is not {g.code} without a flag ({",".join(g.tags)}): {st} {res.get("code")} {str(res.get("detail", ""))[:80]}'
                 st = res['status'] = 'missed'
+        elif st == 'rejected' and res.get('waived'):
+            # a view of the global read after a call changed it: E0377 on
+            # every build (#2840), and a failure at run time when the rule
+            # is waived
+            settle_every_build(g, res)
+            st = res['status']
         elif st == 'rejected':
             res['detail'] = f'a change made by a callee is rejected without a flag ({",".join(g.tags)}): {res.get("detail", "")}'
             st = res['status'] = 'over_reject'

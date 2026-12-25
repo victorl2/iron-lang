@@ -910,6 +910,24 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None, model=F
     if rc != 0 or stamps is None:
         res.update(status='rejected', code=(errs or ['?'])[0],
                    detail=next((l for l in err.splitlines() if 'error' in l), err[:300]))
+        if run and errs and set(errs) == {'E0377'} and 'view' in err:
+            # A view of a global, of a part of one or of a local that a
+            # closure shares, changed by code that is called: an error of
+            # every build (#2840). Built with the rule waived, the run says
+            # whether the rejection stands for a failure (`waived`).
+            exe = os.path.join(d, name + '.bin')
+            b = run_cmd([ironc, 'build', '--no-borrow-check', src, '-o', exe], timeout=300)
+            if b[0] != 0:
+                res['waived'] = 'cfail'
+                return res
+            runner = [exe]
+            if os.environ.get('PF_BORROW_MEMCHECK'):
+                runner = ['valgrind', '--quiet', '--error-exitcode=99', exe]
+            r = run_cmd(runner, timeout=int(os.environ.get('PF_TIMEOUT', '60')) * 4, cwd=d)
+            text = r[2] or ''
+            res['waived'] = ('invalid' if r[0] == 99 or '== Invalid' in text else
+                             'clean' if r[0] == 0 else 'stopped')
+            res['waived_detail'] = text[:600]
         return res
     res['stamps'] = stamps
     res['functions'] = len(stamps)

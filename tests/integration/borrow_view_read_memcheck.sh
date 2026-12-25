@@ -4,13 +4,18 @@
 #   compile_fail/borrow/view_read_by_*.iron   carry //iron:borrow and are
 #       rejected (E0377 and nothing else) as they are written, with
 #       --borrow-check=on and with strict. Without the hint the default
-#       mode accepts and builds each, and built so every one reads or
-#       writes freed memory: the view points into a buffer that the list
+#       mode accepts each, or rejects it with E0377 alone when the view is
+#       of a global, of a part of one or of a local that a closure shares
+#       (#2840: an error of every build); --no-borrow-check builds each,
+#       and built so every one reads or writes freed memory: the view points into a buffer that the list
 #       left, into text that was given back, or past the end of a bounded
 #       vector, into the buffer a StringBuilder left (view_read_by_builder_*,
 #       #2344). The rejection stands for a real failure. A view pins
 #       nothing and retains nothing, so if code generation comes to keep
 #       the source of a view this fails and the rule can be relaxed.
+#   compile_fail/view_global_*.iron, view_shared_local_*.iron   the same
+#       rule on every build (#2840): no hint, E0377 and nothing else in the
+#       three modes, and an invalid read when --no-borrow-check builds it.
 #   borrow_accept/view_read_near_misses.iron, view_route_near_misses.iron,
 #   view_handle_near_misses.iron, view_handle_other_places.iron
 #       accepted in the three modes; each prints its expected output and
@@ -35,6 +40,9 @@
 #       The variable is kept for the round (#2287), so without the hint
 #       the program stops at the pin of the round and reads no freed
 #       memory.
+#   borrow_accept/view_global_call_near_misses.iron   the same for a view
+#       of a global read after a call of a function that does not change
+#       what it reads (#2840).
 #   borrow_accept/view_call_element_near_misses.iron   the same for an
 #       element reached through a view that a call borrows (#2747), whose
 #       breaks are compile_fail/borrow/view_read_by_call_element_*.
@@ -79,6 +87,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
 called=0
+every=0
 kept_round=0
 stopped_builder=0
 for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
@@ -91,9 +100,14 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
             { echo "${out}"; fail "another error (${mode:-default}): ${f}"; }
     done
     grep -v '^ *//iron:borrow' "${f}" > "${work}/${name}.iron"
-    (cd "${work}" && "${IRONC}" check "${name}.iron" > "${name}.log" 2>&1) ||
-        { cat "${work}/${name}.log"; fail "rejected in the default mode without the hint: ${f}"; }
-    (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
+    if ! (cd "${work}" && "${IRONC}" check "${name}.iron" > "${name}.log" 2>&1); then
+        # An error of every build (#2840): E0377 and nothing else.
+        grep -q 'error\[E0377\]' "${work}/${name}.log" &&
+            [ -z "$(grep -o 'error\[E[0-9]*\]' "${work}/${name}.log" | grep -v E0377)" ] ||
+            { cat "${work}/${name}.log"; fail "rejected in the default mode without the hint, not by E0377 alone: ${f}"; }
+        every=$((every + 1))
+    fi
+    (cd "${work}" && "${IRONC}" build --no-borrow-check "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
@@ -127,6 +141,33 @@ done
 [ "${kept_round}" -eq 1 ] || fail "${kept_round} fixtures kept by the round of a loop over a view, expected 1"
 [ "${stopped_builder}" -eq 5 ] || fail "${stopped_builder} fixtures stopped at the push to a lent builder, expected 5"
 [ "${called}" -ge 455 ] || fail "only ${called} fixtures of a view read after a call"
+[ "${every}" -ge 1 ] || fail "no fixture of a view read after a call is an error of every build (#2840)"
+
+# The same rule on every build (#2840): a view of a global, of a part of
+# one or of a local that a closure shares, read after code that is called
+# changed its source. No hint: E0377 alone in the three modes, and an
+# invalid read when the rule is waived.
+global=0
+for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view_shared_local_*.iron; do
+    name="$(basename "${f}" .iron)"
+    grep -q '^ *//iron:borrow' "${f}" && fail "an error of every build carries no hint: ${f}"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
+        grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
+        [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
+            { echo "${out}"; fail "another error (${mode:-default}): ${f}"; }
+    done
+    (cd "${work}" && "${IRONC}" build "${f}" -o "${name}.bin" > "${name}.log" 2>&1) &&
+        fail "a default build builds it: ${f}"
+    (cd "${work}" && "${IRONC}" build --no-borrow-check "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
+        { cat "${work}/${name}.log"; fail "does not build with --no-borrow-check: ${f}"; }
+    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+    rc=$?
+    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+        { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
+    global=$((global + 1))
+done
+[ "${global}" -ge 12 ] || fail "only ${global} fixtures of a view rejected on every build"
 
 # A pointer to an element reached through a view that is kept after the
 # call it was lent to returned (#2747): E0376 in the three modes, as for
@@ -144,7 +185,7 @@ for f in "${TESTS}"/compile_fail/borrow/view_element_pointer_kept_*.iron; do
             { echo "${out}"; fail "another error (${mode:-default}): ${f}"; }
     done
     grep -v '^ *//iron:borrow' "${f}" > "${work}/${name}.iron"
-    (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
+    (cd "${work}" && "${IRONC}" build --no-borrow-check "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
@@ -165,7 +206,7 @@ for f in "${TESTS}"/compile_fail/borrow/view_of_loop_variable_var_view_*.iron; d
             { echo "${out}"; fail "another error (${mode:-default}): ${f}"; }
     done
     grep -v '^ *//iron:borrow' "${f}" > "${work}/${name}.iron"
-    (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
+    (cd "${work}" && "${IRONC}" build --no-borrow-check "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
@@ -193,7 +234,8 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_places_kept_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_lambda_places_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_closure_near_misses.iron" \
-         "${TESTS}/integration/borrow_accept/view_handle_origin_near_misses.iron"; do
+         "${TESTS}/integration/borrow_accept/view_handle_origin_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_global_call_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
@@ -211,6 +253,36 @@ for flavor in "" "--release"; do
 done
 done
 
+# What #2840 leaves with the checker because a default build runs it
+# right: a view of a part of the variable of a loop over a global, read in
+# the round (the round keeps it), and a view of a `val` under a function
+# value out of storage. The marked calls are E0377 with the checker on
+# and with strict, a plain check accepts the program, and it runs clean
+# in two builds.
+f="${TESTS}/integration/view_global_rounds.iron"
+[ -f "${f}" ] || fail "missing fixture: ${f}"
+want="$(grep -n '// E0377' "${f}" | cut -d: -f1 | paste -sd' ' -)"
+[ -n "${want}" ] || fail "no marked line: ${f}"
+out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected by a default check: ${f}"; }
+for mode in "--borrow-check=on" "--borrow-check=strict"; do
+    out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode}): ${f}"
+    [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
+        { echo "${out}"; fail "another error (${mode}): ${f}"; }
+    got="$(grep -A1 '^error\[E0377\]' <<< "${out}" | grep -oE 'iron:[0-9]+:' | cut -d: -f2 | sort -un | paste -sd' ' -)"
+    [ "${got}" = "${want}" ] || { echo "${out}"; fail "E0377 at lines [${got}], expected [${want}] (${mode}): ${f}"; }
+done
+for flavor in "" "--release"; do
+    (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o rounds.bin > rounds.log 2>&1) ||
+        { cat "${work}/rounds.log"; fail "does not build (${flavor:-default}): ${f}"; }
+    valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
+        "${work}/rounds.bin" > "${work}/rounds.out" 2> "${work}/rounds.vg"
+    rc=$?
+    [ "${rc}" -eq 0 ] && [ ! -s "${work}/rounds.vg" ] ||
+        { cat "${work}/rounds.vg"; fail "memory error, leak or failure at run time (${flavor:-default}, exit ${rc}): ${f}"; }
+    cmp -s "${work}/rounds.out" "${f%.iron}.expected" ||
+        { diff "${work}/rounds.out" "${f%.iron}.expected"; fail "unexpected output (${flavor:-default}): ${f}"; }
+done
+
 gaps=0
 for f in "${TESTS}"/integration/borrow_view_read_gaps/*.iron; do
     [ -e "${f}" ] || continue
@@ -225,4 +297,4 @@ for f in "${TESTS}"/integration/borrow_view_read_gaps/*.iron; do
     gaps=$((gaps + 1))
 done
 
-echo "borrow_view_read_memcheck OK (${called} rejected with the checker and wrong at run time, ${lent} kept pointers rejected and wrong at run time, ${kept} rejected and stopped at the pin of the round, near misses clean, ${gaps} known gaps)"
+echo "borrow_view_read_memcheck OK (${called} rejected with the checker and wrong at run time, ${every} of them on every build, ${global} more rejected on every build and wrong at run time, ${lent} kept pointers rejected and wrong at run time, ${kept} rejected and stopped at the pin of the round, near misses clean, ${gaps} known gaps)"

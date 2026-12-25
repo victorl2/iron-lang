@@ -6320,6 +6320,23 @@ closure that changes the source to a function that runs it and reads the
 view afterwards<!-- unreleased -->, or that gives it beside the view to a function value<!-- /unreleased -->.
 
 <!-- unreleased -->
+Where the view is of a global, of something stored in one, or of a local
+that a closure shares, each of these is `E0377` on every build, whether
+or not borrow checking is on: the code that is called reaches the source
+without being given it, and nothing stops the read at run time. That
+includes the call that makes two names one place, as when a method called
+on an element of a global list replaces a part of `self` while it reads a
+view of the same part taken through the global. A call whose function
+changes nothing the view reads is accepted, whatever else it does. A view
+of another local, of a parameter or of the receiver is held this way where
+borrow checking is on, and so are two views that a default build reads
+safely: a view of a part of the variable of a `for` loop, read in the
+round it was taken in (the round keeps the element, or the program stops
+at the change), and a view of a `val`, which nothing changes; on every build a change of it is followed where the
+call shows it (a `var` argument, a writable view that is given).
+<!-- /unreleased -->
+
+<!-- unreleased -->
 A call that borrows an element reached through a view until it returns
 (`use(v[0])` with a pointer or a `var` parameter, `v[0].update()`, and the
 same for a part of the element) reads the view when it returns: a callee

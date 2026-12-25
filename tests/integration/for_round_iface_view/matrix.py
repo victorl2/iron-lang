@@ -38,7 +38,10 @@ and holds a default build of each, under valgrind, to this:
     the text it was made of;
   - `after`, a list: the program stops at the pin of the keep ("list
     changed while a pointer to one of its elements is in use");
-  - `after`: `--borrow-check=on` rejects the program with E0377.
+  - `after`: `--borrow-check=on` rejects the program with E0377, and a
+    default build either accepts it or, where the variable is a part of
+    a global that code which is called changes, rejects it with E0377
+    alone (#2840); the build waives that rule (`--no-borrow-check`).
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
             [--build-flag FLAG]
@@ -178,13 +181,19 @@ def run(ironc, work, cell_name, cell, build_flag):
     try:
         r = subprocess.run([ironc, 'check', path], capture_output=True, text=True, timeout=300)
         if r.returncode != 0:
-            return cell_name, 'rejected in the default mode:\n' + r.stdout + r.stderr
+            # A view of a part of a global read after code that is called
+            # changed it: E0377 on every build (#2840), and the build below
+            # waives the rule.
+            codes = set(re.findall(r'error\[(E\d+)\]', r.stdout + r.stderr))
+            if when != 'after' or codes != {'E0377'}:
+                return cell_name, 'rejected in the default mode:\n' + r.stdout + r.stderr
         on = subprocess.run([ironc, 'check', '--borrow-check=on', path], capture_output=True,
                             text=True, timeout=300)
         if when == 'after' and 'error[E0377]' not in on.stdout + on.stderr:
             return cell_name, 'no E0377 with the checker on:\n' + on.stdout + on.stderr
         exe = os.path.join(work, cell_name + '.bin')
-        cmd = [ironc, 'build'] + ([build_flag] if build_flag else []) + [path, '-o', exe]
+        cmd = [ironc, 'build', '--no-borrow-check'] + ([build_flag] if build_flag else []) + \
+            [path, '-o', exe]
         b = subprocess.run(cmd, capture_output=True, text=True, timeout=600, cwd=work)
         if b.returncode != 0 or not os.path.exists(exe):
             return cell_name, 'does not build:\n' + b.stdout + b.stderr

@@ -3767,10 +3767,11 @@ static const Iron_Symbol *library_global_symbol(const Iron_Node *decl, const cha
 }
 
 static void library_global_effect(EffectSet *found, const Iron_Node *global, const char *name) {
-    /* A number, a flag or a text holds no list and no handle to one: no
-     * hold is under it, and a function may write many of them. */
+    /* A number or a flag holds no list and no handle to one: no hold is
+     * under it, and a function may write many of them. A text has a
+     * buffer, which a view of its bytes reads (#2840). */
     const Iron_Type *t = ((const Iron_ValDecl *)global)->declared_type;
-    if (t && (int)t->kind >= (int)IRON_TYPE_INT && (int)t->kind <= (int)IRON_TYPE_STRING) return;
+    if (t && (int)t->kind >= (int)IRON_TYPE_INT && (int)t->kind < (int)IRON_TYPE_STRING) return;
     const Iron_Symbol *sym = name ? library_global_symbol(global, name) : NULL;
     if (!sym) return;
     Effect e;
@@ -5145,11 +5146,18 @@ static _Thread_local int        g_clash_generation;
 static _Thread_local bool       g_clash_cycle;
 
 /* The locals of a function that something else may refer to: a lambda
- * captured one, or its address was taken. A function value of an origin
- * the code does not show may change those (unknown_reaches, #2376). Kept
- * for the program. */
+ * captured one (SHARED_CAPTURED), or its address was taken
+ * (SHARED_ADDRESS). A function value of an origin the code does not show
+ * may change those (unknown_reaches, #2376). Kept for the program. */
+#define SHARED_CAPTURED 1
+#define SHARED_ADDRESS  2
 typedef struct { const Iron_Node *key; SharedLocal *value; bool scanned; } SharedSlot;
 static _Thread_local SharedSlot *g_shared_locals;
+
+static void shared_mark(SharedLocal **set, const Iron_Symbol *sym, char how) {
+    ptrdiff_t at = hmgeti(*set, sym);
+    hmput(*set, sym, (char)((at >= 0 ? (*set)[at].value : 0) | how));
+}
 
 static bool shared_scan_visit(Iron_Visitor *v, Iron_Node *n) {
     SharedLocal **set = (SharedLocal **)v->ctx;
@@ -5160,17 +5168,20 @@ static bool shared_scan_visit(Iron_Visitor *v, Iron_Node *n) {
             e = e->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)e)->object
                                                   : ((const Iron_IndexExpr *)e)->object;
         if (e && e->kind == IRON_NODE_IDENT && ((const Iron_Ident *)e)->resolved_sym)
-            hmput(*set, (const Iron_Symbol *)((const Iron_Ident *)e)->resolved_sym, 1);
+            shared_mark(set, (const Iron_Symbol *)((const Iron_Ident *)e)->resolved_sym,
+                        SHARED_ADDRESS);
     } else if (n->kind == IRON_NODE_LAMBDA) {
         const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)n;
         for (int i = 0; i < le->capture_count; i++)
-            if (le->captures[i].sym) hmput(*set, (const Iron_Symbol *)le->captures[i].sym, 1);
+            if (le->captures[i].sym)
+                shared_mark(set, (const Iron_Symbol *)le->captures[i].sym, SHARED_CAPTURED);
     }
     return true;
 }
 
-static bool local_is_shared(const Iron_Node *decl, const Iron_Symbol *sym) {
-    if (!decl || !sym) return false;
+/* How the local `sym` of `decl` is shared (SHARED_*); 0: it is not. */
+static int local_shared_how(const Iron_Node *decl, const Iron_Symbol *sym) {
+    if (!decl || !sym) return 0;
     ptrdiff_t at = hmgeti(g_shared_locals, decl);
     if (at < 0) {
         SharedSlot slot = { decl, NULL, true };
@@ -5180,7 +5191,12 @@ static bool local_is_shared(const Iron_Node *decl, const Iron_Symbol *sym) {
         at = hmgeti(g_shared_locals, decl);
     }
     SharedLocal *set = g_shared_locals[at].value;
-    return set && hmgeti(set, sym) >= 0;
+    ptrdiff_t k = set ? hmgeti(set, sym) : -1;
+    return k >= 0 ? set[k].value : 0;
+}
+
+static bool local_is_shared(const Iron_Node *decl, const Iron_Symbol *sym) {
+    return local_shared_how(decl, sym) != 0;
 }
 
 /* The lambdas of a function that are bound to a `val` and only ever called
@@ -6051,6 +6067,183 @@ static bool unknown_reaches(Structural *c, const Hold *h) {
     return local_is_shared(c->decl, p->root);
 }
 
+/* ── A view a callee reaches without being given it, on every build (#2840) ─ */
+
+/* Is `h` a view of a global, of a part of one, or of a local of this
+ * function that a closure captured? What a callee
+ * changes there it reaches without being given anything, and a view pins
+ * nothing, so a default build that let the call through read the storage
+ * the source gave back. A change of such a place that the summary of the
+ * callee states (or that a function value may make, or a `drop` or `copy`
+ * block, or a lambda the call runs) is then an error of every build, the
+ * decision of 2026-12-23 on #2840. Views of other locals (one whose address
+ * was taken among them), of parameters, of the receiver and of what lies
+ * behind a handle that is not a global are left to the checker and to the
+ * rules of every build that read the call alone (#2436, the `var`
+ * parameter rule). */
+/* Is `h` a view of a part of the variable of a `for` loop over a list or
+ * an array, or over a view of one, and is `at` in the body of that loop?
+ * The generated code keeps what such a view reads for the round, or pins
+ * it and stops the program at the change (#2505, #2382, #2136), in every
+ * build: nothing reads freed memory there, and a program that the keep
+ * makes right is not rejected by a default build. Once the loop is left
+ * the view is one of the list like any other; and a loop over a view
+ * holds that view itself, which is not this hold. */
+static bool view_in_round(const Hold *h, const Iron_Node *at) {
+    const Iron_Node *e = h->origin;
+    if (!e || !at) return false;
+    /* A view of the place or of something stored anywhere under it (the
+     * result of a call that was given a list of the variable): where it
+     * reads is not known, an element of that list among it. */
+    if (view_is_part(h)) return false;
+    PickScope scope = picks_off();
+    for (int steps = 0; e && steps < PLACE_MAX * 8; steps++) {
+        if (is_view(expr_type(e))) {
+            /* (`called`: a call on the way may have returned a view of
+             * something stored under its argument, an element of a list
+             * in the variable among it: `first(r.items.view())`.) */
+            bool called = false;
+            const Iron_Node *src = view_origin_of(e, true, &called);
+            if (called) {
+                e = NULL;
+                break;
+            }
+            if (src && src != e) {
+                e = src;
+                continue;
+            }
+            /* A `val` bound to a view (`val v = x.names.view()`, then
+             * `v[0].bytes()`): the view it was bound to. */
+            const Iron_Symbol *sym =
+                e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
+            const Iron_Node *d = sym ? sym->decl_node : NULL;
+            if (!d || d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->is_global) {
+                e = NULL;
+                break;
+            }
+            e = ((const Iron_ValDecl *)d)->init;
+        } else if (e->kind == IRON_NODE_FIELD_ACCESS) {
+            e = ((const Iron_FieldAccess *)e)->object;
+        } else if (e->kind == IRON_NODE_INDEX) {
+            /* An element of a list in the variable (`row[0]`,
+             * `r.items[0]`, `v[0]` with `v` a view of one) is not kept by
+             * the round: the list is pinned against growing and against
+             * its replacement, and an element of it that the callee
+             * replaces is freed. An array of fixed size lies in the
+             * variable and is kept with it. */
+            e = ((const Iron_IndexExpr *)e)->object;
+            const Iron_Type *ot = e ? expr_type(e) : NULL;
+            if (!ot || ot->kind != IRON_TYPE_ARRAY || ot->array.size < 0) {
+                e = NULL;
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    picks_on(scope);
+    if (!e || e->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)e;
+    const Iron_Node *d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
+    if (!d || d->kind != IRON_NODE_FOR) return false;
+    const Iron_ForStmt *fs = (const Iron_ForStmt *)d;
+    if (fs->is_comptime || !fs->iterable || !fs->body || !fs->var_name || fs->var_name2 ||
+        !id->name || strcmp(fs->var_name, id->name) != 0)
+        return false;
+    const Iron_Type *t = expr_type(fs->iterable);
+    if (!t || (t->kind != IRON_TYPE_ARRAY && !is_view(t))) return false;
+    Iron_Span in = at->span, out = fs->body->span;
+    if (in.filename != out.filename) return false;
+    if (in.line < out.line || (in.line == out.line && in.col < out.col)) return false;
+    return in.line < out.end_line || (in.line == out.end_line && in.col <= out.end_col);
+}
+
+/* A place under a `val` that is no handle and is reached through none: a
+ * `val` is immutable in depth (E0203, E0234, E0235, E0267), so nothing
+ * that is called replaces or frees what a view of it reads. The checker
+ * still takes a function value read out of storage to change it
+ * (unknown_reaches); that is no error of every build. */
+static bool place_is_constant(const Place *p) {
+    const Iron_Node *d = p->root ? p->root->decl_node : NULL;
+    if (!d || d->kind != IRON_NODE_VAL_DECL || p->root->is_mutable) return false;
+    if (p->root_is_handle || p->root_is_rc || p->root_is_list_handle || p->through_shared ||
+        p->behind || p->object || (p->written && p->written != p->root))
+        return false;
+    const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+    const Iron_Type *t = p->root->type    ? p->root->type
+                         : vd->declared_type ? vd->declared_type
+                         : vd->init          ? expr_type(vd->init)
+                                             : NULL;
+    return t && !is_handle(t) && t->kind != IRON_TYPE_NULLABLE;
+}
+
+static bool view_reached_unseen(Structural *c, const Hold *h) {
+    if (h->kind != HOLD_VIEW || view_of_param(h->view_of)) return false;
+    const Place *p = &h->place;
+    if (place_is_constant(p)) return false;
+    if (place_is_global(p)) return true;
+    if (!p->root || (p->root_name && strcmp(p->root_name, "self") == 0)) return false;
+    /* A global of a library (library_global_symbol). */
+    for (int i = 0; i < (int)arrlen(g_library_globals); i++)
+        if (g_library_globals[i] == p->root) return true;
+    const Iron_Node *d = p->root->decl_node;
+    if (!d || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL)) return false;
+    return (local_shared_how(c->decl, p->root) & SHARED_CAPTURED) != 0;
+}
+
+static bool view_every_build(Structural *c, const Hold *h, const Iron_Node *at) {
+    if (!view_reached_unseen(c, h)) return false;
+    if (!view_in_round(h, at)) return true;
+    /* A view of a part of the variable of the round `at` is in is left to
+     * the keep of the round, unless another view that is no such view is
+     * held as well: the event is reported once, for the hold that is met
+     * first, and the other may be the one that reads what was freed
+     * (`val a = r.label.bytes()` beside `val b = rows[1].label.bytes()`). */
+    ptrdiff_t live = hmgeti(c->views_live, at);
+    const Hold *held = live >= 0 ? c->views_live[live].value : NULL;
+    for (int k = 0; k < (int)arrlen(held); k++)
+        if (view_reached_unseen(c, &held[k]) && !view_in_round(&held[k], at)) return true;
+    for (int k = 0; k < (int)arrlen(c->holds); k++)
+        if (view_reached_unseen(c, &c->holds[k]) && !view_in_round(&c->holds[k], at)) return true;
+    return false;
+}
+
+typedef void (*ViolationDoor)(Iron_BorrowFunc *, Iron_Arena *, Iron_DiagList *, int, Iron_Span,
+                              const char *, const char *, Iron_Span, const char *, const char *);
+
+/* The two doors, through the macros above: each says where the lambda the
+ * report is in was run (subst_note). */
+static void door_always(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags, int code,
+                        Iron_Span span, const char *msg, const char *label, Iron_Span span2,
+                        const char *label2, const char *hint) {
+    iron_borrow_violation_always(fn, arena, diags, code, span, msg, label, span2, label2, hint);
+}
+static void door_labeled(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags, int code,
+                         Iron_Span span, const char *msg, const char *label, Iron_Span span2,
+                         const char *label2, const char *hint) {
+    iron_borrow_violation_labeled(fn, arena, diags, code, span, msg, label, span2, label2, hint);
+}
+
+/* The door a report on the view `h` goes through. */
+static ViolationDoor view_door(Structural *c, const Hold *h, const Iron_Node *at) {
+    return view_every_build(c, h, at) ? door_always : door_labeled;
+}
+
+/* Has `at` been reported already (or is nothing reported in this walk)?
+ * Notes it otherwise. A node that another hold reported first (a pointer to
+ * an element reached through the view, the first walk) keeps that report,
+ * which becomes an error of every build when `h` is such a view. */
+static bool view_reported(Structural *c, const Iron_Node *at, const Hold *h) {
+    if (c->collect) return true;
+    if (hmgeti(c->reported, at) >= 0) {
+        if (view_every_build(c, h, at))
+            iron_borrow_violation_promote(c->fn, IRON_ERR_BORROW_STRUCTURAL, at->span);
+        return true;
+    }
+    hmput(c->reported, at, 1);
+    return false;
+}
+
 #define UNKNOWN_HINT \
     "read what is needed from the view before the call, or take the view again after it; a" \
     " function that is named where it is given, or a lambda written there, is read for what it" \
@@ -6061,9 +6254,7 @@ static bool unknown_reaches(Structural *c, const Hold *h) {
  * what it was given a view of. */
 static void report_unknown(Structural *c, const Iron_Node *at, const Iron_Node *callee,
                            const Hold *hold, bool held_by) {
-    if (c->collect || hmgeti(c->reported, at) >= 0) return;
-    hmput(c->reported, at, 1);
-    if (already_e0370(c, at)) return;
+    if (view_reported(c, at, hold) || already_e0370(c, at)) return;
     char name[160], who[200], msg[480];
     place_text(&hold->place, name, sizeof(name));
     if (callee) callee_text(callee, who, sizeof(who));
@@ -6079,7 +6270,7 @@ static void report_unknown(Structural *c, const Iron_Node *at, const Iron_Node *
                  "cannot call `%s` here: it runs a function value, which may change `%s`, while a "
                  "view of `%s` that it holds is in use",
                  who, name, name);
-        iron_borrow_violation_labeled(
+        view_door(c, hold, at)(
             c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, at->span, msg,
             "what a function value read out of storage changes is not known", hold->span,
             "this view is read after the function value ran",
@@ -6109,7 +6300,7 @@ static void report_unknown(Structural *c, const Iron_Node *at, const Iron_Node *
                  "block that runs a function value: it may change `%s`, while a view of it is in "
                  "use",
                  name);
-    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, at->span,
+    view_door(c, hold, at)(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, at->span,
                                   msg, "what a function value read out of storage changes is not known",
                                   hold->span, view_label(hold),
                                   hold->lent ? VIEW_LENT_HINT : UNKNOWN_HINT);
@@ -7248,8 +7439,7 @@ static void report_given_unknown(Structural *c, const Iron_Node *call, const Giv
 static void report_given_held(Structural *c, const Iron_Node *call, const Iron_Node *holder,
                               const Given *g, const Effect *e, const Place *place,
                               const Hold *h) {
-    if (c->collect || hmgeti(c->reported, call) >= 0) return;
-    hmput(c->reported, call, 1);
+    if (view_reported(c, call, h)) return;
     char what[240], msg[640], who[200], name[160], does[240], of[200], by[240];
     given_text(g, what, sizeof(what));
     callee_text(holder, who, sizeof(who));
@@ -7274,7 +7464,7 @@ static void report_given_held(Structural *c, const Iron_Node *call, const Iron_N
     }
     char label[320];
     snprintf(label, sizeof(label), "`%s` reads this view after it ran what it was given", who);
-    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+    view_door(c, h, call)(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
                                   call->span, msg,
                                   "the function given here runs a function it is handed",
                                   h->span, label,
@@ -9580,13 +9770,11 @@ static void report(Structural *c, const Iron_Node *at, const Hold *hold, const c
  * view that is read after the call. */
 static void report_view_change(Structural *c, const Iron_Node *at, const Hold *hold,
                                const Place *place, const Effect *how) {
-    if (c->collect || hmgeti(c->reported, at) >= 0) return;
-    hmput(c->reported, at, 1);
-    if (already_e0370(c, at)) return;
+    if (view_reported(c, at, hold) || already_e0370(c, at)) return;
     char does[240], of[200], msg[480];
     view_change_text(how, place, hold, false, does, sizeof(does), of, sizeof(of));
     snprintf(msg, sizeof(msg), "cannot %s while a view of %s is in use", does, of);
-    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, at->span,
+    view_door(c, hold, at)(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, at->span,
                                   msg, NULL, hold->span, view_label(hold), view_hint(hold));
 }
 
@@ -9975,9 +10163,7 @@ static bool already_e0370(const Structural *c, const Iron_Node *at) {
 /* A change the callee of `call` makes was found to land on `hold`. */
 static void report_call(Structural *c, const Iron_Node *call, const Iron_Node *callee,
                         const Effect *e, const Hold *hold, const Place *place) {
-    if (c->collect || hmgeti(c->reported, call) >= 0) return;
-    hmput(c->reported, call, 1);
-    if (already_e0330(c, hold) || already_e0370(c, call)) return;
+    if (view_reported(c, call, hold) || already_e0330(c, hold) || already_e0370(c, call)) return;
     char name[160], who[200], label[480], msg[400], where[320];
     place_text(&hold->place, name, sizeof(name));
     callee_text(callee, who, sizeof(who));
@@ -9994,8 +10180,8 @@ static void report_call(Structural *c, const Iron_Node *call, const Iron_Node *c
         snprintf(msg, sizeof(msg), "cannot call `%s`, which %s, while a view of %s is in use", who,
                  does, of);
         snprintf(label, sizeof(label), "`%s` does that%s", who, where);
-        iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
-                                      call->span, msg, label, hold->span, view_label(hold), view_hint(hold));
+        view_door(c, hold, call)(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+                           call->span, msg, label, hold->span, view_label(hold), view_hint(hold));
         return;
     }
     const char *thing = held_thing(hold);
@@ -10085,11 +10271,41 @@ static void clash_later_text(const Clash *k, char *msg, size_t size) {
         snprintf(msg + used, size - used, ", in a closure that it returns or keeps");
 }
 
+/* The clash `k` holds a loop of the callee over one of its view parameters
+ * (the view itself, not a list in an element of it). */
+static bool clash_loop_over_view(const Clash *k, const Iron_Node *callee) {
+    Iron_Node **params, *body;
+    int count, recv;
+    if (k->kind != HOLD_FOR || k->hold.root < 0 || k->hold.depth != 0) return false;
+    decl_params(callee, &params, &count, &recv, &body);
+    if (k->hold.root >= count) return false;
+    const Iron_Node *p = params[k->hold.root];
+    return p && p->kind == IRON_NODE_PARAM && is_view(((const Iron_Param *)p)->resolved_type);
+}
+
 static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *callee,
                          const Clash *k, const Hold *hold) {
-    if (c->collect || hmgeti(c->reported, call) >= 0) return;
-    hmput(c->reported, call, 1);
-    if (already_given_twice(c, call) || already_e0370(c, call)) return;
+    /* A loop of the callee over a view it is given pins nothing: when the
+     * callee adds to, removes from or replaces the list under another
+     * name, the loop reads the buffer the list gave back. For the door it
+     * is the view the call gave (#2840); a change of an element is kept
+     * for the round, and an array of fixed size has no buffer to leave. */
+    Hold as_view;
+    const Hold *door = hold;
+    Place landed;
+    bool fixed_unused;
+    if (hold->kind == HOLD_FOR && clash_loop_over_view(k, callee) &&
+        !held_view_of_fixed(k, call, callee) &&
+        !(effect_place(&k->change, call, callee, &landed, &fixed_unused) &&
+          element_change(&landed, k->change.replaced, k->change.owned, hold))) {
+        as_view = *hold;
+        as_view.kind = HOLD_VIEW;
+        as_view.view_of = VIEW_OF_LIST;
+        as_view.origin = NULL;
+        door = &as_view;
+    }
+    if (view_reported(c, call, door) || already_given_twice(c, call) || already_e0370(c, call))
+        return;
     char name[160], who[200], label[480], msg[480], where[320];
     place_text(&hold->place, name, sizeof(name));
     callee_text(callee, who, sizeof(who));
@@ -10113,7 +10329,7 @@ static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *
                  does, of);
         clash_later_text(k, msg, sizeof(msg));
         snprintf(label, sizeof(label), "`%s` does that under another name%s", who, where);
-        iron_borrow_violation_labeled(
+        view_door(c, hold, call)(
             c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span, msg, label,
             hold->span, "this view is read after the change",
             "give it a view of a `copy()`, or let it make the change before it takes the view or"
@@ -10146,7 +10362,7 @@ static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *
                  " running",
                  who, thing, name);
         clash_later_text(k, msg, sizeof(msg));
-        iron_borrow_violation_labeled(
+        view_door(c, door, call)(
             c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span, msg, label,
             hold->span, "iterated here",
             "let it loop over a `copy()` of the list or over indices with `while`, or make the"
@@ -10170,10 +10386,18 @@ static void report_block(Structural *c, const Iron_Node *at, const Iron_Node *bl
                          const Effect *e, const Hold *hold) {
     /* Once per block and function: every later use of such a value under
      * the hold says the same. */
-    if (c->collect || hmgeti(c->reported, at) >= 0 || hmgeti(c->block_reported, block) >= 0)
+    if (c->collect) return;
+    /* (And per door: a block that was reported for a hold of the checker
+     * is reported again for a view that is an error of every build.) */
+    bool every = view_every_build(c, hold, at);
+    ptrdiff_t told = hmgeti(c->block_reported, block);
+    if (told >= 0 && (!every || c->block_reported[told].value > 1)) return;
+    bool was = hmgeti(c->reported, at) >= 0;
+    if (view_reported(c, at, hold)) {
+        if (every && was) hmput(c->block_reported, block, 2);
         return;
-    hmput(c->reported, at, 1);
-    hmput(c->block_reported, block, 1);
+    }
+    hmput(c->block_reported, block, every ? 2 : 1);
     char name[160], who[200], label[480], msg[480], where[320];
     place_text(&hold->place, name, sizeof(name));
     if (block->kind == IRON_NODE_METHOD_DECL) {
@@ -10213,8 +10437,8 @@ static void report_block(Structural *c, const Iron_Node *at, const Iron_Node *bl
                  "view of %s is in use",
                  who, what, of);
         snprintf(label, sizeof(label), "%s does that%s", who, where);
-        iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
-                                      at->span, msg, label, hold->span, view_label(hold), view_hint(hold));
+        view_door(c, hold, at)(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+                           at->span, msg, label, hold->span, view_label(hold), view_hint(hold));
         return;
     }
     bool element = place.root && element_change(&place, e->replaced, e->owned, hold);
@@ -10695,9 +10919,7 @@ static void value_lead(Structural *c, const Iron_Node *call, const Iron_Node *fn
 static void report_value_change(Structural *c, const Iron_Node *call, const Iron_Node *fn,
                                 const Iron_Node *via, bool direct, const Effect *e,
                                 const Hold *hold, const Place *place) {
-    if (c->collect || hmgeti(c->reported, call) >= 0) return;
-    hmput(c->reported, call, 1);
-    if (already_e0370(c, call)) return;
+    if (view_reported(c, call, hold) || already_e0370(c, call)) return;
     char who[200], lead[520], does[240], of[200], msg[1000], label[480], where[320];
     callee_text(fn, who, sizeof(who));
     value_lead(c, call, fn, via, direct, lead, sizeof(lead));
@@ -10710,8 +10932,8 @@ static void report_value_change(Structural *c, const Iron_Node *call, const Iron
     view_change_text(e, place, hold, true, does, sizeof(does), of, sizeof(of));
     snprintf(msg, sizeof(msg), "%s so that it %s while a view of %s is in use", lead, does, of);
     snprintf(label, sizeof(label), "`%s` does that%s", who, where);
-    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
-                                  call->span, msg, label, hold->span, VIEW_LABEL, VIEW_HINT);
+    view_door(c, hold, call)(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span, msg,
+                       label, hold->span, VIEW_LABEL, VIEW_HINT);
 }
 
 /* A change the call that is being placed makes through a function it gives
@@ -10777,9 +10999,8 @@ static bool value_change_met(Structural *c, const Iron_Node *call, const Iron_No
 static void report_value_clash(Structural *c, const Iron_Node *call, const Iron_Node *fn,
                                const Iron_Node *via, bool direct, const Clash *k,
                                const Hold *hold, const Place *place) {
-    if (c->collect || hmgeti(c->reported, call) >= 0) return;
-    hmput(c->reported, call, 1);
-    if (already_given_twice(c, call) || already_e0370(c, call)) return;
+    if (view_reported(c, call, hold) || already_given_twice(c, call) || already_e0370(c, call))
+        return;
     char name[160], who[200], label[480], msg[1000], where[320], lead[520];
     place_text(&hold->place, name, sizeof(name));
     callee_text(fn, who, sizeof(who));
@@ -10800,9 +11021,8 @@ static void report_value_clash(Structural *c, const Iron_Node *call, const Iron_
         view_change_text(&k->change, place, hold, true, does, sizeof(does), of, sizeof(of));
         snprintf(msg, sizeof(msg), "%s so that it %s while a view of %s that it holds is in use",
                  lead, does, of);
-        iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
-                                      call->span, msg, label, hold->span,
-                                      "this view is read after the change", hint);
+        view_door(c, hold, call)(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span,
+                           msg, label, hold->span, "this view is read after the change", hint);
         return;
     }
     const char *thing = held_thing(hold);
@@ -11642,9 +11862,7 @@ static bool givens_with(Structural *c, const Iron_Node *call, const Iron_Node *c
 static void report_run_with(Structural *c, const Iron_Node *call, const Iron_Node *holder,
                             const Iron_Node *fn, const Effect *e, const Hold *hold,
                             const Place *place) {
-    if (c->collect || hmgeti(c->reported, call) >= 0) return;
-    hmput(c->reported, call, 1);
-    if (already_e0370(c, call)) return;
+    if (view_reported(c, call, hold) || already_e0370(c, call)) return;
     char who[200], to[200], does[240], of[200], msg[720], label[320], where[320], reads[320];
     callee_text(fn, who, sizeof(who));
     callee_text(holder, to, sizeof(to));
@@ -11660,7 +11878,7 @@ static void report_run_with(Structural *c, const Iron_Node *call, const Iron_Nod
              who, to, does, to, of);
     snprintf(label, sizeof(label), "`%s` makes the change%s", who, where);
     snprintf(reads, sizeof(reads), "`%s` reads this view after it ran the function", to);
-    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+    view_door(c, hold, call)(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
                                   call->span, msg, label, hold->span, reads,
                                   "give it a function that leaves this alone, or let the function "
                                   "that holds the view read what it needs before it runs the "
@@ -12591,9 +12809,7 @@ static bool given_view_changes(Structural *c, const Iron_Node *call, const Hold 
             if (!mine && k < c->barrier) break;
             const Hold *h = mine ? &own[k - held] : &c->holds[k];
             if (!effect_hits(&how, &el, false, h)) continue;
-            if (c->collect || hmgeti(c->reported, call) >= 0) return true;
-            hmput(c->reported, call, 1);
-            if (already_e0370(c, call)) return true;
+            if (view_reported(c, call, h) || already_e0370(c, call)) return true;
             char of[160], name[160], during[320], msg[640];
             Place source = el;
             source.depth--;
@@ -12617,7 +12833,7 @@ static bool given_view_changes(Structural *c, const Iron_Node *call, const Hold 
             }
             snprintf(msg, sizeof(msg),
                      "cannot give a writable view of `%s` to a function value while %s", of, during);
-            iron_borrow_violation_labeled(
+            view_door(c, h, call)(
                 c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span, msg,
                 "a function value may replace the elements it is given a writable view of",
                 h->span,

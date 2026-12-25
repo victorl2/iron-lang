@@ -1,0 +1,24 @@
+-- #2840: a `drop` block that changes two global lists. The block is
+-- reported once for the loop over the one list, which is the checker's
+-- rule; its second run, under a view of the other list, is an error of
+-- every build all the same.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gs: [String] = [name(1), name(2)]
+var hs: [String] = [name(1), name(2)]
+func both() {
+    for i in range(60) { gs.push(name(3)) }
+    for i in range(60) { hs.push(name(4)) }
+}
+object D {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { both() }
+}
+func main() {
+    for x in hs {
+        if x.len() > 1000 { val d = D(1) }
+    }
+    val v = gs.view()
+    if true { val d2 = D(2) }
+    println(v[0])
+}

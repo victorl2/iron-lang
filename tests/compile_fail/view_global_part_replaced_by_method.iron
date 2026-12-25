@@ -1,0 +1,17 @@
+-- #2840 (comment of 12:45): the view is of a part of an element of a
+-- global, and the change is a statement of the method that runs on that
+-- element. The call that gives the method the element is in error. A
+-- default build read freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Dot {
+    var tag: String
+    var pts: [Int]
+    init(s: Int) { self.tag = name(s)  self.pts = [s, s + 1] }
+    func sweep() {
+        val b = xs[0].pts.view()
+        self.pts = [7, 8, 9]
+        println("{b[0]}")
+    }
+}
+var xs: [Dot] = [Dot(1), Dot(2)]
+func main() { xs[0].sweep() }
