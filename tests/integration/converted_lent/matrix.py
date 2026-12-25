@@ -667,7 +667,7 @@ SHAPES = {
     ts.push(T(3))
     ts.push(T(4))
     val got = use(ts[0], func() { ts[0].change() })
-''', {'single': 'stop', 'holder': 'stop', 'listed': 0, 'copied': 'run'}),
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
     'columns_others_moved': (SHAPE_USE, '''    var ts: [T, layout: soa] = []
     ts.push(T(4))
     ts.push(T(3))
@@ -680,35 +680,68 @@ SHAPES = {
     ts.push(T(3))
     ts.push(T(4))
     val got = use(ts[0], func() { ts[0].change() })
-''', {'single': 0, 'holder': 0, 'listed': 0, 'copied': 'run'}),
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
     'heap_binding_changed': (SHAPE_USE, '''    var h = heap T(3)
     val got = use(h, func() { h.change() })
     free h
-''', {'single': 0, 'holder': 0, 'listed': 0, 'copied': 0}),
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
+    # The `Box` is freed, by the function value the call is given, while
+    # the callee reads its copy of an object in the cell (#2938).
+    'box_freed': (SHAPE_USE + OUTER, '''    var b = Box[Outer](Outer())
+    val got = use(b.unwrap().t, func() { b.free() })
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
+    'box_beside_changed': (SHAPE_USE + OUTER, '''    var b = Box[Outer](Outer())
+    val got = use(b.unwrap().t, func() { b.unwrap().k = 5 })
+    b.free()
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'box_other_changed': (SHAPE_USE + OUTER, '''    var b = Box[Outer](Outer())
+    var c = Box[Outer](Outer())
+    val got = use(b.unwrap().t, func() { c.unwrap().t.change() })
+    b.free()
+    c.free()
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    # Nothing is left behind by a record in columns or behind a handle: the
+    # object is changed, and the list grows, once the call has returned.
+    'columns_changed_after': (SHAPE_USE, '''    var ts: [T, layout: soa] = []
+    ts.push(T(3))
+    ts.push(T(4))
+    var got = 0
+    for i in range(20) {
+        got = use(ts[0], func() { ts[1].change() })
+        ts.push(T(i))
+    }
+    ts[0] = T(3)
+    got = use(ts[0], func() { other.change() })
+    ts[0].change()
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'columns_other_changed': (SHAPE_USE, '''    var ts: [T, layout: soa] = []
+    ts.push(T(3))
+    ts.push(T(4))
+    val got = use(ts[0], func() {
+        ts[1].change()
+        ts[1] = T(9)
+    })
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'heap_binding_changed_after': (SHAPE_USE, '''    var h = heap T(3)
+    var k = heap T(3)
+    var got = 0
+    for i in range(20) { got = use(h, func() { k.change() }) }
+    h.change()
+    free h
+    free k
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'heap_binding_nested': (SHAPE_USE, '''    var h = heap T(3)
+    val got = use(h, func() { val inner = use(h, func() { other.change() }) })
+    h.change()
+    free h
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
 }
-# What a cell held by an issue prints today, by kind: `ok` where the callee
-# read an object declared `nocopy` as it was, the mix elsewhere. A kind
-# that is not here reads freed memory in that cell (on the issue, not in
-# the matrix), is copied whole, or is stopped by a pin.
-# (Behind a `heap` binding the guard of #2580 stops a holder and the pin
-# of a map stops a map; the other kinds are held.)
-# An owner of a list or of a `Box` in these places has no address to
-# record (#2938), but the elements of its list and the cell of its `Box`
-# have: the keep of the call records them and the method that writes
-# there stops the program (#2876, IRON_LENT_WRITE_CHECK).
-SHAPE_STOPPED = {('heap_binding_changed', 'holder'), ('heap_binding_changed', 'map')}
-SHAPE_STOPPED |= {(shape, kind)
-                  for shape in ('bounded_changed', 'columns_changed', 'heap_binding_changed')
-                  for kind in ('list', 'list_large', 'box', 'part')}
-SHAPE_HELD = {
-    ('columns_changed', 'nocopy'): (2938, 'ok'),
-    ('columns_changed', 'nocopy_large'): (2938, 'ok'),
-    ('columns_changed', 'nocopy_string'): (2938, 'ok'),
-    ('columns_changed', 'holder'): (2938, 'ok'),
-    ('columns_changed', 'holder_string'): (2938, 'ok'),
-    ('heap_binding_changed', 'nocopy'): (2938, 'ok'),
-    ('heap_binding_changed', 'nocopy_large'): (2938, 'ok'),
-}
+# The cells of these shapes that an open issue holds, by kind: (issue, what
+# the program prints today). None today: behind a `heap` binding the
+# object is recorded where the handle points, in columns it is recorded
+# member by member (#2938), and an owner of a list or of a `Box` is asked
+# about by the elements of the list and the cell of the `Box` (#2876).
+SHAPE_HELD = {}
 
 
 def shape_cells():
@@ -724,8 +757,6 @@ def shape_cells():
 {stmts}    if got == before {{ println("ok") }} else {{ println("WRONG {{got}} {{before}}") }}
 }}
 ''')
-            if (shape, kind) in SHAPE_STOPPED:
-                want = 'stop'
             if isinstance(want, int):
                 held = SHAPE_HELD.get((shape, kind))
                 if not held:
