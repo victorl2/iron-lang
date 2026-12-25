@@ -1,0 +1,22 @@
+// An element assignment of an array of fixed size and of a bounded vector
+// whose index is computed by a call that replaces the element (#2892): the
+// array is found after the index, so the element the store replaces is the
+// one the index left, released once.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String; 3] = [name(0), name(1), name(2)]
+var b: [String; <=4] = [name(0), name(1), name(2)]
+func bump() -> Int {
+    g[1] = name(9)
+    return 1
+}
+func bumpb() -> Int {
+    b[1] = name(9)
+    return 1
+}
+func main() {
+    g[bump()] = name(5)
+    println(g[1])
+    b[bumpb()] = name(6)
+    println(b[1])
+    println("{b.len()}")
+}

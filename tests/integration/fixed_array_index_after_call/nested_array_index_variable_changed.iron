@@ -1,0 +1,16 @@
+// The outer index is a variable that the call in the inner index changes:
+// the element read is at the index as it was before the call, in the
+// array as it is after it (#2899).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var m: [[String; 2]; 2] = [[name(0), name(1)], [name(2), name(3)]]
+var k = 0
+func f() -> Int {
+    m[0] = [name(4), name(5)]
+    k = 1
+    return 1
+}
+func main() {
+    val s = m[k][f()]
+    println(s)
+    println("{k}")
+}

@@ -1,0 +1,22 @@
+// The element of an array of fixed size whose index replaces it, read as an
+// argument, in an interpolation, as the receiver of a method, as an operand
+// of `+` and `==`, and in a list literal (#2899).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String; 3] = [name(0), name(1), name(2)]
+var n = 0
+func bump() -> Int {
+    n += 1
+    g[1] = name(9 + n)
+    return 1
+}
+func show(s: String) { println(s) }
+func main() {
+    show(g[bump()])
+    println("{g[bump()]}")
+    println("{g[bump()].len()}")
+    val t = g[bump()] + "!"
+    println(t)
+    if g[bump()] == name(9 + n) { println("same") }
+    val xs = [g[bump()], g[0]]
+    println(xs[0])
+}

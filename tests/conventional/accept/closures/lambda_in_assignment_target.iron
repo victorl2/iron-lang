@@ -1,0 +1,28 @@
+// A lambda written in the target of an assignment captures like any other
+// (#2892): the index of an element assignment, of a compound assignment,
+// an index on the way to a field. The lambda was built without its
+// environment and the program did not compile.
+func pick(f: func() -> Void) -> Int {
+    f()
+    return 1
+}
+
+object Row {
+    var cells: [Int]
+    var label: String
+    init() {
+        self.cells = [1, 2, 3]
+        self.label = "row"
+    }
+}
+
+func main() {
+    var picked = 0
+    var xs = [10, 20, 30]
+    xs[pick(func() { picked += 1 })] = 21
+    xs[pick(func() { picked += 10 })] += 4
+    var rows = [Row(), Row()]
+    rows[pick(func() { picked += 100 })].cells[pick(func() { picked += 1000 })] = 8
+    rows[pick(func() { picked += 10000 })].label = "second"
+    println("{xs[1]} {rows[1].cells[1]} {rows[1].label} {picked}")
+}

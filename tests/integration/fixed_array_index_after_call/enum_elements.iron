@@ -1,0 +1,16 @@
+// An array of fixed size of enums whose payload owns memory; the index
+// replaces the element with another variant (#2899).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Tok { Word(String), Num(Int) }
+var ts: [Tok; 2] = [Tok.Word(name(0)), Tok.Word(name(1))]
+func r() -> Int {
+    ts[1] = Tok.Num(3)
+    return 1
+}
+func main() {
+    val t = ts[r()]
+    match t {
+        Tok.Word(s) -> println(s)
+        Tok.Num(n) -> println("num {n}")
+    }
+}

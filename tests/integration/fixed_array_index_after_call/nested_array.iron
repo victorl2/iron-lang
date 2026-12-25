@@ -1,0 +1,12 @@
+// An array of fixed size whose elements are arrays of fixed size: the inner
+// array `m[0]` is replaced by the call in the index (#2899).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var m: [[String; 2]; 2] = [[name(0), name(1)], [name(2), name(3)]]
+func f() -> Int {
+    m[0] = [name(4), name(5)]
+    return 1
+}
+func main() {
+    val s = m[0][f()]
+    println(s)
+}

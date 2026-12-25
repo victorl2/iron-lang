@@ -1,0 +1,17 @@
+// A field of an object that is an element of a global array of fixed size,
+// whose index is computed by a call that replaces that element (#2899).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+var rows: [Row; 2] = [Row(10), Row(20)]
+func swap_rows() -> Int {
+    rows[0] = Row(30)
+    return 0
+}
+func main() {
+    val lbl = rows[swap_rows()].label
+    println(lbl)
+    println(rows[1].label)
+}

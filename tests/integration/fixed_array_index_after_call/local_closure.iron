@@ -1,0 +1,16 @@
+// A local array of fixed size changed by a closure that runs in the index
+// (#2899), read into a binding and on the right of an assignment to the
+// array itself.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var a: [String; 3] = [name(0), name(1), name(2)]
+    val f = func() -> Int {
+        a[1] = name(88)
+        return 1
+    }
+    val r = a[f()]
+    println(r)
+    a[0] = a[f()] + "+"
+    println(a[0])
+    println(a[1])
+}

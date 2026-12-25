@@ -7023,6 +7023,28 @@ keeps an operand that is in use by value, in every mode:
   `clear`, replacing or freeing the list; for a map, `put`, `remove` and
   `clear` as well) stops the program with a panic. Replacing an element
   where it is, and adding within the capacity, are not stopped.
+<!-- unreleased -->
+- The list of a slice is pinned in the same way while its bounds run, and
+  the list of `get_unchecked` while its index runs, as the list of a
+  subscript and of `get` is: with a list `gs` of objects that each hold a
+  list `items`, `gs[0].items[0..upto()]` stops the program when `upto`
+  replaces `gs[0]`, which frees the list the slice was about to read.
+- An array of fixed size and a bounded vector keep their elements in
+  themselves, so there is no buffer to pin. The array of a subscript, of
+  `get`, of `get_unchecked` or of a slice whose index or bounds run code
+  is read after them instead, where the element then lies, when it is a
+  variable or reached from one by fields and elements: in `g[bump()]` the
+  element read is the one `bump` left in `g`. Indexes on the way to the
+  array still run first, in the order they are written: `m[k()][f()]`
+  calls `k`, then `f`, and reads `m` at the index `k` gave.
+- The target of an element assignment, of `set` and of `set_unchecked` is
+  a place, not a value, and is found after the index and the value have
+  run, when it is a variable or reached from one by fields and elements:
+  with `pick` replacing `gs[0]`, `gs[0].items[pick()] = v` stores into the
+  list `pick` left in `gs[0]`, as `gs[0].items[pick()] += v` and
+  `gs[0].items.push(f())` do. Indexes on the way to the list still run
+  first, in the order they are written.
+<!-- /unreleased -->
 - An interface value, and an optional one, is never copied implicitly
   either. The place it was read from is held for the operation instead:
   when the value in it is released while the operation runs (the place is

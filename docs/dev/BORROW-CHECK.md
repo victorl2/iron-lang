@@ -4177,6 +4177,69 @@ the key of a map or set lookup, the receiver and the lent arguments of a
 reading list method, the parts of an interpolation, the left operand of an
 operator, the list of a subscript.
 
+**The array of a subscript or a slice (#2899, tracked under #2892).** An
+array of fixed size or a bounded vector keeps its elements in itself:
+reading it is a copy of its elements, bit for bit, and there is no buffer
+to pin. Read before an index that runs code, the copy was the array as it
+was, and the element the index replaced and freed was then taken out of
+the copy and retained (an invalid read, then a second free when the
+reader dropped it). Where the index or a bound may run code
+(`operand_scan`) and the array is reached from a binding by fields and
+elements of lists and arrays, the `INDEX` and `SLICE` arms lower the index
+first and read the array after it (`inline_array_read_after`): what is
+read is the element as it lies then, as for a list read without a pin.
+The indexes on the way to the array that are not literals are evaluated
+before, once, into bindings of their own (`inline_array_place_after`, with
+the binding of `match_index_binding`), so `m[k()][f()]` still calls `k`
+before `f` and `m[k][f()]` reads `k` before `f` runs. An array that is
+the result of a call or another temporary is owned by the expression and
+is not affected. `get` and `get_unchecked` of such an array are the
+subscript (`lower_get_operands`).
+Tests: `fixed_array_index_after_call_memcheck.sh` (default, release and
+unoptimized builds under valgrind).
+
+**The list of a slice, of `get_unchecked`, and the target of a store
+(#2892).** Three more sites read or located a list and then ran operands
+with nothing kept: the `SLICE` arm (the bounds), the arm of
+`get_unchecked` and of `get` of a list of interface values (the index),
+and the element assignment with `set` and `set_unchecked` (the index). A
+bound or an index that replaced the element the list lies in
+(`gg[0].items[0..upto()]`, `gg[0].items[at()] = v`) left the operation
+with the header of the list that was freed: a default build read and
+wrote freed memory.
+- A read keeps the list as the subscript does: `operand_needs_hold` over
+  the list and the bounds (or the index), and `$hold_pin` until the slice
+  or the element is read. The write that would free the list stops the
+  program. `prune_iter_pins` takes the pin out where the bounds change
+  nothing.
+- A store is given a place, as a method that changes its receiver is
+  (`xs.push(f(xs))` runs on what `f` left), and the compound assignment
+  already evaluated its index first (`lower_ca_operand_dual` hoists it).
+  So the target is found after the index (`store_target_after`): the
+  indexes on the way are evaluated first, in the order written
+  (`inline_array_place_after`), then the index, then the array is
+  lowered. This holds for a list, an array of fixed size and a bounded
+  vector alike, where the target is reached from a binding by fields and
+  elements of lists, arrays and views; any other target (a call, a map
+  lookup on the way) is lowered where it is written, as before. `set` and
+  `set_unchecked` are the assignment (#2373); `set_unchecked` of numbers
+  and `set` of a list of interface values ask the same question for the
+  index and the value.
+- A lambda in the target of an assignment
+  (`xs[pick(func() { n += 1 })] = v`) was never walked for captures
+  (`capture.c`, `IRON_NODE_ASSIGN` walked the value only): it was built
+  without its environment and the program did not compile. Found with
+  the lambda shapes of the matrix below.
+Tests: `tests/integration/index_operand/matrix.py`
+(`test_index_operand_matrix`), the matrix of operations by element kinds
+by the ways an index reaches the list: 770 programs, of which main's
+compiler built 448 that read or wrote freed memory and 24 that did not
+compile; `--expect-unkept` shows that with a compiler from before the
+change. The stores and the two methods of an array of fixed size are two
+more programs of `fixed_array_index_after_call_memcheck.sh`, and
+`tests/conventional/accept/closures/lambda_in_assignment_target.iron`
+holds the captures.
+
 **An operand given by address (#2008).** A `var` argument, the receiver of
 a method that changes it, the receiver of a built-in method of a list, a
 map, a set, a lock or a channel, and an argument lent to a parameter that

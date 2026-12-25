@@ -1,0 +1,17 @@
+// An array of fixed size in an element of a list reached by a computed
+// index, replaced by the call in the index of the array (#2899).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var items: [String; 2]
+    init(i: Int) { self.items = [name(i), name(i + 1)] }
+}
+var gg: [In] = [In(1), In(2)]
+func z() -> Int { return 0 }
+func at() -> Int {
+    gg[0] = In(9)
+    return 1
+}
+func main() {
+    val s = gg[z()].items[at()]
+    println(s)
+}

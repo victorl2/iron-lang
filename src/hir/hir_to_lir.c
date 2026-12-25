@@ -1726,6 +1726,125 @@ static bool place_through_view(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e, bool 
     return false;
 }
 
+/* Whether the array of fixed size or bounded vector `arr`, which an index
+ * or the bounds of a slice `ops` work in, is to be read after them
+ * (#2899). Such an array keeps its elements in itself, so a read of it is
+ * a copy of its elements, bit for bit: read before an index that runs
+ * code, it was the array as it was, and an element the index replaced
+ * (and freed) was then taken out of that copy. A list keeps its elements
+ * elsewhere and is held while its index runs instead (#1522). Only where
+ * an operand may run code, and for a place reached from a binding by
+ * fields and elements of lists, arrays and views (inline_array_place_after
+ * makes its computed indexes bindings first).
+ *
+ * With `any_list` the question is asked for the target of a store, and a
+ * list counts as well (#2892): the store is given the place, as a method
+ * that changes its receiver is, so the place is found when the index and
+ * the value have run and the store goes where they left it. */
+static bool inline_array_read_after(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *arr,
+                                    const IronHIR_Expr *const *ops, int n, bool any_list) {
+    const Iron_Type *t = arr ? arr->type : NULL;
+    if (!t || t->kind != IRON_TYPE_ARRAY) return false;
+    if (!any_list && !(t->array.size >= 0 || t->array.is_bounded)) return false;
+    const IronHIR_Expr *e = arr;
+    for (int depth = 0; e && e->kind != IRON_HIR_EXPR_IDENT; depth++) {
+        if (depth >= 32) return false;
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            e = e->field_access.object;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX && e->index.array && e->index.array->type &&
+                   (e->index.array->type->kind == IRON_TYPE_ARRAY ||
+                    e->index.array->type->kind == IRON_TYPE_VIEW) && e->index.index) {
+            e = e->index.array;
+        } else {
+            return false;
+        }
+    }
+    if (!e) return false;
+    OperandScan s = { IRON_HIR_VAR_INVALID, false, false, ctx, false, false };
+    for (int i = 0; i < n; i++) operand_scan(ops[i], &s, 0);
+    return s.runs;
+}
+
+static IronHIR_Expr *match_index_binding(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *ix);
+
+/* The place `e` of inline_array_read_after with every index on the way to
+ * it that is not a literal evaluated here, once, into a binding of its
+ * own, innermost first, so that it is a place that only reads: `m[k()]` of
+ * `m[k()][f()]` runs `k` before `f`, as written, and `m` is read at that
+ * index after `f`; in `m[k][f()]` the `k` read is the one before `f` ran.
+ * The binding at the root, and the fields and elements on the way, are
+ * read after. NULL when the block ended while an index was evaluated. */
+static IronHIR_Expr *inline_array_place_after(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth) {
+    if (!e || depth > 32 || e->kind == IRON_HIR_EXPR_IDENT) return e;
+    if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+        IronHIR_Expr *inner = inline_array_place_after(ctx, e->field_access.object, depth + 1);
+        if (!inner) return NULL;
+        if (inner == e->field_access.object) return e;
+        return iron_hir_expr_field_access(ctx->hir, inner, e->field_access.field, e->type, e->span);
+    }
+    /* An element: inline_array_read_after let nothing else through. */
+    IronHIR_Expr *inner = inline_array_place_after(ctx, e->index.array, depth + 1);
+    if (!inner) return NULL;
+    IronHIR_Expr *ix = e->index.index;
+    if (ix->kind != IRON_HIR_EXPR_INT_LIT && !(ix = match_index_binding(ctx, ix))) return NULL;
+    if (inner == e->index.array && ix == e->index.index) return e;
+    IronHIR_Expr *copy = iron_hir_expr_index(ctx->hir, inner, ix, e->type, e->span);
+    *copy = *e;
+    copy->index.array = inner;
+    copy->index.index = ix;
+    return copy;
+}
+
+static int operand_needs_hold(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n, int i,
+                               bool unknown_code, const bool *by_addr, bool callee_runs);
+
+/* The array and the index of `xs.get(i)` and `xs.get_unchecked(i)` where
+ * they are lowered to the element read `xs[i]` is, kept as the subscript
+ * keeps them (#2892): an array of fixed size or a bounded vector is read
+ * after an index that runs code, and a list read from a place is pinned
+ * while its index runs (`*pinned`, to be ended by the caller once the
+ * element is read). */
+static void lower_get_operands(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *obj, IronHIR_Expr *ix,
+                               IronLIR_ValueId *arr, IronLIR_ValueId *idx, bool *pinned,
+                               Iron_Span span) {
+    *pinned = false;
+    const IronHIR_Expr *after_ops[1] = { ix };
+    IronHIR_Expr *place = inline_array_read_after(ctx, obj, after_ops, 1, false)
+                          ? inline_array_place_after(ctx, obj, 0) : NULL;
+    if (place) {
+        *idx = lower_expr(ctx, ix);
+        *arr = lower_expr(ctx, place);
+        return;
+    }
+    *arr = lower_expr(ctx, obj);
+    IronHIR_Expr *iops[2] = { obj, ix };
+    *pinned = obj && type_is_owned_list(obj->type) &&
+              operand_needs_hold(ctx, iops, 2, 0, false, NULL, false) &&
+              emit_hold_pin(ctx, "$hold_pin", *arr, span) != NULL;
+    *idx = lower_expr(ctx, ix);
+}
+
+/* The target of a store `obj[ix] = value` (an element assignment, `set`,
+ * `set_unchecked`) that is found after its index and its value have run
+ * (#2892): `obj` with the indexes on the way to it evaluated here, in the
+ * order they are written, and NULL when the target is found where it is
+ * written, as before. The store is given the place, not a value: found
+ * before an index that replaced the element the list lies in, it was the
+ * list that was freed, and the store wrote there. Found after, it is the
+ * list the index left, which is what a method that changes its receiver
+ * is given (`xs.push(f(xs))`) and what a compound assignment writes
+ * (`xs[f()] += 1` evaluates `f()` first). `*failed` when the block ended
+ * while an index on the way was evaluated. */
+static IronHIR_Expr *store_target_after(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *obj, IronHIR_Expr *ix,
+                                        IronHIR_Expr *value, bool *failed) {
+    *failed = false;
+    const IronHIR_Expr *ops[2] = { ix, value };
+    if (!inline_array_read_after(ctx, obj, ops, 2, true)) return NULL;
+    IronHIR_Expr *place = inline_array_place_after(ctx, obj, 0);
+    if (!place) *failed = true;
+    return place;
+}
+
 /* A read that ends in a number or a Bool (`p.count`, `xs[i].price`,
  * `xs.len()`): naming the binding this way hands nobody the binding, so it
  * is no mention. The index expressions on the way are scanned as usual. */
@@ -8502,11 +8621,14 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     (strcmp(expr->method_call.method, "get_unchecked") == 0 ||
                      (strcmp(expr->method_call.method, "get") == 0 && iron_type_holds_interface(type))) &&
                     expr->method_call.arg_count == 1) {
-                    IronLIR_ValueId u_arr = lower_expr(ctx, expr->method_call.object);
-                    IronLIR_ValueId u_idx = lower_expr(ctx, expr->method_call.args[0]);
+                    IronLIR_ValueId u_arr, u_idx;
+                    bool u_pinned;
+                    lower_get_operands(ctx, expr->method_call.object, expr->method_call.args[0],
+                                       &u_arr, &u_idx, &u_pinned, span);
                     IronLIR_Instr *u_get = iron_lir_get_index(ctx->current_func,
                         ctx->current_block, u_arr, u_idx, type, span);
                     u_get->index.bounds_unchecked = strcmp(expr->method_call.method, "get_unchecked") == 0;
+                    if (u_pinned) emit_hold_pin(ctx, "$hold_unpin", u_arr, span);
                     if (iron_type_holds_interface(type)) {
                         TempOwned *temps = NULL;
                         note_owned_temp(ctx, &temps, expr->method_call.object, u_arr, span);
@@ -8527,11 +8649,20 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                                 u_obj->ident.var_id);
                         if (u_ai >= 0) u_arr = ctx->var_alloca_map[u_ai].value;
                     }
-                    if (u_arr == IRON_LIR_VALUE_INVALID) {
+                    /* The receiver is found after an index or a value
+                     * that runs code (#2892). */
+                    bool u_failed = false;
+                    IronHIR_Expr *u_after = u_arr == IRON_LIR_VALUE_INVALID
+                        ? store_target_after(ctx, u_obj, expr->method_call.args[0],
+                                             expr->method_call.args[1], &u_failed)
+                        : NULL;
+                    if (u_failed) return IRON_LIR_VALUE_INVALID;
+                    if (u_arr == IRON_LIR_VALUE_INVALID && !u_after) {
                         u_arr = lower_expr(ctx, u_obj);
                     }
                     IronLIR_ValueId u_idx = lower_expr(ctx, expr->method_call.args[0]);
                     IronLIR_ValueId u_val = lower_expr(ctx, expr->method_call.args[1]);
+                    if (u_after) u_arr = lower_expr(ctx, u_after);
                     IronLIR_Instr *u_set = iron_lir_set_index(ctx->current_func,
                         ctx->current_block, u_arr, u_idx, u_val, span);
                     u_set->index.bounds_unchecked = true;
@@ -8552,8 +8683,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 if (obj_type->array.is_bounded && expr->method_call.method &&
                     strcmp(expr->method_call.method, "get") == 0 &&
                     expr->method_call.arg_count == 1) {
-                    IronLIR_ValueId b_arr = lower_expr(ctx, expr->method_call.object);
-                    IronLIR_ValueId b_idx = lower_expr(ctx, expr->method_call.args[0]);
+                    IronLIR_ValueId b_arr, b_idx;
+                    bool b_pinned;
+                    lower_get_operands(ctx, expr->method_call.object, expr->method_call.args[0],
+                                       &b_arr, &b_idx, &b_pinned, span);
                     IronLIR_Instr *b_get = iron_lir_get_index(ctx->current_func,
                         ctx->current_block, b_arr, b_idx, type, span);
                     return b_get->id;
@@ -8572,9 +8705,16 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                         ptrdiff_t s_ai = hmgeti(ctx->var_alloca_map, s_obj->ident.var_id);
                         if (s_ai >= 0) s_arr = ctx->var_alloca_map[s_ai].value;
                     }
-                    if (s_arr == IRON_LIR_VALUE_INVALID) s_arr = lower_expr(ctx, s_obj);
+                    bool s_failed = false;
+                    IronHIR_Expr *s_after = s_arr == IRON_LIR_VALUE_INVALID
+                        ? store_target_after(ctx, s_obj, expr->method_call.args[0],
+                                             expr->method_call.args[1], &s_failed)
+                        : NULL;
+                    if (s_failed) return IRON_LIR_VALUE_INVALID;
+                    if (s_arr == IRON_LIR_VALUE_INVALID && !s_after) s_arr = lower_expr(ctx, s_obj);
                     IronLIR_ValueId s_idx = lower_expr(ctx, expr->method_call.args[0]);
                     IronLIR_ValueId s_val = lower_expr(ctx, expr->method_call.args[1]);
+                    if (s_after) s_arr = lower_expr(ctx, s_after);
                     s_val = copy_for_new_owner(ctx, expr->method_call.args[1], s_val,
                                                obj_type->array.elem, span);
                     iron_lir_set_index(ctx->current_func, ctx->current_block,
@@ -9394,6 +9534,22 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
 
     case IRON_HIR_EXPR_INDEX: {
         TempOwned *temps = NULL;
+        /* An array of fixed size or a bounded vector read from a place is
+         * read after an index that runs code, where the element then lies
+         * (#2899): read before it, the array was a copy of its elements,
+         * out of which the element was taken after the index had replaced
+         * it. */
+        const IronHIR_Expr *after_ops[1] = { expr->index.index };
+        if (inline_array_read_after(ctx, expr->index.array, after_ops, 1, false)) {
+            IronHIR_Expr *place = inline_array_place_after(ctx, expr->index.array, 0);
+            if (!place) return IRON_LIR_VALUE_INVALID;
+            IronLIR_ValueId idx = lower_expr(ctx, expr->index.index);
+            IronLIR_ValueId arr = lower_expr(ctx, place);
+            IronLIR_Instr *elem = iron_lir_get_index(ctx->current_func, ctx->current_block,
+                                                     arr, idx, type, span);
+            if (expr->index.unchecked) elem->index.bounds_unchecked = true;
+            return elem->id;
+        }
         IronLIR_ValueId arr = lower_expr(ctx, expr->index.array);
         note_owned_temp(ctx, &temps, expr->index.array, arr, span);
         /* A list read from a place is held while its index runs (#1522):
@@ -9418,11 +9574,32 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
     }
 
     case IRON_HIR_EXPR_SLICE: {
+        /* The same for the bounds of a slice of such an array (#2899). */
+        const IronHIR_Expr *bounds[2] = { expr->slice.start, expr->slice.end };
+        if (inline_array_read_after(ctx, expr->slice.array, bounds, 2, false)) {
+            IronHIR_Expr *place = inline_array_place_after(ctx, expr->slice.array, 0);
+            if (!place) return IRON_LIR_VALUE_INVALID;
+            IronLIR_ValueId start = lower_expr(ctx, expr->slice.start);
+            IronLIR_ValueId end   = lower_expr(ctx, expr->slice.end);
+            IronLIR_ValueId arr   = lower_expr(ctx, place);
+            return iron_lir_slice(ctx->current_func, ctx->current_block,
+                                   arr, start, end, type, span)->id;
+        }
         IronLIR_ValueId arr   = lower_expr(ctx, expr->slice.array);
+        /* A list read from a place is held while its bounds run, as the
+         * list of a subscript is while its index runs (#2892): a bound
+         * that replaced the element the list lies in left the slice
+         * reading the buffer that was freed. */
+        IronHIR_Expr *sops[3] = { expr->slice.array, expr->slice.start, expr->slice.end };
+        bool hold_list = expr->slice.array && type_is_owned_list(expr->slice.array->type) &&
+                         operand_needs_hold(ctx, sops, 3, 0, false, NULL, false);
+        if (hold_list) emit_hold_pin(ctx, "$hold_pin", arr, span);
         IronLIR_ValueId start = lower_expr(ctx, expr->slice.start);
         IronLIR_ValueId end   = lower_expr(ctx, expr->slice.end);
-        return iron_lir_slice(ctx->current_func, ctx->current_block,
-                               arr, start, end, type, span)->id;
+        IronLIR_ValueId sl = iron_lir_slice(ctx->current_func, ctx->current_block,
+                                            arr, start, end, type, span)->id;
+        if (hold_list) emit_hold_pin(ctx, "$hold_unpin", arr, span);
+        return sl;
     }
 
     case IRON_HIR_EXPR_CLOSURE: {
@@ -12804,10 +12981,21 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                        target->index.array->ident.var_id);
                 if (iai >= 0) arr = ctx->var_alloca_map[iai].value;
             }
-            if (arr == IRON_LIR_VALUE_INVALID) {
+            /* The array is found after an index that runs code (#2892):
+             * the value has run already, and the store, and the read of
+             * the element it replaces, go where the index left the
+             * array. */
+            bool after_failed = false;
+            IronHIR_Expr *arr_after = arr == IRON_LIR_VALUE_INVALID
+                ? store_target_after(ctx, target->index.array, target->index.index, NULL,
+                                     &after_failed)
+                : NULL;
+            if (after_failed) break;
+            if (arr == IRON_LIR_VALUE_INVALID && !arr_after) {
                 arr = lower_expr(ctx, target->index.array);
             }
             IronLIR_ValueId idx = lower_expr(ctx, target->index.index);
+            if (arr_after) arr = lower_expr(ctx, arr_after);
             if (el_rc || el_drop) {
                 /* A `var` array param's `arr` is its slot; read through a
                  * load of it (an identifier, so no repeated side effects). */

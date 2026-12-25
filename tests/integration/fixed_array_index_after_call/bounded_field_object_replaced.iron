@@ -1,0 +1,17 @@
+// A bounded vector in a field of a global object that the call in the
+// index replaces whole (#2899).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Box2 {
+    var items: [String; <=4]
+    init(a: String, b: String) { self.items = [a, b] }
+}
+var b: Box2 = Box2(name(0), name(1))
+func bump() -> Int {
+    b.items[1] = name(9)
+    b = Box2(name(6), name(7))
+    return 1
+}
+func main() {
+    val s = b.items[bump()]
+    println(s)
+}

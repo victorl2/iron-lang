@@ -1574,6 +1574,10 @@ static void walk_node_for_lambdas(CaptureCtx *ctx, Iron_Node *node) {
                 walk_with_use(ctx, as->value, LUSE_LIST, NULL);
             else
                 walk_node_for_lambdas(ctx, as->value);
+            /* A lambda in the target (`xs[pick(func() { n += 1 })] = v`)
+             * captures as any other: left unwalked, it was built without
+             * its environment (#2892). */
+            if (t && t->kind != IRON_NODE_IDENT) walk_node_for_lambdas(ctx, t);
             break;
         }
         case IRON_NODE_RETURN: {
@@ -1871,6 +1875,7 @@ static void verbose_walk(Iron_Node *node, Iron_Arena *arena, int depth) {
         }
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *as = (Iron_AssignStmt *)node;
+            verbose_walk(as->target, arena, depth);
             verbose_walk(as->value, arena, depth);
             break;
         }
