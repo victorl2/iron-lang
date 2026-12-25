@@ -4168,7 +4168,7 @@ mode, so a function marked `//iron:borrow` gets the same code.
 | a list | `$hold_pin` / `$hold_unpin`: the pin of a `for` loop (`iron_list_iter_pin` on `items`, or on `_tracked` for a list of interface values) under a name of its own, so that `--elide-checks` does not remove it with the loop pins | `HOLD_PIN` |
 | a map | `__hash.pin` and the unpin of its token, as for a value a getter lends | `HOLD_MAP` |
 | an interface value, an optional one (#2023); an enum whose copy is not a retain (a recursive payload, a list payload), read from a place outside the elements of a list (#2050) | the place is held, not the value: `$match_hold(place, key)` where the operand is read and `$match_unhold(key)` with the temporaries of the operation, the hold of a match subject (#1994, "The subject of a match held in generated code"). `Iron_<Iface>_drop` (`<Enum>_free` for an enum) parks the value it is asked to release at a held address, and the end of the hold drops what was parked. No copy is made, so nothing of the value runs (`copy` block) and a recursive enum is not cloned. What an interface value owns is kept with the hold (#2032): counted parts are retained and buffers are pinned (`Iron_<Iface>_lent_pin` / `_lent_unpin`, see "What a lent interface value owns") | `HOLD_PLACE` |
-| any other value that owns memory and is not copied for a call (#2027): an object, tuple, optional, enum or fixed array that owns a list, a map or a set or holds an interface value; a set; an optional list, map or set; an enum of that kind read from an element of a list; and, for the callee's sake only, a value whose copy would run a `copy` block or whose drop a `drop` block | what the value owns is kept, not the value: the bytes the operation is given are stored in a slot (`__lent`) and `$lent_pin(slot)` retains every counted part and pins every buffer from them; `$lent_unpin(slot)` lets the same parts go with the temporaries of the operation. The walk is the one an interface value gets with its hold (`emit_lent_value`, see "What a value that is not copied owns") | `HOLD_LENT` |
+| any other value that owns memory and is not copied for a call (#2027): an object, tuple, optional, enum or fixed array that owns a list, a map or a set or holds an interface value; a set; an optional list, map or set; an enum of that kind read from an element of a list; and a value whose copy would run a `copy` block or whose drop a `drop` block (#2907; for the callee's sake only until then) | what the value owns is kept, not the value: the bytes the operation is given are stored in a slot (`__lent`) and `$lent_pin(slot)` retains every counted part and pins every buffer from them; `$lent_unpin(slot)` lets the same parts go with the temporaries of the operation. The walk is the one an interface value gets with its hold (`emit_lent_value`, see "What a value that is not copied owns") | `HOLD_LENT` |
 
 The sites: the arguments of a call and of a method call, the receiver of a
 method that is given the value (a handle whatever the method), a callee
@@ -5726,13 +5726,20 @@ operand that runs code, a function value among the operands, a callee
 that is one, and a callee that is code of the program; never for a
 private place unless a later operand names it or the callee is given the
 address of a place it may lie in (#2542, below). A value that may be copied implicitly and whose copy or
-drop runs a block of the program is kept this way only for the callee's
-sake (`HOLD_PARTS`): beside a later operand that runs code or a function
-value it is still kept by the copy of a `val` binding (#1522), which runs
-the block, as before. Before #2027 such a value with a `drop` block and
-no `copy` block was copied for the callee's sake, and the block ran on
+drop runs a block of the program is kept this way for every one of these
+reasons (`HOLD_PARTS` for the callee's sake; `note_operand` turns any other
+copy of it into this keep). Before #2027 such a value with a `drop` block
+and no `copy` block was copied for the callee's sake, and the block ran on
 the copy at every call of a function that changes a place
-(`kept_lent_parts.iron`, `res_noted`).
+(`kept_lent_parts.iron`, `res_noted`). Until #2907 it was still copied
+beside a later operand that runs code or a function value, where
+`operand_needs_hold_for` answers before it asks about the callee: the
+copy was dropped when the call returned, so the `drop` block ran once
+for the call and once more for the caller's value, and a part replaced
+under the call did not stop the program (the call read the copy). It is
+now kept by what it owns and its place is guarded beside the keep (#2390),
+in every way the argument is reached (`kept_lent_drop_part_string_ways`,
+`released_lent_drop_part_string_*`).
 
 The receiver of a `readonly` method is given the value and is kept like
 an argument. A `for` variable is kept as the element it copied (#2136),

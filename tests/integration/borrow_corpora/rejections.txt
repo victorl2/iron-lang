@@ -518,3 +518,7 @@ tests/integration/operand_kept/stopped_stage_view_lambda.iron | E0377 | correct-
 tests/integration/type_match_lent/default_enum_param.iron | E0377 | correct-rejection
 tests/integration/type_match_lent/default_for_defer.iron | E0377 | correct-rejection
 tests/integration/type_match_lent/default_param_lambda_kinds.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_lent_drop_part_string_reasons.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_lent_drop_part_string_ways.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_lent_drop_part_string_replaced.iron | E0377 | correct-rejection
+tests/integration/operand_kept/released_lent_drop_part_string_tuple.iron | E0377 | correct-rejection

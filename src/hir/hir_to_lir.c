@@ -2917,8 +2917,8 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
          * stage ran no `copy` and no `drop` block for it before it was
          * lowered as a loop, and a call of a function of the program runs
          * none either (#2027): what the element owns is kept, not a copy
-         * of a `val` binding, which is what any other call of a function
-         * value still makes (#1522). */
+         * of a `val` binding (#1522), as note_operand keeps it for every
+         * other call of a function value since #2907. */
         if (unknown_code && given == ctx->stage_operand && kind == HOLD_COPY) {
             if (iron_lir_copy_runs_code(ctx->lir_module, e->type) ||
                 iron_lir_drop_runs_code(ctx->lir_module, e->type))
@@ -3084,7 +3084,20 @@ static IronLIR_ValueId note_operand_kept(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
                         av != IRON_LIR_VALUE_INVALID && ctx->current_block &&
                         !block_is_terminated(ctx->current_block) && operand_guarded_copy(ctx, ae);
     if (guarded_copy) kind = HOLD_LENT;
-    if (hold == HOLD_PARTS && kind == HOLD_COPY) kind = HOLD_LENT;
+    /* A copy whose making runs a `copy` block, or whose drop a `drop`
+     * block, is not made for an operation whatever the reason it is kept
+     * for: a call runs neither block (manual 6.9), and the drop of the copy
+     * would run the `drop` block once more for a value the program never
+     * made (#2907). What the value owns is kept instead, as for HOLD_PARTS,
+     * and the place it was read from is guarded beside the keep. A copy
+     * that is a count (a function value, a value of strings and handles)
+     * runs neither: the caller's value holds the count it lets go. */
+    if (kind == HOLD_COPY &&
+        (hold == HOLD_PARTS ||
+         (!iron_lir_copy_is_retain(ctx->lir_module, ae->type) &&
+          (iron_lir_copy_runs_code(ctx->lir_module, ae->type) ||
+           iron_lir_drop_runs_code(ctx->lir_module, ae->type)))))
+        kind = HOLD_LENT;
     /* The function this copy is made for, when it is the only reason. */
     const char *for_callee = hold == HOLD_FOR_CALLEE && kind == HOLD_COPY ? ctx->hold_callee : NULL;
     ctx->hold_callee = NULL;

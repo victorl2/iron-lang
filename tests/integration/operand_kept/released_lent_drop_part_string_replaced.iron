@@ -1,0 +1,33 @@
+-- #2907: a value whose part with a `drop` block owns a String, lent to a
+-- call that is given a function value which replaces that part where the
+-- caller keeps it. The value was copied in depth for the call; it is now
+-- kept by what it owns and the bytes it was read from are guarded, so the
+-- program stops before the `drop` block runs, as it does for an object
+-- with a `drop` block that owns no String.
+object ResS {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = "a long string for the heap number {n}"
+    }
+    drop { println("drop ress {self.n}") }
+}
+object DS {
+    var d: ResS
+    var k: Int
+    init(n: Int) {
+        self.d = ResS(n)
+        self.k = 1
+    }
+}
+func nds(x: DS, f: func() -> Void) -> Int {
+    f()
+    return x.k + x.d.s.len()
+}
+func main() {
+    var z = DS(10)
+    println("before")
+    println("{nds(z, func() { z.d = ResS(11) })}")
+    println("not reached")
+}

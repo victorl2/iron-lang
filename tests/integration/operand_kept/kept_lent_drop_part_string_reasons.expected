@@ -1,0 +1,24 @@
+object, function value 37 drops 0
+itself, function value 36 drops 0
+tuple, function value 7 drops 0
+optional, function value 36 drops 0
+array, function value 36 drops 0
+enum element, function value 36 drops 0
+copy block, function value 39 drops 0 copies 0
+object, later operand 38 drops 0
+itself, later operand 38 drops 0
+tuple, later operand 10 drops 0
+optional, later operand 40 drops 0
+array, later operand 41 drops 0
+enum element, later operand 42 drops 0
+copy block, later operand 46 drops 0 copies 0
+object, callee a value 38 drops 0
+itself, callee a value 37 drops 0
+tuple, callee a value 8 drops 0
+optional, callee a value 37 drops 0
+array, callee a value 37 drops 0
+enum element, callee a value 37 drops 0
+copy block, callee a value 40 drops 0 copies 0
+itself, beside its receiver 10 drops 0
+end drops 0 copies 0
+after drops 0 copies 0

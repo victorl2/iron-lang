@@ -34,8 +34,11 @@ when the loop started: the loop reads its copy. An element with a `drop`
 block (the kind `dropped`) has one owner, the array: releasing it where
 the array lies while the loop has still to finish reading it (the element
 or the whole array replaced, a bounded vector emptied or popped) stops the
-program before the block runs, by the guard of the loop (#2398). Not in
-an array taken by value, whose bytes are the function's own.
+program before the block runs, by the guard of the loop (#2398). An array
+taken by value is not copied for the call either (a call runs no `drop`
+block, #2907): the caller keeps what it owns and guards the place it was
+read from, and the same release under the call stops the program by the
+guard of the call.
 
   array_matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]
                   [--stride N] [--expect-unkept]
@@ -169,7 +172,9 @@ object Held {
 # guard of the loop says when one is released under the loop (#2398).
 DROP_KINDS = ('dropped',)
 GUARDED = ('an element that a for loop is reading was released',
-           'pop() of an element that is in use')
+           'pop() of an element that is in use',
+           # the guard of the call that was given the array by value (#2907)
+           'a part of a value that is in use was released')
 
 CONTAINERS = ('fixed', 'bounded')
 PLACES = ('global', 'self', 'handle', 'inlist', 'param', 'byvalue', 'local')
@@ -279,7 +284,7 @@ def expected(kind, exit_, change='', place=''):
     done = None
     # The first round releases an element no round has ended for (its own
     # or the next one, or all of them), before it prints anything.
-    if kind in DROP_KINDS and place != 'byvalue' and change in ('elem', 'all', 'pop', 'clear'):
+    if kind in DROP_KINDS and change in ('elem', 'all', 'pop', 'clear'):
         return lines, True
     for r in range(N):
         i = r + 1
