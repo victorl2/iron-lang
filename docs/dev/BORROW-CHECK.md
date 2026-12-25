@@ -9620,7 +9620,7 @@ bounded vector, a place behind `unwrap()` and behind a handle a call
 returns), ways of converting, routes of the change and changes, and the
 shapes probing found (the handle replaced, the object given twice or by
 `var` beside, the element or its neighbour moved in a list, a bounded
-vector and a list in columns, the `Box` freed), 2,176 programs.
+vector and a list in columns, the `Box` freed), 2,455 programs.
 
 **The element of a round (#2382).** The variable of a `for` loop is the
 bytes of the element, and the keep of the round (`keep_for_round`)

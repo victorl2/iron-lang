@@ -108,6 +108,21 @@ KINDS = {
     func change() { self.v += 100 }
 }
 ''', 'single'),
+    # (a member without bytes: in columns it lies in no recorded bytes)
+    'nocopy_empty_member': ('''object Empty {
+    init() { }
+}
+nocopy object T impl Link {
+    var v: Int
+    var e: Empty
+    init(n: Int) {
+        self.v = n
+        self.e = Empty()
+    }
+    readonly func state() -> Int { return self.v }
+    func change() { self.v += 100 }
+}
+''', 'single'),
     'nocopy_large': ('''nocopy object T impl Link {
     var v: Int
 %s    init(n: Int) {
