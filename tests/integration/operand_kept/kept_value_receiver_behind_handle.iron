@@ -1,0 +1,54 @@
+-- #2864: a method that does not change its receiver is given the value.
+-- Called through a `shared` handle, a pointer or a `heap` binding, the
+-- object behind it is read where the receiver is written, as a receiver
+-- that is a variable is: a later argument that changes the object does
+-- not change what the method reads. Each line shows what the method read
+-- and what the object holds afterwards (the objects behind `h`, `o.c` and
+-- `xs[0]` are bumped twice); the generated call read the object through
+-- the handle after the argument had run ("handle: 11 11").
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Counter {
+    var n: Int
+    var tag: String
+    init(i: Int) {
+        self.n = i
+        self.tag = name(i)
+    }
+    func bump() -> Int {
+        self.n = self.n + 10
+        self.tag = name(self.n)
+        return 0
+    }
+    readonly func plus(k: Int) -> Int { return self.n + k }
+    readonly func label(k: Int) -> String { return self.tag }
+    readonly func quiet() -> Int { return self.n }
+}
+object Holder {
+    var c: shared Counter
+    init() { self.c = shared Counter(1) }
+    func both() -> Int { return self.c.plus(self.c.bump()) }
+}
+var gc: shared Counter = shared Counter(1)
+func through(p: *Counter, k: func() -> Int) -> Int { return p.plus(k()) }
+func main() {
+    var c = Counter(1)
+    println("variable: {c.plus(c.bump())} {c.n}")
+    val h = shared Counter(1)
+    println("handle: {h.plus(h.bump())} {h.n}")
+    println("handle, a String: {h.label(h.bump())} {h.n}")
+    println("global handle: {gc.plus(gc.bump())} {gc.n}")
+    var o = Holder()
+    println("handle in a field: {o.c.plus(o.c.bump())} {o.c.n}")
+    println("field of self: {o.both()} {o.c.n}")
+    var xs: [shared Counter] = [shared Counter(1)]
+    println("element: {xs[0].plus(xs[0].bump())} {xs[0].n}")
+    for x in xs { println("for variable: {x.plus(x.bump())} {x.n}") }
+    var b = Counter(1)
+    println("pointer: {through(b, func() -> Int { return b.bump() })} {b.n}")
+    var k = heap Counter(1)
+    println("heap binding: {k.plus(k.bump())} {k.n}")
+    free(k)
+    var total = 0
+    for i in range(10000) { total = total + h.quiet() + gc.quiet() + o.c.quiet() + xs[0].quiet() }
+    println("quiet: {total}")
+}

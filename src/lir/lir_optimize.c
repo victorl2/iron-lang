@@ -8585,6 +8585,66 @@ static void prune_iter_pins(IronLIR_Module *module) {
                             hmput(dead, in, true);
                     }
             }
+            /* The pin of what the object behind a handle owns, for a
+             * method that is given the object by value (#2864): the
+             * handle retained for the pin is let go with it, and where no
+             * later operand runs code the call reads the object through
+             * the handle where it is made, as it did before the object
+             * was an operand. */
+            for (ptrdiff_t di = 0, nd = hmlen(dead); di < nd; di++) {
+                IronLIR_Instr *pin = dead[di].key;
+                const char *pg = iter_pin_glue(fn, pin);
+                if (!pg || strcmp(pg, "$lent_pin") != 0) continue;
+                /* (A keep that yields the value, for an object that holds
+                 * an interface value, names the read itself; the call
+                 * keeps the read then.) */
+                bool yields = pin->call.arg_count == 2 && iron_lir_hold_yields(fn, pin);
+                if (pin->call.arg_count != 1 && !yields) continue;
+                IronLIR_ValueId key = pin->call.args[0];
+                IronLIR_Instr *stored = NULL;
+                bool one_store = true;
+                for (int bi = 0; bi < fn->block_count; bi++)
+                    for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                        IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                        if (!in || in->kind != IRON_LIR_STORE || in->store.ptr != key) continue;
+                        if (stored) one_store = false;
+                        stored = in;
+                    }
+                if (!stored || !one_store) continue;
+                IronLIR_ValueId rv = stored->store.value;
+                IronLIR_Instr *read = rv != IRON_LIR_VALUE_INVALID &&
+                                      rv < (IronLIR_ValueId)arrlen(fn->value_table)
+                                      ? fn->value_table[rv] : NULL;
+                if (!read || read->kind != IRON_LIR_PTR_LOAD || !read->ptr_load.lent_value) continue;
+                IronLIR_ValueId handle = read->ptr_load.fp;
+                IronLIR_Instr *call = NULL;
+                bool used = false;
+                for (int bi = 0; bi < fn->block_count; bi++)
+                    for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                        IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                        if (!in) continue;
+                        if ((in->kind == IRON_LIR_RC_RETAIN && in->rc_retain.for_kept_receiver &&
+                             in->rc_retain.target == handle && in->rc_retain.kept_read == rv) ||
+                            (in->kind == IRON_LIR_RC_RELEASE && in->rc_release.for_kept_receiver &&
+                             in->rc_release.target == handle && in->rc_release.kept_read == rv)) {
+                            hmput(dead, in, true);
+                            continue;
+                        }
+                        if (in == read || in == stored || !instr_uses_value(in, rv)) continue;
+                        if (!call && in->kind == IRON_LIR_CALL && in->call.arg_count > 0 &&
+                            in->call.args[0] == rv)
+                            call = in;
+                        else
+                            used = true;
+                    }
+                if (yields || !read->ptr_load.read_at_call || used || !call) continue;
+                for (int ai = 1; ai < call->call.arg_count; ai++)
+                    if (call->call.args[ai] == rv) used = true;
+                if (used || call->call.func_ptr == rv) continue;
+                call->call.args[0] = handle;
+                hmput(dead, read, true);
+                hmput(dead, stored, true);
+            }
             for (ptrdiff_t di = 0; di < hmlen(dead); di++)
                 iron_lir_hold_yield_place(fn, dead[di].key);
             for (int bi = 0; bi < fn->block_count; bi++) {

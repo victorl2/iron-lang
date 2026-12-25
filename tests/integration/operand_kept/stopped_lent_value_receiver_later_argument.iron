@@ -1,0 +1,19 @@
+-- #2864: the receiver of a `readonly` method is the object behind a
+-- `shared` handle, and a later argument grows the list it owns. The
+-- object is read where the receiver is written and its list is pinned
+-- while the argument runs, as for a receiver that is a variable.
+object Book {
+    var prices: [Int]
+    init() { self.prices = [1, 2, 3] }
+    func add(n: Int) -> Int {
+        for i in range(n) { self.prices.push(i) }
+        return 0
+    }
+    readonly func first_plus(k: Int) -> Int { return self.prices[0] + k }
+}
+func main() {
+    val h = shared Book()
+    println("before")
+    println("{h.first_plus(h.add(64))}")
+    println("not reached")
+}

@@ -1,0 +1,21 @@
+-- #2864: the receiver of a `readonly` method is given the value, and here
+-- it is the object behind a `shared` handle. The object is an operand of
+-- the call as a receiver that is a variable is (stopped_lent_readonly_receiver):
+-- the list it owns is pinned while the method runs, and the function value
+-- that grows it stops the program. The method read the buffer the growth
+-- had freed.
+object Book {
+    var prices: [Int]
+    init() { self.prices = [1, 2, 3] }
+    func add(n: Int) { for i in range(n) { self.prices.push(i) } }
+    readonly func first_after(f: func() -> Void) -> Int {
+        f()
+        return self.prices[0]
+    }
+}
+func main() {
+    val h = shared Book()
+    println("before")
+    println("{h.first_after(func() { h.add(64) })}")
+    println("not reached")
+}

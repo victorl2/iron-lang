@@ -6734,10 +6734,61 @@ pointer or a `heap` binding).
 
 Not covered: a method that is not marked `readonly` and does not change
 its receiver is given the place, as it is for an object that owns no
-`Box`; an object that owns no `Box` behind a handle or a pointer is given
-to a method that takes it by value as the bytes it has when the call is
-made, with nothing kept (#2864; a part with a `drop` block there is
-guarded since #2580).
+`Box`.
+
+The receiver behind a handle or a pointer, given by value (#2864). A
+method that does not change its receiver and whose receiver owns no `Box`
+is given the value. Through a `shared` handle or a `*T` pointer the
+generated call read the object where the call is made (`m(*h, k)`), after
+the later arguments had run, and kept nothing of it: a later argument that
+changed the object changed what the method read (`h.plus(h.bump())` gave
+11 where `c.plus(c.bump())` gives 1), a function value the method ran
+that grew a list of the object left the method reading the freed buffer,
+and a method that let go of the last handle (`gh.rd()` where `rd` assigns
+`gh`, an element or a field the handle was read from, or replaces the
+element through a writable view it is given) read the object after it
+had ended.
+
+- The object behind the handle is an operand of the call
+  (`value_receiver_behind`, the method call in `lower_expr`), asked about
+  as the dereference of the receiver expression, like the receiver of
+  #2419. Where it is kept, it is read through the handle where the
+  receiver is written (`PTR_LOAD`) and kept by the kind of its type, as a
+  receiver that is a variable is: what it owns is pinned (`$lent_pin`), or
+  it is copied; the method is given those bytes.
+- Where nothing is kept and a later operand runs code
+  (`later_operand_runs`), the object is read where the receiver is
+  written all the same, so the method reads the object as it was. The
+  same for a `heap` or an arena binding, which is lowered to its handle
+  (the binding that is kept is read in `note_operand`, #2580).
+- A handle read from a place the method can reach
+  (`handle_read_from_shared_place`) is retained while the pin lasts, with
+  the pair of #2419 (`for_kept_receiver`): the last release of the handle
+  ends the object after the call, as it does where the handle is an
+  argument, and the method reads the object the receiver named. The pin
+  is released before the handle.
+- The guard of a part with a `drop` block (#2580) is taken as before, by
+  the handle, after the keep.
+- Where the pin is removed (`prune_iter_pins`), the retain goes with it,
+  and when no later operand runs code (`ptr_load.read_at_call`) the call
+  is given the handle again and the read goes too: the generated code of
+  a call that changes nothing is the one of before.
+
+A program that grows or replaces a list, a map or the interface value of
+the object while the method runs, through the handle, stops at the pin,
+as it does for a variable; main read freed memory. The checker does not
+see that change (#2872): such a program is accepted with
+`--borrow-check=on` and stops at run time.
+
+Evidence: `tests/integration/receiver_behind_handle/matrix.py` (what the
+object owns by the way the receiver is reached by what changes the object
+during the call; every program ends as its twin with the object in a
+variable does, and a program whose handle is replaced runs to its end:
+1,743 programs, 691 of which fail built by main's compiler, 29c73ec3: 354
+read freed memory, 177 print another value than their twin and 160 run on
+where their twin stops at the pin; the suite runs every 13th), `operand_kept/kept_value_receiver_behind_handle`,
+`kept_lent_value_receiver_handle_replaced_by_callee` (the programs of the
+issue's comment) and three `stopped_lent_value_receiver_*`.
 
 **A value that holds a part nothing keeps (#2420, operator decisions of
 2026-12-18 and 2026-12-22).** The same parameter, a pointer, for a value
