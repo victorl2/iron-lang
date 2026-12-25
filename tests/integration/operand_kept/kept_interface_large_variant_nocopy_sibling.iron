@@ -1,0 +1,164 @@
+-- #2891: whether an implementor is copied for a round or a call is decided
+-- for each implementor, not for the interface. `Wide` (a part with a `drop`
+-- block) and `Locked` (a lock) are large and lie behind a pointer; `Tag`
+-- and `BigTag` hold an object declared `nocopy`, which cannot be copied.
+-- Constructing one of those left every implementor of the interface where
+-- it was, so the variable of the loop and the parameter read the new name
+-- of a `Wide` (39) when a `Tag` existed anywhere in the program and the
+-- name it had (38) otherwise. They read the name it had. A `BigTag` is
+-- still read where it is, and one that nothing changes is lent as before.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func read() -> Int { return self.n }
+}
+object Part {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = name(n)
+    }
+    drop { println("drop part {self.n}") }
+}
+interface Shape {
+    readonly func size() -> Int
+    func rename(s: String)
+}
+object Tag impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func size() -> Int { return self.tok.read() }
+    func rename(s: String) { self.tok = Token(s.len()) }
+}
+object Wide impl Shape {
+    var tag: String
+    var p: Part
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var j: Int
+    var k: Int
+    var l: Int
+    var m: Int
+    init(s: String) {
+        self.tag = s
+        self.p = Part(7)
+        self.a = 0
+        self.b = 0
+        self.c = 0
+        self.d = 0
+        self.e = 0
+        self.f = 0
+        self.g = 0
+        self.h = 0
+        self.j = 0
+        self.k = 0
+        self.l = 0
+        self.m = 0
+    }
+    readonly func size() -> Int { return self.tag.len() * 1000 + self.p.s.len() }
+    func rename(s: String) { self.tag = s }
+}
+object Locked impl Shape {
+    var tag: String
+    var lk: Mutex[Int]
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var j: Int
+    var k: Int
+    var l: Int
+    var m: Int
+    init(s: String) {
+        self.tag = s
+        self.lk = Mutex(7)
+        self.a = 0
+        self.b = 0
+        self.c = 0
+        self.d = 0
+        self.e = 0
+        self.f = 0
+        self.g = 0
+        self.h = 0
+        self.j = 0
+        self.k = 0
+        self.l = 0
+        self.m = 0
+    }
+    readonly func size() -> Int { return self.tag.len() * 1000 + self.lk.lock().get() }
+    func rename(s: String) { self.tag = s }
+}
+object BigTag impl Shape {
+    var tag: String
+    var tok: Token
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var j: Int
+    var k: Int
+    var l: Int
+    var m: Int
+    init(s: String) {
+        self.tag = s
+        self.tok = Token(5)
+        self.a = 0
+        self.b = 0
+        self.c = 0
+        self.d = 0
+        self.e = 0
+        self.f = 0
+        self.g = 0
+        self.h = 0
+        self.j = 0
+        self.k = 0
+        self.l = 0
+        self.m = 0
+    }
+    readonly func size() -> Int { return self.tag.len() * 1000 + self.tok.read() }
+    func rename(s: String) { self.tag = s }
+}
+object Holder {
+    var shape: Shape
+    init(i: Int) {
+        if i % 2 == 1 { self.shape = Wide(name(i)) } else { self.shape = Locked(name(i)) }
+    }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+var small: Shape = Tag(3)
+var big: Shape = BigTag(name(4))
+func change(i: Int) { xs[i].shape.rename(name(10 + i)) }
+var hook: func(Int) -> Void = change
+func peek(s: Shape, i: Int) -> Int {
+    hook(i)
+    return s.size()
+}
+func main() {
+    var i = 0
+    for x in xs {
+        hook(i)
+        println("for {x.shape.size()} now {xs[i].shape.size()}")
+        i = i + 1
+    }
+    xs = [Holder(1), Holder(2)]
+    println("param {peek(xs[0].shape, 0)} now {xs[0].shape.size()}")
+    println("param {peek(xs[1].shape, 1)} now {xs[1].shape.size()}")
+    println("tags {peek(small, 0)} {peek(big, 1)}")
+    println("end")
+}

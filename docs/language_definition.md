@@ -6139,9 +6139,16 @@ compiled code", below):
   with, whatever the size of the implementor and whichever other
   implementors the program constructs. A loop over an array of fixed
   size or a bounded vector reads the value each element had when the
-  loop started. (An interface with an implementor that has a `drop`
-  block or holds a lock, a channel or a file is not yet read this way:
-  a large implementor of it is read as it is now.)<!-- /unreleased -->
+  loop started. So is an interface with an implementor that has a
+  `drop` block or holds a lock, a channel or a file; replacing or
+  dropping such a part where the element keeps it, while the round reads
+  it, stops the program before its `drop` block runs, whatever the size
+  of the implementor. An implementor that holds an object declared
+  `nocopy` is not copied for the round: a method that changes it where
+  the element keeps it, run under the round of a loop over a list or
+  while a loop over an array has still to read that element, stops the
+  program with `an object that is in use was changed`, whatever its
+  size.<!-- /unreleased -->
 - A list, a map and a set are never copied implicitly. One that is the
   element, or that the element owns, is pinned for the round, and the
   loop variable goes on reading it where it is: an element of that list
@@ -7164,9 +7171,12 @@ keeps an operand that is in use by value, in every mode:
   as described above, and its parts are dropped when the operation is
   done. The same holds for an element of a list of interface values that
   is lent, and for the variable of a `for` loop over such a list where
-  the variable is a copy of the element. A large value that is lent where
+  the variable is a copy of the element. <!-- released: A large value that is lent where
   the variable keeps it (below) is read there, and replacing a part of it
-  is not stopped.
+  is not stopped. --><!-- unreleased -->A large value
+  (one kept behind a pointer, below) is read out of a copy as well, and
+  replacing or dropping such a part where the variable keeps it stops the
+  program in the same way.<!-- /unreleased -->
 <!-- unreleased -->
 - A value of any other type that is lent by value and holds such a part
   in its own bytes (an object, a tuple, an optional, an enum or an array
@@ -7239,8 +7249,12 @@ keeps an operand that is in use by value, in every mode:
   for the operation, as above). The same holds for an element of a list of
   interface values that is lent, and for the variable of a `for` loop over
   such a list that is given to a call; the loop itself reads what the
-  method left. A large value that is lent where the variable keeps it
-  (below) is not stopped: the operation reads the object that is there.
+  method left. A large value (one kept behind a
+  pointer, below) cannot be copied either: it is lent where the variable
+  keeps it, and a method that changes it there is stopped in the same
+  way. The variable of a `for` loop whose element holds such an interface
+  value is stopped in the same way ("The loop variable kept in compiled
+  code", above).
   An interface value whose type holds no such part is read as it was at
   the call and is not stopped either.
 - Nor can a method write inside a list, a map, a set or a `Box` of a lent
@@ -7303,10 +7317,16 @@ keeps an operand that is in use by value, in every mode:
   by the operation that was given the value before the change. The same
   holds for an interface value inside a value that is lent (a field of an
   object, an element of a fixed array) and inside an element of a list of
-  interface values. An interface whose values can hold a lock, a channel,
+  interface values. <!-- released: An interface whose values can hold a lock, a channel,
   a file, a `nocopy` object other than a `Box`, or an object with a `drop`
   block is the exception: a large value of it is lent where the variable
-  keeps it, and the operation sees such a change. (A list, a map,
+  keeps it, and the operation sees such a change. --><!-- unreleased -->A value whose implementor holds
+  a `nocopy` object other than a `Box` is the exception: it is
+  never copied, and a change of it where the variable keeps it while it
+  is lent stops the program, as described above; the other implementors
+  of the same interface are copied. A value that holds a
+  lock, a channel, a file or an object with a `drop` block is read as it
+  was like any other.<!-- /unreleased --> (A list, a map,
   a set and a `Box`
   the value owns are not copied: what the operation reads in them is what
   they hold when it reads, and a change that would move or free them is

@@ -82,6 +82,12 @@
 #       which the callee locked after it was destroyed (invalid reads,
 #       before). released_*_take: the part is moved out with take(), which
 #       stops with its own panic; handed_out_released_pop_part: with pop().
+#       released_interface_large_variant_*: the implementor is large and
+#       lies behind a pointer; the callee reads a copy of the cell, which
+#       is guarded where the variable keeps it (#2891); _nocopy_sibling:
+#       also when another implementor of the interface holds an object
+#       declared `nocopy` (kept_interface_large_variant_nocopy_sibling:
+#       what goes on running, read as it was).
 #       released_interface_nocopy_part, released_interface_take: the part
 #       is declared `nocopy`, so the program stops earlier, when the
 #       method that replaces it or takes it out is entered (#2391, below).
@@ -108,6 +114,10 @@
 #       handed_out_guarded_*: the lent element of a list is taken
 #       out with pop() or remove(). released_lent_bounded_shifted: the
 #       element was shifted inside a bounded vector first.
+#       released_lent_large_variant_replaced: the object holds a large
+#       implementor behind a pointer, and the field is assigned: the cell
+#       is released where nothing parks it (#2891; the `drop` block ran
+#       under the call before).
 #       *_lent_type_method: the method is written `Type.method(x)`; its
 #       receiver is an operand of the call as that of `x.method()` is
 #       (before, nothing was kept for it and a temporary was not dropped).
@@ -128,7 +138,8 @@
 #       to a method of the same element (#2573), a later argument of
 #       the same call that changes the value, a plain part beside
 #       the object (an element of an array of fixed size assigned, an
-#       element taken out of a bounded vector).
+#       element taken out of a bounded vector), a large implementor
+#       behind a pointer, which is not copied for the call (#2891).
 #       changed_interface_nocopy_var_row, _var_row_owning, _var_concrete,
 #       changed_interface_list_var_row (#2585; the other shapes are in
 #       var_iface_ref/matrix.py): the value is a `var` parameter that was given a
@@ -138,10 +149,10 @@
 #       kept_interface_var_ref_lent, kept_interface_var_ref_lambda: what
 #       goes on running, and a lambda that reads and assigns the captured
 #       parameter.
-#       kept_interface_nocopy_changed_elsewhere: what goes on running (a
-#       large value read where it is kept, an implementor without such a
-#       part, a change after the call or of another value, the whole
-#       value assigned and then changed, the list growing).
+#       kept_interface_nocopy_changed_elsewhere: what goes on running (an
+#       implementor without such a part, a change after the call or of
+#       another value, the whole value assigned and then changed, the list
+#       growing).
 #       kept_interface_nocopy_match_subject: an arm of a type match
 #       that changes its subject where it is kept.
 #   operand_kept/stopped_lent_beside_receiver.iron,

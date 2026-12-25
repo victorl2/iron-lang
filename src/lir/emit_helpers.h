@@ -92,6 +92,10 @@ typedef struct {
                                                           * types a copy of an interface value
                                                           * holds the bytes of (#2384) */
     bool          lent_parts_walked;
+    /* The guard `_lent_take` gives the cell a copy is made from (#2891):
+     * the C of the `how` argument written where emit_lent_stmt takes an
+     * interface value, IRON_LENT_CELL_OPERATION when NULL. */
+    const char   *lent_take_how;
     /* The statements of the method being written that may write inside a
      * list, a map, a set or a `Box` of its receiver, and whether each was
      * written with its question (#2384, emit_fn_change_sites); where the
@@ -466,6 +470,10 @@ void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take);
  * pointer, itself or in an interface value it holds by value: the callee
  * of a held call is then given the key of the hold, not the place. */
 bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it);
+/* The glue of the take of the value behind a descriptor (#2585), which
+ * copies every implementor: the suffix of its names (`_lent_take<sfx>`,
+ * `_lent_untake<sfx>`). */
+const char *emit_ensure_iface_lent_ref_glue(EmitCtx *ctx, const Iron_Type *it);
 /* Is `place` a pointer to an interface value that may be a descriptor of
  * the place instead (#2585): the slot of a parameter given by reference
  * (also the view of a type match arm, whose subject may be one), or a

@@ -831,6 +831,104 @@ void test_round_guard_counts_only_where_a_drop_block_runs(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
 }
 
+/* The guard of the cell a large implementor lies in, which a copy is read
+ * from (#2891): keyed by the copy, any byte of the cell counts, as for an
+ * object (the implementor can be all of its only field, and the cell is
+ * released whole by the drop of an interface value nothing parks). `how`
+ * is the guard of the place: that of an operation counts every release,
+ * that of a round only where a `drop` block runs, and the copy of a loop
+ * over an array that does not guard its elements guards nothing. */
+void test_cell_guard_takes_the_kind_of_its_place(void) {
+    Val cell[3] = { { 1, 1 }, { 2, 2 }, { 3, 3 } };
+    Val copy = cell[1];
+    iron_lent_guard_cell(&copy, &cell[1], sizeof(Val), IRON_LENT_CELL_OPERATION, NULL);
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&cell[1], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&cell[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_part(&cell[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&cell[0], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&cell[2], sizeof(Val)));
+    IRON_LENT_UNGUARD(&copy);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&cell[1], sizeof(Val)));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+
+    iron_lent_guard_cell(&copy, &cell[1], sizeof(Val), IRON_LENT_CELL_ROUND, NULL);
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&cell[1], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_guard_hit_round());
+    TEST_ASSERT_FALSE(iron_lent_guarded_part(&cell[1].payload, sizeof(int64_t)));
+    IRON_LENT_UNGUARD(&copy);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+
+    iron_lent_guard_cell(&copy, &cell[1], sizeof(Val), IRON_LENT_CELL_NONE, NULL);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&cell[1], sizeof(Val)));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
+/* The cell a loop over an array of fixed size or a bounded vector copied
+ * (IRON_LENT_CELL_LOOP, #2891) is guarded as the elements of the array are
+ * (#2398): from the start of the loop, and by the guard of the round of
+ * its element from the start of that round, until the round is done with
+ * its variable; a round that keeps no guard ends it. The copy of a cell
+ * may own a cell copied in turn, which goes with it, and so does what a
+ * hold of a part of the element recorded under its key in the loop's
+ * copy. The cells of the other elements are left alone. */
+void test_cell_guard_of_a_loop_goes_to_the_round_of_its_element(void) {
+    Val cell[3] = { { 1, 1 }, { 2, 2 }, { 3, 3 } };   /* where the array keeps them */
+    Val copy[3] = { cell[0], cell[1], cell[2] };       /* the copies the loop reads */
+    Val *loop[2] = { &copy[0], &copy[1] };             /* the loop's copy of the array */
+    int round = 0;
+    iron_lent_guard_cell(&copy[0], &cell[0], sizeof(Val), IRON_LENT_CELL_LOOP, &loop[0]);
+    iron_lent_guard_cell(&copy[1], &cell[1], sizeof(Val), IRON_LENT_CELL_LOOP, &loop[1]);
+    /* a cell owned from the copy of the first */
+    iron_lent_guard_cell(&copy[2], &cell[2], sizeof(Val), IRON_LENT_CELL_LOOP, &copy[0].payload);
+    TEST_ASSERT_EQUAL_UINT64(3, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&cell[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guard_hit_round());
+    TEST_ASSERT_FALSE(iron_lent_guarded_part(&cell[0].payload, sizeof(int64_t)));
+
+    /* the round of the first element starts, with a guard of its own */
+    IRON_LENT_GUARD_CELLS_NEXT(&loop[0], sizeof(loop[0]), &round);
+    TEST_ASSERT_EQUAL_UINT64(3, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&cell[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&cell[2].payload, sizeof(int64_t)));
+    /* the round is done with its variable: its cells may be released, and
+     * the cell of the element still to be read may not */
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&cell[0].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&cell[2].payload, sizeof(int64_t)));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&cell[1].payload, sizeof(int64_t)));
+    /* the copies are freed when the round ends: nothing is left under them */
+    IRON_LENT_UNGUARD(&copy[0]);
+    IRON_LENT_UNGUARD(&copy[2]);
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+
+    /* a round that keeps no guard ends that of its cell */
+    IRON_LENT_GUARD_CELLS_NEXT(&loop[1], sizeof(loop[1]), NULL);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&cell[1].payload, sizeof(int64_t)));
+
+    /* a cell that is not yet handed over ends with its copy (a way out of
+     * the loop before the round of its element) */
+    iron_lent_guard_cell(&copy[1], &cell[1], sizeof(Val), IRON_LENT_CELL_LOOP, &loop[1]);
+    IRON_LENT_UNGUARD(&copy[1]);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+
+    /* what a hold of a part of the element recorded under its key, which
+     * lies in the loop's copy, goes to the round as well */
+    iron_lent_copy_guard(&loop[0], &cell[0], sizeof(Val));
+    iron_lent_copy_guard(&loop[1], &cell[1], sizeof(Val));
+    IRON_LENT_GUARD_CELLS_NEXT(&loop[0], sizeof(loop[0]), &round);
+    IRON_LENT_UNGUARD(&loop[0]);
+    TEST_ASSERT_EQUAL_UINT64(2, atomic_load(&iron_lent_guard_count));
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+    IRON_LENT_UNGUARD(&loop[1]);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
 /* An enum or an interface value with a `drop` block in it asks the guards
  * of rounds alone before it is parked (iron_lent_guarded_round, #2382):
  * a part of the element a round guards is one, bytes beside it are not,
@@ -1157,6 +1255,8 @@ int main(void) {
     RUN_TEST(test_copy_guard_without_a_hold_ends_when_it_is_taken_back);
     RUN_TEST(test_round_guard_counts_only_where_a_drop_block_runs);
     RUN_TEST(test_round_guard_follows_its_element);
+    RUN_TEST(test_cell_guard_takes_the_kind_of_its_place);
+    RUN_TEST(test_cell_guard_of_a_loop_goes_to_the_round_of_its_element);
     RUN_TEST(test_round_guard_is_asked_before_a_value_is_parked);
     RUN_TEST(test_round_guard_lets_go_what_its_own_round_parks);
     RUN_TEST(test_round_guard_and_the_places_its_round_holds);

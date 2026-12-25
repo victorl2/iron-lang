@@ -1,10 +1,13 @@
 // An object that holds a large interface value (kept behind a pointer) is
 // lent to a by-value parameter, and a function value the callee runs
 // assigns the object (#2576, closed into #2431). Another implementor of
-// the interface holds a `nocopy` object, so the cell is not copied for the
-// callee (#2088 leaves such an interface out) and nothing kept it: the
-// callee read the freed cell. The keep of the object pins the cell, and
-// the assignment stops.
+// the interface holds a `nocopy` object. The cell of `Dot` was not copied
+// for the callee then (the interface was left out as a whole), and the
+// keep of the object pinned it, so the assignment stopped the program
+// (this fixture was stopped_lent_nocopy_implementor_large). Whether an
+// implementor is copied is decided for each implementor since #2891: the
+// callee reads its copy of the `Dot`, as it does when no `Tcp` exists, and
+// the assignment goes through.
 interface Link {
     readonly func id() -> Int
 }
@@ -56,7 +59,7 @@ func uses(s: Slot, f: func() -> Void) -> Int {
     return s.l.id()
 }
 func main() {
-    var t: Link = Tcp()
+    val t: Link = Tcp()
     var s = Slot(1)
     println("callee read {uses(s, func() { s = Slot(5) })}")
     println("now {s.l.id()} {t.id()}")
