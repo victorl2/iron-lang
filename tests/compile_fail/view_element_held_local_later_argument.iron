@@ -1,0 +1,18 @@
+-- #2821: an element reached through a view of a local list is given to a
+-- pointer parameter, and the argument after it grows the list. A view has
+-- no list to pin: a default build read the buffer the list had left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+func two(p: *Holder, n: Int) { println(p.note.upper()) }
+func grl(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    val v = ys.view()
+    two(v[0], grl(ys))
+}

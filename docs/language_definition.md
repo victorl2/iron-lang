@@ -6415,7 +6415,20 @@ that changes the source while it has the element is `E0377`, as it is for
 the element of the list by its name (section 6.4, "List elements"). A call
 whose result keeps the pointer it was given stands for it where the
 result is an operand (`use(first(v[0]))`, which the rule of the lent
-pointer reports as well, `E0376`). An assignment to a
+pointer reports as well, `E0376`). This `E0377` is one of every build,
+whatever the view is a view of (a local, a parameter, a field of the
+receiver), for a change that runs while the call has the address of the
+element: one made by the callee, by an argument written after the
+element (`use(v[0], grow(xs))`), or by a callee that is an expression.
+The call has the address when the element is given to a pointer or a
+`var` parameter, is the receiver of a method that is not `readonly`, or
+is read where it lies by a method of the library or of an interface (a
+String or a number is read out first). So has the caller of a function
+that reaches the element through a view of one parameter and changes the
+list through another, when it gives one object for both. Two elements
+of one list (`cs[0]` and `cs[1]`) are not told apart. With the list
+by its name the call pins the list and such a change stops the program;
+a view has no list to pin. An assignment to a
 place under a writable view (`m[0].note = e`) reads the view when the
 value is stored: an `e` that changes the source is `E0370` when it names
 it and `E0377` when a function it calls does.

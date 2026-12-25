@@ -1,0 +1,16 @@
+-- #2821: a method of the library reads an array of fixed size where it
+-- lies in the element, and its argument grows the list the element is in.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var fa: [String; 2]
+    init(i: Int) { self.fa = [name(i + 10), name(i + 10)] }
+}
+func grl(var l: [Holder]) -> String {
+    for i in range(40) { l.push(Holder(i)) }
+    return name(12)
+}
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    val v = ys.view()
+    if v[1].fa.contains(grl(ys)) { println("found") }
+}

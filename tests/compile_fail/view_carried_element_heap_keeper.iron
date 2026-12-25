@@ -1,0 +1,21 @@
+-- #2821: the pointer is kept in an object made with `heap` and given to
+-- the call whose later argument grows the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+object Keep {
+    val p: *Holder
+    init(p: *Holder) { self.p = p }
+}
+func usek(k: Keep, n: Int) { println(k.p.note.upper()) }
+func grl(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    val v = ys.view()
+    usek(heap Keep(v[1]), grl(ys))
+}

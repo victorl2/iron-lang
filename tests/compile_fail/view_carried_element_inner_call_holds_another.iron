@@ -1,0 +1,19 @@
+-- #2821: the inner call holds `v[0]` and returns the `v[1]` it was given;
+-- the outer call holds that pointer while its later argument grows the
+-- list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+func two(p: *Holder, n: Int) { println(p.note.upper()) }
+func pick(p: *Holder, q: *Holder) -> *Holder { return q }
+func grl(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    val v = ys.view()
+    two(pick(v[0], v[1]), grl(ys))
+}

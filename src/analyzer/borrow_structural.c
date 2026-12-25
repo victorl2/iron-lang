@@ -161,6 +161,14 @@ typedef struct {
     /* HOLD_VIEW: the event is a call that borrows an element through the
      * view until it returns (#2747); nothing reads the view after it. */
     bool      lent;
+    /* HOLD_VIEW: the event runs while a call holds a pointer to an element
+     * reached through the view (that call itself, an operand written after
+     * the element, a callee that is an expression). A view carries no list
+     * to pin, so nothing stops the program there: an error of every build
+     * (#2821). HOLD_ELEMENT: the call is given the address of the element
+     * for certain and the list is one the element is reached in through a
+     * view (element_lists); for the clash placed at a caller. */
+    bool      under;
     /* HOLD_FOR: the loop, when it is over a view parameter or over a list
      * or an array in an element of one (#2726): see round_held(). */
     const Iron_Node *view_loop;
@@ -1613,10 +1621,17 @@ static bool local_place(Structural *c, const Iron_Node *e, Place *out) {
  * element of the next. Each is appended to `holds` as a copy of `proto`. */
 static void element_lists(Structural *c, const Iron_Node *e, const Hold *proto, Hold **holds) {
     int first = (int)arrlen(*holds);
+    /* `proto->under`: the callee is given the address of the element for
+     * certain. It stays on the lists the element is reached in through a
+     * view, which no call pins (#2821); a list on the way after the view
+     * is pinned. */
+    bool through_view = false;
     while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX)) {
         if (e->kind == IRON_NODE_INDEX) {
             const Iron_Node *obj = ((const Iron_IndexExpr *)e)->object;
             Hold h = *proto;
+            if (obj && is_view(expr_type(obj))) through_view = true;
+            h.under = proto->under && through_view;
             if (obj && is_view(expr_type(obj))) {
                 /* `v[i]` with `v` a view: an element of what it is a view
                  * of, which is where the pointer is into (#2747). A view
@@ -2108,7 +2123,9 @@ static bool names_may_change(void *ctx, Iron_Node *event, Iron_Node *origin, boo
     return false;
 }
 
-static void names_live(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, bool held) {
+static void names_live(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, bool held,
+                       bool under) {
+    (void)under;
     (void)ctx; (void)event; (void)origin; (void)part; (void)held;
 }
 
@@ -5061,6 +5078,10 @@ typedef struct {
     bool             fixed;    /* Hold.fixed */
     ViewOf           view_of;  /* HOLD_VIEW: Hold.view_of, Hold.owns */
     bool             owns;
+    /* Hold.under. The function makes the change while a call of its own
+     * holds a pointer to an element reached through a view (#2821): the
+     * caller that gives one place for both is in error on every build. */
+    bool             under;
     /* HOLD_VIEW, not 0: the view is read after the function ran the
      * function it was given for params[runs - 1] (the receiver counted).
      * What is changed is what that function changes: `change` says
@@ -5653,7 +5674,7 @@ static ptrdiff_t clash_scan(const Iron_Node *decl) {
 
 static bool same_clash(const Clash *a, const Clash *b) {
     return a->kind == b->kind && a->view_of == b->view_of && a->owns == b->owns &&
-           a->runs == b->runs && a->gives == b->gives && a->given == b->given &&
+           a->under == b->under && a->runs == b->runs && a->gives == b->gives && a->given == b->given &&
            a->given_at == b->given_at && a->given_param == b->given_param &&
            a->given_fn == b->given_fn && a->given_lambda == b->given_lambda &&
            a->beside == b->beside && a->beside_named == b->beside_named &&
@@ -5769,6 +5790,7 @@ static void clash_add(Structural *c, const Effect *hold, const Hold *held, Iron_
     k.fixed = held->fixed;
     k.view_of = held->view_of;
     k.owns = held->owns;
+    k.under = held->under;
     k.later = c->later > 0 || c->clash_later;
     clash_put(c->collect, &k);
 }
@@ -5887,6 +5909,7 @@ static void clash_hold_as(const Clash *k, Hold *h) {
     h->span = k->span;
     h->is_table = k->hold.is_table;
     h->iterator = k->holder;
+    h->under = k->under;
 }
 
 static const Iron_Node *clash_root_argument(const Clash *k, const Iron_Node *call,
@@ -6218,7 +6241,21 @@ static bool place_is_constant(const Place *p) {
     return t && !is_handle(t) && t->kind != IRON_TYPE_NULLABLE;
 }
 
+static bool view_reached_by_code(Structural *c, const Hold *h);
+
 static bool view_reached_unseen(Structural *c, const Hold *h) {
+    if (h->kind != HOLD_VIEW || view_of_param(h->view_of)) return false;
+    if (place_is_constant(&h->place)) return false;
+    /* A call holds a pointer to an element reached through the view while
+     * the event runs (#2821): with the list by its name the pin of that
+     * call stops the program, and a view has no list to pin, whatever it
+     * is a view of. */
+    return h->under || view_reached_by_code(c, h);
+}
+
+/* A view of what code that is called reaches without being given it
+ * (#2840). */
+static bool view_reached_by_code(Structural *c, const Hold *h) {
     if (h->kind != HOLD_VIEW || view_of_param(h->view_of)) return false;
     const Place *p = &h->place;
     if (place_is_constant(p)) return false;
@@ -9450,16 +9487,19 @@ static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h) {
 }
 
 /* The view taken at `origin` is read after `n`, which may change it. */
-static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin, bool part, bool lent) {
+static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin, bool part, bool lent,
+                         bool under) {
     Structural *c = (Structural *)ctx;
     int count;
     bool made;
     /* Told once for a pair, as long as the flow names no other view on
      * the way to an element (the holds of `origin` are then the same). */
-    MayChange told = { { n, origin }, true };
+    MayChange told = { { n, origin }, under };
     if (!part && hmlen(c->view_elements)) {
-        if (hmgeti(c->told_live, told.key) >= 0) return;
-        hmput(c->told_live, told.key, true);
+        /* (told again when it is under a pointer and was not before) */
+        ptrdiff_t before = hmgeti(c->told_live, told.key);
+        if (before >= 0 && (c->told_live[before].value || !under)) return;
+        hmput(c->told_live, told.key, under);
     }
     const Hold *may_be = view_holds_of(c, origin, &count, &made);
     for (int b = 0; b < count; b++) {
@@ -9475,10 +9515,12 @@ static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin, bool part, 
                     same_place(&held[i].place, &h->place);
             /* Read after the call as well: that is what is said. */
             if (known && !lent) held[i].lent = false;
+            if (known && under) held[i].under = true;
         }
         if (known) continue;
         arrput(held, *h);
         arrlast(held).lent = lent;
+        arrlast(held).under = under;
         hmput(c->views_live, (const Iron_Node *)n, held);
     }
     if (made) arrfree(may_be);
@@ -10345,6 +10387,16 @@ static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *
         as_view.origin = NULL;
         door = &as_view;
     }
+    if (hold->kind == HOLD_ELEMENT && hold->under) {
+        /* The callee has a pointer to an element it reached through a view
+         * while it changes the list under another name: nothing is pinned
+         * (#2821). */
+        as_view = *hold;
+        as_view.kind = HOLD_VIEW;
+        as_view.view_of = VIEW_OF_LIST;
+        as_view.origin = NULL;
+        door = &as_view;
+    }
     if (view_reported(c, call, door) || already_given_twice(c, call) || already_e0370(c, call))
         return;
     char name[160], who[200], label[480], msg[480], where[320];
@@ -10414,7 +10466,7 @@ static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *
                  " its elements in use",
                  who, name);
         clash_later_text(k, msg, sizeof(msg));
-        iron_borrow_violation_labeled(
+        view_door(c, door, call)(
             c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span, msg, label,
             hold->span, "this element is borrowed until the call it is given to returns",
             "make the change before or after that call, or give it a copy of the element");
@@ -12951,7 +13003,7 @@ static const Iron_Node *borrowed_place(const Iron_Node *decl, Iron_Node **params
 /* For the flow of the views (Iron_ViewLive.holds): the call `call` holds
  * its operand `operand` until it returns, as start_call() holds the lists
  * an element is read out of. */
-static bool view_call_holds(void *ctx, Iron_Node *call, Iron_Node *operand) {
+static int view_call_holds(void *ctx, Iron_Node *call, Iron_Node *operand) {
     Structural *c = (Structural *)ctx;
     if (call->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)call)->desugared) return false;
     Iron_Node **args;
@@ -12964,7 +13016,23 @@ static bool view_call_holds(void *ctx, Iron_Node *call, Iron_Node *operand) {
     /* A receiver is read where it is by a method the code names, and by a
      * method of the library or of an interface as well: the rule of the
      * operands holds it for those with the list by its name (#1522). */
-    if (receiver == operand) return true;
+    if (receiver == operand) {
+        /* By address for certain (2, #2821): a method the code names that
+         * is not `readonly` (a `readonly` one may read a copy), and a
+         * method of the library or of an interface, which reads its
+         * receiver where it lies (a list, an array of fixed size, a
+         * bounded vector, a map, a set, an interface value). A String and
+         * a number are read out before the arguments run. */
+        const Iron_Type *rt = reached(expr_type(operand));
+        /* (A `nocopy` value is never read out of a copy.) */
+        if (decl && decl->kind == IRON_NODE_METHOD_DECL)
+            return ((const Iron_MethodDecl *)decl)->is_readonly && !iron_type_nocopy_part(rt) ? 1
+                                                                                             : 2;
+        if (rt && (rt->kind == IRON_TYPE_STRING || rt->kind == IRON_TYPE_BOOL ||
+                   iron_type_is_numeric(rt)))
+            return 1;
+        return 2;
+    }
     if (!decl && call->kind != IRON_NODE_METHOD_CALL) {
         /* `T(...)`: the parameters of the `init`. */
         const Iron_Node *init = iron_borrow_call_target(c->summaries, call);
@@ -12977,9 +13045,31 @@ static bool view_call_holds(void *ctx, Iron_Node *call, Iron_Node *operand) {
             }
         }
     }
-    for (int i = 0; i < arg_count; i++)
-        if (args[i] == operand) return borrowed_place(decl, params, operand, i) != NULL;
-    return false;
+    if (!decl && call->kind == IRON_NODE_METHOD_CALL) {
+        /* A method called through an interface: its signature says which
+         * parameters are `var` (#2821). */
+        const Iron_Node *sig = iron_borrow_callee_of(c->summaries, call);
+        if (sig && sig->kind == IRON_NODE_METHOD_DECL) {
+            const Iron_MethodDecl *md = (const Iron_MethodDecl *)sig;
+            int first = iron_method_recv_count(md);
+            if (md->param_count - first == arg_count) {
+                decl = sig;
+                params = md->params + first;
+            }
+        } else if (sig && sig->kind == IRON_NODE_FUNC_DECL &&
+                   ((const Iron_FuncDecl *)sig)->param_count == arg_count) {
+            decl = sig;
+            params = ((const Iron_FuncDecl *)sig)->params;
+        }
+    }
+    for (int i = 0; i < arg_count; i++) {
+        if (args[i] != operand) continue;
+        if (!borrowed_place(decl, params, operand, i)) return 0;
+        const Iron_Param *p = decl && params[i] && params[i]->kind == IRON_NODE_PARAM
+                                  ? (const Iron_Param *)params[i] : NULL;
+        return p && p->is_var ? 2 : 1;
+    }
+    return 0;
 }
 
 /* For the flow of the views (Iron_ViewLive.carries): may the result of
@@ -13018,11 +13108,18 @@ static bool view_call_carries(void *ctx, Iron_Node *call, Iron_Node *operand) {
     call_args(call, &receiver, &args, &arg_count);
     const Iron_Node *decl = target_of(c->summaries, call);
     if (!decl || (decl->kind != IRON_NODE_FUNC_DECL && decl->kind != IRON_NODE_METHOD_DECL)) {
-        /* `x.copy()` is a new value by definition. */
+        /* `x.copy()` of a place is a new value by definition. The copy of
+         * a value that came out of a call or was written there holds the
+         * pointers that value holds (`Keep(v[0]).copy()`, #2821). */
         if (!decl && call->kind == IRON_NODE_METHOD_CALL && arg_count == 0 &&
             ((const Iron_MethodCallExpr *)call)->method &&
-            strcmp(((const Iron_MethodCallExpr *)call)->method, "copy") == 0)
-            return false;
+            strcmp(((const Iron_MethodCallExpr *)call)->method, "copy") == 0) {
+            const Iron_Node *root = receiver;
+            while (root && (root->kind == IRON_NODE_FIELD_ACCESS || root->kind == IRON_NODE_INDEX))
+                root = root->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)root)->object
+                                                     : ((const Iron_FieldAccess *)root)->object;
+            return !root || root->kind != IRON_NODE_IDENT;
+        }
         return true;
     }
     const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, decl);
@@ -13116,6 +13213,7 @@ static void start_call_read(Structural *c, Iron_Node *call) {
     views_live_at(c, call, &elements);
     if (decl && receiver && !c->view_pass) {
         h.span = receiver->span;
+        h.under = view_call_holds(c, (Iron_Node *)call, (Iron_Node *)receiver) == 2;
         element_lists(c, receiver, &h, &elements);
     }
     for (int i = 0; i < arg_count && !c->view_pass; i++) {
@@ -13124,9 +13222,11 @@ static void start_call_read(Structural *c, Iron_Node *call) {
         const Iron_Node *place = borrowed_place(decl, params, a, i);
         if (place) {
             h.span = a->span;
+            h.under = place != a || view_call_holds(c, (Iron_Node *)call, (Iron_Node *)a) == 2;
             element_lists(c, place, &h, &elements);
         }
     }
+    h.under = false;
     if (!call_restructures(c, call, elements, (int)arrlen(elements)) &&
         !unknown_run(c, call, elements, (int)arrlen(elements)))
         given_view_changes(c, call, elements, (int)arrlen(elements));

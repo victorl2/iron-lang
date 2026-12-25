@@ -43,17 +43,25 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
  *
  * `holds` (may be NULL) says whether the call `event` borrows its operand
  * `operand`, a place, until it returns (a pointer or `var` parameter, a
- * receiver, a value that is lent and not copied). When the place is
+ * receiver, a value that is lent and not copied): 0 no, 2 when the callee
+ * is given the address of the place for certain (a `var` parameter, the
+ * receiver of a method that may change it; a pointer parameter is not
+ * asked about), 1 otherwise (a value that may be read out of a copy). When the place is
  * reached through a view (`v[i].f`), every value that view may be is read
  * when the call returns: the call is asked about it as about any view made
- * before, and `live` is told for the call itself, with `held` set (#2747). */
+ * before, and `live` is told for the call itself, with `held` set (#2747).
+ * `under` is set for every event that ran between the place where the
+ * address of such an operand was made for certain (`holds` says 2) and
+ * the return of the call: the call itself, a later operand of it, a
+ * callee that is an expression (#2821). */
 typedef struct Iron_ViewLive {
     void *ctx;
     bool (*may_change)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part);
-    void (*live)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, bool held);
+    void (*live)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, bool held,
+                 bool under);
     void (*given)(void *ctx, Iron_Node *event, Iron_Node *operand, Iron_Node *origin, bool part);
     void (*element)(void *ctx, Iron_Node *at, Iron_Node *origin, bool part);
-    bool (*holds)(void *ctx, Iron_Node *event, Iron_Node *operand);
+    int (*holds)(void *ctx, Iron_Node *event, Iron_Node *operand);
     /* May the result of the call `call` hold a pointer to what its operand
      * `operand` lends it (it returns the pointer it was given, or
      * something that keeps it)? Asked for an operand that is itself a call

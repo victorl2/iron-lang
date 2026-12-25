@@ -1,0 +1,25 @@
+-- #2821: a function has a pointer to an element it reached through a view
+-- of a list of one `var` parameter while it grows the list of another.
+-- The caller gives one object for both: no list is pinned through a view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+object Crate {
+    var hs: [Holder]
+    init() { self.hs = [Holder(1), Holder(2)] }
+    func more() -> Int {
+        for i in range(40) { self.hs.push(Holder(i)) }
+        return 1
+    }
+}
+func two(p: *Holder, n: Int) { println(p.note.upper()) }
+func run(var a: Crate, var b: Crate) {
+    val v = a.hs.view()
+    two(v[1], b.more())
+}
+func main() {
+    var cs: [Crate] = [Crate(), Crate()]
+    run(cs[0], cs[0])
+}

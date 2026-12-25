@@ -1,0 +1,29 @@
+-- #2821: two elements of one list are not told apart by their subscripts.
+-- An earlier argument reverses `cs`, so `cs[1]` is the crate the view of
+-- `cs[0].hs` looks at when its list grows under the pointer.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+object Crate {
+    var hs: [Holder]
+    init() { self.hs = [Holder(1), Holder(2)] }
+    func more() -> Int {
+        for i in range(40) { self.hs.push(Holder(i)) }
+        return 1
+    }
+}
+func two(p: *Holder, n: Int) { println(p.note.upper()) }
+func run(var a: Crate, var b: Crate) {
+    val v = a.hs.view()
+    two(v[1], b.more())
+}
+func three(p: *Holder, n: Int, m: Int) { println(p.note.upper()) }
+func rev(var cs: [Crate]) -> Int { cs.reverse()  return 1 }
+func main() {
+    var cs: [Crate] = [Crate(), Crate()]
+    val v = cs[0].hs.view()
+    three(v[1], rev(cs), cs[1].more())
+    println("end")
+}

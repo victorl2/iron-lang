@@ -1,0 +1,27 @@
+-- #2821: an element reached through a writable view is the receiver of a
+-- method, and the argument of that method grows the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    var n: Int
+    init(i: Int) {
+        self.note = name(i + 10)
+        self.n = i
+    }
+    func poke(k: Int) {
+        self.n = self.n + k
+        println(self.note.upper())
+    }
+}
+func grl(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func run(var ys: [Holder]) {
+    var v = ys.view_mut()
+    v[1].poke(grl(ys))
+}
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    run(ys)
+}
