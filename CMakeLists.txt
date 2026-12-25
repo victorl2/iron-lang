@@ -5031,6 +5031,19 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "nocopy_change_matrix (OK|SKIPPED)")
     endif()
+    # An object of a concrete type given to a parameter of interface type is
+    # converted at the call, which copies its bytes (#2572): kinds of object
+    # by places, ways of converting, routes of the change and changes. One
+    # program in six here and every cell held by an open issue; the whole
+    # matrix (matrix.py without --stride) when the keeps of operands change.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_converted_lent_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/converted_lent/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/converted_lent_matrix -j 4 --stride 6)
+        set_tests_properties(test_converted_lent_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "converted_lent_matrix (OK|SKIPPED)")
+    endif()
     # A built-in operation that runs the glue of the elements of a list, a
     # map or a set while a `drop` or `copy` block of an element reaches the
     # same collection (#2009): every kind of collection by every operation

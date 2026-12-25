@@ -8985,7 +8985,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "#error \"lent guard without its place or its key\"\n");
                     break;
                 }
-                if (!emit_type_lent_unkept(ctx, gt)) break;
+                /* An object converted to an interface at the call (#2572):
+                 * the call reads a copy of its bytes whatever is released
+                 * of it, see below. */
+                bool converted = instr->call.converted &&
+                                 (emit_type_lent_single(ctx, gt) || emit_type_lent_listed(ctx, gt));
+                bool unkept = emit_type_lent_unkept(ctx, gt);
+                if (!unkept && !converted) break;
+                bool recorded = false;
                 /* A place in an element of a list that may be kept in
                  * columns (#2580): each member of the element has its own
                  * address there, in its column, and the columns move as
@@ -8995,7 +9002,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * element as a whole is guarded member by member. */
                 bool whole_row = false;
                 IronLIR_Instr *col_el = emit_lent_guard_columns(ctx, fn, instr->call.args[0], &whole_row);
-                if (col_el) {
+                /* (A converted object in columns keeps the guard it has
+                 * without the conversion: #2938.) */
+                if (col_el) converted = false;
+                if (!unkept && !converted) break;
+                if (col_el && unkept) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "if ((");
                     emit_expr_to_buf(sb, col_el->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -9015,6 +9026,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ");\n");
                     break;
                 }
+                if (unkept) {
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "iron_lent_guard_object((const void *)");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
@@ -9050,6 +9062,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     Iron_StrBuf walk = iron_strbuf_create(256);
                     emit_copy_guard_value(ctx, &walk, gt, "(*_gp)", "_gk");
                     if (walk.len > 0) {
+                        recorded = true;
                         const char *gtc = emit_type_to_c(gt, ctx);
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "{ const void *_gk = (const void *)");
@@ -9066,6 +9079,45 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb, "iron_lent_copy_guard_place(_gk, (const void *)_gp, sizeof(*_gp));\n");
                         }
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "}\n");
+                    }
+                    iron_strbuf_free(&walk);
+                }
+                }
+                /* An object of a concrete type that is converted to an
+                 * interface where the call is written (#2572): the callee
+                 * reads the copy of its bytes the interface value holds,
+                 * whatever the keep of the object is. So the record is
+                 * the one a copy of an interface value has. The objects
+                 * declared `nocopy` in the bytes the operand was read
+                 * from, when the keep above did not record them (the
+                 * object is itself declared `nocopy`, or holds a lock: a
+                 * parameter of its own type borrows it): changing one
+                 * there stops the program (#2391, #2420). And the bytes
+                 * themselves when the value is or holds a list, a map, a
+                 * set or a `Box`, which the copy shares: a method that
+                 * writes inside one stops the program (#2384). */
+                if (converted) {
+                    const char *gtc = emit_type_to_c(gt, ctx);
+                    Iron_StrBuf walk = iron_strbuf_create(256);
+                    if (!recorded && emit_type_lent_single(ctx, gt)) {
+                        emit_copy_guard_value(ctx, &walk, gt, "(*_gp)", "_gk");
+                        if (walk.len > 0)
+                            iron_strbuf_appendf(&walk, "        iron_lent_copy_guard_place(_gk, (const void *)_gp, sizeof(*_gp));\n");
+                    }
+                    if (emit_type_lent_listed(ctx, gt))
+                        iron_strbuf_appendf(&walk, "        iron_lent_copy_guard(_gk, (const void *)_gp, sizeof(*_gp));\n");
+                    if (walk.len > 0) {
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "{ const void *_gk = (const void *)");
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, "; %s *_gp = (%s *)", gtc, gtc);
+                        if (behind_rc)
+                            emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
+                        else
+                            emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ";\n%s", iron_strbuf_get(&walk));
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "}\n");
                     }

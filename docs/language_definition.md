@@ -7203,6 +7203,26 @@ keeps an operand that is in use by value, in every mode:
   loop itself reads what the method left. It does not reach an object
   that is not an interface value: lent by value, it is read with its
   numbers as they were and its lists as they are.
+- An object of a concrete type given to a parameter of interface type is
+  converted to the interface where the call is written, and the callee
+  reads the interface value that was made: a copy of the object as it was
+  when the operand was evaluated. The two rules above hold for the object
+  where it is kept as they do for a variable of the interface type. With
+  `func use(l: Link, f: func() -> Void) -> Bool` that calls `f` and then
+  returns `l.usable()`, and `var t = Tcp()` of a type that is declared
+  `nocopy` or holds such an object, `use(t, func() { t.close() })` stops
+  the program with `an object that is in use was changed` when `close()`
+  is called; when `Tcp` owns a list and `close()` writes inside it, with
+  `a value that is in use was changed`. This holds for an object in a
+  variable, a field, an element of a list or of an array of fixed size
+  and the variable of a `for` loop, given to a function, a method, a
+  function value, a method of an interface or an init, also where the
+  parameter is optional, and for a change made by a function value, by a
+  function the callee calls or by a later operand of the same call. An
+  object that holds neither (numbers, a `String`) is read as it was at the
+  call and nothing is stopped. An object behind a `heap` binding, an
+  element of a `layout: soa` list and an element of a bounded vector that
+  owns a list have no such stop yet.
 <!-- /unreleased -->
 - The operation reads the lent interface value as it was when the operand
   was evaluated, whatever type the value holds and however large that type

@@ -8364,6 +8364,15 @@ static void prune_iter_pins(IronLIR_Module *module) {
                         copy_root = lent_place_root(fn, keep->call.args[1]);
                         if (!writes) writes = iron_lir_shared_write_compute(module);
                     }
+                    /* The guard of an object converted to an interface
+                     * at the call (#2572): the callee reads a copy of the
+                     * bytes the guard names, so any write of the place
+                     * they were read from keeps it. */
+                    if (pin->call.converted) {
+                        by_copy = true;
+                        copy_root = lent_place_root(fn, pin->call.args[0]);
+                        if (!writes) writes = iron_lir_shared_write_compute(module);
+                    }
                 }
                 /* (A guard, #2390, answers the release of a part whose
                  * release runs code: the drop of a value that is not a

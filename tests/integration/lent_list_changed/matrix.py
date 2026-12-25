@@ -610,9 +610,6 @@ func poke(var c: Circle) -> Int {
     println("direct {m.get(0).total()}")
     println("callee {through(m.get(0), func() { m.get(0).change() })}")
 """),
-    "concrete_converted": (2572, "small", "var c = Circle(3)\n", """    println("direct {c.total()}")
-    println("callee {through(c, func() { c.change() })}")
-"""),
 }
 
 
