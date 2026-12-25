@@ -1,7 +1,8 @@
 -- Type match over an interface (#179): each arm names an implementor and
 -- binds a read-only view of the payload; without an else arm every
 -- implementor must be covered, and such a match terminates. A subject that
--- is not a binding (a call) is evaluated once and dropped at scope exit.
+-- is not a binding (a call) is evaluated once and dropped when the match
+-- is left (#2913), as the subject of an enum match is.
 object Tag {
     val id: Int
     drop { println("drop tag {self.id}") }
