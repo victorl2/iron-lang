@@ -1,0 +1,17 @@
+-- B3 (#2674): a view written as an operand, of a list or a String behind a
+-- `shared` handle, is read after the place the handle was read out of was
+-- changed: the object ends under the view.
+-- Here a `shared [String]` in a field that is pointed at another list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func show(v: View[String], f: func() -> Void) {
+    f()
+    println(v[1].upper())
+}
+object Wrap { var lines: shared [String]
+    init() { self.lines = shared [name(1), name(2)] } }
+var gw: Wrap = Wrap()
+func chgw() { gw.lines = shared [name(9)] }
+//iron:borrow
+func main() {
+    show(gw.lines.view(), chgw)
+}

@@ -1,0 +1,1 @@
+error[E0377]: `gdesk.b` is in use by `Desk.print_with` while it runs the function it is given, and the function changes it

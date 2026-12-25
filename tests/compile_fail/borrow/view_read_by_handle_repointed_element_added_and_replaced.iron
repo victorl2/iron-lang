@@ -1,0 +1,24 @@
+-- B3 (#2674): a view written as an operand, of a list or a String behind a
+-- `shared` handle, is read after the place the handle was read out of was
+-- changed: the object ends under the view.
+-- Here one function adds to the list that keeps the handle and then gives
+-- the element another handle: the list as a whole is only added to, and
+-- the element is what is let go of.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+}
+func show(v: View[String], f: func() -> Void) {
+    f()
+    println(v[1].upper())
+}
+var gbs: [shared Book] = [shared Book(), shared Book()]
+func pushset() {
+    gbs.push(shared Book())
+    gbs[0] = shared Book()
+}
+//iron:borrow
+func main() {
+    show(gbs[0].items.view(), pushset)
+}

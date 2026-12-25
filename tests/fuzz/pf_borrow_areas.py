@@ -250,6 +250,9 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            that is the result of a call, a `var` that was assigned, a name
            bound by a tuple pattern or the parameter of a lambda (#2665).
            See area_vieworigin.
+  viewrepoint a view written as an operand, of a list or a String in an
+           object behind a `shared` handle, read after the place the handle
+           was read out of was changed (#2674). See area_viewrepoint.
   viewhandle a view of a list in an object behind a `shared` handle, read
            after the list was changed behind a handle that has no name: one
            read out of a field, an element or the result of a call (#2646).
@@ -6754,6 +6757,189 @@ def area_vieworigin(g):
     return b
 
 
+def area_viewrepoint(g):
+    """A view written as an operand, of a list or a String in an object
+    behind a `shared` handle, read after the place the handle was read out
+    of was changed (#2674).
+
+    A view retains nothing: the object lives while the place that holds
+    its handle keeps it. `reach` is that place: a global (`global`), a
+    field of a global object (`gfield`), an element of a global list
+    (`gelem`), a field of an object behind a global handle (`ghandle`) or
+    behind a local one (`lhandle`), a field behind two handles (`nested`),
+    an element of a view parameter of a function that is given a view of
+    the global list (`vparam`: the function cannot name the list).
+    `change` is what ends the object: the place is given another handle
+    (`assign`), a method of the object that holds it does that (`method`),
+    the value around it is replaced (`whole`), the list that holds it is
+    emptied (`clear`). `route` is how the change comes to run while the
+    view is in use: a function given by name beside the view (`named`), a
+    lambda written at the call (`lambda`) or bound to a `val` (`bound`),
+    the function that is given the view calls it by name (`callee`), a
+    later operand of the same call (`later`), a function that hands the
+    view and the function on (`handed`). `view` is the view: of the list
+    (`list`), a slice of it (`slice`), the bytes of a String (`bytes`), one
+    a function makes of the view it is given (`made`).
+
+    Every break is accepted by a default build and reads the memory the
+    object left (the test runs under valgrind, PF_BORROW_MEMCHECK), and is
+    E0377 with the checker. Near misses (`g.safe`), which are exact and
+    accepted in every mode: another place is changed (`other`), the view
+    is taken through a `val` that copies the handle (`valcopy`), a method called
+    through the handle holds the view of its own list (`receiver`), the
+    change is made after the call (`after`), the function changes nothing
+    (`nop`)."""
+    g.family = 'elemwrite'
+    reach = g.pick('global', 'gfield', 'gelem', 'ghandle', 'lhandle', 'nested', 'vparam')
+    route = g.pick('named', 'named', 'lambda', 'bound', 'callee', 'later', 'handed')
+    view = g.pick('list', 'list', 'slice', 'bytes', 'made')
+    near = g.pick(None, None, None, None, None, None, 'other', 'valcopy', 'receiver',
+                  'after', 'nop')
+    change = g.pick(*{'global': ('assign',), 'gfield': ('assign', 'whole'),
+                      'gelem': ('assign', 'clear'), 'ghandle': ('assign', 'method'),
+                      'lhandle': ('method',), 'nested': ('assign', 'whole'),
+                      'vparam': ('assign', 'clear')}[reach])
+    if reach == 'lhandle' and route in ('named', 'callee', 'later'):
+        # the local is reached by a lambda of `main` alone
+        route = 'lambda'
+    if reach == 'vparam':
+        # the function that takes the view lends "some place" while the
+        # function it is given runs: one that changes any place others can
+        # reach is rejected, so the near misses are those that change none
+        if route in ('callee', 'later', 'handed'):
+            route = 'named'
+        if near in ('other', 'valcopy', 'receiver'):
+            near = 'nop'
+    if near == 'receiver':
+        view = 'list'
+        if route in ('callee', 'later', 'handed'):
+            route = 'named' if reach != 'lhandle' else 'lambda'
+    if near in ('after', 'nop') and route in ('callee', 'later'):
+        route = 'named' if reach != 'lhandle' else 'lambda'
+    if near == 'receiver' and reach == 'gelem':
+        # an element is no place that keeps its receiver: the list that is
+        # emptied ends the object under the method (rejected before #2674)
+        near = 'other'
+    if near in ('other', 'nop') and route == 'bound' and reach not in ('lhandle', 'vparam'):
+        # a lambda bound to a `val` is a function value to the callee, and
+        # one may reach any global: rejected whatever it does, as for the
+        # handle itself
+        route = 'lambda'
+    g.tag('viewrepoint', reach, change, route, view, near or 'breaks')
+
+    vt = 'View[UInt8]' if view == 'bytes' else 'View[String]'
+    read = 'println("{v[3]}")' if view == 'bytes' else 'println(v[1].upper())'
+    g.tops.append('func vrname(i: Int) -> String {\n'
+                  '    return "name number {i} long enough for the heap"\n}')
+    g.tops.append(
+        'object VRBook {\n    var items: [String]\n    var title: String\n'
+        '    init() {\n        self.items = [vrname(30), vrname(31)]\n'
+        '        self.title = vrname(7)\n    }\n'
+        '    func flush(f: func() -> Void) {\n        val v = self.items.view()\n        f()\n'
+        '        println(v[1].upper())\n    }\n}')
+    g.tops.append('object VRLib {\n    var b: shared VRBook\n'
+                  '    init(b: shared VRBook) {\n        self.b = b\n    }\n}')
+    g.tops.append('object VRReg {\n    var b: shared VRBook\n'
+                  '    init() {\n        self.b = shared VRBook()\n    }\n'
+                  '    func reset() {\n        self.b = shared VRBook()\n    }\n}')
+    g.tops.append('object VROuter {\n    var inner: shared VRReg\n'
+                  '    init() {\n        self.inner = shared VRReg()\n    }\n}')
+    g.tops.append('var vrg: shared VRBook = shared VRBook()')
+    g.tops.append('var vrg2: shared VRBook = shared VRBook()')
+    g.tops.append('var vrlib: VRLib = VRLib(shared VRBook())')
+    g.tops.append('var vrlib2: VRLib = VRLib(shared VRBook())')
+    g.tops.append('var vrs: [shared VRBook] = [shared VRBook(), shared VRBook()]')
+    g.tops.append('var vrs2: [shared VRBook] = [shared VRBook()]')
+    g.tops.append('var vrreg: shared VRReg = shared VRReg()')
+    g.tops.append('var vrout: VROuter = VROuter()')
+    g.tops.append('var vrtitle: String = vrname(1)')
+    g.tops.append(f'func vrfirst(v: View[String]) -> View[String] {{\n    return v.slice(0, 2)\n}}')
+    g.tops.append(f'func vrshow(v: {vt}, f: func() -> Void) {{\n    f()\n    {read}\n}}')
+    g.tops.append(f'func vrouter(v: {vt}, f: func() -> Void) {{\n    vrshow(v, f)\n}}')
+    g.tops.append(f'func vrlook(v: {vt}, n: Int) {{\n    {read}\n    println("{{n}}")\n}}')
+    g.tops.append('func vrnop() {\n    println("nothing")\n}')
+
+    b = Body()
+    handle = {'global': 'vrg', 'gfield': 'vrlib.b', 'gelem': 'vrs[0]', 'ghandle': 'vrreg.b',
+              'lhandle': 'vrr.b', 'nested': 'vrout.inner.b', 'vparam': 'v[0]'}[reach]
+    if reach == 'lhandle':
+        b.line('val vrr: shared VRReg = shared VRReg()')
+    does = {('global', 'assign'): 'vrg = shared VRBook()',
+            ('gfield', 'assign'): 'vrlib.b = shared VRBook()',
+            ('gfield', 'whole'): 'vrlib = VRLib(shared VRBook())',
+            ('gelem', 'assign'): 'vrs[0] = shared VRBook()',
+            ('gelem', 'clear'): 'vrs.clear()',
+            ('ghandle', 'assign'): 'vrreg.b = shared VRBook()',
+            ('ghandle', 'method'): 'vrreg.reset()',
+            ('lhandle', 'method'): 'vrr.reset()',
+            ('nested', 'assign'): 'vrout.inner.b = shared VRBook()',
+            ('nested', 'whole'): 'vrout.inner = shared VRReg()',
+            ('vparam', 'assign'): 'vrs[0] = shared VRBook()',
+            ('vparam', 'clear'): 'vrs.clear()'}[(reach, change)]
+    if near == 'other':
+        # another place of the same kind; behind a handle, a place that
+        # holds no handle (two places behind references that hold a handle
+        # of one type are compared by that type, and may be one)
+        does = {'global': 'vrg2 = shared VRBook()', 'gfield': 'vrlib2.b = shared VRBook()',
+                'gelem': 'vrs2.clear()'}.get(reach, 'vrtitle = vrname(3)')
+    elif near == 'nop':
+        does = 'println("nothing")'
+    if reach != 'lhandle':
+        g.tops.append(f'func vrchg() {{\n    {does}\n}}')
+        g.tops.append(f'func vrchgn() -> Int {{\n    {does}\n    return 1\n}}')
+        g.tops.append(f'func vrcallee(v: {vt}) {{\n    vrchg()\n    {read}\n}}')
+        named, inner = 'vrchg', 'vrchg()'
+    else:
+        named, inner = None, does
+    through = handle
+    if near == 'valcopy':
+        b.line(f'val vrk = {handle}')
+        through = 'vrk'
+    take = {'list': f'{through}.items.view()', 'slice': f'{through}.items.view().slice(0, 2)',
+            'bytes': f'{through}.title.bytes()', 'made': f'vrfirst({through}.items.view())'}[view]
+    lam = f'func() {{\n    {inner}\n}}'
+    given = named if route in ('named', 'handed') and named else lam
+    if reach == 'vparam':
+        # the view is taken in a function that has a view of the list
+        g.tops.append(f'func vrvp(v: View[shared VRBook], f: func() -> Void) {{\n'
+                      f'    vrshow({take}, f)\n}}')
+        if route == 'bound':
+            b.line(f'val vrf = {lam}')
+            given = 'vrf'
+        if near == 'after':
+            b.line('vrvp(vrs.view(), vrnop)')
+            b.line(inner)
+        else:
+            b.line(f'vrvp(vrs.view(), {given})')
+    elif near == 'after':
+        b.line(f'vrshow({take}, vrnop)')
+        b.line(inner)
+    elif near == 'receiver':
+        if route == 'bound':
+            b.line(f'val vrf = {lam}')
+            given = 'vrf'
+        b.line(f'{through}.flush({given})')
+    elif route == 'bound':
+        b.line(f'val vrf = {lam}')
+        b.line(f'vrshow({take}, vrf)')
+    elif route == 'callee':
+        b.line(f'vrcallee({take})')
+    elif route == 'later':
+        b.line(f'vrlook({take}, vrchgn())')
+    elif route == 'handed':
+        b.line(f'vrouter({take}, {given})')
+    else:
+        b.line(f'vrshow({take}, {given})')
+    b.line('println("{vrg.items.len()} {vrlib.b.items.len()} {vrs.len()} {vrreg.b.items.len()}")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    g.loop_stops = False
+    g.stale_only = False
+    return b
+
+
 def area_viewwrite(g):
     """A write through a view (#2403, #2404, #2405).
 
@@ -12578,6 +12764,7 @@ OWN['viewparam'] = area_viewparam
 OWN['fixedview'] = area_fixedview
 OWN['viewnames'] = area_viewnames
 OWN['vieworigin'] = area_vieworigin
+OWN['viewrepoint'] = area_viewrepoint
 OWN['viewglobal'] = area_viewglobal
 
 

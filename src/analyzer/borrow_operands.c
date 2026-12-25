@@ -3130,6 +3130,12 @@ typedef struct {
      * ended in one round is read, as it was, by the rounds after it. A
      * loop over a list reads its buffer anew at each round. */
     bool             round_copied;
+    /* The operand is a view of a list, an array or a String that lies
+     * behind a `shared` handle (#2674): `path` is that handle, the one
+     * nearest to what the view is of, held as the handle itself is when it
+     * is the operand. A view retains nothing, so the object lives for as
+     * long as the place the handle was read out of keeps it. */
+    const Iron_Node *view_through;
 } Hold;
 
 static bool is_shared_local(const Operands *c, const Path *p) {
@@ -3345,7 +3351,7 @@ static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
     if (ch->kind == IRON_OPW_ALL) return true;
     /* Stated beside the changes they stand for. */
     if (ch->kind == IRON_OPW_CALLS || ch->kind == IRON_OPW_BLOCKS) return false;
-    if (ch->kind == IRON_OPW_GLOBALS) return is_mutable_global(p);
+    if (ch->kind == IRON_OPW_GLOBALS) return is_mutable_global(p) || (h->view_through && p->cut);
     if (ch->kind == IRON_OPW_UNKNOWN)
         return is_mutable_global(p) || is_shared_local(c, p) || p->cut ||
                (p->alias >= 0 && !is_constant_global(p));
@@ -3370,6 +3376,18 @@ static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
     /* Past the steps that are kept a path may cross a handle to anything:
      * it meets every change made through a reference or to a variable
      * that others can reach, and a cut change meets every such place. */
+    if (p->cut && h->view_through && !q->cut) {
+        /* The handle lies in a list this function has a view of and
+         * cannot name (hold_of): any place others can reach may be that
+         * list or hold it, unless a value of its type holds no such
+         * handle, which then ends none. */
+        const Iron_Type *changed = end_type(q);
+        const Iron_Type *held[32];
+        int held_count = 0;
+        if (changed && !type_holds(changed, strip_null(expr_type(h->view_through)), true, held,
+                                   &held_count))
+            return false;
+    }
     if (p->cut) return q->cut || q->indirect || q->alias >= 0;
     if (q->cut) return p->indirect || p->alias >= 0;
     if (p->alias < 0 || q->alias < 0 || (!p->indirect && !q->indirect)) return false;
@@ -3659,6 +3677,26 @@ static void report(Operands *c, const Iron_Node *op, const Hold *h, const Change
                  who[0] ? who : "this call", who[0] ? "`" : "", held, where);
     }
     const char *word = operation_word(op);
+    if (h->view_through) {
+        /* `held` is the handle; the view is the operand. */
+        char note[240];
+        if (own)
+            snprintf(msg, sizeof(msg),
+                     "a view read through `%s` is given to this call, which changes `%s` while the view is in use",
+                     held, held);
+        else
+            snprintf(msg, sizeof(msg),
+                     "a view read through `%s` is taken for this %s, and `%s` is changed by a later operand before the %s uses the view",
+                     held, word, held, word);
+        snprintf(note, sizeof(note),
+                 "the view is taken here; what it reads lives only while `%s` keeps its object", held);
+        iron_borrow_violation_labeled(
+            c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, ch->at->span, msg, label,
+            h->expr->span, note,
+            own ? "bind the handle to a `val` before the call and take the view through that, or make the change after the call"
+                : "evaluate the later operand into a `val` before this statement");
+        return;
+    }
     if (own && h->expr == op)
         snprintf(msg, sizeof(msg),
                  "`%s` holds values whose `drop` or `copy` block changes it: an operation that ends or copies them would use it after the change",
@@ -3761,6 +3799,59 @@ static bool later_visit(Iron_Visitor *v, Iron_Node *n) {
     return !l->done;
 }
 
+/* A view written as an operand (`gx.items.view()`, `lib.b.title.bytes()`,
+ * a slice of one) of something that lies behind a `shared` handle: the
+ * handle nearest to what the view is of, as it is written. NULL for any
+ * other operand, for a view of something behind no such handle, and for a
+ * view whose source is not followed.
+ *
+ * A view is a pointer and a length: it retains nothing. The list it reads
+ * lives in the object, and the object lives while the place the handle was
+ * read out of keeps it. A function that runs before the view is last read
+ * and points that place elsewhere, replaces a value around it or removes
+ * the element that holds it ends the object under the view (#2674). That
+ * is what happens to a handle that is itself the operand (`hold(gx, f)`
+ * lends `gx` until the call returns), so the view is held as that handle
+ * is, by the same comparison. A view bound to a name through a handle is
+ * E0370 on every build: an operand is the one place such a view is
+ * written. */
+static bool map_get_lends(const Iron_MethodCallExpr *mc);
+static bool list_get(const Iron_MethodCallExpr *mc);
+
+static const Iron_Node *view_through_handle(const Iron_Node *e) {
+    const Iron_Type *vt = is_expression(e) ? expr_type(e) : NULL;
+    if (!vt || vt->kind != IRON_TYPE_VIEW) return NULL;
+    const Iron_Node *n = iron_borrow_view_source(e);
+    for (int steps = 0; n && steps < 64; steps++) {
+        const Iron_Type *t = is_expression(n) ? strip_null(expr_type(n)) : NULL;
+        if (!t || t->kind == IRON_TYPE_VIEW) return NULL;
+        if (n->kind == IRON_NODE_METHOD_CALL) {
+            /* `xs.get(i)` reads the element `xs[i]` reads, and so does the
+             * `get` of a map that lends the value where the table keeps
+             * it. The result of any other call, the `get` of a map that
+             * hands out a copy among them, is a temporary of the statement:
+             * it keeps what it holds until the operation has run. */
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+            if (!list_get(mc) && !map_get_lends(mc)) return NULL;
+            if (t->kind == IRON_TYPE_RC) return n;
+            n = mc->object;
+            continue;
+        }
+        if (t->kind == IRON_TYPE_RC) return n->kind == IRON_NODE_CALL ? NULL : n;
+        if (n->kind == IRON_NODE_FIELD_ACCESS) {
+            n = ((const Iron_FieldAccess *)n)->object;
+        } else if (n->kind == IRON_NODE_INDEX) {
+            n = ((const Iron_IndexExpr *)n)->object;
+        } else if (n->kind == IRON_NODE_UNARY &&
+                   ((const Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
+            n = ((const Iron_UnaryExpr *)n)->operand;
+        } else {
+            return NULL;
+        }
+    }
+    return NULL;
+}
+
 /* How the operand `e` is held while the operands after it are evaluated. */
 /* `lent`: the value is given to a call that is about to run. One that
  * holds a `StringBuilder` and owns nothing else (the builder, an object
@@ -3783,6 +3874,28 @@ static Hold hold_of(Operands *c, const Iron_BorrowSummaries *table, const Iron_N
     if (e->kind == IRON_NODE_UNARY &&
         ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
         by_address = true;
+    const Iron_Node *through = by_address ? NULL : view_through_handle(e);
+    if (through) {
+        /* What a temporary holds (the result of a call) lives for the
+         * statement: hold_of() says so for the handle. */
+        Hold of = hold_of(c, table, through, false, lent);
+        if (of.how != HELD_VALUE) return h;
+        h.how = HELD_VALUE;
+        h.path = of.path;
+        h.view_through = through;
+        /* The handle is an element of a view, or lies in one, that has no
+         * list this function can name (a view parameter, a `var` view
+         * that was assigned): the list is the caller's, a place any
+         * reference may reach, and not the storage of the view variable
+         * the path starts at. */
+        const Iron_Type *root = strip_null(h.path.depth > 0 ? h.path.types[0] : h.path.type);
+        if (root && root->kind == IRON_TYPE_VIEW) {
+            h.path.cut = true;
+            h.path.indirect = true;
+            h.path.alias = 0;
+        }
+        return h;
+    }
     if (e->kind != IRON_NODE_IDENT && e->kind != IRON_NODE_FIELD_ACCESS &&
         e->kind != IRON_NODE_INDEX && e->kind != IRON_NODE_METHOD_CALL &&
         e->kind != IRON_NODE_UNARY)

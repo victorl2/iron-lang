@@ -4884,6 +4884,21 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=vieworigin;PF_BORROW_MEMCHECK=1")
     endif()
+    # A view written as an operand, of a list or a String in an object
+    # behind a `shared` handle, read after the place the handle was read
+    # out of was changed (#2674): the handle in a global, a field, an
+    # element or behind other handles; the place assigned, the value
+    # around it replaced, the list emptied; by a function given by name, a
+    # lambda, the callee itself, a later operand. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewrepoint
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewrepoint 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewrepoint_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewrepoint PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewrepoint;PF_BORROW_MEMCHECK=1")
+    endif()
     # A write through a view (#2403, #2404, #2405): a view of a part of an
     # element read after the part or the element was assigned through a
     # writable view of the list is E0370 on every build, a write through a

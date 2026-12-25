@@ -1,0 +1,28 @@
+-- B3 (#2674): a view written as an operand, of a list or a String behind a
+-- `shared` handle, is read after the place the handle was read out of was
+-- changed: the object ends under the view.
+-- Here a method gives a view of a list behind its own field while it runs
+-- a function that calls the method which assigns the field.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var title: String
+    init() { self.items = [name(30), name(31)]  self.title = name(7) }
+    func flush(f: func() -> Void) { val v = self.items.view()  f()  println(v[1].upper()) }
+}
+func show(v: View[String], f: func() -> Void) {
+    f()
+    println(v[1].upper())
+}
+object Desk {
+    var b: shared Book
+    init() { self.b = shared Book() }
+    func print_with(f: func() -> Void) { show(self.b.items.view(), f) }
+    func swap() { self.b = shared Book() }
+}
+var gdesk: Desk = Desk()
+func swapdesk() { gdesk.swap() }
+//iron:borrow
+func main() {
+    gdesk.print_with(swapdesk)
+}

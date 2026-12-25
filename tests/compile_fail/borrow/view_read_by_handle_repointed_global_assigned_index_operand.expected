@@ -1,0 +1,1 @@
+error[E0377]: a view read through `gx` is taken for this subscript, and `gx` is changed by a later operand before the subscript uses the view

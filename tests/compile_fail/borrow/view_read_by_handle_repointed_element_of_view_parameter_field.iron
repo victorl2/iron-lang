@@ -1,0 +1,27 @@
+-- B3 (#2674): a view written as an operand, of a list or a String behind a
+-- `shared` handle, is read after the place the handle was read out of was
+-- changed: the object ends under the view.
+-- Here the handle is a field of an element of a view the function was
+-- given, and a lambda written at the caller assigns the field.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+}
+func show(v: View[String], f: func() -> Void) {
+    f()
+    println(v[1].upper())
+}
+var gbs: [shared Book] = [shared Book(), shared Book()]
+object Lib {
+    var b: shared Book
+    init(b: shared Book) { self.b = b }
+}
+var glibs: [Lib] = [Lib(shared Book())]
+func through_view(v: View[Lib], f: func() -> Void) {
+    show(v[0].b.items.view(), f)
+}
+//iron:borrow
+func main() {
+    through_view(glibs.view(), func() { glibs[0].b = shared Book() })
+}
