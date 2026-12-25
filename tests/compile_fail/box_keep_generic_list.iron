@@ -1,0 +1,16 @@
+// A generic object that keeps its parameter in a `Box[T]` (#2869): built
+// with a list for T, the box and the caller both owned the list, which was
+// freed twice. The instance is held to the rule of `self.f = t` (E0328).
+object Gen[T] {
+    var n: Int
+    var b: Box[T]
+    init(n: Int, t: T) {
+        self.n = n
+        self.b = Box[T](t)
+    }
+}
+
+func main() {
+    val g = Gen[[Int]](1, [1, 2, 3])
+    println("{g.n}")
+}

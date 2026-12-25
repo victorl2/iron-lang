@@ -1,6 +1,7 @@
 -- A concrete implementor sent on a channel of an interface type, or stored
 -- in a lock of one, is converted to the interface (it used to fail in the C
--- compiler).
+-- compiler). A lock keeps what it is built from: an interface value that
+-- has an owner is copied with copy(), not implicitly (#2869).
 interface Shape { readonly func area() -> Int }
 object Sq impl Shape {
     val s: Int
@@ -12,8 +13,7 @@ func main() {
     ch.send(Sq(3, "a square with a long heap allocated name"))
     val got = ch.recv()
     println("{got.area()}")
-    val first: Shape = Sq(1, "one")
-    val mu = Mutex[Shape](first)
+    val mu = Mutex[Shape](Sq(1, "one"))
     val g = mu.lock()
     g.set(Sq(5, "another square with a long heap allocated name"))
     println("{g.get().copy().area()}")

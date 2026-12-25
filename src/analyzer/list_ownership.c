@@ -1085,6 +1085,24 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         }
         case IRON_NODE_CALL: {
             Iron_CallExpr *ce = (Iron_CallExpr *)n;
+            /* `Box(v)`, `Mutex(v)`, `RWLock(v)`, with type arguments or
+             * without: the container keeps the value it is built from.
+             * With type arguments the callee is not a name, and a list,
+             * an interface value or a nocopy value that had an owner was
+             * kept by both (#2869). */
+            if (ce->desugared && ce->desugared->kind == IRON_NODE_METHOD_CALL &&
+                ((Iron_MethodCallExpr *)ce->desugared)->is_ctor_desugar) {
+                Iron_MethodCallExpr *dm = (Iron_MethodCallExpr *)ce->desugared;
+                const char *tn = dm->object && dm->object->kind == IRON_NODE_IDENT
+                                 ? ((Iron_Ident *)dm->object)->name : NULL;
+                bool box = tn && strcmp(tn, "Box") == 0;
+                bool lock = tn && (strcmp(tn, "Mutex") == 0 || strcmp(tn, "RWLock") == 0);
+                if (box || lock) {
+                    for (int i = 0; i < ce->arg_count; i++)
+                        require_fresh(c, ce->args[i], box ? "storing it in a box" : "storing it in a lock");
+                    break;
+                }
+            }
             if (ce->callee && ce->callee->kind == IRON_NODE_IDENT) {
                 Iron_Ident *id = (Iron_Ident *)ce->callee;
                 if (id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE)

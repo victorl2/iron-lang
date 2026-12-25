@@ -1,0 +1,82 @@
+-- A generic object that keeps a `Box[T]` (#2869), for T a list, a String,
+-- an object with a `drop` block, another instance of a generic object
+-- holding a box, and an interface value. The value is stored as the rules
+-- accept it: a String and a copyable object as written (the box copies
+-- them), a list and an interface value with copy() or take(), and a box
+-- built where it is stored. `Mutex[T](v)` and `RWLock[T](v)` keep a
+-- copy the same way. Each drop runs once and nothing leaks.
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Sq impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) {
+        self.s = s
+        self.tag = "sq" + "{s}"
+    }
+    readonly func area() -> Int { return self.s * self.s }
+}
+
+object D {
+    var v: Int
+    var name: String
+    init(v: Int) {
+        self.v = v
+        self.name = "d" + "{v}"
+    }
+    drop { println("drop {self.name}") }
+}
+
+object GP[T] {
+    var n: Int
+    var b: Box[T]
+    init(n: Int, t: T) {
+        self.n = n
+        self.b = Box[T](t)
+    }
+}
+
+object GC[T] {
+    var n: Int
+    var b: Box[T]
+    init(n: Int, t: T) {
+        self.n = n
+        self.b = Box[T](t.copy())
+    }
+}
+
+object GT[T] {
+    var n: Int
+    var b: Box[T]
+    init(n: Int, var t: T) {
+        self.n = n
+        self.b = Box[T](t.take())
+    }
+}
+
+object GM[T] {
+    val b: Box[T]
+}
+
+func main() {
+    val a = GP[String](1, "s" + "{1}")
+    val b = GP[D](2, D(2))
+    val c = GC[[Int]](3, [1, 2, 3])
+    val d = GC[Shape](4, Sq(4))
+    val e = GC[D](5, D(5))
+    val f = GC[String](6, "s" + "{6}")
+    var xs = [7, 8, 9]
+    val g = GT[[Int]](7, xs)
+    val h = GM[GP[Int]](Box[GP[Int]](GP[Int](8, 8)))
+    val i = GM[GM[[Int]]](Box[GM[[Int]]](GM[[Int]](Box[[Int]]([9, 9]))))
+    val j = GM[GC[D]](Box[GC[D]](GC[D](10, D(10))))
+    val k = GM[Shape](Box[Shape](Sq(11)))
+    val ys = [1, 2]
+    val m = Mutex[[Int]](ys.copy())
+    val r = RWLock[[Int]](ys.copy())
+    val bx = Box[[Int]](ys.copy())
+    println("{a.n} {b.n} {c.n} {d.n} {e.n} {f.n} {g.n} {xs.len()} {ys.len()}")
+    println("{m.lock().get().len()}")
+}

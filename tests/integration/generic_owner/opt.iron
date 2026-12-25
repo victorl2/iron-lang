@@ -1,0 +1,75 @@
+-- A generic object that keeps a `T?` (#2869), for T a list, a String, an
+-- object with a `drop` block, another instance of the same generic object
+-- and an interface value, stored as written where the rules accept it and
+-- with copy() or take() where they do not. The values read back are the
+-- ones stored, each drop runs once and nothing leaks.
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Sq impl Shape {
+    var s: Int
+    var tag: String
+    init(s: Int) {
+        self.s = s
+        self.tag = "sq" + "{s}"
+    }
+    readonly func area() -> Int { return self.s * self.s }
+}
+
+object D {
+    var v: Int
+    var name: String
+    init(v: Int) {
+        self.v = v
+        self.name = "d" + "{v}"
+    }
+    drop { println("drop {self.name}") }
+}
+
+object GP[T] {
+    var n: Int
+    var o: T?
+    init(n: Int, t: T) {
+        self.n = n
+        self.o = t
+    }
+}
+
+object GC[T] {
+    var n: Int
+    var o: T?
+    init(n: Int, t: T) {
+        self.n = n
+        self.o = t.copy()
+    }
+}
+
+object GT[T] {
+    var n: Int
+    var o: T?
+    init(n: Int, var t: T) {
+        self.n = n
+        self.o = t.take()
+    }
+}
+
+func main() {
+    val a = GP[String](1, "s" + "{1}")
+    val b = GP[D](2, D(2))
+    val c = GC[[Int]](3, [1, 2, 3])
+    val d = GC[Shape](4, Sq(4))
+    val e = GP[GP[Int]](5, GP[Int](55, 5))
+    val f = GC[GC[[Int]]](6, GC[[Int]](66, [6, 6]))
+    var xs = [7, 8, 9]
+    val g = GT[[Int]](7, xs)
+    val h = GP[GP[D]](8, GP[D](88, D(8)))
+    if a.o != null { println(a.o) }
+    if b.o != null { println("{b.o.v}") }
+    if c.o != null { println("{c.o.len()}") }
+    if d.o != null { println("{d.o.area()}") }
+    if e.o != null { println("{e.o.n}") }
+    if f.o != null { println("{f.o.n}") }
+    if g.o != null { println("{g.o.len()} {xs.len()}") }
+    if h.o != null { println("{h.o.n}") }
+}

@@ -1,0 +1,16 @@
+// A generic object that keeps its parameter in a `Box[T]` (#2869): built
+// with another instance of itself for T, whose box makes it `nocopy`, the
+// outer box and the caller's temporary both freed the inner box (E0286).
+object Gen[T] {
+    var n: Int
+    var b: Box[T]
+    init(n: Int, t: T) {
+        self.n = n
+        self.b = Box[T](t)
+    }
+}
+
+func main() {
+    val g = Gen[Gen[Int]](1, Gen[Int](2, 3))
+    println("{g.n}")
+}

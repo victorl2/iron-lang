@@ -2487,6 +2487,21 @@ if(NOT WIN32)
             LABELS "integration;leak" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "reduce_start_memcheck (OK|SKIPPED)")
     endif()
+    # A generic object that keeps a `Box[T]`, a `T?`, a `[T]` or a field of
+    # type T (#2869), instantiated with a list, a String, an object with a
+    # `drop` block, another instance of a generic object and an interface
+    # value: every mode accepts the programs of tests/integration/generic_owner;
+    # each prints its expected output and runs clean and leaks nothing, in
+    # the default and the release build.
+    if(NOT WIN32)
+        add_test(
+            NAME test_generic_owner_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/generic_owner_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_generic_owner_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "generic_owner_memcheck (OK|SKIPPED)")
+    endif()
     # A `for` loop over a list of interface values whose round runs code
     # that assigns an element of the list (#2218): the variable is a copy of
     # the element, so the round reads a large implementor out of a slot of
