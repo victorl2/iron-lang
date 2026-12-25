@@ -3,6 +3,9 @@
 // is empty, and every intermediate accumulator is ended. Only a String was
 // handled; a list, a map or an object leaked each step, and over an empty
 // list the result and the initial value freed one buffer.
+// #2616: a temporary initial value is moved into the accumulator, so its
+// drop block runs once (`drop r0`, `drop e0` and `drop s0` each printed
+// twice before).
 interface Shape {
     func area() -> Int
 }

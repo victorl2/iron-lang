@@ -1005,16 +1005,14 @@ static bool emit_inline_list_hof(Iron_StrBuf *sb, int ind, IronLIR_Func *fn,
     emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
     iron_strbuf_appendf(sb, ";\n");
     /* The result is a value of its own, whatever its type: the accumulator
-     * starts as a copy of the initial value with its own owner (the
-     * initial value stays with the caller, also when the list is empty and
-     * the copy is the result), and each step ends the accumulator it
-     * replaces. That was done for String only (#862): a list, a map or an
-     * object that owns storage leaked every intermediate value, and over
-     * an empty list the result and the initial value freed one buffer
-     * (#1841). */
+     * starts as the initial value, which the lowering made the stage's own
+     * (a copy of a place, a temporary moved in: lower_list_stage_start,
+     * #2616), and each step ends the accumulator it replaces. That was
+     * done for String only (#862): a list, a map or an object that owns
+     * storage leaked every intermediate value, and over an empty list the
+     * result and the initial value freed one buffer (#1841). */
     char acc_lv[32];
     snprintf(acc_lv, sizeof(acc_lv), "%s", emit_vname(instr->id));
-    emit_copy_fixup_lvalue(sb, ind, ctx, at, acc_lv);
     emit_indent(sb, ind);
     iron_strbuf_appendf(sb, "{\n");
     emit_indent(sb, ind + 1);
@@ -10889,12 +10887,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             iron_strbuf_appendf(sb, ";\n");
                             /* The accumulator owns its value, as in the
                              * flat list's reduce (emit_inline_list_hof,
-                             * #1841): a copy of the initial value to start
-                             * with, and each step ends the one it replaces. */
+                             * #1841): the initial value, which the
+                             * lowering made the stage's own (#2616), and
+                             * each step ends the one it replaces. */
                             char sp_acc_lv[32];
                             snprintf(sp_acc_lv, sizeof(sp_acc_lv), "%s", emit_vname(instr->id));
                             bool sp_acc_lent = iron_type_lent_part(instr->type) != NULL;
-                            emit_copy_fixup_lvalue(sb, ind, ctx, instr->type, sp_acc_lv);
                             emit_indent(sb, ind);
                             iron_strbuf_appendf(sb, "{\n");
                             emit_indent(sb, ind + 1);

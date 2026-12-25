@@ -1,0 +1,168 @@
+drop 10 36
+drop 10 36
+drop 10 36
+drop 11 36
+got 13
+drop 13 36
+drop 10 36
+drop 10 36
+drop 10 36
+drop 11 36
+got 13
+drop 13 36
+field_of_temp: 5 drops, as the loop
+drop 1 35
+drop 2 35
+got 4
+drop 4 35
+drop 1 35
+drop 2 35
+drop 1 35
+drop 2 35
+got 4
+drop 4 35
+drop 1 35
+drop 2 35
+elem_of_list: 5 drops, as the loop
+drop 1 35
+drop 4 35
+drop 1 35
+got true false true true true
+drop 4 35
+drop 2 35
+drop 4 35
+drop 3 35
+drop 2 35
+drop 1 35
+drop 4 35
+drop 1 35
+got true false true true true
+drop 4 35
+drop 2 35
+drop 4 35
+drop 3 35
+drop 2 35
+opt_null: 8 drops, as the loop
+drop 7 35
+drop 7 35
+drop 8 35
+drop 8 35
+drop 9 35
+drop 8 35
+drop 11 36
+drop 9 35
+drop 8 35
+drop 7 35
+drop 10 36
+drop 8 35
+got 10 11 10 7
+drop 10 36
+drop 11 36
+drop 10 36
+drop 7 35
+drop 7 35
+drop 7 35
+drop 8 35
+drop 8 35
+drop 9 35
+drop 8 35
+drop 11 36
+drop 9 35
+drop 8 35
+drop 7 35
+drop 10 36
+drop 8 35
+got 10 11 10 7
+drop 10 36
+drop 11 36
+drop 10 36
+drop 7 35
+holder_field: 16 drops, as the loop
+drop 1 35
+drop 1 35
+drop 3 35
+drop 1 35
+u 2
+drop 2 35
+v 2
+drop 2 35
+w 2
+drop 2 35
+drop 2 35
+drop 3 35
+drop 2 35
+drop 2 35
+drop 1 35
+drop 1 35
+drop 3 35
+drop 1 35
+u 2
+drop 2 35
+v 2
+drop 2 35
+w 2
+drop 2 35
+drop 2 35
+drop 3 35
+drop 2 35
+drop 2 35
+enum_start: 11 drops, as the loop
+drop 1 35
+drop 2 35
+drop 4 35
+drop 2 35
+drop 3 35
+drop 4 35
+drop 6 35
+drop 4 35
+n 6 4
+drop 1 35
+drop 2 35
+drop 3 35
+drop 4 35
+n 6 4
+drop 4 35
+drop 6 35
+drop 2 35
+drop 4 35
+discarded: 8 drops, as the loop
+drop 3 35
+drop 4 35
+drop 4 35
+drop 5 35
+drop 4 35
+got 6 7
+drop 7 35
+drop 6 35
+drop 3 35
+drop 3 35
+drop 4 35
+drop 4 35
+drop 5 35
+drop 4 35
+got 6 7
+drop 7 35
+drop 6 35
+drop 3 35
+param_and_return: 8 drops, as the loop
+drop 1 35
+drop 5 35
+drop 2 35
+drop 3 35
+drop 11 36
+drop 12 36
+got 11 5 14
+drop 14 36
+drop 5 35
+drop 11 36
+drop 1 35
+drop 5 35
+drop 2 35
+drop 3 35
+drop 11 36
+drop 12 36
+got 11 5 14
+drop 14 36
+drop 5 35
+drop 11 36
+chain: 9 drops, as the loop

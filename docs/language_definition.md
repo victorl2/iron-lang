@@ -11067,7 +11067,10 @@ accumulator it replaces, so its type must be one that can be copied: an
 accumulator that is or holds a `nocopy` value (a `Mutex`, an `RWLock`, a
 `Channel`, a `nocopy` object, a list of them) is `E0286`. Fold into a
 value that can be copied and build the `nocopy` value from the
-result. `map` cannot
+result.<!-- unreleased --> A temporary init (a call, a constructor, a
+literal) is not copied: it becomes the accumulator, as in
+`var acc = init`, so its `drop` block runs once, when the first step
+replaces it or, over an empty list, where the result ends.<!-- /unreleased --> `map` cannot
 produce tuples (a list cannot hold them, E0202). A chain of these calls may be fused into one loop (section
 9.3.2); that never changes what the program does.
 

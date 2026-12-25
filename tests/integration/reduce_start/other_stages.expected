@@ -1,0 +1,64 @@
+drop 1
+drop 2
+map 2
+drop 10
+drop 20
+drop 1
+drop 2
+map 2
+drop 10
+drop 20
+map: 4 drops, as the loop
+drop 1
+drop 2
+filter 1
+drop 2
+drop 1
+drop 2
+filter 1
+drop 2
+filter: 3 drops, as the loop
+see 1
+see 2
+drop 1
+drop 2
+see 1
+see 2
+drop 1
+drop 2
+forEach: 2 drops, as the loop
+drop 100
+drop 101
+drop 1
+drop 2
+reduce 103
+drop 103
+drop 100
+drop 101
+drop 1
+drop 2
+reduce 103
+drop 103
+reduce of a temporary list: 5 drops, as the loop
+drop 200
+drop 202
+map reduce 206
+drop 206
+drop 200
+drop 202
+map reduce 206
+drop 206
+map then reduce: 3 drops, as the loop
+drop 300
+drop 301
+drop 303
+drop 304
+reduce reduce 306
+drop 306
+drop 300
+drop 301
+drop 303
+drop 304
+reduce reduce 306
+drop 306
+reduce of a reduce: 5 drops, as the loop

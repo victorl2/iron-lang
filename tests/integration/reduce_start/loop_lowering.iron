@@ -1,0 +1,162 @@
+-- A reduce lowered as the loop it stands for (a list another name can
+-- reach whose element has a drop block, #2390) and the same over a list
+-- of the function's own, which the emitter's loop runs: the start value is
+-- taken over the same way in both (#2616). A temporary, a call, a place,
+-- a list read from a place, and (over the local list) a reduce given
+-- another reduce's result.
+var drops = 0
+
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop {
+        drops = drops + 1
+        println("drop {self.n}")
+    }
+}
+
+var g: [Res] = []
+
+func accr(a: Res, r: Res) -> Res { return Res(a.n + r.n) }
+func accl(a: [Res], r: Res) -> [Res] {
+    var b: [Res] = []
+    b.push(Res(a.len() * 10 + r.n))
+    return b
+}
+func mk(i: Int) -> Res { return Res(i) }
+
+func count(f: func() -> Void) -> Int {
+    val before = drops
+    f()
+    return drops - before
+}
+
+func check(name: String, stage: Int, looped: Int) {
+    if stage == looped {
+        println("{name}: {stage} drops, as the loop")
+    } else {
+        println("{name}: {stage} drops, the loop {looped}: MISMATCH")
+    }
+}
+
+func stage_global_temp() {
+    val u = g.reduce(Res(1000), accr)
+    println("got {u.n}")
+}
+func stage_global_call() {
+    val u = g.reduce(mk(1100), accr)
+    println("got {u.n}")
+}
+func stage_global_place() {
+    val start = Res(1200)
+    val u = g.reduce(start, accr)
+    println("got {u.n} {start.n}")
+}
+func stage_global_list() {
+    val start = [Res(1300)]
+    val u = g.reduce(start, accl)
+    println("got {u.len()} {start.len()}")
+}
+
+func stage_local_temp() {
+    val local = [Res(1), Res(2)]
+    val u = local.reduce(Res(1000), accr)
+    println("got {u.n}")
+}
+func stage_local_call() {
+    val local = [Res(1), Res(2)]
+    val u = local.reduce(mk(1100), accr)
+    println("got {u.n}")
+}
+func stage_local_place() {
+    val local = [Res(1), Res(2)]
+    val start = Res(1200)
+    val u = local.reduce(start, accr)
+    println("got {u.n} {start.n}")
+}
+func stage_local_list() {
+    val local = [Res(1), Res(2)]
+    val start = [Res(1300)]
+    val u = local.reduce(start, accl)
+    println("got {u.len()} {start.len()}")
+}
+func stage_local_nested() {
+    val local = [Res(1), Res(2)]
+    val u = local.reduce(local.reduce(Res(1400), accr), accr)
+    println("got {u.n}")
+}
+
+func loop_global_temp() {
+    var u = Res(1000)
+    for r in g { u = accr(u, r) }
+    println("got {u.n}")
+}
+func loop_global_call() {
+    var u = mk(1100)
+    for r in g { u = accr(u, r) }
+    println("got {u.n}")
+}
+func loop_global_place() {
+    val start = Res(1200)
+    var u = start
+    for r in g { u = accr(u, r) }
+    println("got {u.n} {start.n}")
+}
+func loop_global_list() {
+    val start = [Res(1300)]
+    var u = start.copy()
+    for r in g { u = accl(u, r) }
+    println("got {u.len()} {start.len()}")
+}
+
+func loop_local_temp() {
+    val local = [Res(1), Res(2)]
+    var u = Res(1000)
+    for r in local { u = accr(u, r) }
+    println("got {u.n}")
+}
+func loop_local_call() {
+    val local = [Res(1), Res(2)]
+    var u = mk(1100)
+    for r in local { u = accr(u, r) }
+    println("got {u.n}")
+}
+func loop_local_place() {
+    val local = [Res(1), Res(2)]
+    val start = Res(1200)
+    var u = start
+    for r in local { u = accr(u, r) }
+    println("got {u.n} {start.n}")
+}
+func loop_local_list() {
+    val local = [Res(1), Res(2)]
+    val start = [Res(1300)]
+    var u = start.copy()
+    for r in local { u = accl(u, r) }
+    println("got {u.len()} {start.len()}")
+}
+func inner_local(local: [Res]) -> Res {
+    var u = Res(1400)
+    for r in local { u = accr(u, r) }
+    return u
+}
+func loop_local_nested() {
+    val local = [Res(1), Res(2)]
+    var u = inner_local(local)
+    for r in local { u = accr(u, r) }
+    println("got {u.n}")
+}
+
+func main() {
+    g.push(Res(1))
+    g.push(Res(2))
+    check("global temporary", count(stage_global_temp), count(loop_global_temp))
+    check("global call", count(stage_global_call), count(loop_global_call))
+    check("global place", count(stage_global_place), count(loop_global_place))
+    check("global list", count(stage_global_list), count(loop_global_list))
+    check("local temporary", count(stage_local_temp), count(loop_local_temp))
+    check("local call", count(stage_local_call), count(loop_local_call))
+    check("local place", count(stage_local_place), count(loop_local_place))
+    check("local list", count(stage_local_list), count(loop_local_list))
+    check("local nested", count(stage_local_nested), count(loop_local_nested))
+}
