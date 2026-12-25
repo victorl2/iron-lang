@@ -585,11 +585,16 @@ void   iron_lent_guard_object(const void *key, const void *addr, size_t size);
  * (and from the copies of those cells) to the key of the round, or ends
  * them where the round keeps no guard, as iron_lent_guard_span_next does
  * for the element itself. With IRON_LENT_CELL_NONE nothing is guarded: the
- * copy of a loop that does not guard its elements (#2136). */
+ * copy of a loop that does not guard its elements (#2136).
+ * IRON_LENT_CELL_SUBJECT is for the cell of the value a type match is lent
+ * (#2972): guarded as by the hold of an operation, and not recorded against
+ * a change (`<Iface>_lent_cells` leaves iron_lent_copy_guard out), as the
+ * bytes of a small variant are for such a hold. */
 #define IRON_LENT_CELL_OPERATION 0
 #define IRON_LENT_CELL_ROUND     1
 #define IRON_LENT_CELL_NONE      2
 #define IRON_LENT_CELL_LOOP      3
+#define IRON_LENT_CELL_SUBJECT   4
 void   iron_lent_guard_cell(const void *key, const void *addr, size_t size, int how,
                             const void *owner);
 void   iron_lent_guard_cells_next(const void *element, size_t size, const void *key);

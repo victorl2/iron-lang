@@ -8755,6 +8755,41 @@ assigns (`iface_elem_assigned`: no `_set` helper exists, and what takes
 an element out or moves one stops at the loop's pin). A loop over a
 temporary and over an unordered list keeps nothing.
 
+**A number written into an implementor (#2490).** The hold of a round, the
+copy a loop over an array takes and the hold of a value lent to a call do
+two things: they keep what the reader names alive, and they decide which
+bytes it reads (the element where it lies, or a copy of a cell). The passes
+that take them out asked only about the first, whether something may be
+released. A method that adds to a number of its receiver releases nothing,
+so without the hold a small implementor was read out of the variable and a
+large one where it lies, and the loop printed `4` or `104` by the size of
+the object. `iron_lir_prune_round_holds`, `iron_lir_prune_round_keeps` and
+`prune_match_holds` now ask a second question where the value is or holds
+an interface value: may an instruction, or a function it calls, write into
+the bytes of an implementor (`iron_lir_instr_writes_implementor`,
+`shared_change.h`)? The objects that are an implementor or lie in one are
+found once per module; a write to a global number, to an element of a list
+or to any other object keeps nothing, so a loop that adds up into a field
+of an object that implements no interface is what it was. For a round the
+question is asked only where some code lends an element of such a list by
+its address: only then can a method be running on it.
+An object, a tuple, an optional or an array that holds an interface value
+is kept in other ways, and each is taken out by the same two questions:
+the copy made for the callee's sake (`iron_lir_hold_lent_params`), and the
+keep of what the value owns for a call or for a round (`$lent_pin`,
+`$lent_pin_round`, `prune_iter_pins`).
+`tests/integration/iface_layout/round_matrix.py` holds the readers to one
+model in three layouts, `holder_matrix.py` those of a value that holds the
+interface value. Open: a large implementor with a `nocopy` part is read
+where it lies by a call and by a loop over an array (#2971).
+
+More keeps stay than before, and with them the record that stops a method
+which writes inside a list of a lent value (#2384). A `var` parameter
+given the receiver counted as such a write whatever the function did, so
+`add(xs[i], self)` with `func add(s: Shape, var q: Square) { q.s += ... }`
+stopped for a number. `emit_fn_change_scan` now looks at that function with
+the parameter for its receiver, as it did for a parameter given by value.
+
 **Across a library boundary (#2546).** A library and the program that
 links it are two builds, and each emits the struct and the helpers of a
 list that crosses between them. Everything above is decided per build
@@ -9221,6 +9256,20 @@ cell. Main has the first of these for a large implementor (#2576). So:
   code, and the record cannot tell it from an arm that reads the binding
   afterwards. That arm reads the object as it was, which the checker
   reports for a local subject only (#2584).
+  What it does have is the guard: a part with a `drop` block of an
+  implementor that lies in the bytes is not released there under the arm
+  (`iron_lent_guard`). The cell of a large one had none, so the block ran
+  under the arm, or under a call the binding was lent on to, where another
+  implementor was constructed (#2972). `<I>_lent_cells` is now written for
+  the subject too, with `IRON_LENT_CELL_SUBJECT`: the guard of the cell and
+  not the record. An implementor that is read where it is may hold an
+  interface value whose own implementor lies in another cell: `_lent_cells`
+  goes on into those with the same `how`, for an operation and a round as
+  well (`nested_matrix.py`; an object lent by value ran the `drop` block of
+  an inner implementor before the program stopped).
+  `tests/integration/iface_layout/match_matrix.py` compares
+  the two layouts; what the binding shows of such an implementor after a
+  change that releases nothing still differs between them (#2971).
 - A value that is wrapped at the call from an object of a concrete type
   has the same record, taken on the place the object was read from
   (#2572, below). An element of a list of

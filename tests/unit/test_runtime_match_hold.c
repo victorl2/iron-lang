@@ -859,6 +859,15 @@ void test_cell_guard_takes_the_kind_of_its_place(void) {
     IRON_LENT_UNGUARD(&copy);
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
 
+    /* The cell of the value a type match is lent (#2972): as an operation. */
+    iron_lent_guard_cell(&copy, &cell[1], sizeof(Val), IRON_LENT_CELL_SUBJECT, NULL);
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&cell[1], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_guard_hit_round());
+    TEST_ASSERT_TRUE(iron_lent_guarded_part(&cell[1].payload, sizeof(int64_t)));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&cell[0], sizeof(Val)));
+    IRON_LENT_UNGUARD(&copy);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+
     iron_lent_guard_cell(&copy, &cell[1], sizeof(Val), IRON_LENT_CELL_NONE, NULL);
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
     TEST_ASSERT_FALSE(iron_lent_guarded_in(&cell[1], sizeof(Val)));
