@@ -1,0 +1,96 @@
+// `heap v` and `shared v` of a value read from a place copy it into the
+// allocation (#2934): a nocopy part, held by value or through a list, a
+// map, a set, an enum payload, an optional or a tuple, cannot be copied
+// (E0286), and a list is copied or moved explicitly (E0328, as for
+// `shared`). Without the rule the place and the allocation each dropped
+// the nocopy object. One error on each marked line, in every mode.
+nocopy object Res {
+    val n: Int
+    drop { println("drop {self.n}") }
+}
+
+object Holder {
+    val r: Res
+}
+
+object Rack {
+    val rs: [Res]
+}
+
+object Table {
+    val m: Map[String, Res]
+}
+
+enum Slot { Empty, Full([Res]) }
+
+object Bay {
+    val s: Slot
+}
+
+enum One { None, Some(Res) }
+
+interface Tool {
+    readonly func use() -> Int
+}
+
+object Hammer impl Tool {
+    val r: Res
+    readonly func use() -> Int { return self.r.n }
+}
+
+func make_tool() -> Tool { return Hammer(Res(9)) }
+
+func from_parameter(h: Holder, rack: Rack) {
+    val a = heap h // E0286
+    free a
+    val b = heap rack // E0286
+    free b
+}
+
+func main() {
+    val r = Res(1)
+    val a = heap r // E0286
+    free a
+    val h = Holder(Res(2))
+    val b = heap h // E0286
+    free b
+    val rack = Rack([Res(3)])
+    val c = heap rack // E0286
+    free c
+    var m = Map[String, Res]()
+    m.put("a", Res(4))
+    val d = heap m // E0286
+    free d
+    val table = Table(m.take())
+    val e = heap table // E0286
+    free e
+    val bay = Bay(Slot.Full([Res(5)]))
+    val f = heap bay // E0286
+    free f
+    val rs = [Res(6)]
+    val g = heap rs // E0286
+    free g
+    val o: Res? = Res(7)
+    val i = heap o // E0286
+    free i
+    val one = One.Some(Res(8))
+    val j = heap one // E0286
+    free j
+    val t = (1, Res(10))
+    val k = heap t // E0286
+    free k
+    val tool = make_tool()
+    val l = heap tool // E0286
+    free l
+    val q = heap h.r // E0286
+    free q
+    val s = heap rack.rs // E0286
+    free s
+    val sh1 = shared rack // E0286
+    val sh2 = shared m // E0286
+    val sh3 = shared bay // E0286
+    val sh4 = shared table // E0286
+    val xs = ["a string long enough to live on the heap, certainly"]
+    val u = heap xs // E0328
+    free u
+}

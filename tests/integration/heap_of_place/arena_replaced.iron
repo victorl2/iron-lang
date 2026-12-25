@@ -1,0 +1,18 @@
+// `heap(in: a) v` copies `v` into the arena as `heap v` does (#2934). The
+// arena does not drop what it holds (6.6, allow_drop_skip), so the copy's
+// list is left to the end of the program; the allocation reads its own
+// copy after `v` was assigned. The compiler before the change read the
+// buffer the assignment freed.
+object Names {
+    val names: [String]
+}
+func put_in(a: Arena) -> Int {
+    var v = Names(["a string long enough to live on the heap, certainly"])
+    val k = heap(in: a, allow_drop_skip: true) v
+    v = Names(["x"])
+    return k.names[0].len() + v.names.len()
+}
+func main() {
+    val a = Arena(4096)
+    println("{put_in(a)}")
+}

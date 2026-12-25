@@ -1,0 +1,19 @@
+// `heap v` of an object that holds an enum whose payload is a list
+// (#2934): the allocation owns a copy of the payload.
+enum Slot { Empty, Full([String]) }
+object Holder {
+    val slot: Slot
+}
+func count(s: Slot) -> Int {
+    match s {
+        Slot.Empty -> { return 0 }
+        Slot.Full(xs) -> { return xs.len() }
+    }
+}
+func main() {
+    val v = Holder(Slot.Full(["an element long enough to live on the heap, certainly"]))
+    val k = heap v
+    println("{count(k.slot)} {count(v.slot)}")
+    free k
+    println("{count(v.slot)}")
+}

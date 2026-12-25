@@ -1,0 +1,8 @@
+// `heap s` of a String binding (#2934): the allocation owns its share of
+// the text, which `free` gives back.
+func main() {
+    val s = "a string long enough to live on the heap, certainly {7}"
+    val k = heap s
+    free k
+    println("ok {s.len()}")
+}

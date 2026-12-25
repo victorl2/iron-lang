@@ -1,0 +1,1 @@
+'r' is a nocopy Res; heap allocation would copy it

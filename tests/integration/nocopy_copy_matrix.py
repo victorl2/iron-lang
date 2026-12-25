@@ -236,6 +236,9 @@ WAYS = {
     'return_param': (VAL + '    val w = back(v)\n', 'back'),
     'return_global': ('    val w = get_global()\n', 'G get_global'),
     'shared': (VAL + '    val h = shared v\n', ''),
+    'heap': (VAL + '    val h = heap v\n    free h\n', ''),
+    'heap_field': ('    val w = Wrap(mkv(1))\n    val h = heap w.f\n    free h\n', 'Wrap'),
+    'heap_index': (LIST + '    val h = heap xs[0]\n    free h\n', ''),
     'destructure': ('    val t = (1, mkv(1))\n    val (a, b) = t\n', ''),
     'destructure_field': ('    val w = TWrap((1, mkv(1)))\n    val (a, b) = w.t\n', 'TWrap'),
     'destructure_temporary': ('    val (a, b) = mkt(1).t\n', 'TWrap mkt'),
@@ -272,7 +275,7 @@ DECLS = {
 }
 
 # Ways that put the value in a list: there is no list of tuples (E0202).
-IN_LIST = {'fill', 'fill_binding', 'list_get_copy', 'list_index_copy', 'list_for_copy', 'list_copy', 'list_filter',
+IN_LIST = {'heap_index', 'fill', 'fill_binding', 'list_get_copy', 'list_index_copy', 'list_for_copy', 'list_copy', 'list_filter',
            'bind_index', 'bind_get', 'bind_for', 'push', 'array_literal', 'return_index', 'map_values'}
 
 
@@ -289,8 +292,6 @@ def unwritable(kind, way):
 
 # Cells an open issue holds: accepted, and the part is dropped twice.
 #   #2784  `return x` of a parameter or a global that is not a list place
-# (`heap v` is not a way here: it moves some kinds and shares the bytes of
-# others, #2934.)
 KNOWN = {}
 for _k in ('slot', 'wslot', 'optslot', 'farr'):
     KNOWN[(_k, 'return_param')] = 2784
@@ -303,6 +304,7 @@ MOVES = {
     'take_push': (VAL + '    var xs: [T] = []\n    xs.push(v.take())\n', ''),
     'take_field': (VAL + '    val w = Wrap(v.take())\n', 'Wrap'),
     'take_reassign': ('    var v: T = mkv(1)\n    val w = v.take()\n    v = mkv(2)\n', ''),
+    'take_heap': (VAL + '    val h = heap v.take()\n    free h\n', ''),
     'take_lock': (VAL + '    val mu: Mutex[T] = Mutex(v.take())\n', ''),
     'take_in_loop': ('    var v: T = mkv(1)\n    var xs: [T] = []\n    for i in range(2) {\n'
                      '        xs.push(v.take())\n        v = mkv(i + 5)\n    }\n', ''),
@@ -311,7 +313,8 @@ MOVES = {
 }
 MOVE_KINDS = ('holder', 'desk', 'slot', 'wslot', 'optslot', 'farr', 'keeper')
 # (no enum payload of an optional type is written here)
-MOVE_SKIP = {('optslot', 'match_fresh')}
+# (`heap` of an interface value does not build, with or without the move: #2939)
+MOVE_SKIP = {('optslot', 'match_fresh'), ('keeper', 'take_heap')}
 
 # The explicit copies a value that can be copied is given.
 CONTROL_WAYS = ('mutex_get', 'read_get', 'write_get', 'mutex_get_copy', 'read_get_copy',
@@ -319,11 +322,12 @@ CONTROL_WAYS = ('mutex_get', 'read_get', 'write_get', 'mutex_get_copy', 'read_ge
                 'opt_copy', 'tuple_copy', 'list_get_copy', 'list_index_copy', 'list_for_copy',
                 'map_get_copy', 'map_for_copy', 'list_copy', 'map_copy', 'map_values',
                 'map_get_or_copy', 'global_copy', 'global_mutex_get', 'global_lambda_copy',
-                'global_lambda_mutex_get')
+                'global_lambda_mutex_get', 'heap', 'heap_field', 'heap_index')
 # (an interface value is not copied by naming it: E0328 asks for copy())
 CONTROL_SKIP = {('label', 'mutex_get'), ('label', 'read_get'), ('label', 'write_get'),
                 ('label', 'mutex_get_generic'), ('label', 'global_mutex_get'),
-                ('label', 'global_lambda_mutex_get')}
+                ('label', 'global_lambda_mutex_get'),
+                ('label', 'heap'), ('label', 'heap_field'), ('label', 'heap_index')}
 
 
 def program(kinds, kind, way):

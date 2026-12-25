@@ -1,0 +1,10 @@
+// `heap o` of an optional object that holds a list (#2934).
+object Names {
+    val names: [String]
+}
+func main() {
+    val o: Names? = Names(["a string long enough to live on the heap, certainly"])
+    val k = heap o
+    free k
+    println("ok")
+}

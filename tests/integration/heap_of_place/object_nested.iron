@@ -1,0 +1,35 @@
+// `heap v` of an object that holds an object with a list and a String,
+// and a map (#2934), and `heap v.inner` of a field: each allocation
+// owns a copy in depth.
+object Inner {
+    var xs: [String]
+    val name: String
+    init(xs: [String], name: String) {
+        self.xs = xs.copy()
+        self.name = name
+    }
+}
+object Outer {
+    var inner: Inner
+    val tags: Map[String, Int]
+    val n: Int
+    init(inner: Inner, tags: Map[String, Int], n: Int) {
+        self.inner = inner.copy()
+        self.tags = tags.copy()
+        self.n = n
+    }
+}
+func main() {
+    var tags = Map[String, Int]()
+    tags.put("a tag long enough to live on the heap, certainly", 1)
+    val v = Outer(Inner(["an element long enough to live on the heap, certainly"], "a name long enough to live on the heap, certainly"), tags.take(), 3)
+    var k = heap v
+    k.inner.xs.push("pushed into the copy only, long enough for the heap")
+    println("{k.inner.xs.len()} {v.inner.xs.len()} {k.tags.len()} {v.inner.name.len()}")
+    free k
+    println("{v.inner.xs[0].len()} {v.n}")
+    val f = heap v.inner
+    println("{f.xs.len()} {f.name.len()}")
+    free f
+    println("{v.inner.xs.len()}")
+}

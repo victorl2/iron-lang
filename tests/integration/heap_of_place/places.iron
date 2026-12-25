@@ -1,0 +1,33 @@
+// `heap` of a field, of an element of a list, of a parameter and of
+// another heap value (#2934): each allocation owns a copy, dropped once
+// by `free`; the place keeps its own.
+object Names {
+    val names: [String]
+    drop { println("drop {self.names.len()}") }
+}
+object Box2 {
+    val a: Names
+}
+func keep(v: Names) -> Int {
+    val k = heap v
+    val n = k.names.len()
+    free k
+    return n
+}
+func main() {
+    val w = Box2(Names(["a string long enough to live on the heap, certainly"]))
+    val k = heap w.a
+    println("field {k.names.len()}")
+    free k
+    val ws = [Names(["one string long enough to live on the heap, certainly", "two"])]
+    val e = heap ws[0]
+    println("element {e.names.len()}")
+    free e
+    println("param {keep(w.a)}")
+    val h = heap Names(["three string long enough to live on the heap, certainly", "x", "y"])
+    val hh = heap h
+    free h
+    println("heap of heap {hh.names.len()}")
+    free hh
+    println("end {w.a.names.len()} {ws[0].names.len()}")
+}

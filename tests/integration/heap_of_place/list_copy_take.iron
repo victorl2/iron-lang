@@ -1,0 +1,12 @@
+// `heap xs.copy()` and `heap xs.take()` of a list (#2934; `heap xs` is
+// E0328, as `shared xs` is). `free` drops the list it gives back the
+// cell of (#2394).
+func main() {
+    var xs = ["an element long enough to live on the heap, certainly"]
+    val a = heap xs.copy()
+    println("{a.len()} {xs.len()}")
+    free a
+    val b = heap xs.take()
+    println("{b.len()} {xs.len()}")
+    free b
+}

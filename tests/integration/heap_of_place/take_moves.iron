@@ -1,0 +1,11 @@
+// `heap v.take()` moves the local into the allocation (6.8.1): nothing
+// is copied, and `v` cannot be used afterwards (E0337).
+object Names {
+    val names: [String]
+}
+func main() {
+    val v = Names(["a string long enough to live on the heap, certainly"])
+    val k = heap v.take()
+    println("{k.names.len()}")
+    free k
+}

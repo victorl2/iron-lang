@@ -1,0 +1,11 @@
+// `heap m` of a map binding (#2934): the allocation owns a copy of the
+// table.
+func main() {
+    var m = Map[String, [String]]()
+    m.put("key long enough to live on the heap, certainly", ["value long enough to live on the heap, certainly"])
+    var k = heap m
+    k.put("another key long enough to live on the heap", ["x"])
+    println("{k.len()} {m.len()}")
+    free k
+    for (key, vals) in m { println("{key.len()} {vals.len()}") }
+}

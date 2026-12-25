@@ -1098,10 +1098,28 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             if ((int)((Iron_UnaryExpr *)n)->op == IRON_TOK_TRY)
                 require_fresh(c, ((Iron_UnaryExpr *)n)->operand, "try");
             break;
-        case IRON_NODE_HEAP:
-            if (!iron_report_lent_use(c->arena, c->diags, ((Iron_HeapExpr *)n)->inner, "storing it on the heap", "copy"))
-                require_fresh_interface(c, ((Iron_HeapExpr *)n)->inner);
+        /* `heap v` copies a value read from a place into the allocation,
+         * as `shared v` does (6.3): a nocopy part cannot be copied, and a
+         * list or an interface value is copied or moved explicitly
+         * (`heap xs.copy()`, `heap xs.take()`, #2934). */
+        case IRON_NODE_HEAP: {
+            Iron_Node *inner = ((Iron_HeapExpr *)n)->inner;
+            if (!iron_report_lent_use(c->arena, c->diags, inner, "storing it on the heap", "copy"))
+                /* (a part kept in a list, a map or a set is copied with
+                 * its owner too: `kept`, as for `shared`, #2612) */
+                require_fresh_nocopy_part(c, inner, false, "heap allocation",
+                                          "construct the value inside the heap allocation, or move a local with take()",
+                                          true);
+            const Iron_Type *it = strip_nullable(node_type(inner));
+            /* (a list of nocopy values is reported above, once: copy()
+             * is no way out of it) */
+            if (it && it->kind == IRON_TYPE_ARRAY && is_dynamic_list(it)) {
+                if (c->nocopy_reported != inner) require_fresh_list_only(c, inner);
+            } else {
+                require_fresh_interface(c, inner);
+            }
             break;
+        }
         case IRON_NODE_RC:
             /* a lent parameter is reported as such; any other second owner
              * of a nocopy value is a refused copy */

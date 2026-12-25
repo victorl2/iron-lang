@@ -1,0 +1,5 @@
+drop 51
+a string long enough to live on the heap, certainly
+a second string, also long enough to live on the heap
+drop 51
+drop 53

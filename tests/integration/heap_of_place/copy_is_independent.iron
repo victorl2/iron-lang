@@ -1,0 +1,18 @@
+// `heap v` is a copy (#2934): its `copy` block runs once, a change of
+// either side is not seen by the other, and each is dropped once.
+object Names {
+    var names: [String]
+    init(names: [String]) { self.names = names.copy() }
+    copy { println("copy {self.names.len()}") }
+    drop { println("drop {self.names.len()}") }
+}
+func main() {
+    var v = Names(["a string long enough to live on the heap, certainly"])
+    var k = heap v
+    k.names.push("only in the copy, long enough to live on the heap")
+    v.names.push("only in v, long enough to live on the heap")
+    v.names.push("only in v again, long enough to live on the heap")
+    println("{k.names.len()} {v.names.len()}")
+    free k
+    println("{v.names.len()}")
+}
