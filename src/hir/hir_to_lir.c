@@ -9736,7 +9736,13 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         return lower_expr(ctx, expr->comptime.inner);
 
     case IRON_HIR_EXPR_HEAP: {
-        IronLIR_ValueId inner = lower_expr(ctx, expr->heap.inner);
+        IronHIR_Expr *value = expr->heap.inner;
+        IronLIR_ValueId inner = lower_expr(ctx, value);
+        /* The allocation owns a copy of a value read from a place, as a
+         * `shared` cell does: `heap v` gave it the bytes of `v`, whose
+         * lists and maps `v` and the allocation then both freed (#2934). */
+        if (value && value->type)
+            inner = copy_for_new_owner(ctx, value, inner, value->type, span);
         return iron_lir_heap_alloc(ctx->current_func, ctx->current_block,
                                     inner, expr->heap.auto_free, expr->heap.escapes,
                                     type, span)->id;
@@ -9762,7 +9768,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
      * arena allocs from the scope-exit drop stack — the arena owns the memory
      * and frees it in bulk at reset / arena-drop). */
     case IRON_HIR_EXPR_ARENA_ALLOC: {
-        IronLIR_ValueId inner = lower_expr(ctx, expr->arena_alloc.inner);
+        IronHIR_Expr *value = expr->arena_alloc.inner;
+        IronLIR_ValueId inner = lower_expr(ctx, value);
+        /* (a copy of a value read from a place, as for `heap`, #2934) */
+        if (value && value->type)
+            inner = copy_for_new_owner(ctx, value, inner, value->type, span);
         IronLIR_ValueId arena_val = IRON_LIR_VALUE_INVALID;
         if (expr->arena_alloc.arena) {
             arena_val = lower_expr(ctx, expr->arena_alloc.arena);
@@ -14528,6 +14538,23 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     case IRON_HIR_STMT_FREE: {
         IronLIR_ValueId val = lower_expr(ctx, stmt->free_stmt.value);
         if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
+            /* `free` drops the value before it gives back the cell. The
+             * emitter runs an object's drop; any other value that owns
+             * something (a list, a String, an enum, a tuple, an optional,
+             * an interface value) is read out of the cell, which checks
+             * that it is still live, and dropped here: the copy `heap v`
+             * makes was lost with the cell (#2934, #2394). */
+            Iron_Type *ft = stmt->free_stmt.value ? stmt->free_stmt.value->type : NULL;
+            IronLIR_GenSource gen_source = IRON_LIR_GEN_HEAP;
+            if (ft && ft->kind != IRON_TYPE_OBJECT && ft->kind != IRON_TYPE_ERROR &&
+                type_needs_drop(ft, ctx->program) &&
+                fat_handle_value_source(ctx, val, &gen_source)) {
+                IronLIR_ValueId v = iron_lir_ptr_load(ctx->current_func, ctx->current_block,
+                                                      val, gen_source, ft, span)->id;
+                IronLIR_ValueId tmp = emit_alloca_in_entry(ctx, ft, "__freed", span);
+                iron_lir_store(ctx->current_func, ctx->current_block, tmp, v, span);
+                emit_drop_glue_call(ctx, tmp, span);
+            }
             iron_lir_free(ctx->current_func, ctx->current_block, val, span);
         }
         break;

@@ -1,0 +1,21 @@
+// `heap v` of an object with an optional list and an optional String
+// (#2934).
+object Maybe {
+    val xs: [String]?
+    val s: String?
+}
+func count(xs: [String]?) -> Int {
+    if xs != null { return xs.len() }
+    return -1
+}
+func size(s: String?) -> Int {
+    if s != null { return s.len() }
+    return -1
+}
+func main() {
+    val v = Maybe(["an element long enough to live on the heap, certainly"], "a string long enough to live on the heap, certainly")
+    val k = heap v
+    println("{count(k.xs)} {count(v.xs)} {size(k.s)}")
+    free k
+    println("{count(v.xs)} {size(v.s)}")
+}

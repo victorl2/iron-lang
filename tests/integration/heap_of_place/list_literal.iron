@@ -1,0 +1,10 @@
+// `free` of a heap list drops the list before it gives back the cell
+// (#2394): the buffer and the strings in it were lost.
+func main() {
+    val h = heap [1, 2, 3]
+    println("{h.len()}")
+    free h
+    val s = heap ["a string long enough to live on the heap, certainly", "b"]
+    println("{s.len()}")
+    free s
+}

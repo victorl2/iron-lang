@@ -1,0 +1,16 @@
+// `heap v` of an object with a map field (#2934): the allocation owns a
+// copy of the table and of what it holds.
+object Index {
+    var m: Map[String, [String]]
+    init(m: Map[String, [String]]) { self.m = m.copy() }
+}
+func main() {
+    var m = Map[String, [String]]()
+    m.put("key long enough to live on the heap, certainly", ["value long enough to live on the heap, certainly"])
+    val v = Index(m.take())
+    var k = heap v
+    k.m.put("another key long enough to live on the heap", ["x"])
+    println("{k.m.len()} {v.m.len()}")
+    free k
+    for (key, vals) in v.m { println("{key.len()} {vals.len()}") }
+}

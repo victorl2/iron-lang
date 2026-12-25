@@ -1,0 +1,9 @@
+// `heap e` of an enum binding whose payload is a list (#2934): the
+// allocation owns a copy, which `free` drops.
+enum Slot { Empty, Full([String]) }
+func main() {
+    val e = Slot.Full(["an element long enough to live on the heap, certainly"])
+    val k = heap e
+    free k
+    println("ok")
+}

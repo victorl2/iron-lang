@@ -3872,6 +3872,20 @@ cannot be leaked (`E0214`). Freeing runs `drop`. Using a value after it was
 freed, including a second `free`, is caught at run time by a generation
 check and aborts the program with a "stale pointer dereference" message.
 
+<!-- unreleased -->
+Like a `shared` allocation (6.3), a `heap` allocation copies a value read
+from an existing binding, field or list element: `heap v` owns its own
+lists, strings and maps, and `v` keeps its own. A list or an interface
+value read from one is copied or moved explicitly (`heap xs.copy()`,
+`heap xs.take()`, `E0328` otherwise), and a local that is not used again
+can be moved instead of copied (`heap v.take()`, 6.8.1). A value that is
+or holds a `nocopy` part, by value or through a list, a map or a set,
+cannot be copied (`E0286`): construct it in the allocation. `free` drops
+the whole value it releases (an object's `drop` block and what its fields
+own, the elements of a list, the payload of an enum) before it gives the
+memory back.
+<!-- /unreleased -->
+
 ```iron
 object World {
     var seed: Int
@@ -3937,7 +3951,8 @@ explicitly first (`shared xs.copy()`, `shared s.copy()`, section 6.8).
 A local binding that is not used again can be moved instead
 (`shared xs.take()`, `shared s.take()`, 6.8.1).
 To share a `nocopy` object, construct it directly in the
-allocation with `shared T(args)`. Copying an existing one is `E0286`.
+allocation with `shared T(args)`. Copying an existing one is `E0286`.<!-- unreleased --> So is
+copying a value that holds one through a list, a map or a set.<!-- /unreleased -->
 
 `weak T` is a handle that does not keep the object alive. It is obtained
 with `handle.weak()` on a `shared` value or written as the constant

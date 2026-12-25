@@ -2444,6 +2444,19 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_match_view_for_memcheck (OK|SKIPPED)")
     endif()
+    # `heap v` of a value read from a place owns a copy, and `free` drops
+    # what the cell holds (#2934, #2394): the programs of
+    # tests/integration/heap_of_place, one for each kind of owner, print
+    # their expected output and run clean and leak nothing, in four builds.
+    if(NOT WIN32)
+        add_test(
+            NAME test_heap_of_place_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/heap_of_place_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_heap_of_place_memcheck PROPERTIES
+            LABELS "integration" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "heap_of_place_memcheck (OK|SKIPPED)")
+    endif()
     # An element of a list of interface values read on one side of a
     # library boundary (the variable of a `for` loop, the binding of an arm
     # of a type match, a value lent to a call) while the other side changes

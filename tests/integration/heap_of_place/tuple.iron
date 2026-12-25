@@ -1,0 +1,7 @@
+// `heap t` of a tuple that holds a list (#2934).
+func main() {
+    val t = (7, ["an element long enough to live on the heap, certainly"])
+    val k = heap t
+    free k
+    println("ok")
+}

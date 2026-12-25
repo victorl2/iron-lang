@@ -1,0 +1,14 @@
+// `heap v` of a local object that owns a list (#2934): the allocation
+// owns a copy, so `free k` and the end of `v` each free a buffer of
+// their own. The compiler before the change gave the allocation the
+// bytes of `v`, and the end of `main` read and freed the freed buffer.
+object Names {
+    val names: [String]
+}
+func main() {
+    val v = Names(["a string long enough to live on the heap, certainly"])
+    val k = heap v
+    println("{k.names.len()} {v.names.len()}")
+    free k
+    println("{v.names[0].len()}")
+}

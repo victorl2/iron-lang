@@ -1,0 +1,15 @@
+// `heap v` of a `var` local that is assigned afterwards (#2934): the
+// assignment frees the list `v` held, and the allocation still reads its
+// own copy. The compiler before the change read the freed buffer.
+object Names {
+    val names: [String]
+    drop { println("drop {self.names[0].len()}") }
+}
+func main() {
+    var v = Names(["a string long enough to live on the heap, certainly"])
+    val k = heap v
+    v = Names(["a second string, also long enough to live on the heap"])
+    println("{k.names[0]}")
+    println("{v.names[0]}")
+    free k
+}

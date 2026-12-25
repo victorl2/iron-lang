@@ -1,0 +1,16 @@
+// `heap v` of an object with a String field (#2934): the copy is changed
+// and freed while `v` keeps its own text.
+object Named {
+    var name: String
+    init(name: String) { self.name = name }
+}
+func main() {
+    val v = Named("a string long enough to live on the heap, certainly {40 + 2}")
+    var k = heap v
+    k.name = k.name + " changed"
+    println("{k.name.len()} {v.name.len()}")
+    free k
+    println("{v.name}")
+    val s = "another string long enough to live on the heap {7}"
+    println("{s.len()}")
+}

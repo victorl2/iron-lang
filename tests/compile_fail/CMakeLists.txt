@@ -67,6 +67,19 @@ if(NOT WIN32)
     )
     set_tests_properties(test_pub_setter_nocopy_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # `heap v` and `shared v` of a value read from a place copy it
+    # (#2934): a nocopy part, also one held through a list, a map, an enum
+    # payload, an optional or a tuple, is E0286, and `heap xs` of a list is
+    # E0328: the marked error on each marked line of heap_copy_shapes.iron
+    # and nothing else, in every mode.
+    add_test(
+        NAME test_heap_copy_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc heap_copy_shapes
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_heap_copy_positions PROPERTIES
+        LABELS "integration;compile-fail")
     # A view is not kept as the payload of an enum (#2615): the marked
     # error on each marked line of the view_enum_shapes* fixtures and
     # nothing else, in every mode.
