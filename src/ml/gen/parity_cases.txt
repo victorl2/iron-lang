@@ -131,6 +131,35 @@ mse_loss | mse_loss | self=f64[2,3].g target=f64[2,3] | backward
 cross_entropy | cross_entropy_loss | self=f64[3,4] target=x64[3] label_smoothing=0.1
 binary_cross_entropy_with_logits | binary_cross_entropy_with_logits | self=f64[4] target=p64[4]
 
+# cuDNN's own operators (#2811): kernels on CUDA only, so on the CPU both
+# sides raise the same error; on cuda:0 they run cuDNN, which the CUDA
+# package installs. Float32 where cuDNN's fused kernels take no Float64.
+cudnn_convolution | cudnn_convolution | self=f64[1,2,5,5].g weight=f64[3,2,3,3].g padding=[1,1] stride=[1,1] dilation=[1,1] groups=1 benchmark=false deterministic=true allow_tf32=false | backward
+cudnn_convolution_f32_tf32 | cudnn_convolution | self=f32[2,3,6,6] weight=f32[4,3,3,3] padding=[0,0] stride=[2,2] dilation=[1,1] groups=1 benchmark=false deterministic=true allow_tf32=true
+cudnn_convolution_f32_groups | cudnn_convolution | self=f32[1,4,5,5] weight=f32[4,2,3,3] padding=[1,1] stride=[1,1] dilation=[1,1] groups=2 benchmark=false deterministic=true allow_tf32=false
+cudnn_convolution_out | cudnn_convolution.out | self=f64[1,2,5,5] weight=f64[3,2,3,3] padding=[1,1] stride=[1,1] dilation=[1,1] groups=1 benchmark=false deterministic=true allow_tf32=false out=f64[1,3,5,5]
+cudnn_convolution_transpose | cudnn_convolution_transpose | self=f64[1,2,4,4] weight=f64[2,3,3,3] padding=[1,1] output_padding=[0,0] stride=[1,1] dilation=[1,1] groups=1 benchmark=false deterministic=true allow_tf32=false
+cudnn_convolution_transpose_out | cudnn_convolution_transpose.out | self=f64[1,2,4,4] weight=f64[2,3,3,3] padding=[0,0] output_padding=[1,1] stride=[2,2] dilation=[1,1] groups=1 benchmark=false deterministic=true allow_tf32=false out=f64[1,3,10,10]
+cudnn_convolution_relu | cudnn_convolution_relu | self=f32[1,2,5,5] weight=f32[3,2,3,3] bias=f32[3] stride=[1,1] padding=[1,1] dilation=[1,1] groups=1
+cudnn_convolution_relu_out | cudnn_convolution_relu.out | self=f32[1,2,5,5] weight=f32[3,2,3,3] bias=null stride=[1,1] padding=[0,0] dilation=[1,1] groups=1 out=f32[1,3,3,3]
+cudnn_convolution_add_relu | cudnn_convolution_add_relu | self=f32[1,2,5,5] weight=f32[3,2,3,3] z=f32[1,3,5,5] alpha=float:0.5 bias=f32[3] stride=[1,1] padding=[1,1] dilation=[1,1] groups=1
+cudnn_convolution_add_relu_out | cudnn_convolution_add_relu.out | self=f32[1,2,5,5] weight=f32[3,2,3,3] z=f32[1,3,3,3] alpha=null bias=null stride=[1,1] padding=[0,0] dilation=[1,1] groups=1 out=f32[1,3,3,3]
+cudnn_batch_norm_train | cudnn_batch_norm | input=f64[2,3,4,4] weight=p64[3] bias=f64[3] running_mean=f64[3] running_var=p64[3] training=true exponential_average_factor=0.1 epsilon=0.00001
+cudnn_batch_norm_eval | cudnn_batch_norm | input=f64[2,3,4,4] weight=p64[3] bias=f64[3] running_mean=f64[3] running_var=p64[3] training=false exponential_average_factor=0.1 epsilon=0.00001
+cudnn_batch_norm_out | cudnn_batch_norm.out | input=f32[2,3,4,4] weight=p32[3] bias=null running_mean=null running_var=null training=true exponential_average_factor=0.1 epsilon=0.00001 out0=f32[2,3,4,4] out1=f32[3] out2=f32[3] out3=f32[0]
+cudnn_batch_norm_backward | cudnn_batch_norm_backward | input=f64[2,3,4,4] grad_output=f64[2,3,4,4] weight=p64[3] running_mean=f64[3] running_var=p64[3] save_mean=f64[3] save_var=p64[3] epsilon=0.00001 reserveSpace=f64[0]
+cudnn_batch_norm_backward_out | cudnn_batch_norm_backward.out | input=f64[2,3,4,4] grad_output=f64[2,3,4,4] weight=p64[3] running_mean=null running_var=null save_mean=f64[3] save_var=p64[3] epsilon=0.00001 reserveSpace=f64[0] out0=f64[2,3,4,4] out1=f64[3] out2=f64[3]
+cudnn_affine_grid_generator | cudnn_affine_grid_generator | theta=f64[2,2,3] N=2 C=1 H=3 W=4
+cudnn_affine_grid_generator_out | cudnn_affine_grid_generator.out | theta=f64[1,2,3] N=1 C=2 H=2 W=5 out=f64[1,2,5,2]
+cudnn_affine_grid_generator_backward | cudnn_affine_grid_generator_backward | grad=f64[2,3,4,2] N=2 C=1 H=3 W=4
+cudnn_affine_grid_generator_backward_out | cudnn_affine_grid_generator_backward.out | grad=f64[1,2,5,2] N=1 C=2 H=2 W=5 out=f64[1,2,3]
+cudnn_grid_sampler | cudnn_grid_sampler | self=f64[1,2,4,4] grid=u64[1,3,3,2]
+cudnn_grid_sampler_out | cudnn_grid_sampler.out | self=f64[2,1,3,5] grid=f64[2,2,4,2] out=f64[2,1,2,4]
+cudnn_grid_sampler_backward | cudnn_grid_sampler_backward | self=f64[1,2,4,4] grid=u64[1,3,3,2] grad_output=f64[1,2,3,3]
+cudnn_grid_sampler_backward_out | cudnn_grid_sampler_backward.out | self=f64[1,2,4,4] grid=f64[1,3,3,2] grad_output=f64[1,2,3,3] out0=f64[1,2,4,4] out1=f64[1,3,3,2]
+cudnn_is_acceptable | cudnn_is_acceptable | self=f64[2,3]
+cudnn_is_acceptable_int | cudnn_is_acceptable | self=i64[2,3]
+
 # Linear algebra.
 linalg_inv | linalg_inv | A=p64[2,2]
 linalg_det | linalg_det | A=f64[3,3]
@@ -163,15 +192,12 @@ miopen_rnn_backward_error | miopen_rnn_backward | input=f64[2] weight=[f64[2]] w
 
 auto
 auto-skip empty* new_empty* empty_like* empty_strided* new_empty_strided*
-# Crash the process on CUDA in LibTorch 2.15 itself (the native side too):
-# range.out_ with the automatic arguments is a segfault, and
-# scaled_dot_product_attention loads cuDNN, whose engine libraries the
-# cu132 archive does not ship (the bridge turns cuDNN off, the native side
-# does not).
-auto-skip range.out_ scaled_dot_product_attention
+# Crashes the process on CUDA in LibTorch 2.15 itself (the native side
+# too): range.out_ with the automatic arguments is a segfault.
+auto-skip range.out_
 # Crash LibTorch 2.15 itself (both sides) with the automatic arguments:
 # batch_norm_backward and native_batch_norm_backward dereference the null
-# running statistics on the CPU; the cuDNN and MIOpen kernels need libraries
-# the packages do not ship.
+# running statistics on the CPU; the MIOpen kernels need libraries the
+# packages do not ship (ROCm). The cuDNN operators have hand cases above.
 auto-skip batch_norm_backward native_batch_norm_backward native_batch_norm_backward.out
-auto-skip cudnn_* miopen_*
+auto-skip miopen_*

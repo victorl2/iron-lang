@@ -171,9 +171,15 @@ export IRON_ML_PARITY_DEVICE
 # run path names the bridge only. Without this the 76 linalg cases fail on
 # cuda:0 with "Error in dlopen: libtorch_cuda_linalg.so" (#2451). The same
 # holds for ThreadSanitizer's dlopen.
+# LeakSanitizer reads gpu/lsan_libtorch.supp, as the GPU programs of
+# run_ml_tests.sh do: with cuDNN (#2811) the convolution cases leave
+# LibTorch's cache of cuDNN execution plans behind, reported as indirect
+# leaks in cudnn_frontend with no direct one (the file says why).
 iron_libs=${LD_LIBRARY_PATH:-}
 [ $ASAN = 1 ] || [ $TSAN = 1 ] && iron_libs="$L/lib${iron_libs:+:$iron_libs}"
-(cd / && LD_LIBRARY_PATH="$iron_libs" ASAN_OPTIONS=detect_leaks=1:protect_shadow_gap=0 "$WORK/parity") >"$WORK/iron.out" 2>"$WORK/iron.err"
+(cd / && LD_LIBRARY_PATH="$iron_libs" ASAN_OPTIONS=detect_leaks=1:protect_shadow_gap=0 \
+    LSAN_OPTIONS="suppressions=$HERE/../gpu/lsan_libtorch.supp:print_suppressions=0" \
+    "$WORK/parity") >"$WORK/iron.out" 2>"$WORK/iron.err"
 irc=$?
 (cd / && "$WORK/parity_ref") >"$WORK/ref.out" 2>"$WORK/ref.err"
 rrc=$?

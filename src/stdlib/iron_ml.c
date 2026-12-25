@@ -378,6 +378,8 @@ bool Iron_mlnative_cuda_work_started(void) { return iron_ml_cuda_work_started() 
 
 bool Iron_mlnative_cudnn_is_available(void) { return iron_ml_cudnn_is_available() != 0; }
 
+int64_t Iron_mlnative_cudnn_version(void) { return iron_ml_cudnn_version(); }
+
 Iron_MlStatusResult Iron_mlnative_set_deterministic_algorithms(bool on, bool warn_only) {
     char *message = NULL;
     IronMlStatus st = ABI_GATED(iron_ml_set_deterministic_algorithms(on ? 1 : 0, warn_only ? 1 : 0, &message));

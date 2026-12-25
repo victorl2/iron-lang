@@ -1,0 +1,334 @@
+// cudnn.iron -- cuDNN on cuda:0 (#2811), run by run_ml_tests.sh --gpu with
+// the CUDA package, which installs cuDNN, and compared with cudnn.out (the
+// lines that start with "measured" are left out of the comparison and
+// printed in the log).
+//
+// Every result is compared with the same computation on the CPU, as the
+// largest absolute difference over the largest absolute value of the CPU
+// result, within a bound the line names: 5e-5 with TF32 off, 5e-3 with
+// TF32 on (cuDNN's default, as LibTorch's; TF32 keeps 10 bits of a Float32
+// mantissa). The direct cudnn_* operators have no other kernel, so a value
+// from them means cuDNN itself ran; their bits against native C++ are the
+// parity test's (src/ml/gen/parity_cases.txt). The deterministic checks
+// compare bits.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("FAIL {e.to_string()}")
+        OS.exit(1)
+    }
+}
+
+func cpu() -> MlDevice {
+    return MlDevice.cpu()
+}
+
+func gpu() -> MlDevice {
+    return MlDevice.cuda(0)
+}
+
+func on_cpu(t: Tensor) -> Tensor {
+    return must(must(must(t.detach()).to(cpu())).to_dtype(MlDtype.Float32))
+}
+
+func on_gpu(t: Tensor) -> Tensor {
+    return must(t.to(gpu()))
+}
+
+// Largest absolute difference between a (any device) and b (CPU), over the
+// largest absolute value of b.
+func diff(a: Tensor, b: Tensor) -> Float {
+    val d = must(must(must(must(on_cpu(a).sub_tensor(on_cpu(b))).abs()).max()).item()).to_float()
+    val scale = must(must(must(on_cpu(b).abs()).max()).item()).to_float()
+    if scale == 0.0 {
+        return d
+    }
+    return d / scale
+}
+
+// The bits of every value of t, joined.
+func bits(t: Tensor) -> String {
+    var parts: [String] = []
+    match must(on_cpu(t).to_dtype(MlDtype.Float64)).to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                parts.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> parts.push("?")
+    }
+    return ",".join(parts)
+}
+
+func check(name: String, d: Float, bound: String) {
+    if d <= bound.to_float_or(0.0) {
+        println("ok   {name}: within {bound}")
+    } else {
+        println("FAIL {name}: over {bound}")
+    }
+    println("measured {name}: {d}")
+}
+
+func grad_of(t: Tensor) -> Tensor {
+    val g = t.grad()
+    if g != null {
+        return on_cpu(g)
+    }
+    println("FAIL no gradient")
+    OS.exit(1)
+    return t
+}
+
+func leaf(t: Tensor) -> Tensor {
+    return must(must(t.detach()).requires_grad_())
+}
+
+// Gradients of sum(out * out) with respect to xs.
+func grads(out: Tensor, xs: [Tensor]) -> [Tensor] {
+    val s = must(must(out.mul_tensor(out)).sum())
+    var r: [Tensor] = []
+    match Ml.grad([s], xs) {
+        MlResult.Ok(gs) -> {
+            for g in gs {
+                if g != null {
+                    r.push(on_cpu(g))
+                }
+            }
+        }
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return r
+}
+
+func randn(sizes: [Int]) -> Tensor {
+    return must(Ml.randn_with(sizes, MlTensorOptions.of(MlDtype.Float32, cpu())))
+}
+
+// Each operation once on the CPU and once on cuda:0 with TF32 as given.
+func compare_all(tf32: Bool) {
+    Ml.set_cudnn_allow_tf32(tf32)
+    var tag = "tf32 off"
+    var bound = "5e-5"
+    if tf32 {
+        tag = "tf32 on"
+        bound = "5e-3"
+    }
+    Ml.manual_seed(7)
+    val x = randn([8, 3, 32, 32])
+    val w = randn([16, 3, 3, 3])
+    val b = randn([16])
+
+    // Convolution: the ordinary operator, forward and both gradients.
+    val xc = leaf(x)
+    val wc = leaf(w)
+    val yc = must(Ml.conv2d(xc, wc))
+    val gc = grads(yc, [xc, wc])
+    val xg = leaf(on_gpu(x))
+    val wg = leaf(on_gpu(w))
+    val yg = must(Ml.conv2d(xg, wg))
+    val gg = grads(yg, [xg, wg])
+    check("conv2d forward, {tag}", diff(yg, yc), bound)
+    check("conv2d input gradient, {tag}", diff(gg[0], gc[0]), bound)
+    check("conv2d weight gradient, {tag}", diff(gg[1], gc[1]), bound)
+
+    // cuDNN's own convolutions, called directly.
+    check("cudnn_convolution, {tag}",
+          diff(must(Ml.cudnn_convolution(on_gpu(x), on_gpu(w), [0, 0], [1, 1], [1, 1], 1, false, true, tf32)), yc), bound)
+    check("cudnn_convolution benchmark, {tag}",
+          diff(must(Ml.cudnn_convolution(on_gpu(x), on_gpu(w), [1, 1], [2, 2], [1, 1], 1, true, false, tf32)),
+               must(Ml.conv2d_with(x, w, MlConv2dOpOptions(null, [2, 2], [1, 1], [1, 1], 1)))), bound)
+    val wt = randn([3, 5, 3, 3])
+    check("cudnn_convolution_transpose, {tag}",
+          diff(must(Ml.cudnn_convolution_transpose(on_gpu(x), on_gpu(wt), [0, 0], [0, 0], [1, 1], [1, 1], 1, false, true, tf32)),
+               must(Ml.conv_transpose2d_input(x, wt))), bound)
+    val conv_bias = must(Ml.conv2d_with(x, w, MlConv2dOpOptions(b, [1, 1], [1, 1], [1, 1], 1)))
+    check("cudnn_convolution_relu, {tag}",
+          diff(must(Ml.cudnn_convolution_relu(on_gpu(x), on_gpu(w), on_gpu(b), [1, 1], [1, 1], [1, 1], 1)),
+               must(conv_bias.relu())), bound)
+    val z = randn([8, 16, 32, 32])
+    val add_ref = must(must(conv_bias.add_tensor(must(z.mul_scalar(MlScalar.float(0.5))))).relu())
+    check("cudnn_convolution_add_relu, {tag}",
+          diff(must(Ml.cudnn_convolution_add_relu(on_gpu(x), on_gpu(w), on_gpu(z), MlScalar.float(0.5), on_gpu(b), [1, 1], [1, 1], [1, 1], 1)),
+               add_ref), bound)
+
+    // A convolution module: forward and its weight gradient.
+    val conv = must(MlConv2d.new(3, 16, [3, 3]))
+    val mc = must(conv.forward(x))
+    expect_ok(must(must(mc.mul_tensor(mc)).sum()).backward())
+    val mgc = grad_of(conv.parameters()[0])
+    expect_ok(conv.zero_grad())
+    expect_ok(conv.to(gpu()))
+    val mg = must(conv.forward(on_gpu(x)))
+    expect_ok(must(must(mg.mul_tensor(mg)).sum()).backward())
+    check("MlConv2d forward, {tag}", diff(mg, mc), bound)
+    check("MlConv2d weight gradient, {tag}", diff(grad_of(conv.parameters()[0]), mgc), bound)
+
+    // Batch norm in training mode: forward and input gradient, then cuDNN's
+    // own operator. The output is weighted before the loss: the sum of the
+    // squares of a normalized output is the same for every input, so its
+    // gradient would be zero.
+    val gamma = randn([16])
+    val bn_in = must(must(yc.detach()).contiguous())
+    val weights = randn([8, 16, 30, 30])
+    val bc = leaf(bn_in)
+    val bnc = must(Ml.batch_norm(bc, gamma, b, null, null, true, 0.1, 0.00001, true))
+    val bgc = grads(must(bnc.mul_tensor(weights)), [bc])
+    val bg = leaf(on_gpu(bn_in))
+    val bng = must(Ml.batch_norm(bg, on_gpu(gamma), on_gpu(b), null, null, true, 0.1, 0.00001, true))
+    val bgg = grads(must(bng.mul_tensor(on_gpu(weights))), [bg])
+    check("batch_norm forward, {tag}", diff(bng, bnc), bound)
+    check("batch_norm input gradient, {tag}", diff(bgg[0], bgc[0]), bound)
+    val (out4, m4, v4, r4) = must(Ml.cudnn_batch_norm(on_gpu(bn_in), on_gpu(gamma), on_gpu(b), null, null, true, 0.1, 0.00001))
+    check("cudnn_batch_norm, {tag}", diff(out4, bnc), bound)
+
+    // RNNs (cuDNN's RNN on a GPU): output, final state and the gradient of
+    // the first weight.
+    val seq = randn([20, 4, 8])
+    val lstm = must(MlLSTM.new_with(MlLSTMOptions(8, 32, 2, true, false, 0.0, true)))
+    val lc = must(lstm.forward(seq))
+    expect_ok(must(must(lc.output.mul_tensor(lc.output)).sum()).backward())
+    val lgc = grad_of(lstm.module().parameters()[0])
+    expect_ok(lstm.module().zero_grad())
+    expect_ok(lstm.module().to(gpu()))
+    val lg = must(lstm.forward(on_gpu(seq)))
+    expect_ok(must(must(lg.output.mul_tensor(lg.output)).sum()).backward())
+    check("MlLSTM output (2 layers, bidirectional), {tag}", diff(lg.output, lc.output), bound)
+    check("MlLSTM final cell state, {tag}", diff(lg.c, lc.c), bound)
+    check("MlLSTM weight gradient, {tag}", diff(grad_of(lstm.module().parameters()[0]), lgc), bound)
+
+    val gru = must(MlGRU.new_with(MlGRUOptions(8, 32, 1, true, false, 0.0, false)))
+    val gc2 = must(gru.forward(seq))
+    expect_ok(must(must(gc2.output.mul_tensor(gc2.output)).sum()).backward())
+    val ggc = grad_of(gru.module().parameters()[0])
+    expect_ok(gru.module().zero_grad())
+    expect_ok(gru.module().to(gpu()))
+    val gg2 = must(gru.forward(on_gpu(seq)))
+    expect_ok(must(must(gg2.output.mul_tensor(gg2.output)).sum()).backward())
+    check("MlGRU output, {tag}", diff(gg2.output, gc2.output), bound)
+    check("MlGRU weight gradient, {tag}", diff(grad_of(gru.module().parameters()[0]), ggc), bound)
+
+    val rnn = must(MlRNN.new(8, 32))
+    val rc = must(rnn.forward(seq))
+    expect_ok(rnn.module().to(gpu()))
+    val rg = must(rnn.forward(on_gpu(seq)))
+    check("MlRNN output, {tag}", diff(rg.output, rc.output), bound)
+
+    // Scaled dot-product attention.
+    val q = randn([2, 4, 16, 32])
+    check("scaled_dot_product_attention, {tag}",
+          diff(must(Ml.scaled_dot_product_attention(on_gpu(q), on_gpu(q), on_gpu(q))),
+               must(Ml.scaled_dot_product_attention(q, q, q))), bound)
+
+    // cuDNN's grid sampler (bilinear, zero padding, corners aligned) and
+    // affine grid against LibTorch's own.
+    val theta = randn([2, 2, 3])
+    val grid = must(Ml.affine_grid_generator(theta, [2, 3, 8, 8], true))
+    check("cudnn_affine_grid_generator, {tag}",
+          diff(must(Ml.cudnn_affine_grid_generator(on_gpu(theta), 2, 3, 8, 8)), grid), bound)
+    val img = randn([2, 3, 16, 16])
+    check("cudnn_grid_sampler, {tag}",
+          diff(must(Ml.cudnn_grid_sampler(on_gpu(img), on_gpu(grid))), must(Ml.grid_sampler(img, grid, 0, 0, true))), bound)
+}
+
+func main() {
+    if not Ml.cuda_is_available() {
+        println("SKIP: no CUDA device")
+        return
+    }
+    // The CPU references on one thread: LibTorch's OpenMP workers are not
+    // instrumented, so under ThreadSanitizer (run_ml_tests.sh --gpu --tsan)
+    // their writes to memory the main thread allocated look like races.
+    expect_ok(Ml.set_num_threads(1))
+    println("cudnn available {Ml.cudnn_is_available()}")
+    val version = Ml.cudnn_version()
+    if version != null {
+        println("cudnn version {version}")
+    } else {
+        println("cudnn version null")
+    }
+    if not Ml.cudnn_is_available() {
+        println("FAIL cuDNN is off: the package was installed without it")
+        OS.exit(1)
+    }
+    // LibTorch's defaults: TF32 on for cuDNN, off for cuBLAS; deterministic
+    // and benchmark off.
+    println("defaults: cudnn tf32 {Ml.cudnn_allow_tf32()}, matmul tf32 {Ml.cuda_matmul_allow_tf32()}, deterministic {Ml.cudnn_deterministic()}, benchmark {Ml.cudnn_benchmark()}")
+    println("cudnn_is_acceptable: Float32 on cuda {must(Ml.cudnn_is_acceptable(on_gpu(randn([2]))))}, on cpu {must(Ml.cudnn_is_acceptable(randn([2])))}")
+
+    compare_all(false)
+    compare_all(true)
+    Ml.set_cudnn_allow_tf32(false)
+    Ml.manual_seed(11)
+    val x = randn([4, 8, 24, 24])
+    val w = randn([16, 8, 3, 3])
+    val reference = must(Ml.conv2d(x, w))
+
+    // Float16 and BFloat16 through cuDNN, against the CPU in Float32 on the
+    // same rounded inputs.
+    for name in ["Float16", "BFloat16"] {
+        var dt = MlDtype.Float16
+        var bound = "5e-3"
+        if name == "BFloat16" {
+            dt = MlDtype.BFloat16
+            bound = "3e-2"
+        }
+        val xh = must(on_gpu(x).to_dtype(dt))
+        val wh = must(on_gpu(w).to_dtype(dt))
+        val yh = must(Ml.conv2d(xh, wh))
+        println("conv2d in {name}: result {yh.dtype_name()}")
+        check("conv2d in {name}", diff(yh, must(Ml.conv2d(on_cpu(xh), on_cpu(wh)))), bound)
+        val qh = must(on_gpu(randn([2, 4, 64, 32])).to_dtype(dt))
+        check("scaled_dot_product_attention in {name}",
+              diff(must(Ml.scaled_dot_product_attention(qh, qh, qh)),
+                   must(Ml.scaled_dot_product_attention(on_cpu(qh), on_cpu(qh), on_cpu(qh)))), bound)
+    }
+
+    // Channels-last: the same values, and the result keeps the layout.
+    val xl = must(on_gpu(x).contiguous_with(MlContiguousOpOptions(MlMemoryFormat.ChannelsLast)))
+    val wl = must(on_gpu(w).contiguous_with(MlContiguousOpOptions(MlMemoryFormat.ChannelsLast)))
+    val yl = must(Ml.conv2d(xl, wl))
+    println("conv2d channels-last: result channels-last {must(yl.is_contiguous_memory_format(MlMemoryFormat.ChannelsLast))}")
+    check("conv2d channels-last, tf32 off", diff(yl, reference), "5e-5")
+
+    // Benchmark mode: cuDNN times its algorithms and keeps the fastest.
+    Ml.set_cudnn_benchmark(true)
+    check("conv2d benchmark on, tf32 off", diff(must(Ml.conv2d(on_gpu(x), on_gpu(w))), reference), "5e-5")
+    check("conv2d benchmark on, second call, tf32 off", diff(must(Ml.conv2d(on_gpu(x), on_gpu(w))), reference), "5e-5")
+    Ml.set_cudnn_benchmark(false)
+
+    // Deterministic cuDNN: the same work twice gives the same bits.
+    Ml.set_cudnn_deterministic(true)
+    var runs: [String] = []
+    for rep in range(2) {
+        val xg = leaf(on_gpu(x))
+        val wg = leaf(on_gpu(w))
+        val y = must(Ml.conv2d(xg, wg))
+        val g = grads(y, [xg, wg])
+        Ml.manual_seed(3)
+        val lstm = must(MlLSTM.new_with(MlLSTMOptions(8, 32, 2, true, false, 0.0, true)))
+        expect_ok(lstm.module().to(gpu()))
+        val seq = on_gpu(randn([20, 4, 8]))
+        val o = must(lstm.forward(seq))
+        expect_ok(must(must(o.output.mul_tensor(o.output)).sum()).backward())
+        val bn = must(Ml.batch_norm(on_gpu(x), null, null, null, null, true, 0.1, 0.00001, true))
+        runs.push("{bits(y)}|{bits(g[0])}|{bits(g[1])}|{bits(o.output)}|{bits(grad_of(lstm.module().parameters()[0]))}|{bits(bn)}")
+    }
+    println("conv2d, its gradients, MlLSTM forward and backward, batch_norm, twice with cudnn deterministic: same bits {runs[0] == runs[1]}")
+    println("live tensors after the checks: done")
+}

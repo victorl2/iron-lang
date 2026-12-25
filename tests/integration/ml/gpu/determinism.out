@@ -1,4 +1,4 @@
-deterministic algorithms true, cudnn false
+deterministic algorithms true, cudnn true
 index_add: same
 index_add backward: same
 scatter_add: same

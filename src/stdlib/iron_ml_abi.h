@@ -53,7 +53,10 @@
  * a tensor registered under two names once in
  * iron_ml_module_named_tensors (every_name lists each name) and refuses
  * a list of parameters that holds one tensor twice (#2839): a program
- * built for it must not get a bridge that steps a tied weight twice. */
+ * built for it must not get a bridge that steps a tied weight twice.
+ * 24 adds iron_ml_cudnn_version, and its cudnn_* entries fail where
+ * cuDNN is missing instead of ending the process (#2810, #2811); a
+ * program built for it must not get a bridge that aborts there. */
 
 #include <stdint.h>
 
@@ -61,7 +64,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 23
+#define IRON_ML_ABI_VERSION 24
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -379,6 +382,9 @@ IRON_ML_API int32_t      iron_ml_cuda_work_started(void);
 /* Upstream torch::cuda::cudnn_is_available, and false when the bridge
  * turned cuDNN off because its engine libraries are missing. */
 IRON_ML_API int32_t      iron_ml_cudnn_is_available(void);
+/* Upstream at::detail::getCUDAHooks().versionCuDNN() (92600 for cuDNN
+ * 9.26.0), and 0 where iron_ml_cudnn_is_available is false. */
+IRON_ML_API int64_t      iron_ml_cudnn_version(void);
 /* Upstream at::globalContext().setDeterministicAlgorithms. */
 IRON_ML_API IronMlStatus iron_ml_set_deterministic_algorithms(int32_t on, int32_t warn_only,
                                                               char **message);

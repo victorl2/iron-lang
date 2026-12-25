@@ -1,0 +1,38 @@
+deterministic algorithms true, cudnn false
+index_add: same
+index_add backward: same
+scatter_add: same
+index_put_ accumulate: same
+put_ accumulate: raises (put_)
+cumsum: same
+bincount with weights: raises (_bincount_cuda)
+histc: raises (_histc_cuda with floating point input)
+median with indices: raises (median CUDA with indices output)
+embedding backward: same
+embedding_bag max backward: raises (embedding_bag_backward_cuda_max)
+gather backward: same
+cross_entropy backward: same
+nll_loss2d: raises (nll_loss2d_forward_out_cuda_template)
+ctc_loss backward: raises (ctc_loss_backward_gpu)
+avg_pool3d backward: raises (avg_pool3d_backward_cuda)
+adaptive_avg_pool2d backward: raises (adaptive_avg_pool2d_backward_cuda)
+adaptive_max_pool2d backward: raises (adaptive_max_pool2d_backward_cuda)
+max_pool2d backward: same
+max_pool3d backward: raises (max_pool3d_with_indices_backward_cuda)
+max_unpool2d: raises (max_unpooling2d_forward_out)
+upsample_nearest2d backward: same
+upsample_bilinear2d backward: raises (upsample_bilinear2d_backward_out_cuda)
+grid_sampler backward: raises (grid_sampler_2d_backward_cuda)
+replication_pad2d backward: raises (replication_pad2d_backward_cuda)
+matmul: same
+conv2d backward: same
+batch_norm backward: same
+layer_norm backward: same
+lstm backward: same
+scaled_dot_product_attention backward: same
+affine_grid: same
+conv_transpose2d backward: same
+gru backward: same
+dropout: same
+sort: same
+live tensors: 0

@@ -427,6 +427,72 @@ amp_checks() {
     fi
 }
 
+# gpu_train_check NAME: training, checkpoints across devices and a data
+# loader on the GPU, built as NAME against the selected package.
+gpu_train_check() {
+    tname=$1
+    if build "$tname" "$HERE/gpu/gpu_train.iron"; then
+        (cd / && TMPDIR="$WORK" "$WORK/elsewhere/$tname") >"$WORK/$tname.actual" 2>"$WORK/$tname.stderr"
+        rc=$?
+        cat "$WORK/$tname.actual"
+        for want in "model moved to the gpu: true" "same initial parameters: true" "loss on cuda:0" \
+                    "losses allclose(rtol 1e-4, atol 1e-5): true" \
+                    "adam on gpu = adam on cpu (rtol 1e-4, atol 1e-5): true" \
+                    "gpu checkpoint loaded on the cpu: true" "gpu checkpoint = gpu model: true" \
+                    "next step on cpu from the gpu checkpoint = next step on gpu: true" \
+                    "cpu checkpoint loaded on the gpu: true" "cpu checkpoint = cpu model: true" \
+                    "prediction on cuda:0" "loader batches run on the gpu: true"; do
+            if ! grep -qF "$want" "$WORK/$tname.actual"; then
+                echo "FAIL $tname: no line '$want'"
+                fails=$((fails + 1))
+            fi
+        done
+        if grep -q "FAIL" "$WORK/$tname.actual" || [ $rc -ne 0 ]; then
+            echo "FAIL $tname: exit $rc"
+            cat "$WORK/$tname.stderr"
+            fails=$((fails + 1))
+        fi
+    fi
+}
+
+# switches_gpu_check SUFFIX: the switches on the GPU, with
+# CUBLAS_WORKSPACE_CONFIG unset, compared with switches_gpu_<mode>SUFFIX.out.
+switches_gpu_check() {
+    sfx=$1
+    if build "switches_gpu$sfx" "$HERE/gpu/switches_gpu.iron"; then
+        for mode in early late; do
+            (cd / && env -u CUBLAS_WORKSPACE_CONFIG "$WORK/elsewhere/switches_gpu$sfx" $mode) \
+                >"$WORK/switches_gpu_$mode$sfx.actual" 2>"$WORK/switches_gpu$sfx.stderr"
+            rc=$?
+            if [ $rc -eq 0 ] && diff -u "$HERE/gpu/switches_gpu_$mode$sfx.out" "$WORK/switches_gpu_$mode$sfx.actual"; then
+                echo "ok switches_gpu $mode$sfx"
+            else
+                echo "FAIL switches_gpu $mode$sfx: exit $rc"
+                cat "$WORK/switches_gpu$sfx.stderr"
+                fails=$((fails + 1))
+            fi
+        done
+    fi
+}
+
+# determinism_check SUFFIX: determinism.iron on, compared with
+# determinismSUFFIX.out.
+determinism_check() {
+    sfx=$1
+    if build "determinism$sfx" "$HERE/gpu/determinism.iron"; then
+        (cd / && env -u CUBLAS_WORKSPACE_CONFIG "$WORK/elsewhere/determinism$sfx" on) \
+            >"$WORK/determinism$sfx.actual" 2>"$WORK/determinism$sfx.stderr"
+        rc=$?
+        if [ $rc -eq 0 ] && diff -u "$HERE/gpu/determinism$sfx.out" "$WORK/determinism$sfx.actual"; then
+            echo "ok determinism$sfx"
+        else
+            echo "FAIL determinism$sfx: exit $rc"
+            cat "$WORK/determinism$sfx.stderr"
+            fails=$((fails + 1))
+        fi
+    fi
+}
+
 # expected_check NAME EXPECTED: run the copy of NAME from / and compare its
 # output, without the lines that start with "measured" (printed instead),
 # with EXPECTED.
@@ -464,6 +530,32 @@ nonvrtc_package() {
     for f in "$1"/libtorch/lib/*; do
         case "$(basename "$f")" in
             libnvrtc-builtins*) ;;
+            *) ln "$f" "$2/libtorch/lib/" 2>/dev/null || ln -s "$f" "$2/libtorch/lib/" ;;
+        esac
+    done
+}
+
+# nocudnn_package PACKAGE DIR [PART]: DIR becomes PACKAGE without cuDNN's
+# libraries beside libcudnn.so.9 (#2810), or, with PART, without that one
+# of them only. The bridge and libcudnn.so.9 are copied, so that the
+# libraries they look for relative to themselves are looked for in DIR;
+# the rest of LibTorch is linked (hard links where the file system allows,
+# else symbolic ones). Should a symbolic link lead the loader back to
+# PACKAGE's cuDNN, cudnn_absent.iron fails on its first line.
+nocudnn_package() {
+    if [ ! -f "$1/manifest.txt" ] || [ ! -f "$1/libtorch/lib/libcudnn.so.9" ]; then
+        echo "FAIL nocudnn: $1 is not a CUDA package directory"
+        fails=$((fails + 1))
+        return 1
+    fi
+    rm -rf "$2"
+    mkdir -p "$2/lib" "$2/libtorch/lib"
+    sed '/^cudnn /d' "$1/manifest.txt" >"$2/manifest.txt"
+    cp "$1"/lib/* "$2/lib/"
+    for f in "$1"/libtorch/lib/*; do
+        case "$(basename "$f")" in
+            libcudnn.so.9) cp "$f" "$2/libtorch/lib/" ;;
+            "${3:-libcudnn}"*) ;;
             *) ln "$f" "$2/libtorch/lib/" 2>/dev/null || ln -s "$f" "$2/libtorch/lib/" ;;
         esac
     done
@@ -668,6 +760,18 @@ cpu)
         export IRON_CFLAGS TSAN_OPTIONS
         ;;
     esac
+    # A sanitizer's dlopen searches from the program, not from the library
+    # that calls it, so cuDNN's front would not find the rest of cuDNN
+    # beside it and the bridge turns cuDNN off (#2811), and libnvrtc would
+    # not find its builtins (#2835). LibTorch's directory on the loader's
+    # path gives the sanitized programs both.
+    gpu_ld_path=${LD_LIBRARY_PATH:-}
+    case "$GPU_SAN" in
+    --asan|--tsan)
+        LD_LIBRARY_PATH="$IRON_ML_BACKEND/libtorch/lib${gpu_ld_path:+:$gpu_ld_path}"
+        export LD_LIBRARY_PATH
+        ;;
+    esac
     build gpu "$HERE/gpu/gpu.iron" || exit 1
     (cd / && "$WORK/elsewhere/gpu") >"$WORK/gpu.actual" 2>"$WORK/gpu.stderr"
     rc=$?
@@ -704,28 +808,7 @@ cpu)
         fails=$((fails + 1))
     fi
     # Training, checkpoints across devices and a data loader on the GPU.
-    if build gpu_train "$HERE/gpu/gpu_train.iron"; then
-        (cd / && TMPDIR="$WORK" "$WORK/elsewhere/gpu_train") >"$WORK/gpu_train.actual" 2>"$WORK/gpu_train.stderr"
-        rc=$?
-        cat "$WORK/gpu_train.actual"
-        for want in "model moved to the gpu: true" "same initial parameters: true" "loss on cuda:0" \
-                    "losses allclose(rtol 1e-4, atol 1e-5): true" \
-                    "adam on gpu = adam on cpu (rtol 1e-4, atol 1e-5): true" \
-                    "gpu checkpoint loaded on the cpu: true" "gpu checkpoint = gpu model: true" \
-                    "next step on cpu from the gpu checkpoint = next step on gpu: true" \
-                    "cpu checkpoint loaded on the gpu: true" "cpu checkpoint = cpu model: true" \
-                    "prediction on cuda:0" "loader batches run on the gpu: true"; do
-            if ! grep -qF "$want" "$WORK/gpu_train.actual"; then
-                echo "FAIL gpu_train: no line '$want'"
-                fails=$((fails + 1))
-            fi
-        done
-        if grep -q "FAIL" "$WORK/gpu_train.actual" || [ $rc -ne 0 ]; then
-            echo "FAIL gpu_train: exit $rc"
-            cat "$WORK/gpu_train.stderr"
-            fails=$((fails + 1))
-        fi
-    fi
+    gpu_train_check gpu_train
     # Checkpoints of a model on the GPU that cannot be written or were
     # damaged.
     if [ "$GPU_SAN" = "--tsan" ]; then
@@ -785,20 +868,7 @@ cpu)
     fi
     # The switches on the GPU, with CUBLAS_WORKSPACE_CONFIG unset: before
     # and after the first CUDA work, the CUDA generator, autocast.
-    if build switches_gpu "$HERE/gpu/switches_gpu.iron"; then
-        for mode in early late; do
-            (cd / && env -u CUBLAS_WORKSPACE_CONFIG "$WORK/elsewhere/switches_gpu" $mode) \
-                >"$WORK/switches_gpu_$mode.actual" 2>"$WORK/switches_gpu.stderr"
-            rc=$?
-            if [ $rc -eq 0 ] && diff -u "$HERE/gpu/switches_gpu_$mode.out" "$WORK/switches_gpu_$mode.actual"; then
-                echo "ok switches_gpu $mode"
-            else
-                echo "FAIL switches_gpu $mode: exit $rc"
-                cat "$WORK/switches_gpu.stderr"
-                fails=$((fails + 1))
-            fi
-        done
-    fi
+    switches_gpu_check ""
     # The allocator's counters (#2498): a tensor made and dropped, the
     # peaks, the cache given back, and a training loop that holds the same
     # memory at step 100 and at step 10,000.
@@ -830,30 +900,20 @@ cpu)
     # Which CUDA operations raise or repeat under deterministic
     # algorithms, the table docs/ml.md gives; each one, and every entry
     # point that would pick cuDNN by its own switch, runs on cuda:0.
-    if build determinism "$HERE/gpu/determinism.iron"; then
-        (cd / && env -u CUBLAS_WORKSPACE_CONFIG "$WORK/elsewhere/determinism" on) \
-            >"$WORK/determinism.actual" 2>"$WORK/determinism.stderr"
-        rc=$?
-        if [ $rc -eq 0 ] && diff -u "$HERE/gpu/determinism.out" "$WORK/determinism.actual"; then
-            echo "ok determinism"
-        else
-            echo "FAIL determinism: exit $rc"
-            cat "$WORK/determinism.stderr"
-            fails=$((fails + 1))
-        fi
+    determinism_check ""
+    # cuDNN, which the package installs (#2811): every cuDNN path against
+    # the CPU, TF32 on and off, Float16 and BFloat16, channels-last,
+    # benchmark mode and deterministic repeats.
+    if build cudnn "$HERE/gpu/cudnn.iron"; then
+        expected_check cudnn "$HERE/gpu/cudnn.out"
     fi
     # The operators whose kernel LibTorch compiles on the device at first
     # use (#2835), with the builtins the package installs: values on
     # cuda:0 that agree with the CPU's. The kernel cache is this run's
     # own and starts empty, so each kernel is compiled here. Under a
-    # sanitizer the loader is given LibTorch's directory: the sanitizer's
-    # dlopen searches from the program, not from libnvrtc, which looks
-    # for its builtins beside itself.
-    nvrtc_ld_path=${LD_LIBRARY_PATH:-}
-    if [ -n "$GPU_SAN" ]; then
-        LD_LIBRARY_PATH="$IRON_ML_BACKEND/libtorch/lib${nvrtc_ld_path:+:$nvrtc_ld_path}"
-        export LD_LIBRARY_PATH
-    fi
+    # sanitizer the loader has LibTorch's directory (set above): the
+    # sanitizer's dlopen searches from the program, not from libnvrtc,
+    # which looks for its builtins beside itself.
     if ! ls "$IRON_ML_BACKEND"/libtorch/lib/libnvrtc-builtins.so* >/dev/null 2>&1; then
         echo "FAIL nvrtc: $IRON_ML_BACKEND holds no libnvrtc-builtins: \`iron ml install\` puts it there, and" \
              "docs/dev/ml-gpu-run.md says how to add it to a package made by hand"
@@ -877,19 +937,15 @@ cpu)
         PYTORCH_KERNEL_CACHE_PATH="$WORK/kernels-nonvrtc"
         mkdir -p "$PYTORCH_KERNEL_CACHE_PATH"
         if [ -n "$GPU_SAN" ]; then
-            LD_LIBRARY_PATH="$WORK/nonvrtc/libtorch/lib${nvrtc_ld_path:+:$nvrtc_ld_path}"
+            LD_LIBRARY_PATH="$WORK/nonvrtc/libtorch/lib${gpu_ld_path:+:$gpu_ld_path}"
         fi
         if build nvrtc_absent "$HERE/gpu/nvrtc.iron"; then
             expected_check nvrtc_absent "$HERE/gpu/nvrtc_absent.out"
         fi
         IRON_ML_BACKEND=$full_package
         PYTORCH_KERNEL_CACHE_PATH=$full_cache
-    fi
-    if [ -n "$GPU_SAN" ]; then
-        if [ -n "$nvrtc_ld_path" ]; then
-            LD_LIBRARY_PATH=$nvrtc_ld_path
-        else
-            unset LD_LIBRARY_PATH
+        if [ -n "$GPU_SAN" ]; then
+            LD_LIBRARY_PATH="$IRON_ML_BACKEND/libtorch/lib${gpu_ld_path:+:$gpu_ld_path}"
         fi
     fi
     # A panic and a failed run-time check there stop the program as on
@@ -899,6 +955,47 @@ cpu)
                     check:"index out of bounds"; do
             check_panic hook_panic "cuda ${mode%%:*}" "${mode#*:}"
         done
+    fi
+    # The same package with cuDNN genuinely missing (#2810): a copy of it
+    # without cuDNN's libraries beside libcudnn.so.9, as a package
+    # installed without them was. cuDNN's own operators fail instead of
+    # ending the process, the rest runs LibTorch's own kernels, and the
+    # programs that print the cuDNN state run in this state too.
+    if nocudnn_package "$IRON_ML_BACKEND" "$WORK/nocudnn"; then
+        full_package=$IRON_ML_BACKEND
+        IRON_ML_BACKEND="$WORK/nocudnn"
+        if [ -n "$GPU_SAN" ]; then
+            LD_LIBRARY_PATH="$WORK/nocudnn/libtorch/lib${gpu_ld_path:+:$gpu_ld_path}"
+        fi
+        if build cudnn_absent "$HERE/gpu/cudnn_absent.iron"; then
+            expected_check cudnn_absent "$HERE/gpu/cudnn_absent.out"
+        fi
+        switches_gpu_check _nocudnn
+        determinism_check _nocudnn
+        gpu_train_check gpu_train_nocudnn
+        IRON_ML_BACKEND=$full_package
+        if [ -n "$GPU_SAN" ]; then
+            LD_LIBRARY_PATH="$IRON_ML_BACKEND/libtorch/lib${gpu_ld_path:+:$gpu_ld_path}"
+        fi
+    fi
+    # And with one of cuDNN's libraries missing, the last one its front
+    # loads: the bridge checks every one of them, so cuDNN is off here too
+    # and the same lines come out. A bridge that looked for the first
+    # library only leaves cuDNN on, and then the backward pass of a
+    # convolution fails inside cuDNN ("unable to find an engine").
+    if nocudnn_package "$IRON_ML_BACKEND" "$WORK/onepart" libcudnn_engines_precompiled; then
+        full_package=$IRON_ML_BACKEND
+        IRON_ML_BACKEND="$WORK/onepart"
+        if [ -n "$GPU_SAN" ]; then
+            LD_LIBRARY_PATH="$WORK/onepart/libtorch/lib${gpu_ld_path:+:$gpu_ld_path}"
+        fi
+        if build cudnn_one_part_absent "$HERE/gpu/cudnn_absent.iron"; then
+            expected_check cudnn_one_part_absent "$HERE/gpu/cudnn_absent.out"
+        fi
+        IRON_ML_BACKEND=$full_package
+        if [ -n "$GPU_SAN" ]; then
+            LD_LIBRARY_PATH="$IRON_ML_BACKEND/libtorch/lib${gpu_ld_path:+:$gpu_ld_path}"
+        fi
     fi
     ;;
 *)

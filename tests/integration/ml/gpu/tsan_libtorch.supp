@@ -42,3 +42,19 @@ race:std::_Sp_counted_base
 race:c10::cuda::CUDACachingAllocator::Native::NativeCachingAllocator::getDeviceStats
 race:c10::cuda::CUDACachingAllocator::Native::NativeCachingAllocator::resetPeakStats
 race:c10::cuda::CUDACachingAllocator::Native::NativeCachingAllocator::emptyCache
+# With cuDNN (#2811): LibTorch's pool of cuDNN handles, shared through a
+# counted pointer between the autograd device thread that took a handle
+# and the main thread that destroys the pool at exit (getCudnnHandle's
+# static, after the device thread ended). The same shape as above: the use
+# and the free are ordered by a count inside libtorch_cuda.so.
+race:DeviceThreadHandlePool
+# An error raised on the autograd device thread (a second backward through
+# a graph that was freed, in frontend/autograd.iron) reaches the calling
+# thread as a counted exception. The calling thread reads its message
+# while it handles it; the device thread may hold the last count and then
+# destroys the c10::Error, after the calling thread let go. The count is
+# libstdc++'s, which is not instrumented either. Seen once, in the step
+# frontend-gpu-tsan on 2026-12-24 (free in c10::Error::~Error on
+# pt_autograd_0 after the read of the message on the main thread); the
+# same program passed the step in the run before.
+race:c10::Error::~Error

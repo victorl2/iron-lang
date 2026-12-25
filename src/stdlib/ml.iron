@@ -1211,6 +1211,17 @@ object Ml {
         return MlNative.cudnn_is_available()
     }
 
+    // The version of the cuDNN that runs (upstream
+    // torch.backends.cudnn.version: 92600 for cuDNN 9.26.0), null where
+    // cudnn_is_available is false.
+    static func cudnn_version() -> Int? {
+        val v = MlNative.cudnn_version()
+        if v == 0 {
+            return null
+        }
+        return v
+    }
+
     // Whether autocast is on, on this thread, for the device's type
     // (upstream torch.is_autocast_enabled): inside an MlAutocastGuard
     // region that is enabled and not inside a disabled one.
@@ -1341,6 +1352,7 @@ patch object MlNative {
     static func live_tensors() -> Int {}
     static func cuda_work_started() -> Bool {}
     static func cudnn_is_available() -> Bool {}
+    static func cudnn_version() -> Int {}
     static func set_deterministic_algorithms(on: Bool, warn_only: Bool) -> (Int, String) {}
     static func deterministic_algorithms() -> Bool {}
     static func deterministic_algorithms_warn_only() -> Bool {}
