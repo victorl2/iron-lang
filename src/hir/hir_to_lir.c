@@ -3498,8 +3498,8 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
     IronLIR_GenSource gen_source = IRON_LIR_GEN_HEAP;
     bool converts = place && av != IRON_LIR_VALUE_INVALID && ctx->current_block &&
                     !block_is_terminated(ctx->current_block) && operand_converts(ctx, place, pt) &&
-                    !fat_handle_value_source(ctx, av, &gen_source) &&
                     place_lists_pinned_by_name(place);
+    (void)gen_source;
     if (!converts) {
         /* (an operand lowered inside the keep of a converted one) */
         bool outer = ctx->operand_converted;
