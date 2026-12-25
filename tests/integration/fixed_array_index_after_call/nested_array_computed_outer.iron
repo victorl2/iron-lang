@@ -1,0 +1,13 @@
+// The same with the outer index computed as well (`m[k()][f()]`): `k` runs
+// before `f`, as written, and the inner array is read after `f` (#2899).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var m: [[String; 2]; 2] = [[name(0), name(1)], [name(2), name(3)]]
+func k() -> Int { return 0 }
+func f() -> Int {
+    m[0] = [name(4), name(5)]
+    return 1
+}
+func main() {
+    val s = m[k()][f()]
+    println(s)
+}

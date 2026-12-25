@@ -2165,6 +2165,33 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "borrow_operands_memcheck (OK|SKIPPED)")
     endif()
+    # An element or a slice of an array of fixed size or a bounded vector
+    # whose index or bound replaces an element of the array (#2899): the
+    # array is read after the index, and each program runs clean under
+    # valgrind in the default, the release and the unoptimized build.
+    if(NOT WIN32)
+        add_test(
+            NAME test_fixed_array_index_after_call_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/fixed_array_index_after_call_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_fixed_array_index_after_call_memcheck PROPERTIES
+            LABELS "integration;codegen" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "fixed_array_index_after_call_memcheck (OK|SKIPPED)")
+    endif()
+    # The list a slice, a subscript, `get`, `get_unchecked` or an element
+    # store works in, whose bounds or index free it (#2892): a default
+    # build makes no memory error, a store lands in the list the index
+    # left, and the checker rejects the program where it runs. One program
+    # in eleven here; the whole matrix (matrix.py without --stride) when
+    # one of these arms of the lowering changes.
+    if(NOT WIN32)
+        add_test(NAME test_index_operand_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/index_operand/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/index_operand_matrix -j 4 --stride 11)
+        set_tests_properties(test_index_operand_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "index_operand_matrix (OK|SKIPPED)")
+    endif()
     # An optional place left null under a call that was given the address
     # of its value (#2336): the program stops, under valgrind.
     if(NOT WIN32)

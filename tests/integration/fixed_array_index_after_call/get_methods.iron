@@ -1,0 +1,20 @@
+// `get` and `get_unchecked` of an array of fixed size and of a bounded
+// vector whose index is computed by a call that replaces the element
+// (#2892): they are the subscript, and read the array after the index.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String; 3] = [name(0), name(1), name(2)]
+var b: [String; <=4] = [name(0), name(1), name(2)]
+func bump(n: Int) -> Int {
+    g[1] = name(n)
+    return 1
+}
+func bumpb(n: Int) -> Int {
+    b[1] = name(n)
+    return 1
+}
+func main() {
+    println(g.get(bump(7)))
+    println(g.get_unchecked(bump(8)))
+    println(b.get(bumpb(17)))
+    println(b.get_unchecked(bumpb(18)))
+}

@@ -1,0 +1,21 @@
+// A slice of a global array of fixed size whose end bound is computed by a
+// call that replaces an element of the array (#2899): the slice is made of
+// the array as it is after the bound ran.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String; 3] = [name(0), name(1), name(2)]
+func upto() -> Int {
+    g[0] = name(7)
+    return 2
+}
+func from() -> Int {
+    g[1] = name(8)
+    return 1
+}
+func main() {
+    val l = g[0..upto()]
+    println("{l.len()}")
+    println(l[0])
+    println(l[1])
+    val m = g[from()..3]
+    println(m[0])
+}

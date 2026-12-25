@@ -1,0 +1,16 @@
+// An element of a global array of fixed size whose index is computed by a
+// call that replaces an element of the array (#2899): the element is read
+// where it lies after the index ran, not out of a copy of the array made
+// before it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String; 3] = [name(0), name(1), name(2)]
+func bump() -> Int {
+    g[1] = "short"
+    return 1
+}
+func main() {
+    val s = g[bump()]
+    println("{s.len()}")
+    println(s)
+    println(g[0])
+}

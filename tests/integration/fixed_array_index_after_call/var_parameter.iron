@@ -1,0 +1,14 @@
+// A `var` parameter that is an array of fixed size, and an index computed by
+// a function value that replaces an element of the caller's array (#2899).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func pick(var a: [String; 3], f: func() -> Int) -> String {
+    return a[f()]
+}
+func main() {
+    var a: [String; 3] = [name(0), name(1), name(2)]
+    val f = func() -> Int {
+        a[1] = name(77)
+        return 1
+    }
+    println(pick(a, f))
+}
