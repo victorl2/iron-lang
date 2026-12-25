@@ -15595,6 +15595,92 @@ builds, E0377 with the checker at its marked lines. `compile_fail/view_carried_e
 pointer an inner call returns and the keeper made with `heap` (E0376
 beside it with the checker).
 
+### What lies in an interface value (#2609)
+
+A place of interface type holds the value of one implementor: in its own
+bytes, or in a block it owns when the implementor is wide. A field that an
+`is` test narrowed is read as that implementor, so a list, an array, a
+bounded vector or a String of the implementor has a place under the field
+(`self.shape.pts` after `self.shape is Circle`), and a loop or a view
+holds it there. Giving the field another value releases all of that: the
+lists of the old implementor are given back, and what was stored where the
+implementor lay is now the bytes of the other one.
+
+Two things were missing, and #2609 and #2126 are what they let through.
+
+1. **The assignment was no change.** `may_hold_list()` answered for an
+   object, an array, a tuple and an optional one, so `assign_effect()`
+   recorded `self.shape = Sq()` in a callee only as a change inside an
+   element (`Effect.inside`), which no hold of a list is compared with.
+   The statement written in the function that loops was E0377 (it names
+   the place), a callee that replaced the object around the field was
+   E0377, and a callee that assigned the field itself (a method of the
+   holder, a function that names it as a global, a function value, a
+   lambda, a `var` parameter of the interface type) was accepted: the
+   loop stopped at its pin, and a view, which pins nothing, read the list
+   after it was given back. An interface type now answers as an object
+   does, at the four places that ask: `assign_effect()`, an element set
+   (`xs[i] = v`, `xs.set(i, v)`) in `direct_behind()` and in the call of a
+   function value that is given a view, and an assignment behind a
+   `shared` handle that has no name.
+2. **A view of what is stored in the implementor had no end.** A view of
+   an array of fixed size or of a bounded vector of plain elements is
+   ended by nothing unless it lies in an element of a growable list
+   (`Place.stored`, `view_inner()`): replacing the array, or the object it
+   is in, puts other elements of the same type where the view points.
+   Under an interface value that is not so: the bytes become those of
+   another implementor (numbers read as Strings), or the block is given
+   back. `stored_in_implementor()` counts the step under the interface
+   value nearest the source as `place_of()` counts an element step, for
+   the hold of such a view alone (`view_source_hold_at()`): `view_hit()`
+   then ends the view when the interface value, or any place above it, is
+   replaced, and leaves it when a place below is (`self.shape.arr = t`
+   still reads the elements that are there). The declared type of each
+   step is read from the declaration of the field, the binding or the
+   list (`declared_type_of()`), since the expression has the narrowed
+   type. A view of a list, a String or a builder needed nothing: its hold
+   is ended by a change of any place above it already.
+
+A loop over an array of fixed size or a bounded vector under the field is
+held as it is under a field of object type: for elements that own memory
+(the rule of the loop variable), not for numbers, which the loop reads out
+of its own copy.
+
+`tests/integration/iface_field_assign_matrix.py`
+(`test_iface_field_assign_matrix`) writes the matrix: eight kinds of value
+under the field, by a loop, a view bound to a `val` and a view lent to a
+call, by twelve ways of replacing the interface value (224 programs), each
+beside the same program without the change. The verdict in the three
+modes and what the program does when built with `--no-borrow-check` are
+in `iface_field_assign_matrix.expected`. With main's compiler (08961f1d)
+73 of the 231 programs fail: the six of `iface_field_assign/` that must
+be rejected, and 67 of the matrix
+that are accepted with the checker on, of which 23 read freed memory
+under valgrind, 23 print something else than their reference (the bytes
+of the other implementor, an emptied value) and 21 stop. Now nothing
+accepted with the
+checker on reads freed memory or prints a wrong result; five stop, and
+`KNOWN` in the script names why: a change made by a method called through
+another interface that reaches the holder by a global (three, #2856: the
+same without an interface value on the way), and a narrowed local given
+to a `var` parameter of the interface type under a loop over numbers
+(two: the run-time check of that call, #1101, not a rule of loops).
+
+The same assignment is now seen where the loop or the view is in a method
+of the implementor itself, called through the interface value
+(`gh.shape.total()`), while a function the method calls replaces
+`gh.shape`: at that call `self` is `gh.shape`, and the hold the method has
+on `self.xs` is one on `gh.shape.xs`. The default build stops there ("an
+interface value was replaced while one of its methods is running");
+`iface_field_assign/view_in_method_of_replaced_value.iron` and
+`loop_in_method_of_replaced_value.iron` are E0377 at the call.
+
+Not covered here: an address inside the narrowed value given to a call
+(a `var` argument, the receiver of a method that changes it) while the
+callee replaces the field is #2849, which pins the interface value for
+the call at run time; an enum is reached through a `match` binding, which
+has its own rule.
+
 ### Globals of a library in its consumers (#1612)
 
 A stub declares the `pub` globals of its library, so a consumer names

@@ -1,0 +1,38 @@
+// expect: E0377 every build
+// Mistake: the desk hands a window of its strategy's recent prices to the
+// averaging function, which first lets the risk check run. The risk check
+// replaces the strategy, so the window is of prices that are gone.
+interface Strategy {
+    readonly func name() -> String
+}
+object Momentum impl Strategy {
+    var prices: [Int]
+    init() { self.prices = [101, 103, 99, 104] }
+    readonly func name() -> String { return "momentum" }
+}
+object Flat impl Strategy {
+    var since: Int
+    init(tick: Int) { self.since = tick }
+    readonly func name() -> String { return "flat" }
+}
+object Desk {
+    var strategy: Strategy
+    init() { self.strategy = Momentum() }
+    func average() -> Int {
+        if self.strategy is Momentum { return checked_average(self.strategy.prices.view()) }
+        return 0
+    }
+}
+var desk = Desk()
+func risk_check() {
+    desk.strategy = Flat(7)
+}
+func checked_average(window: View[Int]) -> Int {
+    risk_check()
+    var total = 0
+    for p in window { total += p }
+    return total / window.len()
+}
+func main() {
+    println("{desk.average()} {desk.strategy.name()}")
+}

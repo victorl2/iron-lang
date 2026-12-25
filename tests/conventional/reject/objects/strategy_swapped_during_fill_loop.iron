@@ -1,0 +1,39 @@
+// expect: E0377
+// Mistake: the desk walks the pending fills of its current strategy and,
+// when one of them trips the risk limit, switches to the flat strategy from
+// inside the loop. The fills belong to the strategy that was just replaced.
+interface Strategy {
+    readonly func name() -> String
+}
+object Momentum impl Strategy {
+    var fills: [Int]
+    init() { self.fills = [120, 80, 950, 40] }
+    readonly func name() -> String { return "momentum" }
+}
+object Flat impl Strategy {
+    var since: Int
+    init(tick: Int) { self.since = tick }
+    readonly func name() -> String { return "flat" }
+}
+object Desk {
+    var strategy: Strategy
+    var booked: Int
+    init() {
+        self.strategy = Momentum()
+        self.booked = 0
+    }
+    func go_flat(tick: Int) { self.strategy = Flat(tick) }
+    func book_fills() {
+        if self.strategy is Momentum {
+            for qty in self.strategy.fills {
+                if qty > 500 { self.go_flat(qty) }
+                self.booked += qty
+            }
+        }
+    }
+}
+func main() {
+    var desk = Desk()
+    desk.book_fills()
+    println("{desk.strategy.name()} {desk.booked}")
+}

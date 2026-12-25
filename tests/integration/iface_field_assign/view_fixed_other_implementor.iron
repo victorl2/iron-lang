@@ -1,0 +1,40 @@
+-- expect: E0377 every build
+-- #2609: a view of an array of fixed size that lies in the implementor. The
+-- array is stored where the implementor is, so the view reads the bytes of
+-- the implementor the field is given: numbers read as Strings.
+-- without the rule, it does not print: NAME NUMBER 1 LONG ENOUGH FOR THE HEAP
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+interface Shape { readonly func area() -> Int }
+object Circle impl Shape {
+    var arr: [P; 2]
+    init() { self.arr = [P(1), P(2)] }
+    readonly func area() -> Int { return 1 }
+}
+object Sq impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    init() { self.a = 6666  self.b = 6666  self.c = 6666  self.d = 6666  self.e = 6666  self.f = 6666 }
+    readonly func area() -> Int { return self.a }
+}
+func show(v: View[P]) {
+    change()
+    for x in v { println(x.name.upper()) }
+}
+object Desk {
+    var shape: Shape
+    init() { self.shape = Circle() }
+    func run() {
+        if self.shape is Circle { show(self.shape.arr.view()) }
+    }
+}
+var gd: Desk = Desk()
+func change() { gd.shape = Sq() }
+func main() { gd.run() }

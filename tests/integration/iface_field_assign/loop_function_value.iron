@@ -1,0 +1,36 @@
+-- expect: E0377
+-- #2609: a method loops over a list of the implementor its narrowed field
+-- holds and calls the function it is given, which gives the field another
+-- implementor. The list is released under the loop.
+-- without the rule: list changed while a pointer to one of its elements is in use
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+interface Shape { func area() -> Int }
+object Circle impl Shape {
+    var pts: [P]
+    init() { self.pts = [P(1), P(2)] }
+    func area() -> Int { return self.pts.len() }
+}
+object Sq impl Shape {
+    var n: Int
+    init() { self.n = 4 }
+    func area() -> Int { return self.n }
+}
+object Holder {
+    var shape: Shape
+    init() { self.shape = Circle() }
+    func walk(f: func() -> Void) {
+        if self.shape is Circle {
+            for s in self.shape.pts {
+                f()
+                println(s.name.upper())
+            }
+        }
+    }
+}
+var hold = Holder()
+func hrep() { hold.shape = Sq() }
+func main() { hold.walk(hrep) }
