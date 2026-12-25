@@ -1486,7 +1486,7 @@ void iron_lent_list_changed_panic(void) {
         fputs("iron: a value that is in use was changed\n", stderr);
         fputs("  a call that was given this value is still running and reads its plain\n"
               "  fields as they were; a list, a map, a set or a Box it owns is not\n"
-              "  copied, so a method cannot write inside one where the value is kept\n"
+              "  copied, so nothing can be written inside one where the value is kept\n"
               "  until the call is done (change it before the call or afterwards)\n", stderr);
     }
     iron_borrow_audit_note(NULL, 0, "B3");

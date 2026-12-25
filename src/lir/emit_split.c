@@ -482,6 +482,54 @@ static const char *lower_impl_name(EmitCtx *ctx, const char *name) {
     return emit_c_lower_user_identifier(name, ctx->arena);
 }
 
+/* The arrays of the implementors of a list of interface values, and what
+ * their elements own in blocks of their own, are read by an operation
+ * that was given the owner of the list by value (#2876, emit_lent_stmt):
+ * `<SplitList>_lent_ranges` records them for its keep. The registry
+ * stands for the list as a whole. Written the first time a keep needs
+ * it, the declaration before the body: an implementor may hold a list of
+ * the same interface. */
+void emit_split_ensure_lent_ranges(EmitCtx *ctx, const Iron_Type *list_type) {
+    if (!list_type || list_type->kind != IRON_TYPE_ARRAY || !list_type->array.elem ||
+        list_type->array.elem->kind != IRON_TYPE_INTERFACE || !list_type->array.elem->interface.decl)
+        return;
+    const char *sl = emit_type_to_c((Iron_Type *)list_type, ctx);
+    Iron_StrBuf key = iron_strbuf_create(96);
+    iron_strbuf_appendf(&key, "%s_lent_ranges", sl);
+    if (shgeti(ctx->mono_registry, iron_strbuf_get(&key)) >= 0) {
+        iron_strbuf_free(&key);
+        return;
+    }
+    shput(ctx->mono_registry, iron_arena_strdup(ctx->arena, iron_strbuf_get(&key), key.len), true);
+    iron_strbuf_free(&key);
+    iron_strbuf_appendf(&ctx->prototypes, "static void %s_lent_ranges(const %s *_sl);\n", sl, sl);
+    Iron_IfaceEntry *entry = ctx->iface_reg
+        ? iron_iface_lookup(ctx->iface_reg, list_type->array.elem->interface.decl->name) : NULL;
+    Iron_StrBuf fn = iron_strbuf_create(256);
+    iron_strbuf_appendf(&fn, "static void %s_lent_ranges(const %s *_sl) {\n"
+                             "    IRON_LENT_RANGE_PIN(_sl->_tracked, 1);\n", sl, sl);
+    for (int j = 0; entry && j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl2 = &entry->impls[j];
+        if (!impl2->is_alive) continue;
+        const char *ln = lower_impl_name(ctx, impl2->type_name);
+        iron_strbuf_appendf(&fn,
+            "    IRON_LENT_RANGE_PIN(_sl->%s_items, (size_t)_sl->%s_count * sizeof(*_sl->%s_items));\n",
+            ln, ln, ln);
+        if (!impl2->decl) continue;
+        Iron_StrBuf body = iron_strbuf_create(64);
+        char elv[384];
+        snprintf(elv, sizeof(elv), "_sl->%s_items[_k]", ln);
+        emit_lent_deep_object(ctx, &body, impl2->decl, elv);
+        if (body.len > 0)
+            iron_strbuf_appendf(&fn, "    for (int64_t _k = 0; _k < _sl->%s_count; _k++) {\n%s    }\n",
+                                ln, iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    }
+    iron_strbuf_appendf(&fn, "}\n");
+    iron_strbuf_appendf(&ctx->lifted_funcs, "%s", iron_strbuf_get(&fn));
+    iron_strbuf_free(&fn);
+}
+
 /* The site an edit helper's bounds panic reports: the helper's name with
  * line 0, like the runtime's list bodies, so the panic names the Iron line
  * of the call (recorded by iron_list_call_site before every call, #418)

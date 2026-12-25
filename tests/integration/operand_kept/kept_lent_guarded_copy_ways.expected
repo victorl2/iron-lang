@@ -15,5 +15,4 @@ receiver: 1 1
 plain field beside a nocopy part: 1 then 4
 another object changed: 11 6
 changed after the call: 81
-element of its list assigned: 13
 drop res 1

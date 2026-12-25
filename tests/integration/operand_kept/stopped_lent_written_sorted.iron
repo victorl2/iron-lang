@@ -1,0 +1,24 @@
+-- #2876: a method of the runtime that writes the elements of a list where
+-- they are (sort), reached through a list handed out as a `var`
+-- parameter, under a call that reads the list through its copy of the
+-- owner.
+object Wide {
+    var r: Int
+    var xs: [Int]
+    init(r: Int) {
+        self.r = r
+        self.xs = [r + 2, r + 1, r]
+    }
+}
+var w = Wide(3)
+func order(var l: [Int]) { l.sort() }
+func through(s: Wide, f: func() -> Void) -> Int {
+    f()
+    return s.xs[0] + s.r
+}
+func main() {
+    println("{through(w, func() { })}")
+    println("before")
+    println("{through(w, func() { order(w.xs) })}")
+    println("not reached")
+}

@@ -1,0 +1,34 @@
+-- #2876: the turns of a parallel `for` write the elements of a list of
+-- the value the function was given by value. The turns run on other
+-- threads; each is handed what the thread that started the loop has
+-- lent, so the program stops whichever thread runs the turn. A loop
+-- that writes a list of its own goes on.
+object Book {
+    var xs: [Int]
+    var n: Int
+    init() {
+        self.xs = []
+        self.n = 1
+        for i in range(8) { self.xs.push(i + 1) }
+    }
+}
+var g = Book()
+func quiet(o: Book) -> Int {
+    var out: [Int] = [0, 0, 0, 0, 0, 0, 0, 0]
+    for i in range(8) parallel {
+        out[i] = o.xs[i] + 1
+    }
+    return out[3]
+}
+func turns(o: Book) -> Int {
+    for i in range(8) parallel {
+        g.xs[i] = o.n + 1
+    }
+    return o.xs[0]
+}
+func main() {
+    println("{quiet(g)}")
+    println("before")
+    println("{turns(g)}")
+    println("not reached")
+}

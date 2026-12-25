@@ -36,6 +36,9 @@ builds each in the default mode and runs it under valgrind. A program
   - is stopped ("an object that is in use was changed") when the function
     changes, where the list keeps it, an object declared `nocopy` that
     the element it was handed holds, and in no other combination (#2420);
+  - is stopped ("a value that is in use was changed", #2876) when the
+    function assigns to an element of a list that the element it was
+    handed owns, and in no other combination;
   - when it ends normally after the element was replaced, read in the
     function what it was handed (the sum is that of the list as it was);
   - with a function that changes nothing, or another place, ends normally
@@ -331,6 +334,16 @@ def changed_required(name):
 
 
 TAGGED = ('Keeper', 'return Keeper(i)', 'p.t.upper().len() * 1000 + p.n')
+
+
+def written_required(name):
+    """The function assigns to an element of a list that the element it was
+    handed owns (#2876): its plain fields are read as they were and the list
+    is not copied, so the program stops."""
+    kind, change = name.split('-')[0], name.split('-')[-1]
+    if not change.startswith('inplace') or kind not in KINDS:
+        return False
+    return lent.writes_element(KINDS[kind][0], KINDS[kind][4][int(change[len('inplace'):])])
 
 
 def part_kind(name, decls, typ, mk, read, inplace, lent=True, releases=True):
@@ -679,9 +692,11 @@ def run_one(ironc, work, name, text):
         return name, 'released' if released_allowed(name) else 'released-wrongly', r.stderr[-500:]
     if r.returncode in (134, -6) and CHANGED in r.stderr:
         return name, 'changed' if changed_required(name) else 'changed-wrongly', r.stderr[-500:]
+    if r.returncode in (134, -6) and lent.WRITTEN in r.stderr:
+        return name, 'written' if written_required(name) else 'written-wrongly', r.stderr[-500:]
     if r.returncode != 0:
         return name, 'failed', f'exit {r.returncode}\n{r.stdout[-500:]}{r.stderr[-1500:]}'
-    if changed_required(name):
+    if changed_required(name) or written_required(name):
         return name, 'not-stopped', r.stdout[-500:]
     last = r.stdout.strip().splitlines()[-1:] or ['']
     if 'a copy block ran' in r.stdout or 'a drop block ran' in r.stdout:
@@ -735,7 +750,8 @@ def main():
         counts[verdict] = counts.get(verdict, 0) + 1
         if verdicts:
             print(f'verdict {name} {verdict}')
-        ok = verdict in ('clean', 'stopped', 'released', 'changed') or (expect_unkept and verdict in ('memory', 'wrong'))
+        ok = (verdict in ('clean', 'stopped', 'released', 'changed', 'written') or
+              (expect_unkept and verdict in ('memory', 'wrong')))
         if not ok:
             bad += 1
             print(f'FAIL {name}: {verdict}\n{detail}')

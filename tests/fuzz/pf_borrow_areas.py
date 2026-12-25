@@ -10470,9 +10470,11 @@ def area_partsheld(g, boxed=False, behind=False):
     `change`: the buffer is replaced or grown (`buffer`) or the whole
     value is replaced (`whole`): the run stops at the pin. The String is
     replaced (`counted`): the run goes on and the callee read the String
-    it was lent. Near misses, which run to the end: an element is written
-    where it is (`within`), another place of the same type is changed
-    (`other`), the later operand only reads (`reads`). In a loop of three
+    it was lent. An element is written where it is (`within`): the callee
+    would read it beside the numbers the object had when it was lent, so
+    the run stops at that statement (#2876). Near misses, which run to the
+    end: another place of the same type is changed (`other`), the later
+    operand only reads (`reads`). In a loop of three
     rounds each round reads what the round before left.
 
     The test runs every program under valgrind (PF_BORROW_MEMCHECK): a
@@ -10665,7 +10667,7 @@ def area_partsheld(g, boxed=False, behind=False):
             'box': lambda: f'{X}.cell = Box[Int](5)',
             'reads': lambda: f'pseen = pseen + {X}.first()' if behind
                              else f'pseen = pseen + pread({X}, 0)'}[change]()
-    stops = change in ('buffer', 'whole', 'box')
+    stops = change in ('buffer', 'whole', 'box', 'within')
     if route in ('handle', 'handlefield') and change == 'whole':
         stops = False       # the handle is replaced, the object is kept
     if boxed:
@@ -13553,11 +13555,14 @@ def settle(g, res):
         # type match, it runs on.)
         lent_stop = res.get('panic') == 'a value that is in use was changed'
         stopped = lent_stop or res.get('panic') in ('list changed while', 'of an element that is in use')
+        if g.family == 'partsheld' and 'within' in g.tags:
+            # stopped where the element is written, and nowhere else (#2876)
+            stopped = lent_stop
         if getattr(g, 'expect', None) == 'stop':
             if stopped:
                 st = res['status'] = 'agree'
             elif st != 'missed':
-                res['detail'] = f'built to stop at the pin of what the value owns and did not ({",".join(g.tags)}): {st}: {res.get("detail", "")}'
+                res['detail'] = f'built to stop where what the value owns is changed and did not ({",".join(g.tags)}): {st}: {res.get("detail", "")}'
                 st = res['status'] = 'missed'
         elif lent_stop and g.family == 'ifaceowned' and 'within' in g.tags:
             st = res['status'] = 'agree'

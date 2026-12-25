@@ -574,6 +574,15 @@ func kept_stage_each_writer(k: shared Stock) -> Int {
     return stage_sum
 }
 func quiet_stage_named_reader(k: shared Stock) -> Int { return k.bins.map(bin_size).len() }
+// A callee that writes through a `var` parameter, given a variable of the
+// caller: the bytes of a variable are not what a lent value shares (#2876,
+// the lookups of a JSON document call such a function for each member).
+func bin_skip(b: Bin, var p: Int) { p += b.items.len() }
+func quiet_var_parameter_local(k: shared Stock) -> Int {
+    var p = 0
+    bin_skip(k.bins[0], p)
+    return p
+}
 func kept_stage_named_writer(k: shared Stock) -> Int { return k.bins.map(bin_size_then_rename).len() }
 func quiet_stage_reduce_reader(k: shared Stock) -> Int {
     return k.bins.reduce(0, func(a: Int, b: Bin) -> Int { return a + bin_size(b) })
@@ -849,7 +858,7 @@ func main() {
             kept_parts_private_named(1) + kept_parts_argument() + kept_parts_receiver()
     println("{pk}")
     val sk = shared Stock()
-    val st = quiet_stage_each_reader(sk) + kept_stage_each_writer(sk) + quiet_stage_named_reader(sk) +
+    val st = quiet_var_parameter_local(sk) + quiet_stage_each_reader(sk) + kept_stage_each_writer(sk) + quiet_stage_named_reader(sk) +
             kept_stage_named_writer(sk) + quiet_stage_reduce_reader(sk) + kept_stage_reduce_writer(sk) +
             quiet_stage_enum_reader(sk) + kept_stage_enum_writer(sk) + kept_stage_bound_lambda(sk)
     println("{st}")

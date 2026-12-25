@@ -2157,13 +2157,17 @@ if(NOT WIN32)
     # the rejected programs read freed memory when the checker is off, the
     # accepted ones run clean, both under valgrind where it is installed.
     if(NOT WIN32)
-        add_test(
-            NAME test_borrow_operands_memcheck
-            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_operands_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
-        )
-        set_tests_properties(test_borrow_operands_memcheck PROPERTIES
-            LABELS "integration;borrow" TIMEOUT 900
-            PASS_REGULAR_EXPRESSION "borrow_operands_memcheck (OK|SKIPPED)")
+        # One test for each group of fixtures (the script's third argument).
+        foreach(_group rejected kept stopped changed)
+            set(_name test_borrow_operands_${_group}_memcheck)
+            add_test(
+                NAME ${_name}
+                COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_operands_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests ${_group}
+            )
+            set_tests_properties(${_name} PROPERTIES
+                LABELS "integration;borrow" TIMEOUT 900
+                PASS_REGULAR_EXPRESSION "borrow_operands_memcheck (OK|SKIPPED)")
+        endforeach()
     endif()
     # An element or a slice of an array of fixed size or a bounded vector
     # whose index or bound replaces an element of the array (#2899): the
@@ -5460,6 +5464,18 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/lent_list_changed/matrix.py
             $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_list_changed_matrix -j 4 --stride 13)
     set_tests_properties(test_lent_list_changed_matrix PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "lent_list_changed_matrix OK")
+    # The same for a write that no method of the value makes (#2876): an
+    # object of a concrete type whose fields are assigned by name, a list
+    # handed to a `var` parameter, a view, a method of an element. One
+    # program in three of the group here; the whole group
+    # (matrix.py --only object_) when the record of the lent elements,
+    # emit_lent_write_checks or the keep of a by-value operand changes.
+    add_test(NAME test_lent_list_written_matrix
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/lent_list_changed/matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_list_written_matrix -j 4 --only object_ --stride 3)
+    set_tests_properties(test_lent_list_written_matrix PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
         PASS_REGULAR_EXPRESSION "lent_list_changed_matrix OK")
     # A set or a map lent by value, or owned by a value that is lent, is

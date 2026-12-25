@@ -681,6 +681,68 @@ IRON_NORETURN void iron_lent_list_changed_panic(void);
     do {                                                                            \
         if (__builtin_expect((hit), 0)) iron_lent_list_changed_panic();             \
     } while (0)
+/* The lists a call reads through a copy of the value that owns them
+ * (#2876). A value that owns a list, a map, a set or a `Box` and is given
+ * by value is read from a copy of its bytes: the plain fields as they
+ * were at the call, the elements of the list where the owner keeps them.
+ * The stop of #2384 is asked by the methods of the value, by where its
+ * bytes lie; a write that reaches the elements another way (a plain
+ * object whose fields are assigned by name, a list handed to a `var`
+ * parameter before the call, a place narrowed by `is`, a value lent from
+ * a copy of where it is kept, a pointer `unwrap()` gave) is not seen by
+ * that key. So the bytes the call reads without a copy of its own are
+ * recorded for as long as its keep lasts: the elements of each list of
+ * the value and the cell of each `Box` (IRON_LENT_RANGE_PIN, written by
+ * emit_lent_stmt beside each pin). The walk that pins is shared with the
+ * round of a `for` loop and the arm of a type match, which record
+ * nothing: the keep of an operation names its slot in iron_lent_walk_key
+ * while it walks, the entries are recorded under that key, and the end of
+ * the keep takes back every entry of its key (IRON_LENT_RANGES_END; a
+ * keep that recorded nothing finds none). A statement that writes into
+ * memory that may be such bytes asks first (IRON_LENT_WRITE_CHECK, the
+ * address it writes to; emit_lent_write_checks in emit_c.c) and stops the
+ * program as the method of #2384 does. A push that fits the capacity is
+ * not asked: the call reads the count it was given.
+ * The record is that of the thread: a keep ends on the thread it started
+ * on and a check reads only what its own thread lent. The turns of a
+ * parallel `for` run on other threads while the thread that started the
+ * loop waits, so the loop hands each turn a copy of that thread's entries
+ * made when it started (iron_lent_ranges_share, iron_lent_ranges_take),
+ * which nobody changes while the loop runs. A task started with `spawn`
+ * is given none: it may outlive the call.
+ * The check is one comparison of the address with the bounds of the
+ * thread's entries, which no address meets while nothing is lent that
+ * way; an address inside the bounds asks the entries. */
+extern _Thread_local const void *iron_lent_walk_key;
+extern _Thread_local uint32_t  iron_lent_range_count;
+extern _Thread_local uintptr_t iron_lent_range_lo;
+extern _Thread_local uintptr_t iron_lent_range_span;
+void iron_lent_range_pin(const void *key, const void *addr, size_t size);
+void iron_lent_ranges_end(const void *key);
+bool iron_lent_range_hit(const void *addr);
+const void *iron_lent_ranges_share(void);
+void iron_lent_ranges_unshare(const void *share);
+const void *iron_lent_ranges_take(const void *share);
+#define IRON_LENT_RANGE_PIN(addr, size)                                             \
+    do {                                                                            \
+        if (iron_lent_walk_key)                                                     \
+            iron_lent_range_pin(iron_lent_walk_key, (const void *)(addr), (size_t)(size)); \
+    } while (0)
+#define IRON_LENT_RANGES_END(key)                                                   \
+    do {                                                                            \
+        if (iron_lent_range_count) iron_lent_ranges_end((const void *)(key));       \
+    } while (0)
+#define IRON_LENT_WRITE_CHECK(addr)                                                 \
+    do {                                                                            \
+        if (__builtin_expect((uintptr_t)(addr) - iron_lent_range_lo < iron_lent_range_span, 0) && \
+            iron_lent_range_hit((const void *)(addr)))                              \
+            iron_lent_list_changed_panic();                                         \
+    } while (0)
+/* The element at `index` of the block `items` (a negative or too large
+ * index names no recorded byte, and the statement stops at its own
+ * check). */
+#define IRON_LENT_WRITE_CHECK_AT(items, index)                                      \
+    IRON_LENT_WRITE_CHECK((uintptr_t)(items) + (uintptr_t)(index) * sizeof(*(items)))
 /* The guard for the element the variable of a `for` loop is the bytes of,
  * while the round keeps it (#2382): an object with a `drop` block that
  * lies in the element is not released there under the round, which would

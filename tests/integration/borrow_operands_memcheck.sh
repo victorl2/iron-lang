@@ -297,15 +297,22 @@
 #       place and the replaced value parked, an object whose `nocopy`
 #       object has no `drop` block is read from kept memory, and the near
 #       misses run.
-# Usage: borrow_operands_memcheck.sh IRONC_BIN TESTS_DIR
+# Usage: borrow_operands_memcheck.sh IRONC_BIN TESTS_DIR [GROUP]
+# GROUP: one of `rejected` (the rejected and accepted fixtures and the
+# known gaps), `kept`, `stopped` (with handed_out and released) and
+# `changed` (with the cost); without it all of them. Each is a ctest of its
+# own: together they came within a tenth of the time limit of one.
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+GROUP="${3:-all}"
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "borrow_operands_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 ulimit -c 0
+case "${GROUP}" in all|rejected|kept|stopped|changed) ;; *) fail "no group '${GROUP}'" ;; esac
+in_group() { [ "${GROUP}" = all ] || [ "${GROUP}" = "$1" ]; }
 PIN_MESSAGE='list changed while a pointer to one of its elements is in use'
 UNKEPT="${TESTS}/integration/borrow_operands_unkept.txt"
 
@@ -331,6 +338,13 @@ LENT_LIST_CHANGED='stopped_interface_inner_list_replaced stopped_interface_large
 LENT_LIST_REJECTED='operand_interface_changed_in_place'
 stopped_by_pin() {
     [ "${rc}" -eq 134 ] && no_memory_error "$1" || return 1
+    # stopped_lent_written_*.iron (#2876): the change is a statement that
+    # writes into an element of a list, or into the cell of a `Box`, that
+    # the running call reads through its copy of the value that owns it.
+    case "$1" in stopped_lent_written_*)
+        grep -q "${LENT_LIST_MESSAGE}" "${work}/$1.vg"
+        return ;;
+    esac
     case " ${LENT_LIST_CHANGED} " in
     *" $1 "*) grep -q "${LENT_LIST_MESSAGE}" "${work}/$1.vg" ;;
     *) grep -q "${PIN_MESSAGE}" "${work}/$1.vg" ;;
@@ -353,6 +367,12 @@ stopped_by_message() {
     [ "${rc}" -eq 134 ] && grep -q "$2" "${work}/$1.vg" && no_memory_error "$1"
 }
 
+accepted=0
+gaps=0
+shapes=0
+stopped=0
+quiet=0
+costly=0
 rejected=0
 kept=0
 pinned=0
@@ -360,6 +380,7 @@ guarded=0
 changed_stops=0
 lent_list_stops=0
 unkept=0
+if in_group rejected; then
 for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
     name="$(basename "${f}" .iron)"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -442,7 +463,9 @@ for f in "${TESTS}"/integration/borrow_operand_gaps/*.iron; do
     done
     gaps=$((gaps + 1))
 done
+fi
 
+if in_group kept; then
 shapes=0
 for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
     name="$(basename "${f}" .iron)"
@@ -471,6 +494,9 @@ for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
     shapes=$((shapes + 1))
 done
 [ "${shapes}" -ge 17 ] || fail "only ${shapes} kept fixtures found"
+fi
+
+if in_group stopped; then
 stopped=0
 lent_stops=0
 for f in "${TESTS}"/integration/operand_kept/stopped_*.iron; do
@@ -541,6 +567,9 @@ for f in "${TESTS}"/integration/operand_kept/released_*.iron; do
     released=$((released + 1))
 done
 [ "${released}" -ge 10 ] || fail "only ${released} released fixtures found"
+fi
+
+if in_group changed; then
 changed=0
 for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
     name="$(basename "${f}" .iron)"
@@ -621,5 +650,6 @@ for src in iron_json.c iron_time.c; do
         fail "src/stdlib/${src} handles a function value: take its natives off the list in shared_change.c (runtime_reads_values)"
     fi
 done
+fi
 
-echo "borrow_operands_memcheck OK (${rejected} rejected; with the checker off ${kept} run clean, ${pinned} are stopped by a pin, ${unkept} listed as not kept read freed memory; ${accepted} accepted ran clean; ${gaps} known gaps memory-safe in both modes; ${shapes} kept and ${stopped} stopped shapes; ${quiet} quiet and ${costly} kept call sites)"
+echo "borrow_operands_memcheck OK (${GROUP}: ${rejected} rejected; with the checker off ${kept} run clean, ${pinned} are stopped by a pin, ${unkept} listed as not kept read freed memory; ${accepted} accepted ran clean; ${gaps} known gaps memory-safe in both modes; ${shapes} kept and ${stopped} stopped shapes; ${quiet} quiet and ${costly} kept call sites)"

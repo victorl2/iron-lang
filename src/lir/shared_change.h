@@ -72,6 +72,21 @@ IronLIR_SharedChangeEntry *iron_lir_shared_write_compute(IronLIR_Module *module)
 bool iron_lir_instr_writes_shared(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                                   IronLIR_SharedChangeEntry *map, bool own_locals);
 
+/* The same for a write that may land in memory a lent value shares with
+ * the place it was read from, the elements of a list or the cell of a
+ * `Box` (#2876): every write of the table above but a store to a variable
+ * itself or to a field of a variable that is an object held in place,
+ * whose bytes are static or on the stack. `true` in the first table is
+ * `true` here. */
+IronLIR_SharedChangeEntry *iron_lir_shared_bytes_compute(IronLIR_Module *module);
+/* A function that is `false` in that table may still write through its
+ * own `var` parameters (the place is the caller's to answer for): whether
+ * this call gives one of them a place that is not the bytes of a variable
+ * of `fn`. */
+bool iron_lir_call_hands_shared_place(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in);
+bool iron_lir_instr_writes_shared_bytes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                        IronLIR_SharedChangeEntry *map, bool own_locals);
+
 /* Whether the copy a `val` binding makes of a value of type `t` only
  * retains what the value shares (a String, a function value, a handle, and
  * an object, tuple, optional or enum made of these and of numbers, with no
@@ -99,6 +114,17 @@ bool iron_lir_drop_runs_code(IronLIR_Module *module, const Iron_Type *t);
  * or an interface value: that one is lent where the caller keeps it.
  * Needs IronLIR_Module.user_glue. */
 bool iron_lir_lent_by_copy(IronLIR_Module *module, const Iron_Type *t);
+
+/* Whether a value of type `t` that is given by value is read by the
+ * operation from a copy of its bytes while a list or the cell of a `Box`
+ * it owns is read where the owner keeps it (#2876): an object, an
+ * interface value, an enum or a tuple (or an optional or an array of
+ * them) that holds one in its own bytes. The keep of such a value records
+ * those elements for the statements that write them
+ * (IRON_LENT_WRITE_CHECK), so it stays wherever something between it and
+ * its end may write a place that is not the function's own, a number
+ * included. Errs towards `true`. */
+bool iron_lir_lent_shares_elements(IronLIR_Module *module, const Iron_Type *t);
 
 /* The same question for a value that holds, in its own bytes, a part the
  * keep does not retain or pin: a lock, a channel, a file, an object

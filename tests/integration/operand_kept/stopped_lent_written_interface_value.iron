@@ -1,0 +1,38 @@
+-- #2876: an interface value in an array of fixed size given by value. The
+-- implementor's method writes an element of its own list while the call
+-- reads the value: the keep of the interface value records the elements
+-- too.
+interface Shape {
+    readonly func total() -> Int
+    func change()
+    func grow()
+}
+object Circle impl Shape {
+    var r: Int
+    var xs: [Int]
+    init(r: Int) {
+        self.r = r
+        self.xs = [r, r + 1, r + 2]
+    }
+    readonly func total() -> Int { return self.xs[0] + self.r }
+    func change() { self.xs[0] = 70 }
+    func grow() { self.r += 100 }
+}
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func total() -> Int { return self.n }
+    func change() {}
+    func grow() {}
+}
+var arr: [Shape; 2] = [Circle(3), Dot(4)]
+func rda(v: [Shape; 2], f: func() -> Void) -> Int {
+    f()
+    return v[0].total()
+}
+func main() {
+    println("direct {arr[0].total()}")
+    println("before")
+    println("callee {rda(arr, func() { arr[0].change() })}")
+    println("not reached")
+}

@@ -1,7 +1,8 @@
 -- #2027: the list of an object lent by value is pinned for the call. The
--- function changes the value where it is: replacing an element and a
--- String go on, and growing the list past its capacity, which would move
--- the buffer the function reads, stops the program.
+-- function changes the value where it is: replacing a String goes on, and
+-- growing the list past its capacity, which would move the buffer the
+-- function reads, stops the program. (Replacing an element stops it too,
+-- since #2876: stopped_lent_written_element.)
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Crate {
     var items: [String]
@@ -13,7 +14,6 @@ object Crate {
 }
 var g = Crate(1)
 func quiet(p: Crate) -> Int {
-    g.items[0] = name(8)
     g.tag = name(9)
     return p.items[0].upper().len() + p.tag.upper().len()
 }
