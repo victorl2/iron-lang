@@ -1,0 +1,38 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- The second program of the issue: the callee replaces the element and
+-- reads the interface value it was lent.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+func chg() {
+    xs[0] = Holder(8)
+    xs[1] = Holder(9)
+}
+interface Change { func go() -> Void }
+object Doer impl Change {
+    val k: Int
+    func go() -> Void { chg() }
+}
+func show(s: Shape, var c: Change) {
+    chg()
+    println(s.label().upper())
+}
+func walk(v: View[Holder], var c: Change) { show(v[0].shape, c) }
+
+//iron:borrow
+func main() {
+    var c: Change = Doer(1)
+    walk(xs.view(), c)
+}

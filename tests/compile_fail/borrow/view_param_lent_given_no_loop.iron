@@ -1,0 +1,27 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- #2607 (5): no loop anywhere.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var tag: String
+    init(i: Int) { self.tag = name(i) }
+}
+object Big {
+    var tag: String
+    var extra: [Int]
+    init() {
+        self.tag = name(7)
+        self.extra = [1, 2, 3]
+    }
+}
+var xs: [Big] = [Big(), Big()]
+func chg() { xs.clear() }
+func show(b: Big, f: func() -> Void) {
+    f()
+    println(b.tag.upper())
+}
+func walk(v: View[Big], f: func() -> Void) {
+    show(v[0], f)
+}
+
+//iron:borrow
+func main() { walk(xs.view(), chg) }

@@ -146,20 +146,10 @@ CHANGES = {
 # rejected, with the issue that holds them. A key is the parts of the name
 # a cell must have.
 GAPS = {
-    # A value that is lent and not copied is held by another rule (the
-    # operands in use, borrow_operands.c), by the name of its list. It
-    # follows a view the function makes (#2427); a view parameter is a view
-    # of a list of the caller's, which has no name there, and what a caller
-    # reads of a callee (the clashes) does not carry the values it lends.
-    'lent_list-param': '#2734',
-    'lent_list-param_twice': '#2734',
-    'lent_list-lambda_param': '#2734',
-    'lent_element-param': '#2734',
-    'lent_element-param_twice': '#2734',
-    'lent_element-lambda_param': '#2734',
-    'lent_interface-param': '#2734',
-    'lent_interface-param_twice': '#2734',
-    'lent_interface-lambda_param': '#2734',
+    # (None: a value that is lent and not copied out of an element of a view
+    # parameter, of the function or of a lambda, is held since #2734 by the
+    # call that gives the view: the function says what it holds while it
+    # makes which change, IRON_OPW_HELD in borrow_operands.c.)
 }
 
 

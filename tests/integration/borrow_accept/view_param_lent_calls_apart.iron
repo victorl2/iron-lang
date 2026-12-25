@@ -1,0 +1,61 @@
+-- #2734: a function that is given views by several calls of the function
+-- it is given to. The views of one call are compared with each other; a
+-- view of one call and a writable view of another are never the same
+-- function's at one time, so the crossed pairs here are accepted.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    init(i: Int) { self.shape = Circle(name(i)) }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+var ys: [Holder] = [Holder(3), Holder(4)]
+func um(s: Shape, m: ViewMut[Holder]) {
+    m[0] = Holder(7)
+    println(s.label().upper())
+}
+func inner(v: View[Holder], m: ViewMut[Holder]) { um(v[0].shape, m) }
+func crossed(g: func(View[Holder], ViewMut[Holder]) -> Void) {
+    g(ys.view(), xs.view_mut())
+    g(xs.view(), ys.view_mut())
+}
+func chain(g: func(View[Holder], ViewMut[Holder]) -> Void) {
+    val a = [Holder(1)]
+    var b = [Holder(2)]
+    var c = [Holder(3)]
+    g(a.view(), b.view_mut())
+    g(b.view(), c.view_mut())
+}
+func either(g: func(View[Holder], ViewMut[Holder]) -> Void, first: Bool) {
+    if first {
+        g(ys.view(), xs.view_mut())
+    } else {
+        g(xs.view(), ys.view_mut())
+    }
+}
+func on(g: func(View[Holder], ViewMut[Holder]) -> Void) { crossed(g) }
+func pick() -> func(View[Holder], ViewMut[Holder]) -> Void { return inner }
+-- Two local lists are two lists, also for a function nothing is known of.
+func two(g: func(View[Holder], ViewMut[Holder]) -> Void) {
+    val l = [Holder(5), Holder(6)]
+    var k = [Holder(8), Holder(9)]
+    g(l.view(), k.view_mut())
+}
+//iron:borrow
+func main() {
+    crossed(inner)
+    chain(inner)
+    either(inner, true)
+    either(inner, false)
+    on(inner)
+    two(pick())
+    val h = pick()
+    val p = [Holder(11)]
+    var q = [Holder(12)]
+    h(p.view(), q.view_mut())
+    println("{xs.len()} {ys.len()}")
+}

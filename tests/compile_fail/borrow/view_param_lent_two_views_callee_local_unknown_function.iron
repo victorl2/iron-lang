@@ -1,0 +1,27 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- the function given is the result of a call: nothing is known of it, so it may
+-- hold under one view while it writes through the other.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    init(i: Int) { self.shape = Circle(name(i)) }
+}
+func um(s: Shape, m: ViewMut[Holder]) {
+    m[0] = Holder(7)
+    println(s.label().upper())
+}
+func inner(v: View[Holder], m: ViewMut[Holder]) { um(v[0].shape, m) }
+func ap(g: func(View[Holder], ViewMut[Holder]) -> Void) {
+    var l = [Holder(1), Holder(2)]
+    g(l.view(), l.view_mut())
+}
+func pick() -> func(View[Holder], ViewMut[Holder]) -> Void { return inner }
+//iron:borrow
+func main() {
+    ap(pick())
+}

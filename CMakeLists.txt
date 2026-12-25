@@ -4659,6 +4659,25 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewcall;PF_BORROW_MEMCHECK=1")
     endif()
+    # A value lent out of an element of a view parameter while the
+    # function that lends it makes a change (#2734): an interface value, a
+    # list, the element, a String beside a later operand; the view a
+    # parameter, handed on, a `var` copy, of a method, of a function bound
+    # or given, of a lambda; the change made by the callee, a function it
+    # calls, through an interface, by a function it is given, through a
+    # second view parameter. A break that the checker accepts, an
+    # interface value that is lent and read without valgrind seeing it,
+    # and a near miss that is rejected or does not run clean all fail.
+    # Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewlent
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewlent 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewlent_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewlent PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewlent;PF_BORROW_MEMCHECK=1")
+    endif()
     # A view that has no one list to name it by (#2427): a `var` view that
     # is assigned, the value of a `match`, a copy of a view parameter, a
     # `var` view parameter the function assigns, in three uses (a view of
@@ -5425,6 +5444,25 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_element_call_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_element_call_matrix (OK|SKIPPED)")
+    endif()
+    # A value lent out of an element of a view parameter is held for the
+    # call (#2734): what is lent (an element, a list or an interface value
+    # of it, a String read beside a later operand) by every way the
+    # function that lends comes by its view (a parameter, one handed on, a
+    # `var` copy, a method, an interface, a function bound or given, the
+    # view parameter of a lambda) and every change made meanwhile, against
+    # the verdict of the same program with the list named; near misses
+    # are accepted in the three modes and run clean under valgrind. One
+    # program in four here (and every reference row); the whole matrix
+    # (matrix.py without --stride) when what a function says of its holds
+    # changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_view_param_lent_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/view_param_lent/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_param_lent_matrix -j 4 --stride 4)
+        set_tests_properties(test_view_param_lent_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "view_param_lent_matrix (OK|SKIPPED)")
     endif()
     # A view that has no one name (#2427): every use of a view (a write
     # through it, a loop over it, a pointer into a list inside its element,

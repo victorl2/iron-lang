@@ -7019,6 +7019,26 @@ The rule in full:
   a field, an element or a `var`, the result of a call) counts there as
   changing every global and every local that a closure or a pointer
   shares, and nothing else.
+<!-- unreleased -->
+- An element of a view parameter is an element of the list the call gives
+  a view of. A function that lends a place under such an element to a call
+  of its own, or reads it for an operation, while that call or a later
+  operand changes it (by its name, through what it calls, through a second
+  view parameter, or by a function it is given) is not rejected where it is
+  written: it cannot tell which list it is given. The call that gives the
+  view is rejected (`E0377`) when the place the function holds and the
+  place it changes are the same there, as `walk(xs.view())` is for a `walk`
+  that calls `use(v[0].items)` with a `use` that replaces `xs[0]`, and
+  `fill(xs.view(), xs.view_mut())` for a `fill` that reads through one
+  view what it assigns through the other. A function that is given beside
+  the view and called with it (`apply(walk, xs.view())`), a function bound
+  to a `val`, a method called through an interface and a lambda whose
+  parameter is a view are held to the same. A function value that nothing
+  is known of where it is called (the result of a call, a value read out
+  of a field or a list) may hold anything under a view it is given: giving
+  it two views of one list, one of them writable, or a view beside a
+  function the callee made, is rejected.
+<!-- /unreleased -->
 - A call through an interface does what the methods that implement it in
   the program do.
 
@@ -8923,6 +8943,26 @@ They are no changes:
 `PLACE` is `self PATH`, `param(M) PATH`, `global(NAME) PATH` or
 `handle{T} PATH` as above (written without the space), or `any` for a
 place the stub cannot write.
+
+<!-- unreleased -->
+Among them stand what the function holds of a list it is given a view of
+while it makes a change, and the views it gives to a function it is given
+(the last item of the rule in full, section 6.9.7; borrow format 10). A
+place under `param(M)` with `M` a view parameter is a place of the list the
+call gives a view of:
+
+| Item | The function |
+|---|---|
+| `while=CHANGE held(o)PLACE` | lends the value of `PLACE` to a call of its own that makes `CHANGE`, an item of the first table |
+| `while=CHANGE held(l)PLACE` | reads `PLACE` for an operation of its own, and a later operand of the operation makes `CHANGE` |
+| `while=CHANGE held_address(o)PLACE`, `held_address(l)PLACE` | the same for the address of `PLACE` |
+| `held(o)any` | may hold any place while it makes any change |
+| `gives(N:S)PLACE` | calls the function given for parameter `N` with a view of `PLACE` as its argument `S` (`*` after the place: a view of something stored under it) |
+| `gives(_)any` | gives some function it is given some view |
+
+A stub of an older format states none of these: a function of it that has
+a view parameter holds any place while it makes any change.
+<!-- /unreleased -->
 
 `PATH` is the steps from there to the place, each after the type of the
 value it is taken from: `{T}.field`, `{T}[]` for an element; a place that

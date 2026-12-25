@@ -1,0 +1,29 @@
+-- #2734: a lambda that is given a view and hands it on is read with its
+-- view parameter standing for the place the view is of. The view itself is
+-- not a value lent to the call: a callee that changes the list after its
+-- last read of the view is accepted, as it is when called by its name.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String] = [name(1), name(2)]
+var fixed: [String; 2] = [name(3), name(4)]
+func chg() { g[0] = name(77) }
+func chg_fixed() { fixed[0] = name(78) }
+func f(q: View[String]) {
+    println("{q.len()}")
+    chg()
+}
+func ap(h: func(View[String]) -> Void, v: View[String]) { h(v) }
+//iron:borrow
+func main() {
+    ap(func(q2: View[String]) { f(q2) }, g.view())
+    val c2 = func(q2: View[String]) { f(q2) }
+    c2(g.view())
+    val last = func(q: View[String]) {
+        println("{q.len()}")
+        chg_fixed()
+    }
+    val c3 = func(q3: View[String]) { last(q3) }
+    val c4 = func(q4: View[String]) { c3(q4) }
+    c4(fixed.view())
+    println(g[0])
+    println(fixed[0])
+}

@@ -2344,14 +2344,42 @@ static void read_site(const Iron_Node *decl, SiteRun run, void *ctx, Iron_Node *
  * read_site() reads it, and the view a name stands for in such a reading
  * (#2734). The view parameter of a lambda has no reading here: what a
  * callee gives it is known to the walk of this rule only. */
+/* The views the callees of the function that was last checked give the
+ * view parameters of its lambdas (Structural.lambda_views), kept when its
+ * walk ends for the rule of the operands, which runs next and reads a
+ * site in such a lambda once for each of them (#2734). */
+static _Thread_local struct ViewsLive *g_kept_lambda_views;
+static _Thread_local const Iron_Node  *g_kept_lambda_decl;
+
+static void kept_lambda_views_forget(void) {
+    for (int i = 0; i < (int)hmlen(g_kept_lambda_views); i++) arrfree(g_kept_lambda_views[i].value);
+    hmfree(g_kept_lambda_views);
+    g_kept_lambda_views = NULL;
+    g_kept_lambda_decl = NULL;
+}
+
 void iron_borrow_read_site(const Iron_Node *decl, void (*run)(void *ctx, Iron_Node *n), void *ctx,
                            Iron_Node *n) {
     PickScope scope = picks_off();
+    if (decl && decl == g_kept_lambda_decl && hmlen(g_kept_lambda_views))
+        g_lambda_given = &g_kept_lambda_views;
     read_site(decl, run, ctx, n, NULL);
     picks_on(scope);
 }
 
 const Iron_Node *iron_borrow_view_origin_read(const Iron_Node *e) { return view_origin(e); }
+
+bool iron_borrow_view_given_read(const Iron_Node *name, const Iron_Symbol **root,
+                                 const char **steps, int max, int *depth) {
+    const ViewPick *pick = (int)arrlen(g_picks) > g_pick_base ? view_pick_of(name) : NULL;
+    if (!pick || !pick->given) return false;
+    const Place *p = &pick->given->place;
+    if (!p->root || p->behind || p->depth > max) return false;
+    *root = p->root;
+    *depth = p->depth;
+    for (int i = 0; i < p->depth; i++) steps[i] = is_element_step(p->path[i]) ? NULL : p->path[i];
+    return true;
+}
 
 static bool is_global_var_decl(const Iron_Node *d) {
     return d && d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global;
@@ -2496,6 +2524,7 @@ void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
     }
     hmfree(g_effects);
     clashes_forget();
+    kept_lambda_views_forget();
     for (int i = 0; i < (int)arrlen(g_library_globals); i++) free(g_library_globals[i]);
     arrfree(g_library_globals);
     g_library_globals = NULL;
@@ -14688,5 +14717,12 @@ void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program,
     if (c.names_kept) kept_functions(&c, root);
     picks_on(scope);
     g_reading = reading;
+    /* For the rule of the operands, which runs next. */
+    kept_lambda_views_forget();
+    if (hmlen(c.lambda_views)) {
+        g_kept_lambda_views = c.lambda_views;
+        g_kept_lambda_decl = fn->decl;
+        c.lambda_views = NULL;
+    }
     structural_free(&c);
 }

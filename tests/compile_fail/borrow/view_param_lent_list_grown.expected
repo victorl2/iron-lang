@@ -1,0 +1,1 @@
+error[E0377]: `xs[..].items` is lent by `walk` to a call of its own, which changes it while the parameter still refers to it

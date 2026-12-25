@@ -1,0 +1,25 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- #2607 (1), the part cleared.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var tag: String
+    init(i: Int) { self.tag = name(i) }
+}
+object Big {
+    var parts: [P]
+    init() { self.parts = [P(1), P(2)] }
+}
+var xs: [Big] = [Big(), Big()]
+func chg() { xs[0].parts.clear() }
+func each(b: Big, f: func() -> Void) {
+    for s in b.parts {
+        f()
+        println(s.tag.upper())
+    }
+}
+func walk(v: View[Big], f: func() -> Void) {
+    each(v[0], f)
+}
+
+//iron:borrow
+func main() { walk(xs.view(), chg) }

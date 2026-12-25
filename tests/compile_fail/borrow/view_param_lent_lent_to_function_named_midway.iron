@@ -1,0 +1,30 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- The function parameter is given the value itself, and the lambda it
+-- is given on the way replaces the element.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+func rep() { xs[0] = Holder(77) }
+func gs(v: View[Holder], f: func(Shape) -> Void) { f(v[0].shape) }
+func walk(v: View[Holder]) {
+    gs(v, func(s: Shape) {
+        rep()
+        println(s.label().upper())
+    })
+}
+//iron:borrow
+func main() {
+    walk(xs.view())
+}

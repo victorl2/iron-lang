@@ -1,0 +1,38 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- a lambda copies its view parameter and holds under the copy while a function it
+-- is given beside the view changes the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i)
+    }
+}
+func um(s: Shape, m: ViewMut[Holder]) {
+    m[0] = Holder(7)
+    println(s.label().upper())
+}
+func u(s: Shape, f: func() -> Void) {
+    f()
+    println(s.label().upper())
+}
+object Bag {
+    var hs: [Holder]
+    init() { self.hs = [Holder(1), Holder(2)] }
+}
+func ap(g: func(View[Holder], func() -> Void) -> Void, b: shared Bag) { g(b.hs.view(), func() { b.hs[0] = Holder(7) }) }
+//iron:borrow
+func main() {
+    val sb = shared Bag()
+    ap(func(v: View[Holder], f: func() -> Void) {
+        val w = v
+        u(w[0].shape, f)
+    }, sb)
+}

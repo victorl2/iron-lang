@@ -1,0 +1,22 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- The element is lent to a callee that takes a view of a list in it and
+-- adds to that list.
+object Kid {
+    var nums: [Int]
+    init(i: Int) { self.nums = [i, 2, 3] }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i), Kid(i + 1)] }
+}
+var g: [Row] = [Row(1), Row(2)]
+func chg() { for i in range(400) { g[0].kids[0].nums.push(i) } }
+func uses(k: Kid) {
+    val b = k.nums.view()
+    chg()
+    println("{b[0]}")
+}
+func mid(q: View[Kid]) { uses(q[0]) }
+
+//iron:borrow
+func main() { mid(g[0].kids.view()) }

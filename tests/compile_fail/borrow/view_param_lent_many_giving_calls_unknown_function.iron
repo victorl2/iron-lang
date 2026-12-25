@@ -1,0 +1,68 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- more calls that give views than the list of a function keeps apart, and the
+-- function given is one nothing is known of.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i)
+    }
+}
+func um(s: Shape, m: ViewMut[Holder]) {
+    m[0] = Holder(7)
+    println(s.label().upper())
+}
+func u(s: Shape, f: func() -> Void) {
+    f()
+    println(s.label().upper())
+}
+func inner(v: View[Holder], m: ViewMut[Holder]) { um(v[0].shape, m) }
+func pick() -> func(View[Holder], ViewMut[Holder]) -> Void { return inner }
+func ap(g: func(View[Holder], ViewMut[Holder]) -> Void) {
+    var l0 = [Holder(0)]
+    var l1 = [Holder(1)]
+    var l2 = [Holder(2)]
+    var l3 = [Holder(3)]
+    var l4 = [Holder(4)]
+    var l5 = [Holder(5)]
+    var l6 = [Holder(6)]
+    var l7 = [Holder(7)]
+    var l8 = [Holder(8)]
+    var l9 = [Holder(9)]
+    var l10 = [Holder(10)]
+    var l11 = [Holder(11)]
+    var l12 = [Holder(12)]
+    var l13 = [Holder(13)]
+    var l14 = [Holder(14)]
+    var l15 = [Holder(15)]
+    var l16 = [Holder(16)]
+    var l17 = [Holder(17)]
+    g(l0.view(), l1.view_mut())
+    g(l1.view(), l2.view_mut())
+    g(l2.view(), l3.view_mut())
+    g(l3.view(), l4.view_mut())
+    g(l4.view(), l5.view_mut())
+    g(l5.view(), l6.view_mut())
+    g(l6.view(), l7.view_mut())
+    g(l7.view(), l8.view_mut())
+    g(l8.view(), l9.view_mut())
+    g(l9.view(), l10.view_mut())
+    g(l10.view(), l11.view_mut())
+    g(l11.view(), l12.view_mut())
+    g(l12.view(), l13.view_mut())
+    g(l13.view(), l14.view_mut())
+    g(l14.view(), l15.view_mut())
+    g(l15.view(), l16.view_mut())
+    g(l16.view(), l16.view_mut())
+}
+//iron:borrow
+func main() {
+    ap(pick())
+}

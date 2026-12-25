@@ -1,0 +1,26 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- a method gives a lambda two views of a field of its receiver.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    init(i: Int) { self.shape = Circle(name(i)) }
+}
+func um(s: Shape, m: ViewMut[Holder]) {
+    m[0] = Holder(7)
+    println(s.label().upper())
+}
+object AP {
+    var hs: [Holder]
+    init() { self.hs = [Holder(1), Holder(2)] }
+    func ap(g: func(View[Holder], ViewMut[Holder]) -> Void) { g(self.hs.view(), self.hs.view_mut()) }
+}
+//iron:borrow
+func main() {
+    var a = AP()
+    a.ap(func(v: View[Holder], m: ViewMut[Holder]) { um(v[0].shape, m) })
+}

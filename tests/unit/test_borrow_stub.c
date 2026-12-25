@@ -150,7 +150,7 @@ void test_a_stub_without_a_version_line_is_read_as_written(void) {
 void test_a_newer_format_is_not_read(void) {
     Iron_BorrowResult *res = analyze(
         "-- iron-stub: auto-generated from src/lib.iron of later v2.0.0. Do not edit.\n"
-        "-- iron-stub-borrow: 10\n"
+        "-- iron-stub-borrow: 11\n"
         "\n"
         "//iron:stamp verified deeply\n"
         "//iron:summary a=>result\n"
@@ -165,7 +165,7 @@ void test_a_newer_format_is_not_read(void) {
     /* One warning for the stub, whatever the number of declarations. */
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_WARN_UNKNOWN_IRON_HINT));
     TEST_ASSERT_TRUE(has_message(IRON_WARN_UNKNOWN_IRON_HINT, "lib/later.iron-stub"));
-    TEST_ASSERT_TRUE(has_message(IRON_WARN_UNKNOWN_IRON_HINT, "borrow format 10"));
+    TEST_ASSERT_TRUE(has_message(IRON_WARN_UNKNOWN_IRON_HINT, "borrow format 11"));
     Iron_BorrowFunc *pick = find(res, "pick");
     TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_FOREIGN, pick->stamp);
     TEST_ASSERT_FALSE(pick->library);
@@ -385,7 +385,7 @@ void test_the_stub_carries_stamps_and_summaries(void) {
     char *stub = print_stub(&r, r.program, true);
     static const char head[] =
         "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit.\n"
-        "-- iron-stub-borrow: 9\n\n";
+        "-- iron-stub-borrow: 10\n\n";
     TEST_ASSERT_EQUAL_INT(0, strncmp(stub, head, sizeof(head) - 1));
     TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp verified full\n"
                                       "//iron:summary a>result, b>result\n"

@@ -1,0 +1,213 @@
+-- B3 (#2734), near misses of a value lent out of an element of a view
+-- parameter while the callee makes a change: the function says to its
+-- callers what it holds while it makes which change, and the call that
+-- gives the view compares the two. Each of these gives a view the change
+-- does not reach, or holds nothing while the change is made. Accepted in
+-- the default mode, with --borrow-check=on and with strict, and each runs
+-- clean under valgrind (borrow_view_read_memcheck.sh). The breaks are
+-- compile_fail/borrow/view_param_lent_*.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Big {
+    var tag: String
+    var parts: [String]
+    init(i: Int) {
+        self.tag = name(i)
+        self.parts = [name(i), name(i + 1)]
+    }
+}
+var xs: [Big] = [Big(1), Big(2)]
+var zs: [Big] = [Big(5), Big(6)]
+func chg() { xs[0] = Big(8) }
+func chgz() { zs[0] = Big(8) }
+func chgtag() { xs[0].tag = name(3) }
+func show(b: Big) {
+    chg()
+    println(b.tag.upper())
+}
+func showz(b: Big) {
+    chgz()
+    println(b.tag.upper())
+}
+func showparts(l: [String]) {
+    chgtag()
+    println(l[0].upper())
+}
+func shown(n: Int) {
+    chg()
+    println("{n}")
+}
+func quiet(b: Big) { println(b.tag.upper()) }
+func put(m: ViewMut[Big]) -> String {
+    m[0] = Big(9)
+    return name(8)
+}
+func show2(s: String, t: String) { println("{s} {t}") }
+func run(b: Big, f: func() -> Void) {
+    f()
+    println(b.tag.upper())
+}
+func apply(g: func(View[Big]) -> Void, v: View[Big]) { g(v) }
+
+-- A walk over a tree of views that adds to a list of another type: no
+-- list of nodes is, holds or lies in a list of Strings, so nothing is said
+-- to the callers, however deep the walk goes.
+object Node {
+    var note: String
+    var kids: [Node]
+    init(i: Int) {
+        self.note = name(i)
+        self.kids = []
+    }
+}
+var log: [String] = []
+func record(s: String) { log.push(s) }
+func tree(v: View[Node]) {
+    for i in range(v.len()) {
+        record(v[i].note)
+        tree(v[i].kids.view())
+    }
+}
+-- More places held in one function than its list keeps apart (26 fields
+-- of an element given to a call that adds to such a list).
+object Wide {
+    var c0: String
+    var c1: String
+    var c2: String
+    var c3: String
+    var c4: String
+    var c5: String
+    var c6: String
+    var c7: String
+    var c8: String
+    var c9: String
+    var c10: String
+    var c11: String
+    var c12: String
+    var c13: String
+    var c14: String
+    var c15: String
+    var c16: String
+    var c17: String
+    var c18: String
+    var c19: String
+    var c20: String
+    var c21: String
+    var c22: String
+    var c23: String
+    var c24: String
+    var c25: String
+    init(i: Int) {
+        self.c0 = name(i + 0)
+        self.c1 = name(i + 1)
+        self.c2 = name(i + 2)
+        self.c3 = name(i + 3)
+        self.c4 = name(i + 4)
+        self.c5 = name(i + 5)
+        self.c6 = name(i + 6)
+        self.c7 = name(i + 7)
+        self.c8 = name(i + 8)
+        self.c9 = name(i + 9)
+        self.c10 = name(i + 10)
+        self.c11 = name(i + 11)
+        self.c12 = name(i + 12)
+        self.c13 = name(i + 13)
+        self.c14 = name(i + 14)
+        self.c15 = name(i + 15)
+        self.c16 = name(i + 16)
+        self.c17 = name(i + 17)
+        self.c18 = name(i + 18)
+        self.c19 = name(i + 19)
+        self.c20 = name(i + 20)
+        self.c21 = name(i + 21)
+        self.c22 = name(i + 22)
+        self.c23 = name(i + 23)
+        self.c24 = name(i + 24)
+        self.c25 = name(i + 25)
+    }
+}
+func emit(s: String) { log.push(s) }
+func row(v: View[Wide]) {
+    emit(v[0].c0)
+    emit(v[0].c1)
+    emit(v[0].c2)
+    emit(v[0].c3)
+    emit(v[0].c4)
+    emit(v[0].c5)
+    emit(v[0].c6)
+    emit(v[0].c7)
+    emit(v[0].c8)
+    emit(v[0].c9)
+    emit(v[0].c10)
+    emit(v[0].c11)
+    emit(v[0].c12)
+    emit(v[0].c13)
+    emit(v[0].c14)
+    emit(v[0].c15)
+    emit(v[0].c16)
+    emit(v[0].c17)
+    emit(v[0].c18)
+    emit(v[0].c19)
+    emit(v[0].c20)
+    emit(v[0].c21)
+    emit(v[0].c22)
+    emit(v[0].c23)
+    emit(v[0].c24)
+    emit(v[0].c25)
+}
+
+-- The callee changes `xs`; the view is of another list, or of a local.
+func walk(v: View[Big]) { show(v[0]) }
+-- The callee changes another list than the one the view is of.
+func walk_other(v: View[Big]) { showz(v[0]) }
+-- Another part of the element is changed than the one that is lent.
+func walk_part(v: View[Big]) { showparts(v[0].parts) }
+-- A number is copied, not lent.
+func walk_number(v: View[Big]) { shown(v[0].parts.len()) }
+-- The change is made before the value is lent, and after the call.
+func walk_before(v: View[Big]) {
+    chg()
+    quiet(v[0])
+}
+func walk_after(v: View[Big]) {
+    quiet(v[0])
+    chg()
+}
+-- The function holds nothing while it changes anything.
+func walk_quiet(v: View[Big]) { quiet(v[0]) }
+-- Read through one view and written through another: two lists.
+func inner(v: View[Big], m: ViewMut[Big]) { show2(v[0].tag, put(m)) }
+-- The function that is given changes another list than the view's.
+func walk_given(v: View[Big], f: func() -> Void) { run(v[0], f) }
+-- A lambda whose view parameter is a view of another list.
+func outer(w: View[Big]) { apply(func(v: View[Big]) { show(v[0]) }, w) }
+
+//iron:borrow
+func main() {
+    walk(zs.view())
+    val ls = [Big(1), Big(2)]
+    walk(ls.view())
+    walk_other(xs.view())
+    walk_part(xs.view())
+    walk_number(xs.view())
+    walk_before(xs.view())
+    walk_after(xs.view())
+    walk_quiet(xs.view())
+    apply(walk_quiet, xs.view())
+    apply(walk, zs.view())
+    val f = walk
+    f(zs.view())
+    inner(xs.view(), zs.view_mut())
+    val a = [Big(1)]
+    var b = [Big(2)]
+    inner(a.view(), b.view_mut())
+    walk_given(xs.view(), chgz)
+    walk_given(zs.view(), chg)
+    walk_given(xs.view(), func() { println("nothing") })
+    outer(zs.view())
+    var ns = [Node(1), Node(2)]
+    ns[0].kids.push(Node(3))
+    tree(ns.view())
+    val ws = [Wide(1)]
+    row(ws.view())
+    println("{log.len()}")
+}
