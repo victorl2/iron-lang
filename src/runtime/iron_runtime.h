@@ -1318,6 +1318,41 @@ void     iron_payload_row_replaced_slow(const void *slot, size_t size);
             iron_payload_row_replaced_slow((const void *)(p), sizeof(*(p)));        \
     } while (0)
 
+/* A pointer to an element of a bounded vector, or to a place inside one
+ * (#2848). The vector keeps its elements inline, in storage that outlives
+ * them: `pop()`, `remove(i)` and `clear()` release an element and leave
+ * its slot with the bytes of no element, and a vector written over the
+ * vector may be shorter. So the pointer does not carry the generation of
+ * the vector's storage. It carries one kept in the same table by the
+ * address of the slot and the generation of the storage (`owner`), with
+ * the address of the vector's length and the index, which is live exactly
+ * while the storage is and the slot has held an element all along, the
+ * rule of the pin of a call (iron_bvec_pin). It ends
+ *   - where a slot is given up: IRON_BVEC_ELEMS_LEFT on the slots that
+ *     `pop()`, `remove(i)` and `clear()` leave without an element;
+ *   - where the vector is written, alone or in a value that holds it, or
+ *     moved with an element of an outer vector (`remove`, `insert`,
+ *     `reverse()`, `sort`), and the vector now there is too short for the
+ *     slot: IRON_BVEC_WRITTEN after the write, on the bytes written;
+ *   - with its owner, as a payload generation does.
+ * An element written where it is, or moved into the slot (`remove` and
+ * `insert` before it, `reverse()`, `sort`, a vector at least as long
+ * assigned), leaves the generation: the slot holds an element and the
+ * pointer reads the one now there. */
+uint64_t iron_bvec_elem_gen(const void *len, const void *slot, int64_t index, uint64_t owner);
+void     iron_bvec_elems_left_slow(const void *slot, size_t size);
+void     iron_bvec_written_slow(const void *place, size_t size);
+#define IRON_BVEC_ELEMS_LEFT(p, size)                                               \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))    \
+            iron_bvec_elems_left_slow((const void *)(p), (size_t)(size));           \
+    } while (0)
+#define IRON_BVEC_WRITTEN(p, size)                                                  \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))    \
+            iron_bvec_written_slow((const void *)(p), (size_t)(size));              \
+    } while (0)
+
 /* Receiver pins: a method running on a value reached through a heap or
  * arena handle or a pointer pins the value's generation; ending a pinned
  * generation (free, reset, restore, the last rc handle) panics, since the

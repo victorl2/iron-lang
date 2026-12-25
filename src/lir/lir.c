@@ -1090,6 +1090,29 @@ bool iron_lir_store_replaces_iface(IronLIR_Func *fn, IronLIR_Instr *in) {
     return iron_type_stores_interface(pt);
 }
 
+bool iron_lir_addr_made_for_call(const IronLIR_Instr *addr, const IronLIR_Instr *call) {
+    if (!addr || !call) return true;
+    Iron_Span a = addr->span, c = call->span;
+    if (a.line == 0 || c.line == 0 || c.end_line == 0) return true;
+    if (a.filename && c.filename && a.filename != c.filename && strcmp(a.filename, c.filename) != 0)
+        return true;
+    if (a.line < c.line || (a.line == c.line && a.col < c.col)) return false;
+    if (a.line > c.end_line || (a.line == c.end_line && a.col > c.end_col)) return false;
+    return true;
+}
+
+bool iron_lir_store_replaces_bounded(IronLIR_Func *fn, IronLIR_Instr *in) {
+    IronLIR_ValueId value;
+    if (in->kind == IRON_LIR_STORE) value = in->store.value;
+    else if (in->kind == IRON_LIR_SET_FIELD) value = in->field.value;
+    else if (in->kind == IRON_LIR_SET_INDEX) value = in->index.value;
+    else if (in->kind == IRON_LIR_PTR_STORE) value = in->ptr_store.value;
+    else return false;
+    bool known = false;
+    Iron_Type *vt = replaced_value_type(fn, value, &known);
+    return !known || !vt || iron_type_stores_bounded(vt);
+}
+
 /* ── Optional places a call is given the value of by address (#2336), and
  * elements of bounded vectors (#2483) ─────────────────────────────────── */
 

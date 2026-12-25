@@ -4668,8 +4668,7 @@ local, a pointer argument of a callee that reads; `pinned_*`).
 Not covered, each the same before the fix: what #2336 lists (an `init`
 called by name, a write through an unchecked pointer); the value of an
 optional given to a pointer parameter (#2806: a pointer argument pins the
-vectors on its way and not the optionals); a pointer to an element kept in
-a binding and read when no call is running (#2848); a task that shortens a vector a call of another
+vectors on its way and not the optionals); a task that shortens a vector a call of another
 task is using is seen by the task that pinned after an `await` or a
 `parallel` loop, as for an optional (`borrow_accept/thread_bounded_pins`:
 two tasks that each pin elements of a vector of their own, no report
@@ -4798,6 +4797,34 @@ callee changes inside the implementor, a call under a call, 80 calls
 deep, 200 calls in a row and then the place replaced: every pin was let
 go), `cost.iron` (`quiet_*`: a callee that writes numbers, a reader, a
 local; `pinned_*`).
+
+**A pointer to an element of a bounded vector that is kept (#2848).** The
+pin above holds an element for a call that is running. A pointer kept in
+a binding, in a field or in the result of a call outlives every call, and
+carried the generation of the vector's storage: read after `pop()`,
+`remove(i)`, `clear()` or a shorter vector assigned, it read what the
+element had released (accepted in every mode; 274 of the 726 programs of
+the matrix that must stop ran on with main's compiler, valgrind reporting
+the reads of freed memory for an element that owns a list). The pointer
+now has a generation of its own that ends when the slot is left without
+an element, by the same rule as the pin: POINTER-SAFETY.md I3, "An
+element of a bounded vector". No rule of the checker changed: the stop is
+the check of the dereference (`stale pointer dereference`), in every
+build. That the checker does not report the read where it can see the
+element leave is #3015.
+
+Tests: `tests/integration/bounded_ptr_matrix.py`
+(`test_bounded_ptr_matrix`): where the vector is (a global, a field of a
+global object, of a local object, of an object behind a `heap` handle, of
+an element of another bounded vector, of the value of a narrowed local
+optional), how the pointer is made (a
+binding, a place inside the element, the result of a function given a
+`*T`, of a method, of a function given a `var` parameter, kept in a field
+of a global object by the callee, an element of a vector inside the
+element), 20 changes and two kinds of element, and three programs whose
+pointer is kept by a function of an Iron library: 1,487 programs, 726
+that must stop at the read and 761 that must print what the script
+computes, under valgrind.
 
 **An interface value in a null-checked field (#2336).** `self.t.peek()`
 with `t: Tag?` and `peek` `readonly` gives the callee the bytes of the

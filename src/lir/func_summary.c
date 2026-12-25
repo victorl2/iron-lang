@@ -32,7 +32,7 @@
 /* ── Pessimistic default ──────────────────────────────────────────────────── */
 
 IronLIR_FuncSummary iron_lir_func_summary_pessimistic(void) {
-    IronLIR_FuncSummary p = { true, true, true, true };
+    IronLIR_FuncSummary p = { true, true, true, true, true };
     return p;
 }
 
@@ -89,6 +89,95 @@ static bool set_index_is_iface_list(IronLIR_Func *fn, IronLIR_Instr *in) {
            t->array.elem->kind == IRON_TYPE_INTERFACE;
 }
 
+/* Whether a value of this type can have a checked pointer in it, or a
+ * view: itself, in a field, a tuple part, an optional, an element, an enum
+ * payload or the object of a shared handle. A function value and an
+ * interface value count (a closure captures one, an implementor has one in
+ * a field), and so does a type that is not looked into. */
+static bool type_holds_pointer(const Iron_Type *t, int depth) {
+    if (!t || depth > 16) return true;
+    if (t->kind == IRON_TYPE_VOID || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_STRING ||
+        t->kind == IRON_TYPE_NULL || iron_type_is_numeric(t))
+        return false;
+    if (t->kind == IRON_TYPE_NULLABLE) return type_holds_pointer(t->nullable.inner, depth + 1);
+    if (t->kind == IRON_TYPE_ARRAY) return type_holds_pointer(t->array.elem, depth + 1);
+    if (t->kind == IRON_TYPE_RC) return type_holds_pointer(t->rc.inner, depth + 1);
+    if (t->kind == IRON_TYPE_TUPLE) {
+        if (!t->tuple.elem_types) return true;
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (type_holds_pointer(t->tuple.elem_types[i], depth + 1)) return true;
+        return false;
+    }
+    if (t->kind == IRON_TYPE_ENUM) return !t->enu.decl || t->enu.decl->has_payloads;
+    if (t->kind == IRON_TYPE_OBJECT) {
+        Iron_ObjectDecl *od = t->object.decl;
+        if (!od || od->generic_param_count > 0 || od->extends_name || t->object.elem || t->object.elem2)
+            return true;
+        for (int i = 0; i < od->field_count; i++) {
+            Iron_Field *f = (Iron_Field *)od->fields[i];
+            Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+            if (type_holds_pointer(ft, depth + 1)) return true;
+        }
+        return false;
+    }
+    return true;
+}
+
+static Iron_Type *summary_value_type(IronLIR_Func *fn, IronLIR_ValueId v, bool *known) {
+    *known = true;
+    if (v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table) && fn->value_table[v]) {
+        IronLIR_Instr *d = fn->value_table[v];
+        if (d->kind == IRON_LIR_ALLOCA && d->alloca.alloc_type) return d->alloca.alloc_type;
+        return d->type;
+    }
+    if (v >= 1 && v <= (IronLIR_ValueId)fn->param_count) return fn->params[v - 1].type;
+    *known = false;
+    return NULL;
+}
+
+/* Whether value `v` may be, or hold, a checked pointer. */
+static bool value_holds_pointer(IronLIR_Func *fn, IronLIR_ValueId v) {
+    bool known = false;
+    Iron_Type *t = summary_value_type(fn, v, &known);
+    return !known || type_holds_pointer(t, 0);
+}
+
+/* Whether `call` gives its callee a value that may be or hold a checked
+ * pointer, or a place by address (a receiver, a `var` argument): a callee
+ * that is not known may keep the pointer, or one it makes into the place.
+ * A function of the runtime (`Iron_...`, glue) and a foreign function make
+ * no checked pointer, which needs a generation: they keep one only when
+ * they are given one in a value (`ps.push(p)`). A function of an Iron
+ * library has no body here either and is code like the program's. A method dispatched on an
+ * interface value and a function value run code of the program. */
+static bool call_hands_pointer(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *call) {
+    const char *name = call->call.func_decl ? call->call.func_decl->name : NULL;
+    if (!name) {
+        IronLIR_ValueId fptr = call->call.func_ptr;
+        if (fptr != IRON_LIR_VALUE_INVALID && fptr < (IronLIR_ValueId)arrlen(fn->value_table) &&
+            fn->value_table[fptr] && fn->value_table[fptr]->kind == IRON_LIR_FUNC_REF)
+            name = fn->value_table[fptr]->func_ref.func_name;
+    }
+    bool runtime = name && (strncmp(name, "Iron_", 5) == 0 || name[0] == '$');
+    for (int i = 0; name && !runtime && i < module->func_count; i++) {
+        IronLIR_Func *f = module->funcs[i];
+        if (f->name && strcmp(f->name, name) == 0) { runtime = (f->is_extern || f->block_count == 0) && !f->is_library_decl; break; }
+    }
+    if (runtime && call->call.arg_count > 0) {
+        bool known = false;
+        Iron_Type *rt = summary_value_type(fn, call->call.args[0], &known);
+        if (rt && rt->kind == IRON_TYPE_PTR) rt = rt->ptr.pointee;
+        if (!known || !rt || rt->kind == IRON_TYPE_INTERFACE) runtime = false;
+    }
+    for (int i = 0; i < call->call.arg_count; i++) {
+        if (!runtime && ((call->call.self_by_addr && i == 0) || call->call.self_through_handle ||
+                         (call->call.args_by_addr && call->call.args_by_addr[i])))
+            return true;
+        if (value_holds_pointer(fn, call->call.args[i])) return true;
+    }
+    return false;
+}
+
 /* OR-fold `src` into `*dst`, returning true if any bit was newly set. */
 static bool summary_or_into(IronLIR_FuncSummary *dst, IronLIR_FuncSummary src) {
     bool changed = false;
@@ -96,6 +185,7 @@ static bool summary_or_into(IronLIR_FuncSummary *dst, IronLIR_FuncSummary src) {
     if (src.may_free && !dst->may_free)               { dst->may_free = true; changed = true; }
     if (src.ends_payload && !dst->ends_payload)       { dst->ends_payload = true; changed = true; }
     if (src.escapes_rc_args && !dst->escapes_rc_args) { dst->escapes_rc_args = true; changed = true; }
+    if (src.keeps_pointer && !dst->keeps_pointer)     { dst->keeps_pointer = true; changed = true; }
     return changed;
 }
 
@@ -103,6 +193,7 @@ static bool summary_or_into(IronLIR_FuncSummary *dst, IronLIR_FuncSummary src) {
  * IronLIR_InstrKind so -Werror=switch-enum stays clean. CALL is intentionally
  * a no-op here — inter-procedural propagation happens in the fixpoint phase. */
 static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
+    if (fn->return_type && type_holds_pointer(fn->return_type, 0)) out->keeps_pointer = true;
     for (int bi = 0; bi < fn->block_count; bi++) {
         IronLIR_Block *blk = fn->blocks[bi];
         for (int ii = 0; ii < blk->instr_count; ii++) {
@@ -114,6 +205,7 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                     out->may_spawn = true;
                     /* A spawn/parallel_for captures bindings → potential escape. */
                     out->escapes_rc_args = true;
+                    out->keeps_pointer = true;
                     break;
 
                 /* Allocation / free / drop → may_free */
@@ -129,27 +221,44 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                 /* Stores / returns / closures → coarse escape (v1). */
                 case IRON_LIR_MAKE_CLOSURE:
                     out->escapes_rc_args = true;
+                    out->keeps_pointer = true;
                     break;
                 case IRON_LIR_STORE:
                     out->escapes_rc_args = true;
+                    /* A pointer written anywhere but into a slot of this
+                     * call is found after it (#2848). */
+                    if (!out->keeps_pointer && value_holds_pointer(fn, in->store.value)) {
+                        IronLIR_ValueId to = in->store.ptr;
+                        IronLIR_Instr *slot = to != IRON_LIR_VALUE_INVALID &&
+                                              to < (IronLIR_ValueId)arrlen(fn->value_table)
+                                                  ? fn->value_table[to] : NULL;
+                        if (!(slot && slot->kind == IRON_LIR_ALLOCA && !slot->alloca.global_name &&
+                              !slot->alloca.reference_param && !slot->alloca.is_boxed))
+                            out->keeps_pointer = true;
+                    }
                     /* The store ends the payload generations of an interface
                      * value it replaces (#2105); no release shows it when
                      * the old value owned nothing. */
-                    if (iron_lir_store_replaces_iface(fn, in)) out->ends_payload = true;
+                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_bounded(fn, in))
+                        out->ends_payload = true;
                     break;
                 case IRON_LIR_SET_FIELD:
                     out->escapes_rc_args = true;
+                    if (value_holds_pointer(fn, in->field.value)) out->keeps_pointer = true;
                     /* The store ends the payload generations of an interface
                      * value it replaces (#2105); no release shows it when
                      * the old value owned nothing. */
-                    if (iron_lir_store_replaces_iface(fn, in)) out->ends_payload = true;
+                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_bounded(fn, in))
+                        out->ends_payload = true;
                     break;
                 case IRON_LIR_SET_INDEX:
                     out->escapes_rc_args = true;
+                    if (value_holds_pointer(fn, in->index.value)) out->keeps_pointer = true;
                     /* The store ends the payload generations of an interface
                      * value it replaces (#2105); no release shows it when
                      * the old value owned nothing. */
-                    if (iron_lir_store_replaces_iface(fn, in)) out->ends_payload = true;
+                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_bounded(fn, in))
+                        out->ends_payload = true;
                     /* An element of a list of interface values is replaced
                      * by the list's own set (emit_c.c, Iron_SplitList_<I>_set),
                      * which releases the old element there: no instruction
@@ -162,6 +271,12 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                     break;
                 case IRON_LIR_RETURN:
                     if (!in->ret.is_void) out->escapes_rc_args = true;
+                    break;
+                case IRON_LIR_PTR_STORE:
+                    /* A bounded vector written through a pointer ends the
+                     * pointers made to its elements (#2848). */
+                    if (iron_lir_store_replaces_bounded(fn, in)) out->ends_payload = true;
+                    if (value_holds_pointer(fn, in->ptr_store.value)) out->keeps_pointer = true;
                     break;
 
                 /* CALL: handled in the fixpoint phase, not the seed. */
@@ -223,7 +338,6 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                 case IRON_LIR_POISON:
                 case IRON_LIR_ADDR_OF:
                 case IRON_LIR_PTR_LOAD:
-                case IRON_LIR_PTR_STORE:
                 case IRON_LIR_PTR_OFFSET:
                 case IRON_LIR_PTR_DIFF:
                 /* Phase 30 OPT-03 (Plan 30-01): a gencheck is may-trap but NOT
@@ -248,7 +362,7 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
-        IronLIR_FuncSummary s = { false, false, false, false };
+        IronLIR_FuncSummary s = { false, false, false, false, false };
         seed_func(fn, &s);
         shput(map, (char *)fn->name, s);
     }
@@ -334,13 +448,18 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                     if (callee && (strncmp(callee, "$loop_guard", 11) == 0 ||
                                    strcmp(callee, "$loop_unguard") == 0))
                         continue;
-                    if (!callee) {
-                        /* extern / indirect-unresolved → fully pessimistic. */
-                        summary_or_into(&cur, iron_lir_func_summary_pessimistic());
+                    /* A callee that is not known keeps a pointer only
+                     * when it is given one, or a place to make one into:
+                     * printing a number keeps nothing (#2848). */
+                    if (!callee || !shgetp_null(map, callee)) {
+                        /* extern / indirect-unresolved / a builtin not in
+                         * the table → fully pessimistic. */
+                        IronLIR_FuncSummary unknown = iron_lir_func_summary_pessimistic();
+                        unknown.keeps_pointer = call_hands_pointer(module, fn, in);
+                        summary_or_into(&cur, unknown);
                         continue;
                     }
-                    /* Known module callee → OR its current summary; absent name
-                     * (e.g. a builtin not in the table) → pessimistic. */
+                    /* Known module callee → OR its current summary. */
                     summary_or_into(&cur, iron_lir_func_summary_lookup(map, callee));
                 }
             }

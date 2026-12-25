@@ -214,6 +214,93 @@ void test_summary_iface_list_set_index_sets_may_free(void) {
     iron_lir_module_destroy(mod);
 }
 
+/* ── Test G: keeps_pointer (#2848) ────────────────────────────────────────
+ * Whether a pointer a function is given can be found once it has returned:
+ * in its result, by a callee that keeps one (fixpoint), in a task. A leaf
+ * that returns a number and a call of the runtime that is given no pointer
+ * keep none. */
+void test_summary_keeps_pointer(void) {
+    IronLIR_Module *mod = iron_lir_module_create(&g_arena, "m_keeps");
+    Iron_Type *int_type = iron_type_make_primitive(IRON_TYPE_INT);
+    Iron_Type *ptr_type = iron_type_make_ptr(&g_arena, int_type, false);
+    Iron_Type *opt_ptr = iron_type_make_nullable(&g_arena, ptr_type);
+
+    /* reads and returns a number, prints through the runtime */
+    IronLIR_Func *leaf = iron_lir_func_create(mod, "leaf", NULL, 0, int_type);
+    IronLIR_Block *le = iron_lir_block_create(leaf, "entry");
+    IronLIR_Instr *one = iron_lir_const_int(leaf, le, 1, int_type, sp());
+    IronLIR_Instr *pr = iron_lir_func_ref(leaf, le, "Iron_println_int", NULL, sp());
+    IronLIR_ValueId pargs[1] = { one->id };
+    iron_lir_call(leaf, le, NULL, pr->id, pargs, 1, NULL, sp());
+    iron_lir_return(leaf, le, one->id, false, int_type, sp());
+
+    /* returns an optional pointer */
+    IronLIR_Func *giver = iron_lir_func_create(mod, "giver", NULL, 0, opt_ptr);
+    IronLIR_Block *ge = iron_lir_block_create(giver, "entry");
+    IronLIR_Instr *nul = iron_lir_const_null(giver, ge, opt_ptr, sp());
+    iron_lir_return(giver, ge, nul->id, false, opt_ptr, sp());
+
+    /* calls the one that returns a pointer, and returns a number */
+    IronLIR_Func *via = iron_lir_func_create(mod, "via", NULL, 0, int_type);
+    IronLIR_Block *ve = iron_lir_block_create(via, "entry");
+    IronLIR_Instr *gref = iron_lir_func_ref(via, ve, "giver", opt_ptr, sp());
+    iron_lir_call(via, ve, NULL, gref->id, NULL, 0, opt_ptr, sp());
+    IronLIR_Instr *two = iron_lir_const_int(via, ve, 2, int_type, sp());
+    iron_lir_return(via, ve, two->id, false, int_type, sp());
+
+    /* hands a pointer to a function of the runtime */
+    IronLIR_Func *pusher = iron_lir_func_create(mod, "pusher", NULL, 0, int_type);
+    IronLIR_Block *pe = iron_lir_block_create(pusher, "entry");
+    IronLIR_Instr *pn = iron_lir_const_null(pusher, pe, opt_ptr, sp());
+    IronLIR_Instr *push = iron_lir_func_ref(pusher, pe, "Iron_List_ptr_push", NULL, sp());
+    IronLIR_ValueId qargs[1] = { pn->id };
+    iron_lir_call(pusher, pe, NULL, push->id, qargs, 1, NULL, sp());
+    IronLIR_Instr *three = iron_lir_const_int(pusher, pe, 3, int_type, sp());
+    iron_lir_return(pusher, pe, three->id, false, int_type, sp());
+
+    /* starts a task */
+    IronLIR_Func *tasker = iron_lir_func_create(mod, "tasker", NULL, 0, NULL);
+    IronLIR_Block *te = iron_lir_block_create(tasker, "entry");
+    iron_lir_spawn(tasker, te, "Iron_worker", IRON_LIR_VALUE_INVALID, "h", NULL, sp(), NULL, 0, NULL);
+    iron_lir_return(tasker, te, IRON_LIR_VALUE_INVALID, true, NULL, sp());
+
+    /* gives a place by address to a foreign function, and to a function
+     * of an Iron library: neither has a body here, and only the second
+     * is code that can make a pointer into the place and keep it */
+    static bool by_addr[1] = { true };
+    IronLIR_Func *c_fn = iron_lir_func_create(mod, "c_fn", NULL, 0, NULL);
+    c_fn->is_extern = true;
+    IronLIR_Func *lib_fn = iron_lir_func_create(mod, "lib_fn", NULL, 0, NULL);
+    lib_fn->is_extern = true;
+    lib_fn->is_library_decl = true;
+    const char *callee[2] = { "c_fn", "lib_fn" };
+    const char *wrapper[2] = { "wraps_c", "wraps_lib" };
+    for (int i = 0; i < 2; i++) {
+        IronLIR_Func *w = iron_lir_func_create(mod, wrapper[i], NULL, 0, NULL);
+        IronLIR_Block *we = iron_lir_block_create(w, "entry");
+        IronLIR_Instr *n = iron_lir_const_int(w, we, 4, int_type, sp());
+        IronLIR_Instr *ref = iron_lir_func_ref(w, we, callee[i], NULL, sp());
+        IronLIR_ValueId wargs[1] = { n->id };
+        IronLIR_Instr *c = iron_lir_call(w, we, NULL, ref->id, wargs, 1, NULL, sp());
+        c->call.args_by_addr = by_addr;
+        iron_lir_return(w, we, IRON_LIR_VALUE_INVALID, true, NULL, sp());
+    }
+
+    IronLIR_FuncSummaryEntry *map = iron_lir_compute_func_summaries(mod);
+    TEST_ASSERT_FALSE(lookup(map, "wraps_c").keeps_pointer);
+    TEST_ASSERT_TRUE(lookup(map, "wraps_lib").keeps_pointer);
+    TEST_ASSERT_FALSE(lookup(map, "leaf").keeps_pointer);
+    TEST_ASSERT_TRUE(lookup(map, "giver").keeps_pointer);
+    TEST_ASSERT_TRUE(lookup(map, "via").keeps_pointer);
+    TEST_ASSERT_TRUE(lookup(map, "pusher").keeps_pointer);
+    TEST_ASSERT_TRUE(lookup(map, "tasker").keeps_pointer);
+    TEST_ASSERT_TRUE(lookup(map, "never_seen").keeps_pointer);
+    TEST_ASSERT_TRUE(iron_lir_func_summary_pessimistic().keeps_pointer);
+
+    iron_lir_func_summaries_free(map);
+    iron_lir_module_destroy(mod);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_summary_spawn_sets_may_spawn);
@@ -222,5 +309,6 @@ int main(void) {
     RUN_TEST(test_summary_recursion_is_conservative);
     RUN_TEST(test_summary_pessimistic_default);
     RUN_TEST(test_summary_iface_list_set_index_sets_may_free);
+    RUN_TEST(test_summary_keeps_pointer);
     return UNITY_END();
 }

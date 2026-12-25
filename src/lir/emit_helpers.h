@@ -376,6 +376,10 @@ typedef struct {
     const void      *site_fn;
     const char      *site_file;
     uint32_t         site_line;
+    /* The summaries of the module as it is emitted (which callee may keep
+     * a pointer it is given, #2848), made on first use. */
+    void            *call_summaries;
+    bool             call_summaries_made;
 } EmitCtx;
 
 /* ── Name mangling ───────────────────────────────────────────────────────── */

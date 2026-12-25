@@ -4230,6 +4230,26 @@ of the vector the checker can see under the call is `E0377` (section
 6.9.7).
 <!-- /unreleased -->
 
+<!-- unreleased -->
+**A pointer to an element of a bounded vector.** A pointer made to an
+element of a bounded vector, or to a place inside one, and kept
+(`val q: *Part = v[i]`, `val q: *Leg = v[i].leg`, the result of a function
+or a method that was given the element and returns a pointer into it), is
+good for as long as the storage of the vector lives and the slot holds an
+element without a break. It ends when the slot is left with no element:
+`pop()`, `remove(j)` or `clear()` that leaves the vector with `i` elements
+or fewer, a shorter vector assigned to it, or the object, the optional or
+the outer vector it lies in replaced by one whose vector is shorter. A
+dereference after that stops the program with `stale pointer
+dereference`, also when an element was put into the slot again since. A
+change that leaves an element in the slot does not end the pointer, which
+reads the value that is there: an element before it removed or inserted,
+the vector reversed, the element assigned, a vector at least as long
+assigned. A kept pointer given to a call is a value, not `v[i]`: the call
+does not hold the element in the vector, and the program stops where the
+pointer is next read once the element has left.
+<!-- /unreleased -->
+
 **Receivers.** A method called on a `shared` object read out of a field,
 a list or a global keeps the object alive until the method returns, even
 if the method drops the last other handle.

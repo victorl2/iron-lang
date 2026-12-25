@@ -74,6 +74,7 @@ pointer was taken from has not ended".
 | a captured `var` | the cell's (`iron_cell_ptr_gen`), in the declaring frame and in the lambda |
 | a global | static (depth 0, always live) |
 | a field or inline element of a value | that of the value's own place |
+| an element of a bounded vector, or a place inside one (#2848) | the element's own: `iron_bvec_elem_gen(address of the length, slot, index, generation of the vector's place)`, see below. A pointer made for one argument of a call whose callee keeps no pointer, and the generation handed to such a callee for its receiver or a `var` argument, take the generation of the vector's place: the call pins the element (I7) |
 | reached through a checked pointer, a heap or arena handle | the pointer's or handle's own gen |
 | a field of a shared object | the object's (`iron_rc_ptr_gen`) |
 | `self` or a field of it in a pointer-receiver method | the receiver's, handed over by the caller in `iron_self_gen` (the method's own scope when no caller handed one over, which only ends the pointer early) |
@@ -83,6 +84,102 @@ pointer was taken from has not ended".
 | the binding of a type match arm that reads its subject through a view (a `var` parameter, a variable a closure writes, a capture; #2019) | while the view is at the subject: a generation of the view's own, made for the first pointer, ended when the subject is replaced (the value is parked) and when the arm ends (#2024). Once the value was parked: the scope of the arm |
 
 | `self` or a field of it in a method dispatched on a place of interface type (a variable, a field, an element of a fixed array or a bounded vector, a `var` parameter; #2105) | the payload generation of the place: `iron_payload_gen(place, generation of the place)`, see below. A value that only refers to a concrete object (`IRON_IFACE_REF`, a `var` parameter given one) keeps the generation of the place, and an element of a list lent for the call keeps the call's |
+
+**An element of a bounded vector (#2848).** A bounded vector keeps its
+elements inline, in storage that outlives them: `pop()`, `remove(i)` and
+`clear()` release an element and leave its slot with the bytes of no
+element, and a vector written over the vector may be shorter. With the
+generation of the storage a kept pointer read what the element had
+released (`val q: *El = gv[1]`, `gv.pop()`, `q.xs.sum()`: reads of the
+freed list; the same for a pointer a function or a method returned, or
+kept in a field). The runtime keeps one generation per (slot, generation
+of the storage the vector is in) in the table of the payload generations,
+with the address of the vector's length and the index
+(`iron_bvec_elem_gen`, iron_heap_track.c). It is live exactly while the
+storage is and the slot has held an element all along, the rule of the
+pin of a call (I7). It ends:
+
+- where a slot is given up: `IRON_BVEC_ELEMS_LEFT` on the last slot in
+  `pop()` and `remove(i)` and on every slot in `clear()`, written by
+  `emit_bvec_method`. The generations of the elements of the vectors kept
+  in those slots end too.
+- where the vector is written and the vector now there is too short for
+  the slot: `IRON_BVEC_WRITTEN(&target, sizeof target)` follows every
+  `STORE`, `SET_FIELD`, `SET_INDEX` and `PTR_STORE` of a value whose bytes
+  may include a bounded vector (`iron_lir_store_replaces_bounded`,
+  `iron_type_stores_bounded`: the vector itself, an object, a tuple, an
+  optional or a fixed array that keeps one, an enum one of whose
+  payloads does, an interface value, a type that is not known or not
+  looked into: a type parameter, a field of that type), and `remove`, `insert`,
+  `reverse()` and `sort` of a bounded vector whose elements keep one (the
+  inner vectors moved). It looks at the generations whose length lies in
+  the bytes written and ends those whose length is below index + 1.
+- with its owner, as a payload generation does. The owner of an element
+  of a vector kept in an element of another is the generation of that
+  outer element, so the inner one ends with it.
+
+A write that leaves an element in the slot leaves the generation, and the
+pointer reads the element now there: the element assigned, a place in it
+written, `remove` and `insert` before it, `reverse()`, `sort`, a vector at
+least as long assigned. The check of a dereference is kept for such a
+pointer (`gencheck_place_is_frame_local` says no for an element of a
+bounded vector; a `PTR_STORE` of a value that may hold a vector is a
+barrier between two checks; `IronLIR_FuncSummary.ends_payload` is set by
+the stores above, so a call of a function that makes one is a barrier).
+
+Cost. The lookup takes the lock of the table, so it is made only for a
+pointer that can outlive its call. `IronLIR_FuncSummary.keeps_pointer`
+says whether a pointer a function is given, or makes into a place it is
+given, can be found once it has returned: in its result, in a write
+outside its own slots, in a closure or a task, or handed to a function
+that is not known. A function of the runtime and a foreign function make
+no checked pointer and keep one only when they are given one in a value;
+a function of an Iron library has no body in the program either and
+counts as one that keeps (`is_library_decl`). For a call of a callee that
+keeps none
+(`call.keeps_no_pointer`, set by `emit_mark_call_pointers` on the LIR as
+it is emitted), the pointer made for an argument (`addr_of.for_call_arg`:
+its one use is that call) and the generation of the receiver or of a
+`var` argument are those of the vector's place, as before: the pin of the
+call (#2483) keeps the element for as long as the call runs. Measured on
+`total += peek(gv[i % 3])` in a loop of 200,000 with `--release`:
+3,504,138 instructions with main's compiler, 3,504,142 with the fix, and
+45,472,627 with the lookup at every call.
+
+A pointer argument made for the call of a callee that may keep it takes
+its generation again where the call is written out, after every operand
+has run (`_bpg<call>_<argument>`), beside the second check of its index:
+a later operand that popped the element and pushed another leaves the
+callee with the element now in the slot (#2483, `later` with `poppush`),
+and with that element's generation.
+
+A pointer made before a call and kept (`val q: *T = v[i]`, then
+`show(q)`) is not a place of that call (`iron_lir_addr_made_for_call`:
+the address lies in the text of the call). Before, the call checked the
+index of `v[i]` again and pinned the element, reading the length of a
+vector whose storage could be gone (`val q: *Leg = h.v[1].leg`, `free h`,
+`read_leg(q)`: a read of the freed object, valgrind). Such a pointer is
+held to its generation alone. The same test decides the generation a
+call gives a pointer into the value of a narrowed optional or interface
+`var` (the row "call argument only" above): only a pointer made for the
+call takes the one made for the call. A kept pointer given to a later
+call took it too and read on after the variable was assigned again.
+
+An element of a bounded vector that lies in an element of a growable
+list (`rd(xs[i].v[1])`) has the generation of its place, as before: a
+pointer into a list element is lent for the call alone (E0330) and the
+list is pinned meanwhile, so no pointer to it is kept, and a generation
+per element would grow the table with the list.
+
+The address of an element of a fixed array or a bounded vector kept in an
+object behind a `heap` or arena handle (`val q: *Part = h.v[1]`) was
+written as the address of a copy with a generation read out of the
+element, which is not C when the element is an object (`no member named
+'gen'`): it is addressed where it lies, with the generation of its place
+(`emit_addr_is_inline_element`).
+
+Tests: `tests/integration/bounded_ptr_matrix.py`
+(`test_bounded_ptr_matrix`).
 
 **The payload of an interface value (#2105).** A place of interface type
 outlives the value in it: after `sh = Square(..)` the bytes that were a
@@ -251,7 +348,9 @@ that proof does. The pointer layout does not change either way.
   `clear()` of a bounded vector and every store of a value that holds
   one: a length at or below a pinned index stops the program; an element
   given another value goes on. The index of a pointer argument is checked
-  again when the call is made, and such a call is not inlined.
+  again when the call is made, and such a call is not inlined. A pointer
+  made before the call and kept is not pinned: it has the generation of
+  its element (I3, #2848).
   BORROW-CHECK.md, "An element of a bounded vector given by address".
 - A list with an element borrowed by a call is pinned: growing past
   capacity, removing, clearing or freeing it panics.

@@ -468,6 +468,15 @@ struct IronLIR_Instr {
              * call. recv_scope is the scope of the receiver when it is a
              * local. */
             bool            pass_self_gen;
+            /* No pointer the callee is given, or makes into a place it is
+             * given, is found once the call has returned
+             * (IronLIR_FuncSummary.keeps_pointer). A pointer to an element
+             * of a bounded vector made for this call, and the generation
+             * of a receiver or a `var` argument that is one, then need not
+             * outlive the element's stay in its vector: the call pins the
+             * element for as long as it runs (#2483), so the generation of
+             * the vector's storage does (#2848). */
+            bool            keeps_no_pointer;
             int             recv_scope;
             int            *var_scopes; /* caller scope per var argument, -1 for other arguments */
             /* Bit i: var argument i needs no generation, because the callee
@@ -703,6 +712,12 @@ struct IronLIR_Instr {
              * stamped by iron_lir_prune_stack_scopes before any pass
              * rewrites value ids: 0 for the function's own scope. */
             int               scope_id;
+            /* The pointer is made for one argument of one call whose
+             * callee keeps no pointer (call.keeps_no_pointer) and is used
+             * nowhere else (iron_lir_addr_made_for_call): it is gone with
+             * the call. An element of a bounded vector then takes the
+             * generation of its storage, without a lookup (#2848). */
+            bool              for_call_arg;
         } addr_of;
 
         /* IRON_LIR_PTR_LOAD — Phase 20 PTR-06 read half.
@@ -1321,5 +1336,20 @@ bool iron_lir_store_may_null_optional(IronLIR_Func *fn, IronLIR_Instr *in);
  * (iron_payload_replaced in the runtime, #2105). A type that is not known
  * counts as one that does. */
 bool iron_lir_store_replaces_iface(IronLIR_Func *fn, IronLIR_Instr *in);
+/* Whether the pointer `addr` (an ADDR_OF) was made where `call` is
+ * written, for one of its arguments (`show(v[i])`), and not before it and
+ * kept (`val q: *T = v[i]`, then `show(q)`): the address lies in the text
+ * of the call. A pointer made for the argument names a place the call
+ * works on while it runs (the pin and the second check of the index of an
+ * element of a bounded vector, #2483). A kept pointer is a value like any
+ * other: the place it was made from may have ended since, with its
+ * storage (#2848), and what holds for it is its generation. An
+ * instruction without a position counts as made for the call. */
+bool iron_lir_addr_made_for_call(const IronLIR_Instr *addr, const IronLIR_Instr *call);
+/* Whether `in` (a STORE, SET_FIELD, SET_INDEX or PTR_STORE) may replace a
+ * bounded vector where it is: the value written is of a type whose bytes may
+ * include one (iron_type_stores_bounded). Such a write ends the pointers
+ * made to the elements of the vector it replaces (#2848). */
+bool iron_lir_store_replaces_bounded(IronLIR_Func *fn, IronLIR_Instr *in);
 
 #endif /* IRON_LIR_H */
