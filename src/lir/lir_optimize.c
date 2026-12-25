@@ -5116,9 +5116,14 @@ static bool gencheck_instr_is_may_free(IronLIR_Func *fn, IronLIR_Instr *in,
         case IRON_LIR_AWAIT:
         case IRON_LIR_PHI:
         case IRON_LIR_POISON:
+        /* A bounded vector written through a pointer may be shorter than
+         * the one it replaces: the pointers made to its elements end
+         * (#2848). */
+        case IRON_LIR_PTR_STORE:
+            return iron_lir_store_replaces_bounded(fn, in);
+
         case IRON_LIR_ADDR_OF:
         case IRON_LIR_PTR_LOAD:
-        case IRON_LIR_PTR_STORE:
         case IRON_LIR_PTR_OFFSET:
         case IRON_LIR_PTR_DIFF:
         case IRON_LIR_GENCHECK:
@@ -5405,6 +5410,10 @@ static bool gencheck_place_is_frame_local(IronLIR_Func *fn, IronLIR_ValueId v, i
     case IRON_LIR_GET_INDEX: {
         Iron_Type *at = gencheck_value_type(fn, d->index.array);
         if (!at || at->kind != IRON_TYPE_ARRAY || at->array.size < 0) return false;
+        /* An element of a bounded vector ends before its storage does:
+         * `pop()`, `remove(i)`, `clear()` and a vector written over this
+         * one end the pointers made to it (#2848). */
+        if (at->array.is_bounded) return false;
         return gencheck_place_is_frame_local(fn, d->index.array, depth + 1);
     }
     default:
@@ -7143,7 +7152,7 @@ static bool inline_loses_lent_pointer(IronLIR_Func *fn, IronLIR_Instr *call, Iro
     return lent && inline_callee_keeps_pointer(callee);
 }
 
-static IronLIR_ValueId opt_pointer_arg_place(IronLIR_Func *fn, IronLIR_ValueId v);
+static IronLIR_ValueId opt_pointer_arg_place(IronLIR_Func *fn, IronLIR_Instr *call, IronLIR_ValueId v);
 static bool opt_place_in_bounded(IronLIR_Func *fn, IronLIR_ValueId place);
 
 /* A call that is given a pointer made from an element of a bounded vector,
@@ -7154,7 +7163,7 @@ static bool opt_place_in_bounded(IronLIR_Func *fn, IronLIR_ValueId place);
  * there is no call to do either. */
 static bool inline_loses_bounded_pin(IronLIR_Func *fn, IronLIR_Instr *call) {
     for (int ai = 0; ai < call->call.arg_count; ai++) {
-        IronLIR_ValueId place = opt_pointer_arg_place(fn, call->call.args[ai]);
+        IronLIR_ValueId place = opt_pointer_arg_place(fn, call, call->call.args[ai]);
         if (place != IRON_LIR_VALUE_INVALID && opt_place_in_bounded(fn, place)) return true;
     }
     return false;
@@ -7747,12 +7756,15 @@ static bool opt_slot_lent_twice(IronLIR_Func *fn, IronLIR_Instr *call, int skip,
 /* The place a pointer argument was made from where the argument is
  * written: the ADDR_OF behind the pointer, or behind the optional built
  * around it for a `?*T` parameter. */
-static IronLIR_ValueId opt_pointer_arg_place(IronLIR_Func *fn, IronLIR_ValueId v) {
+static IronLIR_ValueId opt_pointer_arg_place(IronLIR_Func *fn, IronLIR_Instr *call, IronLIR_ValueId v) {
     for (int step = 0; step < 2; step++) {
         IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
                            ? fn->value_table[v] : NULL;
         if (!d) return IRON_LIR_VALUE_INVALID;
-        if (d->kind == IRON_LIR_ADDR_OF) return d->addr_of.target;
+        /* (A pointer made before the call and kept is a value, not a
+         * place of the call, #2848.) */
+        if (d->kind == IRON_LIR_ADDR_OF)
+            return iron_lir_addr_made_for_call(d, call) ? d->addr_of.target : IRON_LIR_VALUE_INVALID;
         if (d->kind != IRON_LIR_CAST) return IRON_LIR_VALUE_INVALID;
         v = d->cast.value;
     }
@@ -7823,7 +7835,7 @@ static void mark_optional_pins(IronLIR_Module *module) {
                          * (`*T`, `?*T`): what counts on its way is an
                          * element of a bounded vector (#2483) and a
                          * narrowed interface value (#2849). */
-                        place = opt_pointer_arg_place(fn, place);
+                        place = opt_pointer_arg_place(fn, in, place);
                         if (place == IRON_LIR_VALUE_INVALID) continue;
                         way = opt_place_way(fn, place) & (OPT_WAY_ELEMENT | OPT_WAY_NARROWED);
                     } else {

@@ -531,6 +531,62 @@ void test_payload_gen_row_kind(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_payload_gen_count));
 }
 
+/* The generation of a pointer to an element of a bounded vector (#2848):
+ * live while the slot has held an element all along. */
+void test_bvec_elem_gen(void) {
+    struct Inner { uint32_t len; int64_t data[2]; };
+    struct { uint32_t len; struct Inner data[4]; } v;
+    memset(&v, 0, sizeof(v));
+    v.len = 3;
+    v.data[1].len = 2;
+    uint64_t owner = iron_gen_new(false);
+    uint64_t g1 = iron_bvec_elem_gen(&v.len, &v.data[1], 1, owner);
+    TEST_ASSERT_TRUE(g1 != owner && iron_gen_live(g1));
+    TEST_ASSERT_EQUAL_UINT64(g1, iron_bvec_elem_gen(&v.len, &v.data[1], 1, owner));
+    /* no element at the index: nothing is kept */
+    TEST_ASSERT_EQUAL_UINT64(owner, iron_bvec_elem_gen(&v.len, &v.data[3], 3, owner));
+    /* the element written where it is, with an interface value or not */
+    iron_payload_replaced(&v.data[1], sizeof(v.data[1]));
+    IRON_BVEC_WRITTEN(&v.data[1], sizeof(v.data[1]));
+    TEST_ASSERT_TRUE(iron_gen_live(g1));
+    /* an element of the vector kept in the element: owned by the element */
+    uint64_t in = iron_bvec_elem_gen(&v.data[1].len, &v.data[1].data[1], 1, g1);
+    TEST_ASSERT_TRUE(in != g1 && iron_gen_live(in));
+    v.data[1].len = 1;                                               /* a shorter one written over it */
+    IRON_BVEC_WRITTEN(&v.data[1], sizeof(v.data[1]));
+    TEST_ASSERT_FALSE(iron_gen_live(in));
+    TEST_ASSERT_TRUE(iron_gen_live(g1));
+    /* the vector written with one at least as long */
+    IRON_BVEC_WRITTEN(&v, sizeof(v));
+    TEST_ASSERT_TRUE(iron_gen_live(g1));
+    /* the last slot given up: the one before it stays */
+    uint64_t g2 = iron_bvec_elem_gen(&v.len, &v.data[2], 2, owner);
+    IRON_BVEC_ELEMS_LEFT(&v.data[2], sizeof(v.data[2]));
+    v.len = 2;
+    TEST_ASSERT_FALSE(iron_gen_live(g2));
+    TEST_ASSERT_TRUE(iron_gen_live(g1));
+    /* the vector written with a shorter one */
+    v.len = 1;
+    IRON_BVEC_WRITTEN(&v, sizeof(v));
+    TEST_ASSERT_FALSE(iron_gen_live(g1));
+    /* an element in the slot again: another generation */
+    v.len = 2;
+    v.data[1].len = 2;
+    uint64_t g3 = iron_bvec_elem_gen(&v.len, &v.data[1], 1, owner);
+    TEST_ASSERT_TRUE(g3 != g1 && iron_gen_live(g3));
+    /* the slot given up: what was made into the element ends with it */
+    in = iron_bvec_elem_gen(&v.data[1].len, &v.data[1].data[0], 0, g3);
+    IRON_BVEC_ELEMS_LEFT(&v.data[1], sizeof(v.data[1]));
+    v.len = 1;
+    TEST_ASSERT_FALSE(iron_gen_live(g3));
+    TEST_ASSERT_FALSE(iron_gen_live(in));
+    /* the end of the storage */
+    uint64_t g0 = iron_bvec_elem_gen(&v.len, &v.data[0], 0, owner);
+    TEST_ASSERT_TRUE(iron_gen_end(owner));
+    TEST_ASSERT_FALSE(iron_gen_live(g0));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_payload_gen_count));
+}
+
 int main(void) {
     iron_runtime_init(0, NULL);
     UNITY_BEGIN();
@@ -551,5 +607,6 @@ int main(void) {
     RUN_TEST(test_recv_pin_row_kind);
     RUN_TEST(test_narrow_pin_kind);
     RUN_TEST(test_payload_gen_row_kind);
+    RUN_TEST(test_bvec_elem_gen);
     return UNITY_END();
 }
