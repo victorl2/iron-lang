@@ -799,6 +799,23 @@ def cells():
                     yield f'route_{kind}_{route}_{place}_{change}', src, want
 
 
+# The cells a run with --stride never leaves out: the shapes and the
+# changes that each of the places of #2938 was open for, for the kinds
+# that are or hold an object declared `nocopy`.
+ALWAYS_SHAPES = ('shape_columns_changed_', 'shape_heap_binding_changed_', 'shape_box_freed_',
+                 'shape_bounded_changed_')
+ALWAYS_PLACES = ('columns', 'rows_beside_columns', 'unwrap_field', 'handle_call_field')
+ALWAYS_KINDS = [k for k in KINDS if KINDS[k][1] in ('single', 'holder')]
+
+
+def always(name):
+    if name.startswith(ALWAYS_SHAPES):
+        return True
+    return any(name == f'place_{kind}_{place}_{change}'
+               for kind in ALWAYS_KINDS for place in ALWAYS_PLACES
+               for change in ('field', 'replace'))
+
+
 def run_one(ironc, work, name, src, want):
     path = os.path.join(work, name + '.iron')
     exe = os.path.join(work, name + '.bin')
@@ -858,8 +875,10 @@ def main():
             listing = True
     todo = [c for c in cells() if not only or only in c[0]]
     if stride > 1:
-        # every gap cell and one program in `stride` of the rest
-        todo = [c for i, c in enumerate(todo) if c[0].startswith('gap_') or i % stride == 0]
+        # every gap cell, the cells that hold the places of #2938 closed,
+        # and one program in `stride` of the rest
+        todo = [c for i, c in enumerate(todo)
+                if c[0].startswith('gap_') or always(c[0]) or i % stride == 0]
     if listing:
         for name, _, want in todo:
             print(name, want)
