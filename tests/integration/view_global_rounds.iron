@@ -1,0 +1,71 @@
+// #2840: what stays with the checker for a view of a global, because a
+// default build runs it right. Every call marked below is E0377 with
+// --borrow-check=on and strict, and accepted by a plain `ironc check`:
+//  - a view of a part of the variable of a `for` loop over a global list,
+//    or over a view of one, read in the round after a call replaced the
+//    element: the round keeps what the view reads (#2505, #2136);
+//  - the same where the loop is in a function that is given a view;
+//  - a view of a global `val`, or of a local `val` that a closure shares,
+//    read after a function value out of storage ran: nothing changes a
+//    `val`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+var gs: [String] = [name(1), name(2)]
+var rows: [In] = [In(1), In(2)]
+val fixed: [String] = [name(7)]
+var fs: [func() -> Void] = []
+var turn: Int = 20
+func rep() {
+    turn += 2
+    gs[0] = name(turn)
+    gs[1] = name(turn + 1)
+}
+func relabel() {
+    turn += 2
+    rows[0].label = name(turn)
+    rows[1].label = name(turn + 1)
+}
+func keep(f: func() -> Void) { fs.push(f) }
+func each(v: View[String]) {
+    for s in v {
+        val b = s.bytes()
+        rep()
+        println(b.to_string())
+    }
+}
+func main() {
+    for s in gs {
+        val b = s.bytes()
+        rep() // E0377
+        println(b.to_string())
+    }
+    for r in rows {
+        val b = r.label.bytes()
+        relabel() // E0377
+        println(b.to_string())
+    }
+    for s in gs.view() {
+        val b = s.bytes()
+        rep() // E0377
+        println(b.to_string())
+    }
+    val w = rows.view()
+    for r in w {
+        val b = r.label.bytes()
+        relabel() // E0377
+        println(b.to_string())
+    }
+    each(gs.view()) // E0377
+    keep(func() { println("kept") })
+    val v = fixed.view()
+    fs[0]() // E0377
+    println(v[0])
+    val text = name(9)
+    keep(func() { println(text) })
+    val t = text.bytes()
+    fs[1]() // E0377
+    println(t.to_string())
+}

@@ -1,0 +1,21 @@
+-- #2840: a view of a String in an element of a list inside the variable
+-- of a loop over a global. The round keeps the variable and pins the
+-- list in it; it does not keep the elements of that list, so the call
+-- that replaces one is an error of every build.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var items: [String]
+    init(i: Int) { self.items = [name(i)] }
+}
+var rows: [In] = [In(1), In(2)]
+func reitem() {
+    rows[0].items[0] = name(11)
+    rows[1].items[0] = name(12)
+}
+func main() {
+    for r in rows {
+        val b = r.items[0].bytes()
+        reitem()
+        println(b.to_string())
+    }
+}

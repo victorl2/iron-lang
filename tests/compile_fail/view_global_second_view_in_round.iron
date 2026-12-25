@@ -1,0 +1,22 @@
+-- #2840: two views in a round of a loop over a global list. The one of a
+-- part of the loop variable reads what the round keeps; the one taken
+-- through the global by its name reads what the call replaced, and the
+-- call is an error of every build.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+var rows: [In] = [In(1), In(2)]
+func relabel() {
+    rows[0].label = name(11)
+    rows[1].label = name(12)
+}
+func main() {
+    for r in rows {
+        val a = r.label.bytes()
+        val b = rows[1].label.bytes()
+        relabel()
+        println("{a[0]} {b[0]}")
+    }
+}

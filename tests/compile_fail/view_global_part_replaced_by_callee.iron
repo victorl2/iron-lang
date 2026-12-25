@@ -1,0 +1,18 @@
+-- #2840: a view of a part of an element of a global, read after a called
+-- function replaced that part. A default build read freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+    }
+}
+var gs: [In] = [In(1), In(2)]
+func touch() { gs[0].items = [name(4)] }
+func main() {
+    val v = gs[0].items.view()
+    touch()
+    println(v[0])
+}

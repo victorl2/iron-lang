@@ -7,8 +7,9 @@
 #                             on and strict;
 #   view_global/held*.iron    errors of the borrow rules (E0377): exactly
 #                             the marked lines with the checker on and
-#                             strict, and nothing with it off, where only
-#                             functions marked `//iron:borrow` are read.
+#                             strict; with it off, exactly the lines whose
+#                             mark ends `every build` (a view of a global
+#                             a call changed, #2840), and nothing if none.
 # A line that is not marked gives nothing in any mode.
 # Usage: view_global_positions.sh IRONC
 IRONC=$1
@@ -26,7 +27,13 @@ for f in shapes*.iron held*.iron; do
         want_mode=$want
         want_rc=1
         case "$f" in
-            held*) [ -z "$mode" ] && { want_mode=""; want_rc=0; } ;;
+            held*)
+                if [ -z "$mode" ]; then
+                    want_mode=$(grep -nE '// E[0-9]{4} every build' "$f" \
+                                | sed -E 's/^([0-9]+):.*\/\/ (E[0-9]{4}).*/\2@\1/' \
+                                | sort -u -t@ -k2n | paste -sd' ' -)
+                    [ -n "$want_mode" ] || want_rc=0
+                fi ;;
         esac
         # (no `timeout`: macOS has none, and ctest holds the time limit, #2500)
         out=$("$IRONC" check $mode "$f" 2>&1)

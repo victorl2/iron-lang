@@ -1,4 +1,4 @@
-// expect: E0377
+// expect: E0377 every build
 // A feed keeps its formatter in a global: a lambda that takes a window
 // over the quotes, asks the feed for more, and then reads the window. The
 // refill grows the list, so the window is over the storage the list left

@@ -105,6 +105,10 @@ pub func handle_bump() { handle.x = handle.x + 1 }
 pub val (twin, twin_n) = (shared Holder(), 4)
 pub func twin_bump() { twin.x = twin.x + 1 }
 pub func twin_now() -> Int { return twin.x }
+// A text a function of the library replaces: a view of its bytes reads
+// the buffer the old text had (#2840).
+pub var motto: String = "a motto that is long enough to live on the heap"
+pub func remotto() { motto = "motto number {counter} that is long enough for the heap" }
 IRON
 # A function that writes many globals, most of them numbers: the list
 # among them is still one it changes.
@@ -399,6 +403,59 @@ func main() {
     val h = spawn("w", workers) { return twin_n + first }
     twin_bump()
     println("{await h}")
+}
+IRON
+    # A view of a global of the library, read after a function of the
+    # library changed the global: an error of every build (#2840), with
+    # the source and against the stub, which says what the function writes.
+    every_build() {   # $1: name; the program is on stdin
+        local name="$1"
+        cat > "${name}.iron"
+        pack "${name}"
+        cat lib/src/lib.iron "${name}.iron" > vendored.iron
+        "${IRONC}" check vendored.iron > source.log 2>&1
+        "${IRONC}" check --packed-source "${name}.packed.iron" > stub.log 2>&1
+        local src stub
+        src="$(grep -o 'error\[E[0-9]*\]' source.log | sort -u | tr '\n' ' ')"
+        stub="$(grep -o 'error\[E[0-9]*\]' stub.log | sort -u | tr '\n' ' ')"
+        [ "${src}" = "error[E0377] " ] || { cat source.log; fail "${mode} ${name}: a default check with the source: ${src:-accepted}, not E0377"; }
+        [ "${stub}" = "error[E0377] " ] || { cat stub.log; fail "${mode} ${name}: a default check against the stub: ${stub:-accepted}, not E0377"; }
+        n=$((n + 1))
+    }
+    every_build view_list_grown <<'IRON'
+func main() {
+    val v = items.view()
+    for i in range(100) { add_item() }
+    println("{v[0].n}")
+}
+IRON
+    every_build view_text_replaced <<'IRON'
+func main() {
+    val b = motto.bytes()
+    remotto()
+    println("{b[0]}")
+}
+IRON
+    every_build view_text_replaced_by_function_given <<'IRON'
+func run(f: func() -> Void) { f() }
+func main() {
+    val b = motto.bytes()
+    run(remotto)
+    println("{b[0]}")
+}
+IRON
+    verdict view_text_replaced_checked E0377 <<'IRON'
+func main() {
+    val b = motto.bytes()
+    remotto()
+    println("{b[0]}")
+}
+IRON
+    verdict view_text_read ok <<'IRON'
+func main() {
+    val b = motto.bytes()
+    count_only()
+    println("{b[0]} {counter_now()}")
 }
 IRON
     verdict loop_many_written E0377 <<'IRON'

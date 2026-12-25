@@ -162,10 +162,15 @@ PARTS = {"items": ("P[0].items.view()", "println(v[0])"),
 # mode like the others and left out of the checked modes and of the program
 # that is run.
 HELD = {}
+# Near misses that are rejected on every build: E0377, what a function value
+# read out of storage changes is not known, so under a view of a global it
+# may change the global, and a view of a global that code which is called
+# may change is an error of every build (#2840). Left out of the program of
+# every mode, and each is checked to be rejected with E0377 alone in the
+# default mode.
+EVERY = {}
 for _column in ("in_list", "in_field"):
-    # E0377: what a function value read out of storage changes is not
-    # known, so under a view of a global it may change the global
-    HELD[("global", _column, "")] = "a function value read out of storage, over a global"
+    EVERY[("global", _column)] = "a function value read out of storage, over a global"
 # E0377 (#2725): a function value read out of a field is taken to write
 # through a writable view it is given, also when the type of the field
 # declares a read-only `View` (#2841)
@@ -177,6 +182,10 @@ def held(row, column, kind):
         if key in HELD:
             return HELD[key]
     return None
+
+
+def every(row, column):
+    return EVERY.get((row, column))
 
 
 def kinds_of(column, group):
@@ -227,6 +236,8 @@ def program(row, part, group, runs=False, only=None):
     for column in COLUMNS:
         if only and column != only:
             continue
+        if group == "near" and not only and every(row, column):
+            continue
         for kind in kinds_of(column, group):
             if runs and held(row, column, kind):
                 continue
@@ -267,15 +278,28 @@ def check_program(ironc, work, row, part, group):
         shown = " ".join(mode) or "default"
         for code, n in sorted(set(want) - set(got), key=lambda x: x[1]):
             failures.append(f"{stem} ({shown}): no {code} for `{lines[n - 1].strip()}`")
-        if mode and want:
+        if (mode or row == "global") and want:
             # With the checker, the structural rule says the same of the
-            # lambda that writes through its parameter, at the write (#2427).
+            # lambda that writes through its parameter, at the write (#2427);
+            # under a view of a global on every build (#2840).
             got = [(c, n) for c, n in got
                    if not (c == "E0377" and "val lam = func(w: ViewMut[In])" in lines[n - 1])]
         for code, n in sorted(set(got) - set(want), key=lambda x: x[1]):
             failures.append(f"{stem} ({shown}): unexpected {code} at line {n}\n{out[:1500]}")
         if rc != (1 if want else 0):
             failures.append(f"{stem} ({shown}): exit {rc}\n{out[:1500]}")
+    if group == "near":
+        for column in COLUMNS:
+            if not every(row, column):
+                continue
+            one = os.path.join(work, f"{stem}_{column}.iron")
+            with open(one, "w") as f:
+                f.write(program(row, part, group, only=column))
+            rc, out = run([ironc, "check", one], work)
+            codes = set(re.findall(r"error\[(E\d+)\]", out))
+            if rc != 1 or codes != {"E0377"}:
+                failures.append(f"{stem}_{column} (default): not rejected with E0377 alone "
+                                f"(exit {rc})\n{out[:1500]}")
     if want or failures:
         return failures
     rc, out = run([ironc, "build", path, "-o", stem + ".bin"], work)
@@ -324,10 +348,14 @@ def main():
     breaks = tables * len(COLUMNS)
     near = tables * sum(len(kinds_of(c, "near")) for c in COLUMNS)
     waiting = len(PARTS) * sum(1 for r in ROWS for c in COLUMNS for k in kinds_of(c, "near")
-                               if held(r, c, k))
+                               if held(r, c, k) and not every(r, c))
+    rejected = len(PARTS) * sum(len(kinds_of(c, "near")) for r in ROWS for c in COLUMNS
+                                if every(r, c))
+    near -= rejected
     print(f"view_given_matrix OK ({breaks} writable views given under a view of a part "
           f"rejected, {near} near misses accepted, {near - waiting} of them in the checked "
-          f"modes too and run clean, {waiting} in the default mode only)")
+          f"modes too and run clean, {waiting} in the default mode only, {rejected} rejected on "
+          f"every build)")
     return 0
 
 

@@ -96,6 +96,29 @@ static Iron_BorrowFunc *expect_b3(const char *body, const char *message) {
     return f;
 }
 
+/* The same, where the report is an error of every build (#2840): the view
+ * is of a global, of a part of one or of a local that a closure captured. */
+static Iron_BorrowFunc *expect_b3_always(const char *body, const char *message) {
+    char src[8192];
+    snprintf(src, sizeof(src), "%s%s", TYPES, body);
+    Iron_BorrowResult *res = analyze(src);
+    Iron_BorrowFunc *f = find(res, "f");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, diags.error_count, body);
+    for (int i = 0; i < diags.count; i++) {
+        if (diags.items[i].level != IRON_DIAG_ERROR) continue;
+        TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_STRUCTURAL, diags.items[i].code);
+        TEST_ASSERT_EQUAL_STRING(message, diags.items[i].message);
+    }
+    TEST_ASSERT_EQUAL_INT_MESSAGE(IRON_BORROW_STAMP_UNVERIFIED, f->stamp, body);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_STRUCTURAL, f->reason_code);
+    TEST_ASSERT_EQUAL_STRING(message, f->reason_message);
+    TEST_ASSERT_EQUAL_INT(1, f->violations);
+    /* (The next program of the test starts with no error.) */
+    iron_diaglist_free(&diags);
+    diags = iron_diaglist_create();
+    return f;
+}
+
 static void expect_verified(const char *body) {
     char src[8192];
     snprintf(src, sizeof(src), "%s%s", TYPES, body);
@@ -1204,24 +1227,28 @@ void test_global_copy_that_is_not_followed(void) {
 void test_loop_over_a_view_holds_the_list(void) {
     const char *msg =
         "cannot call `vgrow`, which changes list `vg`, while a `for` loop over it is running";
-    expect_b3(VIEWS "func f() {\n    for x in vg.view() {\n        vgrow()\n    }\n}\n", msg);
-    expect_b3(VIEWS "func f() {\n    val v = vg.view()\n    val w = v.slice(0, 2)\n"
+    /* The view the loop reads is of a global: the report of the loop is an
+     * error of every build (#2840). */
+    expect_b3_always(VIEWS "func f() {\n    for x in vg.view() {\n        vgrow()\n    }\n}\n", msg);
+    expect_b3_always(VIEWS "func f() {\n    val v = vg.view()\n    val w = v.slice(0, 2)\n"
                     "    for x in w {\n        vgrow()\n    }\n}\n", msg);
-    expect_b3(VIEWS "func f() {\n    for x in vg.view_mut().as_view() {\n        vgrow()\n"
+    expect_b3_always(VIEWS "func f() {\n    for x in vg.view_mut().as_view() {\n        vgrow()\n"
                     "    }\n}\n", msg);
-    expect_b3(VIEWS "func f() {\n    for x in vtail(vg.view()) {\n        vgrow()\n    }\n}\n",
+    expect_b3_always(VIEWS "func f() {\n    for x in vtail(vg.view()) {\n        vgrow()\n    }\n}\n",
               msg);
     /* A `var` that nothing assigns is bound once. */
-    expect_b3(VIEWS "func f() {\n    var v = vg.view()\n    for x in v {\n        vgrow()\n"
+    expect_b3_always(VIEWS "func f() {\n    var v = vg.view()\n    for x in v {\n        vgrow()\n"
                     "    }\n}\n", msg);
 }
 
 void test_callee_loops_over_the_view_it_is_given(void) {
     const char *msg = "cannot call `vwalk` here: it changes list `vg` while its own `for` loop "
                       "over it is running";
-    expect_b3(VIEWS "func f() {\n    vwalk(vg.view())\n}\n", msg);
-    expect_b3(VIEWS "func f() {\n    vwalk(vg)\n}\n", msg);
-    expect_b3(VIEWS "func f() {\n    val v = vg.view()\n    vwalk(v.slice(0, 1))\n}\n", msg);
+    /* The loop of the callee pins nothing, and the list is a global: an
+     * error of every build (#2840). */
+    expect_b3_always(VIEWS "func f() {\n    vwalk(vg.view())\n}\n", msg);
+    expect_b3_always(VIEWS "func f() {\n    vwalk(vg)\n}\n", msg);
+    expect_b3_always(VIEWS "func f() {\n    val v = vg.view()\n    vwalk(v.slice(0, 1))\n}\n", msg);
 }
 
 void test_view_near_misses(void) {
@@ -1239,11 +1266,12 @@ void test_view_near_misses(void) {
 void test_view_read_after_a_callee_changed_its_list(void) {
     const char *msg = "cannot call `vgrow`, which adds to or removes from `vg`, while a view "
                       "of it is in use";
-    expect_b3(VIEWS "func f() -> Int {\n    val v = vg.view()\n    vgrow()\n"
-                    "    return v[0]\n}\n", msg);
+    /* A view of a global: an error of every build (#2840). */
+    expect_b3_always(VIEWS "func f() -> Int {\n    val v = vg.view()\n    vgrow()\n"
+                           "    return v[0]\n}\n", msg);
     /* A `var` view that is assigned is read as each view it may be where
      * the loop is (#2427): the loop holds the list. */
-    expect_b3(VIEWS "func f() {\n    var v = vother.view()\n    v = vg.view()\n"
+    expect_b3_always(VIEWS "func f() {\n    var v = vother.view()\n    v = vg.view()\n"
                     "    for x in v {\n        vgrow()\n    }\n}\n",
               "cannot call `vgrow`, which changes list `vg`, while a `for` loop over it is "
               "running");
@@ -1275,13 +1303,17 @@ void test_view_read_after_a_callee_changed_its_list(void) {
     "func vtakes(b: shared VBook) {\n    b.more()\n}\n"
 
 void test_view_behind_a_handle_read_out_of_a_field(void) {
+    /* A view behind the handle a global names (`vgb.items`) is under the
+     * global: an error of every build (#2840). One behind a handle read
+     * out of a field (`vlib.b.items`) is placed behind the handle and
+     * stays with the checker. */
     /* Both behind the handle in the field: one object of the type. */
     expect_b3(BEHIND "func f() -> Int {\n    return vlib.b.hold(vchg)\n}\n",
               "cannot call `vchg`, which may add to or remove from `vlib.b.items`, while a view "
               "of it is in use");
     /* The view behind the name, the change behind the field, and the
      * other way round. */
-    expect_b3(BEHIND "func f() -> Int {\n    return vgb.hold(vchg)\n}\n",
+    expect_b3_always(BEHIND "func f() -> Int {\n    return vgb.hold(vchg)\n}\n",
               "cannot call `vchg`, which may add to or remove from `vgb.items` through another "
               "`shared` handle, while a view of it is in use");
     expect_b3(BEHIND "func f() -> Int {\n    return vlib.b.hold(vchg_named)\n}\n",
@@ -1289,14 +1321,14 @@ void test_view_behind_a_handle_read_out_of_a_field(void) {
               "`vgb`, while a view of it is in use");
     /* A lambda that changes the list through a local that was bound to
      * the field. */
-    expect_b3(BEHIND "func f() -> Int {\n    val h = vlib.b\n"
+    expect_b3_always(BEHIND "func f() -> Int {\n    val h = vlib.b\n"
                      "    return vgb.hold(func() {\n        h.more()\n    })\n}\n",
               "cannot call `VBook.more`, which may add to or remove from `vgb.items` through "
               "`h`, while a view of it is in use");
 }
 
 void test_function_given_by_name_changes_behind_its_handle_parameter(void) {
-    expect_b3(BEHIND "func vhold(g: func(shared VBook) -> Void) -> Int {\n"
+    expect_b3_always(BEHIND "func vhold(g: func(shared VBook) -> Void) -> Int {\n"
                      "    return vgb.hold(func() {\n        g(vgb)\n    })\n}\n"
                      "func f() -> Int {\n    return vhold(vtakes)\n}\n",
               "cannot give `vtakes` here: `vhold` calls it so that it adds to or removes from "

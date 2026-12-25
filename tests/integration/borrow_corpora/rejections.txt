@@ -12,11 +12,6 @@
 #   over-rejection         the program is correct: a precision gap in the checker
 #   needs-summaries        correct, and accepted once summaries cover the call
 tests/integration/borrow_for_element_drops/element_by_var_parameter.iron | E0377 | correct-rejection
-tests/integration/borrow_for_element_drops/element_enum_field_under_arm.iron | E0377 | correct-rejection
-tests/integration/borrow_for_element_drops/element_of_view.iron | E0377 | correct-rejection
-tests/integration/borrow_for_element_drops/element_view_over_held_round.iron | E0377 | correct-rejection
-tests/integration/borrow_for_element_drops/element_view_pop.iron | E0377 | correct-rejection
-tests/integration/borrow_for_element_drops/element_view_remove.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_drops/loop_bounded_interface_part.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_drops/loop_fixed_enclosing_removed.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_drops/loop_fixed_in_got_element.iron | E0377 | correct-rejection
@@ -25,8 +20,6 @@ tests/integration/borrow_for_element_drops/loop_fixed_interface_part.iron | E037
 tests/integration/borrow_for_element_drops/loop_fixed_task_borrows_variable.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_stops/builder_method_on_subscript.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_stops/pointer_behind_handle.iron | E0378 | correct-rejection
-tests/integration/borrow_for_element_stops/view_kept_past_round.iron | E0377 | correct-rejection
-tests/integration/borrow_for_element_stops/view_read_after_change.iron | E0377 | correct-rejection
 tests/integration/bounded_pin/kept_values.iron | E0377 | correct-rejection
 tests/integration/bounded_pin/stopped_drop_block.iron | E0377 | correct-rejection
 tests/integration/bounded_pin/stopped_fixed_array_of_vectors.iron | E0377 | correct-rejection
@@ -136,7 +129,6 @@ tests/integration/for_round_iface_under_method_stops/assigns_receiver.iron | E03
 tests/integration/for_round_iface_under_method_stops/moves_receiver.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_bytes_by_function.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_bytes_by_function_value.iron | E0377 | correct-rejection
-tests/integration/for_round_iface_view/kept_bytes_of_element_of_view.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_bytes_under_method.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_element_assigned_under_view.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_fixed_array_of_interfaces.iron | E0377 | correct-rejection
@@ -148,14 +140,12 @@ tests/integration/for_round_iface_view/kept_match_binding.iron | E0377 | correct
 tests/integration/for_round_iface_view/kept_nested_rounds.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_several_views_alive.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_slice_of_bytes.iron | E0377 | correct-rejection
-tests/integration/for_round_iface_view/kept_string_in_list_and_array.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_view_made_after_change.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_ways_out_of_the_round.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view_stops/list_given_to_function_that_returns_view.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view_stops/list_grows_by_function_value.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view_stops/list_grows_under_method_large.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view_stops/list_grows_under_method_small.iron | E0377 | correct-rejection
-tests/integration/for_round_iface_view_stops/list_of_element_of_view.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view_stops/list_replaced_by_function.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view_stops/match_binding_list.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view_stops/view_assigned_on_a_branch.iron | E0377 | correct-rejection
@@ -493,7 +483,7 @@ tests/integration/v4/regressions/string_method_through_pointer.iron | E0374 | ra
 tests/integration/v4/regressions/syntax_forms_4.iron | E0374 | raw-memory
 tests/integration/v4/regressions/tuple_equality_kinds.iron | E0374 | raw-memory
 tests/integration/v4/try/try_payloads.iron | E0376 | over-rejection
-tests/integration/view_global/held.iron | E0377 | correct-rejection
+tests/integration/view_global_rounds.iron | E0377 | over-rejection
 tests/lsp/fixtures/complete_keyword_unchecked.iron | E0374 | raw-memory
 tests/perf/http_keep_alive_latency.iron | E0379 | correct-rejection
 tests/integration/operand_kept/changed_lent_nocopy_implementor_array.iron | E0377 | correct-rejection

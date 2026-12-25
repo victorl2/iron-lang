@@ -1,0 +1,61 @@
+-- #2840: a view of a global read after a call, where the called function
+-- does not replace or free what the view reads. Accepted on every build
+-- and with the checker on.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gs: [Int] = [1, 2, 3]
+var other: [String] = [name(1)]
+var text: String = name(2)
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+    }
+}
+var rows: [In] = [In(1), In(2)]
+
+-- The program of the comment of 18:38: the helper changes nothing.
+func log(s: String) { println("log {s}") }
+-- Another global.
+func grow_other() { for i in range(50) { other.push(name(i)) } }
+-- Reads the global.
+func sum_gs() -> Int {
+    var t = 0
+    for n in gs { t += n }
+    return t
+}
+-- Writes a number where the element sits: the view reads the element there.
+func bump() { gs[0] = gs[0] + 10 }
+-- Another field of the element.
+func relabel() { rows[0].label = name(9) }
+
+func main() {
+    val v = gs.view()
+    log("start")
+    println("{v[0]}")
+
+    val w = gs.view()
+    grow_other()
+    println("{w[1]} {other.len()}")
+
+    val s = gs.view()
+    println("{sum_gs()} {s[2]}")
+
+    val e = gs.view()
+    bump()
+    println("{e[0]}")
+
+    val items = rows[0].items.view()
+    relabel()
+    println("{items[0]} {rows[0].label}")
+
+    val b = text.bytes()
+    log("bytes")
+    println("{b[0]}")
+
+    -- The change after the last read.
+    val r = other.view()
+    println("{r.len()}")
+    grow_other()
+}

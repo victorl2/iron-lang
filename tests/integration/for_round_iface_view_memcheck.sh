@@ -13,9 +13,11 @@
 #       header of an inner loop) is read after the String was replaced, by
 #       a statement of the method the round runs under, by a method of the
 #       receiver, by a function, by a function value. Accepted by a default
-#       build, which runs each in four builds without a memory error or a
-#       leak: the view reads the text it was made of. With the checker on
-#       each is E0377.
+#       build, or, where what the view is of is a part of a global and code
+#       that is called changes it, rejected there with E0377 alone (#2840,
+#       an error of every build); --no-borrow-check builds each, and it runs
+#       in four builds without a memory error or a leak: the view reads the
+#       text it was made of. With the checker on each is E0377.
 #   for_round_iface_view/runs_*.iron    the list is changed after the last
 #       read of its view: accepted in the three modes, and the keep ends
 #       where the view is last read, so nothing stops.
@@ -23,13 +25,24 @@
 #       own locals: the generated C has no keep.
 #   for_round_iface_view_stops/*.iron   a view of a list in the variable is
 #       read after the list was replaced or grew out of its buffer: the
-#       program stops at the pin of the keep, without a memory error.
+#       program stops at the pin of the keep, without a memory error. A
+#       default build accepts each or rejects it with E0377 alone (#2840).
 # fixtures.py in for_round_iface_view writes the programs.
 # Usage: for_round_iface_view_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
 fail() { echo "FAIL: $*"; exit 1; }
+# Accepted in the default mode, or rejected with E0377 alone when the view
+# is of a part of a global that code which is called changes (#2840).
+every=0
+default_check() {
+    local out
+    out="$("${IRONC}" check "$1" 2>&1)" && return 0
+    grep -q 'error\[E0377\]' <<< "${out}" && [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
+        { echo "${out}"; fail "rejected in the default mode, not by E0377 alone: $1"; }
+    every=$((every + 1))
+}
 command -v valgrind > /dev/null 2>&1 || { echo "for_round_iface_view_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -40,7 +53,11 @@ quiet=0
 for f in "${TESTS}"/integration/for_round_iface_view/*.iron; do
     name="$(basename "${f}" .iron)"
     kind="${name%%_*}"
-    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+    if [ "${kind}" = "kept" ]; then
+        default_check "${f}"
+    else
+        out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+    fi
     for mode in "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)"
         rc=$?
@@ -52,7 +69,7 @@ for f in "${TESTS}"/integration/for_round_iface_view/*.iron; do
         fi
     done
     for flavor in "" "--release" "--debug" "--no-optimize"; do
-        (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
+        (cd "${work}" && "${IRONC}" build --no-borrow-check ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${flavor:-default}): ${f}"; }
         valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
             "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
@@ -62,7 +79,7 @@ for f in "${TESTS}"/integration/for_round_iface_view/*.iron; do
         cmp -s "${work}/${name}.out" "${f%.iron}.expected" ||
             { diff "${work}/${name}.out" "${f%.iron}.expected"; fail "unexpected output (${flavor:-default}): ${f}"; }
     done
-    (cd "${work}" && cp "${f}" "${name}.iron" && "${IRONC}" build --emit-c "${name}.iron" > "${name}.log" 2>&1) ||
+    (cd "${work}" && cp "${f}" "${name}.iron" && "${IRONC}" build --no-borrow-check --emit-c "${name}.iron" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
     c="${work}/.iron-build/${name}.c"
     case "${kind}" in
@@ -86,13 +103,13 @@ done
 stops=0
 for f in "${TESTS}"/integration/for_round_iface_view_stops/*.iron; do
     name="stop_$(basename "${f}" .iron)"
-    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+    default_check "${f}"
     for mode in "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode}): ${f}"; }
     done
     for flavor in "" "--release" "--debug" "--no-optimize"; do
-        (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
+        (cd "${work}" && "${IRONC}" build --no-borrow-check ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${flavor:-default}): ${f}"; }
         valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
         rc=$?
@@ -106,4 +123,4 @@ for f in "${TESTS}"/integration/for_round_iface_view_stops/*.iron; do
 done
 [ "${stops}" -ge 8 ] || fail "only ${stops} stop fixtures found"
 
-echo "for_round_iface_view_memcheck OK (${kept} views of a String read the text they were made of, ${runs} end their keep at the last read, ${quiet} keep nothing, in four builds; ${stops} stopped by the pin)"
+echo "for_round_iface_view_memcheck OK (${kept} views of a String read the text they were made of, ${runs} end their keep at the last read, ${quiet} keep nothing, in four builds; ${stops} stopped by the pin; ${every} of them rejected on every build)"
