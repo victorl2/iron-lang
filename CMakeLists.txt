@@ -2650,6 +2650,35 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_iface_view_matrix (OK|SKIPPED)")
     endif()
+    # An inner loop over an array of fixed size or a bounded vector in the
+    # variable of a `for` loop over interface values reads a copy of the
+    # array that owns what it copied (#2857): the variable reads its
+    # element where the element lies once a method has changed it, and the
+    # inner loop read the bytes the array had when it started, which named
+    # what the change released. The programs of
+    # tests/integration/for_round_iface_inner_array run clean in four
+    # builds (the loop reads what the array held when it started, a round
+    # that changes nothing takes no copy); those of
+    # for_round_iface_inner_array_stops stop at the pin of the loop.
+    if(NOT WIN32)
+        add_test(
+            NAME test_for_round_iface_inner_array_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/for_round_iface_inner_array_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_for_round_iface_inner_array_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_round_iface_inner_array_memcheck (OK|SKIPPED)")
+        # The matrix of the same: what the outer loop runs over, the layout
+        # of the implementor, array or bounded vector, the kind of element,
+        # who changes the element, how the variable is narrowed and the
+        # change (4320 programs; the suite runs every 19th).
+        add_test(NAME test_for_round_iface_inner_array_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/for_round_iface_inner_array/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_iface_inner_array_matrix -j 4 --stride 19)
+        set_tests_properties(test_for_round_iface_inner_array_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_round_iface_inner_array_matrix (OK|SKIPPED)")
+    endif()
     # A `for` loop over a view of a list made in the loop header is the
     # loop over the list (#2357): the same generated C with the view taken
     # out of the header, the accepted programs run clean, and a list that
