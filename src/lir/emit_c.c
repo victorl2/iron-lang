@@ -6336,11 +6336,6 @@ static void emit_converted_row_record(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx
         emit_copy_guard_value(ctx, &rows, gt, "(*_gp)", "_gk");
         if (rows.len > 0)
             iron_strbuf_appendf(&rows, "        iron_lent_copy_guard_place(_gk, (const void *)_gp, sizeof(*_gp));\n");
-        if (od->extends_name) {
-            /* (the fields of the parent lie in one member, whose type
-             * this walk does not have) */
-            iron_strbuf_appendf(&cols, "#error \"converted element in columns with a parent type\"\n");
-        }
         for (int i = 0; i < od->field_count; i++) {
             Iron_Field *f = (Iron_Field *)od->fields[i];
             Iron_Type *ft = !f ? NULL : f->resolved_type ? f->resolved_type : f->field_type_cached;
@@ -6359,8 +6354,8 @@ static void emit_converted_row_record(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx
             iron_strbuf_free(&walk);
         }
     }
-    /* (A value that owns a list in columns is asked about by the elements
-     * of the list, #2876; in rows its bytes are recorded as anywhere.) */
+    /* (A value that only owns a list is recorded in rows; in columns what
+     * it shares with its copy is the elements of that list, #2876.) */
     if (listed)
         iron_strbuf_appendf(&rows, "        iron_lent_copy_guard(_gk, (const void *)_gp, sizeof(*_gp));\n");
     if (rows.len > 0 || cols.len > 0) {
@@ -9495,8 +9490,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ", ");
                     emit_column_index(sb, fn, ctx, win, ctx->current_block_id, NULL);
                     iron_strbuf_appendf(sb, ")) iron_lent_changed_panic();\n");
-                } else
-                if (wt) {
+                } else if (wt) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "IRON_LENT_REPLACE_CHECK(");
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);

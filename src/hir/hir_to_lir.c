@@ -2508,14 +2508,6 @@ static bool place_behind_value(const IronHIR_Expr *e) {
     return false;
 }
 
-/* The place the guard of operand `e` is taken on, NULL when it has none
- * the guard can name. `e` itself where it has one address
- * (operand_place_has_address). What `get` lends is the element where the
- * list keeps it: `xs.get(i)`, and a part of it, is guarded as `xs[i]`,
- * written again (`*again`) where that only reads (match_hold_place: the
- * list is a place, the index a constant or a binding), and
- * `xs.get_unchecked(i)` of a list that has one address is lowered to the
- * element where it is and names its own place. */
 static bool operand_converts(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *ae, const Iron_Type *pt);
 
 /* Whether operand `e` is, or lies in, an element of a growable list that
@@ -2552,6 +2544,14 @@ static bool converted_in_list_behind_value(HIR_to_LIR_Ctx *ctx, const IronHIR_Ex
            place_in_list_behind_value(e);
 }
 
+/* The place the guard of operand `e` is taken on, NULL when it has none
+ * the guard can name. `e` itself where it has one address
+ * (operand_place_has_address). What `get` lends is the element where the
+ * list keeps it: `xs.get(i)`, and a part of it, is guarded as `xs[i]`,
+ * written again (`*again`) where that only reads (match_hold_place: the
+ * list is a place, the index a constant or a binding), and
+ * `xs.get_unchecked(i)` of a list that has one address is lowered to the
+ * element where it is and names its own place. */
 static IronHIR_Expr *lent_guard_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool *again) {
     *again = false;
     if (!e) return NULL;
@@ -3501,16 +3501,17 @@ static bool operand_in_columns(const IronHIR_Expr *e) {
 static bool operand_converts(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *ae, const Iron_Type *pt) {
     if (!ae || !ae->type || ctx->no_lent_guard) return false;
     if (!param_converts_object(pt, ae->type)) return false;
-    /* What `get` of a map lends and an element of a list in columns have
-     * no address to record, and the pin of a list in columns would stop
-     * the list where its other elements come and go (#2917). */
+    /* What `get` of a map lends has no address to record, and an element
+     * of a list in columns has one address per member. The pin of a list
+     * in columns stops the list where its other elements come and go
+     * (#2917), so it is taken only for the objects below. */
     if (operand_read_as_copy(ae)) {
         /* An element of a list in columns that is or holds an object
          * declared `nocopy` is recorded member by member, each where its
          * column has it (#2938); the list is pinned for the call, as it
          * is for the guard of such an element (#2580). A value there that
-         * owns a list is asked about by the elements of that list
-         * (#2876). */
+         * only owns a list is not recorded here: what it shares with its
+         * copy is the elements of that list (#2876). */
         return operand_in_columns(ae) && type_holds_declared_nocopy(ae->type, 0);
     }
     if (type_holds_declared_nocopy(ae->type, 0)) return true;
