@@ -5074,7 +5074,15 @@ the element by what is looped over, in the three layouts, under
 valgrind) holds each combination to one model, the kinds `dropimpl`,
 `lockimpl` and `nocopy` of #2891 included; the kinds `wide` and `iwide`
 of `matrix.py` and `array_pins_matrix.py` model the change where it is
-as not seen.
+as not seen. `nocopy_matrix.py` (#2925) asks the other question of the
+`nocopy` kind: every read of the variable is printed beside the element
+where it lies, for nine ways the value lies in the element by a list, an
+array of fixed size and a bounded vector, four places, four layouts, who
+changes the object, how the round reads its variable and which element
+is changed (14,643 programs), and the two never differ: the program
+stops, or the variable reads the element (a list of interface values,
+the element of another round of a list). With the compiler before #2891,
+7,827 of them show the object as it was.
 
 *Parts held by their place (#2326).* An element kept by what it owns may
 hold, in its own bytes (a field, an element of a tuple, the value of an

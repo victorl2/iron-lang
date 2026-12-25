@@ -5478,6 +5478,23 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_cell_matrix (OK|SKIPPED)")
     endif()
+    # A `for` variable never shows an object declared `nocopy` behind an
+    # interface value as it was before a change in place (#2925): the way
+    # the value lies in the element by what is looped over (a list, an
+    # array of fixed size, a bounded vector) and where, in four layouts,
+    # by who changes the object, how the round reads its variable and
+    # which element is changed. Every read prints the variable beside the
+    # element where it lies; the two never differ, and the program stops
+    # or runs as the model of the script says. Every 47th program and the
+    # three of the issue, under valgrind.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_for_round_nocopy_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/nocopy_matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_nocopy_matrix -j 4 --stride 47 --valgrind)
+        set_tests_properties(test_for_round_nocopy_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_round_nocopy_matrix (OK|SKIPPED)")
+    endif()
     # A part of a `for` variable that is never copied and is lent to a
     # callee is a part of the variable, whatever else the round does with
     # the variable and with or without the optimization passes (#2388):
