@@ -80,6 +80,18 @@
 #       accepted and the second pass read the value of a null.
 #   type_test_narrowing/accept/var_param_null_check_kept.iron   what stays
 #       narrowed, and the forms to write.
+# An operand given by address (a pointer parameter), a number given by
+# address or to a `var` parameter, and a `var` of the function used in
+# place are held to the rule of the later operand (#2806):
+#   v4-fail/regressions/field_null_check_*_later_operand.iron and
+#   v4-fail/regressions/binding_null_check_{var_param_pointer,local_*}_later_operand.iron
+#       Before, each was accepted in every mode and the callee read the
+#       bytes of no value. Checked with the field and binding fixtures
+#       above.
+#   type_test_narrowing/accept/operand_in_place_kept.iron   the later
+#       operands that end nothing; a field of a `val` of the function is
+#       no longer held to the rule.
+#   The whole matrix is tests/integration/narrowed_operand_matrix.py.
 # Usage: type_test_narrowing.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"

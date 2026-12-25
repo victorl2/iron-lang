@@ -521,7 +521,15 @@ note at the place where the narrowing ended. An operand used in place
 through a narrowed path, or through a narrowed `var` parameter, cannot be
 followed, in the same call, operator,
 literal or assignment, by an operand that ends the narrowing (`E0377`): a
-number, a `Bool` or a plain enum value is copied out and may be. A path
+number, a `Bool` or a plain enum value is copied out and may be<!-- unreleased -->, unless
+it is given by address (to a pointer parameter) or to a `var` parameter.
+A narrowed `var` declared in the function is written only where the
+function names it, so the one operand that ends its narrowing is one that
+gives the variable to a `var` parameter of an optional type, which may
+assign it null: it cannot follow an operand that uses the variable, or a
+part of it, in place (given by address or to a `var` parameter, as the
+receiver of a method, as the object of an assigned field, or as the list
+or array of a subscript or a slice whose index it follows)<!-- /unreleased -->. A path
 that stays inside a `val` declared in the function (it passes through no
 shared handle and no pointer) stays narrowed to the end of the block, as
 nothing else can write there. To keep what a check found across a call,

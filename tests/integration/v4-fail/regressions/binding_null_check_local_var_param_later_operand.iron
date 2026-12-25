@@ -1,0 +1,27 @@
+-- @expected-error: E0377
+-- A tested `var` of the function given to a `var` parameter as what the
+-- test found, and to a second `var` parameter as declared by a later
+-- argument (#2806): the callee printed an empty line.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    var subs: [String]
+    var k: Int
+    init(i: Int) {
+        self.note = name(i)
+        self.subs = [name(i + 1), name(i + 2)]
+        self.k = i
+    }
+}
+func wipel(var o: Holder?) -> Int {
+    o = null
+    return 1
+}
+func twovar(var p: Holder, n: Int) {
+    p.k = p.k + n
+    println(p.note.upper())
+}
+func main() {
+    var o: Holder? = Holder(4)
+    if o != null { twovar(o, wipel(o)) }
+}

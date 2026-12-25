@@ -1,0 +1,115 @@
+-- An operand used in place as what a test found, and the later operands that
+-- end nothing (#2806). What stays accepted:
+--   a field of a `val` of the function is written by nothing, so a later
+--   operand may run any code (main rejected the first two calls);
+--   a `var` of the function is written only where the function names it:
+--   a later operand may call anything, and may give another variable to a
+--   `var` parameter;
+--   a number is copied out where a by-value operand is evaluated, whatever
+--   a later operand does to the place;
+--   an assignment of the whole variable reads it as declared;
+--   a variable given as declared to a `var` parameter is no read of what
+--   the test found;
+--   `i += f(i)` reads the variable before the value and writes it whole
+--   after it;
+--   a subscript whose index gives another variable to a `var` parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    var subs: [String]
+    var k: Int
+    init(i: Int) {
+        self.note = name(i)
+        self.subs = [name(i + 1), name(i + 2)]
+        self.k = i
+    }
+    func show(n: Int) { println("show {self.note} {n}") }
+}
+object OB {
+    var opt: Holder?
+    var n: Int?
+    init() {
+        self.opt = Holder(4)
+        self.n = 7
+    }
+    func wipe() -> Int {
+        self.opt = null
+        self.n = null
+        return 1
+    }
+}
+func two(p: *Holder, n: Int) { println("two {p.note} {p.subs[1]} {n}") }
+func twov(p: Holder, n: Int) { println("twov {p.note} {n}") }
+func twovar(var p: Holder, n: Int) {
+    p.k = p.k + n
+    println("twovar {p.note} {p.k}")
+}
+func pint(p: *Int, n: Int) { println("pint {p} {n}") }
+func vi(p: Int, n: Int) { println("vi {p} {n}") }
+func wipel(var o: Holder?) -> Int {
+    o = null
+    return 1
+}
+func wipei(var o: Int?) -> Int {
+    o = null
+    return 1
+}
+func both(var a: Holder?, var b: Holder?) { a = null }
+func make(n: Int) -> Holder { return Holder(n) }
+func count() -> Int { return name(2).len() }
+func apply(f: func(Int) -> Int) -> Int { return f(1) }
+
+func main() {
+    val fixed = OB()
+    if fixed.opt != null {
+        two(fixed.opt, count())
+        twov(fixed.opt, count())
+    }
+    if fixed.n != null { pint(fixed.n, count()) }
+
+    var o: Holder? = Holder(4)
+    var z: Holder? = Holder(5)
+    if o != null {
+        two(o, count())
+        two(o, wipel(z))
+        twovar(o, count())
+        o.show(count())
+        o.k = count()
+        println("k {o.k}")
+    }
+    println("z is null: {z == null}")
+
+    -- A lambda with a variable of the same name of its own.
+    if o != null {
+        two(o, apply(func(n: Int) -> Int {
+            var o: Holder? = Holder(n)
+            return wipel(o)
+        }))
+    }
+
+    var i: Int? = 7
+    if i != null { vi(i, wipei(i)) }
+    println("i is null: {i == null}")
+    var b = OB()
+    if b.n != null { vi(b.n, b.wipe()) }
+    println("b.n is null: {b.n == null}")
+
+    if o != null { o = make(wipel(o)) }
+    if o != null { println("made {o.note}") }
+
+    var j: Int? = 7
+    if j != null { j += wipei(j) }
+    if j != null { println("j {j}") }
+
+    var w: Holder? = Holder(7)
+    var v: Holder? = Holder(8)
+    if w != null {
+        println("element {w.subs[wipel(v)]}")
+        w.subs[wipel(v)] = "stored where the list lives"
+        println("stored {w.subs[1]}")
+    }
+
+    var y: Holder? = Holder(6)
+    if o != null { both(o, y) }
+    println("o is null: {o == null}, y is null: {y == null}")
+}

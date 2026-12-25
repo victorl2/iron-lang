@@ -1,0 +1,32 @@
+-- @expected-error: E0377
+-- A tested number given by address is not copied out where the argument is
+-- written (#2806): the callee printed 0, the number of no value, not 7.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    var subs: [String]
+    var k: Int
+    init(i: Int) {
+        self.note = name(i)
+        self.subs = [name(i + 1), name(i + 2)]
+        self.k = i
+    }
+}
+object OB {
+    var opt: Holder?
+    var n: Int?
+    init() {
+        self.opt = Holder(4)
+        self.n = 7
+    }
+    func wipe() -> Int {
+        self.opt = null
+        self.n = null
+        return 1
+    }
+}
+func pint(p: *Int, n: Int) { println("{p} {n}") }
+func main() {
+    var b = OB()
+    if b.n != null { pint(b.n, b.wipe()) }
+}

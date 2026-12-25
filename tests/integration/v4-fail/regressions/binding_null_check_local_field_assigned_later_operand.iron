@@ -1,0 +1,23 @@
+-- @expected-error: E0377
+-- A field of a tested `var` of the function is written where the variable
+-- lives, after the value has been evaluated (#2806): the value gives the
+-- variable to a `var` parameter which assigns it null.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    var subs: [String]
+    var k: Int
+    init(i: Int) {
+        self.note = name(i)
+        self.subs = [name(i + 1), name(i + 2)]
+        self.k = i
+    }
+}
+func wipel(var o: Holder?) -> Int {
+    o = null
+    return 1
+}
+func main() {
+    var o: Holder? = Holder(4)
+    if o != null { o.k = wipel(o) }
+}
