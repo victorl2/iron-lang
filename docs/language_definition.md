@@ -7405,9 +7405,15 @@ keeps an operand that is in use by value, in every mode:
   parameter is optional, and for a change made by a function value, by a
   function the callee calls or by a later operand of the same call. An
   object that holds neither (numbers, a `String`) is read as it was at the
-  call and nothing is stopped. An object behind a `heap` binding, an
-  element of a `layout: soa` list and an element of a bounded vector that
-  owns a list have no such stop yet.
+  call and nothing is stopped. It holds as well for an object behind a
+  `heap` binding, for an element of a `layout: soa` list (which cannot
+  grow past its capacity, or have elements inserted or removed, while
+  the call runs) and for an object reached through the pointer
+  `unwrap()` of a `Box` hands out: freeing that `Box` while the call
+  runs stops the program with `a part of a value that is in use was
+  released`. An element of a `layout: soa` list or of a
+  bounded vector that owns a list and is or holds no object declared
+  `nocopy` has no such stop yet.
 <!-- /unreleased -->
 - The operation reads the lent interface value as it was when the operand
   was evaluated, whatever type the value holds and however large that type
