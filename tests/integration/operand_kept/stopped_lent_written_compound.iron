@@ -1,0 +1,31 @@
+-- #2876: a field of an element that is an object, in a list the running
+-- call reads through its copy of the owner.
+object P {
+    var x: Int
+    var y: Int
+    init(x: Int, y: Int) {
+        self.x = x
+        self.y = y
+    }
+}
+object Grid {
+    var n: Int
+    var ps: [P]
+    var ks: [Int]
+    init() {
+        self.n = 1
+        self.ps = [P(1, 2), P(3, 4)]
+        self.ks = [5, 6]
+    }
+}
+var g = Grid()
+func sum(v: Grid, f: func() -> Void) -> Int {
+    f()
+    return v.n + v.ps[0].x + v.ks[0]
+}
+func main() {
+    println("{sum(g, func() { g.n += 10 })}")
+    println("before")
+    println("{sum(g, func() { g.ps[0].x = 50 })}")
+    println("not reached")
+}

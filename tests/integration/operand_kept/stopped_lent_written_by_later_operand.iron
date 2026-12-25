@@ -1,0 +1,30 @@
+-- #2876: the operand is read, and a later operand of the same call writes
+-- an element of its list through a `var` parameter before the callee
+-- runs: the callee would read the element as it is now beside the fields
+-- as they were when the operand was read. A later operand that replaces a
+-- String field goes on (kept_parts_values).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Crate {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+    }
+}
+func show(c: Crate, n: Int) -> String { return "{c.items[0]} / {c.tag} / {n}" }
+func retag(var s: String) -> Int {
+    s = name(50)
+    return 1
+}
+func write_first(var xs: [String]) -> Int {
+    xs[0] = name(90)
+    return 5
+}
+func main() {
+    var c = Crate(1)
+    println(show(c, retag(c.tag)))
+    println("before")
+    println(show(c, write_first(c.items)))
+    println("not reached")
+}

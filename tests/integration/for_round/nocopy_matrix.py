@@ -54,7 +54,9 @@ halves differ is the fault of the issue. The model, in every layout:
     was lent the variable (#2391);
   - an interface value in a growable list in the element is read where
     the list keeps it, which is never a copy; changing it under a function
-    that was lent the variable stops at the pin of that list.
+    that was lent the variable stops with "a value that is in use was
+    changed" (#2876): the function reads the other fields of the element
+    as they were.
 
 The three programs of the issue are run as they were written there.
 
@@ -75,6 +77,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STOP = 'an object that is in use was changed'
+WRITTEN = 'a value that is in use was changed'
 PIN = 'list changed while a pointer to one of its elements is in use'
 PAD = [f'p{i}' for i in range(12)]
 
@@ -283,9 +286,9 @@ func use(p: {ty}, f: func() -> Void) {{
 
 
 def expected(kind, cont, loc, layout, drop, change, read, target):
-    """'ok', 'stop' or 'pin'."""
+    """'ok', 'stop' or 'written'."""
     if kind == 'listin':
-        return 'pin' if (cont, read, target) == ('list', 'under', 'own') else 'ok'
+        return 'written' if (read, target) == ('under', 'own') else 'ok'
     if cont != 'list':
         return 'stop'
     if target == 'next':
@@ -363,7 +366,7 @@ func main() {
 
 
 def classify(out, err, rc):
-    """('stale' | 'stop' | 'pin' | 'ok' | 'other', note)."""
+    """('stale' | 'stop' | 'written' | 'pin' | 'ok' | 'other', note)."""
     for line in out.splitlines():
         if line.startswith('R ') and ' T ' in line:
             shown, there = line[2:].split(' T ', 1)
@@ -374,6 +377,8 @@ def classify(out, err, rc):
             return 'stale', line
     if STOP in err:
         return 'stop', ''
+    if WRITTEN in err:
+        return 'written', ''
     if PIN in err:
         return 'pin', ''
     if rc == 0 and out.rstrip().endswith('end'):

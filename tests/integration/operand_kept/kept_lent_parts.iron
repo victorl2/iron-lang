@@ -52,8 +52,9 @@ func res_noted(p: Res) -> String {
     return p.a.upper()
 }
 
--- An object that owns a list: its String is replaced, an element of the
--- list is replaced where it is, and the list it is an element of grows.
+-- An object that owns a list: its String is replaced, and the list it is
+-- an element of grows. (An element of its list replaced where it is stops
+-- the program, #2876: stopped_lent_written_element.)
 object Crate {
     var items: [String]
     var tag: String
@@ -66,10 +67,6 @@ var gc = Crate(3)
 func crate_tag(p: Crate) -> String {
     gc.tag = name(30)
     return p.tag.upper()
-}
-func crate_element(p: Crate) -> String {
-    gc.items[0] = name(31)
-    return "{p.tag.upper()} {p.items.len()}"
 }
 var crates: [Crate] = []
 func crate_grows(p: Crate) -> String {
@@ -125,7 +122,6 @@ func main() {
     println("copies {copies}")
     println(res_noted(gr))
     println(crate_tag(gc))
-    println(crate_element(gc))
     crates.push(Crate(5))
     println(crate_grows(crates[0]))
     println(crate_in_loop())

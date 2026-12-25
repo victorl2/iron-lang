@@ -1,0 +1,26 @@
+-- #2876: a plain object whose fields are assigned by name. The callee
+-- read `73` here: the number as it was at the call beside the element as
+-- it is now. A number written to a field of the object goes on, the
+-- callee reads its own copy of it; a number written to an element of the
+-- list stops the program.
+object Wide {
+    var r: Int
+    var xs: [Int]
+    init(r: Int) {
+        self.r = r
+        self.xs = [r, r + 1, r + 2]
+    }
+    readonly func total() -> Int { return self.xs[0] + self.r }
+}
+var w = Wide(3)
+func through(s: Wide, f: func() -> Void) -> Int {
+    f()
+    return s.total()
+}
+func main() {
+    println("direct {w.total()}")
+    println("field {through(w, func() { w.r += 100 })}")
+    println("before")
+    println("callee {through(w, func() { w.xs[0] = 70 })}")
+    println("not reached")
+}

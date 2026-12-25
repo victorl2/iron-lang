@@ -2572,6 +2572,308 @@ void emit_ensure_copy_fixup(EmitCtx *ctx, const char *obj_c_name,
 static void emit_lent_fields(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl *od,
                              const char *lv, bool pin, bool take, int depth);
 
+/* ── What the elements of a recorded list own in blocks of their own
+ * (#2876) ───────────────────────────────────────────────────────────────
+ * The operation reads an inner list, or what a `Box` in an element
+ * holds, through the header in the element, which it reads where the
+ * owner keeps it: those bytes are shared too. A statement that names the
+ * path is answered by the header (emit_lent_check_place); a `var`
+ * parameter or a view that was given the inner place before the value was
+ * lent names only the address. So the keep of an operation records the
+ * blocks below each element as well: one walk of the elements, made only
+ * for a type whose elements own such a block, and only by the keep of an
+ * operation (iron_lent_walk_key). Nothing here is pinned: the header is
+ * read where it is, so a block that moves is followed.
+ * The walk goes through objects (one function for each type,
+ * `<T>_lent_deep`), optionals, tuples, vectors, lists and the cell of a
+ * `Box`, the payloads of an enum and the implementor of an interface
+ * value (with the cell of one that lies behind a pointer); a list of
+ * interface values records the arrays of its implementors
+ * (<SplitList>_lent_ranges) and a list kept in columns the rows of each
+ * column (Iron_List_<T>_lent_block). It does not go into the values of a
+ * map or a set. */
+static void emit_lent_deep(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, int depth);
+static bool emit_ensure_lent_deep_fn(EmitCtx *ctx, const Iron_Type *t, const char *tc);
+static void emit_lent_deep_rows(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
+                                int depth);
+
+static void emit_lent_deep_fields(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl *od,
+                                  const char *lv, int depth) {
+    if (!od) return;
+    size_t cap = strlen(lv) + 256;
+    char *flv = (char *)malloc(cap);
+    if (!flv) iron_oom_abort("emit_helpers.c:emit_lent_deep_fields");
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        Iron_Type *ft = emit_field_type(f);
+        if (!ft || !f->name) continue;
+        snprintf(flv, cap, "%s.%s", lv, emit_c_user_identifier(f->name, ctx->arena));
+        emit_lent_deep(ctx, sb, ft, flv, depth);
+    }
+    free(flv);
+}
+
+void emit_lent_deep_object(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl *od, const char *lv) {
+    emit_lent_deep_fields(ctx, sb, od, lv, 1);
+}
+
+/* The members of row `_r<depth>` of the list `lv`, which may be kept in
+ * columns: each where it lies (`Iron_List_<T>_field_<member>` answers for
+ * either layout). */
+static void emit_lent_deep_rows(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
+                                int depth) {
+    struct Iron_ObjectDecl *od = t->array.elem->object.decl;
+    const char *m = emit_mangle_name(od->name, ctx->arena);
+    size_t cap = strlen(lv) + strlen(m) + 320;
+    char *flv = (char *)malloc(cap);
+    if (!flv) iron_oom_abort("emit_helpers.c:emit_lent_deep_rows");
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        Iron_Type *ft = emit_field_type(f);
+        if (!ft || !f->name) continue;
+        snprintf(flv, cap, "(*Iron_List_%s_field_%s(%s, _r%d))", m,
+                 emit_c_user_identifier(f->name, ctx->arena), lv, depth);
+        emit_lent_deep(ctx, sb, ft, flv, depth + 1);
+    }
+    free(flv);
+}
+
+static void emit_lent_deep(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, int depth) {
+    if (!t) return;
+    if (depth > 24) {
+        /* A walk that silently ends is bytes nobody asks about. */
+        iron_strbuf_appendf(sb, "#error \"the lists of a lent value are nested too deeply to record\"\n");
+        return;
+    }
+    size_t cap = strlen(lv) + 96;
+    if (emit_field_is_owned_list(t)) {
+        bool split = t->array.elem && t->array.elem->kind == IRON_TYPE_INTERFACE &&
+                     t->array.elem->interface.decl;
+        if (split) {
+            emit_split_ensure_lent_ranges(ctx, t);
+            iron_strbuf_appendf(sb, "        %s_lent_ranges(&%s);\n", emit_type_to_c((Iron_Type *)t, ctx), lv);
+            return;
+        }
+        Iron_StrBuf body = iron_strbuf_create(64);
+        if (emit_list_has_columns(ctx, t)) {
+            iron_strbuf_appendf(sb, "        Iron_List_%s_lent_block(%s);\n",
+                                emit_mangle_name(t->array.elem->object.decl->name, ctx->arena), lv);
+            emit_lent_deep_rows(ctx, &body, t, lv, depth);
+        } else {
+            iron_strbuf_appendf(sb, "        IRON_LENT_RANGE_PIN(%s.items, (size_t)%s.count * sizeof(*%s.items));\n",
+                                lv, lv, lv);
+            char *elv = (char *)malloc(cap);
+            if (!elv) iron_oom_abort("emit_helpers.c:emit_lent_deep");
+            snprintf(elv, cap, "%s.items[_r%d]", lv, depth);
+            emit_lent_deep(ctx, &body, t->array.elem, elv, depth + 1);
+            free(elv);
+        }
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        for (int64_t _r%d = 0; _r%d < %s.count; _r%d++) {\n%s        }\n",
+                                depth, depth, lv, depth, iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    } else if (emit_type_is_bvec(t)) {
+        Iron_StrBuf body = iron_strbuf_create(64);
+        char *elv = (char *)malloc(cap);
+        if (!elv) iron_oom_abort("emit_helpers.c:emit_lent_deep");
+        snprintf(elv, cap, "%s.data[_r%d]", lv, depth);
+        emit_lent_deep(ctx, &body, t->array.elem, elv, depth + 1);
+        free(elv);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        for (int64_t _r%d = 0; _r%d < %s.len; _r%d++) {\n%s        }\n",
+                                depth, depth, lv, depth, iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    } else if (t->kind == IRON_TYPE_NULLABLE) {
+        Iron_StrBuf body = iron_strbuf_create(64);
+        char *vlv = (char *)malloc(cap);
+        if (!vlv) iron_oom_abort("emit_helpers.c:emit_lent_deep");
+        snprintf(vlv, cap, "%s.value", lv);
+        emit_lent_deep(ctx, &body, t->nullable.inner, vlv, depth + 1);
+        free(vlv);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        if (%s.has_value) {\n%s        }\n", lv, iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        char *elv = (char *)malloc(cap);
+        if (!elv) iron_oom_abort("emit_helpers.c:emit_lent_deep");
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            snprintf(elv, cap, "%s.v%d", lv, i);
+            emit_lent_deep(ctx, sb, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, elv, depth + 1);
+        }
+        free(elv);
+    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
+        struct Iron_ObjectDecl *od = t->object.decl;
+        if (emit_field_is_box(t)) {
+            const char *cell_c = t->object.elem ? emit_type_to_c(t->object.elem, ctx) : NULL;
+            if (!cell_c) return;
+            iron_strbuf_appendf(sb, "        IRON_LENT_RANGE_PIN(%s.inner.addr, sizeof(%s));\n", lv, cell_c);
+            Iron_StrBuf body = iron_strbuf_create(64);
+            size_t ccap = cap + strlen(cell_c) + 32;
+            char *clv = (char *)malloc(ccap);
+            if (!clv) iron_oom_abort("emit_helpers.c:emit_lent_deep");
+            snprintf(clv, ccap, "(*(%s *)%s.inner.addr)", cell_c, lv);
+            emit_lent_deep(ctx, &body, t->object.elem, clv, depth + 1);
+            free(clv);
+            if (body.len > 0)
+                iron_strbuf_appendf(sb, "        if (%s.inner.addr) {\n%s        }\n", lv, iron_strbuf_get(&body));
+            iron_strbuf_free(&body);
+            return;
+        }
+        if (!od->name || strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0 ||
+            emit_resource_field_kind(t) || strcmp(od->name, "FileHandle") == 0 ||
+            strcmp(od->name, "StringBuilder") == 0)
+            return;
+        /* One function for each type of object: a type may hold a list
+         * of itself, and the walk follows the value as far as it goes. */
+        const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
+        if (tc && emit_ensure_lent_deep_fn(ctx, t, tc))
+            iron_strbuf_appendf(sb, "        %s_lent_deep(&%s);\n", tc, lv);
+    } else if ((t->kind == IRON_TYPE_INTERFACE && t->interface.decl) ||
+               (t->kind == IRON_TYPE_ENUM && t->enu.decl && t->enu.decl->has_payloads)) {
+        /* An interface value or an enum in an element: the cell of an
+         * implementor or of a payload that lies behind a pointer, and
+         * what the value owns in blocks of its own. */
+        const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
+        if (tc && emit_ensure_lent_deep_fn(ctx, t, tc))
+            iron_strbuf_appendf(sb, "        %s_lent_deep(&%s);\n", tc, lv);
+    }
+}
+
+/* `<T>_lent_deep(const T *)`: records what a value of the object, the
+ * interface or the enum type `tc` owns in blocks of its own. Written the
+ * first time it is needed; false when the type owns no such block
+ * (nothing is written then). A type that is reached again while its own
+ * function is being written holds itself through a list, a `Box` or a
+ * cell, so it has a body. */
+static bool emit_ensure_lent_deep_fn(EmitCtx *ctx, const Iron_Type *t, const char *tc) {
+    Iron_StrBuf key = iron_strbuf_create(96);
+    iron_strbuf_appendf(&key, "%s_lent_deep", tc);
+    ptrdiff_t at = shgeti(ctx->mono_registry, iron_strbuf_get(&key));
+    if (at >= 0) {
+        bool has = ctx->mono_registry[at].value;
+        iron_strbuf_free(&key);
+        return has;
+    }
+    char *name = iron_arena_strdup(ctx->arena, iron_strbuf_get(&key), key.len);
+    iron_strbuf_free(&key);
+    if (!name) iron_oom_abort("emit_helpers.c:emit_ensure_lent_deep_fn");
+    shput(ctx->mono_registry, name, true);
+    Iron_StrBuf body = iron_strbuf_create(128);
+    if (t->kind == IRON_TYPE_OBJECT) {
+        emit_lent_deep_fields(ctx, &body, t->object.decl, "(*_p)", 1);
+    } else if (t->kind == IRON_TYPE_INTERFACE) {
+        Iron_IfaceEntry *e = iface_entry_of(ctx, t);
+        const char *ic = e ? emit_mangle_name(e->iface_name, ctx->arena) : NULL;
+        Iron_StrBuf arms = iron_strbuf_create(128);
+        for (int j = 0; e && j < e->impl_count; j++) {
+            Iron_IfaceImpl *im = &e->impls[j];
+            if (!im->is_alive || !im->decl) continue;
+            const char *impl_c = emit_c_user_identifier(im->type_name, ctx->arena);
+            Iron_StrBuf arm = iron_strbuf_create(64);
+            char lv[300];
+            if (iface_variant_indirect(ctx, ic, im->type_name)) {
+                Iron_StrBuf parts = iron_strbuf_create(64);
+                snprintf(lv, sizeof(lv), "(*_p->data.%s)", impl_c);
+                emit_lent_deep_fields(ctx, &parts, im->decl, lv, 1);
+                iron_strbuf_appendf(&arm, "        if (_p->data.%s) {\n"
+                                          "        IRON_LENT_RANGE_PIN(_p->data.%s, sizeof(*_p->data.%s));\n%s        }\n",
+                                    impl_c, impl_c, impl_c, iron_strbuf_get(&parts));
+                iron_strbuf_free(&parts);
+            } else {
+                snprintf(lv, sizeof(lv), "_p->data.%s", impl_c);
+                emit_lent_deep_fields(ctx, &arm, im->decl, lv, 1);
+            }
+            if (arm.len > 0)
+                iron_strbuf_appendf(&arms, "    case %s_TAG_%s:\n%s        break;\n", ic, impl_c,
+                                    iron_strbuf_get(&arm));
+            iron_strbuf_free(&arm);
+        }
+        if (arms.len > 0)
+            iron_strbuf_appendf(&body, "    switch (_p->tag) {\n%s    default:\n        break;\n    }\n",
+                                iron_strbuf_get(&arms));
+        iron_strbuf_free(&arms);
+    } else if (t->kind == IRON_TYPE_ENUM) {
+        Iron_EnumDecl *ed = t->enu.decl;
+        Iron_StrBuf arms = iron_strbuf_create(128);
+        char plv[400];
+        for (int j = 0; j < ed->variant_count; j++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+            const char *variant_c = emit_c_user_identifier(ev->name, ctx->arena);
+            Iron_StrBuf arm = iron_strbuf_create(64);
+            for (int k = 0; k < ev->payload_count; k++) {
+                Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
+                                ? t->enu.variant_payload_types[j][k] : NULL;
+                if (!pt || pt->kind == IRON_TYPE_VOID) continue;
+                bool boxed = t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] &&
+                             t->enu.payload_is_boxed[j][k];
+                if (boxed) {
+                    const char *pc = emit_type_to_c(pt, ctx);
+                    Iron_StrBuf parts = iron_strbuf_create(64);
+                    snprintf(plv, sizeof(plv), "(*(const %s *)_p->data.%s._%d)", pc, variant_c, k);
+                    emit_lent_deep(ctx, &parts, pt, plv, 2);
+                    iron_strbuf_appendf(&arm, "        if (_p->data.%s._%d) {\n"
+                                              "        IRON_LENT_RANGE_PIN(_p->data.%s._%d, sizeof(%s));\n%s        }\n",
+                                        variant_c, k, variant_c, k, pc, iron_strbuf_get(&parts));
+                    iron_strbuf_free(&parts);
+                } else {
+                    snprintf(plv, sizeof(plv), "_p->data.%s._%d", variant_c, k);
+                    emit_lent_deep(ctx, &arm, pt, plv, 2);
+                }
+            }
+            if (arm.len > 0)
+                iron_strbuf_appendf(&arms, "    case %s_TAG_%s:\n%s        break;\n", tc, variant_c,
+                                    iron_strbuf_get(&arm));
+            iron_strbuf_free(&arm);
+        }
+        if (arms.len > 0)
+            iron_strbuf_appendf(&body, "    switch (_p->tag) {\n%s    default:\n        break;\n    }\n",
+                                iron_strbuf_get(&arms));
+        iron_strbuf_free(&arms);
+    }
+    if (body.len == 0) {
+        shput(ctx->mono_registry, name, false);
+        iron_strbuf_free(&body);
+        return false;
+    }
+    iron_strbuf_appendf(&ctx->prototypes, "static void %s(const %s *_p);\n", name, tc);
+    iron_strbuf_appendf(&ctx->lifted_funcs, "static void %s(const %s *_p) {\n%s}\n", name, tc,
+                        iron_strbuf_get(&body));
+    iron_strbuf_free(&body);
+    return true;
+}
+
+/* The blocks below the elements of the list `lv`, or below what the cell
+ * of the `Box` `lv` holds, recorded by the keep of an operation. */
+static void emit_lent_deep_below(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
+                                 int depth) {
+    Iron_StrBuf body = iron_strbuf_create(64);
+    size_t cap = strlen(lv) + 160;
+    char *elv = (char *)malloc(cap);
+    if (!elv) iron_oom_abort("emit_helpers.c:emit_lent_deep_below");
+    if (emit_field_is_box(t)) {
+        const char *cell_c = t->object.elem ? emit_type_to_c(t->object.elem, ctx) : NULL;
+        if (cell_c) {
+            snprintf(elv, cap, "(*(%s *)%s.inner.addr)", cell_c, lv);
+            emit_lent_deep(ctx, &body, t->object.elem, elv, depth + 1);
+        }
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        if (iron_lent_walk_key && %s.inner.addr) {\n%s        }\n", lv,
+                                iron_strbuf_get(&body));
+    } else {
+        if (emit_list_has_columns(ctx, t)) {
+            emit_lent_deep_rows(ctx, &body, t, lv, depth);
+        } else {
+            snprintf(elv, cap, "%s.items[_r%d]", lv, depth);
+            emit_lent_deep(ctx, &body, t->array.elem, elv, depth + 1);
+        }
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        if (iron_lent_walk_key) for (int64_t _r%d = 0; _r%d < %s.count; _r%d++) {\n%s        }\n",
+                                depth, depth, lv, depth, iron_strbuf_get(&body));
+    }
+    free(elv);
+    iron_strbuf_free(&body);
+}
+
 static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
                            const char *lv, bool pin, bool take, int depth) {
     if (!t || depth > 24) return;
@@ -2602,6 +2904,25 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
                      t->array.elem->interface.decl;
         iron_strbuf_appendf(sb, "        %s((const void *)%s.%s);\n", pinf, lv,
                             split ? "_tracked" : "items");
+        /* The elements are read by the operation where the owner keeps
+         * them (#2876): recorded while the keep of an operation walks
+         * (iron_lent_walk_key), and taken back by its end.
+         * The registry stands for a list of interface values; a list
+         * that may be kept in columns is one block of its capacity. */
+        if (pin && split) {
+            emit_split_ensure_lent_ranges(ctx, t);
+            iron_strbuf_appendf(sb, "        if (iron_lent_walk_key) %s_lent_ranges(&%s);\n",
+                                emit_type_to_c((Iron_Type *)t, ctx), lv);
+        }
+        else if (pin && emit_list_has_columns(ctx, t)) {
+            iron_strbuf_appendf(sb, "        if (iron_lent_walk_key) Iron_List_%s_lent_block(%s);\n",
+                                emit_mangle_name(t->array.elem->object.decl->name, ctx->arena), lv);
+            emit_lent_deep_below(ctx, sb, t, lv, depth);
+        } else if (pin) {
+            iron_strbuf_appendf(sb, "        IRON_LENT_RANGE_PIN(%s.items, (size_t)%s.count * sizeof(*%s.items));\n",
+                                lv, lv, lv);
+            emit_lent_deep_below(ctx, sb, t, lv, depth);
+        }
     } else if (emit_type_is_bvec(t)) {
         Iron_StrBuf body = iron_strbuf_create(64);
         char *elv = (char *)malloc(cap);
@@ -2704,6 +3025,12 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
         if (emit_field_is_box(t)) {
             /* The cell of a box: its _free looks at the pins. */
             iron_strbuf_appendf(sb, "        %s((const void *)%s.inner.addr);\n", pinf, lv);
+            /* What the cell holds is read where it is (#2876). */
+            const char *cell_c = t->object.elem ? emit_type_to_c(t->object.elem, ctx) : NULL;
+            if (pin && cell_c) {
+                iron_strbuf_appendf(sb, "        IRON_LENT_RANGE_PIN(%s.inner.addr, sizeof(%s));\n", lv, cell_c);
+                emit_lent_deep_below(ctx, sb, t, lv, depth);
+            }
             return;
         }
         const char *resource = emit_resource_field_kind(t);
@@ -3860,6 +4187,261 @@ bool emit_lent_value_takes(EmitCtx *ctx, const Iron_Type *t) {
      * yields the bytes (#2420; emit_settle_lent_holds asks for the guard). */
     if (iron_lir_lent_by_guarded_copy(ctx->module, t)) return true;
     return lent_type_takes(ctx, t, 0);
+}
+
+/* Is a value of type `t`, read from a copy of its bytes, more than the
+ * lists it shares (#2876)? An object, an interface value, an enum and a
+ * tuple have bytes of their own beside a list they own; a list, a map, a
+ * set and a `Box` given on their own are read where they are and show
+ * one state. An optional and an array of such values go by what they
+ * hold. */
+bool emit_type_lent_ranges(const Iron_Type *t) {
+    for (int depth = 0; t && depth < 16; depth++) {
+        if (t->kind == IRON_TYPE_NULLABLE) { t = t->nullable.inner; continue; }
+        if (t->kind == IRON_TYPE_ARRAY) {
+            if (t->array.size < 0 && !t->array.is_bounded) return false;
+            t = t->array.elem;
+            continue;
+        }
+        if (t->kind == IRON_TYPE_INTERFACE || t->kind == IRON_TYPE_ENUM || t->kind == IRON_TYPE_TUPLE)
+            return true;
+        if (t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return false;
+        const char *n = t->object.decl->name;
+        return strcmp(n, "Map") != 0 && strcmp(n, "Set") != 0 && !emit_field_is_box(t) &&
+               !emit_resource_field_kind(t) && strcmp(n, "StringBuilder") != 0 &&
+               strcmp(n, "FileHandle") != 0;
+    }
+    return false;
+}
+
+/* ── The types that can lie in recorded bytes (#2876) ────────────────────
+ * The key of a type says what a place of it is, not how the backend
+ * holds it: an object, an interface and an enum by their names, a list,
+ * an array and a bounded vector by their element, a primitive by its
+ * kind. Two types with one key are both asked about, which costs a test
+ * and stops nothing. */
+static void lent_type_key(Iron_StrBuf *sb, const Iron_Type *t, int depth) {
+    /* (a key cut short would be one key for two types, and the second
+     * would not be walked: lists fifteen deep lost their numbers) */
+    if (!t || depth > 64) { iron_strbuf_appendf(sb, "?"); return; }
+    switch ((int)t->kind) {
+    case IRON_TYPE_OBJECT:
+        iron_strbuf_appendf(sb, "O:%s", t->object.decl && t->object.decl->name ? t->object.decl->name : "?");
+        /* (a `Box`, a map and a set are one declaration for every type
+         * they hold: two of them are two types) */
+        if (t->object.elem) {
+            iron_strbuf_appendf(sb, "<");
+            lent_type_key(sb, t->object.elem, depth + 1);
+            if (t->object.elem2) {
+                iron_strbuf_appendf(sb, ",");
+                lent_type_key(sb, t->object.elem2, depth + 1);
+            }
+            iron_strbuf_appendf(sb, ">");
+        }
+        return;
+    case IRON_TYPE_INTERFACE:
+        iron_strbuf_appendf(sb, "I:%s", t->interface.decl && t->interface.decl->name ? t->interface.decl->name : "?");
+        return;
+    case IRON_TYPE_ENUM:
+        iron_strbuf_appendf(sb, "E:%s", t->enu.decl && t->enu.decl->name ? t->enu.decl->name : "?");
+        for (int i = 0; i < t->enu.type_arg_count; i++) {
+            iron_strbuf_appendf(sb, i ? "," : "<");
+            lent_type_key(sb, t->enu.type_args ? t->enu.type_args[i] : NULL, depth + 1);
+        }
+        if (t->enu.type_arg_count > 0) iron_strbuf_appendf(sb, ">");
+        return;
+    case IRON_TYPE_ARRAY:
+        iron_strbuf_appendf(sb, t->array.size < 0 && !t->array.is_bounded ? "L[" : "A[");
+        lent_type_key(sb, t->array.elem, depth + 1);
+        iron_strbuf_appendf(sb, "]");
+        return;
+    case IRON_TYPE_NULLABLE:
+        iron_strbuf_appendf(sb, "N[");
+        lent_type_key(sb, t->nullable.inner, depth + 1);
+        iron_strbuf_appendf(sb, "]");
+        return;
+    case IRON_TYPE_TUPLE:
+        iron_strbuf_appendf(sb, "T[");
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            lent_type_key(sb, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, depth + 1);
+            iron_strbuf_appendf(sb, ",");
+        }
+        iron_strbuf_appendf(sb, "]");
+        return;
+    default:
+        iron_strbuf_appendf(sb, "K%d", (int)t->kind);
+        return;
+    }
+}
+
+static bool lent_type_put(EmitCtx *ctx, const Iron_Type *t) {
+    Iron_StrBuf key = iron_strbuf_create(64);
+    lent_type_key(&key, t, 0);
+    bool had = shgeti(ctx->lent_range_types, iron_strbuf_get(&key)) >= 0;
+    if (!had) shput(ctx->lent_range_types, iron_arena_strdup(ctx->arena, iron_strbuf_get(&key), key.len), true);
+    iron_strbuf_free(&key);
+    return !had;
+}
+
+bool emit_lent_type_listed(EmitCtx *ctx, const Iron_Type *t) {
+    if (ctx->lent_ranges_all || !t) return true;
+    if (!ctx->lent_range_types) return false;
+    /* What a pointer names: asked about by the type it points at. */
+    if (t->kind == IRON_TYPE_PTR) return emit_lent_type_listed(ctx, t->ptr.pointee);
+    Iron_StrBuf key = iron_strbuf_create(64);
+    lent_type_key(&key, t, 0);
+    bool had = shgeti(ctx->lent_range_types, iron_strbuf_get(&key)) >= 0;
+    iron_strbuf_free(&key);
+    return had;
+}
+
+static void lent_note_fields(EmitCtx *ctx, struct Iron_ObjectDecl *od, bool inside, int depth);
+
+/* A place of type `t` lies in recorded bytes, and so does every place in
+ * its own bytes: the fields of an object, the elements of an array of
+ * fixed size or a bounded vector, the value of an optional, the elements
+ * of a tuple, the payloads of an enum, the implementors of an interface.
+ * The header of a list or a `Box` in it is such a place, and so are the
+ * elements of the list and what the cell holds (emit_lent_deep records
+ * them). What a map or a set in it names is not recorded. */
+static void lent_note_inside(EmitCtx *ctx, const Iron_Type *t, int depth) {
+    if (!t || depth > 24) { if (depth > 24) ctx->lent_ranges_all = true; return; }
+    if (!lent_type_put(ctx, t)) return;
+    switch ((int)t->kind) {
+    case IRON_TYPE_OBJECT: {
+        struct Iron_ObjectDecl *od = t->object.decl;
+        if (!od || !od->name) { ctx->lent_ranges_all = true; return; }
+        /* (what the cell of a `Box` in recorded bytes holds is recorded
+         * too, emit_lent_deep) */
+        if (emit_field_is_box(t)) {
+            if (t->object.elem) lent_note_inside(ctx, t->object.elem, depth + 1);
+            else ctx->lent_ranges_all = true;
+            return;
+        }
+        if (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0 ||
+            emit_resource_field_kind(t) || strcmp(od->name, "FileHandle") == 0 ||
+            strcmp(od->name, "StringBuilder") == 0)
+            return;
+        lent_note_fields(ctx, od, true, depth + 1);
+        return;
+    }
+    case IRON_TYPE_INTERFACE: {
+        Iron_IfaceEntry *e = t->interface.decl && ctx->iface_reg
+                             ? iron_iface_lookup(ctx->iface_reg, t->interface.decl->name) : NULL;
+        if (!e || e->library_abi) { ctx->lent_ranges_all = true; return; }
+        for (int j = 0; j < e->impl_count; j++) {
+            if (e->impls[j].type) lent_note_inside(ctx, e->impls[j].type, depth + 1);
+            else if (e->impls[j].decl) lent_note_fields(ctx, e->impls[j].decl, true, depth + 1);
+            /* (an implementor named by its declaration only: its key) */
+            if (!e->impls[j].type && e->impls[j].type_name) {
+                Iron_StrBuf key = iron_strbuf_create(64);
+                iron_strbuf_appendf(&key, "O:%s", e->impls[j].type_name);
+                if (shgeti(ctx->lent_range_types, iron_strbuf_get(&key)) < 0)
+                    shput(ctx->lent_range_types, iron_arena_strdup(ctx->arena, iron_strbuf_get(&key), key.len), true);
+                iron_strbuf_free(&key);
+            }
+        }
+        return;
+    }
+    case IRON_TYPE_ENUM: {
+        Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed) { ctx->lent_ranges_all = true; return; }
+        for (int j = 0; ed->has_payloads && j < ed->variant_count; j++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+            for (int k = 0; k < ev->payload_count; k++)
+                lent_note_inside(ctx, (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
+                                      ? t->enu.variant_payload_types[j][k] : NULL, depth + 1);
+        }
+        return;
+    }
+    case IRON_TYPE_ARRAY:
+        /* (the elements of a list in recorded bytes are recorded too) */
+        lent_note_inside(ctx, t->array.elem, depth + 1);
+        return;
+    case IRON_TYPE_NULLABLE:
+        lent_note_inside(ctx, t->nullable.inner, depth + 1);
+        return;
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            lent_note_inside(ctx, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, depth + 1);
+        return;
+    default:
+        return;
+    }
+}
+
+/* What the keep of an operation that is given a value of type `t`
+ * records: the walk of emit_lent_stmt, by type alone. The elements of
+ * each list and the cell of each `Box` it finds are recorded bytes. */
+static void lent_note_walk(EmitCtx *ctx, const Iron_Type *t, int depth) {
+    if (!t) return;
+    if (depth > 24) { ctx->lent_ranges_all = true; return; }
+    if (emit_field_is_owned_list(t)) {
+        lent_note_inside(ctx, t->array.elem, 0);
+        return;
+    }
+    switch ((int)t->kind) {
+    case IRON_TYPE_ARRAY:
+        lent_note_walk(ctx, t->array.elem, depth + 1);
+        return;
+    case IRON_TYPE_NULLABLE:
+        lent_note_walk(ctx, t->nullable.inner, depth + 1);
+        return;
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            lent_note_walk(ctx, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, depth + 1);
+        return;
+    case IRON_TYPE_ENUM: {
+        Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed) { ctx->lent_ranges_all = true; return; }
+        for (int j = 0; ed->has_payloads && j < ed->variant_count; j++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+            for (int k = 0; k < ev->payload_count; k++)
+                lent_note_walk(ctx, (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
+                                    ? t->enu.variant_payload_types[j][k] : NULL, depth + 1);
+        }
+        return;
+    }
+    case IRON_TYPE_INTERFACE: {
+        Iron_IfaceEntry *e = t->interface.decl && ctx->iface_reg
+                             ? iron_iface_lookup(ctx->iface_reg, t->interface.decl->name) : NULL;
+        if (!e || e->library_abi) { ctx->lent_ranges_all = true; return; }
+        for (int j = 0; j < e->impl_count; j++) {
+            if (e->impls[j].decl) lent_note_fields(ctx, e->impls[j].decl, false, depth + 1);
+            else ctx->lent_ranges_all = true;
+        }
+        return;
+    }
+    case IRON_TYPE_OBJECT: {
+        struct Iron_ObjectDecl *od = t->object.decl;
+        if (!od || !od->name) { ctx->lent_ranges_all = true; return; }
+        if (emit_field_is_box(t)) {
+            if (t->object.elem) lent_note_inside(ctx, t->object.elem, 0);
+            else ctx->lent_ranges_all = true;
+            return;
+        }
+        if (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0 || emit_resource_field_kind(t) ||
+            strcmp(od->name, "FileHandle") == 0 || strcmp(od->name, "StringBuilder") == 0)
+            return;
+        lent_note_fields(ctx, od, false, depth + 1);
+        return;
+    }
+    default:
+        return;
+    }
+}
+
+static void lent_note_fields(EmitCtx *ctx, struct Iron_ObjectDecl *od, bool inside, int depth) {
+    for (int i = 0; od && i < od->field_count; i++) {
+        Iron_Type *ft = emit_field_type((Iron_Field *)od->fields[i]);
+        if (!ft) { ctx->lent_ranges_all = true; continue; }
+        if (inside) lent_note_inside(ctx, ft, depth);
+        else lent_note_walk(ctx, ft, depth);
+    }
+}
+
+void emit_lent_ranges_note(EmitCtx *ctx, const Iron_Type *t) {
+    lent_note_walk(ctx, t, 0);
 }
 
 void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool pin,

@@ -2,8 +2,10 @@
 -- a list or holds an interface value) is given to the operation as its
 -- bytes. While the later operands run, every counted part is retained and
 -- every buffer is pinned. A later operand that replaces a counted part
--- leaves the callee the part it was lent; one that writes an element where
--- it is, or only reads, goes on; nothing is copied and nothing leaks.
+-- leaves the callee the part it was lent; one that only reads goes on;
+-- nothing is copied and nothing leaks. (One that writes an element of the
+-- list where it is stops the program, #2876:
+-- stopped_lent_written_by_later_operand.)
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 interface Shape {
     readonly func area() -> Int
@@ -59,10 +61,6 @@ func rehandle(var c: Crate) -> Int {
     c.h = shared Tag(80)
     return 4
 }
-func write_first(var xs: [String]) -> Int {
-    xs[0] = name(90)
-    return 5
-}
 func reads(c: Crate, f: func(Int) -> Int) -> Int { return f(c.items.len()) }
 var g = Crate(100)
 func run(f: func() -> Int) -> Int { return f() }
@@ -74,8 +72,6 @@ func main() {
     println(c.show(reshape(c.sh)))
     println(show(c, set_opt(c.opt)))
     println(c.show(rehandle(c)))
-    -- An element written where it is: the callee reads the list where it is.
-    println(show(c, write_first(c.items)))
     -- A later operand that only reads, through a function value.
     println(show(c, reads(c, func(n: Int) -> Int { return n + 6 })))
     -- A global, a field of a list element, and a variable of a for loop.

@@ -36,6 +36,9 @@ builds each in the default mode and runs it under valgrind. A program
     value is the variable of a `for` loop, has a `drop` block and its
     element or the list is replaced: these programs and no other (where
     the callee guards the same bytes, the stop reads as the one above);
+  - is stopped ("a value that is in use was changed", #2876) where an
+    element of a list the value owns is assigned to while the operation
+    runs, and in no other combination;
   - when it ends normally after a replacement, printed what the callee
     read from the value it was lent, which is what the place held then;
   - runs no `copy` block because of what the callee does, and no `drop`
@@ -70,6 +73,7 @@ whole matrix is run by hand when the keep is changed).
 are counted and not failures (the evidence of what the keep closed).
 """
 import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -92,6 +96,25 @@ def released_allowed(name):
 
 GUARD = 'an element that a for loop is reading was released'
 CHANGED = 'an object that is in use was changed'
+# An element of a list the lent value owns is written where the value is
+# kept (#2876): the operation reads its plain fields as they were, and the
+# list is not copied for it.
+WRITTEN = 'a value that is in use was changed'
+
+
+def written_expected(name):
+    """The change assigns to an element of a list the value owns."""
+    kind, _, _, change = name.split('-')
+    if not change.startswith('inplace') or kind not in KINDS:
+        return False
+    return writes_element(KINDS[kind][0], KINDS[kind][4][int(change[len('inplace'):])])
+
+
+def writes_element(decls, change):
+    """An element of a growable list is assigned to: an array of fixed size
+    lies in the bytes of the value, of which the operation has a copy."""
+    m = re.match(r'@P@(?:\.\w+)*\.(\w+)\[\d+\] = ', change)
+    return m is not None and re.search(rf'var {m.group(1)}: \[[^;\]]*\]', decls) is not None
 
 
 def nocopy_kind(name):
@@ -699,6 +722,10 @@ def run_one(ironc, work, name, text, valgrind):
         return name, 'changed' if changed_expected(name) else 'changed-wrongly', r.stderr[-500:]
     if changed_expected(name) and r.returncode == 0:
         return name, 'unchanged', f'exit {r.returncode}\n{r.stdout[-500:]}{r.stderr[-1500:]}'
+    if r.returncode in (134, -6) and WRITTEN in r.stderr:
+        return name, 'written' if written_expected(name) else 'written-wrongly', r.stderr[-500:]
+    if written_expected(name) and r.returncode == 0:
+        return name, 'unwritten', f'exit {r.returncode}\n{r.stdout[-500:]}{r.stderr[-1500:]}'
     if r.returncode in (134, -6) and GUARD in r.stderr:
         return name, 'guarded' if guarded(name) else 'failed', r.stderr[-500:]
     if r.returncode in (134, -6) and RELEASED in r.stderr and guarded(name):
@@ -760,7 +787,7 @@ def main():
     bad = 0
     for name, verdict, detail in results:
         counts[verdict] = counts.get(verdict, 0) + 1
-        ok = (verdict in ('clean', 'stopped', 'released', 'guarded', 'changed') or
+        ok = (verdict in ('clean', 'stopped', 'released', 'guarded', 'changed', 'written') or
               (expect_unkept and verdict in ('memory', 'unguarded', 'unchanged')))
         if not ok:
             bad += 1

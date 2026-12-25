@@ -8,10 +8,9 @@
 -- it. Then what goes on running beside the stop of #2391: an object
 -- declared `nocopy` that is replaced as a whole (it owns nothing and has
 -- no `drop` block: the callee reads the one it was given), one in another variable that
--- is changed, the same one changed after the call, and an element of a
--- list inside it that is assigned (the buffer is shared with the copy,
--- and the callee reads the new element: the mix of #2876, which is open
--- for every value that owns a list; this line changes with it).
+-- is changed, and the same one changed after the call. (An element of a
+-- list inside it that is assigned stops the program: the buffer is shared
+-- with the copy, #2876, stopped_lent_written_in_lambda.)
 nocopy object Token {
     var n: Int
     var items: [Int]
@@ -148,6 +147,4 @@ func main() {
     println("another object changed: {token_of(t5, func() { other.t.set(6) })} {other.t.n}")
     t5.t.set(8)
     println("changed after the call: {token_of(t5, func() { })}")
-    var t6 = T(1)
-    println("element of its list assigned: {token_of(t6, func() { t6.t.items[0] = 3 })}")
 }

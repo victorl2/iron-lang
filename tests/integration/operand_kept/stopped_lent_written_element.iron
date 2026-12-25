@@ -1,0 +1,29 @@
+-- #2876: an object that owns a list is lent by value: the callee reads its
+-- plain fields as they were and the elements where the caller keeps them.
+-- The function assigns an element of the global it was given, by name:
+-- the program stops there, as it does when a method makes the change
+-- (#2384). Replacing a String field goes on (kept_lent_parts).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Crate {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [name(i), name(i + 1)]
+        self.tag = name(i + 2)
+    }
+}
+var gc = Crate(3)
+func crate_tag(p: Crate) -> String {
+    gc.tag = name(30)
+    return p.tag.upper()
+}
+func crate_element(p: Crate) -> String {
+    gc.items[0] = name(31)
+    return "{p.tag.upper()} {p.items[0]}"
+}
+func main() {
+    println(crate_tag(gc))
+    println("before")
+    println(crate_element(gc))
+    println("not reached")
+}

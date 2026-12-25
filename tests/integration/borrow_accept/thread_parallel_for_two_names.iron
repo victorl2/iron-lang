@@ -6,6 +6,10 @@
 // of the fields and of a fixed array in them, so the turns write what the
 // second name does not read. Nothing here races, and the thread sanitizer
 // must agree. The first lines pin what the rule relies on: the copy.
+// The elements of a list are not copied, and a turn that writes one of
+// the value the function was given stops the program (#2876,
+// operand_kept/stopped_lent_written_by_parallel_turn.iron): the functions
+// that write a list here are given another value under the second name.
 object Book {
     var xs: [Int]
     var ys: [Int]
@@ -24,11 +28,9 @@ object Book {
     func copied(o: Book) {
         self.fs[0] = 99
         self.n = 99
-        self.xs[0] = 99
-        println("{o.fs[0]} {o.n} {o.xs[0]}")
+        println("{o.fs[0]} {o.n}")
         self.fs[0] = 1
         self.n = 1
-        self.xs[0] = 1
     }
     func fixed(o: Book) {
         for i in range(8) parallel {
@@ -94,10 +96,10 @@ func main() {
     b.copied(b)
     b.fixed(b)
     b.read_fixed(b)
-    b.own(b)
+    b.own(c)
     b.mix(c)
     b.mix(b.copy())
     b.from_list(b.ys)
-    fill_from(b.ys, b)
+    fill_from(b.ys, c)
     println("{b.fs[0]} {b.fs[7]} {b.xs[0]} {b.ys[0]}")
 }

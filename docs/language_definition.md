@@ -7430,9 +7430,40 @@ keeps an operand that is in use by value, in every mode:
   holds for an interface value in a variable, a field, an element of an
   array or of a list of interface values, small or large, and for the
   variable of a `for` loop over such a list that is given to a call; the
-  loop itself reads what the method left. It does not reach an object
-  that is not an interface value: lent by value, it is read with its
-  numbers as they were and its lists as they are.
+  loop itself reads what the method left.
+- The same holds for every value that owns a list or a `Box` and is read
+  by value, and for every statement that writes there, not only for a
+  method of an interface value. An object of a concrete type, an enum, a
+  tuple, an optional or an array of fixed size of them that is given to a
+  parameter that is not `var`, or is the receiver of a `readonly` method,
+  is read from a copy of its bytes that shares the elements of each list
+  and what each `Box` holds with the place the caller keeps the value in.
+  While the operation runs, a statement that writes one of those elements
+  where it is stops the program with `a value that is in use was
+  changed`: an element assigned (`w.xs[0] = 70`, `w.xs[0] += 1`,
+  `w.ps[0].a = 1`), by name or through a `var` parameter that was given
+  the list or the element (also one that was given it before the call
+  started), a writable view of the list written or filled, `sort`,
+  `reverse`, a method of an element that changes it, what `unwrap()` of a
+  `Box` hands out written. With `func through(s: Wide, f: func() -> Void)
+  -> Int` that calls `f` and then returns `s.xs[0] + s.r`,
+  `through(w, func() { w.xs[0] = 70 })` stops, and
+  `through(w, func() { w.r += 100 })` returns the sum as it was at the
+  call: a number of the value itself is the callee's own copy. A later
+  operand of the same call counts as under the call (`show(w,
+  put(w.xs))`), and so do the turns of a parallel `for` in the callee,
+  whichever thread runs them. Adding to a list within its capacity is
+  not stopped (the operation reads the number of elements it was given),
+  nor is a write to another value, to a list of the function's own, or
+  before the call or when it is done. An array of fixed size whose
+  elements own lists is copied in depth where the callee is one that
+  writes, and its callee reads the value as it was. What an element owns
+  in memory of its own is shared the same way and stops the same way: an
+  inner list, the lists of an element that is an object, what a `Box` in
+  an element or in the payload of an enum holds, an interface value in
+  an element, a `StringBuilder` in an element. Not yet: what a value of a `Map` of the lent value names
+  (`w.m.get(0).unwrap().a = 70` for a `Map[Int, Box[Pt]]`), and a write
+  by a task that the operation started with `spawn`.
 - An object of a concrete type given to a parameter of interface type is
   converted to the interface where the call is written, and the callee
   reads the interface value that was made: a copy of the object as it was
@@ -7450,9 +7481,11 @@ keeps an operand that is in use by value, in every mode:
   parameter is optional, and for a change made by a function value, by a
   function the callee calls or by a later operand of the same call. An
   object that holds neither (numbers, a `String`) is read as it was at the
-  call and nothing is stopped. An object behind a `heap` binding, an
-  element of a `layout: soa` list and an element of a bounded vector that
-  owns a list have no such stop yet.
+  call and nothing is stopped. An object behind a `heap` binding and an
+  element of a `layout: soa` list that are or hold an object declared
+  `nocopy` have no such stop yet; one that owns a list or a `Box`, there
+  or in a bounded vector, is stopped where an element is written, by the
+  rule above.
 <!-- /unreleased -->
 - The operation reads the lent interface value as it was when the operand
   was evaluated, whatever type the value holds and however large that type

@@ -407,27 +407,27 @@ func outer(var t: T, f: func() -> Void) -> Int { return @CALLT@ }
 
 # A by-value parameter of an object type that owns a list is itself a copy
 # of where the value is kept, which shares the list: the callee of the
-# outer call reads the mix whether or not it hands the parameter on (the
-# first and the third way of #2876). Held to what each prints today.
-PARAMETER_GAPS = {
-    ('list', 'parameter', 'method'): 'WRONG 73 6',
-    ('list_large', 'parameter', 'method'): 'WRONG 73 6',
-    ('box', 'parameter', 'method'): 'WRONG 73 6',
-    ('part', 'parameter', 'method'): 'WRONG 76 9',
+# outer call read the mix whether or not it handed the parameter on (the
+# first and the third way of #2876). The keep of the outer call records
+# the elements of the list and the cell of the `Box`, and the write stops
+# the program (IRON_LENT_WRITE_CHECK).
+PARAMETER_STOPS = {
+    ('list', 'parameter', 'method'),
+    ('list_large', 'parameter', 'method'),
+    ('box', 'parameter', 'method'),
+    ('part', 'parameter', 'method'),
 }
-# (A set is copied for such a parameter: the callee reads it as it was.)
-PARAMETER_RUNS = {('set', 'parameter', 'method')}
+# (A set in such a parameter is pinned like a map since #2862, and `add`
+# stops at the pin: the cell was still held to a run, outside the programs
+# the test takes with --stride 6.)
 
 
 def program(kind, place, way, change, named=False):
     decl, family = KINDS[kind]
     text, want, whole = CHANGES[family][change]
     top, pre, lent, name, body, assignable = PLACES[place]
-    held = PARAMETER_GAPS.get((kind, place, change))
-    if held and way == 'function':
-        want = 'gap:' + held
-    if (kind, place, change) in PARAMETER_RUNS and way == 'function':
-        want = 'run'
+    if (kind, place, change) in PARAMETER_STOPS and way == 'function':
+        want = 'stop'
     wdecl, call = WAYS[way]
     if whole and not assignable:
         return None
@@ -520,18 +520,25 @@ def route_program(kind, place, route, change):
 
 # Held by an open issue: (issue, kind, place, way, change, what it prints).
 GAPS = {
+}
+# Closed: (kind, place, statements). Each must stop.
+CLOSED = {
     # A field of an object that owns a list is assigned by name, which no
-    # method is asked about (the first way of #2876).
-    'listed_assigned_by_name': (2876, 'list', 'global', '''    val got = use(g, func() {
+    # method is asked about (the first way of #2876): the assignment asks
+    # about the elements it writes.
+    'listed_assigned_by_name': ('list', 'global', '''    val got = use(g, func() {
         g.v += 100
         g.xs[0] = 70
     })
-''', 'WRONG 73 6'),
+'''),
 }
 
 
 def gap_program(name):
-    _, kind, place, stmts, _ = GAPS[name]
+    if name in CLOSED:
+        kind, place, stmts = CLOSED[name]
+    else:
+        _, kind, place, stmts, _ = GAPS[name]
     top, pre = PLACES[place][0], PLACES[place][1]
     return (HEAD + KINDS[kind][0] + WAYS['function'][0] + top + f'''var other = T(50)
 func main() {{
@@ -657,27 +664,22 @@ SHAPES = {
 # the matrix), is copied whole, or is stopped by a pin.
 # (Behind a `heap` binding the guard of #2580 stops a holder and the pin
 # of a map stops a map; the other kinds are held.)
+# An owner of a list or of a `Box` in these places has no address to
+# record (#2938), but the elements of its list and the cell of its `Box`
+# have: the keep of the call records them and the method that writes
+# there stops the program (#2876, IRON_LENT_WRITE_CHECK).
 SHAPE_STOPPED = {('heap_binding_changed', 'holder'), ('heap_binding_changed', 'map')}
+SHAPE_STOPPED |= {(shape, kind)
+                  for shape in ('bounded_changed', 'columns_changed', 'heap_binding_changed')
+                  for kind in ('list', 'list_large', 'box', 'part')}
 SHAPE_HELD = {
-    ('bounded_changed', 'list'): (2938, 'WRONG 73 6'),
-    ('bounded_changed', 'list_large'): (2938, 'WRONG 73 6'),
-    ('bounded_changed', 'box'): (2938, 'WRONG 73 6'),
-    ('bounded_changed', 'part'): (2938, 'WRONG 76 9'),
     ('columns_changed', 'nocopy'): (2938, 'ok'),
     ('columns_changed', 'nocopy_large'): (2938, 'ok'),
     ('columns_changed', 'nocopy_string'): (2938, 'ok'),
     ('columns_changed', 'holder'): (2938, 'ok'),
     ('columns_changed', 'holder_string'): (2938, 'ok'),
-    ('columns_changed', 'list'): (2938, 'WRONG 73 6'),
-    ('columns_changed', 'list_large'): (2938, 'WRONG 73 6'),
-    ('columns_changed', 'box'): (2938, 'WRONG 73 6'),
-    ('columns_changed', 'part'): (2938, 'WRONG 76 9'),
     ('heap_binding_changed', 'nocopy'): (2938, 'ok'),
     ('heap_binding_changed', 'nocopy_large'): (2938, 'ok'),
-    ('heap_binding_changed', 'list'): (2938, 'WRONG 73 6'),
-    ('heap_binding_changed', 'list_large'): (2938, 'WRONG 73 6'),
-    ('heap_binding_changed', 'box'): (2938, 'WRONG 73 6'),
-    ('heap_binding_changed', 'part'): (2938, 'WRONG 76 9'),
 }
 
 
@@ -709,6 +711,8 @@ def cells():
     yield from shape_cells()
     for name in GAPS:
         yield f'gap_{name}_issue_{GAPS[name][0]}', gap_program(name), 'gap:' + GAPS[name][4]
+    for name in CLOSED:
+        yield f'closed_{name}', gap_program(name), 'stop'
     # kinds by places by changes, through a function and a function value
     # the call is given
     for kind in KINDS:
@@ -716,9 +720,7 @@ def cells():
             for change in CHANGES[KINDS[kind][1]]:
                 made = program(kind, place, 'function', change)
                 if made:
-                    held = made[1].startswith('gap:')
-                    yield ((f'gap_{kind}_{place}_{change}_issue_2876' if held
-                            else f'place_{kind}_{place}_{change}'), made[0], made[1])
+                    yield f'place_{kind}_{place}_{change}', made[0], made[1]
     # kinds by ways of converting, for three places
     for kind in KINDS:
         for way in WAYS:

@@ -1,0 +1,32 @@
+-- #2876: a value that holds an object declared `nocopy` is given as a
+-- copy of its bytes that is guarded (#2420). The list inside the object
+-- is shared with that copy: an element assigned under the call stops the
+-- program. (kept_lent_guarded_copy_ways pinned the mix until #2876.)
+nocopy object Token {
+    var n: Int
+    var items: [Int]
+    init(n: Int) {
+        self.n = n
+        self.items = [n, n]
+    }
+}
+object T {
+    var n: Int
+    var t: Token
+    init(n: Int) {
+        self.n = n
+        self.t = Token(n)
+    }
+}
+func token_of(x: T, f: func() -> Void) -> Int {
+    f()
+    return x.t.n * 10 + x.t.items[0]
+}
+func main() {
+    var t5 = T(1)
+    println("nothing changed: {token_of(t5, func() { })}")
+    println("before")
+    var t6 = T(1)
+    println("element of its list assigned: {token_of(t6, func() { t6.t.items[0] = 3 })}")
+    println("not reached")
+}
