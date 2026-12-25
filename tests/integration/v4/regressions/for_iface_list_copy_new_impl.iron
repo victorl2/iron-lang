@@ -1,0 +1,36 @@
+-- The list in the variable of a `for` loop shares its arrays with the
+-- element of the outer list and has counts of its own. A function the
+-- round calls gives an element another implementor; `copy()` of the list
+-- in the variable copied the element that had been released (#2970).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func size() -> Int
+}
+object Circle impl Shape {
+    var tag: String
+    init(s: String) { self.tag = s }
+    readonly func size() -> Int { return self.tag.len() }
+}
+object Wide impl Shape {
+    var tag: String
+    var a: Int
+    init(s: String) {
+        self.tag = s
+        self.a = 0
+    }
+    readonly func size() -> Int { return self.tag.len() * 1000 }
+}
+object Holder {
+    var shapes: [Shape]
+    init(i: Int) { self.shapes = [Wide(name(i)), Wide(name(i))] }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+func change(i: Int) { xs[i].shapes[1] = Circle(name(31 + i)) }
+func main() {
+    for h in xs {
+        change(0)
+        val c = h.shapes.copy()
+        println("{c[1].size()}")
+    }
+    println("end")
+}

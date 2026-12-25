@@ -5482,6 +5482,17 @@ if(Python3_EXECUTABLE)
     set_tests_properties(test_lent_list_written_matrix PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
         PASS_REGULAR_EXPRESSION "lent_list_changed_matrix OK")
+    # copy() of a list of interface values through a second value of the
+    # list (a parameter, the variable of a `for` loop, a list in one),
+    # after an element was given another implementor (#2970): the copy
+    # holds what the order index names, against a model, and a `copy`
+    # block that changes the list being copied stops at the pin.
+    add_test(NAME test_iface_list_copy_matrix
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/iface_list_copy/matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/iface_list_copy_matrix -j 4)
+    set_tests_properties(test_iface_list_copy_matrix PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "iface_list_copy_matrix OK")
     # A set or a map lent by value, or owned by a value that is lent, is
     # not changed while the callee reads it (#2862): the table, how the
     # lent value holds it, where the value is kept, the route of the

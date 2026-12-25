@@ -482,6 +482,18 @@ static const char *lower_impl_name(EmitCtx *ctx, const char *name) {
     return emit_c_lower_user_identifier(name, ctx->arena);
 }
 
+/* Whether an element of a list of the interface may be given another
+ * implementor while a second value of the list is read (a parameter, the
+ * variable of a loop): the program assigns, removes or pops one somewhere,
+ * or the other side of a library boundary may. Every implementor is then
+ * stored as whole objects. The counts of the second value do not show it,
+ * so what reads all elements goes by the order index (#2970). */
+static bool split_elements_assigned(EmitCtx *ctx, const char *iface_mangled,
+                                    const Iron_IfaceEntry *entry) {
+    return split_layout_is_declared(entry) ||
+           (ctx->iface_elem_assigned && shgeti(ctx->iface_elem_assigned, iface_mangled) >= 0);
+}
+
 /* The arrays of the implementors of a list of interface values, and what
  * their elements own in blocks of their own, are read by an operation
  * that was given the owner of the list by value (#2876, emit_lent_stmt):
@@ -508,7 +520,43 @@ void emit_split_ensure_lent_ranges(EmitCtx *ctx, const Iron_Type *list_type) {
     Iron_StrBuf fn = iron_strbuf_create(256);
     iron_strbuf_appendf(&fn, "static void %s_lent_ranges(const %s *_sl) {\n"
                              "    IRON_LENT_RANGE_PIN(_sl->_tracked, 1);\n", sl, sl);
-    for (int j = 0; entry && j < entry->impl_count; j++) {
+    /* The list may be a value of it taken earlier, whose counts do not show
+     * an element given another implementor since (#2970): the elements it
+     * reaches are those its order index names. */
+    const char *im = entry ? emit_mangle_name(entry->iface_decl->name, ctx->arena) : NULL;
+    bool by_order = entry && split_elements_assigned(ctx, im, entry);
+    bool order_optional = by_order && !split_layout_is_declared(entry) &&
+                          emit_split_order_optional(ctx, im);
+    if (by_order) {
+        Iron_StrBuf walk = iron_strbuf_create(256), pins = iron_strbuf_create(128);
+        order_if(&fn, im, order_optional);
+        for (int j = 0; j < entry->impl_count; j++) {
+            Iron_IfaceImpl *impl2 = &entry->impls[j];
+            if (!impl2->is_alive) continue;
+            const char *ln = lower_impl_name(ctx, impl2->type_name);
+            iron_strbuf_appendf(&fn, "    int64_t _hi%d = 0;\n", impl2->tag);
+            iron_strbuf_appendf(&walk, "        case %d: {\n            if (_k >= _hi%d) _hi%d = _k + 1;\n",
+                                impl2->tag, impl2->tag, impl2->tag);
+            if (impl2->decl) {
+                char elv[384];
+                snprintf(elv, sizeof(elv), "_sl->%s_items[_k]", ln);
+                emit_lent_deep_object(ctx, &walk, impl2->decl, elv);
+            }
+            iron_strbuf_appendf(&walk, "            break;\n        }\n");
+            iron_strbuf_appendf(&pins,
+                "    IRON_LENT_RANGE_PIN(_sl->%s_items, (size_t)_hi%d * sizeof(*_sl->%s_items));\n",
+                ln, impl2->tag, ln);
+        }
+        iron_strbuf_appendf(&fn,
+            "    for (int64_t _e = 0; _e < _sl->_order_count; _e++) {\n"
+            "        int64_t _k = _sl->_order[_e].idx;\n"
+            "        switch (_sl->_order[_e].tag) {\n%s        default: break;\n        }\n    }\n%s",
+            iron_strbuf_get(&walk), iron_strbuf_get(&pins));
+        if (order_optional) iron_strbuf_appendf(&fn, "#else\n");
+        iron_strbuf_free(&walk);
+        iron_strbuf_free(&pins);
+    }
+    for (int j = 0; entry && (!by_order || order_optional) && j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
         if (!impl2->is_alive) continue;
         const char *ln = lower_impl_name(ctx, impl2->type_name);
@@ -525,6 +573,7 @@ void emit_split_ensure_lent_ranges(EmitCtx *ctx, const Iron_Type *list_type) {
                                 ln, iron_strbuf_get(&body));
         iron_strbuf_free(&body);
     }
+    if (order_optional) order_endif(&fn, true);
     iron_strbuf_appendf(&fn, "}\n");
     iron_strbuf_appendf(&ctx->lifted_funcs, "%s", iron_strbuf_get(&fn));
     iron_strbuf_free(&fn);
@@ -886,6 +935,59 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
     order_endif(sb, order_optional);
 }
 
+/* The walk of a copy whose glue may run code of the program, where that code
+ * (or a caller, before the copy) may give an element another implementor
+ * (#2970). `src` can be a value of the list taken earlier, whose counts do
+ * not show such an assignment, so what is copied is what the order index
+ * named when the copy began (`dst._order`), and each element is asked for in
+ * the order index as it is now right before it is read. The elements of an
+ * implementor are walked in the order of their slots, those with no copy
+ * glue first, before any code runs. */
+static void split_clone_walk(EmitCtx *ctx, Iron_StrBuf *sb, const char *iface_mangled,
+                             Iron_IfaceEntry *entry) {
+    for (int with_glue = 0; with_glue < 2; with_glue++) {
+        for (int j = 0; j < entry->impl_count; j++) {
+            Iron_IfaceImpl *impl2 = &entry->impls[j];
+            if (!impl2->is_alive) continue;
+            bool glue = impl2->decl && od_needs_copy_fixup(ctx, impl2->decl);
+            if (glue != (with_glue == 1)) continue;
+            const char *ln = lower_impl_name(ctx, impl2->type_name);
+            if (!glue) {
+                iron_strbuf_appendf(sb,
+                    "    dst.%s_count = 0;\n"
+                    "    for (int64_t _k = 0; _k < dst._order_count; _k++) {\n"
+                    "        if (dst._order[_k].tag != %d) continue;\n"
+                    "        dst.%s_items[dst.%s_count] = src->%s_items[dst._order[_k].idx];\n"
+                    "        dst._order[_k].idx = dst.%s_count++;\n"
+                    "    }\n",
+                    ln, impl2->tag, ln, ln, ln, ln);
+                continue;
+            }
+            iron_strbuf_appendf(sb,
+                "    {\n"
+                "        int64_t _cap = src->%s_cap, _want = 0, _n = 0;\n"
+                "        int64_t *_at = (int64_t *)iron_mem_alloc((size_t)(_cap ? _cap : 1) * sizeof(int64_t));\n"
+                "        if (!_at) iron_oom_abort(\"split list copy\");\n"
+                "        for (int64_t _s = 0; _s < _cap; _s++) _at[_s] = -1;\n"
+                "        for (int64_t _k = 0; _k < dst._order_count; _k++)\n"
+                "            if (dst._order[_k].tag == %d) { _at[dst._order[_k].idx] = _k; _want++; }\n"
+                "        for (int64_t _s = 0; _n < _want; _s++) {\n"
+                "            int64_t _k = _at[_s];\n"
+                "            if (_k < 0) continue;\n"
+                "            if (!Iron_SplitList_%s_keeps(src, %d, _s, _k, _want)) iron_list_pinned_panic(_from);\n"
+                "            dst.%s_items[_n] = src->%s_items[_s];\n"
+                "            dst._order[_k].idx = _n;\n"
+                "            %s_copied(&dst.%s_items[_n++]);\n"
+                "        }\n"
+                "        dst.%s_count = _n;\n"
+                "        iron_mem_free(_at);\n"
+                "    }\n",
+                ln, impl2->tag, iface_mangled, impl2->tag, ln, ln,
+                emit_mangle_name(impl2->type_name, ctx->arena), ln, ln);
+        }
+    }
+}
+
 void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                                       Iron_IfaceEntry *entry, bool struct_only) {
     /* A split list declared ahead of its union (an implementor holds it,
@@ -1218,9 +1320,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
      * use. An interface whose lists cross a library boundary does this on
      * both sides, whatever each side does with the elements: the side
      * that makes a list does not see the other side's assignment. */
-    bool first_all = split_layout_is_declared(entry) ||
-                     (ctx->iface_elem_assigned &&
-                      shgeti(ctx->iface_elem_assigned, iface_mangled) >= 0);
+    bool first_all = split_elements_assigned(ctx, iface_mangled, entry);
     for (int j = 0; first_all && j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
         if (!impl2->is_alive) continue;
@@ -1554,7 +1654,77 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             sl_members[mi].arr, sl_slots, sl_members[mi].arr, sl_members[mi].arr, sl_members[mi].arr);
         order_endif(sb, is_order);
     }
-    iron_strbuf_appendf(sb, "    return dst;\n}\n"
+    iron_strbuf_appendf(sb, "    return dst;\n}\n");
+    /* The value being copied may be one a function was given, the variable
+     * of a loop or a receiver: it shares the arrays and the order index
+     * with the list it was taken from and has counts of its own. An
+     * element of that list given another implementor (set, allowed while
+     * the list is pinned) leaves one array for another, which the shared
+     * order index shows and those counts do not (#2970). So where elements
+     * can be assigned the order index, never a count, says what is copied.
+     * _settle checks that the entries the value reaches are exactly the
+     * first `count` slots of each array, which is what _copy_buffers has
+     * copied; otherwise it takes each element from the slot its entry
+     * names and packs the copy. A push within the capacity before the
+     * assignment leaves the reached slots with gaps, so correct counts
+     * alone would not do. */
+    if (first_all) {
+        order_if(sb, iface_mangled, order_optional);
+        iron_strbuf_appendf(sb,
+            "static inline void Iron_SplitList_%s_settle(Iron_SplitList_%s *dst, const Iron_SplitList_%s *src) {\n"
+            "    bool _same = true;\n",
+            iface_mangled, iface_mangled, iface_mangled);
+        for (int pass = 0; pass < 2; pass++) {
+            for (int j = 0; j < entry->impl_count; j++)
+                if (entry->impls[j].is_alive)
+                    iron_strbuf_appendf(sb, pass ? "    _n%d = 0;\n" : "    int64_t _n%d = 0;\n",
+                                        entry->impls[j].tag);
+            iron_strbuf_appendf(sb,
+                "    for (int64_t _k = 0; _k < dst->_order_count; _k++) {\n"
+                "        int64_t _s = dst->_order[_k].idx;\n"
+                "        switch (dst->_order[_k].tag) {\n");
+            for (int j = 0; j < entry->impl_count; j++) {
+                Iron_IfaceImpl *impl2 = &entry->impls[j];
+                if (!impl2->is_alive) continue;
+                const char *ln = lower_impl_name(ctx, impl2->type_name);
+                if (pass == 0)
+                    iron_strbuf_appendf(sb,
+                        "        case %d: _n%d++; if (_s >= src->%s_count) _same = false; break;\n",
+                        impl2->tag, impl2->tag, ln);
+                else
+                    iron_strbuf_appendf(sb,
+                        "        case %d: dst->%s_items[_n%d] = src->%s_items[_s]; dst->_order[_k].idx = _n%d++; break;\n",
+                        impl2->tag, ln, impl2->tag, ln, impl2->tag);
+            }
+            iron_strbuf_appendf(sb, "        default: break;\n        }\n    }\n");
+            if (pass == 0) {
+                iron_strbuf_appendf(sb, "    if (_same");
+                for (int j = 0; j < entry->impl_count; j++)
+                    if (entry->impls[j].is_alive)
+                        iron_strbuf_appendf(sb, " && _n%d == src->%s_count", entry->impls[j].tag,
+                                            lower_impl_name(ctx, entry->impls[j].type_name));
+                iron_strbuf_appendf(sb, ") return;\n");
+            }
+        }
+        for (int j = 0; j < entry->impl_count; j++)
+            if (entry->impls[j].is_alive)
+                iron_strbuf_appendf(sb, "    dst->%s_count = _n%d;\n",
+                                    lower_impl_name(ctx, entry->impls[j].type_name), entry->impls[j].tag);
+        iron_strbuf_appendf(sb, "}\n");
+        /* Whether slot _s of implementor _tag is still an element of the
+         * list: the entry at _k names it, or another one does (reverse) and
+         * the implementor has not lost elements since the copy began. */
+        iron_strbuf_appendf(sb,
+            "static inline bool Iron_SplitList_%s_keeps(const Iron_SplitList_%s *src, uint8_t _tag, int64_t _s, int64_t _k, int64_t _want) {\n"
+            "    if (_k < src->_order_count && src->_order[_k].tag == _tag && src->_order[_k].idx == _s) return true;\n"
+            "    bool _found = false; int64_t _n = 0;\n"
+            "    for (int64_t _i = 0; _i < src->_order_count; _i++)\n"
+            "        if (src->_order[_i].tag == _tag) { _n++; if (src->_order[_i].idx == _s) _found = true; }\n"
+            "    return _found && _n >= _want;\n}\n",
+            iface_mangled, iface_mangled);
+        order_endif(sb, order_optional);
+    }
+    iron_strbuf_appendf(sb,
         "static inline void Iron_SplitList_%s_realign(Iron_SplitList_%s *sl, uint16_t align) {\n"
         "    if (!align || sl->storage_align == align) return;\n"
         "    IRON_LIST_PIN_CHECK(sl->_tracked);\n"
@@ -1582,7 +1752,19 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
     }
     if (clone_runs)
         iron_strbuf_appendf(sb, "    const void *_from = src->_tracked;\n    iron_list_iter_pin(_from);\n");
-    for (int j = 0; j < entry->impl_count; j++) {
+    if (first_all) {
+        order_if(sb, iface_mangled, order_optional);
+        if (!clone_runs)
+            iron_strbuf_appendf(sb, "    Iron_SplitList_%s_settle(&dst, src);\n", iface_mangled);
+        else
+            split_clone_walk(ctx, sb, iface_mangled, entry);
+        if (order_optional) iron_strbuf_appendf(sb, clone_runs ? "#else\n" : "#endif\n");
+    }
+    /* By count: the elements of the interface are never assigned, or the
+     * copy was settled above, or the program does not use the order index
+     * and so cannot assign one. */
+    bool by_count = !first_all || !clone_runs || order_optional;
+    for (int j = 0; by_count && j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
         if (!impl2->is_alive || !impl2->decl || !od_needs_copy_fixup(ctx, impl2->decl)) continue;
         const char *im = emit_mangle_name(impl2->type_name, ctx->arena);
@@ -1600,6 +1782,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                 "    for (int64_t _i = 0; _i < dst.%s_count; _i++) %s_copied(&dst.%s_items[_i]);\n",
                 lower_name, im, lower_name);
     }
+    if (first_all && clone_runs) order_endif(sb, order_optional);
     if (clone_runs) iron_strbuf_appendf(sb, "    iron_list_iter_unpin(_from);\n");
     iron_strbuf_appendf(sb, "    return dst;\n}\n\n");
     arrfree(sl_members);
