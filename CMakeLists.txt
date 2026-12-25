@@ -5771,6 +5771,26 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_element_held_matrix PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_element_held_matrix (OK|SKIPPED)")
+        # A view of something in a list of a value lent by value is E0377
+        # on every build when the element is replaced under another name
+        # (#2966): every shape of a view by every change, and the ways the
+        # value, the view and the change reach each other. The verdicts of
+        # all 431 programs, and one in four built and run under valgrind (a
+        # rejected one reads freed memory, an accepted one does not). The
+        # whole matrix without --stride when what a call lends changes.
+        add_test(NAME test_view_in_lent_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_in_lent/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_in_lent_matrix -j 4 --stride 4)
+        set_tests_properties(test_view_in_lent_matrix PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "view_in_lent_matrix (OK|SKIPPED)")
+        # A view read after a function of a library changed what it is of: the
+        # verdict against the library's stub is that with its source (#2966).
+        add_test(NAME test_view_in_lent_stub
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/view_in_lent/stub.py
+                ${CMAKE_BINARY_DIR} -j 4)
+        set_tests_properties(test_view_in_lent_stub PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 600)
         # A value lent beside the place it lies in, given by address (#2542).
         add_test(NAME test_operand_beside_address_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/operand_beside_address/matrix.py

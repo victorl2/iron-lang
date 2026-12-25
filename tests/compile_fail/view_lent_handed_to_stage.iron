@@ -1,0 +1,14 @@
+-- #2966: the function that holds the view is handed on to a stage of the runtime.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object El {
+    var items: [String]
+    init(i: Int) { self.items = [name(i)] }
+}
+var rows: [El] = [El(1)]
+func use(e: El) {
+    val b = e.items[0].bytes()
+    rows[0].items[0] = name(2)
+    println(b.to_string())
+}
+func each(v: [El], f: func(El) -> Void) { v.forEach(f) }
+func main() { each(rows, use) }

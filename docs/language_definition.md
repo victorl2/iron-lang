@@ -7151,6 +7151,21 @@ The rule in full:
   of a field or a list) may hold anything under a view it is given: giving
   it two views of one list, one of them writable, or a view beside a
   function the callee made, is rejected.
+- A value given by value is lent with its lists: the call keeps what the
+  value owns itself and pins its lists, and does not keep the elements of
+  those lists. A function that holds a view of something in such an element
+  (`val b = e.items[0].bytes()` with `e` a parameter) while it, or a
+  function it calls, replaces or removes what the view is of under another
+  name is not rejected where it is written. The call that gives the value
+  is `E0377` on every build when the two are one place there, as
+  `use(rows[0])`, and `for e in rows { use(e) }`, are for a `use` that
+  calls a function which assigns `rows[0].items[0]`. A change of the value
+  itself frees nothing the call uses, and one that resizes a list the call
+  pins stops the program, as described above. Elements at two positions are
+  not told apart. Of an object declared `nocopy` the call keeps nothing and
+  pins nothing, so there a view of any part of it counts, a String of its
+  own as well, and so does any change that ends what the view reads. Copy
+  what is read (`b.to_string()`) before the change, or read it after.
 <!-- /unreleased -->
 - A call through an interface does what the methods that implement it in
   the program do.

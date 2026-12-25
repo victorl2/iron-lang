@@ -1,0 +1,15 @@
+-- #2966: a `nocopy` object given by value is lent where it lies: the call keeps
+-- no String of it, which `change` releases.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Desk {
+    var label: String
+    init() { self.label = name(1) }
+}
+var desk: Desk = Desk()
+func change() { desk.label = name(2) }
+func use(d: Desk) {
+    val b = d.label.bytes()
+    change()
+    println(b.to_string())
+}
+func main() { use(desk) }

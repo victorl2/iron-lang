@@ -22,6 +22,8 @@
 #       that a call holds (#2821): a later argument, the callee, the
 #       caller that gives one object for the view and for the change, a
 #       method of the library that reads an array where it lies.
+#   compile_fail/view_lent_*.iron   the same for a view of something in a
+#       list of a value the function was given by value (#2966).
 #   borrow_accept/view_read_near_misses.iron, view_route_near_misses.iron,
 #   view_handle_near_misses.iron, view_handle_other_places.iron
 #       accepted in the three modes; each prints its expected output and
@@ -49,6 +51,8 @@
 #   borrow_accept/view_global_call_near_misses.iron   the same for a view
 #       of a global read after a call of a function that does not change
 #       what it reads (#2840).
+#   borrow_accept/view_lent_near_misses.iron   the same for a view of a
+#       part of a value given by value (#2966).
 #   borrow_accept/view_call_element_near_misses.iron   the same for an
 #       element reached through a view that a call borrows (#2747), whose
 #       breaks are compile_fail/borrow/view_read_by_call_element_*.
@@ -182,7 +186,7 @@ done
 # (#2821).
 global=0
 for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view_shared_local_*.iron \
-         "${TESTS}"/compile_fail/view_element_held_*.iron; do
+         "${TESTS}"/compile_fail/view_element_held_*.iron "${TESTS}"/compile_fail/view_lent_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" && fail "an error of every build carries no hint: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -197,11 +201,15 @@ for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view
         { cat "${work}/${name}.log"; fail "does not build with --no-borrow-check: ${f}"; }
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
+    # (A write into an element that a running call reads in an object it was
+    # given stops the program, #2876: a failure too, for the view_lent_* ones.)
     grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+        { [[ "${name}" == view_lent_* ]] && [ "${rc}" -ne 0 ] &&
+            grep -q 'a value that is in use was changed' "${work}/${name}.vg"; } ||
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
     global=$((global + 1))
 done
-[ "${global}" -ge 20 ] || fail "only ${global} fixtures of a view rejected on every build"
+[ "${global}" -ge 30 ] || fail "only ${global} fixtures of a view rejected on every build"
 
 # A pointer to an element reached through a view that is kept after the
 # call it was lent to returned (#2747): E0376 in the three modes, as for
@@ -295,6 +303,7 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_closure_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_handle_origin_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_global_call_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_lent_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_handle_repointed_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 for mode in "" "--borrow-check=on" "--borrow-check=strict"; do

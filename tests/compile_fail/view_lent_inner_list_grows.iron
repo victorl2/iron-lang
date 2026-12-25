@@ -1,0 +1,20 @@
+-- #2966: a view of a list in a list of the value, which the call does not
+-- pin: a hundred numbers are added to it through the global.
+object Grid {
+    var g: [[Int]]
+    init(i: Int) { self.g = [[i, 2, 3]] }
+}
+var grids: [Grid] = [Grid(1), Grid(2)]
+func grow() {
+    for i in range(100) { grids[0].g[0].push(i) }
+}
+func use(e: Grid) {
+    val v = e.g[0].view()
+    grow()
+    println("{v[0]}")
+}
+func main() {
+    for e in grids {
+        use(e)
+    }
+}

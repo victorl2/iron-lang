@@ -1,0 +1,19 @@
+-- #2966: the same with the value given by its place in the global list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object El {
+    var items: [String]
+    init(i: Int) { self.items = [name(i)] }
+}
+var rows: [El] = [El(1), El(2)]
+func reitem() {
+    rows[0].items[0] = name(11)
+    rows[1].items[0] = name(12)
+}
+func use(e: El) {
+    val b = e.items[0].bytes()
+    reitem()
+    println(b.to_string())
+}
+func main() {
+    use(rows[0])
+}

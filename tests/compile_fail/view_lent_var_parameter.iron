@@ -1,0 +1,18 @@
+-- #2966: the change is made through a `var` parameter that is given the
+-- list the value lies in, a local of the caller.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object El {
+    var items: [String]
+    init(i: Int) { self.items = [name(i)] }
+}
+func use(e: El, var xs: [El]) {
+    val b = e.items[0].bytes()
+    xs[0].items[0] = name(9)
+    println(b.to_string())
+}
+func main() {
+    var l = [El(1), El(2)]
+    for x in l {
+        use(x, l)
+    }
+}
