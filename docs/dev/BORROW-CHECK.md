@@ -4938,10 +4938,43 @@ stops for the same programs. One more stops only under the view: a part
 changed in place and then replaced in the same round, which the typed
 comparison does not know for the value the round started with.
 
-Not covered: a round over bytes
-whose element has left the container (a bounded vector popped under the
-loop, a list that grew): the keep reads those bytes, for every kind of
-element (#2772).
+**A round over a slot its element has left (#2772).** A view does not
+follow what it is a view of. After a `pop()`, a `remove()` or a `clear()`
+under the loop the view still counts the slots the elements were in, and
+the keep is taken from the bytes of the slot when the round starts, also
+in a round whose body does not read the variable. Those bytes named what
+the element owned, which its new owner has released since: the round
+retained, pinned and released through them (invalid reads and an invalid
+free in a default build, for every kind of element that is kept). The
+round has no list to ask, so the slot says it: a list or a bounded vector
+that gives up a slot leaves it with bytes that own nothing
+(`IRON_SLOT_LEFT` in `iron_runtime.h`, all zero: no count, no buffer, no
+cell, an optional without a value). `pop()` clears the slot it handed
+out, `remove()` the last slot after the shift, `clear()` every slot
+(`IRON_LIST_IMPL_CORE`, the list of a type that may be kept in columns in
+`emit_structs.c` while it is kept in rows, the `clear` of each list whose
+elements are dropped, the three operations of a bounded vector in
+`emit_c.c`). A bounded vector of numbers and the lists of numbers
+(`IRON_LIST_IMPL`) are left as they were: a number owns nothing. A slot
+that is filled again holds an element again and is kept. A bounded vector
+that is assigned a shorter one, alone or with the object around it, takes
+the bytes of the new value, whose slots past its length are zero already.
+The variable of such a round reads the empty value; a program that reads
+it is the one the rule of the view rejects (E0370, E0377).
+
+`tests/integration/for_view_left/matrix.py` is the matrix (kinds of
+element by list or bounded vector, place, form of the view, route and the
+way the element leaves; each round reads its variable only while its
+index is below the length the list has by then), built with
+`--no-borrow-check` and run under valgrind: `test_for_view_left_matrix`
+runs one program in ninety-seven and the programs of the issue.
+
+Not covered, and not the keep's to cover: a view of a buffer that is
+gone (a list that grew or was assigned under the loop, the list around an
+array the view is of). The loop itself reads the freed buffer there, as
+any read of that view does; that is the rule of the view, on every build
+for a view of a global (#2840) and with the checker for the others
+(#2963).
 
 `tests/integration/for_view_route/matrix.py --default-build` is the
 matrix (kinds of element by container, place, form of the view, route,

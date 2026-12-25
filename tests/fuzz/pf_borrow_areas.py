@@ -3926,9 +3926,9 @@ def area_viewread(g, routes=False):
     `replace`d, the object around it is replaced (`around`), the String is
     assigned (`assign`), the list around the element grows (`outer_grow`)
     or loses it (`outer_clear`), the bounded vector is drained (`drain`). A
-    list or a bounded vector that is `clear`ed is rejected too and reads no
-    freed memory (`g.stale_only`: the slots are zeroed, and the view reads
-    an element that is no longer there).
+    list or a bounded vector that is `clear`ed or drained is rejected too
+    and reads no freed memory (`g.stale_only`: the slots are zeroed, #2772,
+    and the view reads an element that is no longer there).
     `vk` is the view: bound to a `val`, a `var` assigned on a branch
     (`var2`), a `slice`, a parameter of a function that makes the call and
     reads it (`param`), looped over with the call in the body (`loop`).
@@ -4352,10 +4352,11 @@ def area_viewread(g, routes=False):
     g.must = False
     g.expect = 'safe' if g.safe else 'checker'
     g.view_loop = False
-    # `clear()` leaves the slots of a list and of a bounded vector zeroed:
-    # the view reads an element that is no longer in the list, which is an
-    # empty string and no freed memory. Rejected all the same.
-    g.stale_only = (src in ('list', 'bounded') and change == 'clear' and not g.safe) or coarse
+    # `clear()` leaves the slots of a list and of a bounded vector zeroed,
+    # and so does `pop()` the slot it hands out (`drain`, IRON_SLOT_LEFT,
+    # #2772): the view reads an element that is no longer in the list,
+    # which is an empty string and no freed memory. Rejected all the same.
+    g.stale_only = (src in ('list', 'bounded') and change in ('clear', 'drain') and not g.safe) or coarse
     # A `for` over a view of a growable list made in the loop header is the
     # loop over the list (#2367): every build counts the changes of the list
     # and stops the loop at the next round ("list changed while"), so the
@@ -12148,6 +12149,11 @@ def area_viewglobal(g):
         b.line('println("{vgz} {vgxs.len()}")')
         g.safe = False
         g.must = False
+        # `loop`: the function given pops under the loop over the view. The
+        # slot a list hands out is left zeroed (IRON_SLOT_LEFT, #2772), so
+        # the later round reads an empty string and no freed memory.
+        # Rejected all the same.
+        g.stale_only = what == 'loop'
         g.expect = 'always' if what in ('type', 'named') else 'checker'
         g.code = {'type': 'E0369', 'named': 'E0370'}.get(what, 'E0377')
         return b

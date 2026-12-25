@@ -366,6 +366,7 @@ const char *emit_ensure_nested_list(EmitCtx *ctx, const Iron_Type *elem) {
         "    for (int64_t _i = 0; _i < _walk.count; _i++) %s_free(&_walk.items[_i]);\n"
         "    IRON_LIST_WALK_END(self);\n"
         "    self->items = _walk.items; self->capacity = _walk.capacity;\n"
+        "    IRON_SLOT_LEFT(self->items, (size_t)_walk.count * sizeof(*self->items));\n"
         "}\n\n",
         result, result, result,
         result,
@@ -432,6 +433,7 @@ const char *emit_ensure_rc_list(EmitCtx *ctx, const Iron_Type *elem) {
         "    for (int64_t _i = 0; _i < _walk.count; _i++) %s((void *)_walk.items[_i]);\n"
         "    IRON_LIST_WALK_END(self);\n"
         "    self->items = _walk.items; self->capacity = _walk.capacity;\n"
+        "    IRON_SLOT_LEFT(self->items, (size_t)_walk.count * sizeof(*self->items));\n"
         "}\n\n",
         result, result, result,
         result,
@@ -572,6 +574,7 @@ const char *emit_ensure_nullable_list(EmitCtx *ctx, const Iron_Type *elem) {
         "    }\n"
         "    IRON_LIST_WALK_END(self);\n"
         "    self->items = _walk.items; self->capacity = _walk.capacity;\n"
+        "    IRON_SLOT_LEFT(self->items, (size_t)_walk.count * sizeof(*self->items));\n"
         "}\n"
         "void %s_free(%s *self) {\n"
         "    %s_clear(self);\n"
@@ -669,6 +672,7 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
         "    }\n"
         "    IRON_LIST_WALK_END(self);\n"
         "    self->items = _walk.items; self->capacity = _walk.capacity;\n"
+        "    IRON_SLOT_LEFT(self->items, (size_t)_walk.count * sizeof(*self->items));\n"
         "}\n"
         "void %s_free(%s *self) {\n"
         "    %s_clear(self);\n"

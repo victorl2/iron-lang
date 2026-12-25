@@ -27,6 +27,9 @@
 #               panic (or with an index out of bounds), before anything
 #               reads freed memory.
 #       fails   not kept, and valgrind reports an invalid read.
+#       left    the round is over a slot whose element was popped: the
+#               slot owns nothing (#2772), the round keeps nothing and
+#               reads an empty value. No memory error and no leak.
 #     A loop over an array of fixed size or a bounded vector reads out of
 #     a copy of the array, and that copy owns what it copied wherever the
 #     loop may run code that replaces an element (#2136): those fixtures
@@ -106,8 +109,11 @@
 #     64th. Built without the rule,
 #     the round keeps the element in nineteen, _method_relay_receiver_pop
 #     stops at the pin of the loop, and _interface_view_param_loop_pop
-#     reads freed memory: nothing pins a list under a loop over a view of
-#     it that the loop was given.
+#     runs to its end: nothing pins a list under a loop over a view of
+#     it that the loop was given, and the round over the slot of the
+#     element that was popped reads an empty value and keeps nothing (the
+#     slot a list gives up owns nothing, #2772; before, the round retained
+#     the String the pop had released and released it again).
 #     for_element_by_callee_loop_under_view_* (#2607): the loop that runs
 #     the function value is under an element of a view parameter: over an
 #     array, a bounded vector or a list of that element, over a view of
@@ -133,9 +139,9 @@
 #     stop at the pin of the builder's buffer (#2539).
 #     for_element_by_callee_loop_immediate_lambda (#2658): the function
 #     value is called inside a lambda that is called where it is written,
-#     in a loop over a view parameter. Built without the rule it reads
-#     freed memory: the list is popped under the view, and the round
-#     reads the element that left (#2772).
+#     in a loop over a view parameter. Built without the rule it runs to
+#     its end: the list is popped under the view, and the round over the
+#     slot of the element that left reads an empty value (#2772).
 #     for_element_by_interface_view_mut_* and
 #     for_element_by_function_value_view_mut_* (#2725): a writable view of
 #     what the loop is over is given to a method called through an
@@ -313,6 +319,7 @@ called_every=0
 kept=0
 stopped=0
 unkept=0
+left=0
 guarded=0
 builder=0
 builder_panic='StringBuilder changed while a for loop is reading the element it is in'
@@ -366,10 +373,13 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         # (for_element_by_fixed_view_over_view, #2749, and the loops over a
         # view parameter of #2726 run clean since #2759: the round of a
         # loop over a view keeps an interface value.)
-        for_element_fixed_array_replaced|\
+        for_element_fixed_array_replaced)
+            expect=fails ;;
+        # The list is popped under a loop over a view of it: the later
+        # round is over a slot that owns nothing (#2772).
         for_element_by_interface_view_param_loop_pop|\
         for_element_by_callee_loop_immediate_lambda)
-            expect=fails ;;
+            expect=left ;;
         # A builder in the element that grows or is finished under the
         # round that reads it: the round has pinned its buffer (#2539).
         for_element_builder*|for_element_by_builder_*|\
@@ -419,24 +429,21 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         fails)
             [ "${invalid}" -eq 1 ] ||
                 { cat "${work}/${name}.vg"; fail "listed as not kept, and no invalid read (exit ${rc}): take it off the list: ${f}"; }
-            # (The loops over a view of #2372 and #2658 retain the String
-            # the pop released and release it again: so they do without
-            # #2136.)
-            [ "${name}" = for_element_by_interface_view_param_loop_pop ] ||
-            case "${name}" in
-                for_element_by_callee_loop_immediate_lambda) ;;
-                *)
-                    ! grep -qE 'Invalid free|Mismatched free' "${work}/${name}.vg" ||
-                        { cat "${work}/${name}.vg"; fail "not kept, and what was freed is freed again: ${f}"; } ;;
-            esac
+            ! grep -qE 'Invalid free|Mismatched free' "${work}/${name}.vg" ||
+                { cat "${work}/${name}.vg"; fail "not kept, and what was freed is freed again: ${f}"; }
             unkept=$((unkept + 1)) ;;
+        left)
+            [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
+                { cat "${work}/${name}.vg"; fail "the slot of an element that left owns nothing, and a memory error, a leak or a failure at run time (exit ${rc}): ${f}"; }
+            left=$((left + 1)) ;;
     esac
 done
 [ "${always}" -ge 33 ] || fail "only ${always} fixtures that are errors on every build"
 [ "${called}" -ge 133 ] || fail "only ${called} fixtures of a change made by a callee"
 [ "${kept}" -ge 100 ] || fail "only ${kept} fixtures whose element the round or the loop keeps"
 [ "${stopped}" -eq 17 ] || fail "${stopped} fixtures stopped at the pin, expected 17"
-[ "${unkept}" -eq 3 ] || fail "${unkept} fixtures not kept, expected 3"
+[ "${unkept}" -eq 1 ] || fail "${unkept} fixtures not kept, expected 1"
+[ "${left}" -eq 2 ] || fail "${left} fixtures over a slot whose element left, expected 2"
 [ "${builder}" -eq 20 ] || fail "${builder} fixtures stopped at the pin of a builder, expected 20"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
 

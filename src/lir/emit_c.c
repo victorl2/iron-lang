@@ -4242,6 +4242,19 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
      * the guard a loop over the vector has on an object with a `drop`
      * block in it (#2398). */
     bool shifts = held_places || lent_part || emit_type_drop_part(ctx, bt->array.elem);
+    /* A slot the vector gives up is left with bytes that own nothing
+     * (IRON_SLOT_LEFT, #2772). A number owns nothing as it is. */
+    bool left_zero = false;
+    switch (bt->array.elem ? bt->array.elem->kind : IRON_TYPE_VOID) {
+    case IRON_TYPE_STRING: case IRON_TYPE_OBJECT: case IRON_TYPE_INTERFACE:
+    case IRON_TYPE_ENUM: case IRON_TYPE_NULLABLE: case IRON_TYPE_FUNC:
+    case IRON_TYPE_ARRAY: case IRON_TYPE_RC: case IRON_TYPE_WEAK_RC:
+    case IRON_TYPE_TUPLE:
+        left_zero = true;
+        break;
+    default:
+        break;
+    }
     if (strcmp(m, "pop") == 0) {
         iron_strbuf_appendf(sb,
             "if (_bv->len <= 0) iron_panic_bvec_oob(IRON_SITE, -1, _bv->len);\n");
@@ -4263,6 +4276,11 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         }
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb, " = _bv->data[--_bv->len];\n");
+        /* The slot owns nothing from here on (IRON_SLOT_LEFT, #2772). */
+        if (left_zero) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, "IRON_SLOT_LEFT(&_bv->data[_bv->len], sizeof(%s));\n", elem_c);
+        }
     } else if (strcmp(m, "clear") == 0) {
         /* The elements end with the clear, as a list's do (#1785): only
          * the length was reset, so the strings, handles and objects of a
@@ -4275,6 +4293,10 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         if (bvec_needs_glue(ctx, bt, false)) {
             emit_ensure_bvec_glue(ctx, bt, true);
             iron_strbuf_appendf(sb, "%s_drop(_bv);\n", bv_c);
+            emit_indent(sb, ind + 1);
+        }
+        if (left_zero) {
+            iron_strbuf_appendf(sb, "IRON_SLOT_LEFT(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
             emit_indent(sb, ind + 1);
         }
         iron_strbuf_appendf(sb, "_bv->len = 0;\n");
@@ -4321,6 +4343,10 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         }
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "_bv->len--;\n");
+        if (left_zero) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, "IRON_SLOT_LEFT(&_bv->data[_bv->len], sizeof(%s));\n", elem_c);
+        }
     } else if (strcmp(m, "insert") == 0) {
         iron_strbuf_appendf(sb, "int64_t _bi = ");
         emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);

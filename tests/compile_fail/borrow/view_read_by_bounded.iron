@@ -1,6 +1,7 @@
 -- B3 (#2228): a view read after a function changed what it is a view of.
 -- Here a bounded vector of strings that a function removes from: the view is
--- longer than the vector, and what it reads past the end was given back.
+-- longer than the vector, and what it reads past the end is the slot of an
+-- element that left (an empty string since #2772, what was given back before).
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var bv: [String; <=4] = [name(1), name(2), name(3)]
 func drop_last() { bv.pop() }

@@ -305,6 +305,20 @@ void     iron_glue_changed_panic(void);
     (self)->items = NULL; (self)->count = 0; (self)->capacity = 0
 #define IRON_LIST_WALK_END(self)                                                    \
     do { if ((self)->items) iron_glue_changed_panic(); } while (0)
+/* A slot that a list or a bounded vector gives up (pop, the last slot after
+ * a remove, every slot of a clear) is left holding bytes that own nothing
+ * (#2772). A view does not follow its container: a `for` loop over a view
+ * taken before the element left still reaches the slot, and the keep of
+ * its round is taken from the bytes there (keep_for_round, #2759). The
+ * bytes of the element that left name what its new owner has released
+ * since. All zero is, for every type, a value with no count to retain, no
+ * buffer to pin and no cell to hold. A slot that is filled again holds an
+ * element again. */
+#define IRON_SLOT_LEFT(place, bytes)                                                \
+    do {                                                                            \
+        size_t _left_n = (size_t)(bytes);                                           \
+        if (_left_n) __builtin_memset((void *)(place), 0, _left_n);                 \
+    } while (0)
 /* The same check for an operation that takes the holds along (#2310): an
  * insert, which shifts the elements behind the index and may grow the
  * list. Only a pin that is not the pin of an element lent by value stops
@@ -3045,7 +3059,9 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
             iron_panic_index_oob("Iron_List_" #suffix "_pop", 0, -1, self->count); \
         IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof(T), "pop"); \
         IRON_LENT_HANDOUT_CHECK(&self->items[self->count - 1], sizeof(T), "pop"); \
-        return self->items[--self->count]; \
+        T popped = self->items[--self->count]; \
+        IRON_SLOT_LEFT(&self->items[self->count], sizeof(T)); \
+        return popped; \
     } \
     T Iron_List_##suffix##_remove(Iron_List_##suffix *self, int64_t index) { \
         IRON_LIST_CANCEL_SPARE(self); \
@@ -3060,6 +3076,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
         iron_mem_move(&self->items[index], &self->items[index + 1], \
                 (size_t)(self->count - index - 1) * sizeof(T)); \
         self->count--; \
+        IRON_SLOT_LEFT(&self->items[self->count], sizeof(T)); \
         return removed; \
     } \
     void Iron_List_##suffix##_insert(Iron_List_##suffix *self, int64_t index, T item) { \

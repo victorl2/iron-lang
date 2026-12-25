@@ -554,6 +554,7 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
             "    }\n"
             "    IRON_LIST_WALK_END(self);\n"
             "    self->items = _walk.items; self->capacity = _walk.capacity;\n"
+            "    IRON_SLOT_LEFT(self->items, (size_t)_walk.count * sizeof(*self->items));\n"
             "}\n\n",
             mangled,
             mangled, mangled,
@@ -856,7 +857,9 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  if (self->soa) IRON_LIST_PIN_CHECK(self->items);\n"
         "  else IRON_LIST_HANDOUT_CHECK(self->items, &self->items[self->count - 1], sizeof($), \"pop\");\n"
         "  if (!self->soa) IRON_LENT_HANDOUT_CHECK(&self->items[self->count - 1], sizeof($), \"pop\");\n"
-        "  return @_read(*self, --self->count);\n}\n"
+        "  $ out = @_read(*self, --self->count);\n"
+        "  if (!self->soa) IRON_SLOT_LEFT(&self->items[self->count], sizeof($));\n"
+        "  return out;\n}\n"
         "$ @_remove(@ *self, int64_t i) {\n"
         "  if ((uint64_t)i >= (uint64_t)self->count)\n"
         "    iron_panic_index_oob(\"Iron_List_$_remove\", 0, i, self->count);\n"
@@ -866,7 +869,9 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  $ out = @_read(*self, i);\n"
         "  if (!self->soa) IRON_MATCH_SHIFTED(&self->items[i + 1], &self->items[i], (size_t)(self->count - i - 1) * sizeof($));\n"
         "  @_move(self, i, i + 1, self->count - i - 1);\n"
-        "  self->count--;\n  return out;\n}\n"
+        "  self->count--;\n"
+        "  if (!self->soa) IRON_SLOT_LEFT(&self->items[self->count], sizeof($));\n"
+        "  return out;\n}\n"
         "void @_insert(@ *self, int64_t i, $ v) {\n"
         "  if ((uint64_t)i > (uint64_t)self->count)\n"
         "    iron_panic_index_oob(\"Iron_List_$_insert\", 0, i, self->count + 1);\n"
@@ -905,7 +910,10 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
             "  if (!_walk.soa) { for (int64_t i = 0; i < _walk.count; i++) $_drop(&_walk.items[i]); }\n"
             "  else for (int64_t i = 0; i < _walk.count; i++) { $ v = @_read(_walk, i); $_drop(&v); }\n"
             "  IRON_LIST_WALK_END(self);\n"
-            "  self->items = _walk.items; self->capacity = _walk.capacity;\n");
+            "  self->items = _walk.items; self->capacity = _walk.capacity;\n"
+            /* (The rows are left owning nothing, IRON_SLOT_LEFT, #2772.
+             * The count is the walk's: the list was left empty for it.) */
+            "  if (!_walk.soa) IRON_SLOT_LEFT(self->items, (size_t)_walk.count * sizeof($));\n");
     SOA("  self->count = 0;\n}\n"
         "void @_free(@ *self) {\n"
         "  @_clear(self);\n"

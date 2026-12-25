@@ -5439,6 +5439,23 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_view_default_matrix (OK|SKIPPED)")
     endif()
+    # The round of a loop over a view whose element has left its list or
+    # its bounded vector (pop, remove, clear, the vector assigned a shorter
+    # one, under the loop) keeps nothing of it (#2772): the slot is left
+    # with bytes that own nothing (IRON_SLOT_LEFT). Built with
+    # --no-borrow-check and run under valgrind: no memory error, whatever
+    # the element holds. One program in ninety-seven and the programs of
+    # the issue here; the whole matrix (matrix.py without --stride) when a
+    # list or a bounded vector gets another way to give up a slot, or the
+    # keep of a round over a view changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_for_view_left_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_view_left/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_view_left_matrix -j 4 --stride 97)
+        set_tests_properties(test_for_view_left_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_view_left_matrix (OK|SKIPPED)")
+    endif()
     # An element of a list lent to a `?*T` parameter is lent as to a `*T`
     # one (#2766): what is lent by who takes the pointer and what the callee
     # does with it, each program once with `?*T` and once with `*T`, built
