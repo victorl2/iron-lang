@@ -5426,6 +5426,18 @@ if(Python3_EXECUTABLE)
     set_tests_properties(test_lent_list_changed_matrix PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
         PASS_REGULAR_EXPRESSION "lent_list_changed_matrix OK")
+    # The same for a write that no method of the value makes (#2876): an
+    # object of a concrete type whose fields are assigned by name, a list
+    # handed to a `var` parameter, a view, a method of an element. One
+    # program in three of the group here; the whole group
+    # (matrix.py --only object_) when the record of the lent elements,
+    # emit_lent_write_checks or the keep of a by-value operand changes.
+    add_test(NAME test_lent_list_written_matrix
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/lent_list_changed/matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_list_written_matrix -j 4 --only object_ --stride 3)
+    set_tests_properties(test_lent_list_written_matrix PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "lent_list_changed_matrix OK")
     # A set or a map lent by value, or owned by a value that is lent, is
     # not changed while the callee reads it (#2862): the table, how the
     # lent value holds it, where the value is kept, the route of the

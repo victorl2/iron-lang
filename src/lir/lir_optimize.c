@@ -8215,8 +8215,18 @@ static IronLIR_ValueId lent_place_root(IronLIR_Func *fn, IronLIR_ValueId v) {
  * number counts, which no pin asks about. `root` is where the value was
  * read from (lent_place_root): a store to another slot of this function
  * is no write of it. */
+static bool lent_writes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                        IronLIR_SharedChangeEntry *writes, bool own_locals, bool bytes) {
+    return bytes ? iron_lir_instr_writes_shared_bytes(module, fn, in, writes, own_locals)
+                 : iron_lir_instr_writes_shared(module, fn, in, writes, own_locals);
+}
+
+/* `bytes`: the table and the question are those of memory a lent value
+ * shares (iron_lir_shared_bytes_compute), where a number stored in the
+ * variable the value was read from is no write. */
 static bool lent_copy_may_be_written(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
-                                     IronLIR_SharedChangeEntry *writes, IronLIR_ValueId root) {
+                                     IronLIR_SharedChangeEntry *writes, IronLIR_ValueId root,
+                                     bool bytes) {
     IronLIR_ValueId target = IRON_LIR_VALUE_INVALID;
     switch ((int)in->kind) {
     case IRON_LIR_STORE:     target = in->store.ptr; break;
@@ -8239,15 +8249,17 @@ static bool lent_copy_may_be_written(IronLIR_Module *module, IronLIR_Func *fn, I
         }
         IronLIR_Func *cf = gencheck_find_func(module, cname);
         if (!cf || cf->is_extern || cf->block_count == 0)
-            return iron_lir_instr_writes_shared(module, fn, in, writes, false);
-        return iron_lir_shared_change_lookup(writes, cname);
+            return lent_writes(module, fn, in, writes, false, bytes);
+        if (iron_lir_shared_change_lookup(writes, cname)) return true;
+        return bytes && iron_lir_call_hands_shared_place(module, fn, in);
     }
     default:
-        return iron_lir_instr_writes_shared(module, fn, in, writes, false);
+        return lent_writes(module, fn, in, writes, false, bytes);
     }
     IronLIR_ValueId troot = lent_place_root(fn, target);
-    if (troot == IRON_LIR_VALUE_INVALID || root == IRON_LIR_VALUE_INVALID || troot == root) return true;
-    return iron_lir_instr_writes_shared(module, fn, in, writes, true);
+    if (troot == IRON_LIR_VALUE_INVALID || root == IRON_LIR_VALUE_INVALID || troot == root)
+        return !bytes || lent_writes(module, fn, in, writes, false, true);
+    return lent_writes(module, fn, in, writes, true, bytes);
 }
 
 static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
@@ -8349,6 +8361,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
     IronLIR_FuncSummaryEntry *summaries = NULL;
     IronLIR_SharedChangeEntry *shared = NULL;
     IronLIR_SharedChangeEntry *writes = NULL;   /* for the keep of a value that owns a Box */
+    IronLIR_SharedChangeEntry *byte_writes = NULL;   /* for the keep of a value that shares elements */
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -8379,6 +8392,8 @@ static void prune_iter_pins(IronLIR_Module *module) {
                 /* The keep of a value that owns a `Box` yields the bytes
                  * the operation reads (#2319). */
                 bool by_copy = false;
+                bool by_bytes = false;
+                IronLIR_ValueId bytes_root = IRON_LIR_VALUE_INVALID;
                 IronLIR_ValueId copy_root = IRON_LIR_VALUE_INVALID;
                 if (!map_pin && strcmp(g, "$lent_pin") == 0 && iron_lir_hold_yields(fn, pin) &&
                     (iron_lir_lent_by_copy(module, pin->type) ||
@@ -8386,6 +8401,33 @@ static void prune_iter_pins(IronLIR_Module *module) {
                     by_copy = true;
                     copy_root = lent_place_root(fn, pin->call.args[1]);
                     if (!writes) writes = iron_lir_shared_write_compute(module);
+                }
+                /* The keep of a value that shares the elements of a
+                 * list or the cell of a `Box` with the place it was read
+                 * from records them (#2876): a statement that writes
+                 * there asks, a write of a number included, so the keep
+                 * stays by the table of writes too. A store to another
+                 * slot of this function is no such write. */
+                if (!map_pin && strcmp(g, "$lent_pin") == 0) {
+                    IronLIR_Instr *slot = list != IRON_LIR_VALUE_INVALID &&
+                                          list < (IronLIR_ValueId)arrlen(fn->value_table)
+                                          ? fn->value_table[list] : NULL;
+                    if (slot && slot->kind == IRON_LIR_ALLOCA &&
+                        iron_lir_lent_shares_elements(module, slot->alloca.alloc_type)) {
+                        by_bytes = true;
+                        bytes_root = IRON_LIR_VALUE_INVALID;
+                        int stores = 0;
+                        for (int sb = 0; sb < fn->block_count; sb++) {
+                            IronLIR_Block *sblk = fn->blocks[sb];
+                            for (int si = 0; si < sblk->instr_count; si++) {
+                                IronLIR_Instr *st = sblk->instrs[si];
+                                if (st->kind != IRON_LIR_STORE || st->store.ptr != list) continue;
+                                if (stores++ == 0) bytes_root = lent_place_root(fn, st->store.value);
+                                else bytes_root = IRON_LIR_VALUE_INVALID;
+                            }
+                        }
+                        if (!byte_writes) byte_writes = iron_lir_shared_bytes_compute(module);
+                    }
                 }
                 /* The guard beside such a keep also records the objects
                  * declared `nocopy` in the bytes the copy was made from
@@ -8476,7 +8518,10 @@ static void prune_iter_pins(IronLIR_Module *module) {
                         }
                         if (iter_instr_may_change_list(module, fn, in, summaries, shared, held)) may = true;
                         if (by_copy && in != pin &&
-                            lent_copy_may_be_written(module, fn, in, writes, copy_root))
+                            lent_copy_may_be_written(module, fn, in, writes, copy_root, false))
+                            may = true;
+                        if (by_bytes && in != pin &&
+                            lent_copy_may_be_written(module, fn, in, byte_writes, bytes_root, true))
                             may = true;
                         if (in->kind == IRON_LIR_JUMP || in->kind == IRON_LIR_BRANCH ||
                             in->kind == IRON_LIR_SWITCH) {
@@ -8605,6 +8650,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
     if (summaries) iron_lir_func_summaries_free(summaries);
     iron_lir_shared_change_free(shared);
     iron_lir_shared_change_free(writes);
+    iron_lir_shared_change_free(byte_writes);
 }
 
 /* ── A hold that yields the lent value (#2088) ────────────────────────────
@@ -8650,7 +8696,17 @@ void iron_lir_hold_yield_place(IronLIR_Func *fn, IronLIR_Instr *hold) {
             for (int ii = 0; ii + 1 < blk->instr_count; ii++) {
                 if (blk->instrs[ii] != hold) continue;
                 IronLIR_Instr *st = blk->instrs[ii + 1];
-                if (st->kind == IRON_LIR_STORE && st->store.value == hold->id) {
+                /* (Only that store: where the load of the variable was
+                 * folded into its uses, the store that follows may be the
+                 * one that fills the slot of an operation's keep with the
+                 * variable, which has no other, #2876.) */
+                bool again = false;
+                for (int pj = ii - 1; pj >= 0 && st->kind == IRON_LIR_STORE && !again; pj--) {
+                    IronLIR_Instr *before = blk->instrs[pj];
+                    again = before->kind == IRON_LIR_STORE && before->store.ptr == st->store.ptr &&
+                            before->store.value == hold->call.args[1];
+                }
+                if (st->kind == IRON_LIR_STORE && st->store.value == hold->id && again) {
                     for (int jj = ii + 1; jj + 1 < blk->instr_count; jj++)
                         blk->instrs[jj] = blk->instrs[jj + 1];
                     blk->instr_count--;

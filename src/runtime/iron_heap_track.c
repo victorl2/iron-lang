@@ -1159,6 +1159,131 @@ bool iron_lent_copy_holds(const void *place, size_t size) {
     return hit;
 }
 
+/* ── The bytes a call reads through a copy of their owner (iron_runtime.h,
+ * #2876) ─────────────────────────────────────────────────────────────────
+ * One entry for each run of bytes, under the key of the keep that
+ * recorded it. The entries of a thread are its own. The bounds of all of
+ * them are kept for the test written at each store: an address outside
+ * them asks nothing more. */
+_Thread_local const void *iron_lent_walk_key;
+_Thread_local uint32_t  iron_lent_range_count;
+_Thread_local uintptr_t iron_lent_range_lo;
+_Thread_local uintptr_t iron_lent_range_span;
+typedef struct { const void *key; uintptr_t lo; size_t size; } IronLentRange;
+#define IRON_LENT_RANGES_INLINE 8
+static _Thread_local IronLentRange s_ranges_first[IRON_LENT_RANGES_INLINE];
+static _Thread_local IronLentRange *s_ranges_more;
+static _Thread_local uint32_t s_ranges_more_cap;
+
+static IronLentRange *lent_range_slot(uint32_t i) {
+    return i < IRON_LENT_RANGES_INLINE ? &s_ranges_first[i] : &s_ranges_more[i - IRON_LENT_RANGES_INLINE];
+}
+
+/* The entries of the thread that started the parallel `for` whose turn
+ * this thread runs: a copy made when the loop started, which nobody
+ * changes while the loop runs. */
+typedef struct { uint32_t n; IronLentRange r[]; } IronLentShare;
+static _Thread_local const IronLentShare *s_ranges_from;
+
+static void lent_range_bounds(void) {
+    uintptr_t lo = UINTPTR_MAX, hi = 0;
+    for (uint32_t i = 0; i < iron_lent_range_count; i++) {
+        const IronLentRange *r = lent_range_slot(i);
+        if (r->lo < lo) lo = r->lo;
+        if (r->lo + r->size > hi) hi = r->lo + r->size;
+    }
+    for (uint32_t i = 0; s_ranges_from && i < s_ranges_from->n; i++) {
+        const IronLentRange *r = &s_ranges_from->r[i];
+        if (r->lo < lo) lo = r->lo;
+        if (r->lo + r->size > hi) hi = r->lo + r->size;
+    }
+    iron_lent_range_lo = hi > lo ? lo : 0;
+    iron_lent_range_span = hi > lo ? hi - lo : 0;
+}
+
+void iron_lent_range_pin(const void *key, const void *addr, size_t size) {
+    /* (a list with no element shows the operation nothing) */
+    if (!key || !addr || size == 0) return;
+    uint32_t n = iron_lent_range_count;
+    if (n >= IRON_LENT_RANGES_INLINE && n - IRON_LENT_RANGES_INLINE == s_ranges_more_cap) {
+        uint32_t cap = s_ranges_more_cap ? s_ranges_more_cap * 2 : 16;
+        void *more = realloc(s_ranges_more, (size_t)cap * sizeof(*s_ranges_more));
+        if (!more) iron_oom_abort("iron_heap_track.c:iron_lent_range_pin");
+        s_ranges_more = more;
+        s_ranges_more_cap = cap;
+    }
+    IronLentRange *r = lent_range_slot(n);
+    r->key = key;
+    r->lo = (uintptr_t)addr;
+    r->size = size;
+    iron_lent_range_count = n + 1;
+    /* (the bounds only widen here: one entry, not a pass over all) */
+    uintptr_t lo = iron_lent_range_span ? iron_lent_range_lo : UINTPTR_MAX;
+    uintptr_t hi = iron_lent_range_span ? iron_lent_range_lo + iron_lent_range_span : 0;
+    if (r->lo < lo) lo = r->lo;
+    if (r->lo + r->size > hi) hi = r->lo + r->size;
+    iron_lent_range_lo = lo;
+    iron_lent_range_span = hi - lo;
+}
+
+void iron_lent_ranges_end(const void *key) {
+    uint32_t n = iron_lent_range_count;
+    bool any = false;
+    /* The entries of the keep that ends are the last ones recorded,
+     * unless a keep inside it is still open: taken from the end first. */
+    while (n > 0 && lent_range_slot(n - 1)->key == key) {
+        n--;
+        any = true;
+    }
+    for (uint32_t i = n; i-- > 0;) {
+        IronLentRange *r = lent_range_slot(i);
+        if (r->key != key) continue;
+        *r = *lent_range_slot(--n);
+        any = true;
+    }
+    if (!any) return;
+    iron_lent_range_count = n;
+    if (n <= IRON_LENT_RANGES_INLINE && s_ranges_more) {
+        free(s_ranges_more);
+        s_ranges_more = NULL;
+        s_ranges_more_cap = 0;
+    }
+    lent_range_bounds();
+}
+
+bool iron_lent_range_hit(const void *addr) {
+    uintptr_t at = (uintptr_t)addr;
+    for (uint32_t i = iron_lent_range_count; i-- > 0;) {
+        const IronLentRange *r = lent_range_slot(i);
+        if (at - r->lo < r->size) return true;
+    }
+    for (uint32_t i = 0; s_ranges_from && i < s_ranges_from->n; i++)
+        if (at - s_ranges_from->r[i].lo < s_ranges_from->r[i].size) return true;
+    return false;
+}
+
+const void *iron_lent_ranges_share(void) {
+    uint32_t n = iron_lent_range_count + (s_ranges_from ? s_ranges_from->n : 0);
+    if (n == 0) return NULL;
+    IronLentShare *sh = malloc(sizeof(*sh) + (size_t)n * sizeof(sh->r[0]));
+    if (!sh) iron_oom_abort("iron_heap_track.c:iron_lent_ranges_share");
+    sh->n = 0;
+    for (uint32_t i = 0; i < iron_lent_range_count; i++) sh->r[sh->n++] = *lent_range_slot(i);
+    for (uint32_t i = 0; s_ranges_from && i < s_ranges_from->n; i++) sh->r[sh->n++] = s_ranges_from->r[i];
+    return sh;
+}
+
+void iron_lent_ranges_unshare(const void *share) { free((void *)share); }
+
+const void *iron_lent_ranges_take(const void *share) {
+    const void *was = s_ranges_from;
+    if (share != was) {
+        s_ranges_from = share;
+        lent_range_bounds();
+    }
+    return was;
+}
+
 void iron_lent_guard_round(const void *key, const void *addr, size_t size) {
     guard_add(key, addr, size, true, false, true, NULL, 0);
 }

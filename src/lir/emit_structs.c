@@ -785,6 +785,27 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
         "static inline void @_store_ref($ *p, $ value) { IronRowRef r; "
         "if (iron_row_find(p, &r)) @_write((@ *)r.list, r.index, value); else *p = value; }\n");
+    /* What a write through such a place writes into, for the question a
+     * store asks about memory an operation reads (#2876): the row where
+     * its first member lies, the place itself otherwise. */
+    SOA("static inline const void *@_row_at(@ self, int64_t i) {\n"
+        "  if (!self.soa) return (const void *)((uintptr_t)self.items + (uintptr_t)i * sizeof($));\n");
+    if (n > 0)
+        iron_strbuf_appendf(sb,
+            "  return (const void *)((uintptr_t)Iron_List_%s_field_%s(self, 0) + (uintptr_t)i * sizeof(((%s *)0)->%s));\n}\n",
+            m, ms[0].name, m, ms[0].name);
+    else
+        SOA("  return NULL;\n}\n");
+    SOA("static inline const void *@_row_base(const $ *p) { IronRowRef r; "
+        "return iron_row_find(p, &r) ? @_row_at(*(const @ *)r.list, r.index) : (const void *)p; }\n");
+    /* The rows an operation reads through a copy of the owner of the
+     * list: the first `count` of each column. */
+    SOA("static inline void @_lent_block(@ self) {\n"
+        "  if (!self.soa) { IRON_LENT_RANGE_PIN(self.items, (size_t)self.count * sizeof($)); return; }\n");
+    EACH iron_strbuf_appendf(sb,
+        "  IRON_LENT_RANGE_PIN(Iron_List_%s_field_%s(self, 0), (size_t)self.count * sizeof(((%s *)0)->%s));\n",
+        m, ms[f].name, m, ms[f].name);
+    SOA("}\n");
     EACH iron_strbuf_appendf(sb,
         "static inline __typeof__(((%s *)0)->%s) *Iron_List_%s_ref_%s(%s *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? Iron_List_%s_field_%s(*(const Iron_List_%s *)r.list, r.index) : &p->%s; }\n",

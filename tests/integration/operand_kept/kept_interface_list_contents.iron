@@ -14,11 +14,11 @@
 --   - a change before the call or after it, or of another value;
 --   - the whole value assigned, and the new value changed;
 --   - an implementor that owns no list.
--- The last two lines are not interface values. A plain object lent by
--- value still reads its numbers as they were and its list as it is now
--- (#2384 left it to the checker: its fields are assigned by name, not
--- only through a method), and a list given whole is read as it is, by
--- decision (operand_near_misses.iron).
+-- The last line is not an interface value: a list given whole is read
+-- as it is, by decision (operand_near_misses.iron). (A plain object lent
+-- by value read its numbers as they were and its list as it is now until
+-- #2876; an element of its list assigned under the call stops the
+-- program, stopped_lent_written_number.)
 func text(i: Int) -> String { return "text number {i} long enough for the heap" }
 enum Mark {
     None,
@@ -246,6 +246,5 @@ func main() {
     }
     w.write_list()
     println("after the call: {w.show()}")
-    println("plain object: {crate_changed(crate)} then {crate.items[0] + crate.r}")
     println("list held whole: {list_changed(nums)}")
 }

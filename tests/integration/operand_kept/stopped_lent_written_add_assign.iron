@@ -1,0 +1,21 @@
+-- #2876: `+=` on a number that is an element of a list the running call
+-- reads through its copy of the owner.
+object Grid {
+    var n: Int
+    var ks: [Int]
+    init() {
+        self.n = 1
+        self.ks = [5, 6]
+    }
+}
+var g = Grid()
+func sum(v: Grid, f: func() -> Void) -> Int {
+    f()
+    return v.n + v.ks[0]
+}
+func main() {
+    println("{sum(g, func() { })}")
+    println("before")
+    println("{sum(g, func() { g.ks[0] += 7 })}")
+    println("not reached")
+}

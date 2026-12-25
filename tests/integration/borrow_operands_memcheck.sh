@@ -322,6 +322,13 @@ LENT_LIST_CHANGED='stopped_interface_inner_list_replaced stopped_interface_large
 LENT_LIST_REJECTED='operand_interface_changed_in_place'
 stopped_by_pin() {
     [ "${rc}" -eq 134 ] && no_memory_error "$1" || return 1
+    # stopped_lent_written_*.iron (#2876): the change is a statement that
+    # writes into an element of a list, or into the cell of a `Box`, that
+    # the running call reads through its copy of the value that owns it.
+    case "$1" in stopped_lent_written_*)
+        grep -q "${LENT_LIST_MESSAGE}" "${work}/$1.vg"
+        return ;;
+    esac
     case " ${LENT_LIST_CHANGED} " in
     *" $1 "*) grep -q "${LENT_LIST_MESSAGE}" "${work}/$1.vg" ;;
     *) grep -q "${PIN_MESSAGE}" "${work}/$1.vg" ;;

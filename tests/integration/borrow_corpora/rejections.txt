@@ -552,3 +552,7 @@ tests/integration/operand_kept/kept_lent_drop_part_string_reasons.iron | E0377 |
 tests/integration/operand_kept/kept_lent_drop_part_string_ways.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_part_string_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_part_string_tuple.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_lent_written_by_later_operand.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_lent_written_by_parallel_turn.iron | E0380 | correct-rejection
+tests/integration/operand_kept/stopped_lent_written_element.iron | E0377 | correct-rejection
+tests/integration/operand_kept/stopped_lent_written_interface_value.iron | E0377 | correct-rejection

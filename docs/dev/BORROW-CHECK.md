@@ -3342,7 +3342,10 @@ no race (the parameter reads its snapshot); with `var o`, or `xs: [Int]`,
 it is rejected. `tests/integration/borrow_accept/thread_parallel_for_two_names.iron`
 prints what a parameter sees after the receiver changed, so a change of
 the calling convention fails a test before it makes the rule wrong, and
-`test_borrow_tsan` runs it.
+`test_borrow_tsan` runs it. (An element of a list of the value written
+by a turn stops the program since #2876, whichever thread runs the turn:
+the fixture gives its functions that write a list another value under
+the second name.)
 
 **What is never copied.** A value that the calling convention lends
 (`iron_type_lent_part`: it is or holds a `nocopy` value, a lock or a
@@ -6897,8 +6900,7 @@ file (or an optional one) stays borrowed.
   or a pointer taken into it before the call (nothing names the object at
   the store); a lock or a channel in the value replaced by another (the
   callee goes on with the one it was given, which the caller no longer
-  holds); the contents of a list, a map or a set the value owns (shared
-  with the copy, #2876); an element of a list kept in columns (lent where
+  holds); an element of a list kept in columns (lent where
   it lies, as before, #2580); an interface value in the lent value that
   is replaced as a whole (`h.sh = Sq(8)`): the callee goes on with the
   implementor it was given, also one that is an object declared `nocopy`,
@@ -9353,22 +9355,18 @@ it was and the row as it is now: `73` for a value that was `6` and is
   of the object that holds the value; a narrowed local given to a `var`
   parameter of the implementor's type). A global is not narrowed (E0348).
   It is listed below.
-- **What it does not reach**, each a cell of the matrix that is held to
-  the mix it reads today (`GAPS`, `gap_<name>_issue_<n>`), on the issue
-  that holds it: a plain object lent by value, whose fields are assigned
-  by name; a reference into the list that was handed out before the value
-  was lent (a method gives its list to a function with a `var` parameter,
-  which lends the owner and writes through a lambda); a value lent from a
-  copy of where it is kept, which shares the list (a field of a readonly
-  receiver, of a by-value parameter, an element of an array given by
-  value, a stage over an array), a function value that captured the
-  pointer `unwrap()` gave before the value was lent, a readonly method
-  that writes the cell of a `Box` and is called directly on the lent
-  value (it is given its receiver by value and has no address to ask
-  about), a place narrowed by `is` that is written by name outside the
-  implementor's methods (#2876); the variable of a loop over an
-  array of fixed size or a bounded vector (#2398); what `Map.get` hands
-  out (#1832). A concrete object converted at the call is recorded by
+- **What it did not reach** is reached by the write itself since #2876
+  (below): a plain object lent by value, whose fields are assigned by
+  name; a reference into the list that was handed out before the value
+  was lent; a value lent from a copy of where it is kept, which shares
+  the list (a field of a readonly receiver, of a by-value parameter, an
+  element of an array given by value, a stage over an array); a function
+  value that captured the pointer `unwrap()` gave before the value was
+  lent; a readonly method that writes the cell of a `Box` and is called
+  directly on the lent value; a place narrowed by `is` that is written by
+  name outside the implementor's methods; the variable of a loop over an
+  array of fixed size or a bounded vector; what `Map.get` hands out.
+  A concrete object converted at the call is recorded by
   the place it was read from (#2572, below). Some
   statements ask where they need not (#2878): a part that holds a list
   given to a `var` parameter of a function that only replaces a number
@@ -9387,11 +9385,12 @@ it was and the row as it is now: `73` for a value that was `6` and is
   owns by where the value is kept by the route of the change by the
   change (2,808 programs); the ways a method reaches the write or only
   reads, for a global and an element of a list (`WAYS`, 188); a method
-  that starts the lend itself (`SELF_LENDS`, 10); the known gaps (15).
-  Each prints a direct read before the call and what the callee read: 622
-  must stop with the message, 54 stop at the pin of a `Box` as before,
-  2,330 run and the callee reads what the direct read gave, 15 are held
-  to the other value they read today (3,021 programs). With main's compiler 432 of the 540
+  that starts the lend itself (`SELF_LENDS`, 10); the cells that were
+  known gaps until #2876 (15) and its own group (886, below).
+  Each prints a direct read before the call and what the callee read:
+  1,141 must stop with the message, 54 stop at the pin of a `Box` as
+  before, 2,711 run and the callee reads what the direct read gave, three
+  are held as known gaps (3,909 programs). With main's compiler 432 of the 540
   must-stop programs of the first group read a mix. Run the whole matrix
   after a change to the hold of an interface value, to
   `emit_fn_change_scan` or to the record. The generator knows the stop
@@ -9400,6 +9399,129 @@ it was and the row as it is now: `73` for a value that was `6` and is
   copy).
   `operand_kept/changed_interface_list_*` (15) and
   `kept_interface_list_contents` run in four builds under valgrind in
+  `test_borrow_operands_memcheck`.
+
+**A write that no method of the value makes (#2876).** The stop above is
+asked by the methods of an interface value, by where the bytes of the
+value lie. The issue lists six ways round that key, and they are one
+cause: the callee does not read the bytes the key names, it reads a copy
+of them (a by-value parameter, a `readonly` receiver, an operand read
+before a later operand runs), and what the copy shares with the place is
+not the bytes of the owner but the elements of each list and the cell of
+each `Box`. A plain object whose fields are assigned by name has no
+method to ask; a list handed to a `var` parameter before the call is
+written with no owner in sight; a copy of the place (a by-value
+parameter handed on, an element of an array given by value) lies
+elsewhere. So the key is now the memory that is shared:
+
+- **What is recorded.** The walk that pins the buffers of a kept value
+  (`emit_lent_stmt`) writes `IRON_LENT_RANGE_PIN` beside each pin: the
+  elements of a list (`count * sizeof`; the capacity for a list that may
+  be kept in columns, the registry for a list of interface values), the
+  cell of a `Box`. What an element owns in a block of its own is shared
+  too (the callee reads the header in the element where the owner keeps
+  it): the keep walks the elements once and records the blocks below
+  them, through objects, optionals, tuples, vectors, inner lists, the
+  cells of `Box`es, the cells of the payloads of an enum and the cell of
+  a large implementor of an interface value (`emit_lent_deep`; emitted
+  only for an element type that owns such a block, and nothing there is
+  pinned). An object, an interface or an enum type has one function for
+  this (`<T>_lent_deep`, written on first use), so a type that names
+  itself through a list or a `Box` is walked as far as its values go. A
+  list of interface values records the array of each implementor and
+  what its elements own (`<SplitList>_lent_ranges`, written on first
+  use: one for every such list of the prelude changed the C of 4,035
+  programs of the repository). A list kept in columns records the rows
+  of each column (`Iron_List_<T>_lent_block`) and what the rows own. The
+  values of a map and the items of a set are not walked (#3029). The
+  walk costs one pass over the elements for each lend of a value whose
+  elements own blocks, and only where the callee or something it reaches
+  writes shared memory (below). The walk is shared with the
+  round of a `for` loop and
+  the subject of a type match, which record nothing: the keep of an
+  operation (`$lent_pin`, and `$match_hold` of an interface value that is
+  not a subject hold) names its slot in `iron_lent_walk_key` around the
+  walk, the entries are filed under that key, and the end of the keep
+  takes back the entries of its key (`IRON_LENT_RANGES_END`). Only a
+  value that has bytes of its own beside what it shares records
+  (`emit_type_lent_ranges`: an object, an interface value, an enum, a
+  tuple, an optional or an array of them; a list, a map, a set or a `Box`
+  given on its own shows one state).
+- **Who asks.** `emit_lent_write_checks`, before the statement: an
+  element assigned (`SET_INDEX` on a list, a view, an array), a field
+  assigned (`SET_FIELD`), a store through a `var` parameter, a captured
+  variable or a pointer (`STORE`, `PTR_STORE`), and the methods of the
+  runtime that write elements where they are (`set`, `sort`, `reverse`,
+  `fill`, `copy_from`, a writable view made of the list). The check is
+  `IRON_LENT_WRITE_CHECK(address)`: one comparison of the address with
+  the bounds of the thread's entries, then the entries. An element is
+  asked about where it lies (`IRON_LENT_WRITE_CHECK_AT`), so one that was
+  added within the capacity under the call, which the call does not
+  read, is written freely; a place in an element asks for the element
+  and then for the header of its list, as far out as the function sees
+  the path. What a `var` parameter, a captured variable, a pointer or a
+  receiver names is asked by its address; where that may be a reference
+  to a row of a list kept in columns, by the block of the list
+  (`Iron_List_<T>_row_base`; an element of such a list by its row,
+  `Iron_List_<T>_row_at`). `free` of a `Box` asks for its cell; a
+  `StringBuilder` changed where it lies (`iron_sb_*` but `bytes` and
+  `len`) and `spare` and `commit` of a list ask for the header they
+  write, which may lie in an element; a native given a writable view
+  (`store` of a `Simd` value) asks for the elements the view names. A
+  place that is a local of the function, which nothing else reaches, is
+  not asked.
+- **Which statements carry it.** A check at every store of every program
+  is what the first version cost (three instructions a store, measured).
+  `emit_prescan_lent_ranges` walks every keep of the program once and
+  notes the types whose places can lie in recorded bytes (the element
+  type of each list a kept value owns, what a `Box` holds, and what lies
+  inside those by value); a statement asks only when the type of the
+  place it writes is one of them (`emit_lent_type_listed`). A library
+  built on its own, a function declared in a library and an interface
+  that crosses a library boundary make every type count
+  (`lent_ranges_all`). A program that lends no such value has no check.
+- **The keep must exist.** `prune_iter_pins` took the keep out where the
+  region changes nothing that owns memory, and
+  `iron_lir_hold_lent_params` the copy made for the callee's sake. For a
+  value that shares elements (`iron_lir_lent_shares_elements`) both now
+  go by a table of writes (`iron_lir_shared_bytes_compute`: every write
+  but a store to a variable itself or to a field of a variable that is
+  an object held in place, whose bytes are static or on the stack and
+  are never recorded; a callee that only adds to a global number keeps
+  nothing, `quiet_stage_each_reader`; a callee that writes only through
+  its `var` parameters writes what the call gave it, and a call that
+  gives them variables of the caller writes nothing shared,
+  `quiet_var_parameter_local`: `find` and `at` of a JSON document call
+  such a function for each member): a callee
+  that writes a number somewhere shared keeps the keep, or the copy (an
+  array of values that own lists is copied in depth, and its callee reads
+  the value as it was).
+- **Threads.** The entries are the thread's own (a table shared between
+  threads gave reports of the thread sanitizer in programs without a
+  race, #2336). The turns of a parallel `for` run on other threads while
+  the thread that started the loop waits, and that thread runs turns
+  itself, so without more the stop would depend on which thread ran the
+  turn: the loop takes a copy of the starter's entries
+  (`iron_lent_ranges_share`), each turn asks about them beside its own
+  (`iron_lent_ranges_take`), and the copy is freed after the barrier. A
+  task started with `spawn` is given none: it may outlive the call.
+- **Not stopped.** A number written to a field of the value itself (the
+  callee has its own copy); a push that fits the capacity (the callee
+  reads the count it was given); a write to another value, to a local
+  list, before the call or after it.
+- **The gate.** The second group of
+  `tests/integration/lent_list_changed/matrix.py` (`object_`, 886
+  programs: what the object owns by where it is kept by the way of the
+  write; `test_lent_list_written_matrix` runs one in three): 505 must
+  stop, 381 must run and read the value as it was. The 14 cells that
+  were held as known gaps and one of the third probing round must stop
+  (`around_`); three cells hold what is left (#3029: the values of a
+  map; #3034: a list below more than sixteen objects nested by value,
+  which no walk of the type reaches). Not asked, and not a hole of this
+  rule: what a `Mutex` or an `RWLock` in the value guards (a lock is
+  shared by design), and a pointer cast to another type with `Ptr.cast`
+  (raw memory). The fixtures
+  `operand_kept/stopped_lent_written_*` run under valgrind in
   `test_borrow_operands_memcheck`.
 
 
@@ -9471,7 +9593,8 @@ a place behind the pointer `Box.unwrap()` hands out, an element behind an
 index that runs code. What `get` of a map lends, and a change that goes
 through `get`, are #1832 with or without the conversion. A field of an
 object that owns a list assigned by name and a by-value parameter of such
-a type handed on are the first and third way of #2876.
+a type handed on were the first and third way of #2876, and stop since
+its fix.
 
 The gate: `tests/integration/converted_lent/matrix.py`
 (`test_converted_lent_matrix` runs one program in six and every cell held

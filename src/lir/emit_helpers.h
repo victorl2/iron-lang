@@ -110,6 +110,13 @@ typedef struct {
     struct { uintptr_t key; int value; } *lent_param_scans;
     char        **emitted_adopt;        /* <T>_adopt already emitted (#2315) */
     bool          lent_storage;         /* emit_lent_value pins a map or a set by its storage alone (#2287) */
+    /* The types a place of which can lie in bytes an operation reads
+     * through a copy of their owner (#2876, emit_lent_ranges_note): the
+     * statements that write a place of another type ask nothing. With
+     * `lent_ranges_all` every type counts (a library is built, or its
+     * functions are called: the keeps of the other side are not seen). */
+    struct { char *key; bool value; } *lent_range_types;
+    bool          lent_ranges_all;
     bool          parts_hold_view;      /* emit_parts_holds writes the holds of a round over a view (#2759) */
     char        **emitted_rc_lists;     /* Iron_List_rc_<T> types already emitted */
     /* Phase 26 POL-06 (Plan 26-03): per-type rc-drop trampoline synthesis dedup.
@@ -542,6 +549,11 @@ bool emit_ensure_iface_lent_cells(EmitCtx *ctx, const Iron_Type *it);
  * lie behind a pointer is taken (`_lent_take`, #2088): only for a type
  * emit_lent_value_takes is true for, and the operation must then be given
  * the bytes at `lv`. */
+bool emit_type_lent_ranges(const Iron_Type *t);
+void emit_lent_deep_object(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl *od, const char *lv);
+void emit_split_ensure_lent_ranges(EmitCtx *ctx, const Iron_Type *list_type);
+void emit_lent_ranges_note(EmitCtx *ctx, const Iron_Type *t);
+bool emit_lent_type_listed(EmitCtx *ctx, const Iron_Type *t);
 void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool pin,
                      bool take);
 bool emit_lent_value_takes(EmitCtx *ctx, const Iron_Type *t);
