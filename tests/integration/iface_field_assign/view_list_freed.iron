@@ -1,0 +1,41 @@
+-- expect: E0377 every build
+-- #2609: a view of a list under the narrowed field is given to a function
+-- that replaces the field and then reads the view: nothing pins a list for a
+-- view, and it reads the list the interface value released.
+-- without the rule: Invalid read
+interface Shape { readonly func area() -> Int }
+object El {
+    var n: Int
+    var xs: [Int]
+    init(k: Int) { self.n = k  self.xs = [k, k, k] }
+}
+object Other impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    init() { self.a = 6666  self.b = 6666  self.c = 6666  self.d = 6666 }
+    readonly func area() -> Int { return self.a }
+}
+object Sq impl Shape {
+    var e: El
+    init() { self.e = El(5) }
+    readonly func area() -> Int { return 1 }
+}
+func sumv(v: View[Int]) -> Int {
+    change()
+    var t = 0
+    for x in v { t += x }
+    return t
+}
+object Desk {
+    var shape: Shape
+    init() { self.shape = Sq() }
+    func run() -> Int {
+        if self.shape is Sq { return sumv(self.shape.e.xs.view()) }
+        return -1
+    }
+}
+var gd: Desk = Desk()
+func change() { gd.shape = Other() }
+func main() { println("{gd.run()}") }

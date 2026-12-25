@@ -1,0 +1,30 @@
+-- expect: E0377 every build
+-- #2609: a method of the implementor holds a view of a list of `self` and
+-- calls a function that gives the interface value it runs in another
+-- implementor, through the global that holds it. The call of the method is
+-- the place where `self` is that value.
+-- without the rule: an interface value was replaced while one of its methods is running
+interface Shape { func total() -> Int }
+object Circle impl Shape {
+    var xs: [Int]
+    init() { self.xs = [1, 2, 3] }
+    func total() -> Int {
+        val v = self.xs.view()
+        change()
+        var t = 0
+        for x in v { t += x }
+        return t
+    }
+}
+object Sq impl Shape {
+    var a: Int
+    init() { self.a = 6666 }
+    func total() -> Int { return self.a }
+}
+object Holder {
+    var shape: Shape
+    init() { self.shape = Circle() }
+}
+var gh = Holder()
+func change() { gh.shape = Sq() }
+func main() { println("{gh.shape.total()}") }

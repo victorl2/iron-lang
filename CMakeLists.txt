@@ -2408,6 +2408,23 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "view_outlives_block OK")
     endif()
+    # A callee that assigns a place of interface type changes what lies in
+    # the value it held (#2609): the matrix of what is under the narrowed
+    # field (lists, arrays of fixed size, bounded vectors, a String) by how
+    # it is held (a loop, a view) by how the field is replaced. Each
+    # program has its verdict in the three modes and what it does without
+    # the rule in iface_field_assign_matrix.expected; nothing that is
+    # accepted reads freed memory or prints a wrong result.
+    if(NOT WIN32)
+        add_test(
+            NAME test_iface_field_assign_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/iface_field_assign_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_iface_field_assign_matrix PROPERTIES
+            LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "iface_field_assign_matrix OK")
+    endif()
     # A view read after a function changed what it is a view of (#2228):
     # each program of tests/compile_fail/borrow/view_read_by_* is rejected
     # in the three modes, and reads or writes freed memory under valgrind

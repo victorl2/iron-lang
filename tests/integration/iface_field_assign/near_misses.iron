@@ -1,0 +1,119 @@
+-- #2609: what the rule leaves alone. Each of these gives an interface
+-- value another implementor, or changes what lies in one, where no loop
+-- and no view reads what the value held.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var name: String
+    init(i: Int) { self.name = name(i) }
+}
+interface Shape { readonly func area() -> Int }
+object Circle impl Shape {
+    var pts: [P]
+    var arr: [Int; 3]
+    init() {
+        self.pts = [P(1), P(2)]
+        self.arr = [1, 2, 3]
+    }
+    readonly func area() -> Int { return self.pts.len() }
+}
+object Sq impl Shape {
+    var n: Int
+    init() { self.n = 4 }
+    readonly func area() -> Int { return self.n }
+}
+func total(v: View[Int]) -> Int {
+    var t = 0
+    for x in v { t += x }
+    return t
+}
+object Holder {
+    var shape: Shape
+    var other: Shape
+    var count: Int
+    init() {
+        self.shape = Circle()
+        self.other = Circle()
+        self.count = 0
+    }
+    func swap() { self.shape = Sq() }
+    func swap_other() { self.other = Sq() }
+    func bump() { self.count += 1 }
+    -- the field is replaced after the loop
+    func after_loop() {
+        if self.shape is Circle {
+            for p in self.shape.pts { println(p.name.upper()) }
+        }
+        self.swap()
+        println("after_loop {self.shape.area()}")
+    }
+    -- another interface field of the same object is replaced in the loop
+    func other_field() {
+        if self.shape is Circle {
+            for p in self.shape.pts {
+                self.swap_other()
+                println(p.name.upper())
+            }
+        }
+        println("other_field {self.other.area()}")
+    }
+    -- a plain field is changed in the loop
+    func plain_field() {
+        if self.shape is Circle {
+            for p in self.shape.pts {
+                self.bump()
+                println(p.name.upper())
+            }
+        }
+        println("plain_field {self.count}")
+    }
+    -- the function given changes nothing of the holder
+    func given(f: func() -> Void) {
+        if self.shape is Circle {
+            for p in self.shape.pts {
+                f()
+                println(p.name.upper())
+            }
+        }
+    }
+    func refill() {
+        val fresh: [Int; 3] = [7, 8, 9]
+        if self.shape is Circle { self.shape.arr = fresh }
+    }
+    func run() -> Int {
+        var t = 0
+        if self.shape is Circle { t = refilled(self.shape.arr.view()) }
+        return t
+    }
+    -- a view that is read before the field is replaced
+    func view_before() -> Int {
+        var t = 0
+        if self.shape is Circle {
+            t = total(self.shape.arr.view())
+        }
+        self.swap()
+        return t
+    }
+}
+var quiet = 0
+func note() { quiet += 1 }
+-- the array under the interface value is replaced as a whole where it
+-- lies: the view reads the elements that are there
+var desk = Holder()
+func refilled(v: View[Int]) -> Int {
+    desk.refill()
+    return total(v)
+}
+func main() {
+    var a = Holder()
+    a.after_loop()
+    var b = Holder()
+    b.other_field()
+    var c = Holder()
+    c.plain_field()
+    var d = Holder()
+    d.given(note)
+    println("given {quiet}")
+    var e = Holder()
+    println("view_before {e.view_before()} {e.shape.area()}")
+    println("refilled {desk.run()}")
+}

@@ -3220,7 +3220,7 @@ static bool has_element_step(const Place *place) {
 static bool may_hold_list(const Iron_Type *t) {
     while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
     return t && (t->kind == IRON_TYPE_ARRAY || t->kind == IRON_TYPE_OBJECT ||
-                 t->kind == IRON_TYPE_TUPLE);
+                 t->kind == IRON_TYPE_TUPLE || t->kind == IRON_TYPE_INTERFACE);
 }
 
 /* `xs.set(i, v)` and `xs.set_unchecked(i, v)` on a list or an array:
@@ -8755,6 +8755,81 @@ static void hold_part(Hold *h) {
     }
 }
 
+/* The type a place expression was declared with, where an `is` test may
+ * have narrowed the type it is read with: the type of the binding, of the
+ * field in the declaration of its object, or of the element of the list.
+ * NULL when it is not known that way. */
+static const Iron_Type *declared_type_of(const Iron_Node *e) {
+    if (!e) return NULL;
+    if (e->kind == IRON_NODE_IDENT) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+        return sym ? sym->type : NULL;
+    }
+    if (e->kind == IRON_NODE_FIELD_ACCESS) {
+        const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
+        const Iron_Type *ot = fa->object ? reached(expr_type(fa->object)) : NULL;
+        if (!ot || ot->kind != IRON_TYPE_OBJECT || !ot->object.decl || !fa->field) return NULL;
+        const Iron_ObjectDecl *od = ot->object.decl;
+        for (int i = 0; i < od->field_count; i++) {
+            const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+            if (fd && fd->kind == IRON_NODE_FIELD && fd->name && strcmp(fd->name, fa->field) == 0)
+                return fd->resolved_type;
+        }
+        return NULL;
+    }
+    const Iron_Node *list = NULL;
+    if (e->kind == IRON_NODE_INDEX) {
+        list = ((const Iron_IndexExpr *)e)->object;
+    } else if (e->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+        if (mc->method && strcmp(mc->method, "get") == 0 && mc->arg_count == 1) list = mc->object;
+    }
+    const Iron_Type *lt = list ? expr_type(list) : NULL;
+    if (lt && is_view(lt)) return lt->view.elem;
+    return lt && lt->kind == IRON_TYPE_ARRAY ? lt->array.elem : NULL;
+}
+
+/* The source `src` of a view, whose place is `place`, lies in the value of
+ * an implementor that an interface value on the way holds (`self.shape.arr`
+ * after `self.shape is Circle`): the bytes the view points into are those
+ * of that value, in the interface value or in a block it owns, and they end
+ * when the interface value is given another one, as the buffer of a list
+ * ends for what is stored in an element. So `stored` counts the step under
+ * the interface value nearest the source as an element step is counted
+ * (#2609). The steps of `src` are the last steps of the place. */
+static void stored_in_implementor(const Iron_Node *src, Place *place) {
+    int steps = 0;
+    for (const Iron_Node *e = src; e && steps < PLACE_MAX;) {
+        if (is_view(expr_type(e))) {
+            /* A view is named by what it is a view of, as place_of() does;
+             * a view parameter is its own name. */
+            bool fixed;
+            const Iron_Node *list = view_list(e, &fixed);
+            if (!list || list == e) return;
+            e = list;
+            continue;
+        }
+        const Iron_Node *of = NULL;
+        if (e->kind == IRON_NODE_FIELD_ACCESS) {
+            of = ((const Iron_FieldAccess *)e)->object;
+        } else if (e->kind == IRON_NODE_INDEX) {
+            of = ((const Iron_IndexExpr *)e)->object;
+        } else if (e->kind == IRON_NODE_METHOD_CALL) {
+            of = ((const Iron_MethodCallExpr *)e)->object;
+        }
+        if (!of) return;
+        steps++;
+        const Iron_Type *dt = e->kind == IRON_NODE_FIELD_ACCESS ? declared_type_of(of) : NULL;
+        while (dt && dt->kind == IRON_TYPE_NULLABLE) dt = dt->nullable.inner;
+        if (dt && dt->kind == IRON_TYPE_INTERFACE) {
+            int stored = place->depth - steps + 1;
+            if (stored > place->stored) place->stored = stored;
+            return;
+        }
+        e = of;
+    }
+}
+
 static bool view_source_hold_at(const Iron_Node *src, Hold *h, bool behind) {
     const Iron_Type *t = src ? expr_type(src) : NULL;
     if (!t) return false;
@@ -8773,6 +8848,7 @@ static bool view_source_hold_at(const Iron_Node *src, Hold *h, bool behind) {
         return true;
     }
     if (!place_of(src, &h->place) && !(behind && behind_of(src, &h->place))) return false;
+    if (t->kind == IRON_TYPE_ARRAY && t->array.size >= 0) stored_in_implementor(src, &h->place);
     return view_hold_by_type(t, h);
 }
 

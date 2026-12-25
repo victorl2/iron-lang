@@ -6423,6 +6423,15 @@ closure or a function a callee is given and runs, by an `init`, or by a
   stored where it sits, and the view points into the buffer of the list);
 - a view of a bounded vector whose elements own memory: the vector loses
   elements or is replaced.
+<!-- unreleased -->
+- a view of anything that lies in the value an interface value holds (a
+  list, an array of fixed size, a bounded vector or a String of the
+  implementor, reached through a field that an `is` test narrowed, as in
+  `self.shape.points.view()`): the interface value, or what it is stored
+  in, is given another value. The implementor is released then, and where
+  it lay are the bytes of the other one. A part of the implementor that is
+  replaced where it lies is the element given another value below.
+<!-- /unreleased -->
 
 An element that is given another value where it sits is accepted: the view
 reads the element that is there. So are an array of fixed size that is
