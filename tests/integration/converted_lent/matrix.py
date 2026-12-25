@@ -379,6 +379,11 @@ OUTER = '''object Outer {
 # the lent operand, the object where it is kept as the change names it,
 # the body of main: @CALL@ is the call, or None for the plain one,
 # whether the place can be assigned whole)
+BAG = '''object Bag {
+    var ts: @LIST@
+    init() { self.ts = [] }
+}
+'''
 PLACES = {
     'local': ('', 'var t = T(3)', 't', 't', None, True),
     'global': ('var g = T(3)\n', '', 'g', 'g', None, True),
@@ -422,13 +427,22 @@ func outer(var t: T, f: func() -> Void) -> Int { return @CALLT@ }
                 None, True),
     'unwrap_field': (OUTER, 'var b = Box[Outer](Outer())', 'b.unwrap().t', 'b.unwrap().t', None,
                      True),
+    # (an element of a list in the cell: the list is reached behind the
+    # pointer, and is pinned as it was read)
+    'unwrap_element': (BAG.replace('@LIST@', '[T]'), 'var b = Box[Bag](Bag())\n'
+                       '    b.unwrap().ts.push(T(3))\n    b.unwrap().ts.push(T(4))',
+                       'b.unwrap().ts[0]', 'b.unwrap().ts[0]', None, True),
+    'unwrap_columns': (BAG.replace('@LIST@', '[T, layout: soa]'), 'var b = Box[Bag](Bag())\n'
+                       '    b.unwrap().ts.push(T(3))\n    b.unwrap().ts.push(T(4))',
+                       'b.unwrap().ts[0]', 'b.unwrap().ts[0]', None, True),
     # (the change goes through a handle a call returns)
     'handle_call_field': (OUTER + 'var gs = shared Outer()\nfunc handle() -> shared Outer { return gs }\n',
                           '', 'gs.t', 'handle().t', None, True),
 }
 # What a place needs after the call (a `heap` binding and a `Box` are freed
 # by the program).
-AFTER = {'heap_binding': 'free h', 'heap_field': 'free ho', 'unwrap_field': 'b.free()'}
+AFTER = {'heap_binding': 'free h', 'heap_field': 'free ho', 'unwrap_field': 'b.free()',
+         'unwrap_element': 'b.free()', 'unwrap_columns': 'b.free()'}
 
 # A by-value parameter of an object type that owns a list is itself a copy
 # of where the value is kept, which shares the list: the callee of the
@@ -804,7 +818,8 @@ def cells():
 # that are or hold an object declared `nocopy`.
 ALWAYS_SHAPES = ('shape_columns_changed_', 'shape_heap_binding_changed_', 'shape_box_freed_',
                  'shape_bounded_changed_')
-ALWAYS_PLACES = ('columns', 'rows_beside_columns', 'unwrap_field', 'handle_call_field')
+ALWAYS_PLACES = ('columns', 'rows_beside_columns', 'unwrap_field', 'unwrap_element',
+                 'unwrap_columns', 'handle_call_field')
 ALWAYS_KINDS = [k for k in KINDS if KINDS[k][1] in ('single', 'holder')]
 
 
