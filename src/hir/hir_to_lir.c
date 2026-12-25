@@ -6504,6 +6504,25 @@ static IronHIR_Expr **place_temp_handle(IronHIR_Expr *place) {
     return NULL;
 }
 
+/* The pointer a call returned that the target of an assignment is read
+ * through (`b.unwrap().t = T(9)`): where `place` holds that call, or NULL.
+ * The store evaluates the call once; kept in a slot, the pointer names
+ * the target a second time for the question the assignment asks about
+ * what it replaced (#2938). */
+static IronHIR_Expr **place_temp_pointer(IronHIR_Expr *place) {
+    IronHIR_Expr *e = place;
+    for (int guard = 0; e && guard < 64; guard++) {
+        IronHIR_Expr **child = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? &e->field_access.object
+                             : e->kind == IRON_HIR_EXPR_INDEX ? &e->index.array : NULL;
+        if (!child || !*child) return NULL;
+        IronHIR_Expr *c = *child;
+        if (c->kind == IRON_HIR_EXPR_CALL || c->kind == IRON_HIR_EXPR_METHOD_CALL)
+            return c->type && c->type->kind == IRON_TYPE_PTR ? child : NULL;
+        e = c;
+    }
+    return NULL;
+}
+
 /* A place reached through a handle an expression made (place_temp_handle)
  * is made to start at a binding for as long as it is lowered: the handle
  * is evaluated once, here, into a slot of its own, and the place names
@@ -12781,6 +12800,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         struct AskedIndexes outer_indexes = ctx->asked_indexes;
         struct AskedIndexes indexes = { { NULL }, { 0 }, 0, false };
         if (asked && !type_holds_declared_nocopy(asked->type, 0)) asked = NULL;
+        IronHIR_Expr **asked_handle = asked ? place_temp_handle(asked) : NULL;
+        if (asked && !asked_handle) asked_handle = place_temp_pointer(asked);
         /* An index that runs code (`hs[next()].c = Conn()`) is run once:
          * its value is kept for the second reading. What else the target
          * runs (a call it is read out of) is not named twice. */
@@ -12801,7 +12822,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 e = e->index.array;
             } else {
                 operand_scan(e, &scan, 0);
-                if (scan.runs) asked = NULL;
+                /* (a call that made the handle or the pointer the target
+                 * is read through is evaluated once into a slot, below) */
+                if (scan.runs && !(asked_handle && *asked_handle == e)) asked = NULL;
                 /* An init writes a value that no call has been given yet:
                  * where it is built over a place that held one, the
                  * assignment that put it there asks. */
@@ -12826,6 +12849,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * a store below the first field went to a copy and was lost, and
          * the handle was never released (#1861). */
         IronHIR_Expr **tmp_handle = place_temp_handle(stmt->assign.target);
+        /* (the pointer a call returned, where the assignment asks) */
+        if (!tmp_handle && asked) tmp_handle = place_temp_pointer(stmt->assign.target);
         IronHIR_Expr *tmp_handle_expr = NULL;
         IronLIR_ValueId tmp_handle_slot = IRON_LIR_VALUE_INVALID;
         if (tmp_handle) {
@@ -13144,8 +13169,20 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                            NULL);
         }
         if (tmp_handle) {
+            /* The question is asked while the target starts at the slot
+             * of the handle. */
+            for (int i = 0; i < ctx->asked_indexes.count; i++) {
+                IronLIR_ValueId iv = ctx->asked_indexes.value[i];
+                if (iv == IRON_LIR_VALUE_INVALID || iv == ASKED_INDEX_TWICE) asked = NULL;
+            }
+            if (asked && ctx->current_block && !block_is_terminated(ctx->current_block)) {
+                ctx->asked_indexes.replay = true;
+                note_nocopy_replace(ctx, asked, span);
+            }
+            asked = NULL;
             *tmp_handle = tmp_handle_expr;
-            if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
+            if (tmp_handle_expr->type && tmp_handle_expr->type->kind != IRON_TYPE_PTR &&
+                ctx->current_block && !block_is_terminated(ctx->current_block)) {
                 IronLIR_ValueId hv = iron_lir_load(ctx->current_func, ctx->current_block,
                                                    tmp_handle_slot, tmp_handle_expr->type,
                                                    span)->id;

@@ -422,6 +422,9 @@ func outer(var t: T, f: func() -> Void) -> Int { return @CALLT@ }
                 None, True),
     'unwrap_field': (OUTER, 'var b = Box[Outer](Outer())', 'b.unwrap().t', 'b.unwrap().t', None,
                      True),
+    # (the change goes through a handle a call returns)
+    'handle_call_field': (OUTER + 'var gs = shared Outer()\nfunc handle() -> shared Outer { return gs }\n',
+                          '', 'gs.t', 'handle().t', None, True),
 }
 # What a place needs after the call (a `heap` binding and a `Box` are freed
 # by the program).
