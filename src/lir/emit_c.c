@@ -6237,6 +6237,18 @@ static void emit_converted_row_record(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx
     iron_strbuf_free(&cols);
 }
 
+/* Whether `in` reads, as a value of type `t`, the element of a list that
+ * may be kept in columns. */
+static bool emit_column_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *in, Iron_Type *t) {
+    if (!in || in->kind != IRON_LIR_GET_INDEX || !column_object(ctx, t)) return false;
+    if (ctx->split_collection_ids && hmgeti(ctx->split_collection_ids, in->index.array) >= 0)
+        return false;
+    Iron_Type *lt = emit_get_value_type(fn, in->index.array);
+    return lt && lt->kind == IRON_TYPE_ARRAY && lt->array.size < 0 && !lt->array.is_bounded &&
+           emit_list_has_columns(ctx, lt) &&
+           get_stack_array_origin(ctx, in->index.array) == IRON_LIR_VALUE_INVALID;
+}
+
 static void emit_nocopy_change_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                                      IronLIR_ValueId v, bool self_too, int ind) {
     IronLIR_ValueId cur = v;
@@ -6253,6 +6265,19 @@ static void emit_nocopy_change_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx 
                            (cur == 1 || root == 1 || root == (IronLIR_ValueId)(fn->param_count + 1));
             if (is_self) return;
             const Iron_Type *ot = t->kind == IRON_TYPE_PTR ? t->ptr.pointee : t;
+            /* An element of a list that may be kept in columns is asked
+             * about member by member (#2938). */
+            if (emit_column_element(ctx, fn, rd, t)) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                                        "%s_lent_holds_at(",
+                    emit_type_to_c(emit_get_value_type(fn, rd->index.array), ctx));
+                emit_expr_to_buf(sb, rd->index.array, fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ", ");
+                emit_column_index(sb, fn, ctx, rd, ctx->current_block_id, NULL);
+                iron_strbuf_appendf(sb, ")) iron_lent_changed_panic();\n");
+                return;
+            }
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "IRON_LENT_CHANGE_CHECK(");
             emit_receiver_addr(sb, fn, ctx, cur, ctx->current_block_id);
@@ -9675,6 +9700,19 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * holds an object declared `nocopy` (#2420): asked for the
                  * bytes of the target. */
                 Iron_Type *wt = instr->type;
+                /* An element of a list that may be kept in columns is
+                 * asked about member by member (#2938). */
+                IronLIR_Instr *win = emit_def_instr(fn, instr->call.args[0]);
+                if (wt && emit_column_element(ctx, fn, win, wt)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                                            "%s_lent_replaced_at(",
+                        emit_type_to_c(emit_get_value_type(fn, win->index.array), ctx));
+                    emit_expr_to_buf(sb, win->index.array, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ", ");
+                    emit_column_index(sb, fn, ctx, win, ctx->current_block_id, NULL);
+                    iron_strbuf_appendf(sb, ")) iron_lent_changed_panic();\n");
+                } else
                 if (wt) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "IRON_LENT_REPLACE_CHECK(");
@@ -9803,6 +9841,20 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                       hmgeti(ctx->split_collection_ids, gin->index.array) >= 0) &&
                     emit_list_has_columns(ctx, emit_get_value_type(fn, gin->index.array)) &&
                     get_stack_array_origin(ctx, gin->index.array) == IRON_LIR_VALUE_INVALID) {
+                    /* (asked of the element first, as below: #2938) */
+                    if (emit_type_lent_unkept(ctx, mt)) {
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                                                "%s_lent_released_at(",
+                            emit_type_to_c(emit_get_value_type(fn, gin->index.array), ctx));
+                        emit_expr_to_buf(sb, gin->index.array, fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, ", ");
+                        emit_column_index(sb, fn, ctx, gin, ctx->current_block_id, NULL);
+                        iron_strbuf_appendf(sb, ", %d)) iron_lent_guarded_panic();\n",
+                                            !emit_type_drop_part(ctx, mt) ? 0
+                                            : emit_type_round_held(ctx, mt) ? 1
+                                            : !emit_type_drop_part_unheld(ctx, mt) ? 2 : 3);
+                    }
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "%s_moved(",
                         emit_type_to_c(emit_get_value_type(fn, gin->index.array), ctx));

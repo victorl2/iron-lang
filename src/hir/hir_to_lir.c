@@ -6904,7 +6904,7 @@ static void ask_nocopy_place(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_Valu
  * as a whole (`h.c = Conn()`, `h = Holder()`, `h.maybe = null`): asked
  * for the bytes of the target, after the store, whether a running call
  * reads a copy of an object that lay in them (#2420,
- * IRON_LENT_REPLACE_CHECK). A list with columns has no such bytes. */
+ * IRON_LENT_REPLACE_CHECK). */
 static void note_nocopy_replace(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *target, Iron_Span span) {
     if (!target || !type_holds_declared_nocopy(target->type, 0)) return;
     if (target->kind != IRON_HIR_EXPR_IDENT && target->kind != IRON_HIR_EXPR_FIELD_ACCESS &&
@@ -6917,7 +6917,9 @@ static void note_nocopy_replace(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *target, Iron_
             /* (an element reached through a writable view lies where the
              * view points) */
             if (at && at->kind == IRON_TYPE_VIEW) break;
-            if (!at || at->kind != IRON_TYPE_ARRAY || at->array.layout_hint == 1) return;
+            /* (an element of a list in columns is asked about member by
+             * member, #2938) */
+            if (!at || at->kind != IRON_TYPE_ARRAY) return;
             e = e->index.array;
         } else break;
     }

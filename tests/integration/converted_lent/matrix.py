@@ -403,7 +403,29 @@ func outer(var t: T, f: func() -> Void) -> Int { return @CALLT@ }
 ''', '', 't', 'g', 'outer(g, @F@)', True),
     'for_variable': ('var gts: [T] = []\n', 'gts.push(T(3))\n    gts.push(T(4))', 'x', 'gts[0]',
                      '@FOR@', True),
+    # The places of #2938: the object has no one address there, or the
+    # operand is a handle.
+    'columns': ('', 'var ts: [T, layout: soa] = []\n    ts.push(T(3))\n    ts.push(T(4))', 'ts[0]',
+                'ts[0]', None, True),
+    'columns_global': ('var gcs: [T, layout: soa] = []\n', 'gcs.push(T(3))\n    gcs.push(T(4))',
+                       'gcs[0]', 'gcs[0]', None, True),
+    'columns_field': (OUTER, 'var os: [Outer, layout: soa] = []\n    os.push(Outer())\n'
+                      '    os.push(Outer())', 'os[0].t', 'os[0].t', None, True),
+    # (a list in rows of a type the program also keeps in columns: the two
+    # share their functions)
+    'rows_beside_columns': ('var gcs: [T, layout: soa] = []\n',
+                            'var ts: [T] = []\n    ts.push(T(3))\n    ts.push(T(4))', 'ts[0]',
+                            'ts[0]', None, True),
+    'heap_binding': ('', 'var h = heap T(3)', 'h', 'h', None, False),
+    'heap_field': (OUTER, 'var ho = heap Outer()', 'ho.t', 'ho.t', None, True),
+    'bounded': ('', 'var bs: [T; <=4] = []\n    bs.push(T(3))\n    bs.push(T(4))', 'bs[0]', 'bs[0]',
+                None, True),
+    'unwrap_field': (OUTER, 'var b = Box[Outer](Outer())', 'b.unwrap().t', 'b.unwrap().t', None,
+                     True),
 }
+# What a place needs after the call (a `heap` binding and a `Box` are freed
+# by the program).
+AFTER = {'heap_binding': 'free h', 'heap_field': 'free ho', 'unwrap_field': 'b.free()'}
 
 # A by-value parameter of an object type that owns a list is itself a copy
 # of where the value is kept, which shares the list: the callee of the
@@ -461,7 +483,8 @@ def program(kind, place, way, change, named=False):
     val before = T(3).state()
     var made = Dot(1)
     made.change()
-{stmts}    if got == before {{ println("ok") }} else {{ println("WRONG {{got}} {{before}}") }}
+{stmts}    {AFTER.get(place, '')}
+    if got == before {{ println("ok") }} else {{ println("WRONG {{got}} {{before}}") }}
 }}
 '''), want
 
@@ -473,6 +496,8 @@ ROUTE_PLACES = {
     'field_global': (OUTER + 'var go = Outer()\n', '', 'go.t'),
     'element_global': ('var gts: [T] = []\n', 'gts.push(T(3))\n    gts.push(T(4))', 'gts[0]'),
     'array': ('var arr: [T; 2] = [T(3), T(4)]\n', '', 'arr[0]'),
+    'columns_global': ('var gcs: [T, layout: soa] = []\n', 'gcs.push(T(3))\n    gcs.push(T(4))',
+                       'gcs[0]'),
 }
 ROUTES = {
     'by_name': ('''func poke() { @CHANGE@ }
@@ -726,7 +751,7 @@ def cells():
         for way in WAYS:
             if way == 'function':
                 continue
-            for place in ('global', 'element_global', 'receiver_field'):
+            for place in ('global', 'element_global', 'receiver_field', 'columns_global'):
                 for change in ('method', 'nothing'):
                     made = program(kind, place, way, change, named=True)
                     if made:
