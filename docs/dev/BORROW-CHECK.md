@@ -15113,7 +15113,7 @@ was held as a view of the list (`VIEW_OF_LIST`), which only a change of
 the list itself ends; #2695 (`VIEW_OF_PART`, `Fact.part`) and #2721 (a
 part of an element of a view) closed that for the checked modes. What
 main still accepted with the checker on, found by the matrix below and by
-three probing passes, had eight causes:
+three probing passes, had eight causes (a ninth, #2898, is below them):
 
 1. **A place that goes through a view a call returned.** `val r =
    rows_of(g)` is held as a view of `g` or of something under it. A view
@@ -15252,17 +15252,50 @@ three probing passes, had eight causes:
    `part`; a name read as such a value is followed as the result of a
    call is (`ViewPick.part`, `view_origin_of`), and an element of it is
    an element of a view of a part (`Structural.part_elements`).
+9. **One answer kept for a view and for a view of a part of it
+   (#2898).** The flow asks the structural rule, for every value a view
+   may hold and every event, whether the event may change it
+   (`view_may_change`), and asks again on every pass and for every
+   binding that has the value; while it names views on the way to an
+   element (`view_elements`) the answer is kept (`Structural.may_change`).
+   It was kept by the event and by where the view was taken. But one
+   origin stands for two values when a function or a lambda that returns
+   a view of a part is given a view parameter: the parameter itself
+   (`Fact.part` unset: the view the function was given) and the result
+   (`Fact.part` set: that view or something under it), and the two have
+   different holds (`hold_part`). `val k = func(q2: View[String]) { val
+   b = f(q2)  chg()  println("{b[0]}") }`, `k(g.view())` with `g:
+   [String; 2]`: at `chg()` the slot of the parameter comes first, the
+   view of the array is not ended by a new String in an element, "no"
+   was kept, and the bytes `f` returned got the same answer. The key now
+   holds the mark of a part too, and so does the key of the operands the
+   flow says a call is given (`told_given`: the first of the two values
+   of one origin given for an operand was the only one held). The holes
+   were the routes where the view check names an element of a view
+   inside the function that asks (a lambda called with the parameter
+   whose body indexes its own, a slice or a second name of the
+   parameter, a function with a name once the lambda around the call
+   takes a view of an element itself), since the answers are kept only
+   then; a function with a name in place of the second lambda has no
+   such element and was right. The eight routes `ret*` of the matrix
+   hold the shape: main at c3976207 accepted 280 of the 528 breaks of
+   theirs that the ctest checks
+   (every one of the seven routes with a lambda around the call, for an
+   array of fixed size, a bounded vector and a list in a field; with a
+   growable list, a `var` parameter or `self` the change ends the view
+   of the list as well or the lambda may not be written).
 
 `test_view_part_matrix` (`tests/integration/view_part_matrix.py`) holds
 the shapes. One step: what the element owns (5) by where the list lies
 (a list, an array of fixed size, a bounded vector, a field of a global,
 `self.rows`, a `var` parameter) by how the view of the part is reached
-(16: returned by a function of the list or of a view of it, by a lambda,
+(24: returned by a function of the list or of a view of it, by a lambda,
 a method, an interface method, a function value, through a slice; taken
 by a callee or a lambda of its view parameter, by a function given
 beside the view, by a lambda that a second lambda hands its view
-parameter to, or by a lambda that names the array itself; looped over;
-given on). Two steps (causes 1 and 8): what an
+parameter to, or by a lambda that names the array itself; returned to a
+lambda or a function that gave its own view parameter, eight ways (cause
+9); looped over; given on). Two steps (causes 1 and 8): what an
 element of the returned view owns (3) by the same six places by how the
 second view is taken through the first (10: by the holder, by a callee or
 a lambda that is given the returned view, by a function given beside it,
@@ -15272,8 +15305,8 @@ view chosen by a `match`, the same `var` in a function with a view
 parameter). Each by how the
 change is made (a named function, a method, a lambda in place, a stored
 function value, an interface method) by what is changed, as a break and
-as a near miss (the same change under another list of the type): 13,440
-programs. Main at e7c1f442 accepted 994 of the 6,000 breaks of the
+as a near miss (the same change under another list of the type): 17,760
+programs (13,440 before the routes of cause 9). Main at e7c1f442 accepted 994 of the 6,000 breaks of the
 first 12,000 (600 of cause 1, 144 of cause 2, 34 of cause 3, 216 of
 cause 4), and main at 1ebc0099 504 of the 720 breaks of the three routes
 of cause 8; every break is
@@ -15281,7 +15314,7 @@ now `E0377` in the three modes, and every near miss is accepted but
 where a function value of an origin the code does not show is called
 (`stored`, `fnparam`: #2376), and where a lambda bound to a `val` names
 a growable list or a `var` parameter (`E0328`, `E0271`: no view
-question). The ctest checks 3,312 of the cells and builds 394 of them
+question). The ctest checks 4,368 of the cells and builds 514 of them
 without the rule: a break reads freed memory under valgrind, a near miss
 runs clean. `--full` checks the whole product. Causes 5 to 7 have no
 cell (the containers of the matrix are lists, and a lambda may not
@@ -15291,7 +15324,7 @@ causes 1 to 5 accepted 112 that read freed memory: 96 of them closed by
 the unbounded resolution of cause 4 and by causes 6 and 7, 16 are
 #2898; then 1,252 programs of a third pass, which found the 14 of
 cause 8 and the 10 of #2906). Fixtures:
-`compile_fail/borrow/view_read_by_part_*` (23) and
+`compile_fail/borrow/view_read_by_part_*` (26) and
 `borrow_accept/view_part_near_misses` (a bounded vector added to under a
 view of a part, a view read before the change and taken again after it,
 a lambda called in a lambda with the change under another list, a lambda
@@ -15300,14 +15333,14 @@ of a part of `self` while another object is changed, or after the change,
 a view of the method read before a lambda it wrote runs, a lambda the
 method returns or hands to a second lambda that changes another object,
 a function value given a view of an array of numbers, and a view with
-two origins or out of a `match` with the change under another list).
+two origins or out of a `match` with the change under another list, and
+a lambda that is returned a view of a part for its own view parameter,
+with the change under another array, or read before the change and taken
+again after it).
 
 Still accepted with the checker on: a view given as an argument, read
 after a callee pointed the shared handle it was taken through elsewhere
-(#2674), and the result of a lambda that returns a view of a part of its
-view parameter, when the lambda is called in a second lambda with that
-one's view parameter (#2898: the flow of the view check gives the result
-the values of the argument without the mark of a part), and a write
+(#2674), and a write
 through a writable view that a function returned, one field into an
 element (`m[0].label = ...` with `m` out of `kids_mut(g)`, #2906: the
 change is named at an element of `g`, one level above where it is).

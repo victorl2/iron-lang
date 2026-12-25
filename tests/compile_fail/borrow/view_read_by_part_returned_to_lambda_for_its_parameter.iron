@@ -1,0 +1,18 @@
+-- B3 (#2898): a lambda returns the bytes of an element of its view parameter to a
+-- second lambda, which gave it its own view parameter and reads them after a function
+-- gave the element another String. The parameter of the second lambda is asked about
+-- twice at the change: as the view it is, which the change does not end (the array is
+-- stored where it sits), and as a view of a part of it, which it does.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String; 2] = [name(1), name(2)]
+func chg() { g[0] = name(77) }
+//iron:borrow
+func main() {
+    val f = func(q: View[String]) -> Bytes { return q[0].bytes() }
+    val k = func(q2: View[String]) {
+        val b = f(q2)
+        chg()
+        println("{b[0]}")
+    }
+    k(g.view())
+}

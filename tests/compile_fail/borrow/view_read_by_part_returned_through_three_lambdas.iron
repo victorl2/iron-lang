@@ -1,0 +1,17 @@
+-- B3 (#2898): the bytes of an element of a view parameter come back through two lambdas
+-- to a third, which gave its own view parameter and reads them after a function gave
+-- the element another String.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g: [String] = [name(1), name(2)]
+func chg() { g[0] = name(77) }
+//iron:borrow
+func main() {
+    val f = func(q: View[String]) -> Bytes { return q[0].bytes() }
+    val k = func(q2: View[String]) -> Bytes { return f(q2) }
+    val m = func(q3: View[String]) {
+        val b = k(q3)
+        chg()
+        println("{b[0]}")
+    }
+    m(g.view())
+}
