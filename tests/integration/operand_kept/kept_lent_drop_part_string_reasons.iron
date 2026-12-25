@@ -1,0 +1,156 @@
+-- #2907: the kinds of value whose copy would run a `copy` block or whose
+-- drop a `drop` block (an object that holds one with a String, the object
+-- itself, a tuple, an optional, an array of fixed size, an enum in an
+-- element of a list, an object that holds one with a `copy` block), by
+-- the reasons an operand is kept for a call other than what the callee
+-- does: a function value among the operands, a later operand that runs
+-- code, a callee that is a function value, and the receiver the value is
+-- a part of, given by address. Each was kept by a copy in depth that was
+-- dropped when the call returned (25 `drop` blocks and 3 `copy` blocks
+-- run for these calls before the fix). No block runs for a call.
+var drops: Int = 0
+var copies: Int = 0
+object ResS {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = "a long string for the heap number {n}"
+    }
+    drop { drops = drops + 1 }
+}
+object CS {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = "a long string for the copied number {n}"
+    }
+    copy { copies = copies + 1 }
+    drop { drops = drops + 1 }
+}
+object DS {
+    var d: ResS
+    var k: Int
+    init(n: Int) {
+        self.d = ResS(n)
+        self.k = 1
+    }
+    func set(other: ResS) { self.k = other.n }
+    func setk(v: Int) -> Int {
+        self.k = v
+        return v
+    }
+}
+object DC {
+    var c: CS
+    var k: Int
+    init(n: Int) {
+        self.c = CS(n)
+        self.k = 1
+    }
+}
+enum Slot {
+    Empty,
+    Full(ResS),
+}
+func slot_n(x: Slot) -> Int {
+    match x {
+        Slot.Empty -> { return 0 }
+        Slot.Full(_) -> { return 36 }
+    }
+}
+var g = DS(1)
+var gk: Int = 0
+func touch() -> Int {
+    g.k = g.k + 1
+    gk = gk + 1
+    return gk
+}
+func obj_f(x: DS, f: func() -> Void) -> Int { f()  return x.k + x.d.s.len() }
+func obj_l(x: DS, k: Int) -> Int { return x.k + x.d.s.len() + k }
+func self_f(x: ResS, f: func() -> Void) -> Int { f()  return x.s.len() }
+func self_l(x: ResS, k: Int) -> Int { return x.s.len() + k }
+func tup_f(x: (DS, Int), f: func() -> Void) -> Int { f()  return 7 }
+func tup_l(x: (DS, Int), k: Int) -> Int { return 7 + k }
+func opt_f(x: DS?, f: func() -> Void) -> Int {
+    f()
+    if x != null { return x.d.s.len() }
+    return 0
+}
+func opt_l(x: DS?, k: Int) -> Int {
+    if x != null { return x.d.s.len() + k }
+    return k
+}
+func arr_f(x: [DS; 2], f: func() -> Void) -> Int { f()  return x[1].d.s.len() }
+func arr_l(x: [DS; 2], k: Int) -> Int { return x[1].d.s.len() + k }
+func enum_f(x: Slot, f: func() -> Void) -> Int { f()  return slot_n(x) }
+func enum_l(x: Slot, k: Int) -> Int { return slot_n(x) + k }
+func cpy_f(x: DC, f: func() -> Void) -> Int { f()  return x.k + x.c.s.len() }
+func cpy_l(x: DC, k: Int) -> Int { return x.k + x.c.s.len() + k }
+object Box2 {
+    var z: DS
+    var t: (DS, Int)
+    var o: DS?
+    var a: [DS; 2]
+    var e: [Slot]
+    var c: DC
+    var k: Int
+    init() {
+        self.z = DS(10)
+        self.t = (DS(11), 1)
+        self.o = DS(12)
+        self.a = [DS(13), DS(14)]
+        self.e = [Slot.Full(ResS(15)), Slot.Empty]
+        self.c = DC(16)
+        self.k = 0
+    }
+    func bump() -> Int {
+        self.k = self.k + 1
+        return self.k
+    }
+}
+var b = Box2()
+func bump() -> Int { return b.bump() }
+func run() {
+    val noop = func() { gk = gk + 1 }
+    -- a function value among the operands
+    println("object, function value {obj_f(b.z, noop)} drops {drops}")
+    println("itself, function value {self_f(b.z.d, noop)} drops {drops}")
+    println("tuple, function value {tup_f(b.t, noop)} drops {drops}")
+    println("optional, function value {opt_f(b.o, noop)} drops {drops}")
+    println("array, function value {arr_f(b.a, noop)} drops {drops}")
+    println("enum element, function value {enum_f(b.e[0], noop)} drops {drops}")
+    println("copy block, function value {cpy_f(b.c, noop)} drops {drops} copies {copies}")
+    -- a later operand that runs code
+    println("object, later operand {obj_l(b.z, bump())} drops {drops}")
+    println("itself, later operand {self_l(b.z.d, bump())} drops {drops}")
+    println("tuple, later operand {tup_l(b.t, bump())} drops {drops}")
+    println("optional, later operand {opt_l(b.o, bump())} drops {drops}")
+    println("array, later operand {arr_l(b.a, bump())} drops {drops}")
+    println("enum element, later operand {enum_l(b.e[0], bump())} drops {drops}")
+    println("copy block, later operand {cpy_l(b.c, bump())} drops {drops} copies {copies}")
+    -- a callee that is a function value
+    val fo = obj_l
+    val fs = self_l
+    val ft = tup_l
+    val fp = opt_l
+    val fa = arr_l
+    val fe = enum_l
+    val fc = cpy_l
+    println("object, callee a value {fo(b.z, 1)} drops {drops}")
+    println("itself, callee a value {fs(b.z.d, 1)} drops {drops}")
+    println("tuple, callee a value {ft(b.t, 1)} drops {drops}")
+    println("optional, callee a value {fp(b.o, 1)} drops {drops}")
+    println("array, callee a value {fa(b.a, 1)} drops {drops}")
+    println("enum element, callee a value {fe(b.e[0], 1)} drops {drops}")
+    println("copy block, callee a value {fc(b.c, 1)} drops {drops} copies {copies}")
+    -- beside the receiver it is a part of, which is given by address
+    b.z.set(b.z.d)
+    println("itself, beside its receiver {b.z.k} drops {drops}")
+    println("end drops {drops} copies {copies}")
+}
+func main() {
+    run()
+    println("after drops {drops} copies {copies}")
+}

@@ -1,0 +1,35 @@
+-- #2907: the same through a field of tuple type: replacing the tuple
+-- under the call released the object with the `drop` block the call was
+-- reading, and did not stop, because the call read a copy in depth. The
+-- program stops before the `drop` block runs.
+object ResS {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = "a long string for the heap number {n}"
+    }
+    drop { println("drop ress {self.n}") }
+}
+object DS {
+    var d: ResS
+    var k: Int
+    init(n: Int) {
+        self.d = ResS(n)
+        self.k = 1
+    }
+}
+object HT {
+    var t: (DS, Int)
+    init() { self.t = (DS(3), 3) }
+}
+func tup(x: (DS, Int), f: func() -> Void) -> Int {
+    f()
+    return 1
+}
+func main() {
+    var h = HT()
+    println("before")
+    println("{tup(h.t, func() { h.t = (DS(4), 4) })}")
+    println("not reached")
+}

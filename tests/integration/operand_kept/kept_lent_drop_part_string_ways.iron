@@ -1,0 +1,120 @@
+-- #2907: a value whose part with a `drop` block (or a `copy` block) owns a
+-- String was copied in depth for a call that is given a function value,
+-- and the copy was dropped when the call returned: the `drop` block ran
+-- once for the call and again for the caller's value. The value is now
+-- kept by what it owns and lent as the bytes it had at the call, as for a
+-- callee that changes the place itself (#2027), so no block runs for the
+-- call. Each way the argument is reached: a local, a field, an element,
+-- a call's result (dropped once, after the call), a global, an interface
+-- value, a tuple, the variable of a `for` loop, a function value, the
+-- receiver of a readonly method, the object itself, and a `copy` block.
+-- Every object made in `run` is dropped once when it returns.
+var drops: Int = 0
+var copies: Int = 0
+object ResS {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = "a long string for the heap number {n}"
+    }
+    drop { drops = drops + 1 }
+}
+object DS {
+    var d: ResS
+    var k: Int
+    init(n: Int) {
+        self.d = ResS(n)
+        self.k = 1
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.k + self.d.s.len()
+    }
+}
+object W {
+    var z: DS
+    init() { self.z = DS(20) }
+}
+interface Shape {
+    readonly func size() -> Int
+    func bump()
+}
+object Sq impl Shape {
+    var r: ResS
+    var k: Int
+    init(n: Int) {
+        self.r = ResS(n)
+        self.k = 1
+    }
+    readonly func size() -> Int { return self.k + self.r.s.len() }
+    func bump() { self.k = self.k + 100 }
+}
+object CS {
+    var n: Int
+    var s: String
+    init(n: Int) {
+        self.n = n
+        self.s = "a long string for the copied number {n}"
+    }
+    copy { copies = copies + 1 }
+}
+object DC {
+    var c: CS
+    var k: Int
+    init(n: Int) {
+        self.c = CS(n)
+        self.k = 1
+    }
+}
+func nds(x: DS, f: func() -> Void) -> Int {
+    f()
+    return x.k + x.d.s.len()
+}
+func shp(x: Shape, f: func() -> Void) -> Int {
+    f()
+    return x.size()
+}
+func tup(x: (DS, Int), f: func() -> Void) -> Int {
+    f()
+    return 1
+}
+func direct(x: ResS, f: func() -> Void) -> Int {
+    f()
+    return x.n
+}
+func ndc(x: DC, f: func() -> Void) -> Int {
+    f()
+    return x.k + x.c.s.len()
+}
+func make(n: Int) -> DS { return DS(n) }
+var g = DS(30)
+func run() {
+    var z = DS(10)
+    println("local {nds(z, func() { z.k = 5 })} drops {drops}")
+    var w = W()
+    println("field {nds(w.z, func() { w.z.k = 5 })} drops {drops}")
+    var xs = [DS(40), DS(41)]
+    println("element {nds(xs[0], func() { xs[0].k = 5 })} drops {drops}")
+    println("call result {nds(make(50), func() {})} drops {drops}")
+    println("global {nds(g, func() { g.k = 5 })} drops {drops}")
+    var sh: Shape = Sq(60)
+    println("interface {shp(sh, func() { sh.bump() })} drops {drops}")
+    val t = (DS(70), 1)
+    println("tuple {tup(t, func() { z.k = 9 })} drops {drops}")
+    for x in xs {
+        println("for {nds(x, func() { xs[1].k = 7 })} drops {drops}")
+    }
+    val fv = nds
+    println("function value {fv(z, func() { z.k = 6 })} drops {drops}")
+    println("receiver {z.peek(func() { z.k = 8 })} drops {drops}")
+    var r = ResS(80)
+    println("the object itself {direct(r, func() { r.n = 6 })} drops {drops}")
+    var c = DC(90)
+    println("copy block {ndc(c, func() { c.k = 4 })} copies {copies}")
+    println("end drops {drops} copies {copies}")
+}
+func main() {
+    run()
+    println("after drops {drops} copies {copies}")
+}

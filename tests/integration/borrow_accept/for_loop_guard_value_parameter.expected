@@ -1,39 +1,25 @@
 show tok 41 long enough for the heap
-drop tok 41 long enough for the heap
 show tok 42 long enough for the heap
-drop tok 42 long enough for the heap
 62
 show tok 41 long enough for the heap
-drop tok 41 long enough for the heap
 show tok 42 long enough for the heap
-drop tok 42 long enough for the heap
 drop tok 41 long enough for the heap
 drop tok 42 long enough for the heap
 62
 show tok 1 long enough for the heap
-drop tok 1 long enough for the heap
 show tok 2 long enough for the heap
-drop tok 2 long enough for the heap
 60
 show tok 11 long enough for the heap
-drop tok 11 long enough for the heap
 show tok 12 long enough for the heap
-drop tok 12 long enough for the heap
 62
 show tok 21 long enough for the heap
-drop tok 21 long enough for the heap
 show tok 22 long enough for the heap
-drop tok 22 long enough for the heap
 62
 show tok 21 long enough for the heap
-drop tok 21 long enough for the heap
 show tok 22 long enough for the heap
-drop tok 22 long enough for the heap
 62
 show tok 31 long enough for the heap
-drop tok 31 long enough for the heap
 show tok 32 long enough for the heap
-drop tok 32 long enough for the heap
 62
 end
 drop tok 31 long enough for the heap

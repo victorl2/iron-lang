@@ -1,0 +1,15 @@
+local 37 drops 0
+field 37 drops 0
+element 37 drops 0
+call result 37 drops 1
+global 37 drops 1
+interface 37 drops 1
+tuple 1 drops 1
+for 41 drops 1
+for 43 drops 1
+function value 45 drops 1
+receiver 42 drops 1
+the object itself 80 drops 1
+copy block 39 copies 0
+end drops 1 copies 0
+after drops 8 copies 0
