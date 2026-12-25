@@ -1,0 +1,100 @@
+-- B3 (#2674), near misses of a view written as an operand that is read
+-- after the place its `shared` handle was read out of was changed: here
+-- the object is kept by something else, or another place is changed.
+-- Accepted in the default mode, with --borrow-check=on and with strict, and
+-- each runs clean under valgrind (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var title: String
+    init() {
+        self.items = [name(30), name(31)]
+        self.title = name(7)
+    }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[1].upper())
+    }
+}
+object Lib {
+    var b: shared Book
+    init(b: shared Book) { self.b = b }
+}
+object Pair {
+    var a: shared Book
+    var b: shared Book
+    init() {
+        self.a = shared Book()
+        self.b = shared Book()
+    }
+}
+object Reg {
+    var b: shared Book
+    init() { self.b = shared Book() }
+}
+object Outer {
+    var inner: shared Reg
+    init() { self.inner = shared Reg() }
+}
+func show(v: View[String], f: func() -> Void) {
+    f()
+    println(v[1].upper())
+}
+func showb(v: View[UInt8], f: func() -> Void) {
+    f()
+    println("{v[3]}")
+}
+func look2(v: View[String], n: Int) { println("{v[1].upper()} {n}") }
+func nop() {}
+var gx: shared Book = shared Book()
+var gy: shared Book = shared Book()
+var glib: Lib = Lib(shared Book())
+var gp: Pair = Pair()
+var gbs: [shared Book] = [shared Book(), shared Book()]
+var gout: Outer = Outer()
+var gm: Map[String, shared Book] = Map[String, shared Book]()
+func chg() { gx = shared Book() }
+func chgy() { gy = shared Book() }
+func chgy_n() -> Int {
+    gy = shared Book()
+    return 2
+}
+func chglibb() { glib.b = shared Book() }
+func chgpb() { gp.b = shared Book() }
+func clr() { gbs.clear() }
+func rmm() { gm.remove("a") }
+func mkbook() -> shared Book { return shared Book() }
+func pick() -> shared Book { return gbs[0] }
+
+//iron:borrow
+func main() {
+    -- Another global is pointed elsewhere: `gx` keeps its object.
+    show(gx.items.view(), chgy)
+    look2(gx.items.view(), chgy_n())
+    showb(gx.title.bytes(), chgy)
+    -- Another field of the object the handle is read out of.
+    show(gp.a.items.view(), chgpb)
+    -- A field of another object.
+    show(gout.inner.b.items.view(), chglibb)
+    -- A `val` of the function is a second handle: it keeps the object
+    -- whatever the global is pointed at.
+    val k = gx
+    show(k.items.view(), chg)
+    val kb = glib.b
+    show(kb.items.view(), chglibb)
+    -- A method called through the handle keeps its receiver for the call.
+    gx.flush(chg)
+    glib.b.flush(chglibb)
+    -- The handle is the result of a call: the temporary keeps it until
+    -- the statement has run.
+    show(mkbook().items.view(), nop)
+    show(pick().items.view(), clr)
+    -- So does the copy a map hands out.
+    gm.put("a", shared Book())
+    show(gm.get("a").items.view(), rmm)
+    -- A function that changes nothing, and a change made after the call.
+    show(glib.b.items.view(), nop)
+    chglibb()
+    show(glib.b.items.view(), nop)
+}

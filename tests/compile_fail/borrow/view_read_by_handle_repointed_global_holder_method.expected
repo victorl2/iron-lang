@@ -1,0 +1,1 @@
+error[E0377]: a view read through `greg.b` is given to this call, which changes `greg.b` while the view is in use

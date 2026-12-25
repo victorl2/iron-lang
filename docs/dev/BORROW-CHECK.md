@@ -11350,13 +11350,11 @@ handle now changes "some object of the type", so
 a `drop` block that calls `self.b.more()`, as the same program with a
 named global handle is on main.
 
-**Not closed.** The handle itself pointed elsewhere, or removed from the
+**Not closed.** (The handle itself pointed elsewhere, or removed from the
 list that keeps it, by a callee while a view given as an argument is of a
-list behind it (`show(reg.b.items.view(), func() { reg.reset() })`,
-`show(gx.items.view(), chg)` with `chg` assigning the global `gx`): the
-object ends under the view. It is accepted on main for a named global
-handle too, has nothing to do with the name of the handle, and is its own
-issue. A function value read out of storage that is given the
+list behind it, `show(gx.items.view(), chg)` with `chg` assigning the
+global `gx`, was left here and is closed by the operand rule: "A view
+written as an operand keeps nothing alive (#2674)", below.) A function value read out of storage that is given the
 handle beside a function (#2645) and a function value given a function
 (#2570) are the rule for function values, which inherits this one where
 it compares by name. So is a function given by name that holds the view
@@ -11406,6 +11404,126 @@ second handle, on the side of the view or of the change, three holders,
 two changes, a local or a global object and four near misses. With the
 compiler of main before the rule 163 of the 300 programs are accepted and
 read freed memory under valgrind.
+
+### A view written as an operand keeps nothing alive (#2674)
+
+A view bound to a name through a `shared` handle is E0370 on every build,
+so the one place such a view is written is an operand: `show(gx.items.view(),
+chg)`, `lib.b.title.bytes()`, a slice of one, a view a function makes of
+the view, the list or the String it is given. The rule of #2646 holds such
+an argument against a change of the list behind the handle. Nothing held
+it against a change of the place the handle was read out of: an
+assignment of a handle is an Effect that `view_hit` passes over (it
+compares lists that change, not handles that are pointed elsewhere), and
+the loan rule asks `iron_borrow_call_releases` for a local root alone. But
+a view retains nothing, and the object lives only while that place keeps
+it:
+
+```
+var gx: shared Book = shared Book()
+func chg() { gx = shared Book() }
+func show(v: View[String], f: func() -> Void) { f()  println(v[1].upper()) }
+show(gx.items.view(), chg)        -- the Book ends in chg, show reads its list
+```
+
+Accepted in every mode, and the read is of freed memory.
+
+**The rule.** The place a handle is read out of is what the operand rule
+(`borrow_operands.c`) holds when the handle is itself the operand:
+`hold(gx, chg)` lends `gx` until the call returns, and is E0377 on main. A
+view operand is held as that handle is. `view_through_handle` follows the
+view to what it is of (`iron_borrow_view_source`: `view`, `view_mut`,
+`slice`, `as_view`, `bytes`, `spare`, a call that returns a view of its one
+view, list or String argument) and from there to the nearest expression of
+a `shared` type on the way (`a.b.c.items` with `c` a handle: `a.b.c`;
+`l.lines` with `lines` a `shared [T]`: itself), through fields, subscripts
+and the `get` of a list or of a map that lends. `hold_of` then holds the
+path of that handle by value (`Hold.view_through`), and everything the rule
+compares a handle operand with is compared with it: a later operand of the
+same operation (`check_operands`), what the callee changes by itself or
+through what it calls, a function given by name, a lambda written at the
+call or bound to a `val` (`check_call_own`), a function value of another
+origin for a global or a shared local, and what a function lends while it
+runs a parameter of its own (`lend_note`, placed at each caller by
+`check_lends`). Another place under the same handle type is compared by
+type as for any reference. So the place given another handle, a value
+around it replaced, the list or the element that holds it removed, the
+method of the holder that assigns the field, each by any of those routes,
+is E0377 "a view read through `gx` is given to this call, which changes
+`gx` while the view is in use".
+
+Not held, because something keeps the object: a handle that is the result
+of a call or the copy a map `get` hands out (a temporary of the statement),
+a handle in a `val` of the function (`val k = gx`, `show(k.items.view(),
+chg)`: the way out the help names), and the receiver of a method called
+through the handle, which holds a view of `self.items` (#544).
+
+**An element of a view the function was given.** `func f(v: View[shared
+Book]) { show(v[0].items.view(), rep) }`: the path of the handle starts at
+`v`, a value parameter, which reads as storage of the function's own. It
+is the caller's list, which `f` cannot name. `hold_of` marks such a path
+(the root is of a view type) as a place a reference reaches and that is
+not followed further (`cut`, `indirect`, `alias`): a change of any place
+others can reach counts when the type of what is changed can hold a handle
+of that type (`type_holds`), a callee that changes every global counts,
+and while a function parameter of `f` runs the place is lent as "a place
+of its own" that the caller compares with what it gives.
+
+**No exception for a list that is only added to.** A `push` to the list
+that holds the handle moves the handles and lets go of none. A first
+version let such a change pass, and was wrong: `gbs.push(x)` followed by
+`gbs[0] = y` in one function is one entry `gbs` (added to) with the
+element entry kept under it (`covered`), which `callee_changes` shows to
+the round of a loop alone. The handle operand has no such exception on
+main either, so the view has none.
+
+**Rejected though it runs clean** (each is rejected for the handle operand
+on main as well): a `push` to the list that holds the handle; a lambda
+bound to a `val`, or any function value, given beside a view read through
+a global, whatever it does; in strict mode a function that gives such a
+view through a global beside its own function parameter; another place
+behind a reference that holds a handle of the same type; a map `get` that
+lends, with the handle in a field of the value; the receiver of the call
+being the handle the view is read through.
+
+**The compiled code is unchanged.** A handle operand is kept by the
+compiled code for the operation in every mode (manual 6.9.7, "Operands
+kept in compiled code"); the handle a view operand was read through is
+not, so a function the checker does not check still reads freed memory
+here, as for every other rule of a view (#2228). Keeping it is a question
+of code generation, raised on the issue.
+
+**Tests.** `tests/compile_fail/borrow/view_read_by_handle_repointed_*.iron`
+(39 programs, in `borrow_view_read_memcheck.sh` with the others: each is
+E0377 and nothing else in the three modes, and without the hint builds and
+reads freed memory; main accepts all 39 with `--borrow-check=strict`). The
+matrix, by the place that keeps the handle and what changes it:
+
+| the place | pointed elsewhere | around it replaced | list or element removed | by a method of the holder |
+|---|---|---|---|---|
+| a global | `global_assigned` (and `_in_lambda`, `_by_callee`, `_by_callee_of_callee`, `_handed_on`, `_later_operand`, `_index_operand`) | | | |
+| a field of a global object | `global_field_assigned` (and `_in_lambda`, `_by_callee`, `_later_operand`, `_interface`), `lent_while_parameter_runs` | `global_field_object_replaced` | `element_of_object_popped` | `method_of_holder` |
+| a field behind a local handle | | | | `local_holder_method`, `local_holder_method_bound` |
+| a field behind a global handle | `global_holder_assigned` | | | `global_holder_method` |
+| an element of a list | `element_replaced`, `element_added_and_replaced` | | `element_cleared`, `element_popped`, `element_behind_handle_cleared` | |
+| behind two handles | `inner_handle_assigned` | `outer_handle_assigned` | | |
+| an element of a view parameter | `element_of_view_parameter`, `_field` | | `element_of_view_parameter_given` | |
+| a `shared [T]` | `shared_list_global`, `shared_list_field` | | | |
+
+and by the view: `bytes_global`, `bytes_field`, `bytes_through_function`,
+`slice`, `slice_through_function`, `view_mut`, `list_through_function`.
+`borrow_accept/view_handle_repointed_near_misses.iron` holds what stays
+accepted and runs clean. The generated area `viewrepoint`
+(`prog_fuzz_borrow_viewrepoint`, seeds 1 to 300) draws seven places, the
+changes of each, six routes, four views and five near misses: 174 breaks,
+each E0377 and each a read of freed memory when built without the
+checker, and 126 near misses that are accepted and run clean. The compiler
+before the rule accepts all 174.
+
+**In the repository.** Over the 7,360 `.iron` files of `tests/` and
+`examples/` no verdict differs from main's in any of the three modes but
+for the 39 new fixtures, and the generated C of every accepted program is
+the same.
 
 ### A clash of a closure that runs later (#2667)
 

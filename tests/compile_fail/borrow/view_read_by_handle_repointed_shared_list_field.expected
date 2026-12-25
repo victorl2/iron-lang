@@ -1,0 +1,1 @@
+error[E0377]: a view read through `gw.lines` is given to this call, which changes `gw.lines` while the view is in use

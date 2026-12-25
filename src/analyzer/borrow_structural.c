@@ -740,6 +740,15 @@ const Iron_Node *iron_borrow_view_origin(const Iron_Node *e) {
     return origin;
 }
 
+/* The same with the bytes of a String or a builder and the spare room of
+ * a list followed to what they are taken of (#2674). */
+const Iron_Node *iron_borrow_view_source(const Iron_Node *e) {
+    PickScope scope = picks_off();
+    const Iron_Node *origin = view_origin_of(e, true, NULL);
+    picks_on(scope);
+    return origin;
+}
+
 /* The list or the array a view-typed expression is a view of, when B3 can
  * name it: view_origin(), which must be a list or an array (not a String),
  * or a view parameter, which is a view of a list of the caller's that this

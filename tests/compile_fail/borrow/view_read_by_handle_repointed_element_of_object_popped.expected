@@ -1,0 +1,1 @@
+error[E0377]: a view read through `gbox[..].lib.b` is given to this call, which changes `gbox[..].lib.b` while the view is in use

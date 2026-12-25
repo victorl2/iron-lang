@@ -1,0 +1,23 @@
+-- B3 (#2674): a view written as an operand, of a list or a String behind a
+-- `shared` handle, is read after the place the handle was read out of was
+-- changed: the object ends under the view.
+-- Here the function that holds the view assigns the field of the global
+-- itself.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var title: String
+    init() { self.items = [name(30), name(31)]  self.title = name(7) }
+    func flush(f: func() -> Void) { val v = self.items.view()  f()  println(v[1].upper()) }
+}
+object Lib { var b: shared Book
+    init(b: shared Book) { self.b = b } }
+var glib: Lib = Lib(shared Book())
+func self_changes(v: View[String]) {
+    glib.b = shared Book()
+    println(v[1].upper())
+}
+//iron:borrow
+func main() {
+    self_changes(glib.b.items.view())
+}

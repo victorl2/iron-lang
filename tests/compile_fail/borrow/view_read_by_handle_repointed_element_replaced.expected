@@ -1,0 +1,1 @@
+error[E0377]: a view read through `gbs[..]` is given to this call, which changes `gbs[..]` while the view is in use

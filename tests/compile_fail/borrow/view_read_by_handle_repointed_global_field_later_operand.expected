@@ -1,0 +1,1 @@
+error[E0377]: a view read through `glib.b` is taken for this call, and `glib.b` is changed by a later operand before the call uses the view

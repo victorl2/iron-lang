@@ -6927,6 +6927,22 @@ The rule in full:
   growable list or of a map, the payload of an optional, a place behind a
   handle. A variable or a field of a variable does not move: `p.bump(f(p))`
   and `xs.push(f(xs))` are accepted, and the method runs on what `f` left.
+<!-- unreleased -->- *A view written as an operand* of a list, an array or a `String` that
+  lies behind a `shared` handle (`show(lib.b.items.view(), f)`,
+  `gx.title.bytes()`, a slice of such a view, a view a function makes of
+  one) puts the handle it was read through in use by value, as if the
+  handle were the operand. A view retains nothing: the object lives only
+  while the place the handle was read out of keeps it. A later operand,
+  the function called or a function it runs that gives that place another
+  handle, replaces a value around it or removes the element that holds it
+  is rejected (`E0377`). A handle that is an element of a view the
+  function was given lies in a list the function cannot name: any place
+  a reference or a global reaches that can hold such a handle counts as
+  that list. A handle that is the result of a call is kept by the
+  statement, and so is the copy a map hands out. To keep the object for the call, bind the
+  handle to a `val` and take the view through that (`val h = lib.b`,
+  `show(h.items.view(), f)`). The compiled code does not keep such a
+  handle: this operand is the checker's alone.<!-- /unreleased -->
 - *A later operand changes a place* when evaluating it assigns the place or
   a place it is part of, adds to, removes from or replaces a list, a map or
   a set that holds it, or calls a function that does, directly or through

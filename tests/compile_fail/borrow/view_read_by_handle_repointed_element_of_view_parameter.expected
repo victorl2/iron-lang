@@ -1,0 +1,1 @@
+error[E0377]: a view read through `v[..]` is given to this call, which changes `v[..]` while the view is in use

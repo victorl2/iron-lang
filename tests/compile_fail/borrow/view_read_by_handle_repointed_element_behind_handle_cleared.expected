@@ -1,0 +1,1 @@
+error[E0377]: a view read through `gshelf.books[..]` is given to this call, which changes `gshelf.books[..]` while the view is in use

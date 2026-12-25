@@ -1,0 +1,1 @@
+error[E0377]: `glib.b` is in use by `lendfield` while it runs the function it is given, and the function changes it

@@ -1,0 +1,1 @@
+error[E0377]: a view read through `gx` is given to this call, which changes `gx` while the view is in use

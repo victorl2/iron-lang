@@ -74,6 +74,11 @@
 #   borrow_accept/view_handle_origin_near_misses.iron   the same for a
 #       second handle whose origin is the result of a call, a `var` that
 #       was assigned, a tuple pattern or the parameter of a lambda (#2665).
+#   borrow_accept/view_handle_repointed_near_misses.iron   the same for a
+#       view written as an operand whose handle is pointed elsewhere while
+#       the view is in use (#2674, view_read_by_handle_repointed_*): another
+#       place is changed, or a `val`, a receiver or a temporary keeps the
+#       object.
 #   borrow_view_read_gaps/*.iron   what the rule does not follow: accepted
 #       with strict, and the program reads freed memory. When one comes to
 #       be rejected this fails: move the fixture to compile_fail/borrow.
@@ -140,7 +145,7 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
 done
 [ "${kept_round}" -eq 1 ] || fail "${kept_round} fixtures kept by the round of a loop over a view, expected 1"
 [ "${stopped_builder}" -eq 5 ] || fail "${stopped_builder} fixtures stopped at the push to a lent builder, expected 5"
-[ "${called}" -ge 455 ] || fail "only ${called} fixtures of a view read after a call"
+[ "${called}" -ge 490 ] || fail "only ${called} fixtures of a view read after a call"
 [ "${every}" -ge 1 ] || fail "no fixture of a view read after a call is an error of every build (#2840)"
 
 # The same rule on every build (#2840): a view of a global, of a part of
@@ -235,7 +240,8 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_lambda_places_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_closure_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_handle_origin_near_misses.iron" \
-         "${TESTS}/integration/borrow_accept/view_global_call_near_misses.iron"; do
+         "${TESTS}/integration/borrow_accept/view_global_call_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_handle_repointed_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
