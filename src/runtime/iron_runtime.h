@@ -3358,6 +3358,14 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
  * owns its default. lend is get for a value
  * that holds a nocopy part: the table keeps it, and the caller reads it in
  * place for the rest of the expression (#1313).
+ *
+ * A table that is lent by value is pinned by `st` (emit_lent_value, and
+ * `_pin` for a map whose value a getter lends). Every operation that
+ * changes the table looks at that pin first, of a map and of a set alike
+ * (put, add, remove, clear, take): the operation that was lent the table
+ * reads a copy of the header, and a change that moves nothing still
+ * leaves that copy a length that no longer says what the arrays hold
+ * (#2862).
  */
 #define IRON_HSLOT_EMPTY   0
 #define IRON_HSLOT_FULL    1
@@ -3551,6 +3559,7 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         s->items = ni; s->st = ns; s->cap = ncap; s->used = s->count; \
     } \
     IRON_HT_FN bool NAME##_add(NAME *s, T item) { \
+        IRON_LIST_PIN_CHECK(s->st); \
         if (NAME##_find(s, &item) >= 0) { NAME##_kdrop(&item); return false; } \
         if ((s->used + 1) * 10 > s->cap * 7) NAME##_rehash(s, s->cap ? s->cap * 2 : 8); \
         uint64_t mask = (uint64_t)s->cap - 1; \
@@ -3563,6 +3572,7 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         return NAME##_find(s, &item) >= 0; \
     } \
     IRON_HT_FN bool NAME##_remove(NAME *s, T item) { \
+        IRON_LIST_PIN_CHECK(s->st); \
         int64_t at = NAME##_find(s, &item); \
         if (at < 0) return false; \
         T k = s->items[at]; s->st[at] = IRON_HSLOT_DELETED; s->count--; \
@@ -3570,6 +3580,7 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
     } \
     IRON_HT_FN int64_t NAME##_len(const NAME *s) { return s->count; } \
     IRON_HT_FN void NAME##_clear(NAME *s) { \
+        IRON_LIST_PIN_CHECK(s->st); \
         NAME w = *s; iron_mem_set(s, 0, sizeof *s); \
         for (int64_t i = 0; i < w.cap; i++) \
             if (w.st[i] == IRON_HSLOT_FULL) NAME##_kdrop(&w.items[i]); \
@@ -3595,7 +3606,7 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         if (NAME##_copy_runs) iron_list_iter_unpin(from.st); \
         return dst; \
     } \
-    IRON_HT_FN NAME NAME##_take(NAME *src) { NAME out = *src; iron_mem_set(src, 0, sizeof *src); return out; }
+    IRON_HT_FN NAME NAME##_take(NAME *src) { IRON_LIST_PIN_CHECK(src->st); NAME out = *src; iron_mem_set(src, 0, sizeof *src); return out; }
 
 /* ── Pre-instantiated common collection struct typedefs ──────────────────────
  * The codegen emits its own struct typedefs in the generated C output.
