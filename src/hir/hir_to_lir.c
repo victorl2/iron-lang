@@ -10669,6 +10669,7 @@ static IronHIR_Expr *try_stmt_root(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
  * through fields, elements and conversions. A binding with a value of its
  * own (`val y = x`) owns what a view of it points into. */
 static bool view_keep_source_type(const Iron_Type *t);
+static bool view_keep_builder_receiver(const IronHIR_Expr *call);
 static struct ViewRound *view_keep_round_of(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     if (ctx->view_rounds_open == 0 || !ctx->view_keep_rounds) return NULL;
     for (int guard = 0; e && guard < 256; guard++) {
@@ -10693,7 +10694,7 @@ static struct ViewRound *view_keep_round_of(HIR_to_LIR_Ctx *ctx, const IronHIR_E
             if (e->kind == IRON_HIR_EXPR_METHOD_CALL) {
                 const IronHIR_Expr *o = e->method_call.object;
                 if (o && o->type && (view_keep_source_type(o->type) || o->type->kind == IRON_TYPE_VIEW ||
-                                     o->type->kind == IRON_TYPE_ARRAY)) {
+                                     o->type->kind == IRON_TYPE_ARRAY || view_keep_builder_receiver(e))) {
                     from = o;
                     n++;
                 }
@@ -10773,6 +10774,16 @@ static bool view_keep_source_type(const Iron_Type *t) {
     return t && (t->kind == IRON_TYPE_STRING || type_is_owned_list(t));
 }
 
+/* A builder is a source as the receiver of the method that makes a view
+ * of its buffer (`x.out.bytes()`, #2883): adding to it moves that buffer
+ * and finish() gives it away. As an argument it is none: no function
+ * returns a view of a builder parameter (E0369), so `f(x.out, x.tag)`
+ * returns a view of the String. */
+static bool view_keep_builder_receiver(const IronHIR_Expr *call) {
+    const IronHIR_Expr *o = call && call->kind == IRON_HIR_EXPR_METHOD_CALL ? call->method_call.object : NULL;
+    return o && o->type && o->type->kind == IRON_TYPE_OBJECT && type_is_builder(o->type);
+}
+
 /* `expr` was lowered to `result`. Where it is a call that makes a view of
  * a String or a list in the variable of a round, the keep goes in before
  * the call instruction, on the value the call is given. */
@@ -10782,7 +10793,8 @@ static void view_keep_note(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr, IronLIR_Valu
     struct ViewRound *round = NULL;
     if (expr->kind == IRON_HIR_EXPR_METHOD_CALL) {
         IronHIR_Expr *o = expr->method_call.object;
-        if (o && view_keep_source_type(o->type)) round = view_keep_round_of(ctx, o);
+        if (o && (view_keep_source_type(o->type) || view_keep_builder_receiver(expr)))
+            round = view_keep_round_of(ctx, o);
         for (int i = 0; !round && i < expr->method_call.arg_count; i++) {
             IronHIR_Expr *a = expr->method_call.args[i];
             if (a && view_keep_source_type(a->type)) round = view_keep_round_of(ctx, a);
@@ -10802,13 +10814,19 @@ static void view_keep_note(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr, IronLIR_Valu
     IronLIR_Block *at = NULL;
     int pos = -1;
     IronLIR_ValueId given = IRON_LIR_VALUE_INVALID;
+    bool of_builder = view_keep_builder_receiver(expr);
     if (call && call->kind == IRON_LIR_CALL) {
         int sources = 0;
         for (int i = 0; i < call->call.arg_count; i++) {
             IronLIR_ValueId a = call->call.args[i];
             IronLIR_Instr *ai = a != IRON_LIR_VALUE_INVALID && (ptrdiff_t)a < arrlen(fn->value_table)
                               ? fn->value_table[a] : NULL;
-            if (ai && view_keep_source_type(ai->type)) { given = a; sources++; }
+            if (ai && (view_keep_source_type(ai->type) ||
+                       (of_builder && ai->type && ai->type->kind == IRON_TYPE_OBJECT &&
+                        type_is_builder(ai->type)))) {
+                given = a;
+                sources++;
+            }
         }
         if (sources != 1) given = IRON_LIR_VALUE_INVALID;
         for (int b = fn->block_count - 1; given != IRON_LIR_VALUE_INVALID && b >= 0 && !at; b--) {

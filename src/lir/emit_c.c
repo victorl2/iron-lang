@@ -9393,6 +9393,22 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 bool text = vt && vt->kind == IRON_TYPE_STRING;
                 bool list = vt && vt->kind == IRON_TYPE_ARRAY && vt->array.size < 0 &&
                             !vt->array.is_bounded;
+                /* A builder is the address of its buffer (#2883): that
+                 * buffer is pinned, as the round of a loop over objects
+                 * pins it (emit_lent_stmt, #2539). */
+                bool builder = vt && vt->kind == IRON_TYPE_OBJECT && vt->object.decl &&
+                               vt->object.decl->is_nocopy && vt->object.decl->name &&
+                               !vt->object.elem &&
+                               strcmp(vt->object.decl->name, "StringBuilder") == 0;
+                if (builder) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "iron_view_keep_list(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", (const void *)(uintptr_t)(");
+                    emit_receiver_addr(sb, fn, ctx, kv, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ")->data);\n");
+                    break;
+                }
                 if (!text && !list) {
                     /* A keep that silently does nothing is a read of freed
                      * memory: the build fails here. */

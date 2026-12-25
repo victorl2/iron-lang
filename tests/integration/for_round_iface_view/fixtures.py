@@ -683,3 +683,281 @@ func main() {
     println(xs[1].label())
 }
 ''')
+
+# The bytes of a StringBuilder in the variable (#2883): the keep pins the
+# buffer of the builder.
+BUILDERS = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func retag(n: Int)
+    func seal()
+    func sweep()
+}
+object Inner {
+    var sb: StringBuilder
+    init(s: Int) {
+        self.sb = StringBuilder()
+        self.sb.push_str(name(s))
+    }
+}
+// Lies in the interface value.
+object Dot impl Shape {
+    var sb: StringBuilder
+    var tag: String
+    init(s: Int) {
+        self.sb = StringBuilder()
+        self.sb.push_str(name(s))
+        self.tag = ""
+    }
+    readonly func label() -> String { return "dot {self.sb.len()} {self.tag.len()}" }
+    func retag(n: Int) {
+        for k in range(20) { self.sb.push_str(name(n)) }
+    }
+    func seal() { self.tag = self.sb.finish() }
+    func sweep() {SWEEP_DOT
+    }
+}
+// Kept in the column of its implementor.
+object Slab impl Shape {
+    var sb: StringBuilder
+    var sbs: [StringBuilder]
+    var pair: [StringBuilder; 2]
+    var inn: Inner
+    var tag: String
+    var a: Int
+    var b: Int
+    var c: Int
+    init(s: Int) {
+        self.sb = StringBuilder()
+        self.sb.push_str(name(s))
+        self.sbs = []
+        self.sbs.push(StringBuilder())
+        self.sbs[0].push_str(name(s + 10))
+        self.pair = [StringBuilder(), StringBuilder()]
+        self.pair[1].push_str(name(s + 20))
+        self.inn = Inner(s + 30)
+        self.tag = ""
+        self.a = s
+        self.b = 0
+        self.c = 0
+    }
+    readonly func label() -> String { return "slab {self.sb.len()} {self.tag.len()}" }
+    func retag(n: Int) {
+        for k in range(20) {
+            self.sb.push_str(name(n))
+            self.sbs[0].push_str(name(n))
+            self.pair[1].push_str(name(n))
+            self.inn.sb.push_str(name(n))
+        }
+    }
+    func seal() { self.tag = self.sb.finish() }
+    func sweep() {SWEEP_SLAB
+    }
+}
+var xs: [Shape] = [FIRST, SECOND]
+func touch(n: Int) {
+    for i in range(xs.len()) { xs[i].retag(n + i) }
+}
+func seal_all() {
+    for i in range(xs.len()) { xs[i].seal() }
+}
+var fs: [func(Int) -> Void] = [touch]
+func total(v: View[UInt8]) -> Int {
+    var t = 0
+    for c in v { t += Int(c) }
+    return t
+}
+func show() {
+    for i in range(xs.len()) { println(xs[i].label()) }
+}
+'''
+def builder(d, name, head, body, first='Dot(1)', second='Slab(2)', sweep_dot='', sweep_slab=''):
+    src = '\n'.join('// ' + l for l in textwrap.dedent(head).strip().split('\n')) + '\n' + \
+          BUILDERS.replace('SWEEP_DOT', sweep_dot).replace('SWEEP_SLAB', sweep_slab) \
+                  .replace('FIRST', first).replace('SECOND', second) + \
+          'func main() {' + ind(body, 4) + '\n}\n'
+    open(os.path.join(root, d, name + '.iron'), 'w').write(src)
+
+open(os.path.join(root, S, 'builder_issue_as_filed.iron'), 'w').write('''// #2883 as it was filed: the bytes of a StringBuilder of the `for` variable
+// are read after a function the round calls added to the builder, which
+// moved its buffer. The program stops at the pin of the view's keep.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    func retag(n: Int)
+}
+object Dot impl Shape {
+    var sb: StringBuilder
+    init(s: Int) { self.sb = StringBuilder()  self.sb.push_str(name(s)) }
+    func retag(n: Int) { for k in range(20) { self.sb.push_str(name(n)) } }
+}
+object Slab impl Shape {
+    var n: Int
+    init(s: Int) { self.n = s }
+    func retag(n: Int) { self.n = n }
+}
+var xs: [Shape] = [Dot(1), Slab(2)]
+func touch(n: Int) { for i in range(xs.len()) { xs[i].retag(n) } }
+func main() {
+    for x in xs {
+        if x is Dot {
+            val b = x.sb.bytes()
+            touch(100)
+            println(b.to_string())
+        }
+    }
+}
+''')
+builder(S, 'builder_grows_by_function_large', '''
+    The bytes of the builder of an implementor kept in its column are read
+    after a function the round calls added to the builder.''', '''
+    for x in xs {
+        if x is Slab {
+            val b = x.sb.bytes()
+            touch(100)
+            println(b.to_string())
+        }
+    }
+    show()''')
+builder(S, 'builder_grows_by_function_value', '''
+    The same with the change made by a function value read out of a list,
+    and the view made through the binding of an arm of a type match.''', '''
+    for x in xs {
+        match x {
+            Dot(d) -> {
+                val b = d.sb.bytes()
+                fs[0](100)
+                println(b.to_string())
+            }
+            Slab(s) -> {}
+        }
+    }
+    show()''')
+bsw = lambda t, chg: ind(f'''
+    for x in xs {{
+        if x is {t} {{
+            val b = x.sb.bytes()
+            {chg}
+            println(b.to_string())
+        }}
+    }}''', 8)
+builder(S, 'builder_grows_under_method_small', '''
+    The round runs under a method of its element, which adds to the
+    builder under the view, for an implementor that lies in the interface
+    value.''', '''
+    xs[0].sweep()
+    show()''', sweep_dot=bsw('Dot', 'self.retag(100)'))
+builder(S, 'builder_grows_under_method_large', '''
+    The same for an implementor kept in its column, the builder added to
+    by a statement of the method itself.''', '''
+    xs[1].sweep()
+    show()''', sweep_slab=bsw('Slab', 'for k in range(20) { self.sb.push_str(name(k)) }'))
+builder(S, 'builder_finished_under_view', '''
+    finish() gives the buffer of the builder to a String under the view
+    of its bytes.''', '''
+    for x in xs {
+        if x is Dot {
+            val b = x.sb.bytes()
+            seal_all()
+            println(b.to_string())
+        }
+    }
+    show()''')
+builder(S, 'builder_in_list_of_variable', '''
+    The builder is an element of a list in the variable.''', '''
+    for x in xs {
+        if x is Slab {
+            val b = x.sbs[0].bytes()
+            touch(100)
+            println(b.to_string())
+        }
+    }
+    show()''')
+builder(S, 'builder_in_array_of_variable', '''
+    The builder is an element of an array of fixed size in the variable,
+    and the view is a slice of its bytes.''', '''
+    for x in xs {
+        if x is Slab {
+            val b = x.pair[1].bytes().slice(0, 4)
+            touch(100)
+            println(b.to_string())
+        }
+    }
+    show()''')
+builder(S, 'builder_in_object_of_variable', '''
+    The builder is a field of an object in the variable.''', '''
+    for x in xs {
+        if x is Slab {
+            val b = x.inn.sb.bytes()
+            touch(100)
+            println(b.to_string())
+        }
+    }
+    show()''')
+builder(S, 'builder_inner_loop_over_bytes', '''
+    The bytes of the builder are the header of an inner loop whose round
+    calls a function that adds to the builder.''', '''
+    for x in xs {
+        if x is Dot {
+            for c in x.sb.bytes() {
+                if c == 110 { touch(100) }
+                print("{c} ")
+            }
+            println("")
+        }
+    }
+    show()''')
+builder(K, 'runs_builder_bytes_read_before_change', '''
+    The builder is changed after the last read of its bytes (a view that
+    is read and then left, a view given to a function, a view read in a
+    condition), by a function that adds to it and by finish(): every
+    mode accepts it and the keep ends where the view is last read, so
+    nothing stops.''', '''
+    for x in xs {
+        match x {
+            Dot(d) -> {
+                val b = d.sb.bytes()
+                println(b.to_string())
+                touch(100)
+            }
+            Slab(s) -> {
+                val p = s.pair[1].bytes()
+                println("{total(p)}")
+                println("{s.sbs[0].bytes().len()} {s.inn.sb.bytes().len()}")
+                if total(s.sb.bytes()) > 0 { seal_all() }
+            }
+        }
+    }
+    show()''')
+open(os.path.join(root, K, 'kept_function_given_builder_and_string.iron'), 'w').write('''// A function that returns a view of its String parameter is given a
+// StringBuilder of the variable beside the String: the builder is no
+// source of the view (no function returns a view of a builder, E0369), the
+// String is kept, and the view reads the text it was made of after a
+// function replaced the String and added to the builder (#2883).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    func retag(n: Int)
+}
+object Dot impl Shape {
+    var sb: StringBuilder
+    var tag: String
+    init(s: Int) { self.tag = name(s + 5)  self.sb = StringBuilder()  self.sb.push_str(name(s)) }
+    func retag(n: Int) { self.tag = name(n)  for k in range(20) { self.sb.push_str(name(n)) } }
+}
+object Slab impl Shape {
+    var n: Int
+    init(s: Int) { self.n = s }
+    func retag(n: Int) { self.n = n }
+}
+var xs: [Shape] = [Dot(1), Slab(2)]
+func touch(n: Int) { for i in range(xs.len()) { xs[i].retag(n) } }
+func pick(sb: StringBuilder, s: String) -> View[UInt8] { if sb.len() > 100000 { return s.bytes().slice(0, 1) }  return s.bytes() }
+func main() {
+    for x in xs {
+        if x is Dot {
+            val b = pick(x.sb, x.tag)
+            touch(100)
+            println(b.to_string())
+        }
+    }
+}
+''')

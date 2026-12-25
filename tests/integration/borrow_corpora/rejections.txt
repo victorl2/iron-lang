@@ -170,6 +170,7 @@ tests/integration/for_round_iface_view/kept_bytes_under_method.iron | E0377 | co
 tests/integration/for_round_iface_view/kept_element_assigned_under_view.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_fixed_array_of_interfaces.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_fixed_array_one_owner.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_view/kept_function_given_builder_and_string.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_function_returns_view.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_inner_loop_over_bytes.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_issue_as_filed.iron | E0377 | correct-rejection
@@ -179,6 +180,15 @@ tests/integration/for_round_iface_view/kept_several_views_alive.iron | E0377 | c
 tests/integration/for_round_iface_view/kept_slice_of_bytes.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_view_made_after_change.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_ways_out_of_the_round.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_view_stops/builder_finished_under_view.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_view_stops/builder_grows_by_function_large.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_view_stops/builder_grows_by_function_value.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_view_stops/builder_grows_under_method_large.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_view_stops/builder_grows_under_method_small.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_view_stops/builder_in_array_of_variable.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_view_stops/builder_in_object_of_variable.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_view_stops/builder_inner_loop_over_bytes.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_view_stops/builder_issue_as_filed.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view_stops/list_given_to_function_that_returns_view.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view_stops/list_grows_by_function_value.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view_stops/list_grows_under_method_large.iron | E0377 | correct-rejection

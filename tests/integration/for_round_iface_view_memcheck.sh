@@ -27,6 +27,10 @@
 #       read after the list was replaced or grew out of its buffer: the
 #       program stops at the pin of the keep, without a memory error. A
 #       default build accepts each or rejects it with E0377 alone (#2840).
+#   for_round_iface_view_stops/builder_*.iron   the bytes of a
+#       StringBuilder in the variable are read after the builder grew out
+#       of its buffer or was finished (#2883): the program stops at the pin
+#       of the keep, with the panic of a builder (#2539).
 # fixtures.py in for_round_iface_view writes the programs.
 # Usage: for_round_iface_view_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
@@ -97,10 +101,11 @@ for f in "${TESTS}"/integration/for_round_iface_view/*.iron; do
     esac
 done
 [ "${kept}" -ge 17 ] || fail "only ${kept} kept fixtures found"
-[ "${runs}" -ge 2 ] || fail "only ${runs} runs fixtures found"
+[ "${runs}" -ge 3 ] || fail "only ${runs} runs fixtures found"
 [ "${quiet}" -ge 1 ] || fail "only ${quiet} quiet fixtures found"
 
 stops=0
+builders=0
 for f in "${TESTS}"/integration/for_round_iface_view_stops/*.iron; do
     name="stop_$(basename "${f}" .iron)"
     default_check "${f}"
@@ -114,13 +119,19 @@ for f in "${TESTS}"/integration/for_round_iface_view_stops/*.iron; do
         valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
         rc=$?
         [ "${rc}" -ne 0 ] && [ "${rc}" -ne 77 ] || { cat "${work}/${name}.vg"; fail "not stopped (${flavor:-default}, exit ${rc}): ${f}"; }
-        grep -q 'list changed while a pointer to one of its elements is in use' "${work}/${name}.vg" ||
+        pin='list changed while a pointer to one of its elements is in use'
+        case "${name}" in
+            stop_builder_*) pin='StringBuilder changed while a for loop is reading the element it is in'
+                            [ "${flavor}" != "" ] || builders=$((builders + 1)) ;;
+        esac
+        grep -q "${pin}" "${work}/${name}.vg" ||
             { cat "${work}/${name}.vg"; fail "not stopped by the pin (${flavor:-default}): ${f}"; }
         grep -qE 'Invalid (read|write|free)' "${work}/${name}.vg" &&
             { cat "${work}/${name}.vg"; fail "memory error before the stop (${flavor:-default}): ${f}"; }
     done
     stops=$((stops + 1))
 done
-[ "${stops}" -ge 8 ] || fail "only ${stops} stop fixtures found"
+[ "${stops}" -ge 18 ] || fail "only ${stops} stop fixtures found"
+[ "${builders}" -ge 10 ] || fail "only ${builders} stop fixtures with a builder found"
 
-echo "for_round_iface_view_memcheck OK (${kept} views of a String read the text they were made of, ${runs} end their keep at the last read, ${quiet} keep nothing, in four builds; ${stops} stopped by the pin; ${every} of them rejected on every build)"
+echo "for_round_iface_view_memcheck OK (${kept} views of a String read the text they were made of, ${runs} end their keep at the last read, ${quiet} keep nothing, in four builds; ${stops} stopped by the pin, ${builders} of them by that of a builder; ${every} of them rejected on every build)"
