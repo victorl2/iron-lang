@@ -780,6 +780,30 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         m, ms[f].name, m, ms[f].name);
     SOA("}\n");
 
+    /* Does the element at index i lie inside bytes an operation reads a
+     * copy of (iron_lent_copy_holds, #2391)? An element kept in columns is
+     * its members, each in its own column: it lies inside such bytes when
+     * every member does (#2938). `@_lent_holds` asks for the receiver of a
+     * method, which is the element where it lies or a reference to a row. */
+    SOA("static inline bool @_lent_holds_at(@ self, int64_t i) {\n"
+        "  if (!self.soa) return iron_lent_copy_holds((const void *)&self.items[i], sizeof($));\n");
+    EACH iron_strbuf_appendf(sb,
+        "  if (!iron_lent_copy_holds((const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s))) return false;\n",
+        m, ms[f].name, m, ms[f].name);
+    iron_strbuf_appendf(sb, "  return %s;\n}\n", n > 0 ? "true" : "false");
+    SOA("static inline bool @_lent_holds(const $ *p) { IronRowRef r; "
+        "return iron_row_find(p, &r) ? @_lent_holds_at(*(const @ *)r.list, r.index) "
+        ": iron_lent_copy_holds((const void *)p, sizeof($)); }\n");
+    /* Are bytes of an object declared `nocopy` that an operation reads a
+     * copy of in the element at index i, which is about to be replaced
+     * (iron_lent_copy_replaced, #2420)? In any of its members. */
+    SOA("static inline bool @_lent_replaced_at(@ self, int64_t i) {\n"
+        "  if (!self.soa) return iron_lent_copy_replaced((const void *)&self.items[i], sizeof($));\n");
+    EACH iron_strbuf_appendf(sb,
+        "  if (iron_lent_copy_replaced((const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s))) return true;\n",
+        m, ms[f].name, m, ms[f].name);
+    SOA("  return false;\n}\n");
+
     /* Project a place lent as a whole row back into the physical columns. */
     SOA("static inline $ @_read_ref($ *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"

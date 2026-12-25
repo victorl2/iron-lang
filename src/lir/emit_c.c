@@ -6168,6 +6168,75 @@ static bool emit_type_declared_nocopy(const Iron_Type *t) {
     return strcmp(n, "FileHandle") != 0;
 }
 
+/* The record of an object converted to an interface at the call (#2572)
+ * that is the element `col_el` reads of a list that may be kept in
+ * columns (#2938). A list in rows keeps the element at one address, and
+ * the record is the one any place has. In columns each member of the
+ * element lies in its own column: the objects declared `nocopy` in a
+ * member are recorded there, and an element that is itself declared
+ * `nocopy` is recorded as its members. The list does not grow or lose
+ * elements meanwhile (its pin), so the columns stay where they are. */
+static void emit_converted_row_record(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                                      IronLIR_Instr *col_el, Iron_Type *gt, IronLIR_ValueId key,
+                                      int ind) {
+    if (!gt || gt->kind != IRON_TYPE_OBJECT || !gt->object.decl) return;
+    struct Iron_ObjectDecl *od = gt->object.decl;
+    const char *gtc = emit_type_to_c(gt, ctx);
+    bool single = emit_type_lent_single(ctx, gt), listed = emit_type_lent_listed(ctx, gt);
+    Iron_StrBuf rows = iron_strbuf_create(256), cols = iron_strbuf_create(256);
+    if (single) {
+        emit_copy_guard_value(ctx, &rows, gt, "(*_gp)", "_gk");
+        if (rows.len > 0)
+            iron_strbuf_appendf(&rows, "        iron_lent_copy_guard_place(_gk, (const void *)_gp, sizeof(*_gp));\n");
+        if (od->extends_name) {
+            /* (the fields of the parent lie in one member, whose type
+             * this walk does not have) */
+            iron_strbuf_appendf(&cols, "#error \"converted element in columns with a parent type\"\n");
+        }
+        for (int i = 0; i < od->field_count; i++) {
+            Iron_Field *f = (Iron_Field *)od->fields[i];
+            Iron_Type *ft = !f ? NULL : f->resolved_type ? f->resolved_type : f->field_type_cached;
+            if (!ft || !f->name) continue;
+            Iron_StrBuf walk = iron_strbuf_create(128);
+            if (od->is_nocopy)
+                iron_strbuf_appendf(&walk, "        iron_lent_copy_guard_object(_gk, (const void *)_gp, sizeof(*_gp));\n");
+            else
+                emit_copy_guard_value(ctx, &walk, ft, "(*_gp)", "_gk");
+            if (walk.len > 0)
+                iron_strbuf_appendf(&cols,
+                    "      { __typeof__(((%s *)0)->%s) *_gp = Iron_List_%s_field_%s(_gl, _gi);\n%s"
+                    "        iron_lent_copy_guard_place(_gk, (const void *)_gp, sizeof(*_gp)); }\n",
+                    gtc, emit_c_user_identifier(f->name, ctx->arena), gtc,
+                    emit_c_user_identifier(f->name, ctx->arena), iron_strbuf_get(&walk));
+            iron_strbuf_free(&walk);
+        }
+    }
+    /* (A value that owns a list in columns is asked about by the elements
+     * of the list, #2876; in rows its bytes are recorded as anywhere.) */
+    if (listed)
+        iron_strbuf_appendf(&rows, "        iron_lent_copy_guard(_gk, (const void *)_gp, sizeof(*_gp));\n");
+    if (rows.len > 0 || cols.len > 0) {
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "{ const void *_gk = (const void *)");
+        emit_receiver_addr(sb, fn, ctx, key, ctx->current_block_id);
+        iron_strbuf_appendf(sb, "; %s _gl = ", emit_type_to_c(emit_get_value_type(fn, col_el->index.array), ctx));
+        emit_expr_to_buf(sb, col_el->index.array, fn, ctx, ctx->current_block_id, 0);
+        iron_strbuf_appendf(sb, "; int64_t _gi = ");
+        emit_column_index(sb, fn, ctx, col_el, ctx->current_block_id, NULL);
+        iron_strbuf_appendf(sb, ";\n");
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "  if (!_gl.soa) { %s *_gp = &_gl.items[_gi]; (void)_gp;\n%s", gtc, iron_strbuf_get(&rows));
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "  } else {\n%s", iron_strbuf_get(&cols));
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "  }\n");
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "}\n");
+    }
+    iron_strbuf_free(&rows);
+    iron_strbuf_free(&cols);
+}
+
 static void emit_nocopy_change_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                                      IronLIR_ValueId v, bool self_too, int ind) {
     IronLIR_ValueId cur = v;
@@ -9474,10 +9543,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * element as a whole is guarded member by member. */
                 bool whole_row = false;
                 IronLIR_Instr *col_el = emit_lent_guard_columns(ctx, fn, instr->call.args[0], &whole_row);
-                /* (A converted object in columns keeps the guard it has
-                 * without the conversion: #2938.) */
-                if (col_el) converted = false;
-                if (!unkept && !converted) break;
                 if (col_el && unkept) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "if ((");
@@ -9486,7 +9551,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_expr_to_buf(sb, col_el->index.array, fn, ctx, ctx->current_block_id, 0);
                     iron_strbuf_appendf(sb, ").items);\n");
                 }
-                if (col_el && whole_row) {
+                if (col_el && whole_row && unkept) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "%s_lent_guard(",
                                         emit_type_to_c(emit_get_value_type(fn, col_el->index.array), ctx));
@@ -9496,6 +9561,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ", (const void *)");
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
+                }
+                if (col_el && whole_row) {
+                    /* The element itself, converted to an interface at
+                     * the call (#2572, below): the record is made where
+                     * the element lies, which in columns is member by
+                     * member (#2938). */
+                    if (converted)
+                        emit_converted_row_record(sb, fn, ctx, col_el, gt, instr->call.args[1], ind);
                     break;
                 }
                 if (unkept) {
@@ -18279,7 +18352,15 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
             /* The name of the first parameter as the signature wrote it
              * (a debug build names it). */
             const char *self_c = emit_vname(1);
-            iron_strbuf_appendf(sb, "IRON_LENT_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+            /* The receiver may be a reference to a row of a list kept in
+             * columns: the question is asked about the members of the
+             * row where they lie (#2938). */
+            const char *row = column_object(ctx, self_t);
+            if (row)
+                iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                                        "Iron_List_%s_lent_holds(%s)) iron_lent_changed_panic();\n", row, self_c);
+            else
+                iron_strbuf_appendf(sb, "IRON_LENT_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
         } else if (self_t && emit_type_lent_change_listed(ctx, self_t)) {
             /* The same for an implementor of an interface, or an object
              * one holds by value, that is or holds a list, a map, a set

@@ -3437,13 +3437,43 @@ static bool place_in_bounded_vector(const IronHIR_Expr *e) {
     return false;
 }
 
+/* Whether operand `e` is an element of a list laid out in columns, or a
+ * part of one in its bytes (the walk of operand_read_as_copy). */
+static bool operand_in_columns(const IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 256; guard++) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            const IronHIR_Expr *base = e->field_access.object;
+            if (!base || !base->type ||
+                (base->type->kind != IRON_TYPE_OBJECT && base->type->kind != IRON_TYPE_TUPLE))
+                return false;
+            e = base;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
+            if (!at || at->kind != IRON_TYPE_ARRAY) return false;
+            if (at->array.size < 0 && !at->array.is_bounded) return at->array.layout_hint == 1;
+            e = e->index.array;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
 static bool operand_converts(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *ae, const Iron_Type *pt) {
     if (!ae || !ae->type || ctx->no_lent_guard) return false;
     if (!param_converts_object(pt, ae->type)) return false;
     /* What `get` of a map lends and an element of a list in columns have
      * no address to record, and the pin of a list in columns would stop
      * the list where its other elements come and go (#2917). */
-    if (operand_read_as_copy(ae)) return false;
+    if (operand_read_as_copy(ae)) {
+        /* An element of a list in columns that is or holds an object
+         * declared `nocopy` is recorded member by member, each where its
+         * column has it (#2938); the list is pinned for the call, as it
+         * is for the guard of such an element (#2580). A value there that
+         * owns a list is asked about by the elements of that list
+         * (#2876). */
+        return operand_in_columns(ae) && type_holds_declared_nocopy(ae->type, 0);
+    }
     if (type_holds_declared_nocopy(ae->type, 0)) return true;
     /* The elements of a bounded vector take along, where they move, the
      * records of a part nothing keeps and of a held place, which a value
