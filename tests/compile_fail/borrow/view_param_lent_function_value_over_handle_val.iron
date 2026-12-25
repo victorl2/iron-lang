@@ -1,0 +1,34 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- The same with the function value bound to a `val`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+    }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+func rep() { xs[0] = Holder(77) }
+func u(s: Shape, f: func() -> Void) {
+    f()
+    println(s.label().upper())
+}
+object Bag {
+    var hs: [Holder]
+    init() { self.hs = [Holder(1), Holder(2)] }
+}
+func mkf(b: shared Bag) -> func() -> Void { return func() { b.hs[0] = Holder(7) } }
+func walk(v: View[Holder], f: func() -> Void) { u(v[0].shape, f) }
+//iron:borrow
+func main() {
+    val bag = shared Bag()
+    val f = mkf(bag)
+    walk(bag.hs.view(), f)
+}

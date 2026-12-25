@@ -207,6 +207,10 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            callee changes what the view is a view of (#2747). See
            area_viewcall.
 
+  viewlent  a value lent out of an element of a view parameter while the
+           function that lends it makes a change (#2734): the call that
+           gives the view is rejected. See area_viewlent.
+
   viewnames a view of a part of an element read after a function gave the
            element another value, through a view that has no one list to
            name it by (#2427): a `var` view that is assigned, the value of
@@ -12759,7 +12763,162 @@ OWN['viewbeside'] = area_viewbeside
 OWN['viewplaces'] = area_viewplaces
 OWN['viewlambdarun'] = area_viewlambdarun
 OWN['viewclosure'] = area_viewclosure
+def area_viewlent(g):
+    """A value lent out of an element of a view parameter while the
+    function that lends it makes a change (#2734). The rule of the
+    operands in use names a place by its list; the list of a view
+    parameter is the caller's, so the function says to its callers what it
+    holds while it makes which change and the call that gives the view
+    compares the two.
+
+    `value` is what is held: an interface value of the element (`iface`),
+    a list of it (`list`), the element (`elem`), each lent by value to a
+    call, and a String read for a call while a later operand makes the
+    change (`later`). `route` is how the function comes by its view: a
+    `param`, one `handed` on, a `var` copy of it (`varcopy`), a `method`,
+    a function `bound` to a `val`, a function `given` by name to one that
+    calls it with the view it is given, the view parameter of a lambda
+    that is given the view (`lambda`) or called with it (`lambdaval`).
+    `via` is who makes the change: the `callee`, a function it calls
+    (`callee2`), a method called through an interface (`iface`), a
+    function the callee is `given`, an assignment through a second view
+    parameter (`viewmut`); the last two where the route can carry a second
+    argument. `change`: the element is `replace`d, the `part` that is
+    lent is, the list is `clear`ed.
+
+    `g.expect`: `checker` for a break, which a default build accepts and
+    the checker rejects (E0377). An interface value that is lent reads
+    freed memory when the program runs (PF_BORROW_MEMCHECK); the other
+    values are kept or pinned by the generated code and the run is not
+    asked for (`g.stale_only`). `safe` for a near miss, accepted in every
+    mode and clean: a view of the twin of the list (`other`), the twin
+    changed (`twin`), a view of a local list (`local`)."""
+    g.family = 'elemwrite'
+    value = g.pick('iface', 'iface', 'list', 'elem', 'later')
+    route = g.pick('param', 'param', 'handed', 'varcopy', 'method', 'bound', 'given', 'lambda',
+                   'lambdaval')
+    via = g.pick('callee', 'callee', 'callee2', 'iface', 'given', 'viewmut')
+    change = g.pick('replace', 'replace', 'part', 'clear')
+    near = g.pick(None, None, None, None, 'other', 'twin', 'local')
+    carries = route in ('param', 'handed', 'varcopy', 'method')
+    if via in ('given', 'viewmut') and not carries:
+        route = g.pick('param', 'handed', 'varcopy', 'method')
+    if via == 'viewmut':
+        # through a view an element is assigned: nothing else
+        change = 'replace'
+    if near == 'local' and via == 'viewmut':
+        near = 'other'
+
+    top(g, 'func vlname(i: Int) -> String {\n'
+           '    return "name number {i} long enough for the heap"\n}')
+    top(g, 'interface VLShape {\n    readonly func label() -> String\n}')
+    top(g, 'object VLCircle impl VLShape {\n    val tag: String\n'
+           '    readonly func label() -> String {\n        return self.tag\n    }\n}')
+    top(g, 'object VLItem {\n    var shape: VLShape\n    var note: String\n    var items: [String]\n'
+           '    init(i: Int) {\n        self.shape = VLCircle(vlname(i))\n'
+           '        self.note = vlname(i + 10)\n        self.items = [vlname(i + 20), vlname(i + 30)]\n'
+           '    }\n}')
+    top(g, 'var vlsrc: [VLItem] = [VLItem(1), VLItem(2)]')
+    top(g, 'var vltwin: [VLItem] = [VLItem(3), VLItem(4)]')
+    part = {'iface': 'shape = VLCircle(vlname(4))', 'list': 'items = [vlname(5)]',
+            'elem': 'note = vlname(6)', 'later': 'note = vlname(6)'}[value]
+    changes = {'replace': '{R}[0] = VLItem(77)', 'part': '{R}[0].' + part, 'clear': '{R}.clear()'}
+    work = changes[change].replace('{R}', 'vltwin' if near == 'twin' else 'vlsrc')
+    top(g, 'func vlwork() {\n    ' + work + '\n}')
+    xtype, xarg = None, None
+    if via == 'callee':
+        run = work
+    elif via == 'callee2':
+        run = 'vlwork()'
+    elif via == 'iface':
+        top(g, 'interface VLStep {\n    func run() -> Void\n}\n'
+               'object VLSwap impl VLStep {\n    var n: Int\n    init() {\n        self.n = 1\n'
+               '    }\n    func run() -> Void {\n        self.n += 1\n        vlwork()\n    }\n}')
+        top(g, 'var vlstep: VLStep = VLSwap()')
+        run = 'vlstep.run()'
+    elif via == 'given':
+        run, xtype = 'x()', 'func() -> Void'
+        xarg = g.pick('vlwork', 'func() {\n    vlwork()\n}')
+    else:
+        run, xtype = 'x[0] = VLItem(77)', 'ViewMut[VLItem]'
+        xarg = ('vltwin' if near == 'twin' else 'vlsrc') + '.view_mut()'
+    more = f', x: {xtype}' if xtype else ''
+    if value == 'iface':
+        top(g, f'func vluse(s: VLShape{more}) {{\n    {ind(run)}\n    println(s.label().upper())\n}}')
+        call = 'vluse({E}.shape{A})'
+    elif value == 'list':
+        top(g, f'func vluse(l: [String]{more}) {{\n    {ind(run)}\n    println(l[0].upper())\n}}')
+        call = 'vluse({E}.items{A})'
+    elif value == 'elem':
+        top(g, f'func vluse(h: VLItem{more}) {{\n    {ind(run)}\n'
+               '    println(h.shape.label().upper())\n}')
+        call = 'vluse({E}{A})'
+    else:
+        top(g, 'func vllater(' + (f'x: {xtype}' if xtype else '') + ') -> String {\n    '
+               + ind(run) + '\n    return vlname(8)\n}')
+        top(g, 'func vlshow(s: String, t: String) {\n    println("{s} {t}")\n}')
+        call = 'vlshow({E}.note, vllater({A0}))'
+
+    def the_call(v, arg):
+        got = call.replace('{E}', v + '[0]')
+        return got.replace('{A0}', arg or '').replace('{A}', ', ' + arg if arg else '')
+
+    inner = the_call('v', 'x' if xtype else None)
+    vt = 'View[VLItem]'
+    walk = f'func vlwalk(v: {vt}{more}) {{\n    {ind(inner)}\n}}'
+    apply = f'func vlapply(g: func({vt}) -> Void, v: {vt}) {{\n    g(v)\n}}'
+    g.tag('viewlent', value, route, via, change, near or 'breaks')
+    b = Body()
+    if near == 'local':
+        b.line('val vllocal = [VLItem(7), VLItem(8)]')
+    of = {'other': 'vltwin', 'local': 'vllocal'}.get(near, 'vlsrc')
+    take = of + '.view()'
+    extra = (', ' + xarg) if xtype else ''
+    if route == 'param':
+        top(g, walk)
+        b.line(f'vlwalk({take}{extra})')
+    elif route == 'handed':
+        top(g, walk)
+        top(g, f'func vlouter(v: {vt}{more}) {{\n    vlwalk(v.slice(0, 2)' + (', x' if xtype else '')
+               + ')\n}')
+        b.line(f'vlouter({take}{extra})')
+    elif route == 'varcopy':
+        top(g, f'func vlwalk(p: {vt}{more}) {{\n    var v = p\n    v = v.slice(0, 2)\n    '
+               + ind(inner) + '\n}')
+        b.line(f'vlwalk({take}{extra})')
+    elif route == 'method':
+        top(g, 'object VLWalker {\n    val k: Int\n' + f'    func walk(v: {vt}{more}) {{\n        '
+               + ind(inner, 2) + '\n    }\n}')
+        b.line('var vlw = VLWalker(1)')
+        b.line(f'vlw.walk({take}{extra})')
+    elif route == 'bound':
+        top(g, walk)
+        b.line('val vlf = vlwalk')
+        b.line(f'vlf({take})')
+    elif route == 'given':
+        top(g, walk)
+        top(g, apply)
+        b.line(f'vlapply(vlwalk, {take})')
+    elif route == 'lambda':
+        top(g, apply)
+        top(g, f'func vlouter(w: {vt}) {{\n    vlapply(func(v: {vt}) {{\n        ' + ind(inner, 2)
+               + '\n    }, w)\n}')
+        b.line(f'vlouter({take})')
+    else:
+        top(g, f'func vlouter(w: {vt}) {{\n    val l = func(v: {vt}) {{\n        ' + ind(inner, 2)
+               + '\n    }\n    l(w)\n}')
+        b.line(f'vlouter({take})')
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    g.stale_only = not g.safe and (value != 'iface' or change == 'clear')
+    return b
+
+
 OWN['viewwrite'] = area_viewwrite
+OWN['viewlent'] = area_viewlent
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum
 OWN['viewlambda'] = area_viewlambda

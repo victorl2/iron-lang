@@ -50,7 +50,14 @@
  *
  * Format 8 adds to that line the places a function lends to a call of its
  * own while a function it is given runs (`lends(N)PLACE`, #1534). A stub
- * of format 7 does not say: its functions lend any place. */
+ * of format 7 does not say: its functions lend any place.
+ *
+ * Format 10 adds what a function holds of a list it is given a view of
+ * while it makes a change (`while=CHANGE held(o)PLACE`), and the views it
+ * gives to a function it is given (`gives(N:S)PLACE`), which the call
+ * that gives the view compares (#2734); a view type may be named in a
+ * place. In a stub of an older format a function that has a view parameter
+ * holds any place while it makes any change. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -63,7 +70,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 9
+#define IRON_STUB_BORROW_VERSION 10
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot

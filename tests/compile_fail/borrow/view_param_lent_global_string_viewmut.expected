@@ -1,0 +1,1 @@
+error[E0377]: `xs[..].label` is read by `inner` for an operation of its own and changed by a later operand before the operation uses it

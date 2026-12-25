@@ -1,0 +1,1 @@
+error[E0377]: `sh[..]` is in use by `walk` while it runs the function it is given, and the function changes it

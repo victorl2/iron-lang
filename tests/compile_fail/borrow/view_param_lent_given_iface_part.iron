@@ -1,0 +1,39 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- #2607 (3): a method called through a part that is an interface value,
+-- which is replaced.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var tag: String
+    init(i: Int) { self.tag = name(i) }
+}
+interface Shape {
+    readonly func run(f: func() -> Void) -> Int
+}
+object Circle impl Shape {
+    val tag: String
+    readonly func run(f: func() -> Void) -> Int { return self.tag.len() }
+}
+object Sq impl Shape {
+    var parts: [P]
+    init() { self.parts = [P(1), P(2)] }
+    readonly func run(f: func() -> Void) -> Int {
+        var n = 0
+        for s in self.parts {
+            f()
+            n += s.tag.upper().len()
+        }
+        return n
+    }
+}
+object Big {
+    var shape: Shape
+    init() { self.shape = Sq() }
+}
+var xs: [Big] = [Big(), Big()]
+func chg() { xs[0].shape = Circle(name(4)) }
+func walk(v: View[Big], f: func() -> Void) {
+    println("{v[0].shape.run(f)}")
+}
+
+//iron:borrow
+func main() { walk(xs.view(), chg) }

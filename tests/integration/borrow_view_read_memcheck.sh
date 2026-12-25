@@ -46,6 +46,16 @@
 #   borrow_accept/view_call_element_near_misses.iron   the same for an
 #       element reached through a view that a call borrows (#2747), whose
 #       breaks are compile_fail/borrow/view_read_by_call_element_*.
+#   compile_fail/borrow/view_param_lent_*.iron   a value lent out of an
+#       element of a view parameter while the function that lends it
+#       makes a change, or runs a function it is given (#2734): E0377 in
+#       the three modes, at the call that gives the view. Without the hint
+#       each builds, and the ones that lend an interface value read freed
+#       memory; the others stop at a pin or run clean (the value is kept).
+#       borrow_accept/view_param_lent_near_misses.iron holds the near
+#       misses, borrow_accept/view_param_lent_calls_apart.iron the views
+#       that two calls of a function value give, which are not compared
+#       with each other.
 #   compile_fail/borrow/view_element_pointer_kept_*.iron   a pointer to an
 #       element reached through a view, kept after the call it was lent
 #       to (#2747): E0376 in the three modes, an invalid read without the
@@ -210,6 +220,28 @@ for f in "${TESTS}"/compile_fail/borrow/view_element_pointer_kept_*.iron; do
 done
 [ "${lent}" -ge 12 ] || fail "only ${lent} fixtures of a kept pointer to an element of a view"
 
+param_lent=0
+param_read=0
+for f in "${TESTS}"/compile_fail/borrow/view_param_lent_*.iron; do
+    name="$(basename "${f}" .iron)"
+    grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
+        grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
+        [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
+            { echo "${out}"; fail "another error (${mode:-default}): ${f}"; }
+    done
+    grep -v '^ *//iron:borrow' "${f}" > "${work}/${name}.iron"
+    (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
+        { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
+    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" && param_read=$((param_read + 1))
+    param_lent=$((param_lent + 1))
+done
+[ "${param_lent}" -ge 63 ] || fail "only ${param_lent} fixtures of a value lent out of a view parameter"
+[ "${param_read}" -ge 43 ] ||
+    fail "only ${param_read} fixtures of a value lent out of a view parameter read freed memory without the rule"
+
 kept=0
 for f in "${TESTS}"/compile_fail/borrow/view_of_loop_variable_var_view_*.iron; do
     name="$(basename "${f}" .iron)"
@@ -243,6 +275,9 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_later_closure_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_given_closure_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_call_element_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_param_lent_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_param_lent_calls_apart.iron" \
+         "${TESTS}/integration/borrow_accept/view_param_lent_lambda_hands_view_on.iron" \
          "${TESTS}/integration/borrow_accept/view_given_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_beside_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_places_near_misses.iron" \

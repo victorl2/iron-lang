@@ -1,0 +1,49 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- the callee gives a lambda a view of a list behind its `shared` parameter and a
+-- function that changes the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    var items: [String]
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i + 10)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+var ys: [Holder] = [Holder(3), Holder(4)]
+func rep() { xs[0] = Holder(77) }
+func use(s: Shape) {
+    rep()
+    println(s.label().upper())
+}
+func u(s: Shape, f: func() -> Void) {
+    f()
+    println(s.label().upper())
+}
+func um(s: Shape, m: ViewMut[Holder]) {
+    m[0] = Holder(7)
+    println(s.label().upper())
+}
+func show(s: String, t: String) { println("{s} {t}") }
+object Bag {
+    var hs: [Holder]
+    init() { self.hs = [Holder(1), Holder(2)] }
+}
+func mkf(b: shared Bag) -> func() -> Void { return func() { b.hs[0] = Holder(7) } }
+func nop() {}
+func walkf(v: View[Holder], f: func() -> Void) { u(v[0].shape, f) }
+func pickw() -> func(View[Holder], func() -> Void) -> Void { return walkf }
+func ap(g: func(View[Holder], func() -> Void) -> Void, f: func() -> Void, b: shared Bag) { g(b.hs.view(), f) }
+//iron:borrow
+func main() {
+    val sb = shared Bag()
+    ap(func(v: View[Holder], f: func() -> Void) { u(v[0].shape, f) }, func() { sb.hs[0] = Holder(7) }, sb)
+}

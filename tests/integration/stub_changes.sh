@@ -297,6 +297,43 @@ pub func note(s: String) -> Int {
     registry.last = s
     return 1
 }
+
+-- A value lent out of an element of a view parameter (#2734): the list is
+-- the consumer's, and the function says what it holds while it makes
+-- which change.
+pub object Row {
+    pub var tag: String
+    pub var parts: [String]
+    pub init(s: String) {
+        self.tag = s
+        self.parts = ["{s} in the parts"]
+    }
+}
+func read_after(r: Row, f: func() -> Int) -> Int {
+    val n = f()
+    return size(r.tag) + n
+}
+func put_then_read(r: Row, m: ViewMut[Row]) -> Int {
+    m[0] = Row("another string that is long enough for the heap")
+    return size(r.tag)
+}
+-- While the function it is given runs.
+pub func over(v: View[Row], f: func() -> Int) -> Int { return read_after(v[0], f) }
+-- While it writes through its second view parameter.
+pub func over_two(v: View[Row], m: ViewMut[Row]) -> Int { return put_then_read(v[0], m) }
+pub func over_two_far(v: View[Row], m: ViewMut[Row]) -> Int { return over_two(v, m) + 1 }
+-- A String read for a call while a later operand writes through the view.
+func put(m: ViewMut[Row]) -> Int {
+    m[0] = Row("another string that is long enough for the heap")
+    return 1
+}
+func both_sizes(k: String, n: Int) -> Int { return size(k) + n }
+pub func later_two(v: View[Row], m: ViewMut[Row]) -> Int { return both_sizes(v[0].tag, put(m)) }
+-- Calls the function it is given with the view it is given: what that
+-- function holds is held in the consumer's list.
+pub func each_view(g: func(View[Row]) -> Int, v: View[Row]) -> Int { return g(v) }
+-- Reads through the view and changes nothing.
+pub func first_size(v: View[Row]) -> Int { return size(v[0].tag) }
 IRON
 
 cd "${WORK}"
@@ -305,7 +342,7 @@ STUB="${WORK}/lib/target/cells.iron-stub"
 [ -f "${STUB}" ] || fail "no stub written"
 
 # What the stub states.
-grep -q '^-- iron-stub-borrow: 9$' "${STUB}" || fail "the stub is not of borrow format 9"
+grep -q '^-- iron-stub-borrow: 10$' "${STUB}" || fail "the stub is not of borrow format 10"
 expect_line() {   # $1: the declaration line, $2: the changes line above it
     grep -B1 -F -- "$1" "${STUB}" | head -1 | grep -qxF -- "$2" ||
         { grep -B3 -F -- "$1" "${STUB}"; fail "above \`$1\` the stub does not state \`$2\`"; }
@@ -338,6 +375,19 @@ lends_of 'pub func visit(c: shared Cell, f: func() -> Int) -> Int {' 'lends\(1\)
 lends_of 'pub func visit_far(c: shared Cell, f: func() -> Int) -> Int {' 'lends\(1\)param\(0\)\{shared Cell\}\.grid'
 grep -B1 -F 'pub func run(f: func() -> Int) -> Int {' "${STUB}" | head -1 | grep -q lends &&
     fail "run states that it lends a place"
+# What a function holds out of a view parameter while it makes a change
+# (#2734), and the view it gives to a function it is given.
+changes_of() {   # $1: the declaration line, $2: what its line of changes holds (a pattern)
+    grep -B1 -F -- "$1" "${STUB}" | head -1 | grep -qE -- "^ *//iron:changes .*$2" ||
+        { grep -B3 -F -- "$1" "${STUB}"; fail "above \`$1\` the stub does not state \`$2\`"; }
+}
+changes_of 'pub func over(v: View[Row], f: func() -> Int) -> Int {' 'lends\(1\)param\(0\)\{View\[Row\]\}\[\]'
+changes_of 'pub func over_two(v: View[Row], m: ViewMut[Row]) -> Int {' 'while=param\(1\)\{ViewMut\[Row\]\}\[\] held\(o\)param\(0\)\{View\[Row\]\}\[\]'
+changes_of 'pub func over_two_far(v: View[Row], m: ViewMut[Row]) -> Int {' 'while=param\(1\)\{ViewMut\[Row\]\}\[\] held\(o\)param\(0\)\{View\[Row\]\}\[\]'
+changes_of 'pub func later_two(v: View[Row], m: ViewMut[Row]) -> Int {' 'while=param\(1\)\{ViewMut\[Row\]\}\[\] held\(l\)param\(0\)\{View\[Row\]\}\[\]'
+changes_of 'pub func each_view(g: func(View[Row]) -> Int, v: View[Row]) -> Int {' 'gives\(0:0\)param\(1\)\{View\[Row\]\}'
+grep -B1 -F 'pub func first_size(v: View[Row]) -> Int {' "${STUB}" | head -1 | grep -qE 'held|gives|lends' &&
+    fail "first_size states that it holds a place"
 # The types the lists name, the private one declared for them.
 grep -q '^func __iron_changes_types_cells(.*: shared Hidden' "${STUB}" || fail "the stub lists no \`shared Hidden\`"
 grep -q '^object Hidden {$' "${STUB}" || fail "the stub does not declare Hidden"
@@ -388,6 +438,24 @@ func end_poker(var p: Poker?) -> Int {
 
 func end_function(var f: func() -> Int) -> Int {
     f = make_two()
+    return 1
+}
+
+-- Lists of the consumer that functions of the library are given views of.
+var rows: [Row] = [Row(name(1)), Row(name(2))]
+var others: [Row] = [Row(name(3)), Row(name(4))]
+func keep_tag(r: Row) -> Int {
+    rows[0] = Row(name(9))
+    return r.tag.upper().len()
+}
+-- Lends an element of its view parameter to a call that replaces it.
+func tag_of(v: View[Row]) -> Int { return keep_tag(v[0]) }
+func other_put() -> Int {
+    others[0] = Row(name(5))
+    return 1
+}
+func rows_put() -> Int {
+    rows[0] = Row(name(5))
     return 1
 }
 IRON
@@ -636,6 +704,48 @@ both lent_receiver_another_field ok <<'IRON'
     })
     println("{got}")
 IRON
+# A function of the library lends an element of its view parameter while
+# it makes a change (#2734): the function it is given replaces the
+# element, it writes through a second view of the same list, itself and
+# through another function of the library, as a later operand; and it
+# gives its view to a function of the consumer that holds an element
+# while it replaces it.
+both held_given E0377 pinned <<'IRON'
+    val got = over(rows.view(), func() -> Int {
+        rows[0] = Row(name(5))
+        return 1
+    })
+    println("{got}")
+IRON
+both held_given_named E0377 pinned <<'IRON'
+    println("{over(rows.view(), rows_put)}")
+IRON
+both held_two_views E0377 pinned <<'IRON'
+    println("{over_two(rows.view(), rows.view_mut())}")
+IRON
+both held_two_views_far E0377 pinned <<'IRON'
+    println("{over_two_far(rows.view(), rows.view_mut())}")
+IRON
+both held_later_operand E0377 same-type <<'IRON'
+    println("{later_two(rows.view(), rows.view_mut())}")
+IRON
+both held_view_given_on E0377 pinned <<'IRON'
+    println("{each_view(tag_of, rows.view())}")
+IRON
+# What is not a change of the place that is held.
+# (By name: a lambda that names a list is E0328 against a stub, #1741.)
+both held_given_other_list ok <<'IRON'
+    println("{over(rows.view(), other_put)} {over(others.view(), rows_put)}")
+IRON
+both held_two_lists ok <<'IRON'
+    println("{over_two(rows.view(), others.view_mut())} {later_two(others.view(), rows.view_mut())}")
+IRON
+both held_view_given_on_other_list ok <<'IRON'
+    println("{each_view(tag_of, others.view())} {each_view(first_size, rows.view())}")
+IRON
+both held_nothing ok <<'IRON'
+    println("{first_size(rows.view())}")
+IRON
 both run_only ok <<'IRON'
     val c = make_cell(name(1))
     val got = run(func() -> Int {
@@ -789,7 +899,7 @@ unread() {   # $1: what was done to the stub; the stub is on stdin
 }
 pack "${STUB}" strict
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "strict: rejected with the stub as written"; }
-grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 9$/-- iron-stub-borrow: 6/' | unread "format 6"
+grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 10$/-- iron-stub-borrow: 6/' | unread "format 6"
 awk '{ if (NR > 1 && !(prev ~ /iron:changes/ && $0 ~ /^pub func peek\(/)) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "no line"
 sed '/^pub func peek(/i //iron:changes none' "${STUB}" | unread "two lines"
 awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "handle{Nothing}{shared Cell}.s", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a type that is not listed"
@@ -810,7 +920,7 @@ func main() {
     println("{got}")
 }
 IRON
-sed -e 's/^-- iron-stub-borrow: 9$/-- iron-stub-borrow: 7/' -e '/iron:changes/s/ lends[_a-z]*([0-9_]*)[^ ]*//g' "${STUB}" > edited.iron-stub
+sed -e 's/^-- iron-stub-borrow: 10$/-- iron-stub-borrow: 7/' -e '/iron:changes/s/ lends[_a-z]*([0-9_]*)[^ ]*//g' "${STUB}" > edited.iron-stub
 grep -q 'iron:changes.*lends' edited.iron-stub && fail "format 7: a lends item is left"
 pack edited.iron-stub lends
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 && { cat check.log; fail "format 7: accepted"; }
@@ -865,6 +975,51 @@ pack edited.iron-stub lends
 lends_line 'lends_address(_)any' > edited.iron-stub
 pack edited.iron-stub lends
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "lends_address(_)any: rejected"; }
+
+# A stub of format 9 does not say what its functions hold out of a view
+# parameter while they make a change (#2734): a function with a view
+# parameter holds any place while it makes any change. The same call is
+# accepted against the stub as written (`held_two_lists` above), and a
+# function without a view parameter is read as before.
+cat > held.iron <<'IRON'
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var rows: [Row] = [Row(name(1)), Row(name(2))]
+var others: [Row] = [Row(name(3)), Row(name(4))]
+//iron:borrow
+func main() {
+    println("{over_two(rows.view(), others.view_mut())}")
+}
+IRON
+pack "${STUB}" held
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "held: rejected with the stub as written"; }
+# (A type in braces may hold a space: `{shared Cell}`.)
+sed -E -e 's/^-- iron-stub-borrow: 10$/-- iron-stub-borrow: 9/' \
+    -e '/iron:changes/s/ (while=([^ {]|\{[^}]*\})* )?held[_a-z]*\([ol]\)([^ {]|\{[^}]*\})*//g' \
+    -e '/iron:changes/s/ gives\([0-9_:]*\)([^ {]|\{[^}]*\})*//g' "${STUB}" > edited.iron-stub
+grep -qE 'iron:changes.* (while=|held[_a-z]*\(|gives\()' edited.iron-stub && fail "format 9: a held item is left"
+pack edited.iron-stub held
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 && { cat check.log; fail "format 9: accepted"; }
+grep -q '^error\[E0377\]' check.log || { cat check.log; fail "format 9: not E0377"; }
+pack edited.iron-stub strict
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 ||
+    { cat check.log; fail "format 9: a function without a view parameter is rejected"; }
+# A `held` item that cannot be read is no list.
+held_line() {   # $1: what replaces the items of `over_two` from `while=` on
+    awk -v with="$1" '{ if (prev ~ /iron:changes/ && $0 ~ /^pub func over_two\(/) sub(/while=.*/, with, prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}"
+}
+unread_held() {   # $1: what was done; the stub is on stdin
+    cat > edited.iron-stub
+    cmp -s edited.iron-stub "${STUB}" && fail "$1: the stub was not edited"
+    pack edited.iron-stub held
+    "${IRONC}" check --packed-source package.iron > check.log 2>&1 && { cat check.log; fail "$1: accepted"; }
+    grep -q '^error\[E0377\]' check.log || { cat check.log; fail "$1: not E0377"; }
+}
+held_line 'while=param(1){ViewMut[Row]}[] held(o)' | unread_held "a held item with no place"
+held_line 'while=param(1){ViewMut[Row]}[] held(x)param(0){View[Row]}[]' | unread_held "a held item with no kind"
+held_line 'while=param(1){ViewMut[Row]}[]' | unread_held "a change with no held item"
+held_line 'while=param(1){ViewMut[Nothing]}[] held(o)param(0){View[Row]}[]' | unread_held "a held item with a type that is not listed"
+held_line 'held(o)any' | unread_held "held(o)any"
+held_line 'gives(0:0)' | unread_held "a gives item with no place"
 
 # An item that is cut short does not hide the ones after it.
 awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "calls(Poker handle{Cell}{shared Cell}.s calls(Poker.poke)", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a call item cut short"

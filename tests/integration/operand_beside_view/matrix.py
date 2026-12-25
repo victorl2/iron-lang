@@ -205,11 +205,12 @@ CHANGES = ('element', 'part')
 GAPS = {
     # The checker does not place what a lambda called by the name of its
     # `val` writes through its parameter. A default build keeps the value.
-    # (Under a `for` loop over the list the rule of the loops rejects it.)
+    # (Under a `for` loop over the list the rule of the loops rejects it.
+    # With a view of a global the write is placed since #2734: the view
+    # parameter of the lambda is read as the view the call gives it.)
     'beside_lambda_val-local': '#2775',
     'beside_lambda_val-fixed': '#2775',
     'beside_lambda_val-field': '#2775',
-    'beside_lambda_val-global': '#2775',
 }
 
 

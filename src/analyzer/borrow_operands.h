@@ -36,6 +36,25 @@ typedef enum {
      * the function it gives compares what that function changes with the
      * place. */
     IRON_OPW_LENDS,
+    /* No change either: while the function makes the change `during` (an
+     * entry as this list would hold it; NULL: any change it makes), a call
+     * or an operation of its own holds the place that `base` and the steps
+     * name, as IRON_OPW_LENDS names one, and uses it afterwards (#2734).
+     * Recorded where the function itself cannot tell whether the two are
+     * one place: the place lies under a view parameter (`base`
+     * IRON_OPW_PARAM, `base_index`), whose list is the caller's, or the
+     * change is written through one. The call that gives the view places
+     * both and compares them. `base` IRON_OPW_ALL: any place under a view
+     * the function is given, or one a reference reaches. */
+    IRON_OPW_HELD,
+    /* No change either: the function calls the function it was given for
+     * params[index] (-1: any it is given) with, as that function's
+     * argument `slot`, a view of the place that `base` and the steps name
+     * (`opaque`: of something stored under it). What the function behind
+     * the parameter holds under its view parameter, and writes through it,
+     * the caller that names that function places there (#2734). `base`
+     * IRON_OPW_ALL: a view of a place the list cannot name. */
+    IRON_OPW_GIVES,
     IRON_OPW_ALL        /* more than is recorded */
 } Iron_OperandWriteKind;
 
@@ -51,7 +70,16 @@ typedef struct Iron_OperandWrite {
     int                   depth;
     Iron_OperandWriteKind base;       /* IRON_OPW_LENDS: the root of the place */
     int                   base_index; /* IRON_OPW_LENDS with base IRON_OPW_PARAM */
-    bool                  by_address; /* IRON_OPW_LENDS */
+    bool                  by_address; /* IRON_OPW_LENDS, IRON_OPW_HELD */
+    /* IRON_OPW_HELD: the change the place is held under, kept for the
+     * program (iron_borrow_operand_forget). `own`: it is made by the call
+     * the place is lent to; otherwise by an operand evaluated after the
+     * place was read. */
+    const struct Iron_OperandWrite *during;
+    bool                  own;
+    int                   slot;       /* IRON_OPW_GIVES */
+    int                   group;      /* IRON_OPW_GIVES: the call that gives it, numbered in the function */
+    bool                  beside;     /* IRON_OPW_GIVES: the call also gives a function that is not one the function was given */
     /* A place given to a function without a body, which may change
      * anything under it (#2135): kept through the callers of that
      * function, so that an element of a list they are given counts as

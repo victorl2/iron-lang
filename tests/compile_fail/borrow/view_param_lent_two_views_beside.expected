@@ -1,0 +1,1 @@
+error[E0377]: `gs[..]` is lent by `inner` to a call of its own, which changes it while the parameter still refers to it

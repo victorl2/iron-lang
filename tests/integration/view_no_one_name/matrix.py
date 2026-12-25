@@ -196,24 +196,9 @@ IN_CALLEE = ('param_copy', 'lambda_param', 'var_param_self')
 # are accepted and do not run clean, with the issue that holds them. A key
 # is the parts of the name a cell must have.
 GAPS = {
-    # A value that owns a list or holds an interface value is lent to the
-    # call and not copied, and is held by the rule of the operands
-    # (borrow_operands.c), by the name of its list. Read out of an element
-    # of a view parameter it has no such name: the list is the caller's,
-    # and what a caller reads of a callee (the clashes) carries its loops,
-    # pointers and views, not the values it lends. So also for a view
-    # parameter that is read by its own name.
-    # A later operand that writes through a view parameter of the function:
-    # the write is placed on the parameter, whose list is the caller's
-    # (the operand is kept by a default build, which runs clean). Left by
-    # #2426 to the issue of the other values of this kind: both need what
-    # a function holds while it changes a parameter handed to its callers.
-    'operand_later-param_copy': '#2734',
-    'operand_later-lambda_param': '#2734',
-    'lent_list_grow-param_copy': '#2734',
-    'lent_list_grow-lambda_param': '#2734',
-    'lent_interface_replace-param_copy': '#2734',
-    'lent_interface_replace-lambda_param': '#2734',
+    # (None: a value lent out of an element of a view parameter, and an
+    # operand in use while a later operand writes through a view parameter,
+    # are compared since #2734 by the call that gives the view.)
 }
 
 

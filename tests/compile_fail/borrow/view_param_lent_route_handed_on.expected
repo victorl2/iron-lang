@@ -1,0 +1,1 @@
+error[E0377]: `xs[..].shape` is lent by `outer` to a call of its own, which changes it while the parameter still refers to it

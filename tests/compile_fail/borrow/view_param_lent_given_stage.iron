@@ -1,0 +1,22 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- #2607 (2): a list stage on the part.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var tag: String
+    init(i: Int) { self.tag = name(i) }
+}
+object Big {
+    var parts: [P]
+    init() { self.parts = [P(1), P(2)] }
+}
+var xs: [Big] = [Big(), Big()]
+func chg() { xs[0].parts = [P(8), P(9)] }
+func walk(v: View[Big], f: func() -> Void) {
+    v[0].parts.forEach(func(s: P) {
+        f()
+        println(s.tag.upper())
+    })
+}
+
+//iron:borrow
+func main() { walk(xs.view(), chg) }

@@ -1,0 +1,26 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- #2426: the same with the whole element.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 20), name(i + 30)]
+    }
+}
+func show(s: String, t: String) { println("{s} {t}") }
+func showi(g: In, t: String) { println("{g.label} {g.items[0]} {t}") }
+func repl(m: ViewMut[In]) -> String {
+    m[0].label = name(7)
+    return name(8)
+}
+func replw(m: ViewMut[In]) -> String {
+    m[0] = In(9)
+    return name(8)
+}
+var xs = [In(1), In(2)]
+func inner(m: ViewMut[In]) { showi(xs[0], replw(m)) }
+
+//iron:borrow
+func main() { inner(xs.view_mut()) }

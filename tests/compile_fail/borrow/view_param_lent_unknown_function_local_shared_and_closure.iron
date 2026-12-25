@@ -1,0 +1,39 @@
+-- #2734: a value lent out of an element of a view parameter.
+-- a function nothing is known of is given a view of a list behind a local
+-- `shared` handle of the callee and a closure of the callee that changes it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i)
+    }
+}
+func um(s: Shape, m: ViewMut[Holder]) {
+    m[0] = Holder(7)
+    println(s.label().upper())
+}
+func u(s: Shape, f: func() -> Void) {
+    f()
+    println(s.label().upper())
+}
+object Bag {
+    var hs: [Holder]
+    init() { self.hs = [Holder(1), Holder(2)] }
+}
+func innerf(v: View[Holder], f: func() -> Void) { u(v[0].shape, f) }
+func pickf() -> func(View[Holder], func() -> Void) -> Void { return innerf }
+func ap(g: func(View[Holder], func() -> Void) -> Void) {
+    val b = shared Bag()
+    g(b.hs.view(), func() { b.hs[0] = Holder(7) })
+}
+//iron:borrow
+func main() {
+    ap(pickf())
+}

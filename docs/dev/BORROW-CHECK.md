@@ -13841,15 +13841,11 @@ without the hint, `borrow_view_read_memcheck.sh`), and
 
 **Not closed.**
 
-- What the rule of the operands in use holds for a list by its name and
-  not through a view parameter (#2734): a value that is lent and not
-  copied (`use(v[0].items)`, `use(v[0])` with an object that owns a list,
-  an interface value), with `v` a view parameter of the function or of a
-  lambda. Through a view the function makes it is held since #2427 (the
-  rule names the element by the list the view is of). Also a receiver of a method of the library when the change gives
-  the element another value where it sits or changes a list inside it,
-  which a view of the outer list is not ended by. None of the last group
-  reads freed memory: the inner list is pinned, or the value was copied.
+- (Closed since: a value that is lent and not copied out of an element
+  of a view parameter, `use(v[0].items)`, `use(v[0])` with an object that
+  owns a list, an interface value, is held by the call that gives the
+  view, #2734, "A value lent out of an element of a view parameter"
+  below. Through a view the function makes it is held since #2427.)
 - A default build: the rule is the checker's, as every rule of a view
   against a callee is.
 
@@ -13860,8 +13856,7 @@ it reads its parameter after the change, nor which element it was given:
 
 **Tests.** `tests/integration/view_element_call/matrix.py`
 (`test_view_element_call_matrix`): 5 ways a call borrows an element (and
-the 3 lent ones of #2734, which are gaps for the three view parameters
-only since #2427) by 12 ways the view is reached (a `val`, a
+the 3 lent ones of #2734, which have no gap left since that fix) by 12 ways the view is reached (a `val`, a
 slice, a slice of a `val`, a `var` bound once, a `var` assigned on a
 branch, a parameter, a parameter handed on, the result of a function, the
 parameter of a lambda, and three views without a name) by 9 changes (the
@@ -14274,21 +14269,12 @@ the view is of.
 
 **Not closed, each held by its issue.**
 
-- An operand in use while a later operand, or the callee, writes through
-  a view **parameter** of the function that makes the call
-  (`show(xs[0].note, repl(v))` with `v` a parameter, or with the operand
-  read through a second view parameter): the two are told apart or not by
-  the caller, and the rule of the operands has no clash to hand it. The
-  default build keeps the operand (#2734, with the values lent out of an
-  element of a view parameter; the cells `operand_later` x `param_copy`,
-  `lambda_param` of the matrix).
-- A value lent out of an element of a view parameter (`use(v[0].items)`
-  with `v` a parameter of the function or of a lambda): the rule of the
-  operands holds by the name of a list, the list of a view parameter is
-  the caller's, and what a caller reads of a callee (the clashes) carries
-  loops, pointers and views, not the values it lends (#2734; the four
-  cells `lent_*` x `param_copy`, `lambda_param` of the matrix, and 63 of
-  `view_element_call`).
+- (Closed since, #2734: an operand in use while a later operand, or the
+  callee, writes through a view parameter of the function that makes the
+  call, and a value lent out of an element of a view parameter. The
+  function tells its callers what it holds while it makes which change;
+  "A value lent out of an element of a view parameter" below. The matrix
+  has no cell left that names #2734.)
 - A lambda bound to a `val` and called with the view, and a view
   parameter of such a lambda (#2696).
 - A cursor past its first turn under a loop or a pointer: one name stands
@@ -14333,6 +14319,201 @@ three near misses; of seeds 1 to 200, 124 are breaks, of which the
 compiler of 2026-12-22 accepted 59. A probing round of about 2,400
 programs with twins found the last two rows of the table and the two
 entries on lambdas above.
+
+### A value lent out of an element of a view parameter (#2734)
+
+`use(xs[0].shape)` with a `use` that replaces `xs[0]` and then reads its
+parameter is E0377: the value is lent, not copied, and the rule of the
+operands in use compares the place with what the callee changes. Through a
+view the function makes itself the place is named by the list the view is
+of (#2427). Through a view **parameter** it had no name:
+
+```iron
+func walk(v: View[Holder]) { use(v[0].shape) }
+func main() { walk(xs.view()) }
+```
+
+`v[0].shape` is a place of a list of the caller's. `walk` cannot say
+whether the change `use` makes hits it, and its callers were told nothing
+of what it holds. The call was accepted in every mode, and a default build
+read freed memory when the value lent was an interface value (the
+generated code keeps or pins the other kinds). The same for an operand
+read under a view parameter while a later operand makes the change, for a
+place the function can name (a global, its receiver) while the change is
+written through a view parameter (`show(xs[0].note, repl(m))`), and for
+two view parameters that the caller makes views of one list.
+
+**The rule.** The function says it to its callers, and the call that
+gives the view compares, as a clash of the structural rule is placed at
+the caller. Two entries of the list of a function (`Iron_OperandWrite`,
+beside what it changes and what it lends while a function it is given
+runs):
+
+- `IRON_OPW_HELD`: while the function makes the change `during` (an entry
+  as the list holds a change; NULL for any change), a call or an operation
+  of its own holds the place `base` and steps. `own`: the change is made by
+  the call the place is lent to; otherwise by a later operand of the
+  operation that read it. Written by `held_visit` (from
+  `iron_borrow_operand_write_visit`) for the pairs the function cannot
+  compare: the hold lies under a view parameter, or the change is written
+  through one. A pair it can compare is its own E0377, as before.
+- `IRON_OPW_GIVES`: the function calls the function it was given for
+  parameter `index` with, as argument `slot`, a view of the place `base`
+  and steps (`apply(g, v)` with `g(v)` inside; `give(g)` with
+  `g(xs.view())`).
+
+At a call (`check_held`, from `check_call_in`) each `HELD` entry of the
+callee is placed through the arguments: a view argument stands for the
+place it is a view of (`argument_place`, the origin the structural rule
+names, a view with no one name read once for each view it may be). When
+hold and change both have names in the caller they are compared by
+`change_hits`, as the operand and the change of a call written there, and
+a hit is E0377 at the call. When one of them still lies under a view
+parameter of the caller, the pair is an entry of the caller's own list
+(`held_note`): a view handed on through any number of functions reaches
+the call that made it. A `GIVES` entry is read by the call that names the
+function given (`given_function_holds`: by name, bound to a `val`, a
+lambda, or the caller's own function parameter handed on, which becomes a
+`GIVES` entry of the caller): the `HELD` and `LENDS` entries of that
+function are placed with the view in the place of its parameter. A `LENDS`
+entry of a callee met with a function that an intermediate function names
+(`gw(v, rep)` with `v` its own view parameter) becomes a `HELD` entry of
+that function.
+
+A function may give views of a place only it can name: a list that is its
+own local (`var l = [...]`, `g(l.view(), l.view_mut())`). No caller reaches
+the list, but the function behind the parameter is held to it when it is
+given two views of it, so the `GIVES` entry names the local by its
+declaration (`note_private`; `gives(_)any` in a stub).
+
+The views of one call of the function value are compared with each other;
+those of two calls are never one function's at one time. Each `GIVES`
+entry carries the call that gives it (`group`: the function and the place
+of the call in it, `call_group`, the same in every reading and every round
+of a recursion, kept as it is where the function is handed on), and a hold
+under a view of one call is not compared with a change through a view of
+another (`borrow_accept/view_param_lent_calls_apart.iron`). A stub does not
+say the call: the views of a library function count as given by one.
+
+The function given may be one nothing is known of at the call (the result
+of a call, a field, an element, a global `val`). It may hold any place
+under a view it is given while it writes through a writable view of the
+same call: two such views of one place are E0377 there
+(`unknown_function_holds`). A hold that was placed through a view argument
+(`Hold.via_view`), or read through the view parameter of a lambda in a
+reading (`Path.given`), has no part in "a function value is not followed
+behind a reference": an unknown function run meanwhile counts as a change
+of it when it can reach the place. A call of the callee that also gives a
+function of the callee's own making (a lambda written there, a function by
+its name) marks its `GIVES` entries (`beside`): that function may change
+what the view is of, a local of the callee among it, and when the function
+given is one nothing is known of the call is E0377. Two different local
+variables given as two views are two lists.
+
+The same where the function value is called in the function that is
+checked (`check_value_views`): a lambda it wrote (`val h = func(a, b) {
+... }`, `h(l.view(), l.view_mut())`) is checked with the views in the
+place of its parameters, also inside another lambda that was given them;
+a function nothing is known of there (the result of a call, a `var` copy
+of a function parameter, an element) is held to two views of one place. A
+function parameter called by its name is its callers' to name.
+
+A change that by its types cannot reach a list of the view's elements (a
+list of another type that is added to) makes no entry (`change_may_reach`):
+no caller can make the two one.
+
+What a function lends while a function it is given runs
+(`IRON_OPW_LENDS`, #1534) may now be rooted at a view parameter
+(`lend_place`), and is read under each reading of the views of the site as
+a hold is (a `var` copy of a view parameter is the parameter).
+
+The view parameter of a lambda has no call that names it. Where the
+function that holds the lambda is checked, the call that gives the lambda
+to a callee reads the callee's `GIVES` entries and checks the sites of the
+lambda that name a view parameter once more, with the parameter standing
+for each view of one call (`given_lambda_check`: also a list that is a
+local of the callee, a `var` or `shared` parameter, a field of its
+receiver). A `val` or `var` of the lambda that is a copy of a view
+parameter is read as the parameter (`given_names_visit`); one with no one
+source as each of them. The structural rule's `lambda_views` (the views that rule knows
+a callee gives, a lambda called where it is written, a list stage) are
+read as well (`iron_borrow_view_given_read`); those are not kept apart by
+call. Where the list of the function is made, the places are kept in
+`g_given_params` and read the same way (`given_readings`: `GIVEN_READINGS`
+readings, `GIVEN_NAMES` parameters at a site; more is "anything" for the
+list and "a function nothing is known of" for the check).
+
+**What it rejects.** A call that gives a view of a list (or two views of
+one list) to a function that holds a place of that list while it changes
+it: itself, through what it calls, through an interface, through a second
+view parameter, by a function it is given. Reported at the call that gives
+the view: "`xs[..].shape` is lent by `walk` to a call of its own, which
+changes it while the parameter still refers to it", or "is read by `walk`
+for an operation of its own and changed by a later operand before the
+operation uses it". As for the list by its name, the callee is not asked
+whether it reads its parameter after the change. A view of another list,
+of a local list, a change of another part, a number, a change made before
+or after the hold are accepted
+(`borrow_accept/view_param_lent_near_misses.iron`).
+
+**Limits, each coarse and none a hole.** More than `HELD_MAX` (24) holds
+of one function are first kept by their roots (the place and the change
+each cut to what it is rooted at) and then become one entry that names no
+place and no change; more than `GIVES_MAX` (32) views given become one
+that names no view. A function that lends under a view while it runs a
+function it is given, itself given as a value, is held to any function
+(`ap(walkf, nop)` is rejected). A recursive walk over a tree of views is
+rejected when a callee changes a global list of the element type. Two
+different elements of a list of lists given as two views count as one
+place. A lambda called twice by its callee with crossed pairs of lists is
+rejected by the readings of the structural rule, which are not kept apart
+by call. A function of the callee's own making given beside a view to a
+function nothing is known of is rejected whatever it does. The list is
+#2992. Not followed, and holes that main has as well: the function that
+gives the views given as a value itself (`call(ap, f)` with `a(g)` in
+`call`), and a loop over the view parameter of a lambda with a function
+beside the view (#2991); a view of the binding of a match arm (#2988) and
+the payload of an arm on an element of a view parameter (#2989).
+
+**In a stub** (borrow format 10): `while=CHANGE held(o)PLACE`,
+`held(l)PLACE` for a later operand, `held_address`, `held(o)any`,
+`gives(N:S)PLACE`, `gives(_)any`, among the `lends` items. A view type is
+now written in a place (`param(1){ViewMut[Row]}[]`), so a function of a
+library that writes through a view parameter states that change instead
+of `all`. A stub of format 9 or older states no `held` item: a function of
+it that has a view parameter holds any place while it makes any change.
+The cases `held_*` of `stub_changes.sh` compare the verdict against the
+stub with the verdict against the library's source.
+
+**Tests.** `tests/integration/view_param_lent/matrix.py`
+(`test_view_param_lent_matrix`, one program in four; the whole matrix by
+hand): 4 values held (an element, a list of it and an interface value of
+it lent to a call; a String read beside a later operand) by 17 routes (the
+list by its name as the reference; a view parameter, one handed on, a
+`var` copy, a method, a method through an interface, a function bound to a
+`val`, a function given by name, with a view of a global, through a second
+function, named by a function in between, the view parameter of a lambda
+given the view, called with it, written at the call; three near misses) by
+12 changes (the element
+replaced by the callee, by a function it calls, through an interface, by a
+function or a lambda it is given, through a second view parameter; a list
+in it grown, the part replaced, the list cleared; three near misses), 664
+programs. A program rejected with the list named is rejected through every
+route; a near miss is accepted in the three modes and runs clean under
+valgrind. With the compiler before the change (`--expect-unheld`) 288
+cells that are rejected now were accepted where the list by name was
+rejected (72 with an invalid read, 144 stopped by a run-time check, 72
+that ran clean), and 15 more with a second view parameter, which have no
+twin by name (5 with an invalid read, 10 stopped). The matrices
+`view_element_call` and `view_no_one_name` have no gap left that names
+this issue. Fixtures: 63 `compile_fail/borrow/view_param_lent_*` (E0377 in
+the three modes; the programs of the issue, of #2426 and of #2607 and the
+holes of the three review rounds among them; without the hint 43 read
+freed memory and the others stop at run time or run clean,
+`borrow_view_read_memcheck.sh`), the near misses above, the cases
+`held_*` of `stub_changes.sh`, and the area `viewlent` of `prog_fuzz.py
+borrow` (`prog_fuzz_borrow_viewlent`, seeds 1-300: 168 breaks and 132 near
+misses; the compiler before the change misses 159 of the breaks).
 
 ### A view of something an element owns, by how it is reached (#2547)
 
