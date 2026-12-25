@@ -10,7 +10,8 @@ type. This matrix is the kinds of object by the places it is read from, the
 ways the call converts it, the ways the change is reached and the changes.
 One program per cell, built in the default mode and run under valgrind.
 
-    matrix.py IRONC WORKDIR [-j N] [--only SUBSTRING] [--stride N] [--list]
+    matrix.py IRONC WORKDIR [-j N] [--only SUBSTRING] [--stride N] [--part K/N]
+              [--list]
 
 A cell marked `stop` must stop the program (exit 134 with one of the
 panics below, nothing read after a free). A cell marked `run` must end
@@ -379,6 +380,11 @@ OUTER = '''object Outer {
 # the lent operand, the object where it is kept as the change names it,
 # the body of main: @CALL@ is the call, or None for the plain one,
 # whether the place can be assigned whole)
+BAG = '''object Bag {
+    var ts: @LIST@
+    init() { self.ts = [] }
+}
+'''
 PLACES = {
     'local': ('', 'var t = T(3)', 't', 't', None, True),
     'global': ('var g = T(3)\n', '', 'g', 'g', None, True),
@@ -403,7 +409,41 @@ func outer(var t: T, f: func() -> Void) -> Int { return @CALLT@ }
 ''', '', 't', 'g', 'outer(g, @F@)', True),
     'for_variable': ('var gts: [T] = []\n', 'gts.push(T(3))\n    gts.push(T(4))', 'x', 'gts[0]',
                      '@FOR@', True),
+    # The places of #2938: the object has no one address there, or the
+    # operand is a handle.
+    'columns': ('', 'var ts: [T, layout: soa] = []\n    ts.push(T(3))\n    ts.push(T(4))', 'ts[0]',
+                'ts[0]', None, True),
+    'columns_global': ('var gcs: [T, layout: soa] = []\n', 'gcs.push(T(3))\n    gcs.push(T(4))',
+                       'gcs[0]', 'gcs[0]', None, True),
+    'columns_field': (OUTER, 'var os: [Outer, layout: soa] = []\n    os.push(Outer())\n'
+                      '    os.push(Outer())', 'os[0].t', 'os[0].t', None, True),
+    # (a list in rows of a type the program also keeps in columns: the two
+    # share their functions)
+    'rows_beside_columns': ('var gcs: [T, layout: soa] = []\n',
+                            'var ts: [T] = []\n    ts.push(T(3))\n    ts.push(T(4))', 'ts[0]',
+                            'ts[0]', None, True),
+    'heap_binding': ('', 'var h = heap T(3)', 'h', 'h', None, False),
+    'heap_field': (OUTER, 'var ho = heap Outer()', 'ho.t', 'ho.t', None, True),
+    'bounded': ('', 'var bs: [T; <=4] = []\n    bs.push(T(3))\n    bs.push(T(4))', 'bs[0]', 'bs[0]',
+                None, True),
+    'unwrap_field': (OUTER, 'var b = Box[Outer](Outer())', 'b.unwrap().t', 'b.unwrap().t', None,
+                     True),
+    # (an element of a list in the cell: the list is reached behind the
+    # pointer, and is pinned as it was read)
+    'unwrap_element': (BAG.replace('@LIST@', '[T]'), 'var b = Box[Bag](Bag())\n'
+                       '    b.unwrap().ts.push(T(3))\n    b.unwrap().ts.push(T(4))',
+                       'b.unwrap().ts[0]', 'b.unwrap().ts[0]', None, True),
+    'unwrap_columns': (BAG.replace('@LIST@', '[T, layout: soa]'), 'var b = Box[Bag](Bag())\n'
+                       '    b.unwrap().ts.push(T(3))\n    b.unwrap().ts.push(T(4))',
+                       'b.unwrap().ts[0]', 'b.unwrap().ts[0]', None, True),
+    # (the change goes through a handle a call returns)
+    'handle_call_field': (OUTER + 'var gs = shared Outer()\nfunc handle() -> shared Outer { return gs }\n',
+                          '', 'gs.t', 'handle().t', None, True),
 }
+# What a place needs after the call (a `heap` binding and a `Box` are freed
+# by the program).
+AFTER = {'heap_binding': 'free h', 'heap_field': 'free ho', 'unwrap_field': 'b.free()',
+         'unwrap_element': 'b.free()', 'unwrap_columns': 'b.free()'}
 
 # A by-value parameter of an object type that owns a list is itself a copy
 # of where the value is kept, which shares the list: the callee of the
@@ -417,6 +457,17 @@ PARAMETER_GAPS = {
 }
 # (A set is copied for such a parameter: the callee reads it as it was.)
 PARAMETER_RUNS = {('set', 'parameter', 'method')}
+# The same mix in the places of #2938 that have no address for an owner of
+# a list, by every way and route to the change.
+NO_ADDRESS = ('columns', 'columns_global', 'columns_field', 'bounded', 'unwrap_columns')
+LISTED_KINDS = {'list': 'WRONG 73 6', 'list_large': 'WRONG 73 6', 'box': 'WRONG 73 6',
+                'part': 'WRONG 76 9'}
+
+
+def listed_gap(kind, place, change):
+    if place in NO_ADDRESS and change == 'method' and kind in LISTED_KINDS:
+        return 'gap:' + LISTED_KINDS[kind]
+    return None
 
 
 def program(kind, place, way, change, named=False):
@@ -428,6 +479,7 @@ def program(kind, place, way, change, named=False):
         want = 'gap:' + held
     if (kind, place, change) in PARAMETER_RUNS and way == 'function':
         want = 'run'
+    want = listed_gap(kind, place, change) or want
     wdecl, call = WAYS[way]
     if whole and not assignable:
         return None
@@ -461,7 +513,8 @@ def program(kind, place, way, change, named=False):
     val before = T(3).state()
     var made = Dot(1)
     made.change()
-{stmts}    if got == before {{ println("ok") }} else {{ println("WRONG {{got}} {{before}}") }}
+{stmts}    {AFTER.get(place, '')}
+    if got == before {{ println("ok") }} else {{ println("WRONG {{got}} {{before}}") }}
 }}
 '''), want
 
@@ -473,6 +526,8 @@ ROUTE_PLACES = {
     'field_global': (OUTER + 'var go = Outer()\n', '', 'go.t'),
     'element_global': ('var gts: [T] = []\n', 'gts.push(T(3))\n    gts.push(T(4))', 'gts[0]'),
     'array': ('var arr: [T; 2] = [T(3), T(4)]\n', '', 'arr[0]'),
+    'columns_global': ('var gcs: [T, layout: soa] = []\n', 'gcs.push(T(3))\n    gcs.push(T(4))',
+                       'gcs[0]'),
 }
 ROUTES = {
     'by_name': ('''func poke() { @CHANGE@ }
@@ -504,6 +559,7 @@ var hub = Hub()
 def route_program(kind, place, route, change):
     decl, family = KINDS[kind]
     text, want, _ = CHANGES[family][change]
+    want = listed_gap(kind, place, change) or want
     top, pre, lent = ROUTE_PLACES[place]
     rdecl, call = ROUTES[route]
     return (HEAD + decl + top + 'var other = T(50)\n' +
@@ -632,7 +688,7 @@ SHAPES = {
     ts.push(T(3))
     ts.push(T(4))
     val got = use(ts[0], func() { ts[0].change() })
-''', {'single': 'stop', 'holder': 'stop', 'listed': 0, 'copied': 'run'}),
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
     'columns_others_moved': (SHAPE_USE, '''    var ts: [T, layout: soa] = []
     ts.push(T(4))
     ts.push(T(3))
@@ -645,40 +701,69 @@ SHAPES = {
     ts.push(T(3))
     ts.push(T(4))
     val got = use(ts[0], func() { ts[0].change() })
-''', {'single': 0, 'holder': 0, 'listed': 0, 'copied': 'run'}),
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
     'heap_binding_changed': (SHAPE_USE, '''    var h = heap T(3)
     val got = use(h, func() { h.change() })
     free h
-''', {'single': 0, 'holder': 0, 'listed': 0, 'copied': 0}),
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
+    # The `Box` is freed, by the function value the call is given, while
+    # the callee reads its copy of an object in the cell (#2938).
+    'box_freed': (SHAPE_USE + OUTER, '''    var b = Box[Outer](Outer())
+    val got = use(b.unwrap().t, func() { b.free() })
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
+    'box_beside_changed': (SHAPE_USE + OUTER, '''    var b = Box[Outer](Outer())
+    val got = use(b.unwrap().t, func() { b.unwrap().k = 5 })
+    b.free()
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'box_other_changed': (SHAPE_USE + OUTER, '''    var b = Box[Outer](Outer())
+    var c = Box[Outer](Outer())
+    val got = use(b.unwrap().t, func() { c.unwrap().t.change() })
+    b.free()
+    c.free()
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    # Nothing is left behind by a record in columns or behind a handle: the
+    # object is changed, and the list grows, once the call has returned.
+    'columns_changed_after': (SHAPE_USE, '''    var ts: [T, layout: soa] = []
+    ts.push(T(3))
+    ts.push(T(4))
+    var got = 0
+    for i in range(20) {
+        got = use(ts[0], func() { ts[1].change() })
+        ts.push(T(i))
+    }
+    ts[0] = T(3)
+    got = use(ts[0], func() { other.change() })
+    ts[0].change()
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'columns_other_changed': (SHAPE_USE, '''    var ts: [T, layout: soa] = []
+    ts.push(T(3))
+    ts.push(T(4))
+    val got = use(ts[0], func() {
+        ts[1].change()
+        ts[1] = T(9)
+    })
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'heap_binding_changed_after': (SHAPE_USE, '''    var h = heap T(3)
+    var k = heap T(3)
+    var got = 0
+    for i in range(20) { got = use(h, func() { k.change() }) }
+    h.change()
+    free h
+    free k
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'heap_binding_nested': (SHAPE_USE, '''    var h = heap T(3)
+    val got = use(h, func() { val inner = use(h, func() { other.change() }) })
+    h.change()
+    free h
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
 }
-# What a cell held by an issue prints today, by kind: `ok` where the callee
-# read an object declared `nocopy` as it was, the mix elsewhere. A kind
-# that is not here reads freed memory in that cell (on the issue, not in
-# the matrix), is copied whole, or is stopped by a pin.
-# (Behind a `heap` binding the guard of #2580 stops a holder and the pin
-# of a map stops a map; the other kinds are held.)
-SHAPE_STOPPED = {('heap_binding_changed', 'holder'), ('heap_binding_changed', 'map')}
-SHAPE_HELD = {
-    ('bounded_changed', 'list'): (2938, 'WRONG 73 6'),
-    ('bounded_changed', 'list_large'): (2938, 'WRONG 73 6'),
-    ('bounded_changed', 'box'): (2938, 'WRONG 73 6'),
-    ('bounded_changed', 'part'): (2938, 'WRONG 76 9'),
-    ('columns_changed', 'nocopy'): (2938, 'ok'),
-    ('columns_changed', 'nocopy_large'): (2938, 'ok'),
-    ('columns_changed', 'nocopy_string'): (2938, 'ok'),
-    ('columns_changed', 'holder'): (2938, 'ok'),
-    ('columns_changed', 'holder_string'): (2938, 'ok'),
-    ('columns_changed', 'list'): (2938, 'WRONG 73 6'),
-    ('columns_changed', 'list_large'): (2938, 'WRONG 73 6'),
-    ('columns_changed', 'box'): (2938, 'WRONG 73 6'),
-    ('columns_changed', 'part'): (2938, 'WRONG 76 9'),
-    ('heap_binding_changed', 'nocopy'): (2938, 'ok'),
-    ('heap_binding_changed', 'nocopy_large'): (2938, 'ok'),
-    ('heap_binding_changed', 'list'): (2938, 'WRONG 73 6'),
-    ('heap_binding_changed', 'list_large'): (2938, 'WRONG 73 6'),
-    ('heap_binding_changed', 'box'): (2938, 'WRONG 73 6'),
-    ('heap_binding_changed', 'part'): (2938, 'WRONG 76 9'),
-}
+# The cells of these shapes that an open issue holds, by kind: (issue, what
+# the program prints today). An owner of a list or of a `Box` in columns or
+# in a bounded vector has no address to record: the callee reads its
+# numbers as they were and its list as it is, until the buffer of the list
+# is what the stop is keyed by (#2876). (A map and a set are pinned.)
+SHAPE_HELD = {(shape, kind): (2876, LISTED_KINDS[kind])
+              for shape in ('bounded_changed', 'columns_changed') for kind in LISTED_KINDS}
 
 
 def shape_cells():
@@ -687,6 +772,8 @@ def shape_cells():
             want = wants[KINDS[kind][1]]
             if want is None:
                 continue
+            if (shape, kind) in SHAPE_HELD:
+                want = 0
             src = (HEAD + KINDS[kind][0] + 'var other = T(50)\n' + top + f'''func main() {{
     val before = T(3).state()
     var made = Dot(1)
@@ -694,8 +781,6 @@ def shape_cells():
 {stmts}    if got == before {{ println("ok") }} else {{ println("WRONG {{got}} {{before}}") }}
 }}
 ''')
-            if (shape, kind) in SHAPE_STOPPED:
-                want = 'stop'
             if isinstance(want, int):
                 held = SHAPE_HELD.get((shape, kind))
                 if not held:
@@ -703,6 +788,10 @@ def shape_cells():
                 yield f'gap_{shape}_{kind}_issue_{held[0]}', src, 'gap:' + held[1]
             else:
                 yield f'shape_{shape}_{kind}', src, want
+
+
+def held_name(name, want):
+    return f'gap_{name}_issue_2876' if want.startswith('gap:') else name
 
 
 def cells():
@@ -724,18 +813,37 @@ def cells():
         for way in WAYS:
             if way == 'function':
                 continue
-            for place in ('global', 'element_global', 'receiver_field'):
+            for place in ('global', 'element_global', 'receiver_field', 'columns_global'):
                 for change in ('method', 'nothing'):
                     made = program(kind, place, way, change, named=True)
                     if made:
-                        yield f'way_{kind}_{way}_{place}_{change}', made[0], made[1]
+                        name = f'way_{kind}_{way}_{place}_{change}'
+                        yield held_name(name, made[1]), made[0], made[1]
     # kinds by routes
     for kind in KINDS:
         for route in ROUTES:
             for place in ROUTE_PLACES:
                 for change in ('method', 'nothing'):
                     src, want = route_program(kind, place, route, change)
-                    yield f'route_{kind}_{route}_{place}_{change}', src, want
+                    yield held_name(f'route_{kind}_{route}_{place}_{change}', want), src, want
+
+
+# The cells a run with --stride never leaves out: the shapes and the
+# changes that each of the places of #2938 was open for, for the kinds
+# that are or hold an object declared `nocopy`.
+ALWAYS_SHAPES = ('shape_columns_changed_', 'shape_heap_binding_changed_', 'shape_box_freed_',
+                 'shape_bounded_changed_')
+ALWAYS_PLACES = ('columns', 'rows_beside_columns', 'unwrap_field', 'unwrap_element',
+                 'unwrap_columns', 'handle_call_field')
+ALWAYS_KINDS = [k for k in KINDS if KINDS[k][1] in ('single', 'holder')]
+
+
+def always(name):
+    if name.startswith(ALWAYS_SHAPES):
+        return True
+    return any(name == f'place_{kind}_{place}_{change}'
+               for kind in ALWAYS_KINDS for place in ALWAYS_PLACES
+               for change in ('field', 'replace'))
 
 
 def run_one(ironc, work, name, src, want):
@@ -783,7 +891,7 @@ def main():
         print(__doc__)
         return 2
     ironc, work = sys.argv[1], sys.argv[2]
-    jobs, only, stride, listing = 4, None, 1, False
+    jobs, only, stride, listing, part = 4, None, 1, False, None
     args = sys.argv[3:]
     while args:
         a = args.pop(0)
@@ -793,12 +901,19 @@ def main():
             only = args.pop(0)
         elif a == '--stride':
             stride = int(args.pop(0))
+        elif a == '--part':
+            # one of N parts of the programs, which can run side by side
+            part = [int(n) for n in args.pop(0).split('/')]
         elif a == '--list':
             listing = True
     todo = [c for c in cells() if not only or only in c[0]]
     if stride > 1:
-        # every gap cell and one program in `stride` of the rest
-        todo = [c for i, c in enumerate(todo) if c[0].startswith('gap_') or i % stride == 0]
+        # every gap cell, the cells that hold the places of #2938 closed,
+        # and one program in `stride` of the rest
+        todo = [c for i, c in enumerate(todo)
+                if c[0].startswith('gap_') or always(c[0]) or i % stride == 0]
+    if part:
+        todo = todo[part[0] - 1::part[1]]
     if listing:
         for name, _, want in todo:
             print(name, want)

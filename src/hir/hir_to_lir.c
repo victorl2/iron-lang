@@ -2516,11 +2516,48 @@ static bool place_behind_value(const IronHIR_Expr *e) {
  * list is a place, the index a constant or a binding), and
  * `xs.get_unchecked(i)` of a list that has one address is lowered to the
  * element where it is and names its own place. */
+static bool operand_converts(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *ae, const Iron_Type *pt);
+
+/* Whether operand `e` is, or lies in, an element of a growable list that
+ * is itself reached behind a value the operation evaluates once
+ * (`b.unwrap().ts[0]`, `b.unwrap().o.ts[i].t`; place_behind_value). The
+ * element has an address, in the buffer of the list that was read; the
+ * record of it needs that list pinned, which note_operand does with the
+ * lists the read of the operand went through (#2938). */
+static bool place_in_list_behind_value(const IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 64; guard++) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            const Iron_Type *bt = e->field_access.object ? e->field_access.object->type : NULL;
+            if (!bt || (bt->kind != IRON_TYPE_OBJECT && bt->kind != IRON_TYPE_TUPLE)) return false;
+            e = e->field_access.object;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
+            if (!at || at->kind != IRON_TYPE_ARRAY || !at->array.elem) return false;
+            e = e->index.array;
+            if (at->array.size >= 0 || at->array.is_bounded) continue;
+            if (at->array.elem->kind == IRON_TYPE_INTERFACE) return false;
+            if (place_behind_value(e)) return true;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
+/* The same, for an operand that is converted to an interface at the call
+ * (#2572): asked before the operand is kept (by the type of its
+ * parameter) and while it is. */
+static bool converted_in_list_behind_value(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    return (ctx->operand_converted || operand_converts(ctx, e, ctx->operand_param_type)) &&
+           place_in_list_behind_value(e);
+}
+
 static IronHIR_Expr *lent_guard_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool *again) {
     *again = false;
     if (!e) return NULL;
     if (operand_place_has_address(e)) return e;
     if (place_behind_value(e)) return e;
+    if (converted_in_list_behind_value(ctx, e)) return e;
     IronHIR_Expr *place = match_hold_place(ctx, e, 0);
     if (!place) return NULL;
     if (place != e) {
@@ -2661,7 +2698,9 @@ static bool operand_guarded_copy(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
      * of `rs` at an index that runs code) cannot be pinned by its name:
      * the value is lent where it lies, as before, and the emitter pins
      * the buffer it lies in by its address. */
-    if (type_holds_declared_nocopy(e->type, 0) && !place_lists_pinned_by_name(e)) return false;
+    if (type_holds_declared_nocopy(e->type, 0) && !place_lists_pinned_by_name(e) &&
+        !converted_in_list_behind_value(ctx, e))
+        return false;
     return type_lent_unkept(ctx, e->type, 0) == 0 || operand_lent_guarded(ctx, e) != 0;
 }
 
@@ -3437,13 +3476,43 @@ static bool place_in_bounded_vector(const IronHIR_Expr *e) {
     return false;
 }
 
+/* Whether operand `e` is an element of a list laid out in columns, or a
+ * part of one in its bytes (the walk of operand_read_as_copy). */
+static bool operand_in_columns(const IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 256; guard++) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            const IronHIR_Expr *base = e->field_access.object;
+            if (!base || !base->type ||
+                (base->type->kind != IRON_TYPE_OBJECT && base->type->kind != IRON_TYPE_TUPLE))
+                return false;
+            e = base;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
+            if (!at || at->kind != IRON_TYPE_ARRAY) return false;
+            if (at->array.size < 0 && !at->array.is_bounded) return at->array.layout_hint == 1;
+            e = e->index.array;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
 static bool operand_converts(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *ae, const Iron_Type *pt) {
     if (!ae || !ae->type || ctx->no_lent_guard) return false;
     if (!param_converts_object(pt, ae->type)) return false;
     /* What `get` of a map lends and an element of a list in columns have
      * no address to record, and the pin of a list in columns would stop
      * the list where its other elements come and go (#2917). */
-    if (operand_read_as_copy(ae)) return false;
+    if (operand_read_as_copy(ae)) {
+        /* An element of a list in columns that is or holds an object
+         * declared `nocopy` is recorded member by member, each where its
+         * column has it (#2938); the list is pinned for the call, as it
+         * is for the guard of such an element (#2580). A value there that
+         * owns a list is asked about by the elements of that list
+         * (#2876). */
+        return operand_in_columns(ae) && type_holds_declared_nocopy(ae->type, 0);
+    }
     if (type_holds_declared_nocopy(ae->type, 0)) return true;
     /* The elements of a bounded vector take along, where they move, the
      * records of a part nothing keeps and of a held place, which a value
@@ -3489,17 +3558,39 @@ static void hold_place_handles(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronLIR_V
     }
 }
 
+/* Each growable list the read `v` went through on the way to its value is
+ * pinned until the operation is done, with the pin under which a list may
+ * grow (#2310): the buffer is that of the list as it was read. */
+static void pin_lists_read(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronLIR_ValueId v, Iron_Span span) {
+    IronLIR_Func *fn = ctx->current_func;
+    for (int depth = 0; depth < 256; depth++) {
+        IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
+                           ? fn->value_table[v] : NULL;
+        if (!d) return;
+        if (d->kind == IRON_LIR_GET_FIELD) v = d->field.object;
+        else if (d->kind == IRON_LIR_CAST) v = d->cast.value;
+        else if (d->kind == IRON_LIR_GET_INDEX) {
+            v = d->index.array;
+            IronLIR_Instr *ld = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
+                                ? fn->value_table[v] : NULL;
+            if (!ld || !ld->type || !match_growable_list(ld->type)) continue;
+            IronLIR_Instr *pin = emit_hold_pin(ctx, "$hold_pin", v, span);
+            if (pin) pin->call.pin_grows = true;
+            TempOwned lp = { v, ld->type, false, false, true, false, NULL, false, true, false };
+            arrput(*temps, lp);
+        } else return;
+    }
+}
+
 static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr *ae,
                                     IronLIR_ValueId av, int hold, IronLIR_ValueId *slot,
                                     Iron_Span span) {
     const Iron_Type *pt = ctx->operand_param_type;
     ctx->operand_param_type = NULL;
     IronHIR_Expr *place = hold != HOLD_NO && ae ? operand_keep_place(ctx, ae) : NULL;
-    IronLIR_GenSource gen_source = IRON_LIR_GEN_HEAP;
     bool converts = place && av != IRON_LIR_VALUE_INVALID && ctx->current_block &&
                     !block_is_terminated(ctx->current_block) && operand_converts(ctx, place, pt) &&
-                    !fat_handle_value_source(ctx, av, &gen_source) &&
-                    place_lists_pinned_by_name(place);
+                    (place_lists_pinned_by_name(place) || (place == ae && place_in_list_behind_value(place)));
     if (!converts) {
         /* (an operand lowered inside the keep of a converted one) */
         bool outer = ctx->operand_converted;
@@ -3528,6 +3619,12 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
      * following the element (#2310), as for a value lent as a guarded
      * copy (#2420). */
     IronHIR_Expr *lists[4];
+    if (!place_lists_pinned_by_name(place)) {
+        /* A list behind a value is not named a second time: the lists are
+         * those the read of the operand went through. */
+        pin_lists_read(ctx, temps, av, span);
+        return given;
+    }
     int list_count = hold_subject_lists(ctx, place, lists, 4);
     for (int li = 0; li < list_count; li++) {
         IronLIR_ValueId lv = lower_expr(ctx, lists[li]);
@@ -6498,6 +6595,25 @@ static IronHIR_Expr **place_temp_handle(IronHIR_Expr *place) {
     return NULL;
 }
 
+/* The pointer a call returned that the target of an assignment is read
+ * through (`b.unwrap().t = T(9)`): where `place` holds that call, or NULL.
+ * The store evaluates the call once; kept in a slot, the pointer names
+ * the target a second time for the question the assignment asks about
+ * what it replaced (#2938). */
+static IronHIR_Expr **place_temp_pointer(IronHIR_Expr *place) {
+    IronHIR_Expr *e = place;
+    for (int guard = 0; e && guard < 64; guard++) {
+        IronHIR_Expr **child = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? &e->field_access.object
+                             : e->kind == IRON_HIR_EXPR_INDEX ? &e->index.array : NULL;
+        if (!child || !*child) return NULL;
+        IronHIR_Expr *c = *child;
+        if (c->kind == IRON_HIR_EXPR_CALL || c->kind == IRON_HIR_EXPR_METHOD_CALL)
+            return c->type && c->type->kind == IRON_TYPE_PTR ? child : NULL;
+        e = c;
+    }
+    return NULL;
+}
+
 /* A place reached through a handle an expression made (place_temp_handle)
  * is made to start at a binding for as long as it is lowered: the handle
  * is evaluated once, here, into a slot of its own, and the place names
@@ -6898,7 +7014,7 @@ static void ask_nocopy_place(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_Valu
  * as a whole (`h.c = Conn()`, `h = Holder()`, `h.maybe = null`): asked
  * for the bytes of the target, after the store, whether a running call
  * reads a copy of an object that lay in them (#2420,
- * IRON_LENT_REPLACE_CHECK). A list with columns has no such bytes. */
+ * IRON_LENT_REPLACE_CHECK). */
 static void note_nocopy_replace(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *target, Iron_Span span) {
     if (!target || !type_holds_declared_nocopy(target->type, 0)) return;
     if (target->kind != IRON_HIR_EXPR_IDENT && target->kind != IRON_HIR_EXPR_FIELD_ACCESS &&
@@ -6911,7 +7027,9 @@ static void note_nocopy_replace(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *target, Iron_
             /* (an element reached through a writable view lies where the
              * view points) */
             if (at && at->kind == IRON_TYPE_VIEW) break;
-            if (!at || at->kind != IRON_TYPE_ARRAY || at->array.layout_hint == 1) return;
+            /* (an element of a list in columns is asked about member by
+             * member, #2938) */
+            if (!at || at->kind != IRON_TYPE_ARRAY) return;
             e = e->index.array;
         } else break;
     }
@@ -12884,6 +13002,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         struct AskedIndexes outer_indexes = ctx->asked_indexes;
         struct AskedIndexes indexes = { { NULL }, { 0 }, 0, false };
         if (asked && !type_holds_declared_nocopy(asked->type, 0)) asked = NULL;
+        IronHIR_Expr **asked_handle = asked ? place_temp_handle(asked) : NULL;
+        if (asked && !asked_handle) asked_handle = place_temp_pointer(asked);
         /* An index that runs code (`hs[next()].c = Conn()`) is run once:
          * its value is kept for the second reading. What else the target
          * runs (a call it is read out of) is not named twice. */
@@ -12904,7 +13024,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 e = e->index.array;
             } else {
                 operand_scan(e, &scan, 0);
-                if (scan.runs) asked = NULL;
+                /* (a call that made the handle or the pointer the target
+                 * is read through is evaluated once into a slot, below) */
+                if (scan.runs && !(asked_handle && *asked_handle == e)) asked = NULL;
                 /* An init writes a value that no call has been given yet:
                  * where it is built over a place that held one, the
                  * assignment that put it there asks. */
@@ -12929,6 +13051,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * a store below the first field went to a copy and was lost, and
          * the handle was never released (#1861). */
         IronHIR_Expr **tmp_handle = place_temp_handle(stmt->assign.target);
+        /* (the pointer a call returned, where the assignment asks) */
+        if (!tmp_handle && asked) tmp_handle = place_temp_pointer(stmt->assign.target);
         IronHIR_Expr *tmp_handle_expr = NULL;
         IronLIR_ValueId tmp_handle_slot = IRON_LIR_VALUE_INVALID;
         if (tmp_handle) {
@@ -13247,8 +13371,20 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                            NULL);
         }
         if (tmp_handle) {
+            /* The question is asked while the target starts at the slot
+             * of the handle. */
+            for (int i = 0; i < ctx->asked_indexes.count; i++) {
+                IronLIR_ValueId iv = ctx->asked_indexes.value[i];
+                if (iv == IRON_LIR_VALUE_INVALID || iv == ASKED_INDEX_TWICE) asked = NULL;
+            }
+            if (asked && ctx->current_block && !block_is_terminated(ctx->current_block)) {
+                ctx->asked_indexes.replay = true;
+                note_nocopy_replace(ctx, asked, span);
+            }
+            asked = NULL;
             *tmp_handle = tmp_handle_expr;
-            if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
+            if (tmp_handle_expr->type && tmp_handle_expr->type->kind != IRON_TYPE_PTR &&
+                ctx->current_block && !block_is_terminated(ctx->current_block)) {
                 IronLIR_ValueId hv = iron_lir_load(ctx->current_func, ctx->current_block,
                                                    tmp_handle_slot, tmp_handle_expr->type,
                                                    span)->id;

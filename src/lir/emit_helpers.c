@@ -1177,30 +1177,53 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type) {
      * the cell is freed (Box("..." + s) leaked the string). */
     const char *cell_drop = box_elem_drop ? "NULL"
         : emit_cell_drop_fn(ctx, (Iron_Type *)elem_type);
+    /* The value in the cell may be one a running operation was lent
+     * through the pointer `unwrap()` gave (#2938): freed here, a part of
+     * it that nothing keeps would be released under the operation, and an
+     * object declared `nocopy` that the operation reads a copy of would
+     * end while the copy says it is as it was. Asked before anything is
+     * released, as where an assignment replaces such a value (#2320,
+     * #2420). */
+    char lent_ask[512];
+    lent_ask[0] = 0;
+    if (elem_type->kind != IRON_TYPE_RC) {
+        size_t at = 0;
+        if (emit_type_lent_unkept(ctx, elem_type))
+            at += (size_t)snprintf(lent_ask + at, sizeof(lent_ask) - at,
+                "    if (box && box->inner.addr) %s(box->inner.addr, sizeof(%s));\n",
+                !emit_type_drop_part(ctx, elem_type) ? "IRON_LENT_PART_CHECK"
+                : emit_type_round_held(ctx, elem_type) ? "IRON_LENT_HELD_CHECK"
+                : !emit_type_drop_part_unheld(ctx, elem_type) ? "IRON_LENT_HELD_PARTS_CHECK"
+                : "IRON_LENT_GUARD_CHECK", elem_c);
+        if (at < sizeof(lent_ask) && emit_type_lent_single(ctx, elem_type))
+            snprintf(lent_ask + at, sizeof(lent_ask) - at,
+                "    if (box && box->inner.addr) IRON_LENT_REPLACE_CHECK(box->inner.addr, sizeof(%s));\n",
+                elem_c);
+    }
     if (!box_elem_drop && strcmp(cell_drop, "NULL") != 0) {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void %s_free(%s *box) {\n"
             /* The cell of a box an interface value lent to an operation
              * owns is pinned for the operation (#2032). */
-            "    if (box) IRON_LIST_PIN_CHECK(box->inner.addr);\n"
+            "    if (box) IRON_LIST_PIN_CHECK(box->inner.addr);\n%s"
             "    if (box && box->inner.addr) {\n"
             "        %s(box->inner.addr);\n"
             "        iron_heap_free(box->inner); box->inner.addr = NULL;\n"
             "    }\n"
             "}\n\n",
-            struct_name, struct_name, cell_drop);
+            struct_name, struct_name, lent_ask, cell_drop);
     } else if (!box_elem_drop) {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void %s_free(%s *box) {\n"
             /* The cell of a box an interface value lent to an operation
              * owns is pinned for the operation (#2032). */
-            "    if (box) IRON_LIST_PIN_CHECK(box->inner.addr);\n"
+            "    if (box) IRON_LIST_PIN_CHECK(box->inner.addr);\n%s"
             "    /* Phase 26 (Plan 26-02): rc Box[T] rejected via E0286 -- "
             "see RC-LAYOUT.md section 3.1 */\n"
             "    if (box && box->inner.addr) { iron_heap_free(box->inner); "
             "box->inner.addr = NULL; }\n"
             "}\n\n",
-            /* _free */ struct_name, struct_name);
+            /* _free */ struct_name, struct_name, lent_ask);
     } else if (elem_type->kind == IRON_TYPE_RC) {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void %s_free(%s *box) {\n"
@@ -1219,7 +1242,7 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type) {
             "static void %s_free(%s *box) {\n"
             /* The cell of a box an interface value lent to an operation
              * owns is pinned for the operation (#2032). */
-            "    if (box) IRON_LIST_PIN_CHECK(box->inner.addr);\n"
+            "    if (box) IRON_LIST_PIN_CHECK(box->inner.addr);\n%s"
             "    /* Phase 37: Box[T] owns a droppable T -- run the element\n"
             "     * destructor before releasing the heap cell (UNCK-04). */\n"
             "    if (box && box->inner.addr) {\n"
@@ -1227,7 +1250,7 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type) {
             "        iron_heap_free(box->inner); box->inner.addr = NULL;\n"
             "    }\n"
             "}\n\n",
-            /* _free */ struct_name, struct_name, elem_c, elem_c);
+            /* _free */ struct_name, struct_name, lent_ask, elem_c, elem_c);
     }
 }
 

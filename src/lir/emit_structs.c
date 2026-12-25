@@ -780,6 +780,47 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         m, ms[f].name, m, ms[f].name);
     SOA("}\n");
 
+    /* Does the element at index i lie inside bytes an operation reads a
+     * copy of (iron_lent_copy_holds, #2391)? An element kept in columns is
+     * its members, each in its own column: it lies inside such bytes when
+     * every member does (#2938). `@_lent_holds` asks for the receiver of a
+     * method, which is the element where it lies or a reference to a row. */
+    SOA("static inline bool @_lent_holds_at(@ self, int64_t i) {\n"
+        "  if (!self.soa) return iron_lent_copy_holds((const void *)&self.items[i], sizeof($));\n");
+    EACH iron_strbuf_appendf(sb,
+        "  if (!iron_lent_copy_holds((const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s))) return false;\n",
+        m, ms[f].name, m, ms[f].name);
+    iron_strbuf_appendf(sb, "  return %s;\n}\n", n > 0 ? "true" : "false");
+    SOA("static inline bool @_lent_holds(const $ *p) { IronRowRef r; "
+        "return iron_row_find(p, &r) ? @_lent_holds_at(*(const @ *)r.list, r.index) "
+        ": iron_lent_copy_holds((const void *)p, sizeof($)); }\n");
+    /* Are bytes of an object declared `nocopy` that an operation reads a
+     * copy of in the element at index i, which is about to be replaced
+     * (iron_lent_copy_replaced, #2420)? In any of its members. */
+    SOA("static inline bool @_lent_replaced_at(@ self, int64_t i) {\n"
+        "  if (!self.soa) return iron_lent_copy_replaced((const void *)&self.items[i], sizeof($));\n");
+    EACH iron_strbuf_appendf(sb,
+        "  if (iron_lent_copy_replaced((const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s))) return true;\n",
+        m, ms[f].name, m, ms[f].name);
+    SOA("  return false;\n}\n");
+
+    /* The element at index i is about to be released from a copy (the
+     * element an assignment replaces): is it, or a part of it, guarded for
+     * an operation or a round (#2320, #2382)? Asked before the guards
+     * follow the members to the copy (@_moved). `how` names the question
+     * the type of the element asks where it lies at one address
+     * (IRON_LENT_PART_CHECK, _HELD_CHECK, _HELD_PARTS_CHECK,
+     * _GUARD_CHECK); in columns it is asked of each member (#2938). */
+    SOA("static inline bool @_lent_released_one(const void *p, size_t n, int how) {\n"
+        "  return how == 0 ? iron_lent_guarded_part(p, n) : how == 1 ? iron_lent_guarded_held(p, n)\n"
+        "       : how == 2 ? iron_lent_guarded_held_parts(p, n) : iron_lent_guarded_in(p, n);\n}\n"
+        "static inline bool @_lent_released_at(@ self, int64_t i, int how) {\n"
+        "  if (!self.soa) return @_lent_released_one((const void *)&self.items[i], sizeof($), how);\n");
+    EACH iron_strbuf_appendf(sb,
+        "  if (Iron_List_%s_lent_released_one((const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s), how)) return true;\n",
+        m, m, ms[f].name, m, ms[f].name);
+    SOA("  return false;\n}\n");
+
     /* Project a place lent as a whole row back into the physical columns. */
     SOA("static inline $ @_read_ref($ *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
