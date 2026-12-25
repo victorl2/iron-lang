@@ -182,7 +182,8 @@ Iron_String Iron_mlnative_module_describe(int64_t m);
 Iron_MlHandleResult Iron_mlnative_module_register_parameter(int64_t m, Iron_String name, int64_t t, bool requires_grad);
 Iron_MlHandleResult Iron_mlnative_module_register_buffer(int64_t m, Iron_String name, int64_t t);
 Iron_MlStatusResult Iron_mlnative_module_register_module(int64_t m, Iron_String name, int64_t child);
-Iron_MlNamedHandlesResult Iron_mlnative_module_named_tensors(int64_t m, bool buffers, bool recurse);
+Iron_MlNamedHandlesResult Iron_mlnative_module_named_tensors(int64_t m, bool buffers, bool recurse,
+                                                              bool every_name);
 Iron_MlNamedHandlesResult Iron_mlnative_module_named_children(int64_t m, bool recurse);
 Iron_MlStatusResult Iron_mlnative_module_train(int64_t m, bool on);
 bool Iron_mlnative_module_is_training(int64_t m);

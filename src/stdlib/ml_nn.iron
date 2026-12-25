@@ -73,32 +73,35 @@ object MlModule {
     }
 
     // The parameters of the module and of its submodules, in registration
-    // order (upstream parameters()).
+    // order (upstream parameters()). A tensor registered under two names
+    // (a tied weight, or a submodule registered under two parents) is
+    // listed once, under its first name, as PyTorch lists it; LibTorch's
+    // C++ Module lists it under each name.
     readonly func parameters() -> [Tensor] {
-        return MlNnSupport.tensors(self.named_tensors(false, true))
+        return MlNnSupport.tensors(self.named_tensors(false, true, false))
     }
 
     readonly func named_parameters() -> [MlNamedTensor] {
-        return self.named_tensors(false, true)
+        return self.named_tensors(false, true, false)
     }
 
     // The module's own parameters, without its submodules'.
     readonly func own_parameters() -> [MlNamedTensor] {
-        return self.named_tensors(false, false)
+        return self.named_tensors(false, false, false)
     }
 
     readonly func buffers() -> [Tensor] {
-        return MlNnSupport.tensors(self.named_tensors(true, true))
+        return MlNnSupport.tensors(self.named_tensors(true, true, false))
     }
 
     readonly func named_buffers() -> [MlNamedTensor] {
-        return self.named_tensors(true, true)
+        return self.named_tensors(true, true, false)
     }
 
     // The parameter of the module or of a submodule with this dotted
-    // name, or null.
+    // name, or null. Every name of a tensor registered under two is found.
     readonly func parameter(name: String) -> Tensor? {
-        for p in self.named_tensors(false, true) {
+        for p in self.named_tensors(false, true, true) {
             if p.name == name {
                 return p.tensor
             }
@@ -107,7 +110,7 @@ object MlModule {
     }
 
     readonly func buffer(name: String) -> Tensor? {
-        for p in self.named_tensors(true, true) {
+        for p in self.named_tensors(true, true, true) {
             if p.name == name {
                 return p.tensor
             }
@@ -198,8 +201,10 @@ object MlModule {
         }
     }
 
-    readonly func named_tensors(buffers: Bool, recurse: Bool) -> [MlNamedTensor] {
-        val (hs, names, code, message) = MlNative.module_named_tensors(self.owner.raw, buffers, recurse)
+    // every_name: a tensor under each of its names, as LibTorch lists it;
+    // otherwise once, under its first name.
+    readonly func named_tensors(buffers: Bool, recurse: Bool, every_name: Bool) -> [MlNamedTensor] {
+        val (hs, names, code, message) = MlNative.module_named_tensors(self.owner.raw, buffers, recurse, every_name)
         assert(code == 0, "MlModule.named_tensors: {message}")
         var out: [MlNamedTensor] = []
         val ns = MlNnSupport.lines(names)
@@ -8588,7 +8593,7 @@ patch object MlNative {
     static func module_register_parameter(m: Int, name: String, t: Int, requires_grad: Bool) -> (Int, Int, String) {}
     static func module_register_buffer(m: Int, name: String, t: Int) -> (Int, Int, String) {}
     static func module_register_module(m: Int, name: String, child: Int) -> (Int, String) {}
-    static func module_named_tensors(m: Int, buffers: Bool, recurse: Bool) -> ([Int], String, Int, String) {}
+    static func module_named_tensors(m: Int, buffers: Bool, recurse: Bool, every_name: Bool) -> ([Int], String, Int, String) {}
     static func module_named_children(m: Int, recurse: Bool) -> ([Int], String, Int, String) {}
     static func module_train(m: Int, on: Bool) -> (Int, String) {}
     static func module_is_training(m: Int) -> Bool {}

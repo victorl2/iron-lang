@@ -247,6 +247,25 @@ param_groups() {
     fi
 }
 
+# tied DEVICE: a tensor under two names (#2839) is listed once, saves and
+# loads under every name, and is refused twice in an optimizer, on DEVICE.
+# The training numbers are compared with native C++ and with PyTorch by
+# frontend/tied.iron (run_frontend.sh, on the CPU and with --gpu on cuda:0).
+tied_checks() {
+    build tied "$HERE/tied.iron" || return
+    mkdir -p "$WORK/tied-$1"
+    (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$WORK/elsewhere/tied" "$1" "$WORK/tied-$1") \
+        >"$WORK/tied.actual" 2>"$WORK/tied.stderr"
+    rc=$?
+    if [ $rc -eq 0 ] && diff -u "$HERE/tied.out" "$WORK/tied.actual"; then
+        echo "ok tied $1"
+    else
+        echo "FAIL tied $1: exit $rc"
+        cat "$WORK/tied.stderr"
+        fails=$((fails + 1))
+    fi
+}
+
 # fault LIB ARGS RC WANT...: the faults program, run with ARGS under the
 # fault LIB of faults/fault_inject.c (NONE: as built), exits RC and prints every WANT (on
 # standard output or standard error); a line "NOT text" is text that must
@@ -472,6 +491,7 @@ cpu)
     checkpoint_checks cpu
     checkpoint_match cpu
     param_groups cpu
+    tied_checks cpu
     fault_checks
     # Switches round-trip and fail where LibTorch fails.
     build switches "$HERE/switches.iron" && check switches
@@ -605,6 +625,7 @@ cpu)
     checkpoint_checks cpu
     checkpoint_match cpu
     param_groups cpu
+    tied_checks cpu
     amp_checks cpu
     ;;
 --tsan)
@@ -718,6 +739,7 @@ cpu)
     fi
     checkpoint_match cuda
     param_groups cuda
+    tied_checks cuda
     # Hooks and custom functions on LibTorch's device thread, which the
     # Iron runtime did not start.
     if build gpu_hooks "$HERE/gpu/gpu_hooks.iron"; then

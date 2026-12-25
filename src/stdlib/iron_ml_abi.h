@@ -49,7 +49,11 @@
  * region (#2814); 18 is taken by the branch of #2811. 22 refuses a CTC
  * target label outside the classes of log_probs (#2844), and a program
  * built for it must not get a bridge that reads outside the tensor for
- * one; 20 and 21 are taken by the branches of #2811 and #2815. */
+ * one; 20 and 21 are taken by the branches of #2811 and #2815. 23 lists
+ * a tensor registered under two names once in
+ * iron_ml_module_named_tensors (every_name lists each name) and refuses
+ * a list of parameters that holds one tensor twice (#2839): a program
+ * built for it must not get a bridge that steps a tied weight twice. */
 
 #include <stdint.h>
 
@@ -57,7 +61,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 22
+#define IRON_ML_ABI_VERSION 23
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -576,8 +580,8 @@ IRON_ML_API IronMlStatus iron_ml_module_register_buffer(IronMlModule *m, const c
 IRON_ML_API IronMlStatus iron_ml_module_register_module(IronMlModule *m, const char *name, int64_t name_len,
                                                         IronMlModule *child, char **message);
 IRON_ML_API IronMlStatus iron_ml_module_named_tensors(IronMlModule *m, int32_t buffers, int32_t recurse,
-                                                      char **names, IronMlTensor ***out, int64_t *count,
-                                                      char **message);
+                                                      int32_t every_name, char **names, IronMlTensor ***out,
+                                                      int64_t *count, char **message);
 IRON_ML_API IronMlStatus iron_ml_module_named_children(IronMlModule *m, int32_t recurse, char **names,
                                                        IronMlModule ***out, int64_t *count, char **message);
 IRON_ML_API void iron_ml_modules_free(IronMlModule **items);

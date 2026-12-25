@@ -898,12 +898,13 @@ Iron_MlStatusResult Iron_mlnative_module_register_module(int64_t m, Iron_String 
     return status_result(st, message);
 }
 
-Iron_MlNamedHandlesResult Iron_mlnative_module_named_tensors(int64_t m, bool buffers, bool recurse) {
+Iron_MlNamedHandlesResult Iron_mlnative_module_named_tensors(int64_t m, bool buffers, bool recurse,
+                                                              bool every_name) {
     char *message = NULL, *names = NULL;
     IronMlTensor **items = NULL;
     int64_t n = 0;
     IronMlStatus st = ABI_GATED(iron_ml_module_named_tensors(AS_MODULE(m), buffers ? 1 : 0, recurse ? 1 : 0,
-                                                   &names, &items, &n, &message));
+                                                   every_name ? 1 : 0, &names, &items, &n, &message));
     Iron_MlNamedHandlesResult r = named_result(st, (void *const *)items, n, names, message);
     if (items) iron_ml_handles_free(items);
     return r;

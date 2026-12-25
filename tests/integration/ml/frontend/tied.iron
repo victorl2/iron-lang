@@ -1,0 +1,230 @@
+// tied.iron -- a model with a tied weight and a submodule registered under
+// two parents trains as it does in PyTorch (#2839).
+//
+//   tied write PATH [DEVICE] list the parameters and buffers, train with
+//                            Adam, save the model to PATH and the optimizer
+//                            to PATH.opt, take one more step; then train a
+//                            new model with SGD with momentum
+//   tied read PATH [DEVICE]  in a second process: build the model from
+//                            other values, load both files and take the
+//                            same next step
+//
+// head.weight is embed.weight, and one module `norm` is both encoder.norm
+// and decoder.norm. parameters() lists each tensor once, under its first
+// name, as PyTorch does, so Adam and SGD step each tensor and update its
+// state once a step. LibTorch's C++ Module lists head.weight and
+// decoder.norm.gain a second time.
+//
+// tied_ref.cpp does the same through LibTorch's C++ API and removes those
+// duplicates itself; run_frontend.sh compares the two bit for bit, reads
+// each side's files with both, and compares the writing with
+// tied_pytorch.out, recorded from PyTorch 2.15.0 by tied_pytorch.py
+// (on the CPU). run_frontend.sh --gpu runs both sides on cuda:0.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> bits.push("error")
+    }
+    println("{label}: [{" ".join(bits)}]{on(t)}")
+}
+
+// Where a printed tensor is: nothing on the CPU, ` device=cuda:0` on a CUDA
+// device, so a line of a GPU run shows that its tensor was there.
+func on(t: Tensor) -> String {
+    val d = t.device()
+    if d.is_cuda() {
+        return " device={d.to_string()}"
+    }
+    return ""
+}
+
+func show_params(label: String, m: MlModule) {
+    for p in m.named_parameters() {
+        show("{label} {p.name}", p.tensor)
+    }
+}
+
+func names(items: [MlNamedTensor]) -> String {
+    var out: [String] = []
+    for p in items {
+        out.push(p.name)
+    }
+    return " ".join(out)
+}
+
+// The tensor of m under the dotted name; every name of a tied tensor is
+// found.
+func param(m: MlModule, name: String) -> Tensor {
+    val t = m.parameter(name)
+    if t != null {
+        return t
+    }
+    println("no parameter {name}")
+    OS.exit(2)
+    return param(m, name)
+}
+
+func buffer(m: MlModule, name: String) -> Tensor {
+    val t = m.buffer(name)
+    if t != null {
+        return t
+    }
+    println("no buffer {name}")
+    OS.exit(2)
+    return buffer(m, name)
+}
+
+func f32(values: [Float], sizes: [Int], device: MlDevice) -> Tensor {
+    var vs: [Float32] = []
+    for v in values {
+        vs.push(Float32(v))
+    }
+    return must(Ml.from_float32s(vs, sizes, device))
+}
+
+// The model, from the values PyTorch's side uses, or (other) from others.
+func model(device: MlDevice, other: Bool) -> MlModule {
+    var w = [0.5, -0.25, 0.75, 0.125, -0.5, 0.25, 0.375, -0.75, 0.625, 0.125, -0.375, 0.5,
+             -0.125, 0.875, 0.25, -0.625, 0.25, -0.5, -0.125, 0.375]
+    var gain = [1.0, 0.75, 1.25, 0.5]
+    var offset = [0.125, -0.25, 0.0, 0.25]
+    var bias = [0.25, -0.125, 0.0, 0.375, -0.25]
+    var table = [0.0, 0.5, -0.5, 0.25, 0.0]
+    if other {
+        for i in range(w.len()) {
+            w[i] = 0.0625 * Float(i)
+        }
+        gain = [2.0, 2.0, 2.0, 2.0]
+        offset = [1.0, 1.0, 1.0, 1.0]
+        bias = [3.0, 3.0, 3.0, 3.0, 3.0]
+        table = [4.0, 4.0, 4.0, 4.0, 4.0]
+    }
+    val m = MlModule.new("Tied")
+    val t = must(m.register_buffer("table", f32(table, [5], device)))
+    val embed = MlModule.new("Embed")
+    val weight = must(embed.register_parameter("weight", f32(w, [5, 4], device)))
+    expect_ok(m.register_module("embed", embed))
+    val norm = MlModule.new("Norm")
+    must(norm.register_parameter("gain", f32(gain, [4], device)))
+    must(norm.register_buffer("offset", f32(offset, [4], device)))
+    val encoder = MlModule.new("Encoder")
+    expect_ok(encoder.register_module("norm", norm))
+    expect_ok(m.register_module("encoder", encoder))
+    val decoder = MlModule.new("Decoder")
+    expect_ok(decoder.register_module("norm", norm))
+    expect_ok(m.register_module("decoder", decoder))
+    val head = MlModule.new("Head")
+    must(head.register_parameter("weight", weight))
+    must(head.register_parameter("bias", f32(bias, [5], device)))
+    must(head.register_buffer("table", t))
+    expect_ok(m.register_module("head", head))
+    return m
+}
+
+func loss_of(m: MlModule, device: MlDevice) -> Tensor {
+    val idx = must(Ml.from_ints([0, 3, 1, 4, 2, 3], [6], device))
+    val target = must(Ml.from_ints([1, 2, 4, 0, 3, 1], [6], device))
+    val e = must(Ml.embedding(param(m, "embed.weight"), idx))
+    val h1 = must(must(must(e.mul_tensor(param(m, "encoder.norm.gain"))).add_tensor(buffer(m, "encoder.norm.offset"))).tanh())
+    val h2 = must(must(h1.mul_tensor(param(m, "decoder.norm.gain"))).add_tensor(buffer(m, "decoder.norm.offset")))
+    val logits = must(must(must(h2.matmul(must(param(m, "head.weight").t()))).add_tensor(param(m, "head.bias"))).add_tensor(buffer(m, "table")))
+    return must(Ml.cross_entropy_loss(logits, target))
+}
+
+func step(m: MlModule, opt: MlOptimizer, label: String, device: MlDevice) {
+    expect_ok(opt.zero_grad())
+    val loss = loss_of(m, device)
+    expect_ok(loss.backward())
+    expect_ok(opt.step())
+    show("{label} loss", loss)
+}
+
+// Adam with beta1 = 0: see tied_pytorch.py.
+func adam(m: MlModule) -> MlOptimizer {
+    return must(MlOptimizer.adam(m.parameters(), MlAdamOptions(0.1, 0.0, 0.75, 0.00000001, 0.0, false)))
+}
+
+func write(path: String, device: MlDevice) {
+    val m = model(device, false)
+    println("parameters: {names(m.named_parameters())}")
+    println("buffers: {names(m.named_buffers())}")
+    val opt = adam(m)
+    for i in range(3) {
+        step(m, opt, "adam {i}", device)
+    }
+    show_params("adam", m)
+    expect_ok(m.save_to(path))
+    expect_ok(opt.save_to("{path}.opt"))
+    step(m, opt, "next step", device)
+    show_params("next step", m)
+
+    val m2 = model(device, false)
+    val sgd = must(MlOptimizer.sgd(m2.parameters(), MlSGDOptions(0.125, 0.5, 0.0, 0.0, false)))
+    for i in range(3) {
+        step(m2, sgd, "sgd {i}", device)
+    }
+    show_params("sgd", m2)
+}
+
+func read(path: String, device: MlDevice) {
+    val m = model(device, true)
+    expect_ok(m.load_from(path))
+    show_params("loaded", m)
+    show("loaded head.weight", param(m, "head.weight"))
+    show("loaded decoder.norm.gain", param(m, "decoder.norm.gain"))
+    show("loaded table", buffer(m, "table"))
+    show("loaded head.table", buffer(m, "head.table"))
+    val opt = adam(m)
+    expect_ok(opt.load_from("{path}.opt"))
+    step(m, opt, "next step", device)
+    show_params("next step", m)
+}
+
+func main(args: [String]) {
+    if args.len() < 2 {
+        println("usage: tied write|read PATH [DEVICE]")
+        OS.exit(2)
+    }
+    var device = MlDevice.cpu()
+    if args.len() > 2 and args[2].starts_with("cuda:") {
+        match args[2].substring(5, args[2].len()).to_int() {
+            Result.Ok(index) -> device = MlDevice.cuda(index)
+            Result.Err(e) -> {
+                println("unknown device {args[2]}")
+                OS.exit(2)
+            }
+        }
+    }
+    expect_ok(Ml.set_num_threads(1))
+    if args[0] == "write" {
+        write(args[1], device)
+    } else {
+        read(args[1], device)
+    }
+}

@@ -1,0 +1,30 @@
+parameters: 3: embed.weight encoder.norm.gain head.bias
+buffers: 2: table encoder.norm.offset
+every name: embed.weight encoder.norm.gain decoder.norm.gain head.weight head.bias / table encoder.norm.offset decoder.norm.offset head.table
+head.weight is embed.weight, decoder.norm is encoder.norm: true
+own parameters of a module with one tensor as a and b: a; buffers c and d: c
+found by the second name: parameter b true, buffer d true
+MlLayer parameters: 3: embed.weight encoder.norm.gain head.bias
+the model under two names of a parent: first.embed.weight first.encoder.norm.gain first.head.bias
+archive: table embed encoder decoder head; head: weight bias table; decoder.norm: gain offset
+same values before the load: false
+load: ok, same values: true, still tied: true
+SGD: state load ok, the resumed model steps as the saved one goes on: true, still tied: true
+Adam: state load ok, the resumed model steps as the saved one goes on: true, still tied: true
+AdamW: state load ok, the resumed model steps as the saved one goes on: true, still tied: true
+Adagrad: state load ok, the resumed model steps as the saved one goes on: true, still tied: true
+RMSprop: state load ok, the resumed model steps as the saved one goes on: true, still tied: true
+SGD over embed.weight, head.bias and head.weight: InvalidArgument: MlOptimizer.sgd: parameter 2 of the list is parameter 0 again: an optimizer holds a tensor once
+Adam over embed.weight, head.bias and head.weight: InvalidArgument: MlOptimizer.adam: parameter 2 of the list is parameter 0 again: an optimizer holds a tensor once
+AdamW over embed.weight, head.bias and head.weight: InvalidArgument: MlOptimizer.adamw: parameter 2 of the list is parameter 0 again: an optimizer holds a tensor once
+Adagrad over embed.weight, head.bias and head.weight: InvalidArgument: MlOptimizer.adagrad: parameter 2 of the list is parameter 0 again: an optimizer holds a tensor once
+RMSprop over embed.weight, head.bias and head.weight: InvalidArgument: MlOptimizer.rmsprop: parameter 2 of the list is parameter 0 again: an optimizer holds a tensor once
+LBFGS over embed.weight, head.bias and head.weight: InvalidArgument: MlOptimizer.lbfgs: parameter 2 of the list is parameter 0 again: an optimizer holds a tensor once
+SGD over every name of the model: InvalidArgument: MlOptimizer.sgd: parameter 2 of the list is parameter 1 again: an optimizer holds a tensor once
+SGD over parameters(): made, 1 group
+add_param_group with a tensor twice: InvalidArgument: MlOptimizer.add_param_group: parameter 1 of the new group is parameter 0 again: an optimizer holds a tensor once
+add_param_group_adam with a tensor twice: InvalidArgument: MlOptimizer.add_param_group_adam: parameter 1 of the new group is parameter 0 again: an optimizer holds a tensor once
+add_param_group with a tensor of another group: InvalidArgument: MlOptimizer.add_param_group: parameter 1 of the new group is already in a group of this optimizer
+groups after the refusals: 1
+add_param_group with each tensor once: ok, groups: 2
+after one SGD step of rate 0.5 on a gradient of 1: 0.5
