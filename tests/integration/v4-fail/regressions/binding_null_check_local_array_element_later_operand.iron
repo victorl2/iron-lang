@@ -1,0 +1,21 @@
+-- @expected-error: E0377
+-- The same for an array of fixed size in a tested `var` of the function
+-- (#2806): accepted in every mode, the store stopped with "bounded vector
+-- access out of bounds", the bound of no value.
+object HA {
+    var xs: [Int; 4]
+    var s: String
+    init() {
+        self.xs = [1, 2, 3, 4]
+        self.s = "a long enough string for the heap"
+    }
+}
+func wh(var o: HA?) -> Int {
+    o = null
+    return 1
+}
+func main() {
+    var o: HA? = HA()
+    if o != null { o.xs[wh(o)] = 7 }
+    println("done")
+}

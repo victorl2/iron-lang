@@ -1,0 +1,28 @@
+-- @expected-error: E0377
+-- A tested `var` of the function given to a pointer parameter, and a later
+-- argument that gives the variable to a `var` parameter which assigns it
+-- null (#2806): the callee printed an empty line and stopped with "index
+-- out of bounds".
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    var subs: [String]
+    var k: Int
+    init(i: Int) {
+        self.note = name(i)
+        self.subs = [name(i + 1), name(i + 2)]
+        self.k = i
+    }
+}
+func wipel(var o: Holder?) -> Int {
+    o = null
+    return 1
+}
+func two(p: *Holder, n: Int) {
+    println(p.note.upper())
+    println(p.subs[1].upper())
+}
+func main() {
+    var o: Holder? = Holder(4)
+    if o != null { two(o, wipel(o)) }
+}

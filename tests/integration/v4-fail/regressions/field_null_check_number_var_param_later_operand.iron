@@ -1,0 +1,35 @@
+-- @expected-error: E0377
+-- Nor is a tested number given to a `var` parameter (#2806): the callee
+-- printed 0, not 7.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    var subs: [String]
+    var k: Int
+    init(i: Int) {
+        self.note = name(i)
+        self.subs = [name(i + 1), name(i + 2)]
+        self.k = i
+    }
+}
+object OB {
+    var opt: Holder?
+    var n: Int?
+    init() {
+        self.opt = Holder(4)
+        self.n = 7
+    }
+    func wipe() -> Int {
+        self.opt = null
+        self.n = null
+        return 1
+    }
+}
+func vint(var p: Int, n: Int) {
+    p = p + 0
+    println("{p} {n}")
+}
+func main() {
+    var b = OB()
+    if b.n != null { vint(b.n, b.wipe()) }
+}

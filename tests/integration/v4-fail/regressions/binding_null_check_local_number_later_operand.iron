@@ -1,0 +1,12 @@
+-- @expected-error: E0377
+-- A tested number in a `var` of the function given by address (#2806):
+-- the callee printed 0, the number of no value, not 7.
+func pint(p: *Int, n: Int) { println("{p} {n}") }
+func wipei(var o: Int?) -> Int {
+    o = null
+    return 1
+}
+func main() {
+    var o: Int? = 7
+    if o != null { pint(o, wipei(o)) }
+}

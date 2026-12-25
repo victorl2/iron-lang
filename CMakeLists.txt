@@ -2711,6 +2711,28 @@ if(NOT WIN32)
             LABELS "integration" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_test_narrowing OK")
     endif()
+    # An operand used in place as what a test found, and a later operand
+    # of the same operation that ends the test (#2806): narrowed places
+    # (a field of a `var` local, of self, of a `val` local, a `var`
+    # parameter, a `var` of the function; an object and a number) by ways
+    # of giving the place (a pointer parameter of a function, an init, a
+    # method and a function value, an optional pointer, a `var` parameter,
+    # a receiver, a part by pointer and to a `var` parameter, a field
+    # assignment, by value). Every cell with a later operand that ends the
+    # test is E0377 in the three modes, bar the ones the script names; the
+    # same cells with a later operand that ends nothing are accepted and
+    # print what is expected.
+    if(NOT WIN32)
+        add_test(
+            NAME test_narrowed_operand_matrix
+            COMMAND python3
+                ${CMAKE_SOURCE_DIR}/tests/integration/narrowed_operand_matrix.py
+                $<TARGET_FILE:ironc>
+        )
+        set_tests_properties(test_narrowed_operand_matrix PROPERTIES
+            LABELS "integration" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "narrowed_operand_matrix OK")
+    endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

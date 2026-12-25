@@ -4253,12 +4253,44 @@ static bool cond_has_path_ender(TypeCtx *ctx, Iron_Node *cond) {
     return w.found;
 }
 
-/* The narrowed field path an operand is read through in place, or NULL:
- * the operand is a path of fields and subscripts that passes through one.
- * A number or a Bool is copied out when the operand is evaluated; anything
- * else is used where it lives until the operation has run. `place` is true
- * for the target of an assignment, which is written where it lives. */
-static const char *operand_narrowed_path(TypeCtx *ctx, Iron_Node *operand, bool place) {
+/* Is the operand given where it lives: by address to a pointer parameter
+ * (the checker wrote the address node, see check_expected) or to a `var`
+ * parameter? The operand without the address node is left in `*inner`. */
+static bool operand_given_in_place(Iron_Node *operand, Iron_Node **inner) {
+    bool in_place = false;
+    while (operand && operand->kind == IRON_NODE_UNARY &&
+           ((Iron_UnaryExpr *)operand)->op == IRON_OP_IMPLICIT_ADDRESS) {
+        operand = ((Iron_UnaryExpr *)operand)->operand;
+        in_place = true;
+    }
+    if (operand &&
+        ((operand->kind == IRON_NODE_IDENT && ((Iron_Ident *)operand)->is_var_arg) ||
+         (operand->kind == IRON_NODE_FIELD_ACCESS && ((Iron_FieldAccess *)operand)->is_var_arg) ||
+         (operand->kind == IRON_NODE_INDEX && ((Iron_IndexExpr *)operand)->is_var_arg)))
+        in_place = true;
+    *inner = operand;
+    return in_place;
+}
+
+/* The narrowed place an operand is read through in place, or NULL: the
+ * operand is a path of fields and subscripts that passes through a narrowed
+ * field path, or starts at a narrowed `var` parameter or a narrowed `var`
+ * of the function. A number or a Bool is copied out when the operand is
+ * evaluated, unless the operand is given by address or to a `var`
+ * parameter (#2806); anything else is used where it lives until the
+ * operation has run. `place` is true for the target of an assignment, the
+ * receiver of a method and the object of a subscript or a slice, which
+ * are used where they live.
+ *
+ * A `var` of the function is written by nothing the function does not
+ * name, and a copy of it is made when the operand is evaluated: `*local`
+ * is set for one, and the answer is its name only when the operand is
+ * used in place (`place`, an address, a `var` argument). */
+static const char *operand_narrowed_path(TypeCtx *ctx, Iron_Node *operand, bool place,
+                                         bool *local) {
+    *local = false;
+    if (!operand) return NULL;
+    if (operand_given_in_place(operand, &operand)) place = true;
     if (!operand) return NULL;
     Iron_Type *t = ((Iron_ExprNode *)operand)->resolved_type;
     if (!place && t && (t->kind <= IRON_TYPE_BOOL ||
@@ -4267,45 +4299,104 @@ static const char *operand_narrowed_path(TypeCtx *ctx, Iron_Node *operand, bool 
     Iron_Node *cur = operand;
     while (cur && (cur->kind == IRON_NODE_FIELD_ACCESS || cur->kind == IRON_NODE_INDEX)) {
         ptrdiff_t i = hmgeti(ctx->narrow_reads, cur);
-        if (i >= 0) return ctx->narrow_reads[i].value;
+        /* A path inside a `val` of the function is written by nothing:
+         * no operand ends its narrowing. */
+        if (i >= 0)
+            return is_open_path(ctx, ctx->narrow_reads[i].value) ? ctx->narrow_reads[i].value
+                                                                 : NULL;
         cur = cur->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)cur)->object
                                                   : ((Iron_IndexExpr *)cur)->object;
     }
-    /* A narrowed `var` parameter at the root (#2219). (The target of an
-     * assignment to the parameter itself is read as declared.) */
+    /* A narrowed `var` parameter at the root (#2219), or a narrowed `var`
+     * of the function (#2806). (The target of an assignment to the binding
+     * itself is read as declared.) */
     if (cur && cur->kind == IRON_NODE_IDENT) {
         ptrdiff_t i = hmgeti(ctx->narrow_reads, cur);
-        if (i >= 0) return ctx->narrow_reads[i].value;
+        if (i >= 0) {
+            const char *key = ctx->narrow_reads[i].value;
+            if (is_open_param(ctx, key)) return key;
+            *local = true;
+            return place ? key : NULL;
+        }
     }
     return NULL;
+}
+
+typedef struct { const char *name; Iron_Symbol *sym; bool found; } VarArgWalk;
+
+static bool gives_to_var_visit(Iron_Visitor *v, Iron_Node *n) {
+    VarArgWalk *w = (VarArgWalk *)v->ctx;
+    if (w->found) return false;
+    if (n->kind == IRON_NODE_IDENT) {
+        Iron_Ident *id = (Iron_Ident *)n;
+        if (id->is_var_arg && id->name && strcmp(id->name, w->name) == 0 &&
+            (!w->sym || !id->resolved_sym || id->resolved_sym == w->sym) &&
+            id->resolved_type && id->resolved_type->kind == IRON_TYPE_NULLABLE)
+            w->found = true;
+    }
+    return !w->found;
+}
+
+/* Does the operand give the `var` binding `name` of the function, as the
+ * `T?` it is declared, to a `var` parameter? The callee may assign it
+ * null. (Nothing else in an operand ends the check of such a binding: an
+ * assignment is a statement, and a `var` that a closure captures is not
+ * narrowed.) */
+static bool operand_gives_to_var(Iron_Node *operand, const char *name, Iron_Symbol *sym) {
+    VarArgWalk w = { name, sym, false };
+    Iron_Visitor v = { .ctx = &w, .visit_node = gives_to_var_visit, .post_visit = NULL };
+    if (operand) iron_ast_walk(operand, &v);
+    return w.found;
+}
+
+/* The binding at the root of an operand. */
+static Iron_Symbol *operand_root_sym(Iron_Node *operand) {
+    Iron_Node *cur = operand;
+    (void)operand_given_in_place(cur, &cur);
+    while (cur && (cur->kind == IRON_NODE_FIELD_ACCESS || cur->kind == IRON_NODE_INDEX))
+        cur = cur->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)cur)->object
+                                                  : ((Iron_IndexExpr *)cur)->object;
+    return cur && cur->kind == IRON_NODE_IDENT ? ((Iron_Ident *)cur)->resolved_sym : NULL;
 }
 
 /* The operands of one operation, in the order they are evaluated: one that
  * is read in place through a narrowed field path must not be followed by
  * one that runs code which may replace the field. The operation would use
- * the new value as the type the test found (#2080). */
+ * the new value as the type the test found (#2080). The same for a
+ * narrowed `var` of the function that is used in place and that a later
+ * operand gives to a `var` parameter (#2806). */
 static void check_operands_keep_narrowing(TypeCtx *ctx, Iron_Node **ops, int n,
                                           bool first_is_place) {
     for (int i = 0; i < n; i++) {
-        const char *key = operand_narrowed_path(ctx, ops[i], first_is_place && i == 0);
+        bool local = false;
+        const char *key = operand_narrowed_path(ctx, ops[i], first_is_place && i == 0, &local);
         if (!key) continue;
+        Iron_Symbol *root = local ? operand_root_sym(ops[i]) : NULL;
         for (int j = i + 1; j < n; j++) {
-            if (!ops[j] || !cond_has_path_ender(ctx, ops[j])) continue;
+            if (!ops[j]) continue;
+            if (local ? !operand_gives_to_var(ops[j], key, root)
+                      : !cond_has_path_ender(ctx, ops[j])) continue;
             char msg[512];
             snprintf(msg, sizeof(msg),
                      "'%s' is used here as what its test found, and a later operand of the "
-                     "same operation may %s before it is used", key,
-                     is_path_key(key) ? "replace the field" : "assign the caller's variable");
+                     "same operation %s before it is used", key,
+                     local ? "gives it to a `var` parameter that may assign it null"
+                           : is_path_key(key) ? "may replace the field"
+                                              : "may assign the caller's variable");
             char help[512];
             snprintf(help, sizeof(help),
                      "evaluate the later operand into a `val` before this statement");
-            (void)key;
             emit_error(ctx, IRON_ERR_BORROW_STRUCTURAL, ops[i]->span,
                        iron_arena_strdup(ctx->arena, msg, strlen(msg)),
                        iron_arena_strdup(ctx->arena, help, strlen(help)));
             return;
         }
     }
+}
+
+static bool operand_is_string(Iron_Node *operand) {
+    Iron_Type *t = operand ? ((Iron_ExprNode *)operand)->resolved_type : NULL;
+    return t && t->kind == IRON_TYPE_STRING;
 }
 
 static void check_expr_operands_keep_narrowing(TypeCtx *ctx, Iron_Node *node) {
@@ -4356,13 +4447,16 @@ static void check_expr_operands_keep_narrowing(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_INDEX: {
             Iron_IndexExpr *ix = (Iron_IndexExpr *)node;
             two[0] = ix->object; two[1] = ix->index;
-            check_operands_keep_narrowing(ctx, two, 2, false);
+            /* The element is found where the object lives, after the
+             * index has been evaluated. (The bytes of a String are kept
+             * for the subscript: it reads the text the operand had.) */
+            check_operands_keep_narrowing(ctx, two, 2, !operand_is_string(ix->object));
             break;
         }
         case IRON_NODE_SLICE: {
             Iron_SliceExpr *sl = (Iron_SliceExpr *)node;
             two[0] = sl->object; two[1] = sl->start; two[2] = sl->end;
-            check_operands_keep_narrowing(ctx, two, 3, false);
+            check_operands_keep_narrowing(ctx, two, 3, !operand_is_string(sl->object));
             break;
         }
         default:
@@ -7160,6 +7254,8 @@ static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg,
             Iron_Type *was = narrowing_get(ctx, aid->name);
             aid->resolved_type = asym->type;
             narrowing_kill(ctx, aid->name);
+            /* Given as declared: not a read of what the check found. */
+            if (hmlen(ctx->narrow_reads) > 0) (void)hmdel(ctx->narrow_reads, arg);
             /* For the note on a read that needed the check. */
             const char *rk = null_refused_key(ctx, aid->name);
             if (rk) {
@@ -10816,7 +10912,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             }
             /* A narrowed `var` parameter is read where the caller's
              * variable lives (#2219): see check_operands_keep_narrowing. */
-            if (narrowed && is_open_param(ctx, id->name))
+            /* A narrowed `var` of the function is read where it lives when
+             * it is given by address, to a `var` parameter or as a receiver
+             * (#2806). */
+            Iron_Symbol *nsym = narrowed ? tc_lookup(ctx, id->name) : NULL;
+            if (narrowed && (is_open_param(ctx, id->name) ||
+                             (nsym && nsym->is_mutable && nsym->sym_kind == IRON_SYM_VARIABLE)))
                 hmput(ctx->narrow_reads, node, id->name);
             else if (hmlen(ctx->narrow_reads) > 0)
                 (void)hmdel(ctx->narrow_reads, node);
@@ -17097,7 +17198,14 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 /* The target is written where it lives, after the value
                  * has been evaluated. */
                 Iron_Node *tv[2] = { as->target, as->value };
-                if (hmlen(ctx->narrow_reads) > 0) check_operands_keep_narrowing(ctx, tv, 2, true);
+                /* A `var` of the function assigned whole (`i += f(i)`) is
+                 * read before the value and written as declared after it:
+                 * nothing of it is used in place. */
+                bool whole_local = as->target && as->target->kind == IRON_NODE_IDENT &&
+                                   ((Iron_Ident *)as->target)->name &&
+                                   !is_open_param(ctx, ((Iron_Ident *)as->target)->name);
+                if (hmlen(ctx->narrow_reads) > 0 && !whole_local)
+                    check_operands_keep_narrowing(ctx, tv, 2, true);
                 const char *kept_key = path_key;
                 Iron_Type *kept = path_key ? narrowing_get(ctx, path_key) : NULL;
                 if (narrowed_to && is_open_param(ctx, narrowed_name)) {

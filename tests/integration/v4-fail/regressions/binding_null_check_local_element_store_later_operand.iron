@@ -1,0 +1,15 @@
+-- @expected-error: E0377
+-- An element of a tested `var` of the function is stored where the list
+-- lives, after the index has been evaluated (#2806): the index gives the
+-- variable to a `var` parameter which assigns it null. The default build
+-- wrote into the freed list and printed "done"; only the borrow checker
+-- reported it.
+func wl(var s: [Int]?) -> Int {
+    s = null
+    return 1
+}
+func main() {
+    var s: [Int]? = [1, 2, 3]
+    if s != null { s[wl(s)] = 5 }
+    println("done")
+}
