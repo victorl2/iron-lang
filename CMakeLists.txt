@@ -3800,6 +3800,22 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_given_matrix (OK|SKIPPED)")
 
+    # The matrix of #2843: a task that changes what a view is a view of, by
+    # what the view is of (a local or a global list, a part of an element,
+    # the bytes of a String) and by how the task makes the change (a
+    # statement of its block, a `var` parameter, a writable view, a task of
+    # the task, a function that changes a global, a function that starts
+    # the task). E0370 or E0377 in every mode; the near misses (the view
+    # read before the spawn, taken again after the await) are accepted by
+    # a default build and run clean under valgrind.
+    add_test(NAME test_view_task_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/view_task_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_view_task_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "view_task_matrix (OK|SKIPPED)")
+
     # The result cache against the same files (#959): a check without the
     # cache, a cold one and a warm one show the same thing.
     add_test(NAME test_borrow_cache_whole_corpus
@@ -4987,6 +5003,23 @@ if(Python3_EXECUTABLE)
         set_tests_properties(prog_fuzz_borrow_viewwrite PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             ENVIRONMENT "PF_BORROW_AREAS=viewwrite;PF_BORROW_MEMCHECK=1")
+    endif()
+    # A task that changes what a view is a view of (#2843): the block of a
+    # `spawn` changes a list or a String the function holds a view of
+    # (E0370 on every build, at the `spawn` and again at the `await` of its
+    # handle for a view taken in between), or calls a function that changes
+    # a global, or a function that is called starts such a task (E0377 on
+    # every build), and the near misses (the view read before the spawn,
+    # taken again after the await, the twin changed) are accepted in every
+    # mode and run clean under valgrind. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewtask
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewtask 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewtask_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewtask PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewtask;PF_BORROW_MEMCHECK=1")
     endif()
     # A view read after the block of what it is a view of has ended (#2710):
     # a `var` view assigned in an `if`, a loop body, a `match` arm or a

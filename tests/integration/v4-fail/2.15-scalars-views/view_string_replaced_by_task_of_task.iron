@@ -1,0 +1,12 @@
+-- #2843: the bytes of a String that a task started by a task replaces.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var s = name(1)
+    val v = s.bytes()
+    val t = spawn("a") {
+        val u = spawn("b") { s = name(6) }
+        await u
+    }
+    await t
+    println("{v[0]}")
+}

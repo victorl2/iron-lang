@@ -987,6 +987,26 @@ initializer keeps it, and what the initializer itself calls and
 reads.<!-- /unreleased -->
 
 <!-- unreleased -->
+The block of a task (`spawn`, section 7.1) may run from the `spawn` on,
+beside the code that follows it. What the block does to a list or a String
+of the function around it (a `var` it captures, a part of one, a global) is
+done at the `spawn` for every view that function holds: a view of a source
+that the block reassigns, resizes, gives to a `var` parameter or writes
+through a `ViewMut`, read after the `spawn`, is `E0370`, as it is when the
+same change is a statement there. The block has run when its handle is
+awaited, so a view that is taken between the `spawn` and the `await` and
+read after the `await` is `E0370` as well, when the handle that is awaited
+is a name the function gave it (the `val` or `var` of the `spawn`, or a
+name it was moved to with `take()`). Read the view before the `spawn`, or
+take it after the `await`. A function that starts a task makes the changes
+of its block: under a view of a global, the call of a function whose task
+changes that global is `E0377` on every build, as the call of a function
+that changes it itself is (section 6.9.7). The block is held to what the
+function holds at the `spawn` as a statement there is: a task that changes
+the list a `for` loop of the function is running over, or the source of a
+view parameter that the caller named, is `E0377` as the same change
+written in the function is.
+
 A view lives no longer than what it is a view of. A `var` view may be
 assigned a view of a list or a String declared in a block inside its own,
 and may be read there. Reading it after that block has ended (after the

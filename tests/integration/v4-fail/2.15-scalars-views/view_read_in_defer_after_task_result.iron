@@ -1,0 +1,15 @@
+-- #2843: the view is taken while the task may run, the task is awaited
+-- for its result in a deferred statement, and an earlier deferred
+-- statement, which runs after it, reads the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var s = name(1)
+    var q = 0
+    val t = spawn("a") {
+        s = name(6)
+        return 1
+    }
+    val v = s.bytes()
+    defer { println("{v[0]} {q}") }
+    defer { q = await t }
+}

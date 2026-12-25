@@ -1,0 +1,19 @@
+-- #2843: the task writes through a writable view of the list, one it
+-- takes itself and gives to a function that writes.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i + 200)]
+    }
+}
+func clobber(w: ViewMut[In]) { w[0] = In(7) }
+func main() {
+    var gs = [In(1), In(2)]
+    val v = gs[0].label.bytes()
+    val t = spawn("a") { clobber(gs.view_mut()) }
+    await t
+    println("{v[0]}")
+}

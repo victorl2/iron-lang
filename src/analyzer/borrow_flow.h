@@ -181,7 +181,9 @@ void iron_flow_set_rehome(Iron_Flow *f, Iron_FlowRehome rehome);
  * arena of their own: 0 for the arena the flow was given. */
 int iron_flow_arena_depth(const Iron_Flow *f);
 
-/* Analyze zero or more invocations after the caller evaluated its arguments. */
+/* Analyze zero or more invocations after the caller evaluated its arguments.
+ * `lambda` may be a `spawn`: its block is read as a lambda without
+ * parameters is. */
 void iron_flow_invoke_lambda(Iron_Flow *f, void *state, Iron_Node *lambda);
 
 /* While the deferred statements of a scope run, that scope (as given to

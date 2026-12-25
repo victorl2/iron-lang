@@ -1,0 +1,41 @@
+// A window of the fills is read, a worker task appends the fills of the
+// next session to the same list and is awaited, and the window is taken
+// again before it is read: the near miss of
+// reject/tasks/window_read_after_worker_refills.iron (#2843).
+object Fill {
+    val symbol: String
+    val qty: Int
+}
+
+func session(day: Int) -> [Fill] {
+    var out: [Fill] = []
+    for i in range(40) {
+        out.push(Fill("SYM{day}-{i}", (i + 1) * 10))
+    }
+    return out
+}
+
+func total(fills: View[Fill]) -> Int {
+    var sum = 0
+    for f in fills {
+        sum += f.qty
+    }
+    return sum
+}
+
+func main() {
+    var fills = session(1)
+    var morning = fills.view().slice(0, 10)
+    println("morning {total(morning)} of {fills.len()} fills")
+    val worker = spawn("next-session") {
+        for f in session(2) {
+            fills.push(f)
+        }
+        return fills.len()
+    }
+    val count = await worker
+    morning = fills.view().slice(0, 10)
+    val all = fills.view()
+    println("morning {total(morning)} of {count} fills, {total(all)} in all")
+    println("last {all[all.len() - 1].symbol}")
+}

@@ -392,6 +392,10 @@ typedef struct {
     /* The views a change through a view was reported for, with the line
      * of the change (read_view). */
     ThroughTold *through_told;
+    /* The tasks whose block was read at an `await` inside a body that is
+     * being read where it runs, since the outermost such body was entered
+     * (await_runs). */
+    const Iron_Node **await_read;
 } FnCtx;
 
 /* The view a place is reached through: the object of the index step
@@ -1568,10 +1572,18 @@ static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
                          ? "cannot %s '%s' while a writable view of it is in use (view taken at line %u)"
                          : "cannot %s '%s' while a view of it is in use (view taken at line %u)",
                      c->what, c->place.root.name, p->origin->span.line);
+        /* A change in the block of a task (#2843). */
+        bool in_task = false;
+        for (ptrdiff_t k = 0; !in_task && k < arrlen(f->closures); k++)
+            in_task = f->closures[k]->kind == IRON_NODE_SPAWN &&
+                      span_within(c->site->span, f->closures[k]->span);
         report(f->ctx, IRON_ERR_VIEW_SOURCE, c->site->span, msg,
                c->writable_only
                    ? "a deferred statement runs after the return has read its value: write "
                      "through the view before the return"
+                   : in_task
+                   ? "the block of a task may run from its `spawn` until the task is awaited: "
+                     "finish using the view before the `spawn`, or take it after the `await`"
                    : c->given
                    ? "the function may replace any element through the view: finish using the "
                      "view of the part first or take it again after the call, or give a "
@@ -1846,8 +1858,80 @@ static void tell_named(FnCtx *f, Fact **state, Iron_Node *name) {
         if (!p->change) live->named(live->ctx, name, p->origin, p->part);
 }
 
+/* The block of a task may run from its `spawn` on, beside the code that
+ * follows: what it changes is changed at the `spawn` for every view the
+ * function holds, as what a lambda changes is changed where it is called
+ * (#2843). A captured `var`, a part of it and a global are the starter's
+ * own places in the block. The block has run when its handle is awaited:
+ * a view that was taken while the task could run is held to the same
+ * changes there (await_runs). */
+static void task_block_runs(Iron_Flow *flow, void *s, Iron_Node *spawn) {
+    FnCtx *f = iron_flow_ctx(flow);
+    for (ptrdiff_t k = 0; k < arrlen(f->invoking); k++)
+        if (f->invoking[k] == spawn) return;
+    if (!arrlen(f->invoking)) arrsetlen(f->await_read, 0);
+    bool nested = f->in_callback;
+    f->in_callback = true;
+    arrput(f->invoking, spawn);
+    iron_flow_invoke_lambda(flow, s, spawn);
+    (void)arrpop(f->invoking);
+    f->in_callback = nested;
+}
+
+/* `await h` with `h` the handle of a `spawn` of this function (`val h =
+ * spawn(...) { ... }`, or a `var`: a task it was assigned since is
+ * another one, and the first may still run), also under another name
+ * it was moved to: the task whose block has run by now. A handle that came from somewhere else (a parameter, an
+ * element of a list of handles, the result of a call) names no block
+ * here.
+ *
+ * Not for a task started in a lambda or a block that is being read where
+ * it runs: the views taken between that `spawn` and this `await` are
+ * views of that lambda or block, which is read by itself as well, and
+ * there its own `await` reads the block again. Reading it here too would
+ * read the innermost block of a nest of tasks twice for every level
+ * around it. A task of the function that is awaited in a lambda or in
+ * another task (`run(func() { await h })`) is read. */
+static void await_runs(Iron_Flow *flow, void *s, Iron_Node *await) {
+    FnCtx *f = iron_flow_ctx(flow);
+    const Iron_Node *decl = ((Iron_AwaitExpr *)await)->handle;
+    /* (Also the handle moved to another name: `await h.take()`, `val u =
+     * h.take()`, `await u`.) */
+    for (int step = 0; step < 16 && decl && decl->kind != IRON_NODE_SPAWN; step++) {
+        if (decl->kind == IRON_NODE_METHOD_CALL) {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)decl;
+            decl = mc->method && strcmp(mc->method, "take") == 0 && mc->arg_count == 0
+                       ? mc->object : NULL;
+        } else if (decl->kind == IRON_NODE_IDENT) {
+            decl = iron_flow_ident_binding(decl).decl;
+            if (decl && decl->kind == IRON_NODE_VAL_DECL) decl = ((const Iron_ValDecl *)decl)->init;
+            else if (decl && decl->kind == IRON_NODE_VAR_DECL)
+                decl = ((const Iron_VarDecl *)decl)->init;
+            else if (decl && decl->kind != IRON_NODE_SPAWN) decl = NULL;
+        } else {
+            decl = NULL;
+        }
+    }
+    if (!decl || decl->kind != IRON_NODE_SPAWN) return;
+    for (ptrdiff_t k = 0; k < arrlen(f->invoking); k++)
+        if (span_within(decl->span, f->invoking[k]->span)) return;
+    /* Inside a body that is read where it runs, once for a task: the
+     * views of the function were all taken before that body was entered,
+     * and the first reading ended those the block changes on some way
+     * through the body, which is what the state that leaves the body
+     * says of a second one. A block that awaits an earlier task twice,
+     * in a chain of such blocks, was otherwise read 2^n times. */
+    if (arrlen(f->invoking)) {
+        for (ptrdiff_t k = 0; k < arrlen(f->await_read); k++)
+            if (f->await_read[k] == decl) return;
+        arrput(f->await_read, decl);
+    }
+    task_block_runs(flow, s, (Iron_Node *)decl);
+}
+
 static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
     FnCtx *f = iron_flow_ctx(flow);
+    if (n->kind == IRON_NODE_AWAIT) await_runs(flow, s, n);
     Fact **state = s, **out = slot(f, state, n);
     Fact *result = NULL;
     if (out && n->kind == IRON_NODE_IDENT) tell_named(f, state, n);
@@ -1919,6 +2003,7 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
         for (ptrdiff_t k = 0; !running && k < arrlen(f->invoking); k++)
             running = f->invoking[k] == bodies[i];
         if (running) continue;
+        if (!arrlen(f->invoking)) arrsetlen(f->await_read, 0);
         bool nested = f->in_callback;
         f->in_callback = true;
         arrput(f->invoking, bodies[i]);
@@ -2113,6 +2198,10 @@ static void var_param_assign(Iron_Flow *flow, Fact **state, Iron_AssignStmt *a) 
 }
 
 static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
+    if (n->kind == IRON_NODE_SPAWN) {
+        task_block_runs(flow, s, n);
+        return;
+    }
     if (n->kind == IRON_NODE_RETURN) {
         FnCtx *f = iron_flow_ctx(flow);
         change_source(flow, s, n);
@@ -2455,6 +2544,7 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
     hmfree(f->kept);
     arrfree(f->closures);
     arrfree(f->through_told);
+    arrfree(f->await_read);
 }
 
 static bool has_type_param(const Iron_Type *t, int depth) {

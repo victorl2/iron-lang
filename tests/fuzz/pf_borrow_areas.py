@@ -322,6 +322,14 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            write through a read-only view (E0235 on every build), and the
            near misses, which are exact. See area_viewwrite.
 
+  viewtask a task that changes what a view is a view of (#2843): the block
+           of a `spawn` changes a list or a String the function holds a
+           view of (E0370 on every build, at the `spawn` and again at the
+           `await` of its handle), or calls a function that changes a
+           global, or a function that is called starts such a task (E0377
+           on every build), and the near misses, which are exact. See
+           area_viewtask.
+
   viewenum a view kept as the payload of an enum (#2615): the declaration
            of an enum with a view payload, and a value of a generic enum
            whose type argument is a view, are E0369 on every build, and
@@ -7187,6 +7195,172 @@ def area_viewwrite(g):
     return b
 
 
+def area_viewtask(g):
+    """A task that changes what a view is a view of (#2843).
+
+    The block of a `spawn` may run from the `spawn` on. What it changes is
+    changed there for every view the function holds, and again at the
+    `await` of its handle for a view taken in between: E0370 on every
+    build, as for the change written as a statement. What a function the
+    block calls changes by itself, and what the block of a task that a
+    called function starts changes, is E0377 on every build (#2840): the
+    view is of a global there.
+
+    `where`: the list or the String is a `local` of the function or a
+    `global`. `of`: the view is of a `list` of Strings, of the `items` or
+    of the `bytes` of the label of an element of a list of objects, of the
+    bytes of a `string`. `via`, how the task makes the change: a statement
+    of its block (`stmt`), a function that is given the place for a `var`
+    parameter (`var`), a task the block starts and awaits (`nested`), a
+    writable view given to a function that writes (`given`, a list of
+    objects), a function that changes the global by itself (`gfunc`); or
+    the function that holds the view calls one that starts the task
+    (`starter`), by its name, through a second function (`chain`) or as a
+    method (`method`). `handle`: the task is awaited as a statement or for
+    its `result`. `shape`: the view is read `after` the await, is taken
+    `between` the spawn and the await and read after the await, or is
+    read `after` in a loop whose next round reads it again (`loop`).
+    `named`: the handle that is awaited is the `val` of the spawn, a
+    `var`, another name it was moved to (`moved`) or is taken where it is
+    awaited (`inline`). `holder`: the view is a parameter of the function
+    that starts the task, given a view of the global by its caller, where
+    the clash is reported (E0377).
+
+    Near misses, accepted in every mode and clean under valgrind, for a
+    local (a task that writes a global is the thread rule's with the
+    checker on): the view is read `before` the spawn only, is taken again
+    after the await (`retake`), or the task changes the `twin`."""
+    g.family = 'viewtask'
+    top(g, 'func vtname(i: Int) -> String {\n    return "name number {i} long enough for the heap"\n}')
+    top(g, 'object VTIn {\n    var label: String\n    var items: [String]\n    var n: Int\n'
+           '    init(i: Int) {\n        self.label = vtname(i)\n        self.items = [vtname(i + 200)]\n'
+           '        self.n = i\n    }\n}')
+    where = g.pick('local', 'local', 'global')
+    of = g.pick('list', 'items', 'bytes', 'string')
+    near = g.pick(None, None, None, 'before', 'retake', 'twin') if where == 'local' else None
+    via = g.pick('stmt', 'stmt', 'var', 'nested', 'given')
+    if where == 'global':
+        via = g.pick('stmt', 'var', 'nested', 'given', 'gfunc', 'starter', 'starter', 'chain', 'method')
+    if via == 'given' and of not in ('items', 'bytes'):
+        via = 'stmt'
+    handle = g.pick('stmt', 'stmt', 'result')
+    shape = g.pick('after', 'after', 'between', 'loop')
+    called = via in ('starter', 'chain', 'method')
+    if called or near:
+        shape = 'after'
+    if called:
+        handle = 'stmt'
+    # How the handle is named where it is awaited: the `val` of the spawn,
+    # a `var`, another name it was moved to, or taken where it is awaited.
+    # (A list is not captured by a task that is not awaited by the `val`
+    # of its spawn, E0328.) `holder`: the view is a parameter of the
+    # function that starts the task, and the caller gives a view of the
+    # global: the clash is the caller's.
+    named = g.pick('val', 'val', 'var', 'moved', 'inline')
+    if called or near or not (of == 'string' or via == 'gfunc') or shape == 'loop':
+        # (near: with the checker on, the thread rule does not follow a
+        # handle to another name, E0379)
+        named = 'val'
+    holder = where == 'global' and not called and shape == 'after' and g.chance(0.3)
+    g.tag('viewtask', where, of, via, handle, shape, near or 'breaks', named,
+          *(('holder',) if holder else ()))
+
+    # the place, its twin, and their declarations
+    kind = {'list': '[String]', 'items': '[VTIn]', 'bytes': '[VTIn]', 'string': 'String'}[of]
+    init = {'list': '[vtname({0}), vtname({1})]', 'items': '[VTIn({0}), VTIn({1})]',
+            'bytes': '[VTIn({0}), VTIn({1})]', 'string': 'vtname({0})'}[of]
+    L, T = ('xs', 'ys') if where == 'local' else ('vtxs', 'vtys')
+    decl = []
+    if where == 'local':
+        decl += [f'var {L} = ' + init.format(1, 2), f'var {T} = ' + init.format(3, 4)]
+    else:
+        top(g, f'var {L}: {kind} = ' + init.format(1, 2))
+        top(g, f'var {T}: {kind} = ' + init.format(3, 4))
+
+    def changes(place, param=False):
+        # the change of `place`, as a statement
+        if of == 'list':
+            return f'for i in range(50) {{\n    {place}.push(vtname(9))\n}}'
+        if of == 'items':
+            return f'{place}[0].items = [vtname(5)]'
+        if of == 'bytes':
+            return f'{place}[0].label = vtname(5)'
+        return f'{place} = vtname(6)'
+
+    P = T if near == 'twin' else L
+    take = {'list': f'{L}.view()', 'items': f'{L}[0].items.view()',
+            'bytes': f'{L}[0].label.bytes()', 'string': f'{L}.bytes()'}[of]
+    read = 'println(v[0])' if of in ('list', 'items') else 'println("{v[0]}")'
+    change = changes(P)
+    if via == 'var':
+        top(g, f'func vtchange(var p: {kind}) {{\n    ' + ind(changes('p')) + '\n}')
+        change = f'vtchange({P})'
+    elif via == 'given':
+        top(g, 'func vtput(w: ViewMut[VTIn]) {\n    w[0] = VTIn(7)\n}')
+        change = f'vtput({P}.view_mut())'
+    elif via == 'gfunc':
+        top(g, 'func vtglobal() {\n    ' + ind(changes(P)) + '\n}')
+        change = 'vtglobal()'
+    elif via == 'nested':
+        change = 'val u = spawn("vt-inner") {\n    ' + ind(change) + '\n}\nawait u'
+    H = 't.take()' if named == 'inline' else 'u' if named == 'moved' else 't'
+    if handle == 'result':
+        spawn = 'val t = spawn("vt") {\n    ' + ind(change) + '\n    return 1\n}'
+        wait = f'val r = await {H}\nprintln("{{r}}")'
+    else:
+        spawn = 'val t = spawn("vt") {\n    ' + ind(change) + '\n}'
+        wait = f'await {H}'
+    if named == 'var':
+        spawn = 'var' + spawn[3:]
+    elif named == 'moved':
+        spawn += '\nval u = t.take()'
+    if called:
+        start = 'func vtstart() {\n    ' + ind(spawn) + '\n    await t\n}'
+        if via == 'method':
+            top(g, 'object VTTool {\n    val k: Int\n    readonly ' + ind(start) + '\n}')
+            decl.append('val vttool = VTTool(1)')
+            task = ['vttool.vtstart()']
+        else:
+            top(g, start)
+            if via == 'chain':
+                top(g, 'func vtouter() {\n    vtstart()\n}')
+            task = ['vtouter()' if via == 'chain' else 'vtstart()']
+    else:
+        task = [spawn, wait]
+
+    view = f'{"var" if near == "retake" else "val"} v = {take}'
+    if shape == 'between':
+        stmts = [spawn, view, wait, read]
+    elif shape == 'loop':
+        stmts = [view, 'for k in range(2) {\n    ' + read + '\n    '
+                 + '\n    '.join(ind(x) for x in task) + '\n}']
+    elif near == 'before':
+        stmts = [view, read] + task
+    elif near == 'retake':
+        stmts = [view, read] + task + [f'v = {take}', read]
+    else:
+        stmts = [view] + task + [read]
+
+    b = Body()
+    if holder:
+        vt = 'View[String]' if of in ('list', 'items') else 'View[UInt8]'
+        top(g, f'func vtuse(v: {vt}) {{\n' + '\n'.join('    ' + ind(x) for x in stmts[1:]) + '\n}')
+        stmts = [f'vtuse({take})']
+    for x in decl + stmts:
+        b.line(x)
+    if of in ('items', 'bytes'):
+        b.line(f'println("{{{L}[0].label}} {{{L}[0].items[0]}} {{{T}[0].label}}")')
+    elif of == 'list':
+        b.line(f'println("{{{L}.len()}} {{{T}.len()}}")')
+    else:
+        b.line(f'println("{{{L}}} {{{T}}}")')
+    g.safe = near is not None
+    g.must = False
+    g.expect = 'safe' if g.safe else 'always'
+    g.code = 'E0377' if called or via == 'gfunc' or holder else 'E0370'
+    return b
+
+
 def area_viewelem(g):
     """A view of a part of an element of a view that has no one name, read
     after a function that was called changed the part (#2721). A `var`
@@ -12919,6 +13093,7 @@ def area_viewlent(g):
 
 OWN['viewwrite'] = area_viewwrite
 OWN['viewlent'] = area_viewlent
+OWN['viewtask'] = area_viewtask
 OWN['undermethod'] = area_undermethod
 OWN['viewenum'] = area_viewenum
 OWN['viewlambda'] = area_viewlambda
@@ -13102,9 +13277,9 @@ def settle(g, res):
             st = res['status'] = 'over_reject'
         else:
             st = res['status'] = 'agree'
-    if g.family in ('viewwrite', 'viewenum', 'viewlambda', 'viewblock', 'viewparam'):
+    if g.family in ('viewwrite', 'viewenum', 'viewlambda', 'viewblock', 'viewparam', 'viewtask'):
         # the breaks and the near misses are exact (area_viewwrite, area_viewenum,
-        # area_viewlambda, area_viewblock, area_viewparam): a break
+        # area_viewlambda, area_viewblock, area_viewparam, area_viewtask): a break
         # is an error of every build, a near miss is accepted in every mode
         # and runs clean
         if g.expect == 'safe':
@@ -13118,7 +13293,8 @@ def settle(g, res):
             what = {'viewenum': 'a view kept in an enum',
                     'viewlambda': 'a lambda that breaks the view rules of a signature',
                     'viewblock': 'a view read after the block of its source ended',
-                    'viewparam': 'the source of a view of a parameter, changed during the call,'}.get(
+                    'viewparam': 'the source of a view of a parameter, changed during the call,',
+                    'viewtask': 'a change made by a task under a view'}.get(
                         g.family, 'a write through a view')
             res['detail'] = f'{what} that is not {g.code} without a flag ({",".join(g.tags)}): {st} {res.get("code")} {str(res.get("detail", ""))[:80]}'
             st = res['status'] = 'missed'

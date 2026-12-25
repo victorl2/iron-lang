@@ -253,24 +253,35 @@ static void declare_pattern(Iron_Flow *f, St *s, const Iron_Node *pat) {
 
 /* The body of a lambda, run from `s`: its own frames, its own `return`. */
 static void flow_closure_body(Iron_Flow *f, Iron_Node *n, St *s) {
-    Iron_LambdaExpr *le = (Iron_LambdaExpr *)n;
+    /* (The block of a `spawn`, for a client that reads it where the task
+     * is started: it has no parameter.) */
+    Iron_LambdaExpr *le = n->kind == IRON_NODE_LAMBDA ? (Iron_LambdaExpr *)n : NULL;
+    Iron_Node *body = le ? le->body : ((Iron_SpawnStmt *)n)->body;
     int  saved_func = f->func_base, saved_loop = f->loop_base;
+    /* A body that is read while a deferred statement runs (`defer { f() }`,
+     * `defer { await h }`) is no deferred statement itself: its `return`
+     * leaves the body, with the state it has there. Left as it was, the
+     * state of such a `return` was dropped, and with it what the body
+     * had changed (#2843). */
+    int  saved_defer = f->in_defer;
     St  *saved_ret = f->ret;
     St   ret = st_new(f);
     f->func_base = (int)arrlen(f->frames);
     f->loop_base = (int)arrlen(f->loops);
+    f->in_defer = 0;
     f->ret = &ret;
     frame_push(f, n);
-    for (int i = 0; i < le->param_count; i++)
+    for (int i = 0; le && i < le->param_count; i++)
         if (le->params[i] && le->params[i]->kind == IRON_NODE_PARAM)
             declare(f, s, le->params[i], ((Iron_Param *)le->params[i])->name, NULL);
-    flow_node(f, le->body, s);
+    flow_node(f, body, s);
     if (s->live) frame_exit(f, (int)arrlen(f->frames) - 1, s, IRON_FLOW_EXIT_FALL);
     frame_pop(f);
     st_join(f, &ret, s);
     *s = ret;
     f->func_base = saved_func;
     f->loop_base = saved_loop;
+    f->in_defer = saved_defer;
     f->ret = saved_ret;
 }
 

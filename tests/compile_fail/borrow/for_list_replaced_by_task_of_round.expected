@@ -1,0 +1,1 @@
+error[E0377]: cannot replace list `rows[..].items` while a `for` loop over it is running

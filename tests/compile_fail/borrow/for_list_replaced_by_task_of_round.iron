@@ -1,0 +1,18 @@
+-- B3 (#2843): a task that a round of the loop starts and awaits replaces
+-- the list the loop is over. The block of a task is compared with what
+-- the function holds at the `spawn`, as the same assignment written in
+-- the body is. Accepted before, and the program stopped at the change.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object In {
+    var items: [String]
+    init(i: Int) { self.items = [name(i)] }
+}
+//iron:borrow
+func main() {
+    var rows = [In(1), In(2)]
+    for x in rows[0].items {
+        val t = spawn("a") { rows[0].items = [name(4)] }
+        await t
+        println(x)
+    }
+}

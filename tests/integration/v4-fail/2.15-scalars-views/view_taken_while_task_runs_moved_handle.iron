@@ -1,0 +1,14 @@
+-- #2843: the handle is moved to another name before the view is taken,
+-- and the task is awaited by that name.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    var s = name(1)
+    val t = spawn("a") {
+        s = name(6)
+        return 1
+    }
+    val u = t.take()
+    val v = s.bytes()
+    val r = await u
+    println("{v[0]} {r}")
+}
