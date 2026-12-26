@@ -9648,7 +9648,8 @@ elsewhere. So the key is now the memory that is shared:
   use: one for every such list of the prelude changed the C of 4,035
   programs of the repository). A list kept in columns records the rows
   of each column (`Iron_List_<T>_lent_block`) and what the rows own. The
-  values of a map and the items of a set are not walked (#3029). The
+  slots of a map are walked where the map lends its values
+  (`emit_lent_deep_table`, #3029, below). The
   walk costs one pass over the elements for each lend of a value whose
   elements own blocks, and only where the callee or something it reaches
   writes shared memory (below). The walk is shared with the
@@ -9716,10 +9717,9 @@ elsewhere. So the key is now the memory that is shared:
   race, #2336). The turns of a parallel `for` run on other threads while
   the thread that started the loop waits, and that thread runs turns
   itself, so without more the stop would depend on which thread ran the
-  turn: the loop takes a copy of the starter's entries
-  (`iron_lent_ranges_share`), each turn asks about them beside its own
-  (`iron_lent_ranges_take`), and the copy is freed after the barrier. A
-  task started with `spawn` is given none: it may outlive the call.
+  turn: each turn is told the starter's entries
+  (`iron_lent_turn_begin`) and runs with those alone. Tasks and channels:
+  #3029 and #3088, below.
 - **Not stopped.** A number written to a field of the value itself (the
   callee has its own copy); a push that fits the capacity (the callee
   reads the count it was given); a write to another value, to a local
@@ -9730,14 +9730,94 @@ elsewhere. So the key is now the memory that is shared:
   write; `test_lent_list_written_matrix` runs one in three): 505 must
   stop, 381 must run and read the value as it was. The 14 cells that
   were held as known gaps and one of the third probing round must stop
-  (`around_`); three cells hold what is left (#3029: the values of a
-  map; #3034: a list below more than sixteen objects nested by value,
-  which no walk of the type reaches). Not asked, and not a hole of this
+  (`around_`); one cell holds what is left (#3034: a list below more
+  than sixteen objects nested by value, which no walk of the type
+  reaches). Not asked, and not a hole of this
   rule: what a `Mutex` or an `RWLock` in the value guards (a lock is
-  shared by design), and a pointer cast to another type with `Ptr.cast`
-  (raw memory). The fixtures
+  shared by design; the cells `lock_` hold it), and a pointer cast to
+  another type with `Ptr.cast` (raw memory). The fixtures
   `operand_kept/stopped_lent_written_*` run under valgrind in
   `test_borrow_operands_*_memcheck`.
+
+**What a map value names, and a task under the call (#3029).** Two ways
+the walk and the record above did not reach.
+
+- **A map.** `get` of most maps copies the value in depth, and what the
+  copy owns is nobody else's. A value that is or holds a `Box`, an
+  interface value or a `nocopy` part is lent instead
+  (`iron_type_map_value_lends`): what `m.get(k)`, a loop or a match hands
+  out names the blocks of the value in the table. The keep walks the full
+  slots of such a map, and of no other, and records what each value owns
+  (`emit_lent_deep_table`, called from both walks; keys and the items of a
+  set by the same test). The table is not recorded: only `put`, `remove`
+  and `clear` write a slot, and they stop at its pin.
+  `lent_note_table` notes the types, `lent_holds_elements` counts such a
+  map as a part that shares, or the keep would be pruned. One pass over
+  the slots for each such call, where the callee or what it calls writes
+  memory of that kind.
+- **Another thread (#3029, #3088).** A write of another thread counts when
+  the program orders it after the start of the call and before something
+  the callee goes on from. So the runtime follows that order, for the
+  keeps in force only. The entries of one keep form a group
+  (`IronLentGroup`: the bytes, sorted, and `ended`, set by the thread whose
+  keep it is). Each thread holds the groups it was told of, each with
+  whether it was written since (`s_known`). What it knows, its own groups
+  included, is given as a snapshot (`iron_lent_tell`) to whoever goes on
+  from it, and that thread adds it to what it knows (`iron_lent_learn`):
+
+  | From | To | Where |
+  |---|---|---|
+  | the starter of a task | the task | `iron_lent_task_begin` |
+  | a task that is done | who awaits it, wherever that is | `iron_future_await` |
+  | every task of a pool that is done | who ends the pool, also one that was open before the call | `IronWorkerPoolClose` |
+  | the starter of a parallel `for`, and its turns | the turns, and the starter | `iron_lent_turn_begin`, `iron_lent_loop_done` |
+  | the sender of a message | who receives it | `channel_lent` |
+  | who took an item out of a channel | who sends into the place that became free: that `send` could not go on before. Only between one sender and one receiver | `channel_lent` |
+
+  A write asks the groups the thread was told of beside its own entries. It
+  is noted there and told on the same ways, over any number of threads. A
+  thread that learns that a group of its own that is in force was written
+  stops the program, at the `await`, the `recv`, the `send` or the end of
+  the pool. A thread that was not told of a group wrote before the call, or
+  beside it with nothing that orders the two, and notes nothing; one that
+  learns of the write after the call finds the group ended. So a stop
+  always names a write made while the call ran, and an `await` or a message
+  of the only sender stops in every run or in none. Where several tasks
+  send into one channel, whose message comes first is open in the program
+  itself, and so is at which `recv` it stops, or whether the call waited
+  for that message at all. The order by a free place is followed between
+  one sender and one receiver only: two workers that report on one full
+  channel would otherwise hand each other's writes on, by speed
+  (`channel_reports_shared`).
+- **A task its block always awaits** (`spawn_surely_awaited` of the capture
+  analysis, kept as `surely_awaited` from the AST to the instruction; the
+  generated code sets `iron_lent_task_awaited` right before the start), and
+  a turn of a parallel `for`, runs with every entry of its starter in
+  force: the write itself stops (`IronLentFact.stop`). Any other task may
+  write just before or just after the call ends, so there the write is only
+  noted. A group a thread was told of by a message is only noted as well.
+- **A task run by the thread that waits for it.** A worker that awaits a
+  queued task of its own pool runs it meanwhile
+  (`help_queued_handle`), with its own entries in force. They are hidden
+  from the task (`s_known.base`): another worker would not have
+  seen them, and a task that was started before the call stopped or ran
+  by which worker took it. `test_runtime_lent_tasks` holds this.
+- **Cost.** A snapshot is made once and shared by everything given away
+  until the thread lends or learns something new, and one that was learned
+  from last adds nothing the second time. A message
+  costs about 18 instructions at each end, and about 105 more while
+  something is lent (`callgrind`, `--release`). A thread forgets a group once its keep has
+  ended. A write inside the bounds that meets no entry remembers the bytes
+  around it that are free (`s_gap_lo`), so a loop that writes beside a
+  value with many inner lists searches once.
+- **Left: a lock and an atomic (#3098).** Who takes a lock does not wait
+  for a certain other holder, so whether the write was before or after is a
+  matter of speed, and so would be the stop. The cells `gap_task_lock_*`
+  and `gap_task_atomic_*` hold it.
+- **The gate.** The cells `table_` (13 kinds of map by place and way: 273
+  must stop, 234 must run; `test_lent_table_written_matrix` runs one in
+  four), `task_` (38 ways by three kinds of memory: 84 must stop, 30 must
+  run; two more ways are held by #3098) and `lock_` of the same matrix.
 
 
 **An object converted to an interface at the call (#2572).** An object of

@@ -5482,6 +5482,15 @@ if(Python3_EXECUTABLE)
     set_tests_properties(test_lent_list_written_matrix PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
         PASS_REGULAR_EXPRESSION "lent_list_changed_matrix OK")
+    # The same for what a value of a map names (#3029): one program in
+    # four of the group here; the whole group (matrix.py --only table_)
+    # when emit_lent_deep_table or what a map lends changes.
+    add_test(NAME test_lent_table_written_matrix
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/lent_list_changed/matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_table_written_matrix -j 4 --only table_ --stride 4)
+    set_tests_properties(test_lent_table_written_matrix PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "lent_list_changed_matrix OK")
     # copy() of a list of interface values through a second value of the
     # list (a parameter, the variable of a `for` loop, a list in one),
     # after an element was given another implementor (#2970): the copy
