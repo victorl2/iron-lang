@@ -1,0 +1,29 @@
+// One lambda reads the payload after another lambda of the same call
+// replaced the subject: it printed 0 for 78 (#2602).
+nocopy object Session {
+    val id: Int
+    val peer: String
+    drop { println("closed {self.id}") }
+}
+object Link {
+    val session: Session
+    val name: String
+}
+enum Slot {
+    Taken(Link),
+    Free
+}
+func run(f: func() -> Int, g: func() -> Void) -> Int {
+    g()
+    return f()
+}
+func main() {
+    var e = Slot.Taken(Link(Session(1, "session host number one, long enough"), "link name that is long enough for the heap"))
+    match e {
+        Slot.Taken(x) -> {
+            val r = run(func() -> Int { return x.session.peer.len() + x.name.len() }, func() { e = Slot.Free })
+            println("{r}")
+        }
+        Slot.Free -> { println("free") }
+    }
+}

@@ -7721,10 +7721,6 @@ def area_viewblock(g):
         if part == 'list':
             over = g.pick('temp', 'inner', 'after_change')
             near = g.pick(None, None, 'outer')
-            if over == 'after_change':
-                # the change before the match is rejected too (E0377 on
-                # every build, #2737): that near miss is not drawn
-                near = None
             stmts.append('var keep = vbys.view()')
             arm = 'VBMsg.Items(p) -> {\n        keep = p.view()\n    }'
             made = 'VBMsg.Items([vbname(1)])'

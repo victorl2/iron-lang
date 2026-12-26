@@ -7798,6 +7798,30 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   makes the change (`self.handle(steps)` where `handle` assigns
   `self.state`): the parameter refers to the payload until the call
   returns, as for the operands above.
+  <!-- unreleased -->It does not matter whether what is made of the view has
+  a name: a slice, a `view()` or the result of a function written as an
+  argument, in a loop header or in an operand
+  (`use(steps.view().slice(0, 1), reset)`) reads the payload as the view
+  bound to a `val` does, and a lambda given to a call beside a function
+  that replaces the subject reads what it names when the callee runs it.
+  A callee that runs that lambda before it changes the subject is
+  accepted.<!-- /unreleased -->
+<!-- unreleased -->
+- *A view kept past the arm*, in a variable of the function
+  (`keep = steps.view()`), stays a view of the payload it was made of. It
+  is held after the arm as it is in it, in later rounds of a loop too, and
+  entering the `match` again does not renew it. It ends when the variable
+  is given another view, by an assignment or by a function that assigns
+  it on every way to its end. A change of the subject before the view was
+  made does not count, unless a task that was not awaited makes it. A
+  function value of unknown origin that runs while such a view is kept may
+  change a global or a variable that a closure shares: reading the view
+  after the arm is then an error on every build. When the subject lies in a growable list the pin
+  ends with the arm, so a list replaced or cleared after the arm by a
+  function that names it is an error on every build when the view is read
+  afterwards; one that is only added to keeps every payload where it is,
+  and is `E0377` where borrow checking is on.
+<!-- /unreleased -->
 - *The subject is an element of a growable list, or lies in one*
   (`xs[i]`, `xs.get(i)`, `rows[i].state`). The list is pinned while an
   arm that binds a view runs, as it is for the body of a `for` loop over

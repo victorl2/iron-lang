@@ -1,0 +1,17 @@
+// The view is made while a task that replaces the subject may still run
+// (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func wipe() { gm = Msg.Empty }
+func main() {
+    var keep = ys.view()
+    val h = spawn("t") { wipe() }
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    await h
+    println(keep[0])
+}

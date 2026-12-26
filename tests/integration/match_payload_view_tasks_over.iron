@@ -1,0 +1,97 @@
+// Correct programs next to #3019: the tasks that replace the subject of a
+// match are over when a view of the payload is made, or the view does not
+// outlive the arm.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+var gn: Msg = Msg.Items([name(6), name(66)])
+func refill(i: Int) { gm = Msg.Items([name(i), name(i + 1)]) }
+func refill_other(i: Int) { gn = Msg.Items([name(i), name(i + 1)]) }
+func start_and_wait() {
+    val h = spawn("own") { refill(20) }
+    await h
+}
+func start_other() { spawn("other") { refill_other(30) } }
+func both_awaited() {
+    var keep = ys.view()
+    val a = spawn("a") { refill(1) }
+    val b = spawn("b") { refill(1) }
+    await a
+    await b
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    println(keep[0])
+}
+func each_round() {
+    for i in range(2) {
+        var keep = ys.view()
+        val h = spawn("round") { refill(10 + i) }
+        await h
+        match gm {
+            Msg.Items(q) -> { keep = q.view() }
+            else -> {}
+        }
+        println(keep[0])
+    }
+}
+func by_a_helper() {
+    var keep = ys.view()
+    start_and_wait()
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    println(keep[1])
+}
+func of_something_else() {
+    var keep = ys.view()
+    start_other()
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    println(keep[0])
+}
+// The handle of the task comes from the function that started it.
+func start() -> Task[Void] {
+    val t = spawn("given") { refill(40) }
+    return t.take()
+}
+func given_handle() {
+    var keep = ys.view()
+    val h = start()
+    val again = h.take()
+    await again
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    println(keep[0])
+}
+// Read in the arm only, where the arm's own binding is read as well.
+func start_and_wait_var() {
+    var h = spawn("own") { refill(50) }
+    await h
+}
+func read_in_the_arm() {
+    var keep = ys.view()
+    start_and_wait_var()
+    match gm {
+        Msg.Items(q) -> {
+            keep = q.view()
+            println(keep[0])
+        }
+        else -> {}
+    }
+}
+func main() {
+    both_awaited()
+    each_round()
+    by_a_helper()
+    of_something_else()
+    given_handle()
+    read_in_the_arm()
+}

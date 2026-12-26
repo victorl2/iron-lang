@@ -199,6 +199,9 @@ void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList
 /* Has a rule recorded a violation with this code at this position of `fn`
  * during the check in progress? */
 bool iron_borrow_violation_at(const Iron_BorrowFunc *fn, int code, Iron_Span span);
+/* Takes back the violations recorded at `span`, for one that is an error of
+ * every build in their place. False when one of them is that already. */
+bool iron_borrow_violation_yield(Iron_BorrowFunc *fn, int code, Iron_Span span);
 
 /* The same, with a label under the caret and a second location with its
  * own label (related_span.line == 0 for none). */

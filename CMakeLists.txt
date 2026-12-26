@@ -3830,6 +3830,18 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 6
         PASS_REGULAR_EXPRESSION "view_part_matrix (OK|SKIPPED)")
 
+    # A view of the payload of a match by the route it is read (#3019):
+    # how it is made or carried, where it is read, what is matched. Every
+    # break is rejected and every near miss accepted; a part of them run
+    # under valgrind.
+    add_test(NAME test_match_payload_route_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/match_payload_route_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_match_payload_route_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "match_payload_route_matrix OK")
+
     # The matrix of #2611: what a tuple holds by how the tuple is reached,
     # taken apart or copied with copy(). A nocopy object the value holds or
     # keeps in a list, a map or a set has no copy: E0286. The cells that

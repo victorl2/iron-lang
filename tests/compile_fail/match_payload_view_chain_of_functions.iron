@@ -1,0 +1,23 @@
+// A `val` that names another one, and lambdas that run each other (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+val ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func wipe() { gm = Msg.Empty }
+func main() {
+    var keep = ys.view()
+    val f0 = func() { wipe() }
+    val f1 = func() { f0() }
+    val f2 = func() { f1() }
+    val f3 = func() { f2() }
+    val f4 = func() { f3() }
+    val f5 = func() { f4() }
+    val f6 = func() { f5() }
+    val g = f6
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    g()
+    println(keep[0])
+}
