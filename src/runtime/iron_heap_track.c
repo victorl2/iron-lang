@@ -1033,6 +1033,52 @@ static bool guard_round_holds(size_t g, uintptr_t lo, size_t size, bool parks) {
     }
     return false;
 }
+/* Values that left their place to be released elsewhere (IRON_REPLACED)
+ * while a guard was in force: the `size` bytes at `at` lay at `from`. */
+_Thread_local size_t iron_lent_left_count;
+static _Thread_local struct { uintptr_t at, from; size_t size; const void *slot; } *s_left;
+static _Thread_local size_t s_leftcap;
+
+/* The value waiting at `lo`, or -1. */
+static ptrdiff_t left_at(uintptr_t lo) {
+    for (size_t i = iron_lent_left_count; i-- > 0;)
+        if (lo >= s_left[i].at && lo - s_left[i].at < s_left[i].size) return (ptrdiff_t)i;
+    return -1;
+}
+
+/* Do the `size` bytes at `lo` share a byte with the guard at `g`, as
+ * described above? For a value that waits, also where it lay: there the
+ * guards on more than it are left (the others moved with it; one that lies
+ * in the place now is on the value that took it). */
+static bool guard_touches(size_t g, uintptr_t lo, size_t size) {
+    uintptr_t at = s_guards[g].at;
+    size_t    len = s_guards[g].size * s_guards[g].count;
+    if ((at - lo < size || lo - at < len) &&
+        (s_guards[g].whole || at < lo || s_guards[g].size > size - (at - lo)))
+        return true;
+    ptrdiff_t i = left_at(lo);
+    for (size_t n = iron_lent_left_count; i >= 0 && n-- > 0; i = left_at(lo)) {
+        uintptr_t from = s_left[i].from;
+        lo = from + (lo - s_left[i].at);
+        if (at >= from && at - from < s_left[i].size && len <= s_left[i].size - (at - from)) continue;
+        if ((at - lo < size || lo - at < len) &&
+            (s_guards[g].whole || at < lo || s_guards[g].size > size - (at - lo)))
+            return true;
+    }
+    return false;
+}
+
+/* Had the round of the guard at `g` parked the value of the place that the
+ * value waiting at `lo` left (guard_round_holds, its first case)? */
+static bool guard_round_parked_left(size_t g, uintptr_t lo, size_t size) {
+    ptrdiff_t i = left_at(lo);
+    for (size_t n = iron_lent_left_count; i >= 0 && n-- > 0; i = left_at(lo)) {
+        lo = s_left[i].from + (lo - s_left[i].at);
+        if (guard_round_holds(g, lo, size, false)) return true;
+    }
+    return false;
+}
+
 static void guards_single(uintptr_t lo, size_t size);
 static bool guards_hit(uintptr_t lo, size_t size, bool drops, bool round_only, bool parks,
                        bool held_parts) {
@@ -1053,7 +1099,8 @@ static bool guards_hit(uintptr_t lo, size_t size, bool drops, bool round_only, b
          * what the round reads runs under it, and its guard does not
          * count. The hold of another round does not speak for this one:
          * it may end first. */
-        if (s_guards[g].round && guard_round_holds(g, lo, size, parks)) continue;
+        if (s_guards[g].round &&
+            (guard_round_holds(g, lo, size, parks) || guard_round_parked_left(g, lo, size))) continue;
         /* What is released has its objects with a `drop` block only in
          * enums and interface values (`held_parts`), and the round of
          * this guard holds the places of all of those in its element
@@ -1065,8 +1112,7 @@ static bool guards_hit(uintptr_t lo, size_t size, bool drops, bool round_only, b
             if (at >= lo && at - lo < size && s_guards[g].size <= size - (at - lo)) ends = true;
             continue;
         }
-        if (at - lo >= size && lo - at >= s_guards[g].size * s_guards[g].count) continue;
-        if (!s_guards[g].whole && at >= lo && s_guards[g].size <= size - (at - lo)) continue;
+        if (!guard_touches(g, lo, size)) continue;
         if (guard_armed(g)) {
             /* for the panic of the check that asked (this thread): where
              * an operation that was lent the value and a round both guard
@@ -1680,6 +1726,42 @@ bool iron_lent_guarded_round(const void *place, size_t size) {
     return hit;
 }
 
+/* The `size` bytes at `from` wait at `to`, in the slot `slot`, to be
+ * released; the guards that lie in them were moved (iron_replaced_slow). */
+static void lent_left(const void *from, const void *to, size_t size, const void *slot) {
+    if (iron_lent_left_count == s_leftcap) {
+        size_t cap = s_leftcap ? s_leftcap * 2 : 4;
+        void *n = realloc(s_left, cap * sizeof(*s_left));
+        if (!n) iron_oom_abort("values that left their place");
+        s_left = n;
+        s_leftcap = cap;
+    }
+    s_left[iron_lent_left_count].at = (uintptr_t)to;
+    s_left[iron_lent_left_count].from = (uintptr_t)from;
+    s_left[iron_lent_left_count].size = size;
+    s_left[iron_lent_left_count].slot = slot;
+    iron_lent_left_count++;
+}
+
+/* The value that waited in `slot` was released, or is parked. */
+void iron_lent_left_end(const void *slot) {
+    for (size_t i = iron_lent_left_count; i-- > 0;) {
+        if (s_left[i].slot != slot) continue;
+        uintptr_t at = s_left[i].at;
+        size_t    size = s_left[i].size;
+        s_left[i] = s_left[--iron_lent_left_count];
+        pin_lock();
+        for (size_t g = s_nguards; g-- > 0;)
+            if (s_guards[g].at >= at && s_guards[g].at - at < size) guard_del(g);
+        pin_unlock();
+    }
+    if (iron_lent_left_count == 0) {
+        free(s_left);
+        s_left = NULL;
+        s_leftcap = 0;
+    }
+}
+
 /* The `size` bytes at `from` now lie at `to` (an element that moved inside
  * its list): the guards on them follow. */
 void iron_lent_guard_moved_slow(const void *from, const void *to, size_t size) {
@@ -1808,7 +1890,7 @@ void iron_match_parked_free(void *parked, size_t align) {
     else free(parked);
 }
 
-void iron_match_moved_slow(const void *from, const void *to, size_t size) {
+static void moved_to_be_released(const void *from, const void *to, size_t size, bool copies) {
     pin_lock();
     /* A guarded value that lies in the bytes that moved is released from
      * the copy with them, and its guard follows (#2320). */
@@ -1816,6 +1898,7 @@ void iron_match_moved_slow(const void *from, const void *to, size_t size) {
     tracks_split((uintptr_t)from, size, true);      /* it is released there */
     for (size_t g = 0; g < s_nguards; g++) {
         uintptr_t at = s_guards[g].at, lo = (uintptr_t)from;
+        if (s_guards[g].copy && !copies) continue;
         if (at >= lo && at - lo < size && s_guards[g].size <= size - (at - lo))
             s_guards[g].at = (uintptr_t)to + (at - lo);
     }
@@ -1835,6 +1918,19 @@ void iron_match_moved_slow(const void *from, const void *to, size_t size) {
                                              ((uintptr_t)to - (uintptr_t)from));
     }
     pin_unlock();
+}
+
+void iron_match_moved_slow(const void *from, const void *to, size_t size) {
+    moved_to_be_released(from, to, size, true);
+}
+
+/* The same for a value that leaves its place before the place is assigned
+ * (IRON_REPLACED). The guards against a change of bytes an operation reads
+ * a copy of stay: the assignment asks them, as it is that change. */
+void iron_replaced_slow(const void *from, const void *to, size_t size, const void *slot) {
+    moved_to_be_released(from, to, size, false);
+    if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))
+        lent_left(from, to, size, slot);
 }
 
 /* The `size` bytes at `from` were moved to `to` inside one buffer, which

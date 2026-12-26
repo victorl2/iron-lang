@@ -561,6 +561,9 @@ for f in "${TESTS}"/integration/operand_kept/released_*.iron; do
     # So is one in an interface value an object holds, since the object
     # is given as its bytes and its implementors are recorded (#2431).
     released_lent_interface_in_object) message='an object that is in use was changed' ;;
+    # The assignment of the enum changes the object first, and releases the
+    # value it replaced last (#2805).
+    released_lent_enum_payload) message='an object that is in use was changed' ;;
     *_take*) message='take() of a value that is in use' ;;
     esac
     for flag in "" "--release"; do
