@@ -1,0 +1,45 @@
+-- The array of the loop lies in an optional a null check narrowed: the
+-- object is recorded where the optional keeps it (#3042).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+object Hall {
+    var hosts: [Host; 2]
+    init() { self.hosts = [Host(1), Host(2)] }
+}
+object Farm {
+    var hall: Hall?
+    init() { self.hall = Hall() }
+}
+var farm = Farm()
+func use(h: Host, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {h.c.name}")
+    return h.c.open
+}
+func shut(var f: Farm) {
+    if f.hall != null { f.hall.hosts[0].c.close() }
+}
+func round(var f: Farm) {
+    if f.hall != null {
+        for h in f.hall.hosts {
+            println("open {use(h, func() { shut(farm) })}")
+        }
+    }
+}
+func main() { round(farm) }

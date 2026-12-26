@@ -1,0 +1,39 @@
+-- The variable of a loop over a list of optional elements, after a null
+-- check: the object is recorded in the element (#3042).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+object Farm {
+    var hosts: [Host?]
+    init() { self.hosts = [Host(1), Host(2)] }
+}
+var farm = Farm()
+func use(h: Host, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {h.c.name}")
+    return h.c.open
+}
+func close_in(var h: Host?) {
+    if h != null { h.c.close() }
+}
+func shut() { close_in(farm.hosts[0]) }
+func main() {
+    for h in farm.hosts {
+        if h != null { println("open {use(h, func() { shut() })}") }
+    }
+}

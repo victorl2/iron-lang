@@ -222,6 +222,11 @@
 #       or an enum whose copy makes another value, and for an element that
 #       is such an enum (#2326): replaced as a whole, part by part, in a
 #       call that was lent the part and in an arm that matched it.
+#   borrow_accept/for_array_lent_nocopy_near_misses.iron   what goes on
+#       running when a call is lent the variable of a loop over an array
+#       whose elements hold a `nocopy` object (#3042; the changes that stop
+#       are operand_kept/changed_*, an element that is gone is in
+#       operand_kept/kept_lent_array_loop_variable_gone)
 #   borrow_accept/for_round_nocopy_parts.iron   the same for an element
 #       with a part that is never copied (#2360): a `nocopy` object, also
 #       one with a `drop` block, a box beside the part that is replaced,
@@ -460,7 +465,7 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_round_parked_under_arm for_round_parked_whole \
             for_view_param_route_near_misses for_view_element_route_near_misses \
             for_loop_guard_near_misses \
-            for_loop_guard_value_parameter; do
+            for_loop_guard_value_parameter for_array_lent_nocopy_near_misses; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
