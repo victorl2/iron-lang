@@ -45,6 +45,8 @@ tests/integration/fixed_array_index_after_call/global_read.iron | E0377 | correc
 tests/integration/fixed_array_index_after_call/in_list_element.iron | E0377 | correct-rejection
 tests/integration/fixed_array_index_after_call/in_list_element_computed.iron | E0377 | correct-rejection
 tests/integration/fixed_array_index_after_call/local_closure.iron | E0377 | correct-rejection
+tests/integration/fixed_array_index_after_call/narrowed_optional.iron | E0377 | correct-rejection
+tests/integration/fixed_array_index_after_call/narrowed_type_test.iron | E0377 | correct-rejection
 tests/integration/fixed_array_index_after_call/nested_array.iron | E0377 | correct-rejection
 tests/integration/fixed_array_index_after_call/nested_array_computed_outer.iron | E0377 | correct-rejection
 tests/integration/fixed_array_index_after_call/nested_array_index_variable_changed.iron | E0377 | correct-rejection

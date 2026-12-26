@@ -1735,13 +1735,15 @@ static bool place_through_view(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e, bool 
  * (and freed) was then taken out of that copy. A list keeps its elements
  * elsewhere and is held while its index runs instead (#1522). Only where
  * an operand may run code, and for a place reached from a binding by
- * fields and elements of lists, arrays and views (inline_array_place_after
- * makes its computed indexes bindings first).
+ * fields, elements of lists, arrays and views, and what a test found in a
+ * binding or a field (cast_reads_narrowed_place); inline_array_place_after
+ * makes its computed indexes bindings first.
  *
  * With `any_list` the question is asked for the target of a store, and a
  * list counts as well (#2892): the store is given the place, as a method
  * that changes its receiver is, so the place is found when the index and
  * the value have run and the store goes where they left it. */
+static bool cast_reads_narrowed_place(const IronHIR_Expr *e);
 static bool inline_array_read_after(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *arr,
                                     const IronHIR_Expr *const *ops, int n, bool any_list) {
     const Iron_Type *t = arr ? arr->type : NULL;
@@ -1756,6 +1758,8 @@ static bool inline_array_read_after(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *arr
                    (e->index.array->type->kind == IRON_TYPE_ARRAY ||
                     e->index.array->type->kind == IRON_TYPE_VIEW) && e->index.index) {
             e = e->index.array;
+        } else if (cast_reads_narrowed_place(e)) {
+            e = e->cast.value;
         } else {
             return false;
         }
@@ -1764,6 +1768,26 @@ static bool inline_array_read_after(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *arr
     OperandScan s = { IRON_HIR_VAR_INVALID, false, false, ctx, false, false };
     for (int i = 0; i < n; i++) operand_scan(ops[i], &s, 0);
     return s.runs;
+}
+
+/* Whether `e` is a binding or a field read as what a test found in it: the
+ * value of an optional after a null check, the implementor (or the other
+ * interface) of an interface value after a type test. The lowering of the
+ * name writes this cast around the place (hir_lower.c, IRON_NODE_IDENT and
+ * IRON_NODE_FIELD_ACCESS); the value lies in the place, so a path goes
+ * through it as through a field (#2997). A cast that makes a value (an
+ * object given as an interface, a number converted) is none. */
+static bool cast_reads_narrowed_place(const IronHIR_Expr *e) {
+    const IronHIR_Expr *in = e && e->kind == IRON_HIR_EXPR_CAST ? e->cast.value : NULL;
+    if (!in || !in->type || !e->type) return false;
+    if (in->kind != IRON_HIR_EXPR_IDENT && in->kind != IRON_HIR_EXPR_FIELD_ACCESS) return false;
+    const Iron_Type *from = in->type;
+    if (from->kind == IRON_TYPE_NULLABLE) {
+        from = from->nullable.inner;
+        if (from && iron_type_equals(from, e->type)) return true;
+    }
+    return from && from->kind == IRON_TYPE_INTERFACE &&
+           (e->type->kind == IRON_TYPE_OBJECT || e->type->kind == IRON_TYPE_INTERFACE);
 }
 
 static IronHIR_Expr *match_index_binding(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *ix);
@@ -1782,6 +1806,12 @@ static IronHIR_Expr *inline_array_place_after(HIR_to_LIR_Ctx *ctx, IronHIR_Expr 
         if (!inner) return NULL;
         if (inner == e->field_access.object) return e;
         return iron_hir_expr_field_access(ctx->hir, inner, e->field_access.field, e->type, e->span);
+    }
+    if (e->kind == IRON_HIR_EXPR_CAST) {
+        IronHIR_Expr *inner = inline_array_place_after(ctx, e->cast.value, depth + 1);
+        if (!inner) return NULL;
+        if (inner == e->cast.value) return e;
+        return iron_hir_expr_cast(ctx->hir, inner, e->cast.target_type, e->span);
     }
     /* An element: inline_array_read_after let nothing else through. */
     IronHIR_Expr *inner = inline_array_place_after(ctx, e->index.array, depth + 1);
