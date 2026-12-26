@@ -177,6 +177,9 @@ void iron_lir_prune_stack_scopes(IronLIR_Module *module);
 void iron_lir_prune_round_holds(IronLIR_Module *module);
 /* The view keeps of rounds that need none (#2505). */
 void iron_lir_prune_view_keeps(IronLIR_Module *module);
+/* Pins each view that is read after a call which may run a function value,
+ * for as long as the call runs (#2963). Run once, before SSA construction. */
+void iron_lir_pin_views_over_calls(IronLIR_Module *module);
 
 /* Leaves one end of each keep of a `for` variable on every way through
  * the round (hir_to_lir.c, keep_for_round): the first of the ends offered
