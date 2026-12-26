@@ -1328,9 +1328,37 @@ void iron_sb_pinned_panic(void) {
     abort();
 }
 
+/* What a view reads was moved or freed, or the list it was taken of lost
+ * elements, by a call that ran a function value (#2963) or by code that runs
+ * beside the function that holds the view, a task (#3004), and the view may
+ * be read after it. */
+void iron_view_pinned_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("value changed while a view of it is in use", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"view_source_changed\"}\n", stderr);
+    } else {
+        fputs("iron: value changed while a view of it is in use\n", stderr);
+        fputs("  a view (`xs.view()`, `s.bytes()`) is still to be read, and what it reads was\n"
+              "  changed by a function value that ran meanwhile, or by a task: a list grew\n"
+              "  past its capacity, lost elements or was freed, or a String or a StringBuilder\n"
+              "  was replaced (read what is needed before the call or before the task may\n"
+              "  change it, take the view again afterwards, or take it of a `copy()`)\n", stderr);
+    }
+    iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
+                           iron_list_call_line, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A list whose element is borrowed by a call in progress was grown past its
  * capacity, shrunk or freed (#543). */
 void iron_list_pinned_panic(const void *buf) {
+    if (buf && iron_view_is_pinned(buf) && !iron_builder_is_pinned(buf)) iron_view_pinned_panic();
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     /* The list is pinned only because one of its elements, or an interface

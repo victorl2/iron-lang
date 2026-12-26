@@ -1018,6 +1018,26 @@ the list a `for` loop of the function is running over, or the source of a
 view parameter that the caller named, is `E0377` as the same change
 written in the function is.
 
+The end of a task that is awaited any other way (its handle is in a list,
+a field or an optional, came out of a function, or was assigned to another
+variable), or that is never awaited and answers over a channel, is not
+known where the view is read. Where borrow checking is on, such a view is
+a read that races with the task (`E0379`, `E0380`). A default build checks
+it while the program runs: what a view reads is pinned from where the view
+is taken to where it is last read, and a task that moves or frees it (the
+list is replaced or grows past its capacity, the String is assigned), or
+takes an element the view reads out of its place, stops the program with
+`value changed while a view of it is in use`. This holds for a view in any
+function of a program that starts a task, for a view in the task itself,
+and for the block of a parallel loop. A task that has ended before the
+view is taken, that waits (for a message or a lock) until the view has
+been read, or that changes something else, runs. So does one that gives an
+element another value where it sits: the view reads the new one. The pin
+is not a lock: a view taken at the very moment the task makes the change
+is a data race, as any other read at that moment is, and taking the view
+under the lock or after the message that orders the two is what avoids
+it.
+
 A view lives no longer than what it is a view of. A `var` view may be
 assigned a view of a list or a String declared in a block inside its own,
 and may be read there. Reading it after that block has ended (after the
@@ -6454,10 +6474,11 @@ closure that changes the source to a function that runs it and reads the
 view afterwards<!-- unreleased -->, or that gives it beside the view to a function value<!-- /unreleased -->.
 
 <!-- unreleased -->
-Where the view is of a global, of something stored in one, or of a local
-that a closure shares, each of these is `E0377` on every build, whether
-or not borrow checking is on: the code that is called reaches the source
-without being given it, and nothing stops the read at run time. That
+Where the view is of a global, of something stored in one, of a local that
+a closure shares, or of something behind a `shared` handle, each of these
+is `E0377` on every build, whether or not borrow checking is on: the code
+that is called reaches the source without being given it, or through
+another handle to the object, and nothing stops the read at run time. That
 includes the call that makes two names one place, as when a method called
 on an element of a global list replaces a part of `self` while it reads a
 view of the same part taken through the global. A call whose function
@@ -6468,6 +6489,23 @@ safely: a view of a part of the variable of a `for` loop, read in the
 round it was taken in (the round keeps the element, or the program stops
 at the change), and a view of a `val`, which nothing changes; on every build a change of it is followed where the
 call shows it (a `var` argument, a writable view that is given).
+
+A function value whose function the code does not show (one read from a
+`var`, a field, a list or a global, a parameter, the result of a call) may
+change anything it can reach, and a function that is called through one
+may be given a view of anything. Under a view of a global such a call is
+`E0377` on every build. Under any other view it is `E0377` where borrow
+checking is on, and a default build checks it while the program runs: what
+the view reads is pinned while the function value runs, and the program
+stops with `value changed while a view of it is in use` when the function
+moves or frees it (the list grows past its capacity or is replaced, the
+String or the `StringBuilder` is assigned) or takes an element the view
+reads out of its place (`pop`, `remove`, `insert`, `clear`). A function
+value that changes something else, or gives an element another value where
+it sits, runs. A call through an interface and a call into a library are
+checked in the same way, since they may run a function value. To keep such
+a program running, read what is needed before the call, take the view again
+after it, or take it of a `copy()`.
 <!-- /unreleased -->
 
 <!-- unreleased -->

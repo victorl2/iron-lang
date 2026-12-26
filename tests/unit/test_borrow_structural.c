@@ -97,7 +97,8 @@ static Iron_BorrowFunc *expect_b3(const char *body, const char *message) {
 }
 
 /* The same, where the report is an error of every build (#2840): the view
- * is of a global, of a part of one or of a local that a closure captured. */
+ * is of a global, of a part of one, of a local that a closure captured or
+ * of what lies behind a `shared` handle (#2963). */
 static Iron_BorrowFunc *expect_b3_always(const char *body, const char *message) {
     char src[8192];
     snprintf(src, sizeof(src), "%s%s", TYPES, body);
@@ -1347,11 +1348,11 @@ void test_view_read_after_a_callee_changed_its_list(void) {
 
 void test_view_behind_a_handle_read_out_of_a_field(void) {
     /* A view behind the handle a global names (`vgb.items`) is under the
-     * global: an error of every build (#2840). One behind a handle read
-     * out of a field (`vlib.b.items`) is placed behind the handle and
-     * stays with the checker. */
+     * global, and one behind a handle read out of a field
+     * (`vlib.b.items`) is placed behind the handle: errors of every build
+     * (#2840, #2963). */
     /* Both behind the handle in the field: one object of the type. */
-    expect_b3(BEHIND "func f() -> Int {\n    return vlib.b.hold(vchg)\n}\n",
+    expect_b3_always(BEHIND "func f() -> Int {\n    return vlib.b.hold(vchg)\n}\n",
               "cannot call `vchg`, which may add to or remove from `vlib.b.items`, while a view "
               "of it is in use");
     /* The view behind the name, the change behind the field, and the
@@ -1359,7 +1360,7 @@ void test_view_behind_a_handle_read_out_of_a_field(void) {
     expect_b3_always(BEHIND "func f() -> Int {\n    return vgb.hold(vchg)\n}\n",
               "cannot call `vchg`, which may add to or remove from `vgb.items` through another "
               "`shared` handle, while a view of it is in use");
-    expect_b3(BEHIND "func f() -> Int {\n    return vlib.b.hold(vchg_named)\n}\n",
+    expect_b3_always(BEHIND "func f() -> Int {\n    return vlib.b.hold(vchg_named)\n}\n",
               "cannot call `vchg_named`, which may add to or remove from `vlib.b.items` through "
               "`vgb`, while a view of it is in use");
     /* A lambda that changes the list through a local that was bound to
@@ -1395,11 +1396,11 @@ void test_view_behind_a_handle_near_misses(void) {
 void test_view_behind_a_handle_reached_by_a_loop_a_pattern_or_an_argument(void) {
     /* The function that changes reaches the object through the variable of
      * a loop over handles, and through the binding of a pattern. */
-    expect_b3(BEHIND "val vbs: [shared VBook] = [vgb]\n"
+    expect_b3_always(BEHIND "val vbs: [shared VBook] = [vgb]\n"
                      "func vloop() {\n    for b in vbs {\n        b.more()\n    }\n}\n"
                      "func f() -> Int {\n    return vlib.b.hold(vloop)\n}\n",
               "cannot call `vloop`, which may add to or remove from `vlib.b.items`, while a view of it is in use");
-    expect_b3(BEHIND "enum VSlot { Empty, Full(shared VBook) }\n"
+    expect_b3_always(BEHIND "enum VSlot { Empty, Full(shared VBook) }\n"
                      "var vslot: VSlot = VSlot.Full(vgb)\n"
                      "func varm() {\n    match vslot {\n        VSlot.Full(e) -> { e.more() }\n"
                      "        VSlot.Empty -> {}\n    }\n}\n"
@@ -1407,7 +1408,7 @@ void test_view_behind_a_handle_reached_by_a_loop_a_pattern_or_an_argument(void) 
               "cannot call `varm`, which may add to or remove from `vlib.b.items`, while a view of it is in use");
     /* The view is written as an argument, of a list behind a handle read
      * out of a field. */
-    expect_b3(BEHIND "func vshow(v: View[Int], g: func() -> Void) -> Int {\n    g()\n"
+    expect_b3_always(BEHIND "func vshow(v: View[Int], g: func() -> Void) -> Int {\n    g()\n"
                      "    return v[0]\n}\n"
                      "func f() -> Int {\n    val x: shared VBook = shared VBook()\n"
                      "    val l = VLib(x)\n"

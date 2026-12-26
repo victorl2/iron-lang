@@ -1,0 +1,53 @@
+-- #2963: a view of what lies behind a `shared` handle, read after a call of
+-- a function value whose function the code does not show. The checker takes
+-- that function to change what it can reach (E0377 at the marked lines). A
+-- default build accepts the program: what the view reads is pinned while
+-- the function runs, and nothing here changes it. No hint; accepted by a
+-- plain check, clean under valgrind in two builds
+-- (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var label: String
+    var reads: Int
+    init() {
+        self.items = [name(30), name(31)]
+        self.label = name(32)
+        self.reads = 0
+    }
+    func relabel() { self.label = name(33) }
+    func count() { self.reads += 1 }
+}
+object Hooks {
+    var after: func() -> Void
+    init(f: func() -> Void) { self.after = f }
+}
+var ticks = 0
+func tick() { ticks += 1 }
+func show(v: View[String], h: Hooks) {
+    h.after()
+    println(v[0].upper())
+}
+func bytes(b: Bytes, h: Hooks) {
+    h.after()
+    println(b.to_string())
+}
+func each(v: View[String], h: Hooks) {
+    for s in v {
+        h.after()
+        println(s)
+    }
+}
+func open() -> shared Book { return shared Book() }
+func main() {
+    val book = open()
+    val same = book
+    show(book.items.view(), Hooks(tick)) // E0377
+    -- Another field of the same object, by a second name of the handle.
+    show(book.items.view(), Hooks(func() { same.relabel() })) // E0377
+    each(book.items.view(), Hooks(func() { same.count() })) // E0377
+    bytes(book.label.bytes(), Hooks(func() { same.count() })) // E0377
+    -- An element that is given another value where it is.
+    show(book.items.view(), Hooks(func() { same.items[1] = name(34) })) // E0377
+    println("{ticks} {book.reads} {book.label}")
+}

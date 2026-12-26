@@ -47,7 +47,10 @@ static inline bool iron__str_counted(const Iron_String *s) {
 
 static void iron__str_free(Iron_String *s) {
     if (s->heap.flags & IRON_STRING_PAGED) iron_page_release(iron_string_storage_page(s));
-    else free(iron__str_hdr(s));
+    else {
+        IRON_VIEW_FREE_CHECK(iron__str_hdr(s));
+        free(iron__str_hdr(s));
+    }
 }
 
 /* ── Intern table ────────────────────────────────────────────────────────── */
@@ -514,6 +517,10 @@ void iron_string_release(Iron_String *s) {
             IRON_HB_AFTER(&iron__str_hdr(s)->rc);
             iron__str_free(s);
         }
+    } else if (!(s->heap.flags & 0x01)) {
+        /* The text lies in the String itself: a view of it would go on with
+         * the bytes of the next value (#3004). */
+        IRON_VIEW_TEXT_CHECK(s, sizeof *s);
     }
     memset(s, 0, sizeof(*s));
 }
@@ -1551,7 +1558,7 @@ Iron_String iron_bytes_to_string(Iron_View_uint8_t b) {
     do {                                                                            \
         const void *_pc = (const void *)(uintptr_t)(data);                          \
         if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
-            iron_list_is_pinned_hard(_pc))                                          \
+            iron_builder_is_pinned(_pc))                                            \
             iron_sb_pinned_panic();                                                 \
     } while (0)
 
@@ -1563,6 +1570,7 @@ void iron_sb_grow_to(Iron_SBRT *sb, int64_t cap) {
         iron_oom_abort("StringBuilder: a string is at most 4 GiB");
     IronStrHdr *old = sb->data ? ((IronStrHdr *)(uintptr_t)sb->data) - 1 : NULL;
     IRON_SB_PIN_CHECK(sb->data);
+    IRON_VIEW_FREE_CHECK(old);
     IronStrHdr *h = (IronStrHdr *)realloc(old, sizeof(IronStrHdr) + (size_t)cap + 1);
     if (!h) iron_oom_abort("StringBuilder");
     if (!old) { atomic_init(&h->rc, 1); h->capacity = 0; }
@@ -1591,11 +1599,15 @@ Iron_String iron_sb_finish_with_slack(Iron_SBRT *sb, int64_t allowed_slack) {
     IRON_SB_PIN_CHECK(sb->data);
     if (!data || len <= IRON_STRING_SSO_MAX) {
         s = iron_string_from_cstr(data ? data : "", len);
-        if (data) free(((IronStrHdr *)data) - 1);
+        if (data) {
+            IRON_VIEW_FREE_CHECK(((IronStrHdr *)data) - 1);
+            free(((IronStrHdr *)data) - 1);
+        }
     } else {
         IronStrHdr *h = ((IronStrHdr *)data) - 1;
         /* Give back a large unused tail. */
         if (sb->capacity - (int64_t)len > allowed_slack) {
+            IRON_VIEW_FREE_CHECK(h);
             IronStrHdr *nh = (IronStrHdr *)realloc(h, sizeof(IronStrHdr) + len + 1);
             if (nh) { h = nh; data = (char *)(h + 1); }
         }
@@ -1617,7 +1629,10 @@ Iron_String iron_sb_finish(Iron_SBRT *sb) {
 
 void Iron_stringbuilder__release(int64_t data) {
     IRON_SB_PIN_CHECK(data);
-    if (data) free(((IronStrHdr *)(uintptr_t)data) - 1);
+    if (data) {
+        IRON_VIEW_FREE_CHECK(((IronStrHdr *)(uintptr_t)data) - 1);
+        free(((IronStrHdr *)(uintptr_t)data) - 1);
+    }
 }
 
 void iron_sb_push_uint(void *sb, uint64_t n) {
