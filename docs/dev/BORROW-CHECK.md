@@ -10146,25 +10146,55 @@ elements are, and the note follows them:
   where nothing in the round writes a place that is not the function's own
   (`iron_lir_prune_round_keeps`, `loop_tracks_unread`).
 
+**An object declared `nocopy` lent out of a loop variable (#3106).** A
+parameter of the object's own type, and the receiver of a method, borrow
+it where it lies (#2420), so nothing was recorded for them: `use(x.c)` and
+`use(x)` over a `[Conn]` were given the address of the loop's copy.
+`operand_is_loop_copy` (hir_to_lir.c) names those operands, a loop variable
+or a part of its bytes that is or holds such an object. Where
+nothing else keeps such an operand, any write of the element counts in
+`operand_needs_hold` (`HOLD_RECORD`), the `$lent_guard` carries
+`of_loop_copy`, by which `prune_iter_pins` keeps it under the table of
+writes and the emitter writes the record a guarded copy has, and a
+receiver given by address takes the guard too. A guard taken only for this
+(`records_only`) does not answer for a release, and the records of the
+object end where it is replaced (`iron_lent_copy_ends_replaced`): the loop
+keeps what its copy owns, so the call reads the object it was given, as it
+did. The object is not lent from
+the element instead: it may have been replaced or moved in the round, and
+the variable shows it as it was. Not for a stage over a growable list,
+which gives its function the address of the element, and not for the array
+operand of a stage (`no_guarded_copy`), whose calls are recorded one by
+one.
+
+A loop over a growable list pins the list, but it may still be reversed and
+its elements replaced, so its rounds note the element as those of an array
+do: `$loop_guard_track_at(list, index, key)` takes the note straight under
+the key of the round (`loop_track_round` with `list`). In columns each
+member is noted apart (`_lent_track`, `iron_lent_track_row`), and
+`iron_lent_guard_to_round` then records each member and not the object as
+one run of bytes.
+
 A plain read of the variable in the round is not concerned: it reads the
 element as it was when the loop started, and that is the question of #3043.
 Not followed: an element handed out by value and stored again (#3104). Not
-noted: the variable of a loop over a view (#3105), and an object declared
-`nocopy` that is itself lent out of the variable (`use(x.c)`, #3106).
+noted: the variable of a loop over a view (#3105).
 The narrowed variable of a loop over a list of optional elements (`[H?]`,
 after `if h != null`) had the same fault for another reason, its place was
 the variable; `narrowed_element_place` names the element for the guard.
 Fixtures: `operand_kept/changed_array_*`,
 `kept_stage_array_nocopy_number`,
-`changed_bounded_vector_loop_variable_moved`,
+`changed_bounded_vector_loop_variable_moved`, `changed_loop_variable_nocopy_*`,
+`changed_bounded_vector_nocopy_by_callee`, `changed_reversed_list_loop_variable`,
+`kept_loop_variable_nocopy_elsewhere`,
 `changed_optional_element_loop_variable`,
 `kept_lent_array_loop_variable_gone`,
 `borrow_accept/for_array_lent_nocopy_near_misses.iron`, `test_track_*` in
 `tests/unit/test_runtime_match_hold.c`, and
-`tests/integration/for_round/lent_nocopy_matrix.py` (3,264 programs: how
+`tests/integration/for_round/lent_nocopy_matrix.py` (6,914 programs: how
 the object lies in what is lent, by what is looped over and where that is,
 what the round did to the array before the call and what is changed under
-it; the suite runs every 17th).
+it; the suite runs every 37th).
 
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and

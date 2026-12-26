@@ -3942,6 +3942,10 @@ static Iron_Type *emit_track_element_type(IronLIR_Func *fn, IronLIR_ValueId roun
                     continue;
                 IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
                 const char *n = ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
+                if (pass == 0 && n && strcmp(n, "$loop_guard_track_at") == 0) {
+                    Iron_Type *lt = emit_get_value_type(fn, in->call.args[0]);
+                    return lt && lt->kind == IRON_TYPE_ARRAY ? lt->array.elem : NULL;
+                }
                 if (!n || strcmp(n, pass == 0 ? "$loop_guard_track_next" : "$loop_guard_track") != 0) continue;
                 if (pass == 0) {
                     loop = in->call.args[0];
@@ -9964,10 +9968,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * the call (#2572, below): the record is made where
                      * the element lies, which in columns is member by
                      * member (#2938). */
-                    if (converted)
+                    if (converted || (instr->call.of_loop_copy && emit_type_lent_single(ctx, gt)))
                         emit_converted_row_record(sb, fn, ctx, col_el, IRON_LIR_VALUE_INVALID, gt,
                                                   instr->call.args[1], emit_type_lent_single(ctx, gt),
-                                                  emit_type_lent_listed(ctx, gt), ind);
+                                                  converted && emit_type_lent_listed(ctx, gt), ind);
                     break;
                 }
                 /* An object of a type some list keeps in columns, reached
@@ -9977,7 +9981,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * address (#2924). `_lent_guard_ref` asks when the code
                  * runs; the caller that lent the row pinned the list. */
                 const char *row_guard = unkept && !behind_rc ? column_object(ctx, gt) : NULL;
-                if (row_guard) {
+                if (row_guard && !instr->call.records_only) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "Iron_List_%s_lent_guard_ref((%s *)", row_guard, row_guard);
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
@@ -9986,7 +9990,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ");\n");
                 }
                 if (unkept) {
-                if (!row_guard) {
+                if (!row_guard && !instr->call.records_only) {
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "iron_lent_guard_object((const void *)");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
@@ -10017,15 +10021,19 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* The same for a value a parameter borrows through a
                  * pointer whose keep yields the kept bytes (#2420): the
                  * operation is given the address of a copy. Where the
-                 * value is lent where it lies nothing is recorded. */
-                if ((!iron_type_lent_part(gt) || emit_hold_takes(fn, instr->call.args[1])) &&
+                 * value is lent where it lies nothing is recorded. The
+                 * variable of a loop is lent where it lies too, and is
+                 * itself a copy of the element (#3106). */
+                bool read_copy = !iron_type_lent_part(gt) || instr->call.of_loop_copy ||
+                                 emit_hold_takes(fn, instr->call.args[1]);
+                if (read_copy &&
                     emit_type_lent_single(ctx, gt) && row_guard) {
                     /* (a row of a list in columns, or an object that may
                      * be one: recorded where its members lie, #2938) */
                     recorded = true;
                     emit_converted_row_record(sb, fn, ctx, NULL, instr->call.args[0], gt,
                                               instr->call.args[1], true, false, ind);
-                } else if ((!iron_type_lent_part(gt) || emit_hold_takes(fn, instr->call.args[1])) &&
+                } else if (read_copy &&
                     emit_type_lent_single(ctx, gt)) {
                     Iron_StrBuf walk = iron_strbuf_create(256);
                     emit_copy_guard_value(ctx, &walk, gt, "(*_gp)", "_gk");
@@ -10095,6 +10103,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_appendf(sb, "}\n");
                     }
                     iron_strbuf_free(&walk);
+                }
+                /* An object declared `nocopy` that is the loop's copy
+                 * (#3106): the object the call reads is gone once the one
+                 * in the element is replaced, and what comes there is
+                 * another. (One converted to an interface at the call
+                 * stops there, as it does from any other place, #2938.) */
+                const Iron_Type *ot = gt->kind == IRON_TYPE_NULLABLE ? gt->nullable.inner : gt;
+                if (instr->call.of_loop_copy && !instr->call.converted && recorded && emit_type_declared_nocopy(ot)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "iron_lent_copy_ends_replaced((const void *)");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
                 }
                 /* The variable of a loop over an array of fixed size or a
                  * bounded vector (#3042): what was taken on its bytes goes
@@ -10508,13 +10528,34 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * loop_track_start, #3042). Nothing is written where no
                  * such call is left. */
                 const char *what = gname + 17;
-                IronLIR_ValueId slot = what[0] == 0 ? instr->call.args[1] : instr->call.args[0];
+                IronLIR_ValueId slot = what[0] == 0 ? instr->call.args[1]
+                                       : strcmp(what, "_at") == 0 ? instr->call.args[2] : instr->call.args[0];
                 if (strcmp(what, "_take") == 0 || !emit_track_read(fn, slot, 0)) break;
                 emit_indent(sb, ind);
                 if (strcmp(what, "_end") == 0) {
                     iron_strbuf_appendf(sb, "IRON_LENT_UNGUARD(");
                     emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
+                    break;
+                }
+                if (strcmp(what, "_at") == 0) {
+                    /* (args[0] is the list, and the slot of the round the
+                     * third operand) */
+                    IronLIR_ValueId lv = instr->call.args[0];
+                    Iron_Type *ty = emit_get_value_type(fn, lv);
+                    Iron_Type *el = ty && ty->kind == IRON_TYPE_ARRAY ? ty->array.elem : NULL;
+                    const char *lc = emit_type_to_c(ty, ctx);
+                    iron_strbuf_appendf(sb, "{ %s _tl = ", lc);
+                    emit_expr_to_buf(sb, lv, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, "; int64_t _ti = ");
+                    emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, "; const void *_tk = (const void *)");
+                    emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
+                    if (column_object(ctx, el))
+                        iron_strbuf_appendf(sb, "; %s_lent_track(_tl, _ti, _tk); }\n", lc);
+                    else
+                        iron_strbuf_appendf(sb, "; iron_lent_track_span(_tk, (const void *)&_tl.items[_ti], "
+                                                "sizeof(_tl.items[0]), 1, (const void *)_tl.items); }\n");
                     break;
                 }
                 if (strcmp(what, "_next") == 0) {

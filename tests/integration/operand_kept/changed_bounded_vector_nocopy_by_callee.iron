@@ -1,0 +1,29 @@
+-- The function that is lent the object changes the element itself (#3106).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+var hosts: [Host; <= 4] = [Host(1), Host(2)]
+func shut(c: Conn) -> Bool {
+    println("before")
+    hosts[0].c.close()
+    return c.open
+}
+func main() {
+    for h in hosts {
+        println("open {shut(h.c)}")
+    }
+}

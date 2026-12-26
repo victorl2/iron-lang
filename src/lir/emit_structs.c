@@ -780,6 +780,15 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         m, ms[f].name, m, ms[f].name);
     SOA("}\n");
 
+    /* A round of a loop over the list notes where the element at index i
+     * is (iron_lent_track_row, #3106): member by member in columns. */
+    SOA("static inline void @_lent_track(@ self, int64_t i, const void *key) {\n"
+        "  if (!self.soa) { iron_lent_track_span(key, (const void *)&self.items[i], sizeof($), 1, (const void *)self.items); return; }\n");
+    EACH iron_strbuf_appendf(sb,
+        "  iron_lent_track_row(key, (const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s), offsetof(%s, %s), (const void *)self.items);\n",
+        m, ms[f].name, m, ms[f].name, m, ms[f].name);
+    SOA("}\n");
+
     /* Does the element at index i lie inside bytes an operation reads a
      * copy of (iron_lent_copy_holds, #2391)? An element kept in columns is
      * its members, each in its own column: it lies inside such bytes when
