@@ -4566,15 +4566,26 @@ container is copied nowhere, like one with a `nocopy` implementor
 (below).<!-- /unreleased -->
 
 <!-- unreleased -->
-A value leaves its collection before its `drop` block runs. `clear()`, the
-assignment of a list, a map or a set, and the end of the collection take
-every element out first: a `drop` block that reads the collection sees it
-empty, never an element that has ended. `remove`, `pop`, `put` over a key
-and `xs[i] = v` take the one element out, and the block may then change
-the collection as any other code may. A `drop` block that puts elements
-into a collection while `clear()`, an assignment or the end of the
-collection is ending its elements stops the program (`collection changed
-while its elements were ending`). A `copy` block that frees, clears or
+A value leaves its place before its `drop` block runs. An assignment (to a
+variable, a field, an element, through a `var` parameter or a handle) puts
+the new value in the place first and ends the old one last: a `drop` block
+that names the place finds the new value there, may use it, and may assign
+the place again. `remove`, `pop` and `put` over a key take the one element
+out of the collection first in the same way. `clear()` and the end of a
+collection take every element out first: a `drop` block that reads the
+collection sees it empty, never an element that has ended, and one that
+puts elements into it meanwhile stops the program (`collection changed
+while its elements were ending`).
+
+At the end of the program the globals end where they are, the last declared
+first, and a `drop` block that runs then can still name them. A global whose
+own `drop` block is running can be read as before. A global, or a part of
+one, that has ended is empty: a number is 0, a string and a collection are
+empty, an optional is `null`, and using a handle that was in it crashes the
+program. What is ending cannot be given another value: an assignment of
+it, or keeping a new handle to a shared object that is ending, stops the
+program, and so does a call of a function value while what it captured
+ends. A `copy` block that frees, clears or
 shrinks the collection being copied (`copy()`, a slice, `keys()`,
 `values()`) stops the program as such a change under a `for` loop over the
 collection does. Where the checker runs, both are rejected at the

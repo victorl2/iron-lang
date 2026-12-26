@@ -5999,12 +5999,60 @@ a field of a list element, in a field behind two handles; a map, a set,
 each also behind a `shared` handle), each operation and each thing the block
 does (replace, grow, clear, read the length, read an element, a near
 miss): 668 programs, of which main at ab3f8ca3 reads freed memory in 191.
-`outcomes.txt` records the 141 that stop; the checker rejects all 141
-with `--borrow-check=strict`. Four cells are left for causes that are not
-a walk (`KNOWN`): a handle read back from the value that was stored after
-the release ran a block that assigned the global (#2804), and an
-assignment to a field, which drops the old value where it lies, through a
-handle the block lets go (#2805).
+`outcomes.txt` records those that stop (141 with #2009; 116 since #2805,
+where an assignment of the collection stores the new one first and the
+block may assign it again); the checker rejects all of them with
+`--borrow-check=strict`.
+
+**The place still names the value that is ending (#2805, with #2804,
+#2831, #2832 and the assignment of #2566).** A release was generated as if
+it ran no code of the program. The `drop` block it runs reaches the place
+under its own name, so it met the value that was ending there, and what
+the generated code had read before the block (a handle, the address of an
+element, the stored value) was used after it.
+
+- *Assignments.* When the release of the old value may run code
+  (`replaced_value_runs_code`), `$replaced(place, slot)` moves the value
+  out of the place (`IRON_REPLACED`, with the holds and guards on it, as
+  `$match_moved` does for an element), the new value is stored, a value
+  declared `nocopy` is asked about, and the old value is released out of
+  the slot last (`release_replaced` in `hir_to_lir.c`). Nothing the place
+  was reached through is used after the block, so no handle and no list has
+  to be kept. A place given as a descriptor (`<I>_take_ref`) or as a row of
+  a list in columns (`_take_ref`) is moved from where it lies. A release
+  that runs no code stays before the store, and its C is as it was.
+  `clear()` of a bounded vector moves its elements out in the same way.
+- *Reads after a release.* `run_store_load_elim` forgot what a global, a
+  reference parameter or an escaped slot holds at a call only; the release
+  of a handle whose object has code to run, a `free` and the end of an
+  arena are now the same.
+- *The end of the program.* `__iron_module_deinit` releases the globals
+  where they lie, because the `drop` block of a global may read the global.
+  The count of an object behind a handle is `IRON_RC_ENDING` while its glue
+  runs, so a retain and a release in it balance; a count that differs
+  afterwards stops the program. A part that ended is left as zero bytes
+  where a later part of the same value runs code (`IRON_SLOT_LEFT`), and so
+  is each global (`iron_ended_global`). The drop glue notes the values it is
+  ending (`IRON_ENDING_ENTER`, only once the globals are being released),
+  and an assignment or a `take()` of one of them, or of a part that has
+  ended, stops the program (`IRON_ENDING_CHECK`). A function value that is
+  ending is replaced by one that stops the program.
+
+`tests/integration/ending_place/matrix.py` (`test_ending_place_matrix_*`)
+writes one program for each kind of value (13), each place (a global, a
+field of one, behind one handle and two, in a field of a list element, a
+global given to a `var` parameter), an assignment and the end of the
+program, and what the block does (assigns the same place, replaces what it
+is reached through, uses it, a near miss): 533 programs. With main at
+4c87fc1f 46 of them make a memory error, 108 run a `drop` block twice or
+never and 56 crash. Now every assignment runs, 133 programs that change or
+call what is ending at the end of the program stop, and none that ran
+stops.
+
+Left open: a `drop` block that holds a view of a list of its receiver
+while it calls something that grows the same list through the global, at
+the end of the program, where the global and `self` are one object
+(#2566, `borrow_view_read_gaps/drop_block_holds_view`).
 
 **What a value that is not copied owns (#2027).** A set, an optional
 list, map or set, an object, tuple, optional, enum or fixed array that
@@ -12033,8 +12081,10 @@ Not closed (each accepted with an invalid read before this change too):
   of): the clash is on a place the caller cannot name (#2565; closed by
   the rule for a handle that has no name, below);
 - a `drop` block that holds a view of its receiver while it calls
-  something that changes the global that is being replaced
-  (`borrow_view_read_gaps/drop_block_holds_view`, #2566).
+  something that changes the global that is ending
+  (`borrow_view_read_gaps/drop_block_holds_view`, #2566; since #2805 only
+  at the end of the program: a value that is replaced has left the global
+  before its block runs).
 
 Found by the probes of this change and not pinned by a fixture, each
 accepted before it too: an assignment to an interface, enum or optional

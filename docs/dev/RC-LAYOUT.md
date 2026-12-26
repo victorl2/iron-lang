@@ -129,6 +129,14 @@ The builder seals a page when it fills or parsing ends. The final live allocatio
   - `if (drop_fn) drop_fn(user_ptr);` — primitive-payload shared skips trampoline.
   - `free(block)` — frees the entire `[rc_header][alloc_header][payload]`.
 
+While `drop_fn` runs the count is `IRON_RC_ENDING` (2^62), not 0: the glue
+may run a `drop` block that still has a name for the object (a global
+handle at the end of the program), and what it retains and releases must
+not reach 0 a second time (#2831). `iron_rc_upgrade` treats such an object
+as gone. A count that is not `IRON_RC_ENDING` afterwards means that the
+block kept a handle or replaced the one being released, and the program
+stops (`iron_ending_kept_panic`).
+
 ### Atomic-ordering rationale (Rust Arc canonical)
 
 - **Relaxed-inc on retain** (`memory_order_relaxed`): Copies don't observe

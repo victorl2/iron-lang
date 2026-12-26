@@ -5354,6 +5354,21 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "glue_walk_matrix (OK|SKIPPED)")
     endif()
+    # A `drop` block that names the place of the value that is ending
+    # (#2805): every kind of value by the place it is in, an assignment or
+    # the end of the program, and what the block does there, under valgrind.
+    # The four parts together are the whole matrix.
+    if(IRON_MATCHHELD_VALGRIND)
+        foreach(_part 0 1 2 3)
+            add_test(NAME test_ending_place_matrix_${_part}
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/ending_place/matrix.py
+                    $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/ending_place_matrix_${_part}
+                    -j 1 --shard ${_part}/4)
+            set_tests_properties(test_ending_place_matrix_${_part} PROPERTIES
+                LABELS "codegen;borrow" TIMEOUT 1800
+                PASS_REGULAR_EXPRESSION "ending_place_matrix (OK|SKIPPED)")
+        endforeach()
+    endif()
     # A type match on a part of a value that is kept is lent the value
     # (#2433): every way of reaching such a subject (a part of a parameter
     # of a named function or of a lambda, of the binding of an arm of an

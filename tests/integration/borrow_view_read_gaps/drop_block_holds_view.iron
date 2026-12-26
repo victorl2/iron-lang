@@ -1,8 +1,9 @@
 -- B3 (#2376), not followed (#2566): a `drop` block holds a view of a list
 -- of its receiver while it calls a function that grows the same list
--- through the global that is being replaced. The clash of the block is
--- placed at no assignment. Accepted, and the view is read in the buffer
--- the list left.
+-- through the global. At the assignment the old value has left the global
+-- and the view stays good (#2805); at the end of the program the global
+-- and the receiver are one object. Accepted, and the view is read in the
+-- buffer the list left.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Book {
     var items: [String]

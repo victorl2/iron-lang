@@ -484,16 +484,7 @@ def load_outcomes():
 # Cells that still read freed memory, each for a cause of its own that is
 # not a walk of a collection, with the issue that holds it. A program
 # listed here must still make a memory error: the list only shrinks.
-KNOWN = {
-    # A handle stored to a global is read back from the stored value after
-    # the release of the old one ran a `drop` block that assigned the global.
-    'handle_field-drop_owner-owner': 2804,
-    'shared_map-drop_assign-replace': 2804,
-    'shared_set-drop_assign-replace': 2804,
-    # An assignment to a field drops the old value where it lies, through a
-    # handle the `drop` block lets go.
-    'handle_field-drop_assign-owner': 2805,
-}
+KNOWN = {}
 
 
 def run_one(args):
