@@ -1775,6 +1775,21 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_fill_count(const char *f, int l,
 #define iron_panic_fill_count(...) iron_dbg_panic_fill_count(__VA_ARGS__)
 #endif
 
+/* A view made of a list that keeps its elements in columns (#2368).
+ * Definition in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_view_of_columns(const char *site_file, int site_line);
+#ifdef IRON_DEBUG_TRAPS_ON
+IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_view_of_columns(const char *f, int l) {
+    if (iron_debug_panic_stop(f, l, "view of a list kept in columns"))
+        IRON_DEBUG_BREAK();
+    iron_panic_view_of_columns(f, l);
+}
+#define iron_panic_view_of_columns(...) iron_dbg_panic_view_of_columns(__VA_ARGS__)
+#endif
+
 /* s.repeat(n) with a negative count, and String.from_byte(b) with a value
  * outside 0..255. Definitions in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)

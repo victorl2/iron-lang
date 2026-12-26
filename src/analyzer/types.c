@@ -1396,6 +1396,40 @@ const Iron_Type *iron_type_kept_nocopy_part(const Iron_Type *t) {
     return nocopy_part(t, path, 0, false, 2);
 }
 
+bool iron_type_name_is_runtime_provided(const char *name) {
+    if (!name) return false;
+    return strcmp(name, "IronTaskTicket") == 0 ||
+           strcmp(name, "Arena")     == 0 ||
+           strcmp(name, "ArenaSave") == 0 ||
+           strcmp(name, "Box")       == 0 ||
+           /* Phase 33 STDLIB-07/08/09 (Plan 33-05): the nocopy resource-type
+            * surfaces are Iron-side stand-ins. Mutex / Channel collide with the
+            * runtime-owned Iron_Mutex / Iron_Channel typedefs in iron_runtime.h;
+            * RWLock + the *Guard surfaces have no plain C struct (their real
+            * storage is emit_ensure_*-synthesized on the positive path). Skip
+            * the forward decl + struct body for all of them so the always-
+            * prepended surfaces never break a compilation. */
+           strcmp(name, "Mutex")        == 0 ||
+           strcmp(name, "MutexGuard")   == 0 ||
+           strcmp(name, "RWLock")       == 0 ||
+           strcmp(name, "RWReadGuard")  == 0 ||
+           strcmp(name, "RWWriteGuard") == 0 ||
+           strcmp(name, "Channel")      == 0 ||
+           strcmp(name, "FileHandle")   == 0;
+}
+
+bool iron_type_list_in_columns(const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_ARRAY || t->array.layout_hint != 1 || t->array.size >= 0 ||
+        t->array.is_bounded)
+        return false;
+    const Iron_Type *e = t->array.elem;
+    if (!e || e->kind != IRON_TYPE_OBJECT || !e->object.decl) return false;
+    const char *name = e->object.decl->name;
+    if (iron_type_name_is_runtime_provided(name)) return false;
+    return !(e->object.elem && name &&
+             (strcmp(name, "Map") == 0 || strcmp(name, "Set") == 0 || strcmp(name, "Channel") == 0));
+}
+
 /* Reference-counted resource handles also lend at a parameter boundary.
  * Their separate closure-capture convention retains a handle instead. */
 const Iron_Type *iron_type_lent_part(const Iron_Type *t) {

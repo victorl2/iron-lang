@@ -66,6 +66,10 @@ void iron_panic_fill_count(const char *site_file, int site_line, int64_t count);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
+void iron_panic_view_of_columns(const char *site_file, int site_line);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
 void iron_panic_repeat_count(const char *site_file, int site_line, int64_t count);
 /* f.to_fixed(decimals) with a negative number of decimals (#1820). */
 #if defined(__GNUC__) || defined(__clang__)

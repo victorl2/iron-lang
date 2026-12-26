@@ -787,7 +787,8 @@ A `layout: soa` list of an object type keeps one column per field, all in
 one allocation: the values of the first field of every element, then those
 of the next field, and so on. Every list operation gives the same result,
 and the same panic at the same line, as for the default layout; what
-changes is where the bytes are:
+changes is where the bytes are<!-- unreleased -->, and that such a list has no view
+(2.3.1)<!-- /unreleased -->:
 
 - `ps[i].x` reads or writes one value of the `x` column and touches no
   other field, so a loop over one or two fields of a long list reads
@@ -886,7 +887,13 @@ vector, and `xs.view_mut()` for a writable view of a `var` collection.<!-- unrel
 growable list of interface values (`[Shape]`) has no view: it keeps its
 elements by implementor, so `view()`, `view_mut()` and lending it to a view
 parameter are compile errors (E0220). A fixed array and a bounded vector of
-interface values have views.<!-- /unreleased -->
+interface values have views. A list of objects kept in columns
+(`[P, layout: soa]`) has no view for the same reason, and the same calls
+are compile errors. `[P]` accepts a list of either layout, so where the type
+does not say `layout: soa` the program stops when a view is made of a list
+that is in columns and not empty (`iron: view of a list kept in columns`);
+`for p in xs.view()` with a list `xs: [P]` is a loop over the list (6.9.7) and
+reads either layout.<!-- /unreleased -->
 `v.slice(start, end)` checks `0 <= start <= end <= v.len()` once. Indexing
 and iteration use the same checked rules as lists. There is deliberately no
 unchecked view access. The optimizer removes proven checks from ordinary

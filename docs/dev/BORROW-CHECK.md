@@ -14405,6 +14405,10 @@ Left as views, on purpose:
 
 - a list of interface values: it is stored by implementor and its own
   loop reads it in another order, and it has no view (E0220, #2203);
+  a list of objects declared `layout: soa` has none either (E0220, #2368),
+  and one that arrives through a place declared `[T]` is read by the loop
+  over the list, in either layout, or stops where a view of it is made
+  (`iron_t_list_rows_view`);
 - an array of fixed size and a bounded vector: a loop over one reads a
   copy of its own (#2136), a view reads the elements in place;
 - a `heap` list (`val h = heap [1, 2]`, also in an arena): the binding
