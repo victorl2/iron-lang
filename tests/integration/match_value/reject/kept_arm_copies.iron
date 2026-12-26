@@ -1,0 +1,69 @@
+// The value of a match in a position that keeps it moves there (#2964),
+// also when its type is never copied implicitly. What an arm gives is
+// still held to the rules of assignment (manual 4.7.1): a value that
+// something else owns is not copied into the match, and one moved out of
+// a binding with take() is gone from it.
+nocopy object Tok {
+    val id: Int
+    drop { println("drop {self.id}") }
+}
+enum Slot {
+    Full(Tok),
+    Empty,
+}
+object Keep {
+    val t: Tok
+}
+
+func from_parameter(t: Tok, k: Int) -> Int {
+    var xs: [Tok] = []
+    xs.push(match k {
+        1 -> t // E0286
+        else -> Tok(2)
+    })
+    return xs.len()
+}
+
+func from_payload(s: Slot) -> Keep {
+    return Keep(match s {
+        Slot.Full(t) -> t // E0286
+        Slot.Empty -> Tok(2)
+    })
+}
+
+func from_list(k: Int) -> Int {
+    val names = ["a"]
+    var xs: [[String]] = []
+    xs.push(match k {
+        1 -> names // E0328
+        else -> ["b"]
+    })
+    return xs.len() + names.len()
+}
+
+func used_after(k: Int) -> Int {
+    val t = Tok(1)
+    var xs: [Tok] = []
+    xs.push(match k {
+        1 -> t.take()
+        else -> Tok(2)
+    })
+    return xs.len() + t.id // E0337
+}
+
+func moved_each_turn(k: Int) -> Int {
+    val t = Tok(1)
+    var xs: [Tok] = []
+    for i in range(2) {
+        xs.push(match k {
+            1 -> t.take() // E0337
+            else -> Tok(i)
+        })
+    }
+    return xs.len()
+}
+
+func main() {
+    println("{from_parameter(Tok(1), 1)} {from_payload(Slot.Empty).t.id}")
+    println("{from_list(1)} {used_after(1)} {moved_each_turn(1)}")
+}

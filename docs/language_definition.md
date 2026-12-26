@@ -2380,7 +2380,15 @@ val n = match r {          var n            // a val once the match ran
 
 so `return match ...` returns from each arm, `place = match ...` stores
 from each arm, and in any other position a hidden binding receives the
-value and is read where the match was written. The value of an arm is
+value and is read where the match was written.<!-- unreleased --> Where that position
+keeps the value (an element given to `push`, `insert` or `set`, an element
+of a list or tuple literal, a field of a construction, a payload, a map
+value, the value a `shared`, `heap`, `Box` or `Mutex` cell is made from, the
+start value of `reduce`), the value moves there from the hidden binding, as
+a value constructed in that place does: no `copy` block runs, and its
+`drop` block runs once, for the value where it is kept. An argument of a
+parameter is lent the hidden binding, which then keeps the value to the
+end of its block.<!-- /unreleased --> The value of an arm is
 therefore copied or moved as that assignment does it: a fresh value (a
 call's result, a construction, a literal) moves, a number or a string
 read from a binding or a payload is copied, and a value that is never
@@ -2396,10 +2404,12 @@ an element, one of several payloads of a variant, and a payload named
 anywhere but as the arm's value stay views (`E0286` for a `nocopy` value,
 `E0328` for a list or an interface value); a deferred block of the arm
 cannot use a payload that moved (`E0337`) and a closure cannot mention
-one (`E0338`). Read from
+one (`E0338`).<!-- unreleased --> Such a value moves out of
+the hidden binding as well, so a match can stand wherever its type can be
+constructed in place: `conns.push(match connect(url) { Result.Ok(c) -> c ... })`.<!-- /unreleased --><!-- released: Read from
 the hidden binding, such a value can be lent (an argument) but not stored
 (an element of a list, a field of a construction): initialize a `val` with
-the match and move it with `take()`. The
+the match and move it with `take()`. --> The
 bindings of an arm are views or copies of the subject exactly as in the
 statement (section 6.9.7), and the subject and the temporaries of the
 arms are dropped as they are there. A binding declared with `val` cannot

@@ -678,6 +678,8 @@ static Iron_Type *check_expected_value(TypeCtx *ctx, Iron_Node *node,
 static Iron_Type *check_expected(TypeCtx *ctx, Iron_Node **slot, Iron_Type *expected,
                                  const char *destination, bool call_parameter);
 static void check_stmt(TypeCtx *ctx, Iron_Node *node);
+static void move_kept_match_value(TypeCtx *ctx, Iron_Node **slot);
+static Iron_Ident *match_value_read(TypeCtx *ctx, Iron_Node **slot);
 static void check_block_stmts(TypeCtx *ctx, Iron_Node **stmts, int count);
 static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node);
 static bool lambda_omits_types(const Iron_Node *n);
@@ -6497,6 +6499,8 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
          * cannot be copied, so the fold would share the initial value with
          * its owner: E0286 (#2153). */
         if (strcmp(method, "reduce") == 0 && mc->arg_count > 0 && mc->args[0]) {
+            /* (The value of a match moves in as a temporary does, #2964.) */
+            move_kept_match_value(ctx, &mc->args[0]);
             const Iron_Type *acc = bind[0] ? bind[0]
                                            : ((Iron_ExprNode *)mc->args[0])->resolved_type;
             const Iron_Type *nc = acc ? iron_type_kept_nocopy_part(acc) : NULL;
@@ -8670,6 +8674,8 @@ static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
     Iron_Type *want_elem = NULL;
     if (arg_count == 1 && (strcmp(type_name, "Mutex") == 0 ||
                            strcmp(type_name, "RWLock") == 0 || strcmp(type_name, "Box") == 0)) {
+        /* (The value of a match moves into the cell, #2964.) */
+        move_kept_match_value(ctx, &args[0]);
         Iron_Type *container = expected_container(expd, type_name);
         want_elem = explicit_elem ? explicit_elem : container ? container->object.elem : NULL;
         if (want_elem) check_expected(ctx, &args[0], want_elem, "the element", false);
@@ -14909,6 +14915,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_HEAP: {
             Iron_HeapExpr *he = (Iron_HeapExpr *)node;
+            /* (The value of a match moves into the cell, #2964.) */
+            move_kept_match_value(ctx, &he->inner);
             Iron_Node *saved_heap_operand = ctx->heap_operand;
             ctx->heap_operand = he->inner;
             result = check_expr(ctx, he->inner);
@@ -14979,6 +14987,14 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_RC: {
             Iron_RcExpr *re = (Iron_RcExpr *)node;
+            /* (The value of a match moves into the shared cell, #2964. Not
+             * a handle: `shared` of a handle has no settled meaning, and a
+             * handle made in place is never released by the cell, #2684.) */
+            if (match_value_read(ctx, &re->inner)) {
+                Iron_Type *mt = check_expr(ctx, re->inner);
+                if (mt && mt->kind != IRON_TYPE_RC && mt->kind != IRON_TYPE_WEAK_RC)
+                    move_kept_match_value(ctx, &re->inner);
+            }
             Iron_Type *inner = check_expr(ctx, re->inner);
             /* `rc [..]` (#174): the list moves into a shared wrapper,
              * `__RcList[T](list)`; the next round sees the construction.
@@ -15297,6 +15313,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_ARRAY_LIT: {
             Iron_ArrayLit *al = (Iron_ArrayLit *)node;
+            /* An element that is the value of a match moves into the list
+             * or the tuple (#2964). A repeated element (`[v; n]`) is copied
+             * n times and stays the read it was. */
+            if (!al->size)
+                for (int i = 0; i < al->element_count; i++)
+                    move_kept_match_value(ctx, &al->elements[i]);
             /* Phase 59 01d: tuple literal — parser emits these as ARRAY_LIT
              * with a type_ann sentinel (Iron_TypeAnnotation with is_tuple=true).
              * Heterogeneous-retained: we preserve every element type in a
@@ -16135,6 +16157,10 @@ static Iron_Type *check_expected(TypeCtx *ctx, Iron_Node **slot, Iron_Type *expe
         place = ((Iron_UnaryExpr *)place)->operand;
         *slot = place;
     }
+    if (!call_parameter) {
+        move_kept_match_value(ctx, slot);
+        place = *slot;
+    }
     Iron_Type *at = check_expected_value(ctx, place, expected);
     Iron_Type *pt = expected && expected->kind == IRON_TYPE_NULLABLE
                         ? expected->nullable.inner : expected;
@@ -16363,34 +16389,70 @@ static void move_payload_into_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
     as->value = (Iron_Node *)mc;
 }
 
-/* `val x = __match_N`, written by iron_match_value_lower when the match
- * uses the name `x` itself (`val x = match r { Ok(x) -> x ... }`): the
- * hidden binding has no other reader, so a value that is never copied
- * implicitly moves out of it. */
-static void move_hidden_match_result(TypeCtx *ctx, Iron_Node **init) {
-    if (!init || !*init || (*init)->kind != IRON_NODE_IDENT) return;
-    Iron_Ident *id = (Iron_Ident *)*init;
-    if (!id->name || strncmp(id->name, "__match_", 8) != 0) return;
+/* A value read without running code of the program and with nothing to
+ * give back: a number, a Bool, a Simd value, and a view or a pointer,
+ * which own nothing. Moving it is reading it. */
+static bool match_value_is_plain(const Iron_Type *t) {
+    return !t || iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL ||
+           t->kind == IRON_TYPE_NULL || t->kind == IRON_TYPE_VOID ||
+           t->kind == IRON_TYPE_SIMD || t->kind == IRON_TYPE_ERROR ||
+           t->kind == IRON_TYPE_VIEW || t->kind == IRON_TYPE_PTR;
+}
+
+/* The hidden binding of a value match (`__match_N`, match_value.c) named
+ * in `*slot`: the one read the pass wrote where the match stood. NULL for
+ * anything else. */
+static Iron_Ident *match_value_read(TypeCtx *ctx, Iron_Node **slot) {
+    if (!slot || !*slot || (*slot)->kind != IRON_NODE_IDENT) return NULL;
+    Iron_Ident *id = (Iron_Ident *)*slot;
+    if (!id->name || strncmp(id->name, "__match_", 8) != 0) return NULL;
     Iron_Symbol *sym = tc_lookup(ctx, id->name);
     if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || !sym->decl_node ||
         sym->decl_node->kind != IRON_NODE_VAR_DECL ||
         !((Iron_VarDecl *)sym->decl_node)->match_result)
-        return;
-    Iron_Type *vt = check_expr(ctx, *init);
-    if (!vt || vt->kind == IRON_TYPE_ERROR || !never_copied_implicitly(vt)) return;
+        return NULL;
+    return id;
+}
+
+/* The read of the hidden binding in `*slot` becomes the move of its value:
+ * the take() of the binding, the move every later pass knows. The binding
+ * holds nothing afterwards and is not dropped. */
+static void move_match_value_read(TypeCtx *ctx, Iron_Node **slot, Iron_Type *vt) {
     Iron_MethodCallExpr *mc = ARENA_ALLOC(ctx->arena, Iron_MethodCallExpr);
     if (!mc) return;
     memset(mc, 0, sizeof(*mc));
-    mc->span = (*init)->span;
+    mc->span = (*slot)->span;
     mc->kind = IRON_NODE_METHOD_CALL;
-    mc->object = *init;
+    mc->object = *slot;
     mc->method = "take";
     mc->moves_binding = true;
     mc->moves_payload = true;
     mc->moves_match_result = true;
     mc->resolved_type = vt;
     if (ctx->program) ctx->program->has_binding_take = true;
-    *init = (Iron_Node *)mc;
+    *slot = (Iron_Node *)mc;
+}
+
+/* The value of a match written where a value is kept: an element (push,
+ * insert, a list or tuple literal, a map value), a field of a
+ * construction, a payload, a cell, the initializer of a binding (#2964; for
+ * `val x = match r { Ok(x) -> x ... }`, which uses the name of the binding,
+ * iron_match_value_lower writes `val x = __match_N`). The hidden binding
+ * the match stored into is read there once and nowhere else, so the value
+ * the arm made moves on: no `copy` block runs, and the `drop` block runs
+ * once, for the value where it is kept. A read left as it is copied the
+ * value, and the binding then dropped the original: a `drop` block ran for
+ * an object the program made once. A value that is never copied implicitly
+ * moves as well, so it can be kept wherever a construction can.
+ *
+ * Not for an argument of a parameter, which lends the binding and copies
+ * nothing. */
+static void move_kept_match_value(TypeCtx *ctx, Iron_Node **slot) {
+    if (!match_value_read(ctx, slot)) return;
+    int errs = ctx->diags->error_count;
+    Iron_Type *vt = check_expr(ctx, *slot);
+    if (!vt || ctx->diags->error_count != errs || match_value_is_plain(vt)) return;
+    move_match_value_read(ctx, slot, vt);
 }
 
 /* `name = value` written by iron_match_value_lower for an arm of a match
@@ -16589,7 +16651,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *vd = (Iron_ValDecl *)node;
             int errs_before = ctx->diags->error_count;
-            move_hidden_match_result(ctx, &vd->init);
+            move_kept_match_value(ctx, &vd->init);
 
             /* A tuple destructure `val (a, b, ...) = expr` without a type:
              * each name takes its element of the initializer's type. With
@@ -16782,7 +16844,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_VAR_DECL: {
             Iron_VarDecl *vd = (Iron_VarDecl *)node;
             int errs_before = ctx->diags->error_count;
-            move_hidden_match_result(ctx, &vd->init);
+            move_kept_match_value(ctx, &vd->init);
             Iron_Type *decl_type = NULL;
 
             if (vd->type_ann) {

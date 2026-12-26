@@ -1,0 +1,130 @@
+-- push
+kept 1
+got 1
+drop tok 1
+-- push_twice
+kept 2
+drop tok 1
+drop tok 3
+-- insert
+kept 1
+got 1
+drop tok 1
+-- list_literal
+kept 1
+got 1
+drop tok 1
+-- list_literal_typed
+kept 2
+got 3
+drop tok 1
+drop tok 3
+-- field
+kept 3
+got 1
+drop tok 1
+-- field_two
+kept
+got 3
+drop tok 3
+drop tok 1
+-- field_nested
+kept 3
+got 1
+drop tok 1
+-- payload
+kept
+has
+drop tok 1
+-- result_ok
+kept true
+drop tok 1
+-- map_put
+kept 1
+drop tok 1
+-- returned_field
+kept 1
+got 1
+drop tok 1
+-- through_hidden
+kept
+got 1
+drop tok 1
+-- loop_push
+round 0
+round 1
+round 2
+kept 3
+drop tok 1
+drop tok 1
+drop tok 1
+-- arm_returns
+kept 1
+drop tok 1
+first 1
+second 0
+-- lambda_body
+added 1 1
+drop tok 1
+added 2 1
+drop tok 1
+kept
+-- generic_body
+drop tok 1
+drop tok 3
+drop tok 1
+drop tok 3
+kept 2 2
+-- method_body
+kept 2
+drop tok 1
+drop tok 1
+-- nested_match
+kept 1
+got 1
+drop tok 1
+-- block_arm
+arm
+kept 1
+got 1
+drop tok 1
+-- optional_field
+kept 3 true
+drop tok 1
+-- optional_push
+kept 1
+drop tok 1
+-- returned_tuple
+kept 1
+drop tok 1
+-- shared_cell
+kept
+drop tok 1
+-- heap_cell
+kept
+drop tok 1
+-- box
+kept
+drop tok 1
+-- mutex
+kept
+drop tok 1
+-- channel_send
+kept
+drop tok 1
+-- set_method
+drop tok 3
+kept 1
+got 1
+drop tok 1
+-- assign_element
+drop tok 3
+kept 1
+got 1
+drop tok 1
+-- assign_var
+drop tok 3
+kept
+got 1
+drop tok 1
+end

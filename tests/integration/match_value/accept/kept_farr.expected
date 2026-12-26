@@ -1,0 +1,277 @@
+-- push
+kept 1
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- push_twice
+kept 2
+drop res 1
+drop res 10
+drop res 3
+drop res 30
+-- insert
+kept 1
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- list_literal
+kept 1
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- list_literal_typed
+kept 2
+copy res 3
+copy res 30
+got 3
+drop res 3
+drop res 30
+drop res 1
+drop res 10
+drop res 3
+drop res 30
+-- tuple_literal
+copy res 1
+copy res 10
+kept 7
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- field
+kept 3
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- field_two
+kept
+copy res 3
+copy res 30
+got 3
+drop res 3
+drop res 30
+drop res 3
+drop res 30
+drop res 1
+drop res 10
+-- field_nested
+kept 3
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- payload
+kept
+copy res 1
+copy res 10
+has
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- result_ok
+kept true
+drop res 1
+drop res 10
+-- map_put
+kept 1
+drop res 1
+drop res 10
+-- reduce_start
+kept
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- reduce_start_run
+copy res 1
+copy res 10
+drop res 1
+drop res 10
+copy res 1
+copy res 10
+drop res 1
+drop res 10
+kept
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- reduce_start_fresh
+drop res 1
+drop res 10
+drop res 8
+drop res 80
+kept
+copy res 8
+copy res 80
+got 8
+drop res 8
+drop res 80
+drop res 8
+drop res 80
+-- returned_field
+kept 1
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- through_hidden
+kept
+got 1
+drop res 1
+drop res 10
+-- loop_push
+round 0
+round 1
+round 2
+kept 3
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- arm_returns
+kept 1
+drop res 1
+drop res 10
+first 1
+second 0
+-- lambda_body
+added 1 1
+drop res 1
+drop res 10
+added 2 1
+drop res 1
+drop res 10
+kept
+-- generic_body
+drop res 1
+drop res 10
+drop res 3
+drop res 30
+drop res 1
+drop res 10
+drop res 3
+drop res 30
+kept 2 2
+-- method_body
+kept 2
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- nested_match
+kept 1
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- block_arm
+arm
+kept 1
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- optional_field
+kept 3 true
+drop res 1
+drop res 10
+-- optional_push
+kept 1
+drop res 1
+drop res 10
+-- returned_tuple
+kept 1
+drop res 1
+drop res 10
+-- shared_cell
+kept
+drop res 1
+drop res 10
+-- heap_cell
+kept
+drop res 1
+drop res 10
+-- box
+kept
+drop res 1
+drop res 10
+-- mutex
+kept
+drop res 1
+drop res 10
+-- channel_send
+kept
+drop res 1
+drop res 10
+-- set_method
+drop res 3
+drop res 30
+kept 1
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- assign_element
+drop res 3
+drop res 30
+kept 1
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+-- assign_var
+drop res 3
+drop res 30
+kept
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
+end

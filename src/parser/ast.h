@@ -1146,8 +1146,9 @@ typedef struct {
      * then holds nothing, is not dropped. */
     bool               moves_payload : 1;
     /* With moves_payload: the receiver is instead the hidden binding of
-     * a value match, read once to initialize the binding the program
-     * declared (`val x = match r { Ok(x) -> x ... }`). */
+     * a value match, read once: to initialize the binding the program
+     * declared (`val x = match r { Ok(x) -> x ... }`), or in a position
+     * that keeps the value (`xs.push(match k { ... })`, #2964). */
     bool               moves_match_result : 1;
     /* A take() of such a type that was reported (E0338): it moves
      * nothing, and no rule reads it as an unknown method. */

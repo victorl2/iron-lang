@@ -19,6 +19,18 @@ func f(s: Side, n: Int) -> Int {
     return k
 }
 
+object Res {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+
+func g(s: Side) -> Int {
+    var xs: [Res] = []
+    defer xs.push(match s { Side.Buy -> Res(1) Side.Sell -> Res(2) }) // E0398
+    return xs.len()
+}
+
 func main() {
-    println("{f(Side.Buy, 1)}")
+    println("{f(Side.Buy, 1)} {g(Side.Buy)}")
 }

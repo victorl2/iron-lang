@@ -1,0 +1,91 @@
+-- push
+kept 1
+got 39
+-- push_twice
+kept 2
+-- insert
+kept 1
+got 39
+-- list_literal
+kept 1
+got 39
+-- list_literal_typed
+kept 2
+got 41
+-- tuple_literal
+kept 7
+-- field
+kept 3
+got 39
+-- field_two
+kept
+got 41
+-- field_nested
+kept 3
+got 39
+-- payload
+kept
+has
+-- result_ok
+kept true
+-- map_put
+kept 1
+-- reduce_start
+kept
+got 39
+-- reduce_start_run
+kept
+got 39
+-- reduce_start_fresh
+kept
+got 46
+-- returned_field
+kept 1
+got 39
+-- through_hidden
+kept
+got 39
+-- loop_push
+round 0
+round 1
+round 2
+kept 3
+-- arm_returns
+kept 1
+first 1
+second 0
+-- lambda_body
+added 1 1
+added 2 1
+kept
+-- generic_body
+kept 2 2
+-- method_body
+kept 2
+-- nested_match
+kept 1
+got 39
+-- block_arm
+arm
+kept 1
+got 39
+-- returned_tuple
+kept 1
+-- heap_cell
+kept
+-- box
+kept
+-- mutex
+kept
+-- channel_send
+kept
+-- set_method
+kept 1
+got 39
+-- assign_element
+kept 1
+got 39
+-- assign_var
+kept
+got 39
+end

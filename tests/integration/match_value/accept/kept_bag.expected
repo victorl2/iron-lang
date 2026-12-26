@@ -1,0 +1,88 @@
+-- push
+kept 1
+got name number 1 long enough for the heap 1
+-- push_twice
+kept 2
+-- insert
+kept 1
+got name number 1 long enough for the heap 1
+-- list_literal
+kept 1
+got name number 1 long enough for the heap 1
+-- list_literal_typed
+kept 2
+got name number 3 long enough for the heap 3
+-- field
+kept 3
+got name number 1 long enough for the heap 1
+-- field_two
+kept
+got name number 3 long enough for the heap 3
+-- field_nested
+kept 3
+got name number 1 long enough for the heap 1
+-- payload
+kept
+has
+-- result_ok
+kept true
+-- map_put
+kept 1
+-- reduce_start_fresh
+kept
+-- returned_field
+kept 1
+got name number 1 long enough for the heap 1
+-- through_hidden
+kept
+got name number 1 long enough for the heap 1
+-- loop_push
+round 0
+round 1
+round 2
+kept 3
+-- arm_returns
+kept 1
+first 1
+second 0
+-- lambda_body
+added 1 1
+added 2 1
+kept
+-- generic_body
+kept 2 2
+-- method_body
+kept 2
+-- nested_match
+kept 1
+got name number 1 long enough for the heap 1
+-- block_arm
+arm
+kept 1
+got name number 1 long enough for the heap 1
+-- optional_field
+kept 3 true
+-- optional_push
+kept 1
+-- returned_tuple
+kept 1
+-- shared_cell
+kept
+-- heap_cell
+kept
+-- box
+kept
+-- mutex
+kept
+-- channel_send
+kept
+-- set_method
+kept 1
+got name number 1 long enough for the heap 1
+-- assign_element
+kept 1
+got name number 1 long enough for the heap 1
+-- assign_var
+kept
+got name number 1 long enough for the heap 1
+end
