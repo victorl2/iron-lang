@@ -1,0 +1,36 @@
+-- B3 (#2909): a closure that is given to a function parameter changes
+-- what lies behind a handle read out of a field. The caller names a holder
+-- that has a view behind a global handle to the same object. The change is
+-- behind some `Shop`, which the view of `gs.items` may be of.
+-- Without the hint the default mode accepts, and the view is read in the
+-- buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    -- Holds a view of `items` while it runs what it is given.
+    func h0(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+val gs: shared Shop = shared Shop()
+func grow(o: shared Shop) { o.more() }
+func hg(f: func() -> Void) { gs.h0(f) }
+object Desk {
+    val shop: shared Shop
+    init(s: shared Shop) { self.shop = s }
+}
+func top(r: func(func() -> Void) -> Void, d: Desk) {
+    r(func() { grow(d.shop) })
+}
+//iron:borrow
+func main() {
+    val d = Desk(gs)
+    top(hg, d)
+    println("done")
+}

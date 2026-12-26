@@ -1,0 +1,36 @@
+-- B3 (#2910, the stored route of #2666): a function that holds a view
+-- behind its handle while it calls the function it is given with that handle
+-- is kept in a list and called from there. No call names it, so nothing
+-- compares what `grow` changes with the view: it is not kept.
+-- Without the hint the default mode accepts, and the view is read in the
+-- buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    -- Holds a view of `items` while it runs what it is given.
+    func h0(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    -- Holds a view of `items` while it calls what it is given with a handle.
+    func hc(q: func(shared Shop) -> Void, o: shared Shop) {
+        val v = self.items.view()
+        q(o)
+        println(v[0].upper())
+    }
+}
+val gs: shared Shop = shared Shop()
+func grow(o: shared Shop) { o.more() }
+func hcy(x: shared Shop, q: func(shared Shop) -> Void) { x.hc(q, x) }
+//iron:borrow
+func main() {
+    val b = shared Shop()
+    val l = [hcy]
+    l[0](b, grow)
+    println("done")
+}
