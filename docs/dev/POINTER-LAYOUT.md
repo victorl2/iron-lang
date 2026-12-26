@@ -230,8 +230,11 @@ extern iron_atomic_u64 iron_alloc_id_counter;
 - `fp.addr == NULL` → no-op return.
 - Recovers `IronAllocHdr *hdr = ((IronAllocHdr *)fp.addr) - 1`.
 - Validates `fp.gen == hdr->gen` (acquire load); on mismatch panics
-  via `iron_panic_stale_pointer("<iron_heap_free>", 0, hdr)`. This is
-  the double-free detector.
+  via `iron_panic_stale_pointer(site)`. This is the double-free detector.
+- A generation of an arena is refused (`iron_panic_free_in_arena`): the
+  arena gives its cells back together.
+- `iron_heap_free_check` makes the same checks and frees nothing. The
+  generated code calls it before the drop of the value runs.
 - Saturating overflow guard: if `cur >= UINT64_MAX - 1`, calls
   `iron_oom_abort("iron_heap_free: generation counter overflow")`.
 - Bumps `hdr->gen` via relaxed-fetch-add.

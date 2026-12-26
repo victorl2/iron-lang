@@ -41,7 +41,7 @@ the invalid internal state being reported.
 | E0209 | `IRON_ERR_IMPORT_NOT_FOUND` | Imported module or package path does not exist. | `import missing_module` | emitted |
 | E0210 | `IRON_ERR_SELF_OUTSIDE_METHOD` | `self` is used outside a method. | `func f() { println(self) }` | emitted |
 | E0211 | `IRON_ERR_SUPER_NO_PARENT` | `super` is used where there is no parent object. | Use `super.f()` in a base object. | emitted |
-| E0212 | `IRON_ERR_FREE_NON_HEAP` | `free` targets a value not allocated with `heap`. | `val p = P()` then `free p`. | emitted |
+| E0212 | `IRON_ERR_FREE_NON_HEAP` | `free` targets a value not allocated with `heap`, or a `val` allocated in an arena with `heap(in: a)`, which is never freed individually. | `val p = P()` then `free p`. | emitted |
 | E0213 | `IRON_ERR_LEAK_NON_HEAP` | `leak` targets a non-heap value. | `val p = P()` then `leak p`. | emitted |
 | E0214 | `IRON_ERR_LEAK_RC` | `leak` targets a `shared` value. | `val p = shared P()` then `leak p`. | emitted |
 | E0215 | `IRON_ERR_RETURN_TYPE` | Return expression has the wrong type. | Return `"x"` from `func f() -> Int`. | emitted |
