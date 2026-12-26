@@ -2705,11 +2705,6 @@ static void emit_lent_deep_rows(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *
 
 static void emit_lent_deep(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, int depth) {
     if (!t) return;
-    if (depth > 24) {
-        /* A walk that silently ends is bytes nobody asks about. */
-        iron_strbuf_appendf(sb, "#error \"the lists of a lent value are nested too deeply to record\"\n");
-        return;
-    }
     size_t cap = strlen(lv) + 96;
     if (emit_field_is_owned_list(t)) {
         bool split = t->array.elem && t->array.elem->kind == IRON_TYPE_INTERFACE &&

@@ -1261,16 +1261,18 @@ static char copying_lookup(const Iron_Node *node) {
  * interface value in it, a part that is not copied (`nocopy`), or a type
  * the checker does not see into (a type parameter, a library object with
  * storage of its own). */
-static bool copy_shares_nothing(const Iron_Type *t, int depth) {
-    if (!t || depth > 8) return false;
+static bool copy_shares_nothing(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, copy_shares_nothing(t, &start));
+    if (!t) return false;
+    if (!iron_type_enter(seen, t)) return true;
     switch ((int)t->kind) {
         case IRON_TYPE_NULLABLE:
-            return copy_shares_nothing(t->nullable.inner, depth + 1);
+            return copy_shares_nothing(t->nullable.inner, seen);
         case IRON_TYPE_ARRAY:
-            return copy_shares_nothing(t->array.elem, depth + 1);
+            return copy_shares_nothing(t->array.elem, seen);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (!copy_shares_nothing(t->tuple.elem_types[i], depth + 1)) return false;
+                if (!copy_shares_nothing(t->tuple.elem_types[i], seen)) return false;
             return true;
         case IRON_TYPE_OBJECT: {
             const Iron_ObjectDecl *od = t->object.decl;
@@ -1279,8 +1281,8 @@ static bool copy_shares_nothing(const Iron_Type *t, int depth) {
             if (t->object.elem || t->object.elem2) {
                 if (strcmp(od->name, "Map") != 0 && strcmp(od->name, "Set") != 0)
                     return false;
-                return copy_shares_nothing(t->object.elem, depth + 1) &&
-                       (!t->object.elem2 || copy_shares_nothing(t->object.elem2, depth + 1));
+                return copy_shares_nothing(t->object.elem, seen) &&
+                       (!t->object.elem2 || copy_shares_nothing(t->object.elem2, seen));
             }
             if (od->generic_param_count > 0) return false;
             for (int i = 0; i < od->field_count; i++) {
@@ -1288,7 +1290,7 @@ static bool copy_shares_nothing(const Iron_Type *t, int depth) {
                 if (!fn || fn->kind != IRON_NODE_FIELD) return false;
                 const Iron_Field *f = (const Iron_Field *)fn;
                 const Iron_Type *ft = f->resolved_type ? f->resolved_type : f->field_type_cached;
-                if (!copy_shares_nothing(ft, depth + 1)) return false;
+                if (!copy_shares_nothing(ft, seen)) return false;
             }
             return true;
         }
@@ -1304,7 +1306,7 @@ static bool copy_shares_nothing(const Iron_Type *t, int depth) {
                 for (int k = 0; k < ev->payload_count; k++) {
                     if (pts[k] && pts[k]->kind == IRON_TYPE_ENUM && pts[k]->enu.decl == ed)
                         continue;
-                    if (!copy_shares_nothing(pts[k], depth + 1)) return false;
+                    if (!copy_shares_nothing(pts[k], seen)) return false;
                 }
             }
             return true;
