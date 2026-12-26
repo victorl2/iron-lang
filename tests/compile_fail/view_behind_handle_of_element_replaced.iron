@@ -1,0 +1,20 @@
+-- #2963: the view is of a list inside an element of a list behind a
+-- handle, and the element is replaced.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var cells: [String]
+    init(i: Int) { self.cells = [name(i), name(i + 1)] }
+}
+object Table {
+    var rows: [Row]
+    init() { self.rows = [Row(1), Row(5)] }
+    func reset() { self.rows[0] = Row(9) }
+}
+func show(v: View[String], t: shared Table) {
+    t.reset()
+    println(v[0].upper())
+}
+func main() {
+    val t = shared Table()
+    show(t.rows[0].cells.view(), t)
+}

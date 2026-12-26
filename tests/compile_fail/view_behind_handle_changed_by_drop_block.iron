@@ -1,0 +1,23 @@
+-- #2963: the change is made by the `drop` block of a value that ends while
+-- the view is in use.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var label: String
+    init() { self.items = [name(30), name(31)]  self.label = name(32) }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func relabel() { self.label = name(99) }
+}
+object Closing {
+    val b: shared Book
+    init(b: shared Book) { self.b = b }
+    drop { self.b.more() }
+}
+func show(v: View[String], b: shared Book) {
+    if v.len() > 0 { val c = Closing(b)  println(c.b.label) }
+    println(v[0].upper())
+}
+func main() {
+    val book = shared Book()
+    show(book.items.view(), book)
+}
