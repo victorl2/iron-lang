@@ -888,7 +888,16 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
             "@_lent_replaced_at(*(const @ *)r.list, r.index)) iron_lent_changed_panic(); "
             "$ old = @_read(*(const @ *)r.list, r.index); "
             "@_moved(*(const @ *)r.list, r.index, &old); "
-            "if (iron_match_held_any()) iron_match_moved_slow(p, &old, sizeof($)); $_drop(&old); }\n");
+            "if (iron_match_held_any()) iron_match_moved_slow(p, &old, sizeof($)); $_drop(&old); }\n"
+            /* (the same without the release: the row leaves the columns
+             * for `to`, #2805) */
+            "static inline void @_take_ref($ *p, $ *to) { IronRowRef r; "
+            "if (!iron_row_find(p, &r)) { IRON_REPLACED(p, to); return; } "
+            "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+            "@_lent_replaced_at(*(const @ *)r.list, r.index)) iron_lent_changed_panic(); "
+            "*to = @_read(*(const @ *)r.list, r.index); "
+            "@_moved(*(const @ *)r.list, r.index, to); "
+            "if (iron_match_held_any()) iron_match_moved_slow(p, to, sizeof($)); }\n");
     EACH iron_strbuf_appendf(sb,
         "static inline __typeof__(((%s *)0)->%s) *Iron_List_%s_ref_%s(%s *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? Iron_List_%s_field_%s(*(const Iron_List_%s *)r.list, r.index) : &p->%s; }\n",

@@ -3061,6 +3061,53 @@ static void emit_ensure_iface_drop_ref(EmitCtx *ctx, const Iron_Type *it) {
     iron_strbuf_free(&arms);
 }
 
+/* `<I>_take_ref(p, to)`: the value in a place that may be given as a
+ * descriptor leaves it before the place is assigned (#2805), to be
+ * released out of `to` afterwards. The object of a concrete type a `var`
+ * parameter was bound to is moved from where it lies. An element given by
+ * its position is moved out and released by the assignment itself, in
+ * that order (`Iron_SplitList_<I>_set`): `to` then holds the descriptor,
+ * whose release does nothing. */
+static void emit_ensure_iface_take_ref(EmitCtx *ctx, const Iron_Type *it) {
+    Iron_IfaceEntry *e = it && it->kind == IRON_TYPE_INTERFACE && it->interface.decl
+                         ? iron_iface_lookup(ctx->iface_reg, it->interface.decl->name) : NULL;
+    if (!e) return;
+    const char *ic = emit_type_to_c((Iron_Type *)it, ctx);
+    char done[600];
+    snprintf(done, sizeof(done), "%s:takeref", ic);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
+        if (strcmp(ctx->emitted_lent[i], done) == 0) return;
+    char *name_copy = iron_arena_strdup(ctx->arena, done, strlen(done));
+    if (!name_copy) iron_oom_abort("emit_c.c:emit_ensure_iface_take_ref");
+    arrput(ctx->emitted_lent, name_copy);
+    Iron_StrBuf *sb = &ctx->lifted_funcs;
+    iron_strbuf_appendf(sb, "static void %s_take_ref(%s *p, %s *to) {\n    switch ((unsigned)p->tag) {\n",
+                        ic, ic, ic);
+    for (int j = 0; j < e->impl_count; j++) {
+        Iron_IfaceImpl *im = &e->impls[j];
+        if (!im->is_alive || !im->decl) continue;
+        const char *impl_t = emit_mangle_name(im->type_name, ctx->arena);
+        const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
+        bool ind = iface_variant_is_indirect(ctx, ic, im->type_name);
+        iron_strbuf_appendf(sb, "    case IRON_IFACE_REF | %s_TAG_%s:\n        to->tag = %s_TAG_%s;\n",
+                            ic, member, ic, member);
+        if (!od_needs_drop(ctx, im->decl)) {
+            iron_strbuf_appendf(sb, "        iron_mem_set(&to->data, 0, sizeof(to->data));\n        return;\n");
+            continue;
+        }
+        if (ind)
+            iron_strbuf_appendf(sb, "        to->data.%s = (%s *)iron_mem_alloc(sizeof(%s));\n"
+                                    "        if (!to->data.%s) iron_oom_abort(\"%s\");\n",
+                                member, impl_t, impl_t, member, ic);
+        const char *cols = emit_object_in_columns(ctx, im->type_name);
+        if (cols) iron_strbuf_appendf(sb, "        Iron_List_%s_take_ref(", cols);
+        else iron_strbuf_appendf(sb, "        IRON_REPLACED(");
+        iron_strbuf_appendf(sb, "%s_ref_%s(p), %sto->data.%s);\n        return;\n",
+                            ic, member, ind ? "" : "&", member);
+    }
+    iron_strbuf_appendf(sb, "    default: IRON_REPLACED(p, to); return;\n    }\n}\n\n");
+}
+
 /* The place of the hold with key `key` when it may be a descriptor
  * (emit_note_held_refs), or IRON_LIR_VALUE_INVALID. */
 static IronLIR_ValueId emit_held_ref_place(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId key) {
@@ -3582,6 +3629,7 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
              * of a value): `show(g, change(self))` in a method of `g`. */
             if (collect && in->kind == IRON_LIR_FUNC_REF && in->func_ref.func_name &&
                 in->func_ref.func_name[0] == '$' && strcmp(in->func_ref.func_name, "$drop") != 0 &&
+                strcmp(in->func_ref.func_name, "$replaced") != 0 &&
                 strcmp(in->func_ref.func_name, "$copy") != 0)
                 ctx->lent_change_cached = false;
             IronLIR_Operands ops = iron_lir_operands(in);
@@ -3638,6 +3686,7 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
                  * of a function value, a method of a list, a map or a set
                  * that reads it. */
                 bool reader = name && (strcmp(name, "$drop") == 0 || strcmp(name, "$copy") == 0 ||
+                                       strcmp(name, "$replaced") == 0 ||
                                        emit_name_reads_collection(name));
                 /* A pin, a hold, a guard or a view the method takes for a
                  * call or a loop of its own writes in none. */
@@ -4476,6 +4525,22 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         emit_indent(sb, ind + 1);
         if (bvec_needs_glue(ctx, bt, false)) {
             emit_ensure_bvec_glue(ctx, bt, true);
+            if (iron_lir_drop_runs_code(ctx->module, bt)) {
+                /* The glue may run code of the program, which finds the
+                 * vector empty, as it finds a list (#2009), and may end
+                 * what the vector lies in: the elements leave the vector
+                 * first (#2805). */
+                iron_strbuf_appendf(sb, "%s _gone; IRON_REPLACED(_bv, &_gone);\n", bv_c);
+                emit_indent(sb, ind + 1);
+                if (left_zero) {
+                    iron_strbuf_appendf(sb, "IRON_SLOT_LEFT(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
+                    emit_indent(sb, ind + 1);
+                }
+                iron_strbuf_appendf(sb, "_bv->len = 0;\n");
+                emit_indent(sb, ind + 1);
+                iron_strbuf_appendf(sb, "%s_drop(&_gone);\n", bv_c);
+                goto bvec_cleared;
+            }
             iron_strbuf_appendf(sb, "%s_drop(_bv);\n", bv_c);
             emit_indent(sb, ind + 1);
         }
@@ -4484,6 +4549,7 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
             emit_indent(sb, ind + 1);
         }
         iron_strbuf_appendf(sb, "_bv->len = 0;\n");
+    bvec_cleared:;
     } else if (strcmp(m, "remove") == 0) {
         iron_strbuf_appendf(sb, "int64_t _bi = ");
         emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
@@ -10124,9 +10190,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 break;
             }
-            if (gname && strcmp(gname, "$match_moved") == 0 && instr->call.arg_count == 2) {
+            bool replaced = gname && strcmp(gname, "$replaced") == 0;
+            if (gname && (replaced || strcmp(gname, "$match_moved") == 0) &&
+                instr->call.arg_count == 2) {
                 /* An element about to be overwritten was copied out to be
-                 * released from the copy: holds on it move along (#1994). */
+                 * released from the copy: holds on it move along (#1994).
+                 * `$replaced` is the same for the value of a variable or a
+                 * field, and moves the bytes itself (#2805). */
                 IronLIR_ValueId ma = instr->call.args[1];
                 IronLIR_Instr *min = (ma != IRON_LIR_VALUE_INVALID &&
                                       ma < (IronLIR_ValueId)arrlen(fn->value_table))
@@ -10137,7 +10207,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * address: each member is followed out of its column
                  * (#2020; `Iron_List_<T>_moved`, emit_structs.c). */
                 IronLIR_Instr *gin = emit_def_instr(fn, instr->call.args[0]);
-                if (column_object(ctx, mt) && gin && gin->kind == IRON_LIR_GET_INDEX &&
+                if (!replaced && column_object(ctx, mt) && gin && gin->kind == IRON_LIR_GET_INDEX &&
                     !(ctx->split_collection_ids &&
                       hmgeti(ctx->split_collection_ids, gin->index.array) >= 0) &&
                     emit_list_has_columns(ctx, emit_get_value_type(fn, gin->index.array)) &&
@@ -10190,6 +10260,31 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
                 }
                 emit_indent(sb, ind);
+                if (replaced) {
+                    const char *old_t = emit_type_to_c(mt, ctx);
+                    /* A list kept as a C array of the frame owns no buffer. */
+                    if (mt->kind == IRON_TYPE_ARRAY && mt->array.size < 0 && !mt->array.is_bounded &&
+                        get_stack_array_origin(ctx, instr->call.args[0]) != IRON_LIR_VALUE_INVALID) {
+                        iron_strbuf_appendf(sb, "iron_mem_set(");
+                        emit_receiver_addr(sb, fn, ctx, ma, ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ", 0, sizeof(%s));\n", old_t);
+                        break;
+                    }
+                    /* The place may be given as a descriptor (#2585) or as
+                     * a row lent out of a list kept in columns (#2924):
+                     * what it names is moved. */
+                    const char *row = column_object(ctx, mt);
+                    bool ref = emit_place_may_be_iface_ref(fn, instr->call.args[0]);
+                    if (ref) emit_ensure_iface_take_ref(ctx, mt);
+                    if (row) iron_strbuf_appendf(sb, "Iron_List_%s_take_ref(", row);
+                    else if (ref) iron_strbuf_appendf(sb, "%s_take_ref(", old_t);
+                    else iron_strbuf_appendf(sb, "IRON_REPLACED(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", ");
+                    emit_receiver_addr(sb, fn, ctx, ma, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
+                    break;
+                }
                 iron_strbuf_appendf(sb, "IRON_MATCH_MOVED(");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", ");

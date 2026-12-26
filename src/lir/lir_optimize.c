@@ -2524,10 +2524,22 @@ static bool run_scalar_copy_coalescing(IronLIR_Module *module) {
  *   STORE to alloca A  -> update last_store[A] = stored_value
  *   SET_INDEX on A     -> delete last_store[A]  (array element mutated)
  *   SET_FIELD on obj O -> delete last_store[O]  (field mutated)
- *   CALL               -> delete escaped allocas from last_store
+ *   CALL, and a release that may run a `drop` block
+ *                      -> delete escaped allocas from last_store
  *
  * Only intra-block: last_store is reset at the start of each block.
  * Returns true if any replacement was made. */
+/* May `in` run code of the program: anything but the release of an object
+ * whose glue runs none. */
+static bool lir_release_runs_code(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_RC_RELEASE) return true;
+    IronLIR_ValueId v = in->rc_release.target;
+    const IronLIR_Instr *def = v != IRON_LIR_VALUE_INVALID && (ptrdiff_t)v < arrlen(fn->value_table)
+                               ? fn->value_table[v] : NULL;
+    const Iron_Type *t = !def ? NULL : def->kind == IRON_LIR_ALLOCA ? def->alloca.alloc_type : def->type;
+    return !t || iron_lir_drop_runs_code(module, t);
+}
+
 static bool run_store_load_elim(IronLIR_Module *module) {
     bool changed = false;
 
@@ -2634,7 +2646,15 @@ static bool run_store_load_elim(IronLIR_Module *module) {
                 case IRON_LIR_PARALLEL_FOR:
                 case IRON_LIR_AWAIT:
                 case IRON_LIR_CALL:
+                /* The release of the last handle, and a `free`, run the
+                 * `drop` blocks of the object: code of the program, which
+                 * may assign the place as any callee may (#2804). */
+                case IRON_LIR_RC_RELEASE:
+                case IRON_LIR_FREE:
+                case IRON_LIR_ARENA_POP:
+                case IRON_LIR_SCOPE_LEAVE:
                     /* For escaped allocas: their content may be modified by callee */
+                    if (!lir_release_runs_code(module, fn, in)) break;
                     {
                         /* Collect keys to delete (cannot delete while iterating) */
                         IronLIR_ValueId *to_delete = NULL;

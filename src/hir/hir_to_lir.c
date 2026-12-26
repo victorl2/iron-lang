@@ -1315,6 +1315,62 @@ static void emit_owned_drop(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId slot,
     if (dcall) dcall->call.self_by_addr = true;
 }
 
+/* ── The value an assignment replaces (#2805) ──────────────────────────
+ * The release of a value may run code of the program (a `drop` block), and
+ * that code reaches the place under its own name. So the value leaves its
+ * place first: `$replaced(place, slot)` moves it to a slot of this
+ * function, the new value is stored, and the old one is released out of
+ * the slot last. The block then finds the new value, a block that assigns
+ * the place again replaces that one, and nothing the place was reached
+ * through (a handle, an element of a list) is used after the block.
+ * A release that runs no code stays where it is, before the store. */
+typedef struct {
+    IronLIR_ValueId  slot;        /* the old value; INVALID: none is waiting */
+    const Iron_Type *type;
+    IronLIR_ValueId  moved;       /* the flag of a binding take() may have moved, read before the store */
+} ReplacedValue;
+
+static bool replaced_value_runs_code(HIR_to_LIR_Ctx *ctx, const Iron_Type *t) {
+    const Iron_Type *inner = NULL;
+    if (resource_destroy_helper(ctx, t, &inner)) {
+        const char *n = t->object.decl->name;
+        /* A guard gives back a lock, and a file owns no value. */
+        if (!t->object.elem || strcmp(n, "MutexGuard") == 0 || strcmp(n, "RWReadGuard") == 0 ||
+            strcmp(n, "RWWriteGuard") == 0)
+            return false;
+        return iron_lir_drop_runs_code(ctx->lir_module, t->object.elem);
+    }
+    return iron_lir_drop_runs_code(ctx->lir_module, t);
+}
+
+/* Move the value at `place` out of it, to be released by release_replaced. */
+static void move_replaced(HIR_to_LIR_Ctx *ctx, ReplacedValue *old, IronLIR_ValueId place,
+                          Iron_Type *t, Iron_Span span) {
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, t, "__replaced", span);
+    IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block, "$replaced",
+                                           NULL, span);
+    if (!ref) return;
+    IronLIR_ValueId args[2] = { place, slot };
+    IronLIR_Instr *call = iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id,
+                                        args, 2, NULL, span);
+    if (call) call->call.self_by_addr = true;
+    old->slot = slot;
+    old->type = t;
+}
+
+static IronLIR_Block *begin_unless_moved(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId flag, Iron_Span span);
+static void end_unless_moved(HIR_to_LIR_Ctx *ctx, IronLIR_Block *join_b, Iron_Span span);
+
+static void release_replaced(HIR_to_LIR_Ctx *ctx, ReplacedValue *old, Iron_Span span) {
+    if (old->slot == IRON_LIR_VALUE_INVALID) return;
+    IronLIR_Block *join_b = old->moved != IRON_LIR_VALUE_INVALID
+        ? begin_unless_moved(ctx, old->moved, span) : NULL;
+    emit_owned_drop(ctx, old->slot, old->type, span);
+    end_unless_moved(ctx, join_b, span);
+    old->slot = IRON_LIR_VALUE_INVALID;
+}
+
 /* Conditional operands can be skipped on any evaluation, including later
  * trips around a loop. Arm the slot only after the constructor has run. */
 static IronLIR_ValueId register_statement_temp(HIR_to_LIR_Ctx *ctx, Iron_Type *type,
@@ -13039,6 +13095,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         }
         if (!asked) indexes.count = 0;
         ctx->asked_indexes = indexes;
+        ReplacedValue replaced = { IRON_LIR_VALUE_INVALID, NULL, IRON_LIR_VALUE_INVALID };
         switch (0) { default: {
         /* Evaluate RHS value */
         IronLIR_ValueId val = lower_expr(ctx, stmt->assign.value);
@@ -13164,10 +13221,30 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                      * it still holds its value, #1473.) */
                     if (!module_init) {
                         ptrdiff_t tfi = ai >= 0 ? hmgeti(ctx->take_flags, vid) : -1;
-                        IronLIR_Block *join_b = tfi >= 0
-                            ? begin_unless_moved(ctx, ctx->take_flags[tfi].value, span) : NULL;
-                        emit_owned_drop(ctx, slot, tgt_type, span);
-                        end_unless_moved(ctx, join_b, span);
+                        Iron_Type *held_t = slot_def && slot_def->kind == IRON_LIR_ALLOCA
+                                            ? slot_def->alloca.alloc_type : NULL;
+                        if (held_t && held_t->kind != IRON_TYPE_PTR &&
+                            replaced_value_runs_code(ctx, held_t)) {
+                            /* (The flag is read here: the store sets it.) */
+                            if (tfi >= 0) {
+                                IronLIR_ValueId was = emit_alloca_in_entry(
+                                    ctx, iron_type_make_primitive(IRON_TYPE_BOOL),
+                                    "__replaced_moved", span);
+                                IronLIR_Instr *flag = iron_lir_load(
+                                    ctx->current_func, ctx->current_block,
+                                    ctx->take_flags[tfi].value,
+                                    iron_type_make_primitive(IRON_TYPE_BOOL), span);
+                                iron_lir_store(ctx->current_func, ctx->current_block, was,
+                                               flag->id, span);
+                                replaced.moved = was;
+                            }
+                            move_replaced(ctx, &replaced, slot, held_t, span);
+                        } else {
+                            IronLIR_Block *join_b = tfi >= 0
+                                ? begin_unless_moved(ctx, ctx->take_flags[tfi].value, span) : NULL;
+                            emit_owned_drop(ctx, slot, tgt_type, span);
+                            end_unless_moved(ctx, join_b, span);
+                        }
                     }
                 } else if (!tgt_rc) {
                     val = copy_for_new_owner(ctx, stmt->assign.value, val,
@@ -13229,6 +13306,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     ctx->current_block, fobj, target->field_access.field, fld_t, span);
                 if (fld_rc) {
                     fld_old = gf->id;
+                } else if (replaced_value_runs_code(ctx, fld_t)) {
+                    move_replaced(ctx, &replaced, gf->id, fld_t, span);
                 } else {
                     emit_drop_glue_call(ctx, gf->id, span);
                 }
@@ -13360,8 +13439,14 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             /* (`xs.set_unchecked(i, v)` on inline elements, above) */
             if (target->index.unchecked) si->index.bounds_unchecked = true;
             if (el_old != IRON_LIR_VALUE_INVALID) {
-                if (el_rc) emit_rc_release_for_type(ctx, el_t, el_old, span);
-                else       emit_drop_glue_call(ctx, el_old, span);
+                if (el_rc) {
+                    emit_rc_release_for_type(ctx, el_t, el_old, span);
+                } else if (replaced_value_runs_code(ctx, el_t)) {
+                    replaced.slot = el_old;
+                    replaced.type = el_t;
+                } else {
+                    emit_drop_glue_call(ctx, el_old, span);
+                }
             }
         } else if (ctx->diags) {
             /* The type checker rejects every other target (E0389); never
@@ -13383,6 +13468,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 note_nocopy_replace(ctx, asked, span);
             }
             asked = NULL;
+            /* (before the handle, which may be the last one of the object
+             * the place is in, is given back) */
+            release_replaced(ctx, &replaced, span);
             *tmp_handle = tmp_handle_expr;
             if (tmp_handle_expr->type && tmp_handle_expr->type->kind != IRON_TYPE_PTR &&
                 ctx->current_block && !block_is_terminated(ctx->current_block)) {
@@ -13403,6 +13491,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             ctx->asked_indexes.replay = true;
             note_nocopy_replace(ctx, asked, span);
         }
+        /* The question names the place again, so it comes before the code
+         * the release runs, which may change what the place is read
+         * through (#2805). */
+        release_replaced(ctx, &replaced, span);
         ctx->asked_indexes = outer_indexes;
         break;
     }

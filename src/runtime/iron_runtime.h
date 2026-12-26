@@ -472,6 +472,14 @@ void   iron_match_moved_slow(const void *from, const void *to, size_t size);
         if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
             iron_match_moved_slow((const void *)(from), (const void *)(to), (size)); \
     } while (0)
+/* The value in the place `from` leaves it for `to`, to be released there
+ * once the place holds its next value: a `drop` block that the release
+ * runs then finds that value under the name of the place (#2805). */
+#define IRON_REPLACED(from, to)                                                     \
+    do {                                                                            \
+        IRON_MATCH_MOVED((from), (to), sizeof(*(to)));                              \
+        *(to) = *(from);                                                            \
+    } while (0)
 /* The `size` bytes at `from` were moved to `to` inside the buffer they are
  * kept in, which stays where it is (`remove` and `insert` on a bounded
  * vector shift the elements behind the index, #2045): the holds on those
