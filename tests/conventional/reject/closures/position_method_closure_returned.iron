@@ -1,0 +1,26 @@
+// expect: E0271 every build
+// Mistake: a method hands out a closure over `self`. The position belongs to
+// the caller, here a local of `reader_for`, which has ended when the closure
+// is called.
+object Position {
+    var symbol: String
+    var qty: Int
+    init(symbol: String, qty: Int) {
+        self.symbol = symbol
+        self.qty = qty
+    }
+    func reader() -> func() -> String {
+        val read = func() -> String { return "{self.symbol} {self.qty}" }
+        return read
+    }
+}
+
+func reader_for(symbol: String) -> func() -> String {
+    var p = Position("{symbol} on the primary exchange", 100)
+    return p.reader()
+}
+
+func main() {
+    val read = reader_for("ACME")
+    println(read())
+}

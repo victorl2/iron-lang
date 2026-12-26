@@ -54,6 +54,7 @@ typedef struct {
     bool               spawn_strict_await;
     bool               spawn_is_stmt;    /* a spawn whose handle is discarded */
     const char        *func_name;        /* the function whose body is walked */
+    Iron_Node         *func_body;        /* that body */
     Iron_Program      *program;
     struct ParamEsc   *param_escape;     /* stb_ds map: parameter node -> escapes */
     struct MethodEnt  *methods;          /* stb_ds map: "Type.method" -> decl */
@@ -111,21 +112,6 @@ static bool capture_borrows_interface(const Iron_CaptureEntry *cap) {
 
 static bool capture_only_borrows(const Iron_CaptureEntry *cap) {
     return capture_holds_list(cap->type, 0) || capture_borrows_interface(cap);
-}
-
-/* A var parameter is storage lent by the caller. Only an immediately
- * borrowed closure or a task joined within the call may capture it. */
-static void check_reference_capture(CaptureCtx *ctx, const Iron_CaptureEntry *caps,
-                                    int count, Iron_Span span) {
-    for (int i = 0; i < count; i++) {
-        const Iron_Symbol *sym = caps[i].sym;
-        if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_PARAM ||
-            !((Iron_Param *)sym->decl_node)->is_var) continue;
-        char message[256];
-        snprintf(message, sizeof(message), "capture of var parameter '%s' may outlive the call", caps[i].name);
-        iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR, IRON_ERR_PTR_ESCAPE_STACK_REF,
-                       span, message, "share the value with shared, or borrow it only during this call");
-    }
 }
 
 static void report_list_capture(CaptureCtx *ctx, const Iron_CaptureEntry *entry,
@@ -672,6 +658,261 @@ static bool spawn_surely_awaited(Iron_Block *blk, int i, const char *name) {
     }
     t_awaited_decl = outer;
     return sure;
+}
+
+/* ── Captures of what the caller lends: var parameters and `self` ────────
+ *
+ * A var parameter, and the receiver of a method that may change it (every
+ * method but a `readonly` or `pure` one, an init, a drop block, a setter),
+ * is the caller's storage: the closure holds its address. The object can
+ * end or move (a list grows) once the call has returned, so only what is
+ * over before that may capture it: a closure given to a callee that only
+ * calls it, a task surely awaited in its block, and for `self` a closure
+ * bound to a local that the body only calls (#2594). */
+
+/* The receiver of the method, when the method works on the caller's object. */
+static bool is_lent_self(const Iron_Symbol *sym) {
+    if (!sym || !sym->decl_node) return false;
+    if (sym->decl_node->kind == IRON_NODE_PARAM)
+        return ((const Iron_Param *)sym->decl_node)->is_mut_receiver;
+    return sym->decl_node->kind == IRON_NODE_METHOD_DECL && sym->name &&
+           strcmp(sym->name, "self") == 0;
+}
+
+/* Does a lambda leave the call it is written in? A lambda stays when it is
+ * called where it is written, given to a parameter that is only called, or
+ * bound to a local that stays. A local (or a parameter of a lambda bound to
+ * a `val`) stays when every mention of it is a call of it, an assignment of
+ * a lambda literal to it, or an argument of a parameter that is only
+ * called, in code that runs no later than the code that declares it: not
+ * in a lambda that leaves or a task that is not surely awaited. */
+typedef struct {
+    const Iron_Node *decl;
+    int              level;    /* `outliving` where it is declared */
+    bool             leaves;
+} LocalClosure;
+typedef struct {
+    CaptureCtx      *ctx;
+    const Iron_Node *target;        /* the lambda asked about */
+    bool             target_leaves;
+    LocalClosure    *locals;        /* stb_ds */
+    int              outliving;     /* closures and tasks around that may outlive the call */
+    bool             changed;
+} LocalWalk;
+
+static void local_walk(LocalWalk *w, Iron_Node *node);
+
+static LocalClosure *local_closure(LocalWalk *w, const Iron_Node *decl) {
+    for (ptrdiff_t i = 0; decl && i < arrlen(w->locals); i++)
+        if (w->locals[i].decl == decl) return &w->locals[i];
+    return NULL;
+}
+
+/* The tracked local that `name` mentions. */
+static LocalClosure *mentioned_closure(LocalWalk *w, const Iron_Node *name) {
+    if (!name || name->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Symbol *s = ((const Iron_Ident *)name)->resolved_sym;
+    return s ? local_closure(w, s->decl_node) : NULL;
+}
+
+static void declare_closure(LocalWalk *w, const Iron_Node *decl) {
+    LocalClosure *lc = local_closure(w, decl);
+    if (lc) lc->level = w->outliving;
+}
+
+static void local_walk_lambda(LocalWalk *w, Iron_Node *lambda, bool leaves) {
+    Iron_LambdaExpr *le = (Iron_LambdaExpr *)lambda;
+    if (lambda == w->target) w->target_leaves = leaves;
+    if (leaves) w->outliving++;
+    for (int i = 0; i < le->param_count; i++) declare_closure(w, le->params[i]);
+    local_walk(w, le->body);
+    if (leaves) w->outliving--;
+}
+
+/* `value` is what the local `lc` (NULL when it is not tracked) is given. */
+static void local_walk_value(LocalWalk *w, const LocalClosure *lc, Iron_Node *value) {
+    if (node_is_lambda(value)) local_walk_lambda(w, value, !lc || lc->leaves);
+    else local_walk(w, value);
+}
+
+/* Is argument `i` of `call` only called by what it is given to? */
+static bool local_arg_only_called(LocalWalk *w, Iron_Node *call, int i) {
+    const char *name;
+    if (lambda_arg_verdict(w->ctx, call, i, &name) == VERDICT_BORROWS) return true;
+    if (call->kind != IRON_NODE_CALL) return false;
+    /* a lambda bound to a `val` of this body */
+    LocalClosure *lc = mentioned_closure(w, ((Iron_CallExpr *)call)->callee);
+    if (!lc || lc->decl->kind != IRON_NODE_VAL_DECL) return false;
+    Iron_LambdaExpr *le = (Iron_LambdaExpr *)((const Iron_ValDecl *)lc->decl)->init;
+    LocalClosure *param = i < le->param_count ? local_closure(w, le->params[i]) : NULL;
+    return param && !param->leaves;
+}
+
+static void local_walk_spawn(LocalWalk *w, Iron_SpawnStmt *ss, bool awaited) {
+    local_walk(w, ss->pool_expr);
+    if (!awaited) w->outliving++;
+    local_walk(w, ss->body);
+    if (!awaited) w->outliving--;
+}
+
+static bool local_visit(Iron_Visitor *v, Iron_Node *node) {
+    LocalWalk *w = (LocalWalk *)v->ctx;
+    switch ((int)node->kind) {
+        case IRON_NODE_IDENT: {
+            LocalClosure *lc = mentioned_closure(w, node);
+            if (lc && !lc->leaves) { lc->leaves = true; w->changed = true; }
+            return false;
+        }
+        case IRON_NODE_BLOCK: {
+            Iron_Block *blk = (Iron_Block *)node;
+            for (int i = 0; i < blk->stmt_count; i++) {
+                Iron_Node *st = blk->stmts[i];
+                if (!st) continue;
+                Iron_Node *init = st->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)st)->init
+                                : st->kind == IRON_NODE_VAR_DECL ? ((Iron_VarDecl *)st)->init : NULL;
+                const char *name = st->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)st)->name
+                                 : st->kind == IRON_NODE_VAR_DECL ? ((Iron_VarDecl *)st)->name : NULL;
+                if (init && name && init->kind == IRON_NODE_SPAWN)
+                    local_walk_spawn(w, (Iron_SpawnStmt *)init, spawn_surely_awaited(blk, i, name));
+                else
+                    local_walk(w, st);
+            }
+            return false;
+        }
+        case IRON_NODE_VAL_DECL:
+            declare_closure(w, node);
+            local_walk_value(w, local_closure(w, node), ((Iron_ValDecl *)node)->init);
+            return false;
+        case IRON_NODE_VAR_DECL:
+            declare_closure(w, node);
+            local_walk_value(w, local_closure(w, node), ((Iron_VarDecl *)node)->init);
+            return false;
+        case IRON_NODE_ASSIGN: {
+            Iron_AssignStmt *as = (Iron_AssignStmt *)node;
+            LocalClosure *lc = mentioned_closure(w, as->target);
+            if (!lc || w->outliving > lc->level) local_walk(w, as->target);
+            local_walk_value(w, lc, as->value);
+            return false;
+        }
+        case IRON_NODE_CALL:
+        case IRON_NODE_METHOD_CALL: {
+            bool is_call = node->kind == IRON_NODE_CALL;
+            Iron_Node **args = is_call ? ((Iron_CallExpr *)node)->args
+                                       : ((Iron_MethodCallExpr *)node)->args;
+            int argc = is_call ? ((Iron_CallExpr *)node)->arg_count
+                               : ((Iron_MethodCallExpr *)node)->arg_count;
+            Iron_Node *callee = is_call ? ((Iron_CallExpr *)node)->callee
+                                        : ((Iron_MethodCallExpr *)node)->object;
+            LocalClosure *called = is_call ? mentioned_closure(w, callee) : NULL;
+            if (is_call && node_is_lambda(callee)) local_walk_lambda(w, callee, false);
+            else if (!called || w->outliving > called->level) local_walk(w, callee);
+            for (int i = 0; i < argc; i++) {
+                Iron_Node *a = args[i];
+                if (!a) continue;
+                LocalClosure *lc = mentioned_closure(w, a);
+                if (node_is_lambda(a))
+                    local_walk_lambda(w, a, !local_arg_only_called(w, node, i));
+                else if (!lc || w->outliving > lc->level || !local_arg_only_called(w, node, i))
+                    local_walk(w, a);
+            }
+            return false;
+        }
+        case IRON_NODE_AWAIT: {
+            Iron_Node *h = ((Iron_AwaitExpr *)node)->handle;
+            if (h && h->kind == IRON_NODE_SPAWN) local_walk_spawn(w, (Iron_SpawnStmt *)h, true);
+            else local_walk(w, h);
+            return false;
+        }
+        case IRON_NODE_SPAWN:
+            local_walk_spawn(w, (Iron_SpawnStmt *)node, false);
+            return false;
+        case IRON_NODE_LAMBDA:
+            local_walk_lambda(w, node, true);
+            return false;
+        default:
+            return true;
+    }
+}
+
+static void local_walk(LocalWalk *w, Iron_Node *node) {
+    if (!node) return;
+    Iron_Visitor v = { w, local_visit, NULL };
+    iron_ast_walk(node, &v);
+}
+
+static void track_closure(LocalWalk *w, const Iron_Node *decl) {
+    if (!decl || local_closure(w, decl)) return;
+    LocalClosure lc = { decl, 0, false };
+    arrput(w->locals, lc);
+}
+
+static bool local_collect(Iron_Visitor *v, Iron_Node *node) {
+    LocalWalk *w = (LocalWalk *)v->ctx;
+    if (node->kind == IRON_NODE_VAL_DECL && node_is_lambda(((Iron_ValDecl *)node)->init)) {
+        Iron_LambdaExpr *le = (Iron_LambdaExpr *)((Iron_ValDecl *)node)->init;
+        track_closure(w, node);
+        for (int i = 0; i < le->param_count; i++) track_closure(w, le->params[i]);
+    } else if (node->kind == IRON_NODE_VAR_DECL && node_is_lambda(((Iron_VarDecl *)node)->init)) {
+        track_closure(w, node);
+    } else if (node->kind == IRON_NODE_ASSIGN && node_is_lambda(((Iron_AssignStmt *)node)->value)) {
+        const Iron_Node *t = ((Iron_AssignStmt *)node)->target;
+        const Iron_Symbol *s = t && t->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)t)->resolved_sym : NULL;
+        const Iron_Node *d = s ? s->decl_node : NULL;
+        if (d && d->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)d)->is_global)
+            track_closure(w, d);
+    }
+    return true;
+}
+
+/* Asked only for a lambda that captures `self`, which few programs write. */
+static bool lambda_stays(CaptureCtx *ctx, const Iron_LambdaExpr *le) {
+    if (!ctx->func_body) return false;
+    LocalWalk w = { ctx, (const Iron_Node *)le, true, NULL, 0, false };
+    Iron_Visitor collect = { &w, local_collect, NULL };
+    iron_ast_walk(ctx->func_body, &collect);
+    /* a round that changes nothing is the last; each other marks a local */
+    do {
+        w.changed = false;
+        local_walk(&w, ctx->func_body);
+    } while (w.changed);
+    arrfree(w.locals);
+    return !w.target_leaves;
+}
+
+/* Reports the captures of the caller's storage by a closure (`le`) or a
+ * task (NULL) that may outlive the call. */
+static void check_reference_capture(CaptureCtx *ctx, const Iron_CaptureEntry *caps,
+                                    int count, Iron_Span span, const Iron_LambdaExpr *le) {
+    const bool task = le == NULL;
+    for (int i = 0; i < count; i++) {
+        const Iron_Symbol *sym = caps[i].sym;
+        char message[256];
+        const char *help = "share the value with shared, or borrow it only during this call";
+        if (is_lent_self(sym)) {
+            /* (an object that owns a list is E0328, reported by the caller) */
+            if (capture_only_borrows(&caps[i])) continue;
+            if (!task && lambda_stays(ctx, le)) continue;
+            const char *name = caps[i].name ? caps[i].name : "self";
+            snprintf(message, sizeof(message), "capture of '%s' by a %s that may outlive the call",
+                     name, task ? "task" : "closure");
+            help = task
+                ? "the object belongs to the caller and may end or move while the task runs: await the "
+                  "task in this block, capture the fields it reads (`val n = self.n`), or start it in a "
+                  "function that takes the object as a `shared` handle"
+                : "the object belongs to the caller and may end or move before the closure runs: capture "
+                  "the fields it reads (`val n = self.n`), pass the lambda directly to a function that "
+                  "only calls it, or make the closure in a function that takes the object as a "
+                  "`shared` handle";
+        } else if (sym && sym->decl_node && sym->decl_node->kind == IRON_NODE_PARAM &&
+                   ((Iron_Param *)sym->decl_node)->is_var) {
+            snprintf(message, sizeof(message), "capture of var parameter '%s' may outlive the call",
+                     caps[i].name);
+        } else {
+            continue;
+        }
+        iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR, IRON_ERR_PTR_ESCAPE_STACK_REF,
+                       span, message, help);
+    }
 }
 
 /* ── The E0286 report ─────────────────────────────────────────────────────── */
@@ -1262,7 +1503,7 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
         /* A callee that keeps the closure (stores it, a constructor, push)
          * would keep the borrow past the call too. */
         if (ctx->lambda_use != LUSE_ARG_BORROW) {
-            check_reference_capture(ctx, arr, count, le->span);
+            check_reference_capture(ctx, arr, count, le->span, le);
             /* A view borrows its source for the block it lives in (manual
              * 2.15): the closure may use it only during the call. */
             for (int ci = 0; ci < count; ci++) {
@@ -1369,7 +1610,7 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
         /* An await that a return, break or continue may skip, or that only
          * a branch runs, leaves the task running past the list. */
         if (!ctx->spawn_strict_await) {
-            check_reference_capture(ctx, arr, count, ss->span);
+            check_reference_capture(ctx, arr, count, ss->span, NULL);
             for (int ci = 0; ci < count; ci++) {
                 if (!arr[ci].type || arr[ci].type->kind != IRON_TYPE_VIEW) continue;
                 char msg[320];
@@ -1935,6 +2176,7 @@ void iron_capture_analyze(Iron_Program *program, Iron_Scope *global_scope,
                 bool prev_readonly = ctx.readonly_context;
                 ctx.readonly_context = fd->is_readonly;
                 ctx.func_name = fd->name;
+                ctx.func_body = fd->body;
                 if (fd->body) walk_node_for_lambdas(&ctx, fd->body);
                 ctx.readonly_context = prev_readonly;
                 break;
@@ -1946,6 +2188,7 @@ void iron_capture_analyze(Iron_Program *program, Iron_Scope *global_scope,
                 bool prev_readonly = ctx.readonly_context;
                 ctx.readonly_context = (md->is_readonly || md->is_pure);
                 ctx.func_name = md->method_name;
+                ctx.func_body = md->body;
                 if (md->body) walk_node_for_lambdas(&ctx, md->body);
                 ctx.readonly_context = prev_readonly;
                 break;

@@ -1,0 +1,28 @@
+// expect: E0271 every build
+// Mistake: a button of a list registers a closure over `self`. The list moves
+// its elements when it grows, and the handler still refers to the old place.
+object Button {
+    var label: String
+    var clicks: Int
+    init(label: String) {
+        self.label = label
+        self.clicks = 0
+    }
+    func register(var handlers: [func() -> Void]) {
+        handlers.push(func() {
+            self.clicks += 1
+            println("{self.label}: {self.clicks}")
+        })
+    }
+}
+
+func main() {
+    var buttons = [Button("the button that saves the order"), Button("the button that cancels it")]
+    var handlers: [func() -> Void] = []
+    buttons[0].register(handlers)
+    for i in range(50) {
+        buttons.push(Button("button {i}"))
+    }
+    val h = handlers[0]
+    h()
+}

@@ -1,7 +1,8 @@
 -- B3 (#2547): a method returns a lambda that takes the bytes of a String of `self` and reads them
 -- after a function gave the global another String. A closure reaches the object the
 -- method runs on, not a copy: the call of the method that gives the global is the
--- error.
+-- error. The capture of `self` by a lambda that is returned is one too, on every
+-- build (E0271, #2594).
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Shelf {
     var tag: String

@@ -1,0 +1,61 @@
+// Closures over `self` that end with the call, and the two ways to keep one:
+// over the fields it reads, or over a `shared` handle.
+object Position {
+    var symbol: String
+    var qty: Int
+    var fills: Int
+    init(symbol: String) {
+        self.symbol = symbol
+        self.qty = 0
+        self.fills = 0
+    }
+    func fill(sizes: [Int]) -> Int {
+        // bound to a local and only called
+        val book = func(size: Int) {
+            self.qty += size
+            self.fills += 1
+        }
+        for s in sizes {
+            book(s)
+        }
+        // given to a method that only calls it
+        val over = sizes.filter(func(s: Int) -> Bool { return s > self.fills })
+        return over.len()
+    }
+    func summary() -> Int {
+        // a task awaited in the method
+        val t = spawn("summary") { return self.symbol.len() + self.qty }
+        return await t
+    }
+    // kept past the call: over the fields
+    func label() -> func() -> String {
+        val symbol = self.symbol
+        val qty = self.qty
+        return func() -> String { return "{symbol} x{qty}" }
+    }
+}
+
+// kept past the call: over the handle
+func adder(p: shared Position) -> func(Int) -> Int {
+    return func(size: Int) -> Int {
+        p.qty += size
+        return p.qty
+    }
+}
+
+func label_of(symbol: String) -> func() -> String {
+    var p = Position("{symbol} on the primary exchange")
+    println("{p.fill([1, 5, 10])} over, {p.summary()}")
+    return p.label()
+}
+
+func adder_of(symbol: String) -> func(Int) -> Int {
+    return adder(shared Position("{symbol} on the primary exchange"))
+}
+
+func main() {
+    val label = label_of("ACME")
+    println(label())
+    val add = adder_of("ACME")
+    println("{add(3)} {add(4)}")
+}

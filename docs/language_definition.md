@@ -2643,7 +2643,8 @@ Parameters are `val` by default: a parameter cannot be reassigned or
 mutated (`E0266`; `E0235` for a mutating method called on it). A function, method or initializer that declares
 `var p: T` receives the caller's place by reference. Every write through
 `p` is immediately visible through other references to that place. A closure
-or task that outlives the call cannot capture the parameter. A function
+or task that outlives the call cannot capture the parameter.<!-- unreleased --> The
+capture is `E0271`, and so is one of the `self` of a method (section 5.3).<!-- /unreleased --> A function
 with a `var` parameter is called by name only: its name anywhere but as
 the function of a call is `E0395`, since a function type does not carry
 `var` and a call through a function value would hand the body a copy
@@ -2853,6 +2854,64 @@ may not call it (`E0242`), when it or a function it calls does one of
 these to a global `var`.
 The modifiers are only valid inside object, patch
 and interface bodies (`E0245`), and `init` takes none.
+<!-- unreleased -->
+
+The `self` of a mutating method, of an `init` and of a `drop` block is the
+caller's object, not a copy. The object may end, or move when it is an
+element of a list, once the call has returned, so a closure or a task that
+may outlive the call cannot capture `self` (`E0271`). It may be captured by
+a lambda passed directly to a callee that only calls it (3.7), by a `spawn`
+surely awaited in the block that starts it (7.1), and by a lambda bound to
+a local that the body only calls or passes to such a callee. To keep a
+closure or start a task that goes on, capture the fields it reads
+(`val n = self.n`), or write a function that takes the object as a
+`shared` handle and capture the handle. An object that owns a list is held
+to the rule of lists (6.8, `E0328`).
+
+```iron
+object Counter {
+    var n: Int
+    init() { self.n = 0 }
+    func bump(times: Int) -> Int {
+        val step = func() { self.n += 1 }
+        for i in range(times) {
+            step()
+        }
+        return self.n
+    }
+}
+
+func stepper(c: shared Counter) -> func() -> Int {
+    return func() -> Int { return c.bump(1) }
+}
+
+func main() {
+    val next = stepper(shared Counter())
+    println("{next()} {next()}")
+}
+```
+
+```output
+1 2
+```
+
+<!-- doctest-expect-error: E0271 -->
+```iron
+object Counter {
+    var n: Int
+    init() { self.n = 0 }
+    func reader() -> func() -> Int {
+        return func() -> Int { return self.n }
+    }
+}
+
+func main() {
+    var c = Counter()
+    val read = c.reader()
+    println("{read()}")
+}
+```
+<!-- /unreleased -->
 
 **Static functions.** `static func name(params) -> R { body }` declares a
 function of the type rather than of a value: it has no receiver (`self` in
