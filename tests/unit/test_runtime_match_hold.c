@@ -1379,6 +1379,88 @@ void test_track_of_a_view_of_a_loop_variable(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
 }
 
+/* A lambda that captured the variable of a loop has its address alone
+ * (#3107): what is recorded there goes to the element the round named. */
+void test_guard_of_a_captured_loop_variable(void) {
+    typedef struct { int64_t pad; Val xs[2]; } Row;
+    Row rows[2] = { { 0, { { 1, 1 }, { 2, 2 } } }, { 0, { { 3, 3 }, { 4, 4 } } } }, o = rows[0];
+    int round = 0, inner = 0, iround = 0, call = 0;
+    /* a loop over a list, and a part of the variable */
+    iron_lent_track_at(&round, &rows[0], sizeof o);
+    iron_lent_track_var(&round, &o);
+    iron_lent_guard_object(&call, &o.xs[1], sizeof(Val));
+    iron_lent_guard_to_element(&call);
+    TEST_ASSERT_TRUE(lent_at(&rows[0].xs[1]));
+    TEST_ASSERT_FALSE(lent_at(&o.xs[1]));
+    IRON_LENT_UNGUARD(&call);
+    /* a loop in the lambda over the array in the variable */
+    Val x = o.xs[0];
+    iron_lent_track_span(&inner, o.xs, sizeof(Val), 2, NULL);
+    iron_lent_track_next(&inner, 0, &iround);
+    iron_lent_guard_object(&call, &x, sizeof x);
+    iron_lent_guard_to_round(&call, &x, sizeof x, &iround);
+    TEST_ASSERT_TRUE(lent_at(&rows[0].xs[0]));
+    TEST_ASSERT_FALSE(lent_at(&rows[0].xs[1]));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&iround);
+    IRON_LENT_UNGUARD(&inner);
+    /* the element was replaced: nothing in the list is meant */
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&rows[0], sizeof rows[0]));
+    iron_lent_guard_object(&call, &o.xs[1], sizeof(Val));
+    iron_lent_guard_to_element(&call);
+    TEST_ASSERT_FALSE(lent_at(&rows[0].xs[1]));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    /* a variable of no loop is the value itself */
+    iron_lent_guard_object(&call, &x, sizeof x);
+    iron_lent_guard_to_element(&call);
+    TEST_ASSERT_TRUE(lent_at(&x));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
+}
+
+/* The variable of a loop over interface values has room for the largest
+ * implementor: the record is of the one in the list, not of the next. */
+void test_record_of_a_captured_interface_value(void) {
+    Val items[2] = { { 1, 1 }, { 2, 2 } };
+    struct { int64_t tag; union { Val v; char room[4 * sizeof(Val)]; } data; } var = { 0, { items[0] } };
+    int round = 0, call = 0;
+    iron_lent_track_object(&round, &var.data, &items[0], sizeof(Val));
+    iron_lent_guard(&call, &var, sizeof var);
+    iron_lent_copy_guard(&call, &var.data, sizeof var.data);
+    iron_lent_guard_to_element(&call);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&items[0], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&items[1], sizeof(Val)));
+    /* the hold of the round parks an implementor that is replaced */
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&items[0], sizeof(Val)));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* A list in columns keeps the members of an element apart: a record of the
+ * whole variable is of each member where it lies, and not of the bytes
+ * behind the first one, which are the next element's. */
+void test_record_of_a_captured_row_of_columns(void) {
+    typedef struct { Val a, b; } Row;
+    Val as[2] = { { 1, 1 }, { 2, 2 } }, bs[2] = { { 3, 3 }, { 4, 4 } };
+    Row var = { as[0], bs[0] };
+    int round = 0, call = 0;
+    iron_lent_track_member(&round, &as[0], sizeof(Val), offsetof(Row, a));
+    iron_lent_track_member(&round, &bs[0], sizeof(Val), offsetof(Row, b));
+    iron_lent_track_var(&round, &var);
+    iron_lent_copy_guard(&call, &var, sizeof var);
+    iron_lent_guard_to_element(&call);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&as[0], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&bs[0], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&as[1], sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&bs[1], sizeof(Val)));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
 void test_span_guard_out_of_order_and_empty(void) {
     Val buf[4] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 } };
     int span = 0, round = 0;
@@ -1506,6 +1588,9 @@ int main(void) {
     RUN_TEST(test_track_follows_the_columns_of_a_list);
     RUN_TEST(test_track_of_an_element_of_a_view);
     RUN_TEST(test_track_of_a_view_of_a_loop_variable);
+    RUN_TEST(test_guard_of_a_captured_loop_variable);
+    RUN_TEST(test_record_of_a_captured_interface_value);
+    RUN_TEST(test_record_of_a_captured_row_of_columns);
     RUN_TEST(test_span_guard_out_of_order_and_empty);
     RUN_TEST(test_span_guard_lets_go_what_the_loop_holds);
     RUN_TEST(test_many_holds);

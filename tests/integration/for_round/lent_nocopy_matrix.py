@@ -31,7 +31,8 @@ otherwise.
           are `direct` and `part` in the function of a
           `forEach`, whose call is itself lent the element
   cont    a growable list (as the measure: only with `none`), an array of
-          fixed size, a bounded vector
+          fixed size, a bounded vector, a list kept in columns (`soa`), a
+          list in rows whose type another list keeps in columns (`rows`)
   loc     where it is: a field of a global (`global`), of `self`, behind a
           `shared` handle, in an element of a growable list (`elem`) or of
           one kept in columns (`column`, for three kinds), a
@@ -49,6 +50,11 @@ otherwise.
           array (#3105): made in the header (`view`), held in a `val`
           (`held`), given to a function (`given`). Such a loop reads each
           element where it is, so the round leaves the loop after the call
+  where   absent for a call in the round itself; the call in a lambda that
+          captures the variable (`lambda`), in a lambda in that one
+          (`nested`), in a task (`task`), and the loop itself in a lambda
+          that captures the variable of the loop around it (`loop`, for
+          `inlist` and `inarray`) (#3107)
 
   lent_nocopy_matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]
                         [--stride N] [--start N] [--valgrind]
@@ -217,17 +223,30 @@ KINDS['eachpart'] = KINDS['part']
 KINDS['eachnumber'] = KINDS['direct']
 OPTIONAL = ('optel', 'optpart')
 STAGES = ('each', 'eachpart', 'eachnumber')
-CONTS = ('list', 'array', 'bvec')
+# `soa`: a list kept in columns; `rows`: a list in rows of a type that another
+# list of the program keeps in columns (#3107)
+LISTS = ('list', 'soa', 'rows')
+CONTS = ('list', 'array', 'bvec', 'soa', 'rows')
 LOCS = ('global', 'self', 'shared', 'elem', 'column', 'param', 'inlist', 'inarray')
 BEFORES = ('none', 'reverse', 'insert', 'remove', 'grow', 'replace', 'object')
 TARGETS = ('own', 'other', 'new', 'release')
 
 
-def program(kind, cont, loc, before, target, through='name'):
+# where -> what is written around the call
+CALL_IN = {
+    'round': ('', ''),
+    'loop': ('', ''),
+    'lambda': ('run(func() { ', ' })'),
+    'nested': ('run(func() { run(func() { ', ' }) })'),
+    'task': ('val t = spawn("t") { ', ' }\n                await t'),
+}
+
+
+def program(kind, cont, loc, before, target, through='name', where='round'):
     decl, ety, pty, lent, rd, change, truth, swap = KINDS[kind]
     optel = kind in OPTIONAL
     ty = ety + '?' if optel else ety
-    cty = {'list': f'[{ty}]', 'array': f'[{ty}; 2]', 'bvec': f'[{ty}; <= 4]'}[cont]
+    cty = {'list': f'[{ty}]', 'rows': f'[{ty}]', 'soa': f'[{ty}, layout: soa]', 'array': f'[{ty}; 2]', 'bvec': f'[{ty}; <= 4]'}[cont]
     # where main finds the array, and where the loop does
     there = {'shared': 'g.inner.xs', 'elem': 'gs[0].xs', 'column': 'gs[0].xs', 'inlist': 'gs[0].xs',
              'inarray': 'g.boxes[0].xs'}.get(loc, 'g.xs')
@@ -269,8 +288,8 @@ def program(kind, cont, loc, before, target, through='name'):
     inner = f'''if {when} {{
                 {first}
                 val id = x.n
-                val got = use({lent}, func() {{ {act} }})
-                println("R {{got}} T {{{'was' if before in ('replace', 'object') else 'truth(id)'}}}")
+                {CALL_IN[where][0]}val got = use({lent}, func() {{ {act} }})
+                println("R {{got}} T {{{'was' if before in ('replace', 'object') else 'truth(id)'}}}"){CALL_IN[where][1]}
             }}'''
     if before in ('replace', 'object'):
         inner = inner.replace('                val id', '                val was = truth0\n                val id')
@@ -294,11 +313,14 @@ def program(kind, cont, loc, before, target, through='name'):
     elif through == 'given':
         given = f'func look(v: View[{ty}]) {{\n' + loop.replace(f'for x in {here}', 'for x in v') + '}\n'
         loop = f'        look({here}.view())\n'
+    if where == 'loop':
+        loop = f'        run(func() {{\n{loop}        }})\n'
     if loc == 'inlist':
         loop = f'        for o in gs {{\n{loop}        }}\n'
     if loc == 'inarray':
         loop = f'        for o in g.boxes {{\n{loop}        }}\n'
     run = {'self': '        g.run()\n', 'param': '        runp(g.xs)\n'}.get(loc, loop)
+    columns = f'var columns: [{ty}, layout: soa] = []\n' if cont == 'rows' else ''
     return f'''var drops: Int = 0
 {conn}{decl}object Holder {{
     var pad: Int
@@ -321,8 +343,9 @@ object G {{
 {loop if loc == 'self' else ''}    }}
 }}
 var g = G()
-var gs: [Holder{', layout: soa' if loc == 'column' else ''}] = [Holder(0), Holder(20)]
-{helpers}func use(p: {pty}, f: func() -> Void) -> String {{
+{columns}var gs: [Holder{', layout: soa' if loc == 'column' else ''}] = [Holder(0), Holder(20)]
+{helpers}func run(f: func() -> Void) {{ f() }}
+func use(p: {pty}, f: func() -> Void) -> String {{
     f()
     return {rd}
 }}
@@ -334,7 +357,7 @@ var gs: [Holder{', layout: soa' if loc == 'column' else ''}] = [Holder(0), Holde
 '''
 
 
-def expected(kind, cont, loc, before, target, through='name'):
+def expected(kind, cont, loc, before, target, through='name', where='round'):
     if kind == 'drop' and before in ('replace', 'object'):
         return 'guarded'        # the round keeps an object with a `drop` block (#2398)
     if kind == 'drop' and before == 'remove' and loc in ('inlist', 'inarray'):
@@ -355,8 +378,11 @@ def expected(kind, cont, loc, before, target, through='name'):
 
 
 def allowed(kind, cont, loc, before, target, through='name'):
-    if cont == 'list' and before != 'none':
+    if cont in LISTS and before != 'none':
         return False        # the loop pins the list
+    if cont in ('soa', 'rows') and (kind in OPTIONAL + STAGES or loc == 'column' or
+                                    (through != 'name' and cont == 'soa')):
+        return False        # (a view of a list in columns: #2368)
     if before in ('insert', 'remove') and cont != 'bvec':
         return False
     if loc == 'column' and kind not in ('direct', 'part', 'eachpart'):
@@ -377,8 +403,26 @@ def allowed(kind, cont, loc, before, target, through='name'):
 
 
 def combos():
-    yield from by_name()
-    yield from by_view()
+    for c in itertools.chain(by_name(), by_view(), by_capture()):
+        # A part of the variable of a loop over a list in columns, lent by
+        # the function that has the loop, is the part of the loop's copy:
+        # #3106. A lambda that captured the variable records it.
+        if c[0] == 'part' and c[1] == 'soa' and (len(c) < 7 or c[6] == 'loop'):
+            continue
+        yield c
+
+
+def by_capture():
+    """The same with the variable captured (#3107)."""
+    for c in itertools.chain(by_name(), by_view()):
+        kind, cont, loc, before, target = c[:5]
+        through = c[5] if len(c) > 5 else 'name'
+        if kind in STAGES:
+            continue        # (the function of a stage has a parameter)
+        for where in ('lambda', 'nested', 'task', 'loop'):
+            if where == 'loop' and (loc not in ('inlist', 'inarray') or through == 'given'):
+                continue
+            yield (kind, cont, loc, before, target, through, where)
 
 
 def by_view():

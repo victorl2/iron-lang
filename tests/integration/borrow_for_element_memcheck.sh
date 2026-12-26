@@ -230,6 +230,9 @@
 #   borrow_accept/for_view_lent_nocopy_near_misses.iron   the same for a loop
 #       over a view (#3105; operand_kept/changed_view_*,
 #       kept_lent_view_loop_variable_gone)
+#   borrow_accept/for_captured_lent_nocopy_near_misses.iron   the same where
+#       a lambda or a task lends the captured variable (#3107;
+#       operand_kept/changed_captured_*, kept_lent_captured_loop_variable_gone)
 #   borrow_accept/for_round_nocopy_parts.iron   the same for an element
 #       with a part that is never copied (#2360): a `nocopy` object, also
 #       one with a `drop` block, a box beside the part that is replaced,
@@ -469,7 +472,7 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_view_param_route_near_misses for_view_element_route_near_misses \
             for_loop_guard_near_misses \
             for_loop_guard_value_parameter for_array_lent_nocopy_near_misses \
-            for_view_lent_nocopy_near_misses; do
+            for_view_lent_nocopy_near_misses for_captured_lent_nocopy_near_misses; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do

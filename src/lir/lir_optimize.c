@@ -9504,7 +9504,9 @@ static bool loop_guard_skip(IronLIR_Func *fn, IronLIR_Instr *in) {
 /* What names the element of a round for its keep, in the last operand, and
  * goes with the keep (#3105): `$loop_guard_track_at(view, index, variable,
  * round)` of a loop over a view, and `$loop_guard_track_var(array, round)`
- * of a view made of an array in the variable. */
+ * of a view made of an array in the variable, or of the variable itself when
+ * it is captured, with the read of an interface element before the round
+ * (#3107). */
 static bool loop_track_names(IronLIR_Func *fn, IronLIR_Instr *in, bool views_only) {
     if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2) return false;
     const char *n = call_callee_name(fn, in);

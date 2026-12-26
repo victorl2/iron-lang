@@ -7634,7 +7634,8 @@ keeps an operand that is in use by value, in every mode:
   nothing. The same holds for the variable of a loop over a view, which
   stands for the element the view read when the round began, and for a view
   of an array in the variable of another loop, which stands for the array
-  in the element of that loop. A `StringBuilder` is such an object: pushing to it, reserving,
+  in the element of that loop. A lambda or a task that captured the variable
+  and lends it to a call lends the same element. A `StringBuilder` is such an object: pushing to it, reserving,
   clearing or finishing it is a change. Taking a pointer to a place in
   the object (`Ptr.of`) or a writable view of an array in it counts as
   the change, since what is written through them is written unasked. A

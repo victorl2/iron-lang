@@ -10175,7 +10175,53 @@ things are different:
   call that is lent an element by its index through a view
   (`use(v[i], ...)`) asks the same (`IRON_LENT_GUARD_OF_VIEW`).
 
-Fixtures: `operand_kept/changed_view_*`, `kept_lent_view_loop_variable_gone`,
+**The same for a variable a lambda or a task has captured (#3107).** The
+lambda has the address of the variable and nothing else: the element, the
+counter and the slot of the round are values of the function that has the
+loop, so the record was taken on the variable, for a loop over a list as
+well. A round whose variable is captured (`is_captured` of the HIR variable)
+says what the variable stands for when it starts: `$loop_guard_track_var` on
+the slot of the variable (`loop_track_captured`), which marks the note of the
+round with the address. A loop over a list notes its elements for that as
+well. In the lambda, after an operation that is lent a
+borrowed capture or a part of its bytes has been guarded and recorded,
+`iron_lent_guard_to_element(key)` moves what lies in such a variable to the
+element (`emit_captured_guard`). What lies in no variable of a loop stays. A
+loop in the lambda over an array in the variable finds its elements the same
+way, by address (`tracks_through_var`, for `iron_lent_track_span` and
+`iron_lent_track_at`).
+
+The variable of a loop over a list of interface values had the same fault,
+for an implementor declared `nocopy` and for one that owns a list (#2384).
+The implementor lies in the array of its class, and the round notes it with
+the copy its hold is told of (`iron_lent_track_object`). Only the record of
+what the call reads goes there, not the guard against a release, since the
+hold of the round parks what an assignment replaces. In a round that starts
+while a method runs on its element the captured variable is a descriptor of
+the element (#2473), and the record is taken behind it (`_lent_ref_guard`).
+
+A list of a type that some list of the program keeps in columns had no record
+at all when the loop itself lent its variable: only the guard against a
+release was taken, member by member. The record is now taken there too
+(`emit_converted_row_record`), in rows only when the operation is given a
+copy. A record of a whole value that lies in columns is split into one for
+each member when it goes to the element (`iron_lent_guard_to_round`), since the bytes
+behind the first member are the next element's. A part of the variable of such
+a loop, lent by the loop itself, is still the loop's copy (#3106).
+
+Fixtures: `operand_kept/changed_captured_*`,
+`changed_interface_list_captured_loop_variable`,
+`changed_columns_loop_variable`, `changed_rows_loop_variable_beside_columns`,
+`kept_lent_captured_loop_variable_gone`,
+`borrow_accept/for_captured_lent_nocopy_near_misses.iron`,
+`test_guard_of_a_captured_loop_variable`,
+`test_record_of_a_captured_interface_value` and
+`test_record_of_a_captured_row_of_columns` in
+`tests/unit/test_runtime_match_hold.c`, and the programs of
+`lent_nocopy_matrix.py` whose name ends in `lambda`, `nested`, `task` or
+`loop`.
+
+Fixtures of #3105: `operand_kept/changed_view_*`, `kept_lent_view_loop_variable_gone`,
 `borrow_accept/for_view_lent_nocopy_near_misses.iron`, `test_track_of_*` in
 `tests/unit/test_runtime_match_hold.c`, and the programs of
 `lent_nocopy_matrix.py` whose name ends in `view`, `held` or `given`.
@@ -10196,10 +10242,10 @@ Fixtures: `operand_kept/changed_array_*`,
 `kept_lent_array_loop_variable_gone`,
 `borrow_accept/for_array_lent_nocopy_near_misses.iron`, `test_track_*` in
 `tests/unit/test_runtime_match_hold.c`, and
-`tests/integration/for_round/lent_nocopy_matrix.py` (3,264 programs by name:
-how the object lies in what is lent, by what is looped over and where that is,
+`tests/integration/for_round/lent_nocopy_matrix.py` (3,663 programs by name: how
+the object lies in what is lent, by what is looped over and where that is,
 what the round did to the array before the call and what is changed under
-it; the suite runs every 53rd of all 10,308).
+it; the suite runs every 113th of all 45,441).
 
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and
