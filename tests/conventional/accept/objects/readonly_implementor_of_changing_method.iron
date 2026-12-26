@@ -1,0 +1,106 @@
+func text(i: Int) -> String { return "text number {i} long enough for the heap" }
+var hits: Int = 0
+interface Doer {
+    func nothing()
+    func plain(x: Int) -> Int
+    func grid(k: Int) -> [Int; 3]
+    func same() -> Self
+    func addto(var n: Int, xs: [Int]) -> Int
+    func words(s: String?, t: String) -> String
+    func names() -> [String]
+    func part(f: func(Int) -> Int) -> Int
+    func other(d: Doer) -> Int
+    func maybe(k: Int) -> String?
+    func touch()
+    readonly func fixed() -> Int
+}
+func bump() { hits += 1 }
+object A impl Doer {
+    var items: [String]
+    var tag: String
+    init(i: Int) {
+        self.items = [text(i), text(i + 1)]
+        self.tag = text(i + 2)
+    }
+    readonly func nothing() { bumpall() }
+    readonly func plain(x: Int) -> Int { return self.items.len() + x }
+    readonly func grid(k: Int) -> [Int; 3] { bumpall()
+        return [k, self.items.len(), self.tag.len()] }
+    readonly func same() -> Self { bumpall()
+        return A(8) }
+    readonly func addto(var n: Int, xs: [Int]) -> Int { bumpall()
+        return xs[0] + n + self.items.len() }
+    readonly func words(s: String?, t: String) -> String { bumpall()
+        if s != null { return self.tag + s + t }
+        return self.tag + t }
+    readonly func names() -> [String] { bumpall()
+        return self.items.copy() }
+    readonly func part(f: func(Int) -> Int) -> Int { return f(self.items.len()) + self.items[1].len() }
+    readonly func other(d: Doer) -> Int { return d.fixed() + self.items.len() }
+    readonly func maybe(k: Int) -> String? { bumpall()
+        if k == 0 { return null }
+        return self.items[k] }
+    readonly func fixed() -> Int { return 4 }
+    func touch() { self.tag = text(99) }
+}
+object G[T] impl Doer {
+    var v: [T]
+    init(v: T) { self.v = [v] }
+    readonly func nothing() { bumpall() }
+    pure func plain(x: Int) -> Int { return self.v.len() * 100 + x }
+    readonly func grid(k: Int) -> [Int; 3] { return [k, k, self.v.len()] }
+    readonly func same() -> Self { return G[T](self.v[0]) }
+    readonly func addto(var n: Int, xs: [Int]) -> Int { return xs.len() + n }
+    readonly func words(s: String?, t: String) -> String { bumpall()
+        return "g" + t }
+    readonly func names() -> [String] { return ["g {self.v[0]}"] }
+    readonly func part(f: func(Int) -> Int) -> Int { return f(3) }
+    readonly func other(d: Doer) -> Int { return d.fixed() }
+    readonly func maybe(k: Int) -> String? { return null }
+    readonly func fixed() -> Int { return 5 }
+    func touch() {}
+}
+object M impl Doer {
+    var c: Int
+    init() { self.c = 0 }
+    func nothing() { self.c += 1 }
+    func plain(x: Int) -> Int { self.c += x
+        return self.c }
+    func grid(k: Int) -> [Int; 3] { return [self.c, 0, k] }
+    func same() -> Self { return M() }
+    func addto(var n: Int, xs: [Int]) -> Int { n += 3
+        return n }
+    func words(s: String?, t: String) -> String { return t }
+    func names() -> [String] { return [] }
+    func part(f: func(Int) -> Int) -> Int { return f(self.c) }
+    func other(d: Doer) -> Int { return 1 }
+    func maybe(k: Int) -> String? { return "m" }
+    readonly func fixed() -> Int { return self.c }
+    func touch() { self.c = 7 }
+}
+var log: [Doer] = [M()]
+func bumpall() { log[0].nothing()
+    bump() }
+func main() {
+    var ds: [Doer] = [A(1), G[String]("x"), M(), G[Int](4)]
+    for i in range(4) {
+        ds[i].nothing()
+        println("{ds[i].plain(2)}")
+        val g = ds[i].grid(5)
+        println("{g[0]} {g[1]} {g[2]}")
+        var s = ds[i].same()
+        println("{s.plain(1)}")
+        var n = 10
+        println("{ds[i].addto(n, [3, 4])} {n}")
+        println(ds[i].words(null, text(5)))
+        println(ds[i].words(text(6), text(5)))
+        val ns = ds[i].names()
+        println("{ns.len()}")
+        println("{ds[i].part(func(x) -> Int { return x + n })}")
+        println("{ds[i].other(ds[2])}")
+        val m = ds[i].maybe(1)
+        if m != null { println(m) }
+        ds[i].touch()
+    }
+    println("{hits}")
+}

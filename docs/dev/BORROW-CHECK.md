@@ -6926,6 +6926,34 @@ where their twin stops at the pin; the suite runs every 13th), `operand_kept/kep
 `kept_lent_value_receiver_handle_replaced_by_callee` (the programs of the
 issue's comment) and three `stopped_lent_value_receiver_*`.
 
+**A readonly implementor of a method that changes its receiver (#2986).**
+An interface may declare a method without `readonly` and an implementor
+write it `readonly`. The call through the interface is one that works on
+the place, so the caller keeps nothing; the dispatcher then handed the
+method a plain copy of the object (or, for a receiver that owns a `Box`,
+the address of the place), which nothing held either.
+
+- For each such implementor `hir_lower.c` writes a function that takes the
+  receiver by address and calls the method on it, `return self.m(..)`
+  (`synthesize_dispatch_calls_hir`, `dispatch_of`, named
+  `Dispatch__<type>_<method>`), and the dispatcher calls that. The call in
+  it is lowered like any other, so the receiver is copied, pinned or
+  guarded by the kind of what it owns; there is no second set of rules.
+- Where nothing is left of the keep after the passes, the function is
+  removed and the dispatcher calls the method itself
+  (`drop_plain_dispatch_calls`): the generated code of a method that
+  changes nothing is the one of before.
+- A library and the program that links it each have their own copy
+  (`IRON_ARCHIVE_LOCAL`), as they have their own dispatchers.
+
+The checker does not see the change under the receiver: it takes the
+receiver of such a call as given by address, whatever the implementor
+says. Such a program is accepted with `--borrow-check=on` and stops.
+
+Evidence: `tests/integration/iface_readonly_implementor/matrix.py` (what
+the implementor owns by what is changed by where the value lies, under
+valgrind) and `library.sh`.
+
 **A value that holds a part nothing keeps (#2420, operator decisions of
 2026-12-18 and 2026-12-22).** The same parameter, a pointer, for a value
 that holds in its own bytes a lock, a channel, a file, an object declared

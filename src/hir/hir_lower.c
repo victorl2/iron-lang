@@ -4860,6 +4860,88 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
     mod->global_count = gi;
 }
 
+/* ── Pass 4: what a dispatcher calls for a readonly implementor (#2986) ──── */
+
+/* A method an interface declares as changing its receiver may be readonly in
+ * an implementor. The dispatcher is given the address of the value and the
+ * method takes the object: the caller keeps nothing, since the call works on
+ * the place, and the dispatcher handed over a plain copy that shared the
+ * lists of the place, which the method's own callees could free. The
+ * dispatcher calls a function that takes the receiver by address and calls
+ * the method on it, `return self.m(..)`: the receiver and the arguments are
+ * kept as they are for that call written in a method. Where nothing has to
+ * be kept, the optimizer removes the function again
+ * (iron_lir_drop_plain_dispatch_calls). */
+static void synthesize_dispatch_calls_hir(IronHIR_LowerCtx *ctx) {
+    IronHIR_Module *mod = ctx->module;
+    struct { char *key; Iron_InterfaceDecl *value; } *ifaces = NULL;
+    struct { char *key; Iron_ObjectDecl *value; } *objects = NULL;
+    for (int i = 0; i < ctx->program->decl_count; i++) {
+        Iron_Node *d = ctx->program->decls[i];
+        if (d->kind == IRON_NODE_INTERFACE_DECL)
+            shput(ifaces, (char *)((Iron_InterfaceDecl *)d)->name, (Iron_InterfaceDecl *)d);
+        else if (d->kind == IRON_NODE_OBJECT_DECL && ((Iron_ObjectDecl *)d)->implements_count > 0)
+            shput(objects, (char *)((Iron_ObjectDecl *)d)->name, (Iron_ObjectDecl *)d);
+    }
+    int count = shlen(objects) > 0 ? mod->func_count : 0;
+    for (int fi = 0; fi < count; fi++) {
+        IronHIR_Func *f = mod->funcs[fi];
+        if (!f->is_readonly || f->is_runtime_stub || f->param_count == 0 || !f->source_decl ||
+            f->source_decl->kind != IRON_NODE_METHOD_DECL)
+            continue;
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)f->source_decl;
+        if (md->is_static || md->is_init || !md->type_name || !md->method_name) continue;
+        ptrdiff_t oi = shgeti(objects, md->type_name);
+        if (oi < 0) continue;
+        const Iron_ObjectDecl *od = objects[oi].value;
+        bool changes = false;
+        for (int j = 0; j < od->implements_count && !changes; j++) {
+            ptrdiff_t ii = od->implements_names[j] ? shgeti(ifaces, od->implements_names[j]) : -1;
+            const Iron_InterfaceDecl *it = ii >= 0 ? ifaces[ii].value : NULL;
+            for (int m = 0; it && m < it->method_count && !changes; m++) {
+                const Iron_FuncDecl *sig = (const Iron_FuncDecl *)it->method_sigs[m];
+                changes = sig && sig->kind == IRON_NODE_FUNC_DECL && sig->name &&
+                          strcmp(sig->name, md->method_name) == 0 && !sig->is_readonly &&
+                          !sig->is_pure && iron_iface_sig_dispatchable(sig);
+            }
+        }
+        if (!changes) continue;
+
+        size_t len = strlen("Dispatch__") + strlen(f->name) + 1;
+        char *name = (char *)iron_arena_alloc(mod->arena, len, 1);
+        IronHIR_Param *params = (IronHIR_Param *)iron_arena_alloc(
+            mod->arena, (size_t)f->param_count * sizeof(IronHIR_Param), _Alignof(IronHIR_Param));
+        IronHIR_Expr **args = (IronHIR_Expr **)iron_arena_alloc(
+            mod->arena, (size_t)f->param_count * sizeof(IronHIR_Expr *), _Alignof(IronHIR_Expr *));
+        if (!name || !params || !args) iron_oom_abort("hir_lower.c:synthesize_dispatch_calls_hir");
+        /* (No function or method of a program has a name in upper case here:
+         * plan_user_func_names, method_hir_name.) */
+        snprintf(name, len, "Dispatch__%s", f->name);
+        for (int p = 0; p < f->param_count; p++) {
+            params[p] = f->params[p];
+            params[p].var_id = iron_hir_alloc_var(mod, params[p].name, params[p].type, false);
+            args[p] = iron_hir_expr_ident(mod, params[p].var_id, params[p].name, params[p].type, md->span);
+        }
+        IronHIR_Func *g = iron_hir_func_create(mod, name, params, f->param_count, f->return_type);
+        g->dispatch_of = f->name;
+        g->is_mut_receiver_method = true;
+        g->is_lent_receiver_method = f->is_lent_receiver_method;
+        g->is_readonly = true;
+        g->from_stdlib = f->from_stdlib;
+        g->param_is_var = f->param_is_var;
+        g->end_span = f->end_span;
+        g->body = iron_hir_block_create(mod);
+        IronHIR_Expr *call = iron_hir_expr_method_call(mod, args[0], md->method_name, args + 1,
+                                                       f->param_count - 1, f->return_type, md->span);
+        bool returns = f->return_type && f->return_type->kind != IRON_TYPE_VOID;
+        iron_hir_block_add_stmt(g->body, returns ? iron_hir_stmt_return(mod, call, md->span)
+                                                 : iron_hir_stmt_expr(mod, call, md->span));
+        iron_hir_module_add_func(mod, g);
+    }
+    shfree(ifaces);
+    shfree(objects);
+}
+
 /* ─────────────────────────────────────────────────────────────────────────── */
 /* ── Public API ──────────────────────────────────────────────────────────── */
 /* ─────────────────────────────────────────────────────────────────────────── */
@@ -4929,6 +5011,9 @@ IronHIR_Module *iron_hir_lower(Iron_Program *program, Iron_Scope *global_scope,
 
     /* Pass 3: lift pending lambdas/spawn/pfor */
     lower_lift_pending_hir(&ctx);
+
+    /* Pass 4: the calls dispatchers make to readonly implementors */
+    synthesize_dispatch_calls_hir(&ctx);
 
     /* Clean up context-owned resources */
     arrfree(ctx.pending_lifts);

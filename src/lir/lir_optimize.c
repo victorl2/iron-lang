@@ -7348,6 +7348,8 @@ static void run_function_inlining(IronLIR_Module *module,
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
+        /* (It calls the method and keeps what the call needs, #2986.) */
+        if (fn->dispatch_of) continue;
 
         int orig_block_count = fn->block_count;  /* Snapshot before mutations */
         bool inlined_any = false;
@@ -7761,8 +7763,9 @@ static bool self_gen_dispatch_target(IronLIR_Module *module, const char *name) {
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *f = module->funcs[fi];
         if (!f->needs_self_gen || !f->name) continue;
-        size_t fl = strlen(f->name);
-        if (fl > ml && strcmp(f->name + fl - ml, us) == 0) return true;
+        const char *method = f->dispatch_of ? f->dispatch_of : f->name;
+        size_t fl = strlen(method);
+        if (fl > ml && strcmp(method + fl - ml, us) == 0) return true;
     }
     return false;
 }
@@ -11354,6 +11357,37 @@ void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
     esc_summaries_free(var_sums);
 }
 
+/* Removes each function a dispatcher calls for a readonly implementor
+ * (dispatch_of, #2986) that keeps nothing: only the call of the method is
+ * left in it, and the dispatcher calls the method itself. */
+static void drop_plain_dispatch_calls(IronLIR_Module *module) {
+    int kept = 0;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        bool plain = fn->dispatch_of != NULL && !fn->is_extern;
+        int calls = 0;
+        for (int bi = 0; plain && bi < fn->block_count; bi++) {
+            for (int ii = 0; plain && ii < fn->blocks[bi]->instr_count; ii++) {
+                switch ((int)fn->blocks[bi]->instrs[ii]->kind) {
+                    case IRON_LIR_CALL:
+                        plain = ++calls == 1;
+                        break;
+                    case IRON_LIR_FUNC_REF: case IRON_LIR_ALLOCA: case IRON_LIR_STORE:
+                    case IRON_LIR_LOAD: case IRON_LIR_RETURN: case IRON_LIR_JUMP:
+                        break;
+                    default:
+                        plain = false;
+                        break;
+                }
+            }
+        }
+        if (plain) iron_lir_func_destroy(fn);
+        else module->funcs[kept++] = fn;
+    }
+    arrsetlen(module->funcs, kept);
+    module->func_count = kept;
+}
+
 bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
                       Iron_Arena *arena, bool dump_passes, bool skip_new_passes,
                       bool elision_enabled) {
@@ -11542,6 +11576,8 @@ bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
         }
         optimize_verify_or_die(module, arena, "bounds-check-elimination", verify_baseline);
     }
+
+    drop_plain_dispatch_calls(module);
 
     /* #1133: drop the run-time checks of fully verified code the build
      * asked to (a release build with elide_checks on). Last of the passes
