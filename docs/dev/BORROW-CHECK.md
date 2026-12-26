@@ -16536,7 +16536,7 @@ its name and the view (a local, a slice, writable, with no name) by what is
 reached by the use by the change; run under valgrind, a program ends
 with the value the element had, with a stop, or is rejected with E0377 or
 E0370. `tests/integration/v4/regressions/view_element_*`,
-`tests/compile_fail/view_element_array_*`.
+`tests/compile_fail/view_element_held_array_*`.
 
 ### A view in a list of a value given by value (#2966)
 

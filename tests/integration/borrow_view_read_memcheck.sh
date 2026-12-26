@@ -22,7 +22,7 @@
 #       that a call holds (#2821): a later argument, the callee, the
 #       caller that gives one object for the view and for the change, a
 #       method of the library that reads an array where it lies.
-#   compile_fail/view_element_array_*.iron   the same when the change runs
+#   compile_fail/view_element_held_array_*.iron   the same when the change runs
 #       in the index or a bound of a subscript of an array inside such an
 #       element (#2999).
 #   compile_fail/view_lent_*.iron   the same for a view of something in a
@@ -206,8 +206,7 @@ done
 # (#2821).
 global=0
 for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view_shared_local_*.iron \
-         "${TESTS}"/compile_fail/view_element_held_*.iron "${TESTS}"/compile_fail/view_element_array_*.iron \
-         "${TESTS}"/compile_fail/view_lent_*.iron; do
+         "${TESTS}"/compile_fail/view_element_held_*.iron "${TESTS}"/compile_fail/view_lent_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" && fail "an error of every build carries no hint: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
