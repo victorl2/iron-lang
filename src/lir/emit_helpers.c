@@ -3030,19 +3030,13 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
             /* The table of a map or a set: the pin of `__hash.pin`, which
              * stops every put, remove and clear: an operation is given
              * the bytes of a value, and a value lent out of the table
-             * dies with its slot.
-             * For the round of a `for` loop (lent_storage, #2287) the
-             * variable reads the table through its own copy of the
-             * header and is given no slot: only the arrays must stay
-             * where they are. The first of them is pinned (`keys`,
-             * `items`), which rehash and free hand to iron_mem_free
-             * before anything else, and iron_mem_free looks at the pins.
-             * A put, a remove or a clear that moves nothing goes on, as
-             * it did before the round kept anything. */
+             * dies with its slot. The same pin for the round of a `for`
+             * loop: its variable reads the table through its own copy of
+             * the header, and a put, an add, a remove or a clear that
+             * moves nothing still leaves that copy a length that no
+             * longer says what the arrays hold (#3007). */
             if (t->object.elem)
-                iron_strbuf_appendf(sb, "        %s((const void *)%s.%s);\n", pinf, lv,
-                                    !ctx->lent_storage ? "st"
-                                    : strcmp(od->name, "Map") == 0 ? "keys" : "items");
+                iron_strbuf_appendf(sb, "        %s((const void *)%s.st);\n", pinf, lv);
             return;
         }
         if (emit_field_is_box(t)) {
@@ -4632,9 +4626,7 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
      * held in a cell that is taken is taken with the guard of the one
      * that holds it (`how`); the glue of an element is that of an
      * operation. */
-    bool storage = ctx->lent_storage;
     const char *how = ctx->lent_take_how;
-    ctx->lent_storage = false;
     ctx->lent_take_how = take ? "how" : "IRON_LENT_CELL_OPERATION";
     for (int pass = 0; pass < 2; pass++) {
         bool pin = pass == 0;
@@ -4710,7 +4702,6 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
             iron_strbuf_get(&body));
         iron_strbuf_free(&body);
     }
-    ctx->lent_storage = storage;
     ctx->lent_take_how = how;
 }
 

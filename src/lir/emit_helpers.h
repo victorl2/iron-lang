@@ -109,7 +109,6 @@ typedef struct {
      * long as the functions that were being looked at write nothing". */
     struct { uintptr_t key; int value; } *lent_param_scans;
     char        **emitted_adopt;        /* <T>_adopt already emitted (#2315) */
-    bool          lent_storage;         /* emit_lent_value pins a map or a set by its storage alone (#2287) */
     /* The types a place of which can lie in bytes an operation reads
      * through a copy of their owner (#2876, emit_lent_ranges_note): the
      * statements that write a place of another type ask nothing. With

@@ -9397,6 +9397,14 @@ void iron_lir_settle_round_ends(IronLIR_Module *module) {
                          * over it lasted to the end of the round (#2759,
                          * a line of #2659). */
                         if (in->kind == IRON_LIR_CALL && in->round_keep == id) continue;
+                        /* The pin of a map held for an operation yields a
+                         * pointer (`__hash.pin`), and its end is given it:
+                         * neither stores it where the program reads. The
+                         * keep of a round that lent the variable's map to a
+                         * call lasted to the end of the round, and a change
+                         * of the map after the last read stopped (#3007). */
+                        if (hash_pin_call(fn, in, "__hash.pin") ||
+                            hash_pin_call(fn, in, "iron_list_iter_unpin")) continue;
                         /* A pointer into the element written anywhere but
                          * straight into a slot (a field behind a handle, a
                          * callee that may keep it) can be read back by

@@ -5524,6 +5524,19 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_matrix (OK|SKIPPED)")
     endif()
+    # The table of a map or a set the element is or owns is not changed
+    # while the round may read it (#3007): a put, an add, a remove, a
+    # clear or a take there stops, and never leaves the variable a length
+    # that no longer says what the table holds; a change after the last
+    # read, or of another element, goes on. One program in nine here; the
+    # whole matrix (table_matrix.py without --stride) when the pin of a
+    # lent table (emit_lent_value) or the end of a keep changes.
+    add_test(NAME test_for_round_table_matrix
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/table_matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_table_matrix -j 4 --stride 9)
+    set_tests_properties(test_for_round_table_matrix PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "for_round_table_matrix OK")
     # What a `for` variable reads of an interface value in its element
     # does not depend on how the interface is laid out (#2359): every way
     # the value lies in the element by what is looped over (a list, a

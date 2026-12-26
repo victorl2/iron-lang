@@ -41,7 +41,8 @@ builds each in the default mode and runs it under valgrind. A program
   - is stopped by the pin ("list changed while a pointer to one of its
     elements is in use") where the change frees or moves a buffer the
     variable may read: the element of the round under way is, or owns, a
-    list, a map or a set and is replaced, or its map is grown; or by
+    list, a map or a set and is replaced, or its map is put to (#3007,
+    table_matrix.py: every change of a table under its round); or by
     "take() of a value that is in use" where the change moves a part the
     round holds by its place out of the element (#2326), or
   - is stopped by the pin of a builder's buffer ("StringBuilder changed
@@ -276,7 +277,7 @@ func grow(var m: Map[Int, Int]) {
 }
 ''', 'Book', 'Book({i})', 'x.sym.len() * 1000 + x.levels.get(1)', lambda i: name_len(i) * 1000 + i,
              {'elem': ('{at} = Book({v})', 'stop'),
-              'put': ('{at}.levels.put(1, {v})', 'behind'),
+              'put': ('{at}.levels.put(1, {v})', 'stop'),
               'grow': ('grow({at}.levels)', 'stop')}),
     'mapel': ('''func mk(i: Int) -> Map[String, Int] {
     var m = Map[String, Int]()
@@ -285,7 +286,7 @@ func grow(var m: Map[Int, Int]) {
 }
 ''', 'Map[String, Int]', 'mk({i})', 'x.get("k")', lambda i: i,
               {'elem': ('{at} = mk({v})', 'stop'),
-               'put': ('{at}.put("k", {v})', 'behind')}),
+               'put': ('{at}.put("k", {v})', 'stop')}),
     'listel': ('', '[String]', '[name({i}), name({i})]', 'x[0].len()', name_len,
                {'elem': ('{at} = [name({v}), name({v})]', 'stop'),
                 'cell': ('{at}[0] = name({v})', 'behind')}),
@@ -984,7 +985,7 @@ def expected(kind, change, target, exit_, place='self', container='list'):
         # the pin is on what the variable of the round under way reads
         if target == 'own':
             return None
-        effect = {'grow': 'none', 'take': 'part'}.get(change, 'new')
+        effect = {'grow': 'none', 'take': 'part', 'put': 'behind'}.get(change, 'new')
     # each element: (id its read is modelled by, variant)
     state = [(i + 1, 'whole') for i in range(N)]
 

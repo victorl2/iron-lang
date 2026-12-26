@@ -234,10 +234,12 @@ func redo_zoo() {
 }
 
 -- A map that is the element, and a map the element owns, updated where it
--- is by the function value: nothing moves, the round stops nothing, and
--- the variable reads the table as it is now, as it did before the round
--- kept anything. The element that owns a list has a cell of that list
--- assigned: the same.
+-- is by a function value after the last read of the variable: the keep has
+-- ended, the round stops nothing, and the next round reads the table as it
+-- is then. (Before the last read the update stops, #3007:
+-- for_round/table_matrix.py.) The element that owns a list has a cell of
+-- that list assigned before the read: nothing moves, and the variable reads
+-- the cell as it is now.
 object Level {
     var sym: String
     var sizes: Map[Int, Int]
@@ -258,28 +260,33 @@ object Ladder {
     var maps: [Map[String, Int]]
     var levels: [Level]
     var hook: func() -> Void
+    var after: func() -> Void
     init() {
         self.maps = []
         self.levels = [Level(1), Level(2)]
         self.hook = func() {}
+        self.after = func() {}
     }
     func show() {
         for m in self.maps {
-            self.hook()
             println("{m.get("k")} {m.len()}")
+            self.after()
         }
         for l in self.levels {
             self.hook()
             println("{l.sym.upper()} {l.sizes.get(1)} {l.marks[0]}")
+            self.after()
         }
     }
 }
 var ladder = Ladder()
-func redo_ladder() {
+func redo_tables() {
     ladder.maps[0].put("k", 40)
     ladder.maps[1].put("k", 41)
     ladder.levels[0].sizes.put(1, 50)
     ladder.levels[1].sizes.put(1, 51)
+}
+func redo_ladder() {
     ladder.levels[0].marks[0] = name(60)
     ladder.levels[1].marks[0] = name(61)
 }
@@ -359,6 +366,7 @@ func main() {
     ladder.maps.push(prices(1))
     ladder.maps.push(prices(2))
     ladder.hook = redo_ladder
+    ladder.after = redo_tables
     ladder.show()
     tags.hook = redo_tags
     tags.show()
