@@ -7920,7 +7920,9 @@ checker's result:
    out of, which is held or private. A `for` variable is no such view:
    it is held as the element it copied (#2136, `for_element_place`, in
    "What the callee changes by itself" above), and only the variable of
-   a loop that has no element to name is left alone;
+   a loop that has no element to name (over a view, or over an array the
+   loop copied) is left alone, with the parts of it in its own bytes. A
+   part of it behind a growable list of the element is held (#2653, below);
 4. the enum releases nothing (`enum_needs_glue`).
 
 5. the arm can release nothing (`prune_match_holds`, `lir_optimize.c`,
@@ -7955,6 +7957,24 @@ arms that only compute: that loop is back at 38,204,894.
 - the variable of a `for` loop was not held when this was written; it
   is held as the element since #2136
   (`tests/integration/match_held/for_variable.iron`).
+
+**A part of a loop variable behind a list (#2653).** The third exemption
+was taken for every part of the variable of a loop that has no element to
+name, `x.items[0]` included. The variable is a copy of the bytes of the
+element, and what lies in those bytes has no address of its own there; but
+`x.items` in the copy names the same buffer as `items` in the element, so
+`x.items[0]` is one place whoever names it. A release there under the arm
+(`store.xs[i].items[0] = ...` through a shared handle) parked nothing and the
+arm read the payload it had freed, in every mode. It was so in a loop over a
+view, a slice, an array of fixed size and a bounded vector, by name as well,
+and for the part given by value to a function that makes the change, since
+an operand asks the same question (`operand_needs_hold_for`). Now a place
+that passes through a growable list is held whatever variable it starts at.
+The lists themselves were pinned before. A part in the bytes of the element
+(`x.item`) stays with the keep of the round, which keeps what the enum owns
+or stops the program at the guard of a `nocopy` object.
+`tests/integration/match_loop_part_matrix.py` holds each such program to the
+end its loop over the list by name has.
 
 Evidence at the time of the change: `tests/integration/match_held/` (18
 programs, each a shape main's compiler built into a read of freed memory)

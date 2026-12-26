@@ -3845,6 +3845,19 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 6
         PASS_REGULAR_EXPRESSION "view_part_matrix (OK|SKIPPED)")
 
+    # The matrix of #2653: a part of a `for` variable behind a list of the
+    # element (`x.items[0]`), matched on or given to a function while a
+    # shared handle replaces it, in a loop over a view, a slice, an array and
+    # a bounded vector. Each program ends as the loop over the list does,
+    # with no read of freed memory.
+    add_test(NAME test_match_loop_part_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/match_loop_part_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_match_loop_part_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "match_loop_part_matrix (OK|SKIPPED)")
+
     # The matrix of #2611: what a tuple holds by how the tuple is reached,
     # taken apart or copied with copy(). A nocopy object the value holds or
     # keeps in a list, a map or a set has no copy: E0286. The cells that
