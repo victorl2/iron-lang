@@ -1,0 +1,24 @@
+-- #2909: the bytes of a local String that a closure shares, read after
+-- the function ran a function it was given. No caller can name the local, so
+-- the function given is not asked what it changes: it may be one that runs
+-- the closure out of the place it was kept in.
+-- Without the hint the default mode accepts, and the program stops at the
+-- pin of the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gf: func() -> Void = func() { }
+func keep(f: func() -> Void) { gf = f }
+func call0() {
+    val f = gf
+    f()
+}
+//iron:borrow
+func go(f: func() -> Void) {
+    var s = name(1)
+    keep(func() { s = name(2) })
+    val b = s.bytes()
+    f()
+    println("{b[0]}")
+}
+func main() {
+    go(call0)
+}

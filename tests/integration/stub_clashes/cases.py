@@ -121,6 +121,33 @@ pub func retexts(b: View[UInt8]) {
     text = name(3)
     println("{b[0]}")
 }
+pub object Desk {
+    pub val shop: shared Book
+    pub init(s: shared Book) { self.shop = s }
+}
+pub func turn(o: shared Book) { o.pages = [name(4)] }
+pub func get() -> shared Book { return hbook }
+pub func hg(f: func() -> Void) { hbook.show(f) }
+pub func hcy(x: shared Book, q: func(shared Book) -> Void) {
+    x.show(func() { q(x) })
+}
+pub func top_field(r: func(func() -> Void) -> Void, d: Desk) {
+    r(func() { turn(d.shop) })
+}
+pub func top_param(r: func(func() -> Void) -> Void, q: func(shared Book) -> Void, d: Desk) {
+    r(func() { q(d.shop) })
+}
+pub func top_call(r: func(func() -> Void) -> Void) { r(func() { turn(get()) }) }
+pub func ap1(q: func(shared Book) -> Void, o: shared Book) { q(o) }
+pub func top_helper(r: func(func() -> Void) -> Void, q: func(shared Book) -> Void, o: shared Book) {
+    r(func() { ap1(func(h: shared Book) { q(h) }, o) })
+}
+pub func beside_field(r: func(shared Book, func(shared Book) -> Void) -> Void, d: Desk) {
+    r(d.shop, func(k: shared Book) { reset_h() })
+}
+pub func beside_made(r: func(shared Book, func(shared Book) -> Void) -> Void) {
+    r(shared Book(), func(k: shared Book) { reset_h() })
+}
 pub func setview(var dst: View[String], src: View[String]) { dst = src }
 pub func reads_first(v: View[String]) {
     println(v[0])
@@ -161,7 +188,19 @@ CASES = {
     'view_private_global': ('', 'showhidden(rehidden)', NO, NO),
     'view_private_global_handed_on': ('func g(f: func() -> Void) { showhidden(f) }\n', 'g(rehidden)',
                                       NO, NO),
+    # A change behind a handle without a name (#2909): it may be of another
+    # object, so the checker says it, and a default build stops at the pin.
+    'given_field': ('', 'top_field(hg, Desk(hbook))', OK, NO),
+    'given_param': ('', 'top_param(hg, turn, Desk(hbook))', OK, NO),
+    'given_call': ('', 'top_call(hg)', OK, NO),
+    'given_beside_field': ('', 'beside_field(hcy, Desk(hbook))', OK, NO),
+    # One name for the two: every build.
+    'given_helper': ('', 'top_helper(hg, turn, hbook)', NO, NO),
     # Right programs, each one step from a case above.
+    'near_given_field': ('func leave(o: shared Book) { println("{o.pages.len()}") }\n',
+                         'top_param(hg, leave, Desk(hbook))', OK, OK),
+    'near_given_helper': ('', 'top_helper(hg, turn, shared Book())', OK, OK),
+    'near_given_beside_made': ('', 'beside_made(hcy)', OK, OK),
     'near_loop_other_object': ('', 'var b: Book = Book()\n    fwalk(b)', OK, OK),
     'near_loop_other_handle': ('', 'hwalk(shared Book())', OK, OK),
     'near_loop_other_list': ('', 'each(reset_other)', OK, OK),

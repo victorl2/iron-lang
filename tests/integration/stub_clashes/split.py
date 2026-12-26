@@ -44,7 +44,7 @@ KNOWN = {
     'view_read_by_function_value_given_places_kept_in_callee_object': 'on',
     'view_read_by_function_value_given_places_kept_in_callee_tuple': 'on',
     'view_read_by_function_value_given_places_kept_in_callee_var': 'on',
-    'view_read_by_lambda_given_places_kept_in_callee': 'on',
+    'view_read_by_lambda_given_places_kept_in_callee': 'default,on',
     # Rejected against the stub alone: the rule on operands takes the receiver
     # of a method without a body as lent.
     'operand_deep_plain_type': 'on', 'structural_clash_near_misses': 'on',

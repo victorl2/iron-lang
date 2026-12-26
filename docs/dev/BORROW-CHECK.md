@@ -13406,9 +13406,10 @@ it rejects nothing besides its fixtures.
   in self.items { q(o) }`): no clash waits for a function there, since
   the pin of the list stops the run (#2688).
 - *A function that holds a view behind its handle while it runs the
-  function it is given* (`func hcy(x, q) { x.hc(q, x) }`) has no clash
-  between its handle parameters, so it may be kept, and `[hcy][0](b,
-  grow)` is accepted (#2910; main accepts it too).
+  function it is given* (`func hcy(x, q) { x.hc(q, x) }`) had no clash
+  between its handle parameters, so it could be kept, and `[hcy][0](b,
+  grow)` was accepted: closed by #2910, see "A change that names no
+  place for the caller" below.
 - A record more than `VALUE_DEPTH_MAX` (8) functions deep is not
   followed. A program needs that many functions that each give a
   function to a function parameter of the next.
@@ -13796,19 +13797,9 @@ call `q(h)` is recorded as `q(gs)`.
 
 - *The closure gives a lambda that calls the parameter to a helper*
   (`r(func() { ap1(func(h) { q(h) }, o) })`, also with the lambda bound
-  first): the scan enters a bound lambda that is called by its name, not
-  one that is an argument of a call (#2911; main accepts it too).
-- *A handle read out of a field* behind which the view is held
-  (`r(func() { q(d.shop) })`, `r(func() { grow(d.shop) })` with the
-  holder's view under a global handle that `d.shop` is too): accepted,
-  on main as well, with the function named in the closure or given. What
-  the closure changes there is behind some handle of the type
-  (`ROOT_BEHIND`), and `given_placed` drops such a change where the
-  caller names the holder. Comparing it with the holder's view as the
-  rule of #2646 does rejects these, and with them every near miss whose
-  function changes through a function it gives by name: such a function
-  carries the same "behind some handle" change beside the one its record
-  places, and nothing says that the two are one change (#2909).
+  first), and *a handle read out of a field* behind which the view is
+  held (`r(func() { q(d.shop) })`): closed by #2911 and #2909, see "A
+  change that names no place for the caller" below.
 
 **Rejected and clean** (#2732; each is an over-rejection; 332 of the 15,312
 programs of the second probing round are accepted by the compiler before
@@ -13856,6 +13847,227 @@ when built without the rule, and 139 are accepted and run clean. The near
 misses with another object that the "may" rule of #2646 rejects are
 drawn as rejected programs that run clean (`g.stale_only`; the end of
 `area_viewclosure` lists them).
+
+### A change that names no place for the caller (#2909, #2910, #2911)
+
+A function that holds a view while it runs the function it is given says
+so to its callers, and the call that names both compares what the one
+changes with what the other holds (#2570, #2646, #2666, #2677, #2697).
+Four routes brought a change under such a view without that comparison;
+each program below was accepted in the three modes. A default build read
+the buffer the list had left, and since #2963 it stops there: what the view
+reads is pinned while the function value runs.
+
+**Which door.** The comparison of a handle without a name is "may": the
+change may be of another object, and then the program is right. The pin
+stops the wrong one, so the report stays with the checker (`report_given_may`,
+`Structural.may_event`), as the one for a function value of an origin the
+code does not show does (`report_unknown`). Where both the change and the
+view have the same name for the caller (`r(func() { ap1(k, gs) })` with a
+holder of a view behind `gs`) it is an error of every build, as #2963 says
+of a view behind a handle. A closure given to a holder that the function
+itself names (`hg(func() { grow(d.shop) })`) keeps the door it had.
+
+**The change is behind a handle without a name (#2909).** `func top(r,
+d: Desk) { r(func() { grow(d.shop) }) }` with `top(hg, d)`, where `hg`
+holds a view behind the global handle `gs` and `d.shop` is `gs`. What the
+closure changes is behind some `Shop` (`ROOT_BEHIND`): the handle is
+read out of a field, is the result of a call (`grow(get())`), lies in a
+wrapper (`q(n)` with `n.inner` the handle), or is the parameter of a
+lambda that a function with a name gives to a helper (`func w(o) {
+ap1(func(k) { k.more() }, o) }`). `given_placed` dropped such a change
+where the caller names the holder, and `given_meets` did not count it
+for a holder read out of storage. It is now placed as `effect_lands`
+places it, the object and the field, and compared with the view as the
+rule of #2646 compares (`one_root`): a view behind a handle to an object
+of the type may be of that object. The same for a function the closure
+calls through a parameter (`q(d.shop)`, with a function or a lambda named
+for `q`), for a function that leaves the handle it is given alone and
+reaches the object by itself (`func w3(o) { grow(get()) }`), and for a
+holder read out of storage that is given such a function
+(`[hg][0](wz)`: behind a handle without a name is where a function
+reaches by itself, as a global is). A lambda written where a function
+is given was not seen as a function argument by the scan of what a value
+gives (`value_scan_visit` asked for a function type, which a lambda
+literal has only once it is bound), so its records were never placed;
+it is one now. A handle read through a handle in a field (`q(x.desk.shop)`
+with `desk` a `shared Desk`) is no place the function can say to its
+callers, and a call whose arguments are all such left no record
+(`param_call_put`): the function named for `q` was then compared as if
+it were called with nothing. The record is kept when an argument is a
+handle, and `givens_with` takes what the function changes under such an
+argument to be behind some object of the type of the handle
+(`fn_changes_behind`), with the field and the kind of the change. Records are kept once
+for the program (`call_rec_of`), and two arguments that are no places
+were one argument whatever their types: a record with an `Int` argument
+made by a function elsewhere in the program stood in for the one with
+the handle. An argument that is no place is now compared by whether it
+is a handle, and by the type of the object. A function parameter handed
+to a list method of the runtime (`x.all.forEach(q)`, `map`, `filter`,
+in the closure or in a function it calls) is run with the elements,
+which nobody names: it is recorded as called with such arguments
+(`given_scan_visit`, and at the function level beside `stage_gives`;
+`scan_visit` walks a function that does so). Where no record is made
+(the closure calls `q()` without an argument, or with an object made in
+place that holds the handle, `q(Desk(gs))`), the function named for `q`
+is asked for what it changes behind a handle it reaches by itself
+(`given_meets_hold`, `GIVEN_FN`), as a call by name asks.
+
+The holder can be the one that has no name for the handle: `func hold(d:
+Desk, q) { d.shop.hc(q, d.shop) }` reads it out of the object, the list,
+the enum value or the interface value it is given, or takes it from the
+result of a call (`pass(x).hc(q, pass(x))`), and its clash holds a view
+behind some `Shop`. `given_meets` compared what is given with the views of
+globals only, and `given_meets_beside` with those under a handle given
+beside, so `r(d, func(k) { k.more() })` with `top(hold, d)` was compared
+with nothing. `given_meets` now places such a view as it places such a
+change (`effect_lands`).
+
+The handle without a name can be the one given beside the function:
+`r(get(), func(k) { gs.more() })` with `top(hcy)`, where `hcy` holds a view
+behind the handle it is given. `given_beside_put` made the clash for such
+a handle only where the change was behind some object as well. It is made
+for every change now (a global, a function parameter the lambda calls, a
+function named there), with the type of the object the handle is to, and
+`given_meets_hold` compares a change of a global by a function with a name
+by `one_root` as it does the change of a lambda. An object the function
+makes itself (`val b = shared Shop()`, `r(shared Shop(), ..)`) is not one a
+global was bound to where that was made: the clash says so
+(`Clash.beside_fresh`), and `one_object` reads it as it does for a handle
+with a name (`HANDLE_FRESH`).
+
+**A lambda given to a helper (#2911).** `r(func() { ap1(func(h) { q(h) },
+o) })`, also with the lambda bound to a `val` first. The scan of what a
+closure gives entered a bound lambda called by its name only. A call
+whose argument lies under a lambda parameter that stands for no place yet
+now waits (`GivenWait`), and the lambda is read where a record runs it:
+`lambda_value_changes` reads each run it finds (`PendingRun`) with the
+parameters of the lambda standing for the places of the record, lists
+what the body changes then and scans it for calls of parameters. A
+lambda that no record reaches (the helper keeps it, or hands it to a
+function parameter) is read once with parameters that stand for no
+place: what it changes behind them is behind some object of the type.
+A lambda that is read so is not scanned where it is written
+(`value_scan_visit`): with both, each lambda in a lambda doubled the
+readings of the ones in it, and 20 of them did not end. The readings are
+cut at `GIVEN_READ_DEPTH_MAX` lambdas in lambdas and `GIVEN_READINGS_MAX`
+for one closure, and at `VALUE_DEPTH_MAX` in the records (`value_cut`); a
+cut reading is `GIVEN_UNKNOWN`, which
+rejects under any holder.
+
+**A holder that is kept (#2910).** `func hcy(x, q) { x.hc(q, x) }` holds
+a view behind `x` while it calls `q` with `x`. Called by name, the call
+compares what is named for `q` with the view. Read out of storage
+(`[hcy][0](b, grow)`, a `var`, a global list, the result of a call)
+nothing does: the function given there is compared with globals only.
+Such a function is not kept, as the function with a clash between its
+own handles is not (the decision on #2666): `runs_with_clash` is a
+clash with a view held (`HOLD_VIEW`) under a run of a function parameter
+that is called with a place (`run_with` with an argument), and
+`handle_clash` reports it where the function is used as a value that is
+kept. The holder that calls its parameter with no argument (`func hg(f)
+{ gs.h0(f) }`) may be kept as before: what a function without a
+parameter changes is a global or behind a handle without a name, which
+the stored route compares (above). So may a function whose view is one it was
+given (`func each(v: View[String], f)`): a view given to a function value
+read out of storage is taken to be read after whatever that value may
+change (#2376). A lambda given beside a handle to a
+function parameter (`r(d.shop, func(k) { k.more() })`) changes behind
+its own parameter, which the function named for `r` may fill with that
+handle (`hcy`). The clash that carried the handle to the callers
+(`Clash.beside`, #2645) was made only for a handle the function could
+name; for one read out of a field, the result of a call, an object made
+there or by the caller, it now carries the type of the object
+(`hold.behind`), and `given_placed` places the handle as some object of
+that type. The same for a lambda that calls another function parameter
+with its own (`func(k) { q(k) }`). A function value in a field behind a
+handle, called there (`k.f(wg)` with `k` a `shared Keep`), was no call
+of a function value at all: `iron_borrow_field_call` asked for a
+receiver of an object type. It reads through the handle now, so the
+call is compared as `k.f(wg)` with the object in a local is, by this
+rule and by the others that read it (the call order, the loans).
+
+**A view of a local that a closure captured.** `func go(f) { var s =
+name(1); keep(func() { s = name(2) }); val b = s.bytes(); f();
+println("{b[0]}") }` with `go(call0)`, where `call0` runs what `keep`
+kept. No caller can name `s`, so no caller is asked. `unknown_run`
+treated a call of a function parameter as the run of a function the
+callers answer for; where the function holds a view of a local that a
+closure of it captured (`local_is_shared`), the run of a function it was
+given (called, handed on, called in a lambda it gives: `call_names_given`)
+is now a run of a function value of an origin the code does not show,
+and E0377 is reported in the function, by the checker: the closure may only
+read the local, and the function given may not run it, so a default build
+accepts and the pin stops the program at a change. The same where the view is given
+to a function that holds it while it runs the parameter (`inner(f,
+s.bytes())`, `clash_runs`), or to the parameter itself (`f(s.bytes())`). "Captured" is what `local_is_shared` says, as
+for a function with a name that runs a stored value under such a view: a
+closure that is only run where it is written, or that only reads the
+local, counts. A view behind a handle in a local (`val k = d.shop`,
+`k.h0(func() { q(k) })`) is none of these: it is a view of some object of
+the type for the callers (`hold_effect`), and they are asked.
+
+**Rejected and clean.**
+
+- Under #2909 the comparison is "may": a near miss in which the handle
+  without a name leads to another object than the one the holder has a
+  view of is rejected (`top(hg, d2)` with `d2.shop` a second `Shop`).
+  That is the verdict the same closure gets with the holder named in
+  the function (`hg(func() { grow(d2.shop) })`), on main as well.
+- A function that changes through a function it gives by name (`func
+  w(o) { ap1(act, o) }`) states that change twice: its record places it
+  exactly, and its effects carry it as a change behind some handle. The
+  second statement is now compared where the caller names the holder, so
+  `top(hg, w, b)` with another object `b` is rejected as `hg(func() {
+  w(b) })` is on main. Nothing on an `Effect` says that the two are one
+  change; a flag set where `named_function_effects` restates a record,
+  and read only where the records are placed completely, would make
+  both forms exact (#3039). In the generated area `viewclosure` these
+  are 7 of 300 programs (seeds 71, 92, 97, 104, 162, 208, 297), drawn as
+  rejected programs that run clean.
+- A kept holder is rejected whatever it is given where it is called
+  (`[hcy][0](b, look)` with a function that only reads). Not one that
+  calls what it is given with Strings and numbers only: no object is
+  reached from those.
+- A lambda that is called where it is written, in a closure given to a
+  holder, is read with parameters that stand for no place: `r(func() {
+  func(k) { k.more() }(o) })` with another object for `o` is rejected,
+  and `hg(func() { func(k) { k.more() }(b) })` is not (#3039).
+- A lambda that changes only an object the holder makes and hands it
+  (`q(shared Shop(), o)` in the holder, `func(a, o) { a.more() }`), given
+  through a function in between (`app(htwo, b, <lambda>)`): rejected,
+  the call by name is not (#3039).
+- The function with a view of a captured local is rejected whatever the
+  callers give (`go(nop)`), also when the closure is not kept or only
+  reads (#3044).
+
+**Not closed.**
+
+- The function that gives two views of one list to a function it is
+  given, itself given as a value (`call(ap, <lambda>)`), and a loop over
+  a view parameter of a lambda: #2991, in the rule of the operands in
+  use (`borrow_operands.c`).
+
+**Tests.** 41 programs `tests/compile_fail/borrow/view_read_by_*.iron`: a
+closure that changes behind a handle without a name, a lambda given to a
+helper, a kept holder, a function value in a field behind a handle, a
+holder that reads the handle out of what it is given. 9 more,
+`view_read_by_shared_local_*.iron`, are the view of a captured local. Each is
+E0377 with the hint; without it a default build rejects the four whose
+change and view have one name, and accepts the others, and every one stops
+at the pin of the view when it is built without the rule
+(`borrow_view_read_memcheck.sh`). The compiler before this change accepts
+all 50. `integration/view_given_may.iron` marks programs of the "may"
+comparison that are right: E0377 with the checker, accepted by a plain
+check, and they run clean. `stub_clashes/cases.py` has the routes across a
+library.
+`borrow_accept/view_unnamed_route_near_misses.iron` is accepted in the
+three modes and runs clean. The generated area `viewunnamed`
+(`prog_fuzz_borrow_viewunnamed`, seeds 1 to 300) draws the matrix; its
+docstring lists the routes and the near misses. Of the 300 programs 169
+are breaks, all rejected; the compiler before this change accepts 141 of
+them. 115 near misses are accepted and run clean, 16 are rejected and run
+clean (the list above; the end of `area_viewunnamed` names them).
 
 ### The initializer of a global is read by the view rules (#2639)
 

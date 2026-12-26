@@ -1,0 +1,1 @@
+error[E0377]: cannot give this closure, which adds to or removes from `gs.items`, to a function value read out of storage: the function behind the value may hold a view of `gs.items` while it runs it

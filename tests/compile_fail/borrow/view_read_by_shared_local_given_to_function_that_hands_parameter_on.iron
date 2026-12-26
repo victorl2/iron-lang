@@ -1,0 +1,24 @@
+-- #2909: the same with a function in between that hands both on.
+-- Without the hint the default mode accepts, and the program stops at the
+-- pin of the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gf: func() -> Void = func() { }
+func keep(f: func() -> Void) { gf = f }
+func call0() {
+    val f = gf
+    f()
+}
+func inner(f: func() -> Void, b: View[UInt8]) {
+    f()
+    println("{b[0]}")
+}
+func inner2(f: func() -> Void, b: View[UInt8]) { inner(f, b) }
+//iron:borrow
+func go(f: func() -> Void) {
+    var s = name(1)
+    keep(func() { s = name(2) })
+    inner2(f, s.bytes())
+}
+func main() {
+    go(call0)
+}

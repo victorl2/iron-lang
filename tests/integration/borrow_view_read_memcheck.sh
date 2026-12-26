@@ -98,6 +98,10 @@
 #       that is given to a function parameter and calls another function
 #       parameter with a handle, and for a closure handed on inside a
 #       closure that a holder runs (#2697).
+#   borrow_accept/view_unnamed_route_near_misses.iron   the same for a
+#       change reached through a handle without a name (a field, the result
+#       of a call), a lambda given to a helper, a holder that is kept and a
+#       view of a local a closure captured (#2909, #2910, #2911).
 #   borrow_accept/view_handle_origin_near_misses.iron   the same for a
 #       second handle whose origin is the result of a call, a `var` that
 #       was assigned, a tuple pattern or the parameter of a lambda (#2665).
@@ -353,7 +357,8 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_handle_origin_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_global_call_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_lent_near_misses.iron" \
-         "${TESTS}/integration/borrow_accept/view_handle_repointed_near_misses.iron"; do
+         "${TESTS}/integration/borrow_accept/view_handle_repointed_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_unnamed_route_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
@@ -379,11 +384,15 @@ done
 # in two builds.
 # view_behind_handle_unknown.iron: the same for a view behind a `shared`
 # handle under a function value that changes something else (#2963).
+# view_given_may.iron: the same for a change of another object behind a
+# handle that has no name for the caller, and for a function that leaves a
+# captured local alone (#2909).
 # view_element_held_near_misses.iron: the same for what #2821 leaves with
 # the checker (a receiver that is read out of a copy), beside the near
 # misses every mode accepts.
 for f in "${TESTS}/integration/view_global_rounds.iron" \
          "${TESTS}/integration/view_behind_handle_unknown.iron" \
+         "${TESTS}/integration/view_given_may.iron" \
          "${TESTS}/integration/view_element_held_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 want="$(grep -n '// E0377' "${f}" | cut -d: -f1 | paste -sd' ' -)"

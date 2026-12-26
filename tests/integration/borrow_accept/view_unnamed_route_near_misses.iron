@@ -1,0 +1,216 @@
+-- B3 (#2909, #2910, #2911), near misses of a view that a function holds
+-- while it runs a function it is given, where the change is reached
+-- through a handle that has no name, through a lambda given to a helper,
+-- or the holder is kept: accepted in the default mode, with
+-- --borrow-check=on and with strict, and each runs clean under valgrind
+-- (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    var count: Int
+    init() {
+        self.items = [name(30), name(31)]
+        self.count = 0
+    }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func bump() { self.count += 1 }
+    -- Holds a view of `items` while it runs what it is given.
+    func say(q: func(String) -> Void) {
+        val v = self.items.view()
+        q(v[0])
+        println(v[1])
+    }
+    func h0(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    -- Reads its view before it calls what it is given with a handle.
+    func first(q: func(shared Shop) -> Void, o: shared Shop) {
+        val v = self.items.view()
+        println(v[1].upper())
+        q(o)
+    }
+    -- Holds no view.
+    func plain(q: func(shared Shop) -> Void, o: shared Shop) {
+        q(o)
+        println("{self.items.len()} {self.count}")
+    }
+}
+val gs: shared Shop = shared Shop()
+func grow(o: shared Shop) { o.more() }
+func look(o: shared Shop) { println("{o.items.len()} {o.count}") }
+func count(o: shared Shop) { o.bump() }
+func hg(f: func() -> Void) { gs.h0(f) }
+func ap1(q: func(shared Shop) -> Void, o: shared Shop) { q(o) }
+func get() -> shared Shop { return gs }
+object Desk {
+    val shop: shared Shop
+    init(s: shared Shop) { self.shop = s }
+}
+
+-- The closure reaches the handle through a field: a function that only
+-- reads, or changes a number, behind it.
+func top_field(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void, d: Desk) {
+    r(func() { q(d.shop) })
+}
+func top_look(r: func(func() -> Void) -> Void, d: Desk) {
+    r(func() { look(d.shop) })
+}
+-- Through the result of a call.
+func top_get(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void) {
+    r(func() { q(get()) })
+}
+-- The closure gives a lambda that calls the parameter to a helper: read
+-- with the place the helper calls it with (#2911).
+func top_h(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void, o: shared Shop) {
+    r(func() { ap1(func(h: shared Shop) { q(h) }, o) })
+}
+func top_b(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void, o: shared Shop) {
+    val k = func(h: shared Shop) { q(h) }
+    r(func() { ap1(k, o) })
+}
+-- The lambda written for the function gives a lambda to a helper.
+func top_q(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void, o: shared Shop) {
+    r(func() { q(o) })
+}
+
+-- Functions that may be kept (#2910): one that reads its view before it
+-- calls what it is given, one that holds none.
+func first_x(x: shared Shop, q: func(shared Shop) -> Void) { x.first(q, x) }
+func plain_x(x: shared Shop, q: func(shared Shop) -> Void) { x.plain(q, x) }
+
+-- A view of a local while a function the function was given runs: no
+-- closure captured the local, or the view is taken after the run.
+var gf: func() -> Void = func() { }
+func keep(f: func() -> Void) { gf = f }
+func call0() {
+    val f = gf
+    f()
+}
+func go_plain(f: func() -> Void) {
+    var s = name(1)
+    val b = s.bytes()
+    f()
+    println("{b[0]}")
+    s = name(3)
+    println(s)
+}
+func go_after(f: func() -> Void) {
+    var s = name(1)
+    keep(func() { s = name(2) })
+    f()
+    val b = s.bytes()
+    println("{b[0]}")
+}
+func go_before(f: func() -> Void) {
+    var s = name(1)
+    keep(func() { s = name(2) })
+    val b = s.bytes()
+    println("{b[0]}")
+    f()
+    println(s)
+}
+
+-- A function that is given the view itself may be kept: where a value read out
+-- of storage is given a view, the view is compared there (#2376).
+func each(v: View[String], f: func(String) -> Int) -> Int {
+    var sum = 0
+    for i in range(v.len()) {
+        sum += f(v[i])
+    }
+    return sum
+}
+val kept_each: func(View[String], func(String) -> Int) -> Int = each
+//iron:borrow
+func kept_with_view() {
+    val words = [name(1), name(22)]
+    println("each {kept_each(words.view(), func(w: String) -> Int { return w.len() })}")
+}
+-- A handle in a local that the closure names: the callers say what `q` does.
+func through_local(q: func(shared Shop) -> Void, d: Desk) {
+    val k = d.shop
+    k.h0(func() { q(k) })
+}
+-- What the function changes behind the handle without a name is of another type,
+-- or an element that is written in place of another.
+object Log {
+    var lines: [String]
+    init() { self.lines = [] }
+}
+object Office {
+    val log: shared Log
+    init() { self.log = shared Log() }
+}
+func add(l: shared Log) { l.lines.push(name(1)) }
+func top_log(r: func(func() -> Void) -> Void, q: func(shared Log) -> Void, d: Office) {
+    r(func() { q(d.log) })
+}
+-- Lambdas in lambdas: each is read once, however deep they are.
+func ap0(f: func() -> Void) { f() }
+func deep(r: func(func() -> Void) -> Void, f: func() -> Void) {
+    r(func() {
+        ap0(func() { ap0(func() { ap0(func() { ap0(func() { ap0(func() { ap0(func() {
+        ap0(func() { ap0(func() { ap0(func() { ap0(func() { ap0(func() { ap0(func() {
+        ap0(func() { ap0(func() { ap0(func() { ap0(func() { ap0(func() { ap0(func() {
+            f()
+        }) }) }) }) }) })
+        }) }) }) }) }) })
+        }) }) }) }) }) })
+    })
+}
+-- Kept, and it gives what it is given no handle.
+func say_first(x: shared Shop, q: func(String) -> Void) { x.say(q) }
+-- A new object beside a lambda that changes the global: two objects.
+func hy(x: shared Shop, q: func(shared Shop) -> Void) {
+    x.h0(func() { q(x) })
+}
+func top_new(r: func(shared Shop, func(shared Shop) -> Void) -> Void) {
+    val made = shared Shop()
+    r(made, func(k: shared Shop) { gs.more() })
+    r(shared Shop(), func(k: shared Shop) { gs.more() })
+}
+//iron:borrow
+func third_round() {
+    top_new(hy)
+    through_local(look, Desk(gs))
+    through_local(count, Desk(gs))
+    top_log(hg, add, Office())
+    deep(hg, func() { println("deep") })
+    val says = [say_first]
+    says[0](gs, func(s: String) { println(s) })
+}
+//iron:borrow
+func main() {
+    val b = shared Shop()
+    val d = Desk(gs)
+    top_field(hg, look, d)
+    top_field(hg, count, d)
+    top_look(hg, d)
+    top_get(hg, look)
+    top_get(hg, count)
+    -- Another object than the one the holder has a view of, where the
+    -- lambda is read with its place.
+    top_h(hg, grow, b)
+    top_b(hg, grow, b)
+    top_h(hg, look, gs)
+    top_b(hg, count, gs)
+    top_q(hg, func(o: shared Shop) { ap1(func(k: shared Shop) { k.more() }, o) }, b)
+    top_q(hg, func(o: shared Shop) { ap1(func(k: shared Shop) { k.bump() }, o) }, gs)
+    -- Kept, and called with a function that changes.
+    val l = [first_x, plain_x]
+    l[0](b, grow)
+    l[1](b, grow)
+    var w = first_x
+    w(gs, grow)
+    w = plain_x
+    w(gs, grow)
+    go_plain(call0)
+    go_after(call0)
+    go_before(call0)
+    println("{b.items.len()} {gs.items.len()} {gs.count}")
+    kept_with_view()
+    third_round()
+}

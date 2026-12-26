@@ -280,6 +280,11 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            function that holds a view while it runs what it is given and a
            function that changes what its handle leads to (#2697). See
            area_viewclosure.
+  viewunnamed the routes by which such a change reaches the view without a
+           place the caller can name: a handle read out of a field or
+           returned by a call, a lambda given to a helper, a holder kept
+           and called out of storage, a local a closure captured (#2909,
+           #2910, #2911). See area_viewunnamed.
 
   elemunpinned a loop over an array of fixed size or a bounded vector
            (as a global, in a global object, in an element of a list) whose
@@ -6382,7 +6387,11 @@ def area_viewclosure(g):
     # is named in the function itself and the change is made through a
     # function that is given the handle (`hands`, `helper`). A closure
     # that names the function that changes and is handed on under a holder
-    # the caller names is read exactly.
+    # the caller names is read exactly. A function that changes through a
+    # function it gives by name states that change a second time as one
+    # behind some handle of the type, and since #2909 that statement is
+    # compared with the view of a holder the caller names as it is with
+    # one named in the function (`hands` under either).
     # A lambda written for the function that changes is read with the
     # places it is run with where the function that gives it is called
     # (#2677); a lambda parameter that stands for the parameter of another
@@ -6390,11 +6399,342 @@ def area_viewclosure(g):
     # changes through a function it gives, stands for no place: the same
     # "may" rule answers.
     coarse = near == 'other' and (
-        (hold == 'given' and not named and
-         (up == 'q_up' or (up == 'handle_up' and (ck == 'hands' or (klam and not qlam))) or
-          (up == 'r_up' and qlam and (ck == 'hands' or klam)))) or
+        (hold == 'given' and
+         (ck == 'hands' or
+          (not named and (up == 'q_up' or (up == 'handle_up' and klam and not qlam) or
+                          (up == 'r_up' and qlam and klam))))) or
         (hold == 'inside' and (ck == 'hands' or (reach == 'helper' and not qlam) or
                                (klam and qlam))))
+    g.safe = near is not None and not coarse
+    g.must = False
+    g.expect = 'safe' if g.safe else 'checker'
+    g.view_loop = False
+    g.loop_stops = False
+    g.stale_only = coarse
+    return b
+
+
+def area_viewunnamed(g):
+    """A view that a function holds while it runs a function it is given,
+    where the change comes by a route that names no place for the caller
+    (#2909, #2910, #2911): the matrix of those routes.
+
+    `fam` is the route. `handle`: a closure that is given to a holder
+    reaches the object through a handle without a name, read out of a
+    field (`field`), a field behind a handle in a field (`deep`), the result
+    of a call (`call`) or a field of a wrapper behind a handle (`wrap`); `who` makes the change there: a function the
+    closure names (`named`), a function parameter the caller names a
+    function for (`param`) or writes a lambda for (`qlam`), or a function
+    that is called with another object and reaches the handle by itself
+    (`inner`). `lam`: the closure gives a lambda to a helper that calls it
+    with a handle, and the lambda calls a function parameter with that
+    handle, written in place (`literal`) or bound to a `val` first
+    (`bound`); or the function that changes does so through a lambda it
+    gives to a helper, written by the caller (`qlam2`) or in a function
+    with a name (`fnlam`). `kept`: a function that holds a view behind its
+    handle while it calls the function it is given with a handle is kept in
+    a list (`list`), a `var` (`var`), a global list (`global`) or a field
+    behind a handle (`sfield`) and called out of it; the holder takes the handle (`hcy`), holds behind a global
+    (`hcg`) or runs a closure that makes the call (`hh`). `local`: a view
+    of a local that a closure of the function captured, held while a
+    function the function was given runs, which runs the closure out of
+    the place it was kept in; the parameter is called (`plain`), handed to
+    a function that runs it (`handed`), called in a lambda given to one
+    (`inlam`), or the view is given to a function that holds it while it
+    runs the parameter (`lend`). `boxed`: the holder, which the caller names,
+    reads the handle out of what it is given, an object (`object`), an object
+    behind a handle (`shared`), a list (`list`), an enum value (`enum`), an
+    interface value (`iface`), or takes it from the result of a call
+    (`passed`), holds a view behind it and calls what it is given with it;
+    or takes a handle that has no name where it is given (`beside`).
+    `gives` is a lambda that changes behind its parameter (`lam`), one that
+    does so through a helper (`help`), one that calls a function parameter
+    with it (`param`), one that changes the same object through the global
+    (`glob`), or one that calls a function parameter without an argument,
+    named by the caller, that does (`thunk`); `route` is a function that calls the holder
+    (`top`) or one that hands it on to that (`mid`). `hold` (of `handle` and `lam`) is where the holder is named:
+    by the caller (`given`) or in the function (`inside`). `src` is what
+    the view is of: a list (`list`) or the bytes of a String (`text`).
+
+    Near misses: the function only reads (`read`) or changes a number
+    (`inplace`), the holder reads its view before it runs what it is given
+    (`before`) or holds no view (`plain`); for `lam`, another object than
+    the one the holder has a view of (`other`); for `local`, no closure
+    captured the local (`nokeep`), the view is taken after the run
+    (`after`), the function given runs nothing (`nop`). Every break is
+    rejected and reads freed memory when built without the rule; every
+    near miss is accepted and runs clean, but for the ones the end of this
+    function lists, which are rejected and run clean."""
+    g.family = 'elemwrite'
+    fam = g.pick('handle', 'handle', 'lam', 'kept', 'local', 'boxed', 'boxed')
+    src = g.pick('list', 'list', 'text')
+    hold = g.pick('given', 'given', 'inside')
+    via = g.pick('field', 'call', 'wrap', 'deep')
+    who = g.pick('named', 'param', 'qlam', 'inner')
+    form = g.pick('literal', 'bound', 'qlam2', 'fnlam')
+    store = g.pick('list', 'var', 'global', 'sfield')
+    holder = g.pick('hcy', 'hcy', 'hcg', 'hh')
+    shape = g.pick('plain', 'handed', 'inlam', 'lend')
+    box = g.pick('object', 'shared', 'list', 'enum', 'iface', 'passed', 'beside', 'beside')
+    gives = g.pick('lam', 'help', 'param', 'glob', 'thunk')
+    route = g.pick('top', 'mid')
+    near = g.pick(None, None, None, None, None, 'read', 'inplace', 'before', 'plain', 'other')
+    lnear = g.pick(None, None, None, 'nokeep', 'after', 'nop')
+    if fam == 'local':
+        # a closure may not change a list it captured (E0328)
+        near, src = lnear, 'text'
+        if shape == 'lend' and near == 'after':
+            near = 'nokeep'
+    elif near == 'other' and fam != 'lam':
+        near = None
+    if fam == 'handle' and via == 'wrap' and who == 'inner':
+        who = 'param'
+    sub = {'handle': (via, who, hold), 'lam': (form, hold, 'none'),
+           'kept': (store, holder, 'none'), 'local': (shape, 'none', 'none'),
+           'boxed': (box, gives, route)}[fam]
+    g.tag('viewunnamed', fam, src, *sub, near or 'breaks')
+
+    ft = 'func() -> Void'
+    top(g, 'func vuname(i: Int) -> String {\n'
+           '    return "name number {i} long enough for the heap"\n}')
+    coarse = False
+    b = Body()
+    if fam == 'local':
+        top(g, f'var vugf: {ft} = func() {{ }}')
+        top(g, f'func vukeep(f: {ft}) {{\n    vugf = f\n}}')
+        top(g, 'func vucall0() {\n    val f = vugf\n    f()\n}')
+        top(g, 'func vunop() {\n    println("nop")\n}')
+        if shape in ('handed', 'inlam'):
+            top(g, f'func vurun(f: {ft}) {{\n    f()\n}}')
+        if shape == 'lend':
+            top(g, f'func vuinner(f: {ft}, b: View[UInt8]) {{\n    f()\n'
+                   '    println("{b[0]}")\n}')
+        take, read, change = 's.bytes()', 'println("{v[0]}")', 's = vuname(2)'
+        init = 'vuname(1)'
+        run = {'plain': 'f()', 'handed': 'vurun(f)', 'lend': f'vuinner(f, {take})',
+               'inlam': 'vurun(func() {\n        f()\n    })'}[shape]
+        lines = [f'var s = {init}']
+        if near != 'nokeep':
+            lines.append('vukeep(func() {\n        ' + change + '\n    })')
+        if shape == 'lend':
+            lines.append(run)
+        elif near == 'after':
+            lines += [run, f'val v = {take}', read]
+        else:
+            lines += [f'val v = {take}', run, read]
+        if near == 'nokeep':
+            lines.append(change.replace('\n        ', '\n    '))
+            lines.append('println("{s.len()}")')
+        top(g, f'func vugo(f: {ft}) {{\n    ' + '\n    '.join(lines) + '\n}')
+        b.line('vugo(vunop)' if near == 'nop' else 'vugo(vucall0)')
+        b.line('println("done")')
+        # The function is rejected for what it may be given: a caller that
+        # gives one that runs nothing is rejected with it.
+        coarse = near == 'nop'
+        g.safe = near is not None and not coarse
+        g.must = False
+        g.expect = 'safe' if g.safe else 'checker'
+        g.view_loop = False
+        g.loop_stops = False
+        g.stale_only = coarse
+        return b
+
+    take, read, change = {
+        'list': ('self.items.view()', 'println(v[0].upper())',
+                 'for k in range(64) {\n            self.items.push(vuname(k))\n        }'),
+        'text': ('self.title.bytes()', 'println("{v[0]}")', 'self.title = vuname(4)'),
+    }[src]
+    ht = 'shared VUShop'
+    rt = f'func({ft}) -> Void'
+    qt = f'func({ht}) -> Void'
+    order_f = [read, 'f()'] if near == 'before' else ['f()', read]
+    order_q = [read, 'q(o)'] if near == 'before' else ['q(o)', read]
+    top(g, 'object VUShop {\n    var items: [String]\n    var title: String\n'
+           '    var count: Int\n    init() {\n'
+           '        self.items = [vuname(30), vuname(31)]\n        self.title = vuname(3)\n'
+           '        self.count = 0\n    }\n'
+           f'    func change() {{\n        {change}\n    }}\n'
+           '    func bump() {\n        self.count += 1\n    }\n'
+           '    func peek() {\n        println("{self.items.len()} {self.count}")\n    }\n'
+           + (f'    func h0(f: {ft}) {{\n        f()\n        self.peek()\n    }}\n'
+              f'    func hc(q: {qt}, o: {ht}) {{\n        q(o)\n        self.peek()\n    }}\n'
+              if near == 'plain' else
+              f'    func h0(f: {ft}) {{\n        val v = {take}\n'
+              + ''.join('        ' + x + '\n' for x in order_f) + '    }\n'
+              f'    func hc(q: {qt}, o: {ht}) {{\n        val v = {take}\n'
+              + ''.join('        ' + x + '\n' for x in order_q) + '    }\n')
+           + '}')
+    top(g, f'val vug: {ht} = shared VUShop()')
+    act = {'read': 'peek()', 'inplace': 'bump()'}.get(near, 'change()')
+    top(g, f'func vuw(o: {ht}) {{\n    o.{act}\n}}')
+    wlam = f'func(p: {ht}) {{ p.{act} }}'
+
+    if fam == 'kept':
+        if holder == 'hcy':
+            top(g, f'func vuh(x: {ht}, q: {qt}) {{\n    x.hc(q, x)\n}}')
+            sig, call = f'func({ht}, {qt}) -> Void', '(vub, vuw)'
+            b.line('val vub = shared VUShop()')
+        elif holder == 'hcg':
+            top(g, f'func vuh(q: {qt}) {{\n    vug.hc(q, vug)\n}}')
+            sig, call = f'func({qt}) -> Void', '(vuw)'
+        else:
+            top(g, f'func vuh(x: {ht}, y: {ht}, q: {qt}) {{\n'
+                   '    x.h0(func() {\n        q(y)\n    })\n}')
+            sig, call = f'func({ht}, {ht}, {qt}) -> Void', '(vub, vub, vuw)'
+            b.line('val vub = shared VUShop()')
+        if store == 'list':
+            b.line('val l = [vuh]')
+            b.line(f'l[0]{call}')
+        elif store == 'var':
+            b.line('var l = vuh')
+            b.line(f'l{call}')
+            b.line('l = vuh')
+        elif store == 'sfield':
+            top(g, f'object VUKeep {{\n    var f: {sig}\n    init(f: {sig}) {{\n'
+                   '        self.f = f\n    }\n}')
+            b.line('val k = shared VUKeep(vuh)')
+            b.line(f'k.f{call}')
+        else:
+            top(g, f'var vuhs: [{sig}] = []')
+            b.line('vuhs.push(vuh)')
+            b.line('val k = vuhs[0]')
+            b.line(f'k{call}')
+        b.line('println("done")')
+        # A holder with such a clash is not kept, whatever it is given
+        # where it is called (the decision on #2666).
+        coarse = near in ('read', 'inplace')
+    elif fam == 'boxed':
+        if box in ('object', 'shared'):
+            top(g, f'object VUDesk {{\n    val shop: {ht}\n    init(s: {ht}) {{\n'
+                   '        self.shop = s\n    }\n}')
+        if box == 'enum':
+            top(g, f'enum VUPick {{\n    One({ht}),\n    Nil\n}}')
+        if box == 'iface':
+            top(g, f'interface VUHas {{\n    readonly func shop() -> {ht}\n}}')
+            top(g, f'object VUDeskI impl VUHas {{\n    val s: {ht}\n'
+                   f'    readonly func shop() -> {ht} {{\n        return self.s\n    }}\n}}')
+        if box == 'passed':
+            top(g, f'func vupass(o: {ht}) -> {ht} {{\n    return o\n}}')
+        bt, made, h = {'object': ('VUDesk', 'VUDesk(vug)', 'x.shop'),
+                       'shared': ('shared VUDesk', 'shared VUDesk(vug)', 'x.shop'),
+                       'list': (f'[{ht}]', '[vug]', 'x[0]'),
+                       'enum': ('VUPick', 'VUPick.One(vug)', 'h'),
+                       'iface': ('VUHas', 'VUDeskI(vug)', 'x.shop()'),
+                       'passed': (ht, 'vug', 'vupass(x)'),
+                       'beside': (ht, 'vug', 'x')}[box]
+        gx = 'x'
+        if box == 'beside':
+            top(g, f'func vuget() -> {ht} {{\n    return vug\n}}')
+            gx = 'vuget()'
+        body = f'    {h}.hc(q, {h})'
+        if box == 'enum':
+            body = ('    match x {\n        VUPick.One(h) -> {\n        ' + body
+                    + '\n        }\n        VUPick.Nil -> { }\n    }')
+        top(g, f'func vuh(x: {bt}, q: {qt}) {{\n{body}\n}}')
+        rt = f'func({bt}, {qt}) -> Void'
+        extra, more, on = '', '', ''
+        if gives == 'lam':
+            lam = f'func(k: {ht}) {{ k.{act} }}'
+        elif gives == 'help':
+            top(g, f'func vuap1(q: {qt}, x: {ht}) {{\n    q(x)\n}}')
+            lam = f'func(k: {ht}) {{ vuap1(vuw, k) }}'
+        elif gives == 'glob':
+            lam = f'func(k: {ht}) {{ vug.{act} }}'
+        elif gives == 'thunk':
+            top(g, f'func vug0() {{\n    vug.{act}\n}}')
+            lam, extra, more, on = f'func(k: {ht}) {{ p() }}', f', p: {ft}', ', vug0', ', p'
+        else:
+            lam, extra, more, on = f'func(k: {ht}) {{ p(k) }}', f', p: {qt}', ', vuw', ', p'
+        top(g, f'func vutop(r: {rt}, x: {bt}{extra}) {{\n    r({gx}, {lam})\n}}')
+        if route == 'mid':
+            top(g, f'func vumid(r: {rt}, x: {bt}{extra}) {{\n    vutop(r, x{on})\n}}')
+        b.line(f'vu{route}(vuh, {made}{more})')
+        b.line('println("done")')
+    else:
+        if near == 'plain':
+            top(g, f'func vuhold(f: {ft}) {{\n    f()\n    vug.peek()\n}}')
+        else:
+            top(g, f'func vuhold(f: {ft}) {{\n    vug.h0(f)\n}}')
+        to = 'r' if hold == 'given' else 'vuhold'
+        first = f'r: {rt}, ' if hold == 'given' else ''
+        hname = 'vuhold, ' if hold == 'given' else ''
+        if fam == 'handle':
+            if via in ('field', 'deep'):
+                top(g, f'object VUDesk {{\n    val shop: {ht}\n    init(s: {ht}) {{\n'
+                       '        self.shop = s\n    }\n}')
+            if via == 'field':
+                b.line('val d = VUDesk(vug)')
+                h, extra, give, t = 'd.shop', 'd: VUDesk', 'd', ht
+            elif via == 'deep':
+                top(g, f'object VUDeep {{\n    val desk: shared VUDesk\n    init(s: {ht}) {{\n'
+                       '        self.desk = shared VUDesk(s)\n    }\n}')
+                b.line('val d = shared VUDeep(vug)')
+                h, extra, give, t = 'd.desk.shop', 'd: shared VUDeep', 'd', ht
+            elif via == 'call':
+                top(g, f'func vuget() -> {ht} {{\n    return vug\n}}')
+                h, extra, give, t = 'vuget()', '', '', ht
+            else:
+                top(g, f'object VUWrap {{\n    var inner: {ht}\n    init() {{\n'
+                       '        self.inner = vug\n    }\n}')
+                top(g, f'func vuw2(x: shared VUWrap) {{\n    x.inner.{act}\n}}')
+                b.line('val n = shared VUWrap()')
+                h, extra, give, t = 'n', 'n: shared VUWrap', 'n', 'shared VUWrap'
+            wn = 'vuw2' if via == 'wrap' else 'vuw'
+            wl = f'func(p: shared VUWrap) {{ p.inner.{act} }}' if via == 'wrap' else wlam
+            if who == 'named':
+                params, args = [extra], [give]
+                body = f'{wn}({h})'
+            elif who == 'inner':
+                top(g, f'func vuw3(o: {ht}) {{\n    vuw({h if via == "call" else "o"})\n}}')
+                if via in ('field', 'deep'):
+                    # the function reaches the handle through a global desk
+                    top(g, 'val vud: VUDesk = VUDesk(vug)')
+                    top(g, f'func vuw4(o: {ht}) {{\n    vuw(vud.shop)\n}}')
+                b.line('val vub = shared VUShop()')
+                params, args = [f'q: {qt}', f'o: {ht}'], ['vuw4' if via in ('field', 'deep') else 'vuw3', 'vub']
+                body = 'q(o)'
+            else:
+                params, args = [f'q: func({t}) -> Void', extra], [wn if who == 'param' else wl, give]
+                body = f'q({h})'
+            params = [p for p in params if p]
+            args = [a for a in args if a]
+            top(g, f'func vutop({first}{", ".join(params)}) {{\n    {to}(func() {{\n'
+                   f'        {body}\n    }})\n}}')
+            b.line(f'vutop({hname}{", ".join(args)})'.replace(', )', ')'))
+        else:
+            top(g, f'func vuap1(q: {qt}, x: {ht}) {{\n    q(x)\n}}')
+            target = 'vug'
+            if near == 'other':
+                b.line('val vub = shared VUShop()')
+                target = 'vub'
+            if form == 'literal':
+                top(g, f'func vutop({first}q: {qt}, o: {ht}) {{\n    {to}(func() {{\n'
+                       f'        vuap1(func(h: {ht}) {{\n            q(h)\n        }}, o)\n    }})\n}}')
+                b.line(f'vutop({hname}vuw, {target})')
+            elif form == 'bound':
+                top(g, f'func vutop({first}q: {qt}, o: {ht}) {{\n'
+                       f'    val k = func(h: {ht}) {{\n        q(h)\n    }}\n'
+                       f'    {to}(func() {{\n        vuap1(k, o)\n    }})\n}}')
+                b.line(f'vutop({hname}vuw, {target})')
+            else:
+                top(g, f'func vutop({first}q: {qt}, o: {ht}) {{\n    {to}(func() {{\n'
+                       '        q(o)\n    })\n}')
+                inner = f'vuap1(func(k: {ht}) {{ k.{act} }}, o)'
+                if form == 'qlam2':
+                    b.line(f'vutop({hname}func(o: {ht}) {{ {inner} }}, {target})')
+                else:
+                    top(g, f'func vuwl(o: {ht}) {{\n    {inner}\n}}')
+                    b.line(f'vutop({hname}vuwl, {target})')
+            # What a lambda changes behind its parameter is behind some
+            # object of the type for the callers of the function with a
+            # name that gives it (#2646), and so is what a function
+            # parameter changes that is given the handle under a holder
+            # named in the function (area_viewclosure); the other forms,
+            # and a lambda the caller writes, are read with the place the
+            # helper calls the lambda with.
+            coarse = near == 'other' and (
+                form == 'fnlam' or (hold == 'inside' and form in ('literal', 'bound')))
+        b.line('println("done")')
     g.safe = near is not None and not coarse
     g.must = False
     g.expect = 'safe' if g.safe else 'checker'
@@ -12999,6 +13339,7 @@ OWN['viewbeside'] = area_viewbeside
 OWN['viewplaces'] = area_viewplaces
 OWN['viewlambdarun'] = area_viewlambdarun
 OWN['viewclosure'] = area_viewclosure
+OWN['viewunnamed'] = area_viewunnamed
 def area_viewlent(g):
     """A value lent out of an element of a view parameter while the
     function that lends it makes a change (#2734). The rule of the

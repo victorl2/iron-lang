@@ -1,0 +1,52 @@
+-- #2909: a function that holds a view while it runs what it is given, and a
+-- change of ANOTHER object behind a handle that has no name for the caller, or
+-- a function that leaves the captured local alone. The checker cannot tell them
+-- from the wrong ones (borrow/view_read_by_closure_*, view_read_by_shared_local_*)
+-- and says E0377 at the marked lines. A plain check accepts them: what the view
+-- reads is pinned while the function runs, and nothing stops here.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    func h0(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+val gs: shared Shop = shared Shop()
+func grow(o: shared Shop) { o.more() }
+func hg(f: func() -> Void) { gs.h0(f) }
+object Desk {
+    val shop: shared Shop
+    init(s: shared Shop) { self.shop = s }
+}
+func get(d: Desk) -> shared Shop { return d.shop }
+func top(r: func(func() -> Void) -> Void, d: Desk) {
+    r(func() { grow(d.shop) })
+}
+func top_call(r: func(func() -> Void) -> Void, d: Desk) {
+    r(func() { grow(get(d)) })
+}
+func top_param(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void, d: Desk) {
+    r(func() { q(d.shop) })
+}
+func captured(f: func() -> Void) {
+    var s = name(1)
+    val g = func() { println(s) }
+    g()
+    val b = s.bytes()
+    f()  // E0377
+    println("{b[0]}")
+}
+func main() {
+    val other = Desk(shared Shop())
+    top(hg, other)  // E0377
+    top_call(hg, other)  // E0377
+    top_param(hg, grow, other)  // E0377
+    captured(func() { println("nothing") })
+    println("{other.shop.items.len()} {gs.items.len()}")
+}

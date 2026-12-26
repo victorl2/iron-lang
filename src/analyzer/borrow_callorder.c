@@ -474,6 +474,8 @@ const char *iron_borrow_field_call(const Iron_BorrowSummaries *table, const Iron
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
     if (!mc->object || !mc->method) return NULL;
     const Iron_Type *t = ((const Iron_ExprNode *)mc->object)->resolved_type;
+    /* (Also behind a handle: `k.f(...)` with `k` a `shared` object.) */
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
     const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
     if (!od || !od->name || iron_borrow_method_decl(table, od->name, mc->method)) return NULL;
     for (int i = 0; i < od->field_count; i++) {

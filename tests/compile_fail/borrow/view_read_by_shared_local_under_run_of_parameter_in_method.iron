@@ -1,0 +1,25 @@
+-- #2909: the same in a method.
+-- Without the hint the default mode accepts, and the program stops at the
+-- pin of the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gf: func() -> Void = func() { }
+func keep(f: func() -> Void) { gf = f }
+func call0() {
+    val f = gf
+    f()
+}
+object Runner {
+    val n: Int
+    //iron:borrow
+    func go(f: func() -> Void) {
+        var s = name(1)
+        keep(func() { s = name(2) })
+        val b = s.bytes()
+        f()
+        println("{b[0]} {self.n}")
+    }
+}
+func main() {
+    var r = Runner(1)
+    r.go(call0)
+}

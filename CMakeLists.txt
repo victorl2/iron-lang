@@ -5042,6 +5042,21 @@ if(Python3_EXECUTABLE)
             ENVIRONMENT "PF_BORROW_AREAS=viewclosure;PF_BORROW_MEMCHECK=1")
     endif()
 
+    # The routes by which a change reaches a view that a function holds
+    # while it runs a function it is given, without a place the caller can
+    # name (#2909, #2910, #2911): a handle read out of a field or returned
+    # by a call, a lambda given to a helper, a holder kept and called out
+    # of storage, a local a closure captured. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewunnamed
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewunnamed 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewunnamed_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewunnamed PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewunnamed;PF_BORROW_MEMCHECK=1")
+    endif()
+
     # The same view read after a change made behind a second handle to the
     # object whose origin is not a `val` copy of the first: the result of a
     # call, a `var` that was assigned, a name bound by a tuple pattern, the
