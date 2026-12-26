@@ -450,7 +450,7 @@ Music.play(bgm)
 
 Category: [Files](#files) · raylib: `struct FilePathList`
 
-Directory listing — count + path array. Returned by `Files.list` / `Files.list_ex`; remember to `Files.unload_list(list)`. `FilePathList.count(list)` is the number of paths and `FilePathList.get(list, index)` is one of them.
+Directory listing — count + path array. Returned by `Files.list` / `Files.list_ex`; remember to `Files.unload_list(list)`. `FilePathList.count(list)` is the number of paths and `FilePathList.get(list, index)` is one of them.<!-- unreleased --> The list is `nocopy`, and a `get` or a second unload after it was unloaded stops the program.<!-- /unreleased -->
 
 
 ```iron

@@ -279,6 +279,16 @@ Raylib resources have one owner. Calls borrow them, and `unload()` ends
 their lifetime. Draw with a render target’s texture in place, then unload
 the render target after its last use.
 
+<!-- unreleased -->
+A list of paths (`Files.list`, `Files.list_ex`, `Files.load_dropped`) is
+such a resource: `Files.unload_list(list)` or `Files.unload_dropped(list)`
+ends it. It is not copied (`val b = a` is `E0286`), and a `get` or a second
+unload after that stops the program with a message; the borrow checker
+rejects it before the program runs (`E0375`). A path that `get` returned is
+a `String` of its own and stays valid. A dropped list keeps its paths when
+another drop arrives.
+<!-- /unreleased -->
+
 Two `Shader` resources are loaded at startup; each frame renders the scene
 into the `RenderTexture`, then draws that texture full screen with the
 active shader:

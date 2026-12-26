@@ -702,21 +702,108 @@ bool Iron_files_is_dropped(void) {
     return IsFileDropped();
 }
 
-/* Struct-by-value FilePathList return — raylib 6 drops the old capacity
- * field, so the Iron mirror is now just count + paths. */
-struct Iron_FilePathList Iron_files_load_dropped(void) {
-    FilePathList src = LoadDroppedFiles();
-    struct Iron_FilePathList out;
-    out.count = src.count;
-    out._paths = (void *)src.paths;
-    return out;
+/* The lists of paths a program holds (#1945).
+ *
+ * raylib frees the paths in UnloadDirectoryFiles and UnloadDroppedFiles and
+ * the program still has its FilePathList: the borrow checker rejects a use
+ * after that, and a build without it has to stop. So `_paths` is not the
+ * array but the number of an entry of this table, which the unload removes.
+ * A number is never given twice, so a list that was unloaded is told from
+ * one loaded since, whose array may lie at the same address. 0 is no list.
+ *
+ * Lists may be read and unloaded in any task: the table has a lock, and
+ * `get` copies the text before it leaves it. */
+typedef struct {
+    uintptr_t    id;
+    FilePathList files;
+    char       **pending;  /* what raylib held when a dropped list was loaded */
+} HeldPaths;
+
+static iron_mutex_t held_lock;
+static iron_once_t held_once = IRON_ONCE_INIT;
+static HeldPaths *held;
+static size_t held_count, held_capacity;
+static uintptr_t held_last_id;
+
+static void init_held_lock(void) { iron_mutex_init(&held_lock); }
+
+static void lock_held(void) {
+    iron_once(&held_once, init_held_lock);
+    iron_mutex_lock(&held_lock);
 }
 
-void Iron_files_unload_dropped(struct Iron_FilePathList list) {
-    FilePathList fl;
-    fl.count = list.count;
-    fl.paths = (char **)list._paths;
-    UnloadDroppedFiles(fl);
+/* The entry of `list`, or NULL. Call with the lock. The newest is looked at
+ * first: a program holds few lists and uses the one it just loaded. */
+static HeldPaths *find_held(const struct Iron_FilePathList *list) {
+    for (size_t i = held_count; i > 0; i--) {
+        if (held[i - 1].id == (uintptr_t)list->_paths) return &held[i - 1];
+    }
+    return NULL;
+}
+
+/* Takes over `files`. */
+static struct Iron_FilePathList hold_paths(FilePathList files, char **pending) {
+    lock_held();
+    if (held_count == held_capacity) {
+        size_t capacity = held_capacity ? held_capacity * 2 : 8;
+        HeldPaths *grown = realloc(held, capacity * sizeof(*grown));
+        if (!grown) iron_oom_abort("FilePathList");
+        held = grown;
+        held_capacity = capacity;
+    }
+    uintptr_t id = ++held_last_id;
+    held[held_count++] = (HeldPaths){.id = id, .files = files, .pending = pending};
+    iron_mutex_unlock(&held_lock);
+    return (struct Iron_FilePathList){.count = files.count, ._paths = (void *)id};
+}
+
+/* Removes the entry of `list`; its paths are the caller's to free. */
+static HeldPaths take_held(const struct Iron_FilePathList *list, const char *call) {
+    lock_held();
+    HeldPaths *entry = find_held(list);
+    if (!entry) {
+        iron_mutex_unlock(&held_lock);
+        iron_panic_unloaded_list(call);
+    }
+    HeldPaths taken = *entry;
+    *entry = held[--held_count];
+    iron_mutex_unlock(&held_lock);
+    return taken;
+}
+
+/* The dropped paths raylib returns are its own: the next drop frees them, and
+ * two calls return the same array. The program gets a copy, so that a list
+ * it holds is freed by its unload and by nothing else. */
+struct Iron_FilePathList Iron_files_load_dropped(void) {
+    FilePathList src = LoadDroppedFiles();
+    FilePathList copy = {0};
+    if (src.count > 0) {
+        copy.paths = RL_CALLOC(src.count, sizeof(char *));
+        if (!copy.paths) iron_oom_abort("Files.load_dropped");
+        for (; copy.count < src.count; copy.count++) {
+            size_t size = strlen(src.paths[copy.count]) + 1;
+            char *path = RL_CALLOC(size, 1);
+            if (!path) iron_oom_abort("Files.load_dropped");
+            memcpy(path, src.paths[copy.count], size);
+            copy.paths[copy.count] = path;
+        }
+    }
+    return hold_paths(copy, src.paths);
+}
+
+/* Ends the drop too (`Files.is_dropped` is false after it), unless raylib
+ * holds another one by now: that one is still to be loaded. The address
+ * alone does not tell, since the array of a new drop can lie where the old
+ * one was. */
+void Iron_files_unload_dropped(const struct Iron_FilePathList *list) {
+    HeldPaths taken = take_held(list, "Files.unload_dropped");
+    FilePathList now = LoadDroppedFiles();
+    bool same = now.count > 0 && now.paths == taken.pending && now.count == taken.files.count;
+    for (unsigned int i = 0; same && i < now.count; i++) {
+        same = strcmp(now.paths[i], taken.files.paths[i]) == 0;
+    }
+    if (same) UnloadDroppedFiles(now);
+    UnloadDirectoryFiles(taken.files);
 }
 
 /* FilePathList accessors (INPUT-13 iteration clause).
@@ -725,20 +812,26 @@ void Iron_files_unload_dropped(struct Iron_FilePathList list) {
  * symmetry with other namespaces.
  *
  * `get(i)` returns a copy of the i-th path, which stays valid after the
- * list is unloaded, and the empty string for an index outside the list. */
+ * list is unloaded, and the empty string for an index outside the list. On
+ * a list that was unloaded it stops the program. */
 int32_t Iron_filepathlist_count(struct Iron_FilePathList list) {
     return (int32_t)list.count;
 }
 
 Iron_String Iron_filepathlist_get(struct Iron_FilePathList list, int32_t index) {
-    if (index < 0 || (uint32_t)index >= list.count || list._paths == NULL) {
-        return iron_string_from_cstr("", 0);
+    lock_held();
+    const HeldPaths *entry = find_held(&list);
+    if (!entry) {
+        iron_mutex_unlock(&held_lock);
+        iron_panic_unloaded_list("FilePathList.get");
     }
-    const char *path = ((const char **)list._paths)[index];
-    if (!path) {
-        return iron_string_from_cstr("", 0);
+    const char *path = "";
+    if (index >= 0 && (uint32_t)index < entry->files.count && entry->files.paths[index]) {
+        path = entry->files.paths[index];
     }
-    return iron_string_from_cstr(path, strlen(path));
+    Iron_String out = iron_string_from_cstr(path, strlen(path));
+    iron_mutex_unlock(&held_lock);
+    return out;
 }
 
 /* ── 2D Drawing (Phase 63) ────────────────────────────────────────── */
@@ -7657,19 +7750,13 @@ Iron_String Iron_files_application_directory(void) {
 
 /* ══════════════════════════════════════════════════════════════════════
  * ── FILE-04: Directory listing (Plan 72-02) ──────────────────────────
- * FilePathList struct-by-value RETURN — extends Phase 62
- * Iron_files_load_dropped precedent (iron_raylib.c:534-548). The `_paths`
- * field is `void *` per iron_raylib.h:349 — match Phase 62 cast exactly
- * (`(void *)src.paths` on encode, `(char **)list._paths` on decode).
+ * FilePathList struct-by-value RETURN. The paths are held in the table
+ * above Iron_files_load_dropped, and `_paths` is the number of the entry.
  * ═══════════════════════════════════════════════════════════════════ */
 
 struct Iron_FilePathList Iron_files_list(Iron_String path) {
     const char *cpath = iron_string_cstr(&path);
-    FilePathList src = LoadDirectoryFiles(cpath);
-    struct Iron_FilePathList out;
-    out.count    = src.count;
-    out._paths   = (void *)src.paths;
-    return out;
+    return hold_paths(LoadDirectoryFiles(cpath), NULL);
 }
 
 struct Iron_FilePathList Iron_files_list_ex(Iron_String path,
@@ -7679,20 +7766,14 @@ struct Iron_FilePathList Iron_files_list_ex(Iron_String path,
     const char *cfilter = iron_string_cstr(&filter);
     /* Pitfall 7: filter must be dot-prefixed (e.g. ".png"); raylib
      * GetFileExtension-compares. Empty string => NULL => match all files. */
-    FilePathList src = LoadDirectoryFilesEx(cpath,
-                                            (cfilter && *cfilter) ? cfilter : NULL,
-                                            scan_subdirs);
-    struct Iron_FilePathList out;
-    out.count    = src.count;
-    out._paths   = (void *)src.paths;
-    return out;
+    return hold_paths(LoadDirectoryFilesEx(cpath,
+                                           (cfilter && *cfilter) ? cfilter : NULL,
+                                           scan_subdirs),
+                      NULL);
 }
 
-void Iron_files_unload_list(struct Iron_FilePathList list) {
-    FilePathList fl;
-    fl.count    = list.count;
-    fl.paths    = (char **)list._paths;
-    UnloadDirectoryFiles(fl);
+void Iron_files_unload_list(const struct Iron_FilePathList *list) {
+    UnloadDirectoryFiles(take_held(list, "Files.unload_list").files);
 }
 
 /* ══════════════════════════════════════════════════════════════════════

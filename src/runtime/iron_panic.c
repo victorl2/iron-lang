@@ -533,6 +533,33 @@ void iron_panic_no_window(const char *call) {
     abort();
 }
 
+/* A FilePathList read or unloaded after Files.unload_list or
+ * Files.unload_dropped freed its paths (#1945).
+ * JSON channel:  {"panic":"unloaded_list","call":"FilePathList.get"}
+ * Text channel:  iron: FilePathList.get on a list of paths that was unloaded
+ *                  hint: ... */
+void iron_panic_unloaded_list(const char *call) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *name = call ? call : "<unknown>";
+    if (iron_in_destructor) {
+        iron_destructor_panic("a use of a list of paths that was unloaded", name, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"unloaded_list\",\"call\":", stderr);
+        write_json_string(name);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: %s on a list of paths that was unloaded\n", name);
+        fputs("  hint: unload the list once, after its last use; "
+              "a path that get() returned stays valid\n", stderr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A FileHandle operation with a negative count, offset or size (#2209):
  * the caller could have ruled the number out, and nothing sensible stands
  * in for it (a read of -1 bytes as "" would read as the end of the file).
