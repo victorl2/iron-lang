@@ -555,6 +555,8 @@ tests/lsp/fixtures/complete_keyword_unchecked.iron | E0374 | raw-memory
 tests/perf/http_keep_alive_latency.iron | E0379 | correct-rejection
 tests/integration/operand_kept/changed_lent_nocopy_implementor_array.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_lent_nocopy_implementor_field.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_view_list_cleared.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_view_loop_variable_moved.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_nocopy_implementor.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_nocopy_implementor_object.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_nocopy_implementor_object.iron | E0377 | correct-rejection
@@ -570,6 +572,7 @@ tests/integration/type_match_lent/default_for_defer.iron | E0377 | correct-rejec
 tests/integration/type_match_lent/default_param_lambda_kinds.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_drop_part_string_reasons.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_drop_part_string_ways.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_lent_view_loop_variable_gone.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_part_string_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_part_string_tuple.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_value_receiver_behind_handle.iron | E0377 | correct-rejection

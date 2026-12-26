@@ -1376,6 +1376,18 @@ static IronLIR_ValueId lir_storage_chain_root(IronLIR_Func *fn, IronLIR_ValueId 
     return IRON_LIR_VALUE_INVALID;
 }
 
+/* `$lent_guard(place, key, round)`: the guard of a call that is lent the
+ * variable of a loop or a part of it, which moves to the element. */
+static bool lir_lent_guard_of_round(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 3 ||
+        in->call.func_ptr == IRON_LIR_VALUE_INVALID ||
+        (ptrdiff_t)in->call.func_ptr >= arrlen(fn->value_table))
+        return false;
+    IronLIR_Instr *ref = fn->value_table[in->call.func_ptr];
+    return ref && ref->kind == IRON_LIR_FUNC_REF && ref->func_ref.func_name &&
+           strcmp(ref->func_ref.func_name, "$lent_guard") == 0;
+}
+
 /* The set of LOAD ids that name storage being mutated in place: the root
  * load of a pointer-receiver chain (`&(slot.a.b)` renders through the
  * load's slot) or of a field write (`slot.a.b = v`). Forwarding such a load
@@ -1460,6 +1472,13 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
                 /* The view of a `for` variable is held at the element the
                  * variable copied (#2192), named by the second operand. */
                 chain = in->call.args[1];
+            else if (lir_lent_guard_of_round(fn, in))
+                /* What a call reads of the variable of a loop is recorded
+                 * out of the variable (`$lent_guard(place, key, round)`,
+                 * #3042): forwarded to the value stored in it, the read of
+                 * an element of a view, it was what lies in the view by
+                 * then, another element or none (#3105). */
+                chain = in->call.args[0];
             else if (in->kind == IRON_LIR_CALL && !in->call.func_decl && in->call.arg_count == 1 &&
                      in->call.func_ptr != IRON_LIR_VALUE_INVALID &&
                      (ptrdiff_t)in->call.func_ptr < arrlen(fn->value_table) &&
@@ -9482,6 +9501,17 @@ static bool loop_guard_skip(IronLIR_Func *fn, IronLIR_Instr *in) {
     return n && (strcmp(n, "$loop_guard_skip") == 0 || strcmp(n, "$loop_guard_track_next") == 0);
 }
 
+/* What names the element of a round for its keep, in the last operand, and
+ * goes with the keep (#3105): `$loop_guard_track_at(view, index, variable,
+ * round)` of a loop over a view, and `$loop_guard_track_var(array, round)`
+ * of a view made of an array in the variable. */
+static bool loop_track_names(IronLIR_Func *fn, IronLIR_Instr *in, bool views_only) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2) return false;
+    const char *n = call_callee_name(fn, in);
+    return n && (strcmp(n, "$loop_guard_track_var") == 0 ||
+                 (!views_only && strcmp(n, "$loop_guard_track_at") == 0));
+}
+
 /* A call that reads where the element of a round is, the slot in its third
  * operand, without being a part of that keep (hir_to_lir.c,
  * loop_track_start, #3042): `$lent_guard(place, key, round)` of a call that
@@ -9512,6 +9542,9 @@ static void loop_tracks_unread(IronLIR_Func *fn, LoopTrackEntry *tracks, RoundDe
                     if (strcmp(call_callee_name(fn, in), "$lent_guard") == 0 ||
                         hmgeti(read, in->call.args[1]) >= 0)
                         of = in->call.args[2];
+                } else if (loop_track_names(fn, in, true)) {
+                    /* (which loop reads the view is not known here) */
+                    of = in->call.args[in->call.arg_count - 1];
                 } else if (loop_guard_skip(fn, in) && in->call.arg_count == 3 &&
                            hmgeti(read, in->call.args[2]) >= 0) {
                     of = in->call.args[0];
@@ -9696,7 +9729,7 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                     IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
                     if (in->round_keep == id || in->round_keep == -id) continue;
                     /* (it goes, or loses its key, with the keep: below) */
-                    if (loop_guard_skip(fn, in)) continue;
+                    if (loop_guard_skip(fn, in) || loop_track_names(fn, in, false)) continue;
                     if (loop_track_read(fn, in)) {
                         if (hmgeti(made, in->call.args[0]) >= 0 || hmgeti(made, in->call.args[1]) >= 0)
                             may = true;
@@ -9756,6 +9789,9 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                         if (in->call.arg_count == 3 && hmgeti(unmade, in->call.args[2]) >= 0)
                             in->call.arg_count = 2;
                     }
+                    if (loop_track_names(fn, in, false) &&
+                        hmgeti(unmade, in->call.args[in->call.arg_count - 1]) >= 0)
+                        continue;
                     if (loop_track_read(fn, in) && hmgeti(unmade, in->call.args[2]) >= 0)
                         in->call.arg_count = 2;
                     /* Without the copy its holds are gone, and the guard
