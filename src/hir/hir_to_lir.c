@@ -583,6 +583,7 @@ typedef struct {
         int sites;
         bool open;
         bool broken;        /* an end could not be placed: the build fails at the keep */
+        bool own_copy;      /* the loop reads a copy of its array, which it keeps (LOOP_COPY_*) */
         struct ViewRoundEnd { IronLIR_Block *blk; IronLIR_Instr *after; Iron_Span span; } *pending;
     } *view_rounds;
     int view_rounds_open;             /* how many of them are being lowered */
@@ -626,6 +627,8 @@ typedef struct {
      * operation (the round of a `for` loop, the subject of a match): no
      * guard is taken there (note_lent_guard, #2390). */
     bool no_lent_guard;
+    /* The operand was read for its keep alone (keep_round_operands). */
+    bool keep_own_read;
     /* The receiver argument_lent_place is asked about is that of a method
      * of the program that is given its value (#2580). */
     bool by_value_receiver;
@@ -1552,6 +1555,7 @@ static bool type_is_lent_kind(const Iron_Type *t) {
     return type_is_table(t) || iron_type_owns_list(t) || iron_type_held_interface(t);
 }
 
+static bool round_keeps_nocopy(HIR_to_LIR_Ctx *ctx, Iron_Type *t);
 static HoldKind hold_kind(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
     if (!t) return HOLD_NONE;
     if (type_is_rc_like(t)) return HOLD_RC;
@@ -2874,6 +2878,46 @@ static bool param_converts_object(const Iron_Type *pt, const Iron_Type *at) {
 
 static bool operand_converts(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *ae, const Iron_Type *pt);
 
+static struct ViewRound *view_keep_round_of(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e);
+static HoldKind operand_hold_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e);
+
+/* Whether operand `e` is a part of the variable of a `for` loop over
+ * interface values that no other keep answers for (#3027): the variable
+ * read as one of its implementors (narrowed by `is`, the binding of an arm
+ * of a type match), or a part of it, whose type has a part that is never
+ * copied (a `StringBuilder`, a `nocopy` object, a lock).
+ *
+ * Such a value is lent where it lies and hold_kind gives it no keep: what
+ * keeps it elsewhere is the guard on its bytes. The narrowed variable has
+ * no address the guard can name (the element lies in the column of its
+ * implementor), and the round of a loop over a list of interface values
+ * answers only for an element that is assigned or released: a method that
+ * changes the element where it lies leaves the variable as it left the
+ * element (#2218, #2327). That is right for the variable and not for the
+ * callee, whose views of its parameter go on pointing into the buffer the
+ * builder or the list had. So the call keeps what the value owns, from the
+ * bytes it is given ($lent_pin), as it does for a value that owns only
+ * lists: the buffer pinned, so that what moves or frees it under the call
+ * stops the program.
+ *
+ * The same for a part that is an interface value: what keeps it elsewhere
+ * is the hold of its place, which needs the address the narrowed variable
+ * does not have.
+ *
+ * Not in the round of a loop over an array of fixed size or a bounded
+ * vector, whose own copy has every buffer pinned (LOOP_COPY_PINS). */
+static bool operand_kept_in_round(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    if (!e || !e->type || ctx->view_rounds_open == 0 || !iron_hir_expr_is_place(e)) return false;
+    const Iron_Type *v = e->type->kind == IRON_TYPE_NULLABLE ? e->type->nullable.inner : e->type;
+    if (v && v->kind == IRON_TYPE_INTERFACE) {
+        if (operand_hold_kind(ctx, e) != HOLD_NONE || !type_needs_drop(e->type, ctx->program)) return false;
+    } else if (hold_kind(ctx, e->type) != HOLD_NONE || !round_keeps_nocopy(ctx, e->type)) {
+        return false;
+    }
+    struct ViewRound *round = view_keep_round_of(ctx, e);
+    return round && !round->own_copy;
+}
+
 static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n, int i,
                                   bool unknown_code, const bool *by_addr, bool callee_runs,
                                   const char *callee) {
@@ -2889,6 +2933,8 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     /* A value that nothing is kept of, with a part whose release runs
      * code: the bytes it lies in are guarded for the operation (#2390). */
     bool guarded = kind == HOLD_NONE && operand_lent_guarded(ctx, e) != 0;
+    bool in_round = kind == HOLD_NONE && !guarded && operand_kept_in_round(ctx, e);
+    if (in_round) kind = HOLD_LENT;
     if (kind == HOLD_NONE && !guarded) return HOLD_NO;
     /* A value that is kept by what it owns and guarded beside it (it holds
      * an interface value with an implementor that is or holds a `nocopy`
@@ -3031,7 +3077,8 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     /* (The hold of the place a view was read out of parks what is released
      * there; it does not keep the callee from reading a number written
      * there.) */
-    if (!by_copy && !beside_view && !reached && !match_subject_needs_hold(ctx, e)) return HOLD_NO;
+    if (!by_copy && !beside_view && !reached && !in_round && !match_subject_needs_hold(ctx, e))
+        return HOLD_NO;
     if (kind == HOLD_PLACE || kind == HOLD_LENT || guarded) return HOLD_YES;
     /* An object converted to an interface at the call (#2572): the callee
      * holds a parameter of the object's type whose copy is a retain, and
@@ -3141,6 +3188,11 @@ static IronLIR_ValueId note_operand_kept(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
                         av != IRON_LIR_VALUE_INVALID && ctx->current_block &&
                         !block_is_terminated(ctx->current_block) && operand_guarded_copy(ctx, ae);
     if (guarded_copy) kind = HOLD_LENT;
+    /* A part of the variable of a round that nothing else keeps (#3027). */
+    if (kind == HOLD_NONE && hold != HOLD_NO && ae && av != IRON_LIR_VALUE_INVALID &&
+        ctx->current_block && !block_is_terminated(ctx->current_block) &&
+        operand_lent_guarded(ctx, ae) == 0 && operand_kept_in_round(ctx, ae))
+        kind = HOLD_LENT;
     /* A copy whose making runs a `copy` block, or whose drop a `drop`
      * block, is not made for an operation whatever the reason it is kept
      * for: a call runs neither block (manual 6.9), and the drop of the copy
@@ -3328,6 +3380,7 @@ static IronLIR_ValueId note_operand_kept(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
         iron_lir_store(ctx->current_func, ctx->current_block, key, av, span);
         IronLIR_Instr *kept = emit_lifecycle_glue_call(ctx, "$lent_pin", key, span);
         if (!kept) return av;
+        kept->call.own_read = ctx->keep_own_read;
         TempOwned to = { key, at, false, false, false, false, NULL, true, false, false };
         arrput(*temps, to);
         bool is_guarded = false;
@@ -3638,6 +3691,129 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
         arrput(*temps, lp);
     }
     return given;
+}
+
+/* An operand kept when the call is made, and the values its indexes had
+ * where it is written. */
+typedef struct {
+    IronHIR_Expr *expr;
+    struct AskedIndexes indexes;
+} LateKeep;
+
+/* The reading of an operand that may be kept later: `on` while its
+ * computed indexes are being noted. */
+typedef struct {
+    struct AskedIndexes outer, mine;
+    bool on;
+    bool again;      /* the place can be read a second time */
+} RoundRead;
+
+/* Before operand `e` is lowered. A part of the variable of a round is read
+ * a second time when the call is made (keep_round_operands), after the
+ * later operands ran: it is the same place then, a binding and fields and
+ * elements of it, as long as every index is the value it was here
+ * (`d.tails[j]` with a `j` that a later operand changes, `d.tails[next()]`).
+ * An index that is not a literal is noted for that reading. */
+static RoundRead round_read_begin(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    RoundRead r = { .on = false, .again = false };
+    if (!operand_kept_in_round(ctx, e)) return r;
+    for (int depth = 0; e && depth < 64; depth++) {
+        if (e->kind == IRON_HIR_EXPR_IDENT) {
+            r.again = true;
+            break;
+        }
+        if (e->kind == IRON_HIR_EXPR_CAST) {
+            e = e->cast.value;
+        } else if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            e = e->field_access.object;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX && e->index.index) {
+            if (e->index.index->kind != IRON_HIR_EXPR_INT_LIT) {
+                if (r.mine.count == (int)(sizeof r.mine.expr / sizeof r.mine.expr[0])) return r;
+                r.mine.value[r.mine.count] = IRON_LIR_VALUE_INVALID;
+                r.mine.expr[r.mine.count++] = e->index.index;
+            }
+            e = e->index.array;
+        } else {
+            return r;
+        }
+    }
+    if (r.again && r.mine.count > 0) {
+        r.outer = ctx->asked_indexes;
+        ctx->asked_indexes = r.mine;
+        r.on = true;
+    }
+    return r;
+}
+
+/* After it was lowered. */
+static void round_read_end(HIR_to_LIR_Ctx *ctx, RoundRead *r) {
+    if (!r->on) return;
+    r->mine = ctx->asked_indexes;
+    ctx->asked_indexes = r->outer;
+    r->on = false;
+    for (int i = 0; i < r->mine.count; i++)
+        if (r->mine.value[i] == IRON_LIR_VALUE_INVALID || r->mine.value[i] == ASKED_INDEX_TWICE)
+            r->again = false;
+}
+
+/* An operand that is a part of the variable of a round
+ * (operand_kept_in_round, #3027) and that the callee is given the address
+ * of is read by the callee, not where it is written: a later operand that
+ * changes the element is seen by it, as it should be. What the value owns
+ * is then kept from the bytes it has when the call is made
+ * (keep_round_operands): kept before the later operands ran, it stopped
+ * `d.show(grow())`, where nothing reads what `grow` moved. Returns whether
+ * the keep of `ae` waits for the call. */
+static bool round_operand_waits(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *ae, const Iron_Type *pt, bool lent,
+                                int hold, const RoundRead *read, LateKeep **late) {
+    if (hold == HOLD_NO || !lent || !ae || !ae->type || !pt || !iron_type_equals(pt, ae->type) ||
+        operand_lent_guarded(ctx, ae) != 0 || !operand_kept_in_round(ctx, ae) ||
+        !read->again)
+        return false;
+    LateKeep keep = { ae, read->mine };
+    arrput(*late, keep);
+    return true;
+}
+
+/* The operands that waited, kept now: every operand has been evaluated and
+ * the call is next. */
+static void keep_round_operands(HIR_to_LIR_Ctx *ctx, TempOwned **temps, LateKeep **late,
+                                Iron_Span span) {
+    for (ptrdiff_t i = 0; i < arrlen(*late); i++) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) break;
+        struct AskedIndexes outer = ctx->asked_indexes;
+        ctx->asked_indexes = (*late)[i].indexes;
+        ctx->asked_indexes.replay = true;
+        IronLIR_ValueId read = lower_expr(ctx, (*late)[i].expr);
+        ctx->keep_own_read = true;
+        (void)note_operand(ctx, temps, (*late)[i].expr, read, HOLD_YES, NULL, span);
+        ctx->keep_own_read = false;
+        ctx->asked_indexes = outer;
+    }
+    arrfree(*late);
+}
+
+/* The receiver of a method that does not change it and takes it through a
+ * pointer, because it has a part that is never copied, where that receiver
+ * is a part of the variable of a round: the method is given the address of
+ * the variable, and what the value there owns is kept for the call, as it
+ * is for a parameter. */
+static void note_round_receiver(HIR_to_LIR_Ctx *ctx, TempOwned **temps, const IronHIR_Func *callee,
+                                IronHIR_Expr **ops, int n, int at, bool *by_addr, bool callee_runs,
+                                IronLIR_ValueId self_val, const RoundRead *read, LateKeep **late,
+                                Iron_Span span) {
+    IronHIR_Expr *recv = ops[at];
+    if (!callee || !callee->is_lent_receiver_method || self_val == IRON_LIR_VALUE_INVALID ||
+        !ctx->current_block || block_is_terminated(ctx->current_block) ||
+        operand_lent_guarded(ctx, recv) != 0 || !operand_kept_in_round(ctx, recv))
+        return;
+    bool saved = by_addr[at];
+    by_addr[at] = false;     /* the method cannot write its receiver */
+    int hold = operand_needs_hold(ctx, ops, n, at, false, by_addr, callee_runs);
+    by_addr[at] = saved;
+    if (hold == HOLD_NO || round_operand_waits(ctx, recv, recv->type, true, hold, read, late)) return;
+    /* (A place that is not found a second time: `self_val` is the read.) */
+    (void)note_operand(ctx, temps, recv, self_val, hold, NULL, span);
 }
 
 /* The parts of a value of type `t` that an operand is held by its place
@@ -7772,6 +7948,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         /* The lists pinned for an operand given by address while the later
          * operands run (#2008): unpinned before the call. */
         TempOwned *addr_pins = NULL;
+        LateKeep *late_keeps = NULL;   /* kept when the call is made (round_operand_waits) */
         /* A closure read from a field (`o.f(x)`, lowered as `(o.f)(x)`) is
          * evaluated before the arguments, as a method call's receiver is;
          * read off a temporary receiver it is an owned temporary released
@@ -7834,8 +8011,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
              * address of the place the argument is read from (#2781). */
             bool source = source_lent_parameter(callee_hf, i) ||
                           (indirect && iron_func_type_lends_source(ct, i));
+            RoundRead round_read = round_read_begin(ctx, expr->call.args[i]);
             av = source ? lower_source_argument(ctx, expr->call.args[i])
                         : lower_expr(ctx, expr->call.args[i]);
+            round_read_end(ctx, &round_read);
             any_source = any_source || source;
             IronLIR_ValueId source_value = av;
             bool lent = source || lent_parameter(callee_hf, i) || (indirect && iron_type_lent_part(pt));
@@ -7844,12 +8023,12 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             if (lent) hold_address_operand(ctx, &temps, &addr_pins, ops, op_count, i + 1, av, span);
             hold_pointer_operand(ctx, &temps, &addr_pins, ops, op_count, i + 1, av, span);
             ctx->operand_param_type = pt;
-            av = note_operand(ctx, &temps, expr->call.args[i], av,
-                              operand_needs_hold_for(ctx, ops, op_count, i + 1, callee_is_value, op_by_addr,
-                                                     func_runs_program_code(callee_hf),
-                                                     callee_hf && !callee_hf->is_library_decl
-                                                     ? callee_hf->name : NULL),
-                              &slot, span);
+            int hold = operand_needs_hold_for(ctx, ops, op_count, i + 1, callee_is_value, op_by_addr,
+                                              func_runs_program_code(callee_hf),
+                                              callee_hf && !callee_hf->is_library_decl
+                                              ? callee_hf->name : NULL);
+            if (round_operand_waits(ctx, expr->call.args[i], pt, lent, hold, &round_read, &late_keeps)) hold = HOLD_NO;
+            av = note_operand(ctx, &temps, expr->call.args[i], av, hold, &slot, span);
             place_handle_end(arg_temp);
             IronLIR_ValueId wrapped = coerce_to_optional(ctx, av, pt, span);
             if (lent) mark_address_argument(ctx, &by_addr_flags, expr->call.arg_count, i);
@@ -7928,6 +8107,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         }
 
         release_owned_temps(ctx, &addr_pins, span);
+        keep_round_operands(ctx, &temps, &late_keeps, span);
         IronLIR_Instr *call = iron_lir_call(ctx->current_func, ctx->current_block,
                                               func_decl, func_ptr,
                                               args, expr->call.arg_count,
@@ -9252,6 +9432,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * don't — except for the synth_self case above. */
         TempOwned *temps = NULL;
         TempOwned *addr_pins = NULL;   /* as for a function call (#2008) */
+        LateKeep *late_keeps = NULL;   /* kept when the call is made (round_operand_waits) */
         IronLIR_ValueId *args = NULL;
         /* The operands in the order they are evaluated, and which of them
          * the callee is given the address of, for the ones to keep for the
@@ -9292,6 +9473,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         }
         if (!is_static_call) {
             IronLIR_ValueId self_val = IRON_LIR_VALUE_INVALID;
+            RoundRead round_read = round_read_begin(ctx, expr->method_call.object);
             /* Module-global receiver + pointer-receiver callee (2026-07
              * remediation): for a global holding its value in place, pass
              * the SLOT so the callee mutates the static in place (lowering
@@ -9604,12 +9786,17 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                                  IRON_LIR_GEN_STACK, rt->ptr.pointee, span)->id;
                 }
             }
+            round_read_end(ctx, &round_read);
+            note_round_receiver(ctx, &temps, callee_tf, mops, mop_count, 0, mop_by_addr, method_runs,
+                                self_val, &round_read, &late_keeps, span);
             arrput(args, self_val);
         } else if (ufcs_static) {
             /* args[0] IS the receiver — skip synth_self, consume it here and
              * let the loop below start at i=1. */
             IronHIR_Expr *recv = expr->method_call.args[0];
+            RoundRead round_read = round_read_begin(ctx, recv);
             IronLIR_ValueId self_val = lower_expr(ctx, recv);
+            round_read_end(ctx, &round_read);
             /* A method that borrows its receiver through a pointer because
              * the receiver owns a `Box`, written `T.m(x)`: the receiver is
              * kept as the receiver of `x.m()` is, and the method is given
@@ -9653,6 +9840,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                                                ? callee_tf->name : NULL),
                                         NULL, span);
             }
+            note_round_receiver(ctx, &temps, callee_tf, mops, mop_count, 1, mop_by_addr, method_runs,
+                                self_val, &round_read, &late_keeps, span);
             arrput(args, self_val);
         } else if (synth_self) {
             /* The legacy stdlib ABI takes a receiver even at a type-qualified
@@ -9692,25 +9881,29 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                           iface_sig && pi > 0 &&
                           iron_params_lend_source(iface_sig->params, iface_sig->param_count,
                                                   iface_sig->resolved_return_type, pi - 1);
+            RoundRead round_read = round_read_begin(ctx, ae);
             av = source ? lower_source_argument(ctx, ae) : lower_expr(ctx, ae);
+            round_read_end(ctx, &round_read);
             m_any_source = m_any_source || source;
             IronLIR_ValueId source_value = av;
             IronLIR_ValueId slot = av;
-            if (source || (callee_tf ? lent_parameter(callee_tf, pi) :
-                iface_sig && pi > 0 && pi <= iface_sig->param_count &&
-                iron_type_lent_part(((Iron_Param *)iface_sig->params[pi - 1])->resolved_type)))
+            bool lent = source || (callee_tf ? lent_parameter(callee_tf, pi) :
+                        iface_sig && pi > 0 && pi <= iface_sig->param_count &&
+                        iron_type_lent_part(((Iron_Param *)iface_sig->params[pi - 1])->resolved_type));
+            if (lent)
                 hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, i + 1, av, span);
             hold_pointer_operand(ctx, &temps, &addr_pins, mops, mop_count, i + 1, av, span);
             ctx->operand_param_type =
                 callee_tf ? (pi < callee_tf->param_count ? callee_tf->params[pi].type : NULL)
                 : iface_sig && pi >= 1 && pi - 1 < iface_sig->param_count && iface_sig->params[pi - 1]
                   ? ((Iron_Param *)iface_sig->params[pi - 1])->resolved_type : NULL;
-            av = note_operand(ctx, &temps, ae, av,
-                              operand_needs_hold_for(ctx, mops, mop_count, i + 1, false, mop_by_addr,
-                                                     method_runs,
-                                                     callee_tf && !callee_tf->is_library_decl
-                                                     ? callee_tf->name : NULL),
-                              &slot, span);
+            int hold = operand_needs_hold_for(ctx, mops, mop_count, i + 1, false, mop_by_addr,
+                                              method_runs,
+                                              callee_tf && !callee_tf->is_library_decl
+                                              ? callee_tf->name : NULL);
+            if (round_operand_waits(ctx, ae, ctx->operand_param_type, lent, hold, &round_read, &late_keeps))
+                hold = HOLD_NO;
+            av = note_operand(ctx, &temps, ae, av, hold, &slot, span);
             place_handle_end(arg_temp);
             IronLIR_ValueId original = av;
             /* A `T?` parameter takes a T argument (or null) wrapped, as a
@@ -9726,9 +9919,6 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 av = coerce_to_optional(ctx, av,
                                         ((Iron_Param *)iface_sig->params[pi - 1])->resolved_type,
                                         span);
-            bool lent = source || (callee_tf ? lent_parameter(callee_tf, pi) :
-                        iface_sig && pi > 0 && pi <= iface_sig->param_count &&
-                        iron_type_lent_part(((Iron_Param *)iface_sig->params[pi - 1])->resolved_type));
             if (lent) {
                 mark_address_argument(ctx, &m_by_addr, total_args, pi);
                 if (av == original) av = slot;
@@ -9740,6 +9930,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         int arg_count = (int)arrlen(args);
 
         release_owned_temps(ctx, &addr_pins, span);
+        keep_round_operands(ctx, &temps, &late_keeps, span);
         IronLIR_Instr *fref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
                                                   mangled, NULL, span);
         IronLIR_Instr *call = iron_lir_call(ctx->current_func, ctx->current_block,
@@ -13934,7 +14125,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         if (!blocks && elem_type && elem_type->kind == IRON_TYPE_INTERFACE &&
             var_alloca != IRON_LIR_VALUE_INVALID && ctx->current_block &&
             !block_is_terminated(ctx->current_block)) {
-            struct ViewRound vr = { IRON_LIR_VALUE_INVALID, ctx->current_func, 0, true, false, NULL };
+            struct ViewRound vr = { IRON_LIR_VALUE_INVALID, ctx->current_func, 0, true, false, loop_keep != 0, NULL };
             arrput(ctx->view_rounds, vr);
             view_round = (int)arrlen(ctx->view_rounds);
             ctx->view_rounds_open++;

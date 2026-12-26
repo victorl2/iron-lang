@@ -11581,6 +11581,58 @@ change read freed memory; now 192 run to their end and 96 stop at the
 pin, in a default, a `--release`, a `--debug` and a `--no-optimize`
 build (`test_for_round_iface_view_matrix` runs the default build).
 
+### The variable of a loop over interface values lent to a call (#3027)
+
+`#2505` and `#2883` keep what a view points into where the round makes the
+view. A view made by a function the variable is given to is not seen
+there, and the call has to keep what it is lent. It did for the variable
+as it is (`use(x)`: the hold of the element, #2033) and for a narrowed one
+that owns only lists (`$lent_pin`, #2027), and did not where the
+implementor has a part that is never copied: `hold_kind` gives such a
+value no keep, because elsewhere it is lent where it lies and its bytes
+are guarded (`operand_lent_guarded`). The narrowed variable has no address
+that guard can name. So `match x { Dot(d) -> { use(d) } }` took nothing,
+and `val b = d.sb.bytes()` in `use`, a call that adds to the builder of
+the element, and a read of `b` read freed memory in a default build.
+
+`operand_kept_in_round` (`hir_to_lir.c`) names that case: a place in the
+variable of a round (`view_keep_round_of`), of a type `hold_kind` has no
+keep for, that is not guarded. It is then kept by what it owns, like an
+operand of `HOLD_LENT`. Not in the round of a loop over an array of fixed
+size or a bounded vector, whose own copy has every buffer pinned (#2136).
+
+**When.** The callee is given the address of the variable and reads it
+after every argument has been evaluated, so the keep is made last, right
+before the call, from the bytes there are then (`round_operand_waits`,
+`keep_round_operands`). `d.show(grow())` runs: nothing holds a view when
+`grow` moves the buffer. An operand that is converted to an interface at
+the call is copied where it is written and is kept from there. An index
+that is computed (`d.tails[j]`, `d.tails[next()]`) runs once: its value is
+noted where the operand is written, and names the same element for the
+keep (`round_read_begin`, `asked_indexes`). The receiver of a method that does not change it is kept the same way
+(`note_round_receiver`).
+
+**A part that is an interface value.** `uk(d.kid)` took nothing either,
+for the same want of an address: an interface value is held by its place
+(`HOLD_PLACE`), and `operand_hold_kind` answers `HOLD_NONE` where the
+place has none. It is kept by what it owns as well, its cell included. The
+callee is given its bytes, not an address, so the keep starts where the
+operand is written: a later argument that replaces or grows it left the
+callee with bytes that named freed memory.
+
+**What it costs.** The keep is taken out where the callee changes no place
+that is not its own (`prune_iter_pins`), and the read made for it goes
+with it (`call.own_read`).
+
+**Not a change of what is accepted.** The analyzer is not touched.
+
+Evidence: `tests/integration/for_round_iface_lent/matrix.py`, 540 programs
+under valgrind (the kind of part, how it is lent, the loop, the layout of
+the implementor, and whether the change is made under the call, by a later
+argument or not at all; and the same for a part that is an interface
+value), and nine fixtures in four builds
+(`test_for_round_iface_lent_{sb,both,tok,kid,fixtures}`).
+
 ### A loop over an array in the variable of a loop over interface values (#2857)
 
 A loop over an array of fixed size or a bounded vector reads its elements

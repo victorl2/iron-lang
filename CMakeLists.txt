@@ -2716,6 +2716,21 @@ if(NOT WIN32)
         set_tests_properties(test_for_round_iface_view_matrix PROPERTIES
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_iface_view_matrix (OK|SKIPPED)")
+        # The narrowed variable of a loop over a list of interface values,
+        # or a part of it, lent to a call (#3027): where it has a part that
+        # is never copied (a StringBuilder, a nocopy object) the call keeps
+        # what it owns, so a builder or a list that grows under a view the
+        # callee holds stops the program. 468 programs, 162 of which end in
+        # that stop, in one test for each kind of part, and the fixtures.
+        foreach(_lent_group sb both tok kid fixtures)
+            add_test(NAME test_for_round_iface_lent_${_lent_group}
+                COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/for_round_iface_lent/matrix.py
+                    $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_iface_lent_${_lent_group}
+                    -j 2 --group ${_lent_group})
+            set_tests_properties(test_for_round_iface_lent_${_lent_group} PROPERTIES
+                LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+                PASS_REGULAR_EXPRESSION "for_round_iface_lent_matrix (OK|SKIPPED)")
+        endforeach()
     endif()
     # An inner loop over an array of fixed size or a bounded vector in the
     # variable of a `for` loop over interface values reads a copy of the

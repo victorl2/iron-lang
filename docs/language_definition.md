@@ -6286,6 +6286,19 @@ compiled code", below):
   in it can be read any more: a builder or a list that is changed after
   that is not stopped, and one that is changed while another view of the
   round is still to be read is.
+- That variable read as one of its implementors (`if x is Dot`, the
+  binding of an arm of `match x`), or a part of it, given to a function or
+  a method, or the receiver of a method that does not change it: where it
+  holds a `StringBuilder`, a `nocopy` object or another part that is never
+  copied, what it owns is kept for the call, from when the arguments have
+  been evaluated until the call returns, as it is for a value that owns
+  only lists. A builder, a list, a map or a set in it that is changed in a
+  way that would move or free its buffer while the call runs stops the
+  program with the panic of its kind, also when the callee reads nothing
+  of it after the change. An argument that changes the element before the
+  call is made does not. A part that is an interface value is kept the
+  same way, from where it is written: an argument after it that changes a
+  list in it stops the program too.
 - A `Box` and a `nocopy` object are never copied either. An element that
   holds one, or an interface value one of whose implementors does, is
   kept by what it owns: a `nocopy` object like any other object, part by
