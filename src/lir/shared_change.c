@@ -86,6 +86,7 @@ typedef struct {
     Iron_TypeSeen seen;                   /* the types it was in */
     bool parts;                           /* also look for a part of type_holds_part */
     bool bytes;                           /* also look for what type_owns_bytes looks for */
+    bool tasks;                           /* look for what type_waits_at_end looks for instead */
 } GlueWalk;
 
 static GlueWalk glue_walk(IronLIR_Module *module) {
@@ -93,6 +94,7 @@ static GlueWalk glue_walk(IronLIR_Module *module) {
     w.module = module;
     w.parts = false;
     w.bytes = false;
+    w.tasks = false;
     iron_seen_init(&w.seen);
     return w;
 }
@@ -166,13 +168,16 @@ static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy) {
                 return true;
             return false;
         }
+        if (w->tasks && (strncmp(od->name, "IronTask", 8) == 0 || strcmp(od->name, "Pool") == 0 ||
+                         strcmp(od->name, "TaskGroup") == 0))
+            return true;
         if (!object_is_plain_decl(od) || t->object.elem || t->object.elem2) return true;
         if (w->parts && (od->is_nocopy || strcmp(od->name, "FileHandle") == 0)) return true;
         if (w->bytes && (strcmp(od->name, "StringBuilder") == 0 || strcmp(od->name, "FileHandle") == 0))
             return true;
         if (!w->module || !w->module->user_glue_known) return true;
         ptrdiff_t gi = shgeti(w->module->user_glue, od->name);
-        if (gi >= 0 && (w->module->user_glue[gi].value & (copy ? GLUE_COPY : GLUE_DROP))) return true;
+        if (!w->tasks && gi >= 0 && (w->module->user_glue[gi].value & (copy ? GLUE_COPY : GLUE_DROP))) return true;
         if (!iron_type_enter(&w->seen, t)) return false;
         bool runs = false;
         for (int i = 0; i < od->field_count && !runs; i++)
@@ -217,6 +222,18 @@ static bool type_owns_bytes(IronLIR_Module *module, const Iron_Type *t) {
     bool owns = glue_runs_code(&w, t, false);
     iron_seen_free(&w.seen);
     return owns;
+}
+
+/* Whether the release of a value of type `t` may wait for a task: the end of
+ * a task handle, of a `Pool` and of a `TaskGroup` it is or owns at any depth
+ * does, and what cannot be told (an interface value, a function value) may.
+ * A `drop` block that waits itself is not looked for. */
+static bool type_waits_at_end(IronLIR_Module *module, const Iron_Type *t) {
+    GlueWalk w = glue_walk(module);
+    w.tasks = true;
+    bool waits = glue_runs_code(&w, t, false);
+    iron_seen_free(&w.seen);
+    return waits;
 }
 
 bool iron_lir_only_numbers(IronLIR_Module *module, const Iron_Type *t) {
@@ -1098,6 +1115,341 @@ static IronLIR_SharedChangeEntry *shared_compute(IronLIR_Module *module, int wha
         }
     }
     return map;
+}
+
+/* ── Where a write of another task may come first unseen (#3098) ─────────── */
+
+/* What a call of a function without a body in this module does to the order
+ * of tasks: takes a lock, loads an atomic or is not known (ORDER_UNSEEN);
+ * waits for a task or a message, which the record of a lent value follows
+ * unless the sender was let on by a lock or an atomic itself
+ * (ORDER_FOLLOWED); neither (ORDER_NONE). */
+typedef enum { ORDER_NONE = 0, ORDER_FOLLOWED = 1, ORDER_UNSEEN = 2 } OrderKind;
+
+/* The code of a value that a release, a copy, a table or a text of it runs:
+ * the blocks `drop` and `copy` and the methods `hash`, `equals` and
+ * `to_string`. The function a type names is not looked for: where a value
+ * may run one, any of the module that may be ordered after another task
+ * (`values`) counts. */
+static bool name_is_code_of_values(const char *name) {
+    static const char *const ends[] = { "_drop", IRON_COPY_BLOCK_SUFFIX, "_hash", "_equals", "_to_string", NULL };
+    for (int i = 0; ends[i]; i++)
+        if (has_suffix(name, ends[i])) return true;
+    return false;
+}
+
+static bool name_starts(const char *s, const char *prefix) {
+    return strncmp(s, prefix, strlen(prefix)) == 0;
+}
+
+/* Whether a call hands a native a function value it may run. */
+static bool call_gives_function(IronLIR_Func *fn, IronLIR_Instr *in) {
+    for (int i = 0; i < in->call.arg_count; i++) {
+        const Iron_Type *t = value_type(fn, in->call.args[i]);
+        if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        if (t && t->kind == IRON_TYPE_FUNC) return true;
+    }
+    return false;
+}
+
+/* A function of the program's `extern` declarations: its code is not Iron's.
+ * A native of the standard library is a stub of the runtime, but for those
+ * of a `Pool` and of a `TaskGroup`, which concurrency.iron declares the same
+ * way. */
+static bool func_is_foreign(const IronLIR_Func *cf) {
+    return cf && cf->is_extern && !cf->is_runtime_stub &&
+           !(cf->name && (name_starts(cf->name, "iron_worker_pool_") || name_starts(cf->name, "iron_task_")));
+}
+
+/* A native that looks whether the task was asked to stop: the sleeps, the
+ * waits of the network libraries, and the two `_or_stop` of a channel. */
+static bool native_notices_cancel(const char *name) {
+    static const char *const starts[] = { "iron_task_cancelled", "time_sleep", "net", "tcp", "udp", "http",
+                                          "websocket", "mysql", NULL };
+    for (int i = 0; starts[i]; i++)
+        if (name_starts(name, starts[i])) return true;
+    return name_starts(name, "Iron_Channel_") && has_suffix(name, "_or_stop");
+}
+
+/* A native that asks tasks to stop: `cancel`, `await_within`, `all` and
+ * `race` of a TaskGroup. */
+static bool native_cancels(const char *name) {
+    return strcmp(name, "iron_task_group_cancel") == 0 || strcmp(name, "iron_task_watch_within") == 0 ||
+           strcmp(name, "iron_task_watch_all") == 0 || strcmp(name, "iron_task_watch_race") == 0;
+}
+
+static OrderKind native_order(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                              const char *name, IronLIR_Func *cf, const IronLIR_OrderTable *table) {
+    if (func_is_foreign(cf)) return ORDER_UNSEEN;
+    if (name_starts(name, "Iron_MutexGuard_"))
+        return has_suffix(name, "_lock") ? ORDER_UNSEEN : ORDER_NONE;
+    if (name_starts(name, "Iron_RWReadGuard_"))
+        return has_suffix(name, "_read") ? ORDER_UNSEEN : ORDER_NONE;
+    if (name_starts(name, "Iron_RWWriteGuard_"))
+        return has_suffix(name, "_write") ? ORDER_UNSEEN : ORDER_NONE;
+    if (name_starts(name, "atomicnative_"))
+        return has_suffix(name, "_load") || has_suffix(name, "_add") || has_suffix(name, "_swap") ||
+               has_suffix(name, "_cas") ? ORDER_UNSEEN : ORDER_NONE;
+    /* A task that notices that it was asked to stop comes after what was
+     * written before the request, and when it notices depends on how fast
+     * it is, as with an atomic: `Tasks.cancelled()`, and each wait that ends
+     * early for the request (manual 7.6). */
+    if (native_notices_cancel(name)) return table->cancels ? ORDER_UNSEEN : ORDER_FOLLOWED;
+    if (name_starts(name, "Iron_Channel_") || name_starts(name, "iron_task_") ||
+        name_starts(name, "irontask") || strcmp(name, "iron_worker_pool_close") == 0)
+        return ORDER_FOLLOWED;
+    if (call_gives_function(fn, in)) return ORDER_UNSEEN;
+    /* The dispatcher of a method of an interface: which body runs is known
+     * only when it does. */
+    const Iron_Type *recv = in->call.arg_count > 0 ? value_type(fn, in->call.args[0]) : NULL;
+    if (recv && recv->kind == IRON_TYPE_PTR) recv = recv->ptr.pointee;
+    if (recv && recv->kind == IRON_TYPE_RC) recv = recv->rc.inner;
+    if (recv && recv->kind == IRON_TYPE_NULLABLE) recv = recv->nullable.inner;
+    if (recv && recv->kind == IRON_TYPE_INTERFACE) return ORDER_UNSEEN;
+    /* The code of an element or of a key the native copies, compares or
+     * releases: a `copy` or a `drop` block, `equals` and `hash`. */
+    bool elems = name_starts(name, "Iron_List_") || name_starts(name, "Iron_SplitList_") ||
+                 name_starts(name, "__hash.");
+    if (elems) {
+        Iron_Type *t = in->call.arg_count > 0 ? value_type(fn, in->call.args[0]) : in->type;
+        if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+        if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+        if (!table->values) return ORDER_NONE;
+        if (!t || type_glue_runs_code(module, t, true) || type_glue_runs_code(module, t, false))
+            return ORDER_UNSEEN;
+        const Iron_Type *k = t->kind == IRON_TYPE_OBJECT ? t->object.elem : NULL;
+        return k && !type_is_plain_value(k) && k->kind != IRON_TYPE_ENUM ? ORDER_UNSEEN : ORDER_NONE;
+    }
+    /* Any other native of the standard library is known to take no lock of
+     * the program's and to load no atomic of its. (What the system orders,
+     * a byte on a socket or in a file another task wrote, is not followed.) */
+    return ORDER_NONE;
+}
+
+/* The function a call names: the one the call refers to, whose name in the
+ * module may differ from that of its declaration (plan_user_func_names,
+ * hir_lower.c), or the body of a function value made right there. */
+static const char *order_callee(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in) {
+    IronLIR_Instr *d = value_def(fn, in->call.func_ptr);
+    if (d && d->kind == IRON_LIR_MAKE_CLOSURE && !in->call.func_decl) return d->make_closure.lifted_func_name;
+    if (d && d->kind == IRON_LIR_FUNC_REF && d->func_ref.func_name &&
+        (!in->call.func_decl || find_func(module, d->func_ref.func_name)))
+        return d->func_ref.func_name;
+    return in->call.func_decl ? in->call.func_decl->name : NULL;
+}
+
+/* Whether the release of a value of type `t` may be ordered after another
+ * task: code of the program that is, or the end of a task. */
+static bool release_orders(IronLIR_Module *module, const Iron_Type *t, const IronLIR_OrderTable *table) {
+    return (table->values && type_glue_runs_code(module, t, false)) ||
+           (table->waits && type_waits_at_end(module, t));
+}
+
+static bool instr_orders(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                         const IronLIR_OrderTable *table) {
+    switch ((int)in->kind) {
+    case IRON_LIR_AWAIT:
+    case IRON_LIR_PARALLEL_FOR:
+        return table->waits;
+    case IRON_LIR_RC_RELEASE:
+        return release_orders(module, value_type(fn, in->rc_release.target), table);
+    case IRON_LIR_FREE:
+    case IRON_LIR_ARENA_POP:
+        return table->values;
+    case IRON_LIR_INTERP_STRING:
+        if (!table->values) return false;
+        for (int i = 0; i < in->interp_string.part_count; i++)
+            if (!type_is_plain_value(value_type(fn, in->interp_string.parts[i]))) return true;
+        return false;
+    case IRON_LIR_SLICE:
+        return table->values && type_glue_runs_code(module, in->type, true);
+    case IRON_LIR_CALL: {
+        const char *name = order_callee(module, fn, in);
+        if (!name) return true;
+        if (name[0] == '$') {
+            bool drop = strcmp(name, "$drop") == 0;
+            if (!drop && strcmp(name, "$copy") != 0) return false;
+            const Iron_Type *t = in->call.arg_count == 1 ? value_type(fn, in->call.args[0]) : NULL;
+            return drop ? release_orders(module, t, table)
+                        : table->values && type_glue_runs_code(module, t, true);
+        }
+        IronLIR_Func *cf = find_func(module, name);
+        if (!cf || cf->is_extern || cf->block_count == 0) {
+            OrderKind k = native_order(module, fn, in, name, cf, table);
+            return k == ORDER_UNSEEN || (k == ORDER_FOLLOWED && table->waits);
+        }
+        return iron_lir_shared_change_lookup(table->map, name);
+    }
+    default:
+        return false;
+    }
+}
+
+/* The hook of a type of concurrency.iron, which is in every program. */
+static bool func_is_task_hook(const IronLIR_Func *fn) {
+    return fn->name && (strcmp(fn->name, "pool_drop") == 0 || strcmp(fn->name, "taskgroup_drop") == 0);
+}
+
+/* What the program can come to of what orders its tasks. Every function of
+ * the prelude and of an imported module is in the module, called or not
+ * (lir_reach.c drops them later), so one of the standard library counts only
+ * where a function that counts names it, or as the hook of a type. */
+typedef struct {
+    struct { IronLIR_Func *key; bool value; } *in;
+    IronLIR_Func **work;
+} OrderReach;
+
+static void order_reach(IronLIR_Module *module, OrderReach *r, const char *name) {
+    IronLIR_Func *f = name ? find_func(module, name) : NULL;
+    if (!f || f->is_extern || f->block_count == 0 || hmgeti(r->in, f) >= 0) return;
+    hmput(r->in, f, true);
+    arrput(r->work, f);
+}
+
+/* Whether the program starts a task and holds something that may order one
+ * after another unseen: a lock, an atomic or a request to stop (then a wait
+ * counts as well, `waits`), or a foreign function. */
+static void program_orders_unseen(IronLIR_Module *module, IronLIR_OrderTable *table) {
+    bool tasks = false, locks = false, foreign = false, pools = false, cancels = false, notices = false;
+    OrderReach r = { NULL, NULL };
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn && fn->name &&
+            (!fn->from_stdlib || (name_is_code_of_values(fn->name) && !func_is_task_hook(fn))))
+            order_reach(module, &r, fn->name);
+    }
+    while (arrlen(r.work) > 0) {
+        IronLIR_Func *fn = arrpop(r.work);
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->kind == IRON_LIR_SPAWN || in->kind == IRON_LIR_PARALLEL_FOR) {
+                    tasks = true;
+                    order_reach(module, &r, in->kind == IRON_LIR_SPAWN ? in->spawn.lifted_func_name
+                                                                       : in->parallel_for.chunk_func_name);
+                }
+                if (in->kind == IRON_LIR_FUNC_REF) order_reach(module, &r, in->func_ref.func_name);
+                if (in->kind == IRON_LIR_MAKE_CLOSURE) order_reach(module, &r, in->make_closure.lifted_func_name);
+                const char *name = in->kind == IRON_LIR_CALL ? order_callee(module, fn, in) : NULL;
+                if (!name || name[0] == '$') continue;
+                order_reach(module, &r, name);
+                if (strcmp(name, "pool_init") == 0 || strcmp(name, "taskgroup_init") == 0) pools = true;
+                IronLIR_Func *cf = find_func(module, name);
+                if (func_is_foreign(cf)) {
+                    foreign = true;
+                    /* (one that is given a function value may run it on a
+                     * thread of its own) */
+                    if (call_gives_function(fn, in)) tasks = true;
+                } else if (native_cancels(name)) {
+                    cancels = true;
+                } else if (native_notices_cancel(name)) {
+                    notices = true;
+                } else if (name_starts(name, "atomicnative_") ||
+                           ((name_starts(name, "Iron_MutexGuard_") || name_starts(name, "Iron_RWReadGuard_") ||
+                             name_starts(name, "Iron_RWWriteGuard_")) &&
+                            native_order(module, fn, in, name, cf, table) == ORDER_UNSEEN)) {
+                    locks = true;
+                }
+            }
+        }
+    }
+    hmfree(r.in);
+    arrfree(r.work);
+    /* A library is linked into programs it does not see, and a program does
+     * not see into the libraries it is linked with. */
+    bool library = iron_lir_archive_abi();
+    for (int fi = 0; fi < module->func_count && !library; fi++)
+        library = module->funcs[fi] && module->funcs[fi]->is_library_decl;
+    /* (a request no task looks for orders nothing) */
+    table->cancels = library || (cancels && notices);
+    locks = locks || table->cancels;
+    table->any = library || (tasks && (locks || foreign));
+    table->waits = library || (tasks && locks);
+    table->values = library;
+    table->pools = library || pools;
+}
+
+IronLIR_OrderTable iron_lir_order_compute(IronLIR_Module *module) {
+    IronLIR_OrderTable table = { NULL, false, false, false, false, false };
+    if (module) program_orders_unseen(module, &table);
+    if (!table.any) return table;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0 || !fn->name) continue;
+        shput(table.map, (char *)fn->name, false);
+    }
+    bool changed = true;
+    for (int round = 0; changed && round <= module->func_count + 1; round++) {
+        changed = false;
+        for (int fi = 0; fi < module->func_count; fi++) {
+            IronLIR_Func *fn = module->funcs[fi];
+            if (fn->is_extern || fn->block_count == 0 || !fn->name) continue;
+            IronLIR_SharedChangeEntry *e = shgetp_null(table.map, fn->name);
+            if (!e || e->value) continue;
+            if (!table.pools && func_is_task_hook(fn)) continue;
+            for (int bi = 0; bi < fn->block_count && !e->value; bi++) {
+                IronLIR_Block *blk = fn->blocks[bi];
+                for (int ii = 0; ii < blk->instr_count && !e->value; ii++)
+                    if (instr_orders(module, fn, blk->instrs[ii], &table)) e->value = changed = true;
+            }
+            if (e->value && name_is_code_of_values(fn->name)) table.values = true;
+        }
+    }
+    return table;
+}
+
+static bool code_owned(IronLIR_Module *module, const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, code_owned(module, t, &start));
+    if (!t) return true;
+    if (!iron_type_enter(seen, t)) return false;
+    switch ((int)t->kind) {
+    case IRON_TYPE_INTERFACE:
+        return iron_type_lent_part(t);
+    case IRON_TYPE_NULLABLE:
+        return code_owned(module, t->nullable.inner, seen);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!t->tuple.elem_types || code_owned(module, t->tuple.elem_types[i], seen)) return true;
+        return false;
+    case IRON_TYPE_ARRAY:
+        return (t->array.is_bounded || t->array.size >= 0) && code_owned(module, t->array.elem, seen);
+    case IRON_TYPE_ENUM:
+        for (int v = 0; t->enu.decl && t->enu.variant_payload_types && v < t->enu.decl->variant_count; v++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
+            for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++) {
+                if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[v] && t->enu.payload_is_boxed[v][k])
+                    continue;
+                if (code_owned(module, t->enu.variant_payload_types[v][k], seen)) return true;
+            }
+        }
+        return false;
+    case IRON_TYPE_OBJECT: {
+        static const char *const counted[] = { "Map", "Set", "Box", "Mutex", "RWLock", "Channel", "Arena",
+                                               "StringBuilder", NULL };
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!od || !od->name || !module->user_glue_known) return true;
+        for (int i = 0; counted[i]; i++)
+            if (strcmp(od->name, counted[i]) == 0) return false;
+        if (strcmp(od->name, "FileHandle") == 0 || t->object.elem || t->object.elem2) return true;
+        ptrdiff_t gi = shgeti(module->user_glue, od->name);
+        if (od->is_nocopy || (gi >= 0 && (module->user_glue[gi].value & GLUE_DROP))) return true;
+        for (int i = 0; i < od->field_count; i++)
+            if (code_owned(module, field_type(od->fields[i]), seen)) return true;
+        return false;
+    }
+    default:
+        return false;
+    }
+}
+
+bool iron_lir_type_code_owned(IronLIR_Module *module, const Iron_Type *t) {
+    return code_owned(module, t, NULL);
+}
+
+bool iron_lir_instr_may_order(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                              const IronLIR_OrderTable *table) {
+    return table && table->any && instr_orders(module, fn, in, table);
 }
 
 /* ── What a function was lent (#2007) ────────────────────────────────────── */

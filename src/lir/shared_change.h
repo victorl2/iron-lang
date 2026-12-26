@@ -213,6 +213,41 @@ int iron_lir_hold_lent_params(IronLIR_Module *module, const Iron_Program *progra
  * the program. Needs IronLIR_Module.user_glue. */
 bool iron_lir_only_numbers(IronLIR_Module *module, const Iron_Type *t);
 
+/* ── Where a write of another task may come first unseen (#3098) ─────────
+ * What a call is lent by value shares its blocks with the place the caller
+ * keeps it in. A write of another task there stops the program where an
+ * `await`, the end of a pool or of a parallel `for`, or a message puts it
+ * before what the call reads next (iron_lent_learn). A lock and an atomic
+ * order the two as well and wait for no certain task, so a stop there would
+ * depend on which thread was faster: the call is given a copy instead
+ * (copy_lent_where_ordered in lir_optimize.c).
+ *
+ * The table says of every function with a body whether it, or anything it
+ * calls, may take a `Mutex` or an `RWLock` or load an atomic. A function
+ * value, a method of an interface and a foreign function count as one that
+ * may; so does a wait for a task or a message in a program that has a lock
+ * or an atomic, because the task waited for may have been let on by one
+ * itself. A request to stop a task (`cancel()` of a TaskGroup) counts as an
+ * atomic, and what notices one as a load of it. In a program without a task, or without a lock, an atomic and a
+ * foreign function, nothing counts: iron_lir_instr_may_order is false. A
+ * library, and a program that uses one, is taken to have them all. */
+typedef struct {
+    IronLIR_SharedChangeEntry *map;
+    bool any;      /* the program has a task, and a lock, an atomic or a foreign function */
+    bool waits;    /* it has a lock or an atomic: a wait may be let on by one */
+    bool values;   /* a `drop` or `copy` block, `hash`, `equals` or `to_string` may order */
+    bool pools;    /* it opens a Pool or a TaskGroup */
+    bool cancels;  /* it asks a task to stop and one looks: a wait that ends early counts */
+} IronLIR_OrderTable;
+IronLIR_OrderTable iron_lir_order_compute(IronLIR_Module *module);
+/* Whether a value of type `t` is or holds in its own bytes (not in the
+ * block of a list, a map or a `Box`) an object with a `drop` block or one
+ * declared `nocopy`, or a file: what such an object owns only its own code
+ * knows, and a copy of the bytes keeps none of it open. */
+bool iron_lir_type_code_owned(IronLIR_Module *module, const Iron_Type *t);
+bool iron_lir_instr_may_order(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                              const IronLIR_OrderTable *table);
+
 /* Whether a value of type `t` is or holds in its own bytes an interface
  * value: directly, in an optional, a tuple, an array of fixed size, a
  * payload or a field. `seen` is NULL at the outermost call. */

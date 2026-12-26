@@ -572,6 +572,8 @@ bool emit_type_drop_part(EmitCtx *ctx, const Iron_Type *t);
  * (IRON_LENT_HELD_PARTS_CHECK). */
 bool emit_type_drop_part_unheld(EmitCtx *ctx, const Iron_Type *t);
 bool emit_impl_lent_unkept(EmitCtx *ctx, const Iron_IfaceImpl *im);
+bool emit_type_lent_code(EmitCtx *ctx, const Iron_Type *t);
+bool emit_impl_lent_code(EmitCtx *ctx, const Iron_IfaceImpl *im);
 /* Whether a value of the type is, or holds by value, an object declared
  * `nocopy` (a `Box` aside), which there is one of: a copy of its bytes
  * that an operation reads goes stale when a method changes the object
@@ -633,10 +635,21 @@ bool emit_ensure_iface_lent_cells(EmitCtx *ctx, const Iron_Type *it);
  * the bytes at `lv`. */
 bool emit_type_lent_ranges(const Iron_Type *t);
 void emit_lent_deep_object(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl *od, const char *lv);
+void emit_split_ensure_lent_copy(EmitCtx *ctx, const Iron_Type *list_type);
 void emit_split_ensure_lent_ranges(EmitCtx *ctx, const Iron_Type *list_type);
 /* `<SplitList>_lent_ends`, emit_lent_ends_fn for such a list. */
 void emit_split_ensure_lent_ends(EmitCtx *ctx, const Iron_Type *list_type);
 void emit_lent_ranges_note(EmitCtx *ctx, const Iron_Type *t);
+/* The copy an operation is given of what a value owns (#3098), and its end:
+ * `lv` is an lvalue that holds the bytes of the value. */
+void emit_lent_copy_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool start);
+/* Whether the copy leaves a block of a value of type `t` shared, pinned and
+ * recorded as for a value that is not copied, or guards a cell it copied:
+ * the caller names the key in iron_lent_walk_key for the start and ends the
+ * record. */
+bool emit_lent_copy_shares(EmitCtx *ctx, const Iron_Type *t);
+void emit_lent_copy_object(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl *od, const char *lv,
+                           bool start);
 bool emit_lent_type_listed(EmitCtx *ctx, const Iron_Type *t);
 void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool pin,
                      bool take);
