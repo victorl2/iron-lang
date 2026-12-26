@@ -1223,14 +1223,14 @@ bool iron_type_stores_optional(const Iron_Type *t) {
     return stores_optional(t, path, 0);
 }
 
-/* Whether the bytes of a value of type `t` may include a bounded vector:
- * the type is one, or keeps one in a field, a tuple part, an optional, an
+/* Whether the bytes of a value of type `t` may include a bounded vector or
+ * an optional: the type is one, or keeps one in a field, a tuple part, an optional, an
  * element of a fixed array, an enum payload or an interface value. A
  * write of such a value may leave a vector that was there with fewer
- * elements, which ends the pointers made to its elements (#2848). Every
- * type that is not known says yes: a yes for a place that holds none
+ * elements, or an optional with no value, which ends the pointers made to
+ * the elements (#2848) and into the value (#2995). Every type that is not known says yes: a yes for a place that holds none
  * costs one load, a no would miss a write. */
-static bool stores_bounded(const Iron_Type *t, const Iron_Type **path, int depth) {
+static bool stores_emptied(const Iron_Type *t, const Iron_Type **path, int depth) {
     if (!t || depth >= 64) return true;
     for (int i = 0; i < depth; i++)
         if (path[i] == t) return false;
@@ -1239,7 +1239,6 @@ static bool stores_bounded(const Iron_Type *t, const Iron_Type **path, int depth
     switch ((int)t->kind) {
         case IRON_TYPE_BOOL:
         case IRON_TYPE_VOID:
-        case IRON_TYPE_NULL:
         case IRON_TYPE_STRING:
         case IRON_TYPE_PTR:
         case IRON_TYPE_RC:
@@ -1249,7 +1248,8 @@ static bool stores_bounded(const Iron_Type *t, const Iron_Type **path, int depth
         case IRON_TYPE_SIMD:
             return false;
         case IRON_TYPE_NULLABLE:
-            return stores_bounded(t->nullable.inner, path, depth + 1);
+        case IRON_TYPE_NULL:
+            return true;
         case IRON_TYPE_INTERFACE:
             return true;
         case IRON_TYPE_ENUM:
@@ -1263,17 +1263,17 @@ static bool stores_bounded(const Iron_Type *t, const Iron_Type **path, int depth
                 if (!ev || ev->payload_count == 0) continue;
                 if (!t->enu.variant_payload_types[v]) return true;
                 for (int k = 0; k < ev->payload_count; k++)
-                    if (stores_bounded(t->enu.variant_payload_types[v][k], path, depth + 1)) return true;
+                    if (stores_emptied(t->enu.variant_payload_types[v][k], path, depth + 1)) return true;
             }
             return false;
         case IRON_TYPE_ARRAY:
             if (t->array.is_bounded) return true;
             if (t->array.size < 0) return false;
-            return stores_bounded(t->array.elem, path, depth + 1);
+            return stores_emptied(t->array.elem, path, depth + 1);
         case IRON_TYPE_TUPLE:
             if (!t->tuple.elem_types) return true;
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (stores_bounded(t->tuple.elem_types[i], path, depth + 1)) return true;
+                if (stores_emptied(t->tuple.elem_types[i], path, depth + 1)) return true;
             return false;
         case IRON_TYPE_OBJECT: {
             Iron_ObjectDecl *od = t->object.decl;
@@ -1286,7 +1286,7 @@ static bool stores_bounded(const Iron_Type *t, const Iron_Type **path, int depth
             for (int i = 0; i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
                 Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-                if (stores_bounded(ft, path, depth + 1)) return true;
+                if (stores_emptied(ft, path, depth + 1)) return true;
             }
             return false;
         }
@@ -1295,9 +1295,9 @@ static bool stores_bounded(const Iron_Type *t, const Iron_Type **path, int depth
     }
 }
 
-bool iron_type_stores_bounded(const Iron_Type *t) {
+bool iron_type_stores_emptied(const Iron_Type *t) {
     const Iron_Type *path[64];
-    return stores_bounded(t, path, 0);
+    return stores_emptied(t, path, 0);
 }
 
 bool iron_type_stores_held_place(const Iron_Type *t) {

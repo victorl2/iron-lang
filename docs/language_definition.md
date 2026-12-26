@@ -4184,6 +4184,23 @@ argument (`E0270` otherwise), the pointer lives for that call, and so does
 a pointer a method called on the narrowed `var` takes from `self`. A `var`
 that is never assigned again and a narrowed `val` have no such limit.
 
+<!-- unreleased -->
+**A pointer into the value of a narrowed place.** A pointer made to the
+value of an optional field that a null check narrowed, or to a place inside
+the value of a narrowed optional (`val p: *Holder = b.opt`,
+`val q: *Leg = b.opt.leg`, the result of a function or a method that was
+given it and returns a pointer into it), and kept, is good for as long as
+the storage of the optional lives and the optional holds a value without a
+break. It ends when the optional is left null: `null` assigned, a `take()`,
+or what the optional lies in replaced by a value where it is null. A
+dereference after that stops the program with `stale pointer dereference`,
+also when a value was assigned again since. Another value assigned does not
+end the pointer, which reads the value that is there. A pointer made to the
+implementor that an `is` test found in a field, or to a place inside it,
+ends when the field is given any value, as the pointer a method takes from
+`self` does (below).
+<!-- /unreleased -->
+
 A variable, a field or an element of a fixed array or a bounded vector
 whose type is an interface holds a value of one of its implementors, and a
 method called on it runs on that value. A pointer the method takes from

@@ -5058,13 +5058,18 @@ static bool gencheck_instr_is_may_free(IronLIR_Func *fn, IronLIR_Instr *in,
         /* Drop-on-assignment: writing an owning slot drops the prior occupant.
          * Conservative v1 — treat every STORE / SET_FIELD / SET_INDEX as a
          * may-free barrier regardless of the destination (loses some T1 wins,
-         * stays sound; Trap-3 fixture pins correctness). */
+         * stays sound; Trap-3 fixture pins correctness). An optional of a
+         * number releases nothing, and one left null ends the pointers into
+         * its value (#2995). */
         case IRON_LIR_STORE:
-            return !gencheck_type_owns_nothing(gencheck_value_type(fn, in->store.value));
+            return iron_lir_store_replaces_emptied(fn, in) ||
+                   !gencheck_type_owns_nothing(gencheck_value_type(fn, in->store.value));
         case IRON_LIR_SET_FIELD:
-            return !gencheck_type_owns_nothing(gencheck_value_type(fn, in->field.value));
+            return iron_lir_store_replaces_emptied(fn, in) ||
+                   !gencheck_type_owns_nothing(gencheck_value_type(fn, in->field.value));
         case IRON_LIR_SET_INDEX:
-            return !gencheck_type_owns_nothing(gencheck_value_type(fn, in->index.value));
+            return iron_lir_store_replaces_emptied(fn, in) ||
+                   !gencheck_type_owns_nothing(gencheck_value_type(fn, in->index.value));
 
         case IRON_LIR_CALL: {
             /* Escape: the root flows into the callee as an argument — the
@@ -5150,7 +5155,7 @@ static bool gencheck_instr_is_may_free(IronLIR_Func *fn, IronLIR_Instr *in,
          * the one it replaces: the pointers made to its elements end
          * (#2848). */
         case IRON_LIR_PTR_STORE:
-            return iron_lir_store_replaces_bounded(fn, in);
+            return iron_lir_store_replaces_emptied(fn, in);
 
         case IRON_LIR_ADDR_OF:
         case IRON_LIR_PTR_LOAD:

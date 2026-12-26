@@ -311,6 +311,10 @@ struct IronLIR_Instr {
              * needs no look at the pins (#2336, set by
              * iron_lir_prune_stack_scopes). */
             bool        opt_private;
+            /* No instruction of the function as it is emitted takes an
+             * address in the slot or shares it: no pointer is made into
+             * it, so a store to it ends none (#2995, emit_c.c). */
+            bool        never_addressed;
             /* A var a closure writes (#210): the slot is a counted cell
              * shared with every env that captured it. emit_c renders the
              * alloca as `T *_vN_box = iron_cell_alloc(...)` with `_vN`
@@ -722,6 +726,16 @@ struct IronLIR_Instr {
              * the call. An element of a bounded vector then takes the
              * generation of its storage, without a lookup (#2848). */
             bool              for_call_arg;
+            /* The same call, and its callee leaves no optional null: the
+             * value of a narrowed optional stays while the call runs, and
+             * a pointer into it takes the generation of the storage as
+             * well (#2995). */
+            bool              value_stays;
+            /* Every use of the pointer follows it, with nothing in
+             * between that could end the value of a narrowed
+             * place it is made into: it takes the generation of the
+             * storage (#2995). */
+            bool              short_lived;
         } addr_of;
 
         /* IRON_LIR_PTR_LOAD — Phase 20 PTR-06 read half.
@@ -1357,10 +1371,11 @@ bool iron_lir_store_replaces_iface(IronLIR_Func *fn, IronLIR_Instr *in);
  * storage (#2848), and what holds for it is its generation. An
  * instruction without a position counts as made for the call. */
 bool iron_lir_addr_made_for_call(const IronLIR_Instr *addr, const IronLIR_Instr *call);
-/* Whether `in` (a STORE, SET_FIELD, SET_INDEX or PTR_STORE) may replace a
- * bounded vector where it is: the value written is of a type whose bytes may
- * include one (iron_type_stores_bounded). Such a write ends the pointers
- * made to the elements of the vector it replaces (#2848). */
-bool iron_lir_store_replaces_bounded(IronLIR_Func *fn, IronLIR_Instr *in);
+/* Whether `in` (a STORE, SET_FIELD, SET_INDEX or PTR_STORE) may leave a
+ * bounded vector with fewer elements or an optional with no value where it
+ * is: the value written is of a type whose bytes may include one
+ * (iron_type_stores_emptied). Such a write ends the pointers made to the
+ * elements that are gone (#2848) and into the value that is (#2995). */
+bool iron_lir_store_replaces_emptied(IronLIR_Func *fn, IronLIR_Instr *in);
 
 #endif /* IRON_LIR_H */

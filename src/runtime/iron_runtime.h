@@ -1370,6 +1370,15 @@ static inline void iron_payload_replaced(const void *place, size_t size) {
     if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))
         iron_payload_replaced_slow(place, size);
 }
+/* `count` values of `size` bytes change places in a `reverse()`. The middle
+ * one of an odd number stays where it is, and so do the pointers into it,
+ * as the pin of a call does (IRON_RECV_PIN_CHECK_REVERSED). */
+static inline void iron_payload_reversed(const void *base, size_t count, size_t size) {
+    if (count < 2) return;
+    size_t half = count / 2;
+    iron_payload_replaced(base, half * size);
+    iron_payload_replaced((const char *)base + (count - half) * size, half * size);
+}
 #define IRON_PAYLOAD_REPLACED(p) iron_payload_replaced((const void *)(p), sizeof(*(p)))
 /* The same for an element of a list of interface values lent by position,
  * which is known by its slot in its implementor's array (`row`). The slot
@@ -1400,7 +1409,7 @@ void     iron_payload_row_replaced_slow(const void *slot, size_t size);
  *   - where the vector is written, alone or in a value that holds it, or
  *     moved with an element of an outer vector (`remove`, `insert`,
  *     `reverse()`, `sort`), and the vector now there is too short for the
- *     slot: IRON_BVEC_WRITTEN after the write, on the bytes written;
+ *     slot: IRON_PLACE_WRITTEN after the write, on the bytes written;
  *   - with its owner, as a payload generation does.
  * An element written where it is, or moved into the slot (`remove` and
  * `insert` before it, `reverse()`, `sort`, a vector at least as long
@@ -1408,16 +1417,29 @@ void     iron_payload_row_replaced_slow(const void *slot, size_t size);
  * pointer reads the one now there. */
 uint64_t iron_bvec_elem_gen(const void *len, const void *slot, int64_t index, uint64_t owner);
 void     iron_bvec_elems_left_slow(const void *slot, size_t size);
-void     iron_bvec_written_slow(const void *place, size_t size);
+void     iron_place_written_slow(const void *place, size_t size);
+/* A pointer into the value of an optional place that a null check narrowed
+ * (`val p: *Holder = b.opt`, `val q: *El = b.opt.e`, #2995). The place
+ * outlives the value: `b.opt = null` leaves the bytes of no value. So the
+ * pointer carries a generation kept in the same table, by the address of
+ * the flag that says whether the optional holds a value, which is live
+ * exactly while the storage is and the place has held a value all along,
+ * the rule of the pin of a call (iron_opt_pin). It ends after a write that
+ * leaves the flag clear (IRON_PLACE_WRITTEN), with the slot of a bounded
+ * vector the place lies in (IRON_BVEC_ELEMS_LEFT), and with its owner. A
+ * place that is given another value leaves it: the pointer reads the value
+ * now there, as for a place that is not optional. A place that holds no
+ * value when the pointer is made gives 0, which no check accepts. */
+uint64_t iron_opt_value_gen(const void *flag, uint64_t owner);
 #define IRON_BVEC_ELEMS_LEFT(p, size)                                               \
     do {                                                                            \
         if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))    \
             iron_bvec_elems_left_slow((const void *)(p), (size_t)(size));           \
     } while (0)
-#define IRON_BVEC_WRITTEN(p, size)                                                  \
+#define IRON_PLACE_WRITTEN(p, size)                                                  \
     do {                                                                            \
         if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))    \
-            iron_bvec_written_slow((const void *)(p), (size_t)(size));              \
+            iron_place_written_slow((const void *)(p), (size_t)(size));              \
     } while (0)
 
 /* Receiver pins: a method running on a value reached through a heap or
