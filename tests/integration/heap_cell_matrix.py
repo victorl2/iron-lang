@@ -23,8 +23,8 @@ all; and `free` gave an arena's memory to free().
 
 Each cell is a function of a program, chosen by its argument, that is
 built in the default mode, with --release and with --no-optimize: exactly
-the stop of the table, and in the default build, under valgrind, no invalid
-access and no uninitialised read. An element, a loop or an argument of a heap list, any
+the stop of the table, with its place in the program, and in the default
+build, under valgrind, no invalid access and no uninitialised read. An element, a loop or an argument of a heap list, any
 read of a heap String, enum, tuple, optional or fixed array, and most uses
 of a heap interface value do not build yet (#2393, #2939): the matrix has
 the rows that do.
@@ -261,6 +261,8 @@ def main():
                 why = f'does not run to its end (exit {r.returncode})'
             elif stop is not None and stop not in r.stderr:
                 why = f'no stop "{stop.strip()}"'
+            elif '<unknown>' in r.stderr:
+                why = 'the stop does not name its place'
             elif printed is not None and r.stdout != printed:
                 why = f'printed {r.stdout!r}, expected {printed!r}'
             return why and f'{flavor} {name}: {why}\n{r.stderr[:600]}'

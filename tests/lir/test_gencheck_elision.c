@@ -594,7 +594,8 @@ static void run_barrier_case(BarrierKind which) {
         iron_lir_free(fn, entry, ha->id, sp());
         break;
     case BAR_RC_RELEASE:
-        iron_lir_rc_release(fn, entry, ha->id, sp());
+        /* (of another value: a use of the handle would be a check itself) */
+        iron_lir_rc_release(fn, entry, seed->id, sp());
         break;
     case BAR_HEAP_ALLOC: {
         IronLIR_Instr *s2 = iron_lir_const_int(fn, entry, 9, int_type, sp());

@@ -4787,6 +4787,11 @@ static IronLIR_Instr *gencheck_new(IronLIR_Func *fn, IronLIR_Instr *at,
     gc->type                = NULL;
     gc->id                  = IRON_LIR_VALUE_INVALID;
     gc->span                = at->span;
+    /* The store of an inlined call's argument has no position of its own:
+     * the stop names the read of the handle, which is the call. */
+    if (!gc->span.filename && ptr != IRON_LIR_VALUE_INVALID &&
+        (ptrdiff_t)ptr < arrlen(fn->value_table) && fn->value_table[ptr])
+        gc->span = fn->value_table[ptr]->span;
     gc->gencheck.ptr        = ptr;
     gc->gencheck.root_alloc = canonicalize_root(fn, ptr);
     gc->gencheck.gen_source = gen;
