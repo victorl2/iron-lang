@@ -8041,7 +8041,11 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   stops the program when a method that may change its receiver is
   running on an interface value kept in one of the elements, as an
   assignment of that value does: the method would go on with another
-  element.
+  element.<!-- unreleased --> A list of interface values stops in the same way while one of its
+  elements is given to a `var` parameter, to a pointer parameter or to a
+  method that changes it, from the moment the operand is evaluated until
+  the call returns, also when a library made the call; a `for` loop over
+  the list and an arm that reads an element do not stop it.<!-- /unreleased -->
 
 **A type match on a place whose value cannot be copied.** The subject of
 a type match that is not a local variable is a field, an element or a

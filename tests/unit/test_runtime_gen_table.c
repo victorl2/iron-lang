@@ -202,6 +202,22 @@ void test_list_pins(void) {
     iron_list_unpin(buf, g1);
     TEST_ASSERT_FALSE(iron_list_is_pinned(buf));
     TEST_ASSERT_FALSE(iron_gen_live(g1));
+    /* The pin of an element lent by its position is a pin of the list, and
+     * counts apart from the others of the same list (#2884). */
+    iron_list_iter_pin(buf);
+    TEST_ASSERT_FALSE(iron_list_row_is_lent(buf));
+    uint64_t r1 = iron_list_row_pin(buf);
+    iron_list_row_hold(buf);
+    TEST_ASSERT_TRUE(iron_gen_live(r1));
+    TEST_ASSERT_TRUE(iron_list_row_is_lent(buf));
+    iron_list_row_unpin(buf, r1);
+    TEST_ASSERT_FALSE(iron_gen_live(r1));
+    TEST_ASSERT_TRUE(iron_list_row_is_lent(buf));
+    iron_list_row_unhold(buf);
+    TEST_ASSERT_FALSE(iron_list_row_is_lent(buf));
+    TEST_ASSERT_TRUE(iron_list_is_pinned(buf));
+    iron_list_iter_unpin(buf);
+    TEST_ASSERT_FALSE(iron_list_is_pinned(buf));
     uint64_t g3 = iron_list_pin(NULL);               /* a stack array: no pin, a generation */
     TEST_ASSERT_TRUE(iron_gen_live(g3));
     iron_list_unpin(NULL, g3);

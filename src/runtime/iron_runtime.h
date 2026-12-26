@@ -130,6 +130,21 @@ static inline bool iron_row_find(const void *place, IronRowRef *out) {
 extern _Atomic uint64_t iron_list_pin_count;
 uint64_t iron_list_pin(const void *buf);
 void     iron_list_unpin(const void *buf, uint64_t gen);
+/* The same pin for an element of a list of interface values that a call is
+ * given by its position (IronIfaceRow), as a `var` argument or as the
+ * receiver of a method that changes it. The list keeps its elements by
+ * implementor and an index of their order, and the position names whatever
+ * the order has there: a reverse() moves no element and frees nothing, but
+ * it gives the position to another element. So it stops under this pin
+ * (IRON_LIST_ROW_CHECK), and under no other: a `for` loop over the list
+ * goes on with the order as it is (#2884). `buf` is the registry of the
+ * list's buffers, the same in a library and in the program that links it,
+ * so either sees what the other lends. */
+uint64_t iron_list_row_pin(const void *buf);
+void     iron_list_row_unpin(const void *buf, uint64_t gen);
+void     iron_list_row_hold(const void *buf);      /* while the later operands of the call run */
+void     iron_list_row_unhold(const void *buf);
+bool     iron_list_row_is_lent(const void *buf);
 void     iron_list_iter_pin(const void *buf);     /* a for loop over the list (#734) */
 void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
@@ -395,6 +410,15 @@ void     iron_glue_changed_panic(void);
         const void *_pc = (const void *)(p);                                        \
         if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
             iron_list_is_pinned_hard(_pc))                                          \
+            iron_list_pinned_panic(_pc);                                            \
+    } while (0)
+/* For the reverse() of a list of interface values: stopped only while an
+ * element is lent by its position (iron_list_row_pin). */
+#define IRON_LIST_ROW_CHECK(p)                                                      \
+    do {                                                                            \
+        const void *_pc = (const void *)(p);                                        \
+        if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
+            iron_list_row_is_lent(_pc))                                             \
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
 /* And for `pop()` and `remove(i)`, which hand the `size` bytes at `place`

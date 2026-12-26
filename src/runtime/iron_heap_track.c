@@ -219,13 +219,15 @@ _Atomic uint64_t iron_list_pin_count;
 static atomic_flag s_pin_lock = ATOMIC_FLAG_INIT;
 /* kind 0 list, 1 receiver, 2 the row of a receiver, 3 an interface value
  * used as one of its implementors */
-static struct { const void *buf; uint64_t count; int kind; } *s_pins;
+/* `rows`: how many of the `count` pins of a list are of an element lent by
+ * its position (iron_list_row_pin, #2884) */
+static struct { const void *buf; uint64_t count, rows; int kind; } *s_pins;
 static size_t s_npins, s_pincap;
 
 static void pin_lock(void)   { while (atomic_flag_test_and_set_explicit(&s_pin_lock, memory_order_acquire)) { } }
 static void pin_unlock(void) { atomic_flag_clear_explicit(&s_pin_lock, memory_order_release); }
 
-static void addr_pin(const void *buf, int kind) {
+static void addr_pin_rows(const void *buf, int kind, uint64_t rows) {
     pin_lock();
     size_t i = 0;
     while (i < s_npins && !(s_pins[i].buf == buf && s_pins[i].kind == kind)) i++;
@@ -239,24 +241,31 @@ static void addr_pin(const void *buf, int kind) {
         }
         s_pins[s_npins].buf = buf;
         s_pins[s_npins].count = 0;
+        s_pins[s_npins].rows = 0;
         s_pins[s_npins].kind = kind;
         s_npins++;
     }
     s_pins[i].count++;
+    s_pins[i].rows += rows;
     atomic_fetch_add_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
     pin_unlock();
 }
 
-static void addr_unpin(const void *buf, int kind) {
+static void addr_pin(const void *buf, int kind) { addr_pin_rows(buf, kind, 0); }
+
+static void addr_unpin_rows(const void *buf, int kind, uint64_t rows) {
     pin_lock();
     for (size_t i = 0; i < s_npins; i++) {
         if (s_pins[i].buf != buf || s_pins[i].kind != kind) continue;
+        s_pins[i].rows -= rows;
         if (--s_pins[i].count == 0) s_pins[i] = s_pins[--s_npins];
         atomic_fetch_sub_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
         break;
     }
     pin_unlock();
 }
+
+static void addr_unpin(const void *buf, int kind) { addr_unpin_rows(buf, kind, 0); }
 
 /* Whether the last pinned interface value a check of this thread found
  * was one a call uses as an implementor (kind 3), for the text of the
@@ -515,6 +524,28 @@ uint64_t iron_list_pin(const void *buf) {
 void iron_list_unpin(const void *buf, uint64_t gen) {
     (void)iron_gen_end(gen);
     if (buf) addr_unpin(buf, 0);
+}
+
+uint64_t iron_list_row_pin(const void *buf) {
+    if (buf) addr_pin_rows(buf, 0, 1);
+    return iron_gen_new(false);
+}
+
+void iron_list_row_unpin(const void *buf, uint64_t gen) {
+    (void)iron_gen_end(gen);
+    if (buf) addr_unpin_rows(buf, 0, 1);
+}
+
+void iron_list_row_hold(const void *buf) { if (buf) addr_pin_rows(buf, 0, 1); }
+void iron_list_row_unhold(const void *buf) { if (buf) addr_unpin_rows(buf, 0, 1); }
+
+bool iron_list_row_is_lent(const void *buf) {
+    bool lent = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !lent; i++)
+        lent = s_pins[i].buf == buf && s_pins[i].kind == 0 && s_pins[i].rows > 0;
+    pin_unlock();
+    return lent;
 }
 
 /* ── The pin of an element lent by value (#2310) ─────────────────────────
