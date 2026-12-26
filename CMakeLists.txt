@@ -2196,6 +2196,18 @@ if(NOT WIN32)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "index_operand_matrix (OK|SKIPPED)")
     endif()
+    # A handle read with `get` or `get_unchecked` of a list of handles
+    # (#2549): every use of it, on every way to the list, leaves the count
+    # of the list as it was. One program in five here; the whole matrix
+    # (matrix.py without --stride) when the lowering of `get` changes.
+    if(NOT WIN32)
+        add_test(NAME test_list_get_handle_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/list_get_handle/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/list_get_handle_matrix -j 4 --stride 5)
+        set_tests_properties(test_list_get_handle_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "list_get_handle_matrix OK")
+    endif()
     # An optional place left null under a call that was given the address
     # of its value (#2336): the program stops, under valgrind.
     if(NOT WIN32)
