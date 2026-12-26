@@ -577,3 +577,4 @@ tests/integration/operand_kept/stopped_lent_written_by_later_operand.iron | E037
 tests/integration/operand_kept/stopped_lent_written_by_parallel_turn.iron | E0380 | correct-rejection
 tests/integration/operand_kept/stopped_lent_written_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_written_interface_value.iron | E0377 | correct-rejection
+tests/raylib/nowindow/unloaded_paths.iron | E0375 | correct-rejection

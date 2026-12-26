@@ -955,9 +955,9 @@ nocopy object Music {
     val _ctxData: Int
 }
 
--- File path list — raylib 6 drops the old `capacity` field. `_paths` stays
--- an opaque `char **`. (TYPE-30)
-object FilePathList {
+-- File path list — raylib 6 drops the old `capacity` field. `_paths` is
+-- the number the binding gave the list, not an address. (TYPE-30)
+nocopy object FilePathList {
     val count: UInt32
     val _paths: Int
 }
@@ -2341,15 +2341,15 @@ patch object Gestures {
 -- Dropped files land in an internal raylib queue. `is_dropped` is
 -- true once after any drop event and stays true until the next
 -- load/unload cycle. `load_dropped` returns a FilePathList the user
--- must pass to `unload_dropped` when done (Iron-side value-type,
--- but the backing paths array is owned by raylib's internal heap).
+-- must pass to `unload_dropped` when done. The list has its own copy of
+-- the paths: a later drop does not change it.
 //iron:caps io
 patch object Files {
     //iron:summary main-thread
     readonly func is_dropped() -> Bool {}
     //iron:summary main-thread
     readonly func load_dropped() -> FilePathList {}
-    //iron:summary main-thread
+    //iron:summary main-thread, consumes(list)
     readonly func unload_dropped(list: FilePathList) {}
     readonly func load_data(path: String) -> [UInt8] {}
     readonly func save_data(path: String, data: [UInt8]) -> Bool {}
@@ -2381,6 +2381,7 @@ patch object Files {
     readonly func make_directory(path: String) -> Int32 {}
     readonly func list(path: String) -> FilePathList {}
     readonly func list_ex(path: String, filter: String, scan_subdirs: Bool) -> FilePathList {}
+    //iron:summary consumes(list)
     readonly func unload_list(list: FilePathList) {}
     //iron:caps none
     readonly func compress(data: [UInt8]) -> [UInt8] {}
@@ -2415,11 +2416,8 @@ patch object Files {
 -- `get(i)` bounds-checks against `count` on the C side and returns
 -- an empty string for out-of-range indices.
 --
--- Receiver is declared as an explicit first parameter (the same pattern
--- used by Timer.done / Timer.update / Timer.reset in stdlib/time.iron).
--- Without the explicit receiver, the Iron stub would have zero params
--- while the C shim takes `struct Iron_FilePathList list` — a hard clang
--- error at any call site. Phase 72-03 residual D7.
+-- After `unload_list` or `unload_dropped` the paths are freed: `get` and a
+-- second unload stop the program, and the borrow checker rejects them.
 //iron:caps none
 patch object FilePathList {
     readonly func count() -> Int32 {}
@@ -3544,7 +3542,7 @@ patch object Shader {
 
 -- FILE-04: Directory listing (3 entries — extends Phase 62 FilePathList type)
 -- list / list_ex return FilePathList by value (struct-by-value RETURN, Phase 62 precedent).
--- unload_list is EXPLICIT — FilePathList has interior pointers; no auto-free.
+-- unload_list is EXPLICIT and consumes the list; no auto-free.
 -- Iterate via existing Phase 62 accessors: FilePathList.count(list), FilePathList.get(list, i).
 -- Pitfall 7: list_ex filter must be dot-prefixed (e.g. ".png"); empty string matches all.
 
