@@ -2373,6 +2373,42 @@ Iron_FatPtr iron_heap_alloc_aligned(const char *site_file, int site_line, size_t
     return (Iron_FatPtr){user, IRON_ATOMIC_U64_LOAD_ACQUIRE(hdr->gen)};
 }
 
+/* `free` of a cell whose generation is not live: it was freed before, or
+ * its arena was reset. */
+static _Noreturn void heap_free_stale(Iron_FatPtr fp, const char *free_file, int free_line) {
+    if (fp.gen & IRON_GEN_ARENA_BIT) iron_panic_stale_gen(free_file, free_line, fp.gen);
+#ifdef IRON_DEBUG_ALLOCATOR
+    /* DBG-04: a second free. The header (and the first free-site it
+     * holds) is only read while the block is still quarantined, i.e.
+     * still ours; otherwise the first site is unknown. */
+    IronAllocHdr *hdr = ((IronAllocHdr *)fp.addr) - 1;
+    bool held = iron_debug_quarantine_holds(hdr);
+    iron_panic_double_free(held ? hdr->free_site_file : NULL,
+                           held ? (int)hdr->free_site_line : 0,
+                           free_file, free_line, held ? hdr : NULL);
+#else
+    iron_panic_stale_pointer(free_file ? free_file : "<iron_heap_free>", free_line, NULL);
+#endif
+}
+
+/* A cell of an arena is never given to free(): its generation is the one
+ * of the arena's segment and its memory a part of the arena's block, which
+ * `free` ended and gave back (#2980). */
+static inline void heap_free_not_in_arena(Iron_FatPtr fp, const char *free_file, int free_line) {
+    if (fp.gen & IRON_GEN_ARENA_BIT) {
+        if (!iron_gen_live(fp.gen)) heap_free_stale(fp, free_file, free_line);
+        iron_panic_free_in_arena(free_file, free_line);
+    }
+}
+
+void iron_heap_free_check(Iron_FatPtr fp, const char *free_file, int free_line) {
+    if (!fp.addr) return;
+    heap_free_not_in_arena(fp, free_file, free_line);
+    if (!iron_gen_live(fp.gen)) heap_free_stale(fp, free_file, free_line);
+    if (atomic_load_explicit(&iron_gen_pin_count, memory_order_relaxed) && gen_is_pinned(fp.gen))
+        iron_panic_receiver_pinned(fp.gen);
+}
+
 #ifdef IRON_DEBUG_ALLOCATOR
 
 /* Phase 31 DBG-01/03/04: debug-gated free with explicit free-site.
@@ -2386,18 +2422,10 @@ Iron_FatPtr iron_heap_alloc_aligned(const char *site_file, int site_line, size_t
  *                     poison the payload 0xDD (DBG-01), bump gen, free. */
 void iron_heap_free_dbg(Iron_FatPtr fp, const char *free_file, int free_line) {
     if (!fp.addr) return;
+    heap_free_not_in_arena(fp, free_file, free_line);
     IronAllocHdr *hdr = ((IronAllocHdr *)fp.addr) - 1;
 
-    if (!iron_gen_end(fp.gen)) {
-        /* DBG-04: a second free. The header (and the first free-site it
-         * holds) is only read while the block is still quarantined, i.e.
-         * still ours; otherwise the first site is unknown. */
-        bool held = iron_debug_quarantine_holds(hdr);
-        iron_panic_double_free(held ? hdr->free_site_file : NULL,
-                               held ? (int)hdr->free_site_line : 0,
-                               free_file, free_line, held ? hdr : NULL);
-        /* noreturn */
-    }
+    if (!iron_gen_end(fp.gen)) heap_free_stale(fp, free_file, free_line);
 
     /* DBG-04: record THIS free-site so a later double free can name it. */
     hdr->free_site_file = free_file;
@@ -2421,17 +2449,17 @@ void iron_heap_free(Iron_FatPtr fp) {
     iron_heap_free_dbg(fp, NULL, 0);
 }
 
-#else /* !IRON_DEBUG_ALLOCATOR — release path (unchanged from Phase 19) */
+#else /* !IRON_DEBUG_ALLOCATOR: no registry, no poison; the free-site only
+       * names the statement in the message of a stop */
 
-void iron_heap_free(Iron_FatPtr fp) {
+void iron_heap_free_dbg(Iron_FatPtr fp, const char *free_file, int free_line) {
     if (!fp.addr) return;
+    heap_free_not_in_arena(fp, free_file, free_line);
     IronAllocHdr *hdr = ((IronAllocHdr *)fp.addr) - 1;
 
     /* Double-free / stale-fp validation through the generation table: the
      * block itself is not read unless its generation is still live (#413). */
-    if (!iron_gen_end(fp.gen)) {
-        iron_panic_stale_pointer("<iron_heap_free>", 0, NULL);
-    }
+    if (!iron_gen_end(fp.gen)) heap_free_stale(fp, free_file, free_line);
 
     /* Phase 31 DBG-07 (Plan 31-03): release-build opt-in leak check — unlink
      * this allocation from the side-table (keyed by the user pointer fp.addr,
@@ -2441,15 +2469,9 @@ void iron_heap_free(Iron_FatPtr fp) {
     iron_payload_free(hdr, hdr->size);
 }
 
-/* Release-build iron_heap_free_dbg: thin wrapper. Codegen always emits
- * iron_heap_free_dbg(fp, __FILE__, __LINE__) so the generated C call site is
- * identical across build modes; in release the free-site is ignored and the
- * plain generation-checked free runs (no registry, no poison, generic
- * stale-pointer panic on double-free). */
-void iron_heap_free_dbg(Iron_FatPtr fp, const char *free_file, int free_line) {
-    (void)free_file;
-    (void)free_line;
-    iron_heap_free(fp);
+/* iron_heap_free for the runtime's own callers, which have no free-site. */
+void iron_heap_free(Iron_FatPtr fp) {
+    iron_heap_free_dbg(fp, NULL, 0);
 }
 
 #endif /* IRON_DEBUG_ALLOCATOR */

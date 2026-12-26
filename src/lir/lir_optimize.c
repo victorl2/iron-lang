@@ -4647,6 +4647,58 @@ static bool gencheck_is_arena_handle(IronLIR_Func *fn, IronLIR_ValueId v) {
     return any;
 }
 
+/* Whether `slot` is the slot of a heap or arena binding: typed as a checked
+ * pointer, while its loads have the type of the value (`load_type`). It
+ * holds the handle (emit_slot_is_heap_handle). */
+static bool gencheck_slot_is_handle(IronLIR_Func *fn, IronLIR_ValueId slot, const Iron_Type *load_type) {
+    if (slot == IRON_LIR_VALUE_INVALID || (ptrdiff_t)slot >= arrlen(fn->value_table)) return false;
+    IronLIR_Instr *a = fn->value_table[slot];
+    if (!a || a->kind != IRON_LIR_ALLOCA) return false;
+    Iron_Type *at = a->alloca.alloc_type;
+    return at && at->kind == IRON_TYPE_PTR && !at->ptr.is_unchecked && at->ptr.pointee &&
+           load_type && load_type->kind != IRON_TYPE_PTR && iron_type_equals(at->ptr.pointee, load_type);
+}
+
+/* Whether `v` is the handle of a heap or arena binding, and what its check
+ * asks. A slot that is given both a heap and an arena cell
+ * (`var k = heap T(); k = heap(in: a) T()`) says neither, and the check
+ * reads it off the generation. */
+static bool gencheck_handle_source(IronLIR_Func *fn, IronLIR_ValueId v, IronLIR_GenSource *out) {
+    if (gencheck_is_heap_handle(fn, v)) { *out = IRON_LIR_GEN_HEAP; return true; }
+    if (gencheck_is_arena_handle(fn, v)) { *out = IRON_LIR_GEN_ARENA; return true; }
+    if (v == IRON_LIR_VALUE_INVALID || (ptrdiff_t)v >= arrlen(fn->value_table)) return false;
+    IronLIR_Instr *d = fn->value_table[v];
+    if (!d || d->kind != IRON_LIR_LOAD || !gencheck_slot_is_handle(fn, d->load.ptr, d->type)) return false;
+    *out = IRON_LIR_GEN_ANY;
+    return true;
+}
+
+/* Whether `in` only passes the handle `v` on, or checks it itself; every
+ * other instruction given a handle reads the cell. */
+static bool gencheck_keeps_handle(IronLIR_Func *fn, const IronLIR_Instr *in, IronLIR_ValueId v) {
+    switch ((int)in->kind) {
+    case IRON_LIR_FREE:            /* iron_heap_free_check, iron_heap_free_dbg */
+    case IRON_LIR_GENCHECK:
+    case IRON_LIR_ADDR_OF:         /* the pointer has the generation of the cell */
+    case IRON_LIR_MAKE_CLOSURE:    /* captured as the handle */
+    case IRON_LIR_SPAWN:
+    case IRON_LIR_PARALLEL_FOR:
+    case IRON_LIR_PHI:
+    case IRON_LIR_CALL:            /* by parameter, lower_genchecks */
+    case IRON_LIR_PTR_LOAD:        /* gencheck_deref_needs_check */
+    case IRON_LIR_PTR_STORE:
+        return true;
+    case IRON_LIR_STORE:
+        return v == in->store.ptr || gencheck_slot_is_handle(fn, in->store.ptr, fn->value_table[v]->type);
+    case IRON_LIR_GET_FIELD:
+        return true;
+    case IRON_LIR_SET_FIELD:
+        return v == in->field.object;
+    default:
+        return false;
+    }
+}
+
 /* The type of value `v` in fn: its producer's type, or a parameter's. */
 static Iron_Type *gencheck_value_type(IronLIR_Func *fn, IronLIR_ValueId v) {
     if (v == IRON_LIR_VALUE_INVALID) return NULL;
@@ -4680,21 +4732,12 @@ static IronLIR_GenSource gencheck_source_of(IronLIR_Func *fn, IronLIR_ValueId v)
 static bool gencheck_deref_needs_check(IronLIR_Func *fn, IronLIR_Instr *in,
                                        IronLIR_ValueId *out_ptr,
                                        IronLIR_GenSource *out_gen) {
-    /* Field access through a heap handle: after `free h`, h.f reads freed
-     * memory (it used to run to completion). */
+    /* Field access through a heap or arena handle: after `free h`, h.f
+     * reads freed memory, and after `a.reset()` (or a restore to a mark
+     * taken before the allocation) reclaimed arena memory (manual 6.6). */
     if ((in->kind == IRON_LIR_GET_FIELD || in->kind == IRON_LIR_SET_FIELD) &&
-        gencheck_is_heap_handle(fn, in->field.object)) {
+        gencheck_handle_source(fn, in->field.object, out_gen)) {
         *out_ptr = in->field.object;
-        *out_gen = IRON_LIR_GEN_HEAP;
-        return true;
-    }
-    /* The same through an arena handle: after `a.reset()` (or a restore to
-     * a mark taken before the allocation) h.f read reclaimed arena memory
-     * instead of failing with the stale pointer error of manual 6.6. */
-    if ((in->kind == IRON_LIR_GET_FIELD || in->kind == IRON_LIR_SET_FIELD) &&
-        gencheck_is_arena_handle(fn, in->field.object)) {
-        *out_ptr = in->field.object;
-        *out_gen = IRON_LIR_GEN_ARENA;
         return true;
     }
     switch ((int)(in->kind)) {
@@ -4702,6 +4745,8 @@ static bool gencheck_deref_needs_check(IronLIR_Func *fn, IronLIR_Instr *in,
     case IRON_LIR_PTR_STORE: {
         /* Every load or store through a pointer except an unchecked one. */
         IronLIR_ValueId fp = in->kind == IRON_LIR_PTR_LOAD ? in->ptr_load.fp : in->ptr_store.fp;
+        /* (checked as it is emitted, with the check of `free`, #2978) */
+        if (in->kind == IRON_LIR_PTR_LOAD && in->ptr_load.for_free) return false;
         Iron_Type *ft = gencheck_value_type(fn, fp);
         if (ft && ft->kind == IRON_TYPE_PTR && ft->ptr.is_unchecked) return false;
         /* The object behind a `shared` handle (#2419): the count keeps it. */
@@ -4798,20 +4843,22 @@ void lower_genchecks(IronLIR_Module *module) {
                             cname = fn->value_table[fptr]->func_ref.func_name;
                     }
                     IronLIR_Func *callee = gencheck_find_func(module, cname);
-                    for (int ai = 0; callee && ai < in->call.arg_count &&
-                                     ai < callee->param_count; ai++) {
+                    for (int ai = 0; ai < in->call.arg_count; ai++) {
                         IronLIR_ValueId av = in->call.args[ai];
-                        Iron_Type *pt = callee->params[ai].type;
-                        if (!pt || pt->kind == IRON_TYPE_PTR) continue;
                         IronLIR_GenSource src;
-                        if (gencheck_is_checked_ptr(gencheck_value_type(fn, av)))
-                            src = gencheck_source_of(fn, av);
-                        else if (gencheck_is_heap_handle(fn, av))
-                            src = IRON_LIR_GEN_HEAP;    /* `h.bump()` after `free h` */
-                        else if (gencheck_is_arena_handle(fn, av))
-                            src = IRON_LIR_GEN_ARENA;
-                        else
+                        if (callee && ai < callee->param_count) {
+                            Iron_Type *pt = callee->params[ai].type;
+                            if (!pt || pt->kind == IRON_TYPE_PTR) continue;
+                            if (gencheck_is_checked_ptr(gencheck_value_type(fn, av)))
+                                src = gencheck_source_of(fn, av);
+                            else if (!gencheck_handle_source(fn, av, &src)) /* `h.bump()` after `free h` */
+                                continue;
+                        } else if (!gencheck_handle_source(fn, av, &src)) {
+                            /* (a method of a list, a map or a set and an
+                             * interface dispatcher are no LIR functions, and
+                             * read the cell all the same: `h.len()`, #2979) */
                             continue;
+                        }
                         arrput(rebuilt, gencheck_new(fn, in, av, src));
                         inserted_any = true;
                     }
@@ -4839,6 +4886,20 @@ void lower_genchecks(IronLIR_Module *module) {
                 if (gencheck_deref_needs_check(fn, in, &ptr, &gen)) {
                     arrput(rebuilt, gencheck_new(fn, in, ptr, gen));
                     inserted_any = true;
+                }
+
+                /* A handle used as its value anywhere else: the object is
+                 * copied out of the cell into a slot, a field, an element or
+                 * another cell, and `heap(in: h)` and `in h { }` read the
+                 * arena out of it. */
+                IronLIR_Operands ops = iron_lir_operands(in);
+                IronLIR_ValueId ov, checked = IRON_LIR_VALUE_INVALID;
+                while (iron_lir_next_operand(&ops, &ov)) {
+                    if (ov == checked || !gencheck_handle_source(fn, ov, &gen) ||
+                        gencheck_keeps_handle(fn, in, ov)) continue;
+                    arrput(rebuilt, gencheck_new(fn, in, ov, gen));
+                    inserted_any = true;
+                    checked = ov;
                 }
 
                 arrput(rebuilt, in);

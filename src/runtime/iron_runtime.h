@@ -1154,8 +1154,8 @@ void        iron_heap_free(Iron_FatPtr fp);
  *                         build modes. In a debug build it records the free-
  *                         site, unlinks the registry, poisons, and reports the
  *                         SECOND/current free-site on a double-free. In a
- *                         release build it is a thin wrapper that ignores the
- *                         site and runs the plain generation-checked free.
+ *                         release build the free-site only names the
+ *                         statement in the message of a stop.
  *                         Declared UNCONDITIONALLY so generated C links in
  *                         both modes.
  *   iron_leak_dump      — atexit handler (registered in iron_runtime_init);
@@ -1168,6 +1168,11 @@ void        iron_heap_free(Iron_FatPtr fp);
  *                         (DBG-01/04). Called from iron_runtime_shutdown.
  */
 void iron_heap_free_dbg(Iron_FatPtr fp, const char *free_file, int free_line);
+/* The checks of `free`, made before the drop of the value runs (#2978): the
+ * cell is still live, it is a heap cell and not one of an arena (which gives
+ * its cells back in bulk, manual 6.6), and no method is running on it.
+ * iron_heap_free_dbg makes them again as it ends the generation. */
+void iron_heap_free_check(Iron_FatPtr fp, const char *free_file, int free_line);
 #ifdef IRON_DEBUG_ALLOCATOR
 void iron_leak_dump(void);
 void iron_debug_alloc_init(void);
@@ -1456,6 +1461,11 @@ IRON_COLD_FN void iron_check_ptr_slow(uint64_t gen, const char *deref_file, int 
 __attribute__((noreturn))
 #endif
 void iron_panic_stale_gen(const char *deref_file, int deref_line, uint64_t gen);
+/* `free` of a value allocated in an arena (#2980). */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_free_in_arena(const char *free_file, int free_line);
 /* A pinned receiver's generation was about to end (iron_gen_pin). */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))

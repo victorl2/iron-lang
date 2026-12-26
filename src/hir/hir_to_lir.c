@@ -14879,8 +14879,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             if (ft && ft->kind != IRON_TYPE_OBJECT && ft->kind != IRON_TYPE_ERROR &&
                 type_needs_drop(ft, ctx->program) &&
                 fat_handle_value_source(ctx, val, &gen_source)) {
-                IronLIR_ValueId v = iron_lir_ptr_load(ctx->current_func, ctx->current_block,
-                                                      val, gen_source, ft, span)->id;
+                IronLIR_Instr *read = iron_lir_ptr_load(ctx->current_func, ctx->current_block,
+                                                        val, gen_source, ft, span);
+                read->ptr_load.for_free = true;
+                IronLIR_ValueId v = read->id;
                 IronLIR_ValueId tmp = emit_alloca_in_entry(ctx, ft, "__freed", span);
                 iron_lir_store(ctx->current_func, ctx->current_block, tmp, v, span);
                 emit_drop_glue_call(ctx, tmp, span);

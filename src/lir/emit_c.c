@@ -14241,6 +14241,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                            ? fn->value_table[instr->free_instr.value]->type : NULL)
                         : NULL;
         struct Iron_ObjectDecl *od = (vt && vt->kind == IRON_TYPE_OBJECT) ? vt->object.decl : NULL;
+        /* The cell is checked before its value is dropped: a second `free`
+         * ran the drop on the cell the first one gave back (#2978). */
+        if (od && ((od->name && strcmp(od->name, "Arena") == 0) || od_needs_drop(ctx, od))) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "iron_heap_free_check(");
+            emit_expr_to_buf(sb, instr->free_instr.value, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(sb, ", IRON_SITE);\n");
+        }
         /* Phase 28 ARENA (Plan 28-04, Open Q3): the stdlib `Arena` type carries
          * a synthesized drop that releases its malloc-backed region via
          * iron_arena_rt_destroy. arena.iron declares no user `drop` block (it
@@ -16235,6 +16243,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
              * IRON_LIR_GENCHECK immediately before this PTR_LOAD; the GENCHECK
              * arm expands it to the byte-identical iron_check_*_pointer_gen
              * string. This arm now emits ONLY the load body. */
+            if (instr->ptr_load.for_free) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_heap_free_check(");
+                emit_expr_to_buf(sb, instr->ptr_load.fp, fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ", IRON_SITE);\n");
+            }
             emit_indent(sb, ind);
             if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
             emit_val(sb, instr->id);
