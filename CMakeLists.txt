@@ -3842,6 +3842,20 @@ if(UNIX)
         LABELS "integration" TIMEOUT 1500 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "tuple_apart_matrix (OK|SKIPPED)")
 
+    # A value is owned however deep its type is nested (#3034, #2267): what
+    # the innermost of 30 objects holds, by what each object holds the next
+    # one in, by use. Each program does what it does with 3 objects, and
+    # valgrind finds no block lost and no invalid read. One cell in seven
+    # here; the whole matrix (without --stride) when a walk over a type
+    # changes.
+    add_test(NAME test_deep_value_types_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/deep_value_types_matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/deep_value_types_matrix -j 4 --stride 7)
+    set_tests_properties(test_deep_value_types_matrix PROPERTIES
+        LABELS "integration;codegen" TIMEOUT 1500 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "deep_value_types_matrix (OK|SKIPPED)")
+
     # The matrix of #2745: every method that changes a list by how the list
     # is reached, under a view that is read afterwards. The methods are read
     # out of borrow_builtins.c, so one that is added there needs a cell.

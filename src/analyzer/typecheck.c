@@ -689,7 +689,7 @@ static void unify_lambda_written_types(TypeCtx *ctx, Iron_Node *ann, Iron_Node *
                                        Iron_Node **gps, int ngp, Iron_Type **bind);
 /* Phase 28 ARENA-09 (Plan 28-03): transitive non-trivial-destructor walk. */
 static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
-                                           int depth);
+                                           Iron_TypeSeen *seen);
 
 /* Whether type t still has a part nothing decided (#1208): the type of
  * `null` itself, the missing type argument of a generic enum variant
@@ -1261,16 +1261,18 @@ static char copying_lookup(const Iron_Node *node) {
  * interface value in it, a part that is not copied (`nocopy`), or a type
  * the checker does not see into (a type parameter, a library object with
  * storage of its own). */
-static bool copy_shares_nothing(const Iron_Type *t, int depth) {
-    if (!t || depth > 8) return false;
+static bool copy_shares_nothing(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, copy_shares_nothing(t, &start));
+    if (!t) return false;
+    if (!iron_type_enter(seen, t)) return true;
     switch ((int)t->kind) {
         case IRON_TYPE_NULLABLE:
-            return copy_shares_nothing(t->nullable.inner, depth + 1);
+            return copy_shares_nothing(t->nullable.inner, seen);
         case IRON_TYPE_ARRAY:
-            return copy_shares_nothing(t->array.elem, depth + 1);
+            return copy_shares_nothing(t->array.elem, seen);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (!copy_shares_nothing(t->tuple.elem_types[i], depth + 1)) return false;
+                if (!copy_shares_nothing(t->tuple.elem_types[i], seen)) return false;
             return true;
         case IRON_TYPE_OBJECT: {
             const Iron_ObjectDecl *od = t->object.decl;
@@ -1279,8 +1281,8 @@ static bool copy_shares_nothing(const Iron_Type *t, int depth) {
             if (t->object.elem || t->object.elem2) {
                 if (strcmp(od->name, "Map") != 0 && strcmp(od->name, "Set") != 0)
                     return false;
-                return copy_shares_nothing(t->object.elem, depth + 1) &&
-                       (!t->object.elem2 || copy_shares_nothing(t->object.elem2, depth + 1));
+                return copy_shares_nothing(t->object.elem, seen) &&
+                       (!t->object.elem2 || copy_shares_nothing(t->object.elem2, seen));
             }
             if (od->generic_param_count > 0) return false;
             for (int i = 0; i < od->field_count; i++) {
@@ -1288,7 +1290,7 @@ static bool copy_shares_nothing(const Iron_Type *t, int depth) {
                 if (!fn || fn->kind != IRON_NODE_FIELD) return false;
                 const Iron_Field *f = (const Iron_Field *)fn;
                 const Iron_Type *ft = f->resolved_type ? f->resolved_type : f->field_type_cached;
-                if (!copy_shares_nothing(ft, depth + 1)) return false;
+                if (!copy_shares_nothing(ft, seen)) return false;
             }
             return true;
         }
@@ -1304,7 +1306,7 @@ static bool copy_shares_nothing(const Iron_Type *t, int depth) {
                 for (int k = 0; k < ev->payload_count; k++) {
                     if (pts[k] && pts[k]->kind == IRON_TYPE_ENUM && pts[k]->enu.decl == ed)
                         continue;
-                    if (!copy_shares_nothing(pts[k], depth + 1)) return false;
+                    if (!copy_shares_nothing(pts[k], seen)) return false;
                 }
             }
             return true;
@@ -16218,8 +16220,10 @@ static Iron_Type *check_expected(TypeCtx *ctx, Iron_Node **slot, Iron_Type *expe
 
 /* Does destroying a value of type `t` run code: a drop block, an rc /
  * weak rc field to release, or a by-value object field with a destructor? */
-static bool type_has_destructor(TypeCtx *ctx, Iron_Type *t, int depth) {
-    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || depth > 16)
+static bool type_has_destructor(TypeCtx *ctx, Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, type_has_destructor(ctx, t, &start));
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl ||
+        !iron_type_enter(seen, t))
         return false;
     Iron_ObjectDecl *od = t->object.decl;
     int mn = 0;
@@ -16231,7 +16235,7 @@ static bool type_has_destructor(TypeCtx *ctx, Iron_Type *t, int depth) {
         Iron_Type *ft = f ? f->resolved_type : NULL;
         if (!ft) continue;
         if (ft->kind == IRON_TYPE_RC || ft->kind == IRON_TYPE_WEAK_RC) return true;
-        if (type_has_destructor(ctx, ft, depth + 1)) return true;
+        if (type_has_destructor(ctx, ft, seen)) return true;
     }
     return false;
 }
@@ -19362,14 +19366,18 @@ static void check_block_stmts(TypeCtx *ctx, Iron_Node **stmts, int count) {
  * .has_user_copy_cached so codegen can read the cached field directly
  * without a cross-TU helper call (I8 fix). Also caches the resolved
  * Iron_Type* into each Iron_Field.field_type_cached for emit_helpers.c. */
-/* Recursive worker. `stack` holds the ObjectDecls currently being walked
+/* Recursive worker. `up` holds the ObjectDecls currently being walked
  * (the in-progress path) so a self-referential by-value object — direct
  * (`object A { val x: A }`) or mutual (A→B→A) — ends the walk instead of
  * recursing forever (stack overflow). check_by_value_cycles reports it
  * (E0223). */
-#define IRON_HUC_MAX_DEPTH 64
+typedef struct HucPath {
+    const Iron_ObjectDecl *od;
+    const struct HucPath  *up;
+} HucPath;
+
 static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
-                                      Iron_ObjectDecl **stack, int depth) {
+                                      const HucPath *up) {
     if (!t) return false;
     /* Only these kinds can hold a user copy. The rest are answered without
      * touching the memo: primitive types are process-wide singletons, and
@@ -19383,13 +19391,13 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
     /* `T?` and `[T; N]` hold their T by value: walk through them, so a
      * `val next: Node?` field is caught as the cycle it is. */
     if (t->kind == IRON_TYPE_NULLABLE && t->nullable.inner) {
-        result = compute_has_user_copy_rec(t->nullable.inner, ctx, stack, depth);
+        result = compute_has_user_copy_rec(t->nullable.inner, ctx, up);
         t->has_user_copy_transitive = result;
         t->has_user_copy_cached = true;
         return result;
     }
     if (t->kind == IRON_TYPE_ARRAY && t->array.size >= 0 && t->array.elem) {
-        result = compute_has_user_copy_rec(t->array.elem, ctx, stack, depth);
+        result = compute_has_user_copy_rec(t->array.elem, ctx, up);
         t->has_user_copy_transitive = result;
         t->has_user_copy_cached = true;
         return result;
@@ -19399,11 +19407,9 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
         /* A by-value object type that (transitively) contains itself by
          * value has infinite size (E0223, check_by_value_cycles): stop
          * rather than recursing forever. */
-        for (int si = 0; si < depth; si++) {
-            if (stack[si] == od) return false;
-        }
-        if (depth >= IRON_HUC_MAX_DEPTH) return false;
-        stack[depth] = od;
+        for (const HucPath *p = up; p; p = p->up)
+            if (p->od == od) return false;
+        HucPath here = { od, up };
         /* (a) scan program->decls for MethodDecl nodes whose type_name == od->name
          * and which have is_copy=true. Methods are NOT stored on Iron_ObjectDecl;
          * they are top-level IRON_NODE_METHOD_DECL nodes (Plan 86 layout). */
@@ -19418,7 +19424,7 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
             Iron_Type *ft = resolve_type_annotation(ctx, f->type_ann);
             /* Cache the field's resolved type for emit_helpers.c codegen use */
             if (!f->field_type_cached) f->field_type_cached = ft;
-            if (compute_has_user_copy_rec(ft, ctx, stack, depth + 1))
+            if (compute_has_user_copy_rec(ft, ctx, &here))
                 result = true;
         }
     }
@@ -19428,8 +19434,7 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
 }
 
 static bool compute_has_user_copy_transitive(Iron_Type *t, TypeCtx *ctx) {
-    Iron_ObjectDecl *stack[IRON_HUC_MAX_DEPTH];
-    return compute_has_user_copy_rec(t, ctx, stack, 0);
+    return compute_has_user_copy_rec(t, ctx, NULL);
 }
 
 /* ── E0223: types that contain themselves by value ──────────────────────────
@@ -19634,22 +19639,20 @@ static void check_by_value_cycles_late(CycWalk *w) {
  * reset()/restore(). Mirrors compute_has_user_copy_transitive but keys on
  * is_drop and does NOT cache (no dedicated Iron_Type cache field; the warning
  * fires at most once per heap(in:) / arena-block alloc site so the cost is
- * negligible). The `seen` depth guard prevents runaway recursion on cyclic
- * type graphs (forward-reference safety). */
+ * negligible). `seen` ends the walk of a cyclic type graph (forward-reference
+ * safety). */
 static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
-                                            int depth) {
-    if (!t || depth > 32) return false;
-    /* The object decls on the current walk, by depth (see below). */
-    static _Thread_local Iron_ObjectDecl *walk_path[40];
-    walk_path[depth] = NULL;
+                                            Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, arena_type_has_nontrivial_dtor(t, ctx, &start));
+    if (!t) return false;
     /* A value that owns storage outside the arena has a destructor too, even
      * without a `drop` block: a list's buffer, a string, a map or set's
      * table, an rc reference, a closure's environment. An arena object
      * holding one leaked it on reset, with no warning (#330). */
-    if (t->kind == IRON_TYPE_NULLABLE) return arena_type_has_nontrivial_dtor(t->nullable.inner, ctx, depth + 1);
+    if (t->kind == IRON_TYPE_NULLABLE) return arena_type_has_nontrivial_dtor(t->nullable.inner, ctx, seen);
     if (t->kind == IRON_TYPE_ARRAY)
         return (t->array.size < 0 && !t->array.is_bounded) ||
-               arena_type_has_nontrivial_dtor(t->array.elem, ctx, depth + 1);
+               arena_type_has_nontrivial_dtor(t->array.elem, ctx, seen);
     if (t->kind == IRON_TYPE_STRING || t->kind == IRON_TYPE_RC ||
         t->kind == IRON_TYPE_WEAK_RC || t->kind == IRON_TYPE_FUNC)
         return true;
@@ -19662,9 +19665,7 @@ static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
     /* An object met again on the walk (a circular by-value type, E0223
      * elsewhere) adds nothing: without this, an object with two fields of
      * its own type took 2^32 steps (ironc check hung). */
-    for (int i = 0; i < depth; i++)
-        if (walk_path[i] == od) return false;
-    walk_path[depth] = od;
+    if (!iron_type_enter(seen, t)) return false;
     /* (a) direct user `drop` block: methods live as top-level
      * IRON_NODE_METHOD_DECL nodes with type_name == od->name (Plan 86 layout). */
     int mn = 0;
@@ -19678,7 +19679,7 @@ static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
         Iron_Type *ft = f->field_type_cached
                         ? f->field_type_cached
                         : resolve_type_annotation(ctx, f->type_ann);
-        if (arena_type_has_nontrivial_dtor(ft, ctx, depth + 1)) return true;
+        if (arena_type_has_nontrivial_dtor(ft, ctx, seen)) return true;
     }
     return false;
 }

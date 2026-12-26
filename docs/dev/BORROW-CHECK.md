@@ -9730,9 +9730,9 @@ elsewhere. So the key is now the memory that is shared:
   write; `test_lent_list_written_matrix` runs one in three): 505 must
   stop, 381 must run and read the value as it was. The 14 cells that
   were held as known gaps and one of the third probing round must stop
-  (`around_`); three cells hold what is left (#3029: the values of a
-  map; #3034: a list below more than sixteen objects nested by value,
-  which no walk of the type reaches). Not asked, and not a hole of this
+  (`around_`), and so must a list below seventeen objects nested by value,
+  which no walk of the type reached before #3034; two cells hold what is
+  left (#3029: the values of a map). Not asked, and not a hole of this
   rule: what a `Mutex` or an `RWLock` in the value guards (a lock is
   shared by design), and a pointer cast to another type with `Ptr.cast`
   (raw memory). The fixtures

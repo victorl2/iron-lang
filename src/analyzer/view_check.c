@@ -3301,17 +3301,17 @@ static unsigned stated_align(uint16_t a) {
     return a == IRON_ALIGN_CACHELINE ? 128u : (unsigned)a;   /* the larger cacheline */
 }
 
-static unsigned type_align(const Iron_Type *t, int depth);
+static unsigned type_align(const Iron_Type *t, Iron_TypeSeen *seen);
 
-static unsigned object_align(const Iron_ObjectDecl *od, int depth) {
-    if (!od || depth > 16) return 8;
+static unsigned object_align(const Iron_ObjectDecl *od, Iron_TypeSeen *seen) {
+    if (!od) return 8;
     unsigned a = stated_align(od->align);
     if (a < 1) a = 1;
     for (int i = 0; i < od->field_count; i++) {
         Iron_Field *f = (Iron_Field *)od->fields[i];
         if (!f) continue;
         Iron_Type *ft = f->resolved_type ? f->resolved_type : f->field_type_cached;
-        unsigned fa = type_align(ft, depth + 1);
+        unsigned fa = type_align(ft, seen);
         if (stated_align(f->align) > fa) fa = stated_align(f->align);
         if (fa > a) a = fa;
     }
@@ -3320,22 +3320,25 @@ static unsigned object_align(const Iron_ObjectDecl *od, int depth) {
 
 /* Alignment of a value of type t as Iron lays it out (an estimate that is
  * exact for the cases the checks need: scalars and over-aligned objects). */
-static unsigned type_align(const Iron_Type *t, int depth) {
-    if (!t || depth > 16) return 1;
+static unsigned type_align(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(unsigned, seen, type_align(t, &start));
+    if (!t) return 1;
     switch ((int)t->kind) {
         case IRON_TYPE_BOOL: case IRON_TYPE_INT8: case IRON_TYPE_UINT8: return 1;
         case IRON_TYPE_INT16: case IRON_TYPE_UINT16: return 2;
         case IRON_TYPE_INT32: case IRON_TYPE_UINT32: case IRON_TYPE_FLOAT32: return 4;
         case IRON_TYPE_OBJECT:
             if (t->object.elem) return 8;   /* runtime containers: handles */
-            return object_align(t->object.decl, depth);
+            /* (what it asks for was counted where it was met first) */
+            if (!iron_type_enter(seen, t)) return 1;
+            return object_align(t->object.decl, seen);
         case IRON_TYPE_ARRAY:
-            return t->array.size >= 0 ? type_align(t->array.elem, depth + 1) : 8;
-        case IRON_TYPE_NULLABLE: return type_align(t->nullable.inner, depth + 1);
+            return t->array.size >= 0 ? type_align(t->array.elem, seen) : 8;
+        case IRON_TYPE_NULLABLE: return type_align(t->nullable.inner, seen);
         case IRON_TYPE_TUPLE: {
             unsigned a = 1;
             for (int i = 0; i < t->tuple.elem_count; i++) {
-                unsigned e = type_align(t->tuple.elem_types[i], depth + 1);
+                unsigned e = type_align(t->tuple.elem_types[i], seen);
                 if (e > a) a = e;
             }
             return a;

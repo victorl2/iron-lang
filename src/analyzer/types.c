@@ -8,6 +8,73 @@
 #include <stddef.h>
 #include "util/os.h"   /* iron_once */
 
+/* ── The types a walk has been in (types.h) ──────────────────────────────── */
+
+void iron_seen_init(Iron_TypeSeen *seen) {
+    seen->count = 0;
+    seen->more = NULL;
+    seen->cap = 0;
+}
+
+void iron_seen_free(Iron_TypeSeen *seen) {
+    free((void *)seen->more);
+    iron_seen_init(seen);
+}
+
+/* Puts `decl` in the hash set; false when it was there. */
+static bool seen_put(const void **set, int cap, const void *decl) {
+    size_t i = ((uintptr_t)decl >> 4) * (size_t)0x9e3779b97f4a7c15ull;
+    for (i ^= i >> 32;; i++) {
+        const void **slot = &set[i & (size_t)(cap - 1)];
+        if (*slot == decl) return false;
+        if (!*slot) { *slot = decl; return true; }
+    }
+}
+
+bool iron_seen_enter(Iron_TypeSeen *seen, const void *decl) {
+    const int few = (int)(sizeof(seen->few) / sizeof(seen->few[0]));
+    if (!decl) return true;
+    if (seen->count < few) {
+        for (int i = 0; i < seen->count; i++)
+            if (seen->few[i] == decl) return false;
+        seen->few[seen->count++] = decl;
+        return true;
+    }
+    if (seen->count * 2 >= seen->cap) {
+        int cap = seen->cap ? seen->cap * 2 : 128;
+        const void **more = (const void **)calloc((size_t)cap, sizeof(*more));
+        if (!more) iron_oom_abort("types.c:iron_seen_enter");
+        for (int i = 0; !seen->cap && i < few; i++) seen_put(more, cap, seen->few[i]);
+        for (int i = 0; i < seen->cap; i++)
+            if (seen->more[i]) seen_put(more, cap, seen->more[i]);
+        free((void *)seen->more);
+        seen->more = more;
+        seen->cap = cap;
+    }
+    if (!seen_put(seen->more, seen->cap, decl)) return false;
+    seen->count++;
+    return true;
+}
+
+bool iron_type_enter(Iron_TypeSeen *seen, const Iron_Type *t) {
+    switch ((int)t->kind) {
+    case IRON_TYPE_OBJECT:
+        /* (a map, a set, a box and a lock are one declaration for every
+         * type they hold) */
+        return iron_seen_enter(seen, t->object.elem || t->object.elem2 || !t->object.decl
+                                         ? (const void *)t : (const void *)t->object.decl);
+    case IRON_TYPE_INTERFACE:
+        return iron_seen_enter(seen, t->interface.decl ? (const void *)t->interface.decl
+                                                       : (const void *)t);
+    case IRON_TYPE_ENUM:
+        /* (an instance of a generic enum has payload types of its own) */
+        return iron_seen_enter(seen, t->enu.type_arg_count > 0 || t->enu.mangled_name || !t->enu.decl
+                                         ? (const void *)t : (const void *)t->enu.decl);
+    default:
+        return true;
+    }
+}
+
 /* Saturating snprintf-append into a fixed buffer. snprintf returns the
  * WOULD-BE length on truncation, so the naive `pos += snprintf(...)`
  * accumulation lets pos exceed the buffer; the next append then computes an
@@ -842,7 +909,13 @@ void iron_type_set_program(const void *program) {
     iface_cache_forget();
 }
 
-static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, int depth,
+/* The types on the way down to the one a walk is in. */
+typedef struct TypePath {
+    const Iron_Type       *type;
+    const struct TypePath *up;
+} TypePath;
+
+static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
                                     bool include_handles, int through_containers);
 
 static bool object_names_iface(const Iron_ObjectDecl *od, const char *iface) {
@@ -866,7 +939,7 @@ static const Iron_ObjectDecl *object_decl_named(const Iron_Program *p, int n, co
  * on a patch of it, in this program or a module it imports) that is or
  * holds a nocopy part; NULL when none does. */
 static const Iron_ObjectDecl *iface_nocopy_impl(const Iron_InterfaceDecl *iface,
-                                                const Iron_Type **path, int depth,
+                                                const TypePath *up,
                                                 const Iron_Type **part, int through_containers) {
     const Iron_Program *p = g_impl_program;
     if (!p || !iface || !iface->name) return NULL;
@@ -884,7 +957,7 @@ static const Iron_ObjectDecl *iface_nocopy_impl(const Iron_InterfaceDecl *iface,
         probe.kind = IRON_TYPE_OBJECT;
         probe.object.decl = (Iron_ObjectDecl *)od;
         const Iron_Type *r = od->is_nocopy ? NULL
-                           : nocopy_part(&probe, path, depth, false, through_containers);
+                           : nocopy_part(&probe, up, false, through_containers);
         if (od->is_nocopy || r) {
             if (part) *part = r;
             return od;
@@ -912,7 +985,7 @@ static void iface_cache_forget(void) {
 }
 
 static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *iface,
-                                                  const Iron_Type **path, int depth) {
+                                                  const TypePath *up) {
     const Iron_Program *p = g_impl_program;
     if (!p) return NULL;
     int n = p->decl_count + p->prelude_decl_count;
@@ -923,7 +996,7 @@ static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *ifac
     }
     for (size_t i = 0; i < g_iface_cache_n; i++)
         if (g_iface_cache[i].key == iface) return g_iface_cache[i].value;
-    const Iron_ObjectDecl *r = iface_nocopy_impl(iface, path, depth, NULL, 0);
+    const Iron_ObjectDecl *r = iface_nocopy_impl(iface, up, NULL, 0);
     if (g_iface_cache_n == g_iface_cache_cap) {
         size_t cap = g_iface_cache_cap ? g_iface_cache_cap * 2 : 16;
         IfaceNocopyEntry *grown = realloc(g_iface_cache, cap * sizeof(*grown));
@@ -939,16 +1012,14 @@ static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *ifac
 
 const struct Iron_ObjectDecl *iron_type_iface_nocopy_impl(const Iron_Type *iface) {
     if (!iface || iface->kind != IRON_TYPE_INTERFACE) return NULL;
-    const Iron_Type *path[64];
-    path[0] = iface;
-    return iface_nocopy_cached(iface->interface.decl, path, 1);
+    TypePath here = { iface, NULL };
+    return iface_nocopy_cached(iface->interface.decl, &here);
 }
 
 const struct Iron_ObjectDecl *iron_type_iface_keeping_impl(const Iron_Type *iface) {
     if (!iface || iface->kind != IRON_TYPE_INTERFACE) return NULL;
-    const Iron_Type *path[64];
-    path[0] = iface;
-    return iface_nocopy_impl(iface->interface.decl, path, 1, NULL, 2);
+    TypePath here = { iface, NULL };
+    return iface_nocopy_impl(iface->interface.decl, &here, NULL, 2);
 }
 
 /* The nocopy object type `t` is or holds by value (through fields, fixed
@@ -961,24 +1032,24 @@ const struct Iron_ObjectDecl *iron_type_iface_keeping_impl(const Iron_Type *ifac
  * implementors is or holds one (#1341): its values are move-only. The
  * parameter ABI (include_handles, iron_type_lent_part) leaves interfaces
  * out: an interface parameter stays a value the callee does not drop. */
-static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, int depth,
+static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
                                     bool include_handles, int through_containers) {
-    if (!t || depth >= 64) return NULL;
+    if (!t) return NULL;
     /* Recursive aggregate types are graphs, not trees.  The old depth limit
      * expanded every payload branch before reaching depth 16, making enums
      * such as A(T,T) / B(T,T) exponential. */
-    for (int i = 0; i < depth; i++)
-        if (path[i] == t) return NULL;
-    path[depth] = t;
+    for (const TypePath *p = up; p; p = p->up)
+        if (p->type == t) return NULL;
+    TypePath here = { t, up };
     switch ((int)t->kind) {
         case IRON_TYPE_NULLABLE:
-            return nocopy_part(t->nullable.inner, path, depth + 1, include_handles, through_containers);
+            return nocopy_part(t->nullable.inner, &here, include_handles, through_containers);
         case IRON_TYPE_ARRAY:
             if (t->array.size < 0 && !t->array.is_bounded && !through_containers) return NULL;
-            return nocopy_part(t->array.elem, path, depth + 1, include_handles, through_containers);
+            return nocopy_part(t->array.elem, &here, include_handles, through_containers);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++) {
-                const Iron_Type *r = nocopy_part(t->tuple.elem_types[i], path, depth + 1, include_handles, through_containers);
+                const Iron_Type *r = nocopy_part(t->tuple.elem_types[i], &here, include_handles, through_containers);
                 if (r) return r;
             }
             return NULL;
@@ -989,7 +1060,7 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, 
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
                 for (int k = 0; k < ev->payload_count; k++) {
                     const Iron_Type *r =
-                        nocopy_part(t->enu.variant_payload_types[v][k], path, depth + 1, include_handles, through_containers);
+                        nocopy_part(t->enu.variant_payload_types[v][k], &here, include_handles, through_containers);
                     if (r) return r;
                 }
             }
@@ -1000,14 +1071,14 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, 
             if (od->is_nocopy) return t;
             if (through_containers && t->object.elem && od->name &&
                 (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0)) {
-                const Iron_Type *r = nocopy_part(t->object.elem, path, depth + 1,
+                const Iron_Type *r = nocopy_part(t->object.elem, &here,
                                                  include_handles, through_containers);
-                return r ? r : nocopy_part(t->object.elem2, path, depth + 1,
+                return r ? r : nocopy_part(t->object.elem2, &here,
                                            include_handles, through_containers);
             }
             for (int i = 0; i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
-                const Iron_Type *r = f ? nocopy_part(f->resolved_type, path, depth + 1, include_handles,
+                const Iron_Type *r = f ? nocopy_part(f->resolved_type, &here, include_handles,
                                                        through_containers) : NULL;
                 if (r) return r;
             }
@@ -1016,18 +1087,18 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, 
         case IRON_TYPE_INTERFACE: {
             if (include_handles || !t->interface.decl) return NULL;
             bool nested = false;
-            for (int i = 0; i < depth; i++)
-                if (path[i]->kind == IRON_TYPE_INTERFACE) {
-                    if (path[i]->interface.decl == t->interface.decl) return NULL;
+            for (const TypePath *p = up; p; p = p->up)
+                if (p->type->kind == IRON_TYPE_INTERFACE) {
+                    if (p->type->interface.decl == t->interface.decl) return NULL;
                     nested = true;
                 }
             /* (level 2: an implementor that keeps the part in a list, a
              * map or a set counts as well, #2400; not cached, the cache
              * answers for the part held by value) */
             if (nested || through_containers == 2)
-                return iface_nocopy_impl(t->interface.decl, path, depth + 1, NULL,
+                return iface_nocopy_impl(t->interface.decl, &here, NULL,
                                          through_containers == 2 ? 2 : 0) ? t : NULL;
-            return iface_nocopy_cached(t->interface.decl, path, depth + 1) ? t : NULL;
+            return iface_nocopy_cached(t->interface.decl, &here) ? t : NULL;
         }
         default:
             return NULL;
@@ -1043,25 +1114,24 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, 
  * has its own rule), but handing out a copy of it copies every interface
  * value in it. A fixed array, a bounded vector and an enum payload hold
  * their parts by value like an object field (#1566). */
-static bool holds_interface(const Iron_Type *t, const Iron_Type **path, int depth,
+static bool holds_interface(const Iron_Type *t, Iron_TypeSeen *seen,
                             bool through_containers) {
+    IRON_TYPE_WALK_START(bool, seen, holds_interface(t, &start, through_containers));
     if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
-    if (!t || depth >= 64) return false;
+    if (!t) return false;
     if (t->kind == IRON_TYPE_INTERFACE) return true;
-    for (int i = 0; i < depth; i++)
-        if (path[i] == t) return false;
-    path[depth] = t;
+    if (!iron_type_enter(seen, t)) return false;
     if (t->kind == IRON_TYPE_TUPLE) {
         for (int i = 0; i < t->tuple.elem_count; i++)
-            if (holds_interface(t->tuple.elem_types[i], path, depth + 1, through_containers)) return true;
+            if (holds_interface(t->tuple.elem_types[i], seen, through_containers)) return true;
         return false;
     }
     if (t->kind == IRON_TYPE_ARRAY) {
         /* A fixed array and a bounded vector keep their elements in the
          * value itself (#1566); a dynamic list owns them elsewhere. */
         if (t->array.size >= 0 || t->array.is_bounded)
-            return holds_interface(t->array.elem, path, depth + 1, through_containers);
-        return through_containers && holds_interface(t->array.elem, path, depth + 1, true);
+            return holds_interface(t->array.elem, seen, through_containers);
+        return through_containers && holds_interface(t->array.elem, seen, true);
     }
     if (t->kind == IRON_TYPE_ENUM) {
         /* An enum keeps its payloads by value (#1566). */
@@ -1070,7 +1140,7 @@ static bool holds_interface(const Iron_Type *t, const Iron_Type **path, int dept
             Iron_EnumVariant *ev = (Iron_EnumVariant *)t->enu.decl->variants[v];
             if (!ev || !t->enu.variant_payload_types[v]) continue;
             for (int k = 0; k < ev->payload_count; k++)
-                if (holds_interface(t->enu.variant_payload_types[v][k], path, depth + 1,
+                if (holds_interface(t->enu.variant_payload_types[v][k], seen,
                                     through_containers))
                     return true;
         }
@@ -1080,14 +1150,14 @@ static bool holds_interface(const Iron_Type *t, const Iron_Type **path, int dept
     if (t->object.elem && t->object.decl->name &&
         (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0))
         return through_containers &&
-               (holds_interface(t->object.elem, path, depth + 1, true) ||
-                holds_interface(t->object.elem2, path, depth + 1, true));
+               (holds_interface(t->object.elem, seen, true) ||
+                holds_interface(t->object.elem2, seen, true));
     if (through_containers && iron_type_is_shared_handle(t)) return false;
     Iron_ObjectDecl *od = t->object.decl;
     for (int i = 0; i < od->field_count; i++) {
         Iron_Field *f = (Iron_Field *)od->fields[i];
         Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-        if (holds_interface(ft, path, depth + 1, through_containers)) return true;
+        if (holds_interface(ft, seen, through_containers)) return true;
     }
     return false;
 }
@@ -1099,22 +1169,21 @@ static bool holds_interface(const Iron_Type *t, const Iron_Type **path, int dept
  * value into a place replaces the interface values that were there
  * (#2105). A payload the enum keeps in a box counts too: saying yes for a
  * place that holds none costs a lookup, saying no would miss one. */
-static bool stores_interface(const Iron_Type *t, const Iron_Type **path, int depth,
+static bool stores_interface(const Iron_Type *t, Iron_TypeSeen *seen,
                              bool enums) {
-    if (!t || depth >= 64) return false;
+    IRON_TYPE_WALK_START(bool, seen, stores_interface(t, &start, enums));
+    if (!t) return false;
     if (t->kind == IRON_TYPE_INTERFACE) return true;
-    for (int i = 0; i < depth; i++)
-        if (path[i] == t) return false;
-    path[depth] = t;
+    if (!iron_type_enter(seen, t)) return false;
     switch ((int)t->kind) {
         case IRON_TYPE_NULLABLE:
-            return stores_interface(t->nullable.inner, path, depth + 1, enums);
+            return stores_interface(t->nullable.inner, seen, enums);
         case IRON_TYPE_ARRAY:
             if (t->array.size < 0 && !t->array.is_bounded) return false;
-            return stores_interface(t->array.elem, path, depth + 1, enums);
+            return stores_interface(t->array.elem, seen, enums);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (stores_interface(t->tuple.elem_types[i], path, depth + 1, enums)) return true;
+                if (stores_interface(t->tuple.elem_types[i], seen, enums)) return true;
             return false;
         case IRON_TYPE_ENUM:
             if (enums && t->enu.decl && t->enu.decl->has_payloads) return true;
@@ -1123,7 +1192,7 @@ static bool stores_interface(const Iron_Type *t, const Iron_Type **path, int dep
                 Iron_EnumVariant *ev = (Iron_EnumVariant *)t->enu.decl->variants[v];
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
                 for (int k = 0; k < ev->payload_count; k++)
-                    if (stores_interface(t->enu.variant_payload_types[v][k], path, depth + 1, enums))
+                    if (stores_interface(t->enu.variant_payload_types[v][k], seen, enums))
                         return true;
             }
             return false;
@@ -1136,7 +1205,7 @@ static bool stores_interface(const Iron_Type *t, const Iron_Type **path, int dep
             for (int i = 0; i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
                 Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-                if (stores_interface(ft, path, depth + 1, enums)) return true;
+                if (stores_interface(ft, seen, enums)) return true;
             }
             return false;
         }
@@ -1146,8 +1215,7 @@ static bool stores_interface(const Iron_Type *t, const Iron_Type **path, int dep
 }
 
 bool iron_type_stores_interface(const Iron_Type *t) {
-    const Iron_Type *path[64];
-    return stores_interface(t, path, 0, false);
+    return stores_interface(t, NULL, false);
 }
 
 /* Whether the bytes of a value of type `t` may hold the flag of an
@@ -1160,11 +1228,10 @@ bool iron_type_stores_interface(const Iron_Type *t) {
  * `self` of a method of an implementor), so those say yes as well.
  * Every type that is not known says yes: a yes for a place that holds no
  * optional costs one load, a no would miss a write. */
-static bool stores_optional(const Iron_Type *t, const Iron_Type **path, int depth) {
-    if (!t || depth >= 64) return true;
-    for (int i = 0; i < depth; i++)
-        if (path[i] == t) return false;
-    path[depth] = t;
+static bool stores_optional(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, stores_optional(t, &start));
+    if (!t) return true;
+    if (!iron_type_enter(seen, t)) return false;
     if (iron_type_is_numeric(t)) return false;
     switch ((int)t->kind) {
         case IRON_TYPE_NULLABLE:
@@ -1192,11 +1259,11 @@ static bool stores_optional(const Iron_Type *t, const Iron_Type **path, int dept
             /* The length of a bounded vector says which of its elements
              * are there, as the flag of an optional does (#2483). */
             if (t->array.is_bounded) return true;
-            return stores_optional(t->array.elem, path, depth + 1);
+            return stores_optional(t->array.elem, seen);
         case IRON_TYPE_TUPLE:
             if (!t->tuple.elem_types) return true;
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (stores_optional(t->tuple.elem_types[i], path, depth + 1)) return true;
+                if (stores_optional(t->tuple.elem_types[i], seen)) return true;
             return false;
         case IRON_TYPE_OBJECT: {
             Iron_ObjectDecl *od = t->object.decl;
@@ -1209,7 +1276,7 @@ static bool stores_optional(const Iron_Type *t, const Iron_Type **path, int dept
             for (int i = 0; i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
                 Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-                if (stores_optional(ft, path, depth + 1)) return true;
+                if (stores_optional(ft, seen)) return true;
             }
             return false;
         }
@@ -1219,8 +1286,7 @@ static bool stores_optional(const Iron_Type *t, const Iron_Type **path, int dept
 }
 
 bool iron_type_stores_optional(const Iron_Type *t) {
-    const Iron_Type *path[64];
-    return stores_optional(t, path, 0);
+    return stores_optional(t, NULL);
 }
 
 /* Whether the bytes of a value of type `t` may include a bounded vector:
@@ -1230,11 +1296,10 @@ bool iron_type_stores_optional(const Iron_Type *t) {
  * elements, which ends the pointers made to its elements (#2848). Every
  * type that is not known says yes: a yes for a place that holds none
  * costs one load, a no would miss a write. */
-static bool stores_bounded(const Iron_Type *t, const Iron_Type **path, int depth) {
-    if (!t || depth >= 64) return true;
-    for (int i = 0; i < depth; i++)
-        if (path[i] == t) return false;
-    path[depth] = t;
+static bool stores_bounded(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, stores_bounded(t, &start));
+    if (!t) return true;
+    if (!iron_type_enter(seen, t)) return false;
     if (iron_type_is_numeric(t)) return false;
     switch ((int)t->kind) {
         case IRON_TYPE_BOOL:
@@ -1249,7 +1314,7 @@ static bool stores_bounded(const Iron_Type *t, const Iron_Type **path, int depth
         case IRON_TYPE_SIMD:
             return false;
         case IRON_TYPE_NULLABLE:
-            return stores_bounded(t->nullable.inner, path, depth + 1);
+            return stores_bounded(t->nullable.inner, seen);
         case IRON_TYPE_INTERFACE:
             return true;
         case IRON_TYPE_ENUM:
@@ -1263,17 +1328,17 @@ static bool stores_bounded(const Iron_Type *t, const Iron_Type **path, int depth
                 if (!ev || ev->payload_count == 0) continue;
                 if (!t->enu.variant_payload_types[v]) return true;
                 for (int k = 0; k < ev->payload_count; k++)
-                    if (stores_bounded(t->enu.variant_payload_types[v][k], path, depth + 1)) return true;
+                    if (stores_bounded(t->enu.variant_payload_types[v][k], seen)) return true;
             }
             return false;
         case IRON_TYPE_ARRAY:
             if (t->array.is_bounded) return true;
             if (t->array.size < 0) return false;
-            return stores_bounded(t->array.elem, path, depth + 1);
+            return stores_bounded(t->array.elem, seen);
         case IRON_TYPE_TUPLE:
             if (!t->tuple.elem_types) return true;
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (stores_bounded(t->tuple.elem_types[i], path, depth + 1)) return true;
+                if (stores_bounded(t->tuple.elem_types[i], seen)) return true;
             return false;
         case IRON_TYPE_OBJECT: {
             Iron_ObjectDecl *od = t->object.decl;
@@ -1286,7 +1351,7 @@ static bool stores_bounded(const Iron_Type *t, const Iron_Type **path, int depth
             for (int i = 0; i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
                 Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-                if (stores_bounded(ft, path, depth + 1)) return true;
+                if (stores_bounded(ft, seen)) return true;
             }
             return false;
         }
@@ -1296,23 +1361,19 @@ static bool stores_bounded(const Iron_Type *t, const Iron_Type **path, int depth
 }
 
 bool iron_type_stores_bounded(const Iron_Type *t) {
-    const Iron_Type *path[64];
-    return stores_bounded(t, path, 0);
+    return stores_bounded(t, NULL);
 }
 
 bool iron_type_stores_held_place(const Iron_Type *t) {
-    const Iron_Type *path[64];
-    return stores_interface(t, path, 0, true);
+    return stores_interface(t, NULL, true);
 }
 
 bool iron_type_holds_interface(const Iron_Type *t) {
-    const Iron_Type *path[64];
-    return holds_interface(t, path, 0, false);
+    return holds_interface(t, NULL, false);
 }
 
 bool iron_type_held_interface(const Iron_Type *t) {
-    const Iron_Type *path[64];
-    return holds_interface(t, path, 0, true);
+    return holds_interface(t, NULL, true);
 }
 
 /* Whether a value of this type can hold a view of, or a pointer into,
@@ -1324,8 +1385,9 @@ bool iron_type_held_interface(const Iron_Type *t) {
  * (E0369). What is
  * left is a view and a pointer, and a type that is not looked into counts
  * as one that can (iron_lir_settle_round_ends). */
-static bool may_borrow_in(const Iron_Type *t, const Iron_Type **path, int depth) {
-    if (!t || depth >= 32) return true;
+static bool may_borrow_in(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, may_borrow_in(t, &start));
+    if (!t) return true;
     if (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_STRING) return false;
     /* A function value owns what it captured, by a count (a closure
      * captures no view, E0369, and no list it would have to duplicate,
@@ -1334,16 +1396,14 @@ static bool may_borrow_in(const Iron_Type *t, const Iron_Type **path, int depth)
     /* An interface value owns the value of its implementor. */
     if (t->kind == IRON_TYPE_INTERFACE) return false;
     /* A type that contains itself adds nothing the first visit misses. */
-    for (int i = 0; i < depth; i++)
-        if (path[i] == t) return false;
-    path[depth] = t;
-    if (t->kind == IRON_TYPE_NULLABLE) return may_borrow_in(t->nullable.inner, path, depth + 1);
-    if (t->kind == IRON_TYPE_ARRAY) return may_borrow_in(t->array.elem, path, depth + 1);
-    if (t->kind == IRON_TYPE_RC) return may_borrow_in(t->rc.inner, path, depth + 1);
-    if (t->kind == IRON_TYPE_WEAK_RC) return may_borrow_in(t->weak_rc.inner, path, depth + 1);
+    if (!iron_type_enter(seen, t)) return false;
+    if (t->kind == IRON_TYPE_NULLABLE) return may_borrow_in(t->nullable.inner, seen);
+    if (t->kind == IRON_TYPE_ARRAY) return may_borrow_in(t->array.elem, seen);
+    if (t->kind == IRON_TYPE_RC) return may_borrow_in(t->rc.inner, seen);
+    if (t->kind == IRON_TYPE_WEAK_RC) return may_borrow_in(t->weak_rc.inner, seen);
     if (t->kind == IRON_TYPE_TUPLE) {
         for (int i = 0; i < t->tuple.elem_count; i++)
-            if (may_borrow_in(t->tuple.elem_types[i], path, depth + 1)) return true;
+            if (may_borrow_in(t->tuple.elem_types[i], seen)) return true;
         return false;
     }
     if (t->kind == IRON_TYPE_ENUM) {
@@ -1355,7 +1415,7 @@ static bool may_borrow_in(const Iron_Type *t, const Iron_Type **path, int depth)
             if (!ev || ev->payload_count == 0) continue;
             if (!t->enu.variant_payload_types[v]) return true;
             for (int k = 0; k < ev->payload_count; k++)
-                if (may_borrow_in(t->enu.variant_payload_types[v][k], path, depth + 1)) return true;
+                if (may_borrow_in(t->enu.variant_payload_types[v][k], seen)) return true;
         }
         return false;
     }
@@ -1365,7 +1425,7 @@ static bool may_borrow_in(const Iron_Type *t, const Iron_Type **path, int depth)
         for (int i = 0; i < od->field_count; i++) {
             Iron_Field *f = (Iron_Field *)od->fields[i];
             Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-            if (may_borrow_in(ft, path, depth + 1)) return true;
+            if (may_borrow_in(ft, seen)) return true;
         }
         return false;
     }
@@ -1373,8 +1433,7 @@ static bool may_borrow_in(const Iron_Type *t, const Iron_Type **path, int depth)
 }
 
 bool iron_type_may_borrow(const Iron_Type *t) {
-    const Iron_Type *path[32];
-    return may_borrow_in(t, path, 0);
+    return may_borrow_in(t, NULL);
 }
 
 bool iron_type_map_value_lends(const Iron_Type *t) {
@@ -1382,25 +1441,21 @@ bool iron_type_map_value_lends(const Iron_Type *t) {
 }
 
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t) {
-    const Iron_Type *path[64];
-    return nocopy_part(t, path, 0, false, 0);
+    return nocopy_part(t, NULL, false, 0);
 }
 
 const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t) {
-    const Iron_Type *path[64];
-    return nocopy_part(t, path, 0, false, 1);
+    return nocopy_part(t, NULL, false, 1);
 }
 
 const Iron_Type *iron_type_kept_nocopy_part(const Iron_Type *t) {
-    const Iron_Type *path[64];
-    return nocopy_part(t, path, 0, false, 2);
+    return nocopy_part(t, NULL, false, 2);
 }
 
 /* Reference-counted resource handles also lend at a parameter boundary.
  * Their separate closure-capture convention retains a handle instead. */
 const Iron_Type *iron_type_lent_part(const Iron_Type *t) {
-    const Iron_Type *path[64];
-    return nocopy_part(t, path, 0, true, 0);
+    return nocopy_part(t, NULL, true, 0);
 }
 
 bool iron_type_keeps_bytes_inline(const Iron_Type *t) {
@@ -1425,8 +1480,9 @@ bool iron_type_is_numeric(const Iron_Type *t) {
     return iron_type_is_integer(t) || iron_type_is_float(t);
 }
 
-static bool owns_list_storage(const Iron_Type *t, int depth) {
-    if (!t || depth > 16) return false;
+static bool owns_list_storage(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, owns_list_storage(t, &start));
+    if (!t || !iron_type_enter(seen, t)) return false;
     if (t->kind == IRON_TYPE_ARRAY) return t->array.size < 0 && !t->array.is_bounded;
     if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
     if (t->object.elem && t->object.decl->name &&
@@ -1436,13 +1492,13 @@ static bool owns_list_storage(const Iron_Type *t, int depth) {
     for (int i = 0; i < od->field_count; i++) {
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
         const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-        if (owns_list_storage(ft, depth + 1)) return true;
+        if (owns_list_storage(ft, seen)) return true;
     }
     return false;
 }
 
 bool iron_type_owns_list_storage(const Iron_Type *t) {
-    return owns_list_storage(t, 0);
+    return owns_list_storage(t, NULL);
 }
 
 bool iron_type_enum_has_boxed_payload(const Iron_Type *t) {
