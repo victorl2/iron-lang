@@ -639,6 +639,10 @@ enum AudioError {
 -- explicitly. Opaque pointers (raylib's `void *` / `Type *`) are stored
 -- as `Int` because pointers are 8 bytes on every 64-bit target Iron
 -- supports, matching `int64_t`.
+--
+-- A resource the program unloads ends with `_held`, the number the binding
+-- gave it (0 for a value that owns nothing). Every method checks it, so a
+-- use after raylib freed the resource stops the program (#3118).
 
 -- CPU-side image pixel data — `_data` is raylib's `void *data` pointer,
 -- hidden behind the underscore convention. `format` carries a
@@ -650,6 +654,7 @@ nocopy object Image {
     val height: Int32
     val mipmaps: Int32
     val format: Int32
+    val _held: Int
 }
 
 -- GPU texture — `id` is the OpenGL texture name (a plain GPU handle,
@@ -664,6 +669,16 @@ nocopy object Texture {
     val height: Int32
     val mipmaps: Int32
     val format: Int32
+    val _held: Int
+
+    init(id: UInt32, width: Int32, height: Int32, mipmaps: Int32, format: Int32) {
+        self.id = id
+        self.width = width
+        self.height = height
+        self.mipmaps = mipmaps
+        self.format = format
+        self._held = 0
+    }
 }
 
 -- Framebuffer object wrapping a color and depth texture. Embedded
@@ -814,12 +829,14 @@ nocopy object Mesh {
     val _animNormals: Int
     val vaoId: UInt32
     val _vboId: Int
+    val _held: Int
 }
 
 -- GPU shader. `_locs` is `int *` (opaque). (TYPE-16)
 nocopy object Shader {
     val id: UInt32
     val _locs: Int
+    val _held: Int
 }
 
 -- Material map. (TYPE-17)
@@ -838,6 +855,7 @@ nocopy object Material {
     val _params_1: Float32
     val _params_2: Float32
     val _params_3: Float32
+    val _held: Int
 }
 
 -- 3D model — raylib 6 embeds a `ModelSkeleton` plus runtime pose / bone
@@ -852,6 +870,7 @@ nocopy object Model {
     val skeleton: ModelSkeleton
     val _currentPose: Int
     val _boneMatrices: Int
+    val _held: Int
 }
 
 -- Skeletal animation — raylib 6 stores the name first and keeps only the
@@ -892,6 +911,7 @@ nocopy object ModelAnimation {
     val boneCount: Int32
     val keyframeCount: Int32
     val _keyframePoses: Int
+    val _held: Int
 }
 
 -- ══════════════════════════════════════════════════════════════════════
@@ -926,6 +946,7 @@ nocopy object Wave {
     val sampleSize: UInt32
     val channels: UInt32
     val _data: Int
+    val _held: Int
 }
 
 -- Audio stream — both `_buffer` and `_processor` are raylib-internal
@@ -937,6 +958,7 @@ nocopy object AudioStream {
     val sampleRate: UInt32
     val sampleSize: UInt32
     val channels: UInt32
+    val _held: Int
 }
 
 -- Sound effect — embeds AudioStream by value. (TYPE-28)

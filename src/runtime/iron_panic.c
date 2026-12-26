@@ -503,6 +503,36 @@ void iron_panic_div_by_zero(const char *site_file, int site_line) {
     abort();
 }
 
+/* A raylib resource used after the call that freed it (#3118): an unload, or
+ * one that gave it back changed.
+ * JSON channel:  {"panic":"unloaded_resource","call":"Wave.copy","type":"Wave"}
+ * Text channel:  iron: Wave.copy uses a Wave that was freed
+ *                  hint: ... */
+void iron_panic_unloaded_resource(const char *type, const char *call) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("a use of a raylib resource that was freed", call, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"unloaded_resource\",\"call\":", stderr);
+        write_json_string(call);
+        fputs(",\"type\":", stderr);
+        write_json_string(type);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: %s uses %s %s that was freed\n", call,
+                strchr("AEIOU", type[0]) ? "an" : "a", type);
+        fputs("  hint: unload() frees the value it is called on, and so does a method that "
+              "gives back a changed one: go on with the value it returned, and unload "
+              "once, after the last use\n", stderr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A raylib call that needs the window, made when no window is open: before
  * Window.init(), after Window.close(), or after a Window.init() that could
  * not open one (no display). raylib keeps its OpenGL state, its window

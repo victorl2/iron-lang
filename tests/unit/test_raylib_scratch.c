@@ -132,8 +132,8 @@ static void exporters(void) {
     compare(expected);
 
     Image image = {pixels, 3, 2, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-    struct Iron_Image img;
-    memcpy(&img, &image, sizeof(img));
+    struct Iron_Image img = {0};
+    memcpy(&img, &image, sizeof(image));
     assert(ExportImageAsCode(image, file));
     expected = reference("MY-DATA_DATA[24] = { 0x1,\n0x2, 0xff, ");
     assert(Iron_image_export_as_code(img, path));
@@ -141,8 +141,8 @@ static void exporters(void) {
 
     Wave wave = {24, 8000, 8, 1, pixels};
     for (int i = 0; i < 2; i++) {
-        struct Iron_Wave mirror;
-        memcpy(&mirror, &wave, sizeof(mirror));
+        struct Iron_Wave mirror = {0};
+        memcpy(&mirror, &wave, sizeof(wave));
         assert(ExportWaveAsCode(wave, file));
         expected = reference(i ? "0.0000f, 0.2500f, -1.0000f" : "MY-DATA_DATA[24] = { 0x1, 0x2");
         assert(Iron_wave_export_as_code(mirror, path));
@@ -153,8 +153,8 @@ static void exporters(void) {
     float tangents[12] = {1};
     Mesh mesh = {.vertexCount=3, .triangleCount=1, .vertices=coords, .texcoords=coords,
                  .texcoords2=coords, .normals=coords, .tangents=tangents, .colors=pixels, .indices=indices};
-    struct Iron_Mesh mirror;
-    memcpy(&mirror, &mesh, sizeof(mirror));
+    struct Iron_Mesh mirror = {0};
+    memcpy(&mirror, &mesh, sizeof(mesh));
     assert(ExportMeshAsCode(mesh, file));
     expected = reference("MY-DATA_INDEX_DATA[3] = { 0,\n1, 2 };");
     assert(Iron_mesh_export_as_code(mirror, path));

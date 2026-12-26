@@ -1,0 +1,105 @@
+-- A resource on the graphics card used after it was unloaded, one use per
+-- run (#3118). OpenGL gives a deleted texture's name to the next one, so
+-- before the check a texture drew another's picture; a shader, a model and
+-- a mesh read freed memory. The software renderer of the unit tests has no
+-- shaders, which is why they are here.
+-- cases: live shader_after shader_mode texture_after render_texture_part material_shader material_texture model_after mesh_of_a_model
+
+import raylib
+import os
+
+func picture(c: Color) -> Texture {
+    return Image.color(Int32(8), Int32(8), c).to_texture()
+}
+
+func main() -> Int32 {
+    Window.set_trace_log_level(TraceLogLevel.NONE)
+    val c = OS.env_or("IRON_RAYLIB_CASE", "")
+    Window.init(Int32(64), Int32(64), "freed_gpu_resources")
+    val shader = Shader.load("", "tests/assets/shaders/grayscale.fs")
+    val tex = picture(RED)
+    if c == "live" {
+        -- The next texture has the name of the one before it.
+        val name = tex.id
+        tex.unload()
+        val next = picture(BLUE)
+        println("{next.id == name} {tex.is_valid()} {next.is_valid()}")
+        -- A material owns the texture it is given, and draws and frees it.
+        val material = Material.set_texture(Material.default(), MaterialMapIndex.ALBEDO, next)
+        val cube = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
+        Draw.begin()
+        cube.draw(material, Matrix.identity())
+        next.draw(Int32(0), Int32(0), WHITE)
+        Draw.end()
+        material.unload()
+        println("{next.is_valid()}")
+        -- The mesh is the model's from here.
+        val model = Model.from_mesh(cube)
+        cube.draw(Material.default(), Matrix.identity())
+        println("{model.is_valid()}")
+        model.unload()
+        println("{model.is_valid()}")
+        -- raylib's own shader and font are never unloaded.
+        val standard = Shader.load("", "")
+        standard.unload()
+        println("{standard.is_valid()}")
+        val font = Font.default()
+        font.unload()
+        println("{font.measure_ex("abc", Float32(10.0), Float32(1.0)).x > Float32(0.0)}")
+    }
+    if c == "shader_after" {
+        shader.unload()
+        println("{shader.get_location("x")}")
+    }
+    if c == "shader_mode" {
+        -- The unload ends the mode: raylib would go on with freed locations.
+        Draw.begin()
+        Draw.begin_shader_mode(shader)
+        Draw.rectangle(Int32(0), Int32(0), Int32(8), Int32(8), RED)
+        shader.unload()
+        for i in range(100) { Draw.rectangle(Int32(i), Int32(8), Int32(8), Int32(8), BLUE) }
+        Draw.end_shader_mode()
+        Draw.end()
+        println("drawn")
+        Draw.begin_shader_mode(shader)
+    }
+    if c == "texture_after" {
+        tex.unload()
+        val next = picture(BLUE)
+        println("{next.is_valid()}")
+        tex.draw(Int32(0), Int32(0), WHITE)
+    }
+    if c == "render_texture_part" {
+        val target = RenderTexture.load(Int32(8), Int32(8))
+        target.unload()
+        target.texture.draw(Int32(0), Int32(0), WHITE)
+    }
+    if c == "material_shader" {
+        val material = Material.default()
+        println("{material.shader.is_valid()}")
+        material.unload()
+        println("{material.shader.is_valid()} {material.is_valid()}")
+        val cube = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
+        cube.draw(material, Matrix.identity())
+    }
+    if c == "material_texture" {
+        val material = Material.set_texture(Material.default(), MaterialMapIndex.ALBEDO, tex)
+        tex.unload()
+        val cube = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
+        cube.draw(material, Matrix.identity())
+    }
+    if c == "model_after" {
+        val model = Model.load("tests/assets/models/cube.obj")
+        println("{model.is_valid()}")
+        model.unload()
+        model.draw(Vector3.zero(), Float32(1.0), WHITE)
+    }
+    if c == "mesh_of_a_model" {
+        val cube = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
+        val model = Model.from_mesh(cube)
+        cube.unload()
+        model.unload()
+    }
+    println("returned")
+    return Int32(0)
+}

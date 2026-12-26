@@ -74,6 +74,10 @@ need_display() {
     fi
     # One frame of nothing: a display without a usable OpenGL is a skip too.
     export LIBGL_ALWAYS_SOFTWARE=1
+    # Mesa draws in the calling thread. Its worker threads hold memory by
+    # how they are scheduled, and resource_lifetimes read that as a leak in
+    # 6 of 16 runs on a machine with a load of 65 (0 of 16 without them).
+    export LP_NUM_THREADS=0
 }
 
 directive() {  # directive FILE KEY -> value(s), one per line
