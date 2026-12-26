@@ -1170,7 +1170,12 @@ _Thread_local const void *iron_lent_walk_key;
 _Thread_local uint32_t  iron_lent_range_count;
 _Thread_local uintptr_t iron_lent_range_lo;
 _Thread_local uintptr_t iron_lent_range_span;
-typedef struct { const void *key; uintptr_t lo; size_t size; } IronLentRange;
+typedef struct {
+    const void *key;
+    uintptr_t lo;
+    size_t size;
+    uint64_t id;    /* names the entry to other threads; 0 until one is given it */
+} IronLentRange;
 #define IRON_LENT_RANGES_INLINE 8
 static _Thread_local IronLentRange s_ranges_first[IRON_LENT_RANGES_INLINE];
 static _Thread_local IronLentRange *s_ranges_more;
@@ -1180,11 +1185,20 @@ static IronLentRange *lent_range_slot(uint32_t i) {
     return i < IRON_LENT_RANGES_INLINE ? &s_ranges_first[i] : &s_ranges_more[i - IRON_LENT_RANGES_INLINE];
 }
 
-/* The entries of the thread that started the parallel `for` whose turn
- * this thread runs: a copy made when the loop started, which nobody
- * changes while the loop runs. */
-typedef struct { uint32_t n; IronLentRange r[]; } IronLentShare;
-static _Thread_local const IronLentShare *s_ranges_from;
+/* The entries of the thread that started the parallel `for` whose turn, or
+ * the task whose body, this thread runs: a copy made when the loop or the
+ * task started. Nobody changes it but to say that an entry was written
+ * (`written`). `stop`: the code that started this runs on past it only
+ * once it is done, and with the entry still in force, so a write there
+ * stops the program where it is made. Otherwise the task may outlive the
+ * call that lent the value, and the write is written down for the code
+ * that waits for the task (lent_ranges_joined, #3029). */
+typedef struct { IronLentRange r; bool stop; atomic_bool written; } IronLentGiven;
+typedef struct { uint32_t n; IronLentGiven g[]; } IronLentShare;
+static _Thread_local IronLentShare *s_ranges_from;
+static _Atomic uint64_t s_range_ids;
+_Thread_local bool iron_lent_task_awaited;
+_Thread_local bool iron_lent_written_by_task;
 
 static void lent_range_bounds(void) {
     uintptr_t lo = UINTPTR_MAX, hi = 0;
@@ -1194,7 +1208,7 @@ static void lent_range_bounds(void) {
         if (r->lo + r->size > hi) hi = r->lo + r->size;
     }
     for (uint32_t i = 0; s_ranges_from && i < s_ranges_from->n; i++) {
-        const IronLentRange *r = &s_ranges_from->r[i];
+        const IronLentRange *r = &s_ranges_from->g[i].r;
         if (r->lo < lo) lo = r->lo;
         if (r->lo + r->size > hi) hi = r->lo + r->size;
     }
@@ -1217,6 +1231,7 @@ void iron_lent_range_pin(const void *key, const void *addr, size_t size) {
     r->key = key;
     r->lo = (uintptr_t)addr;
     r->size = size;
+    r->id = 0;
     iron_lent_range_count = n + 1;
     /* (the bounds only widen here: one entry, not a pass over all) */
     uintptr_t lo = iron_lent_range_span ? iron_lent_range_lo : UINTPTR_MAX;
@@ -1252,32 +1267,98 @@ void iron_lent_ranges_end(const void *key) {
     lent_range_bounds();
 }
 
+/* The entry `g` this thread was given is written: does that stop it? */
+static bool lent_given_written(IronLentGiven *g) {
+    if (g->stop) return true;
+    atomic_store_explicit(&g->written, true, memory_order_relaxed);
+    return false;
+}
+
 bool iron_lent_range_hit(const void *addr) {
     uintptr_t at = (uintptr_t)addr;
     for (uint32_t i = iron_lent_range_count; i-- > 0;) {
         const IronLentRange *r = lent_range_slot(i);
         if (at - r->lo < r->size) return true;
     }
-    for (uint32_t i = 0; s_ranges_from && i < s_ranges_from->n; i++)
-        if (at - s_ranges_from->r[i].lo < s_ranges_from->r[i].size) return true;
-    return false;
+    bool stop = false;
+    for (uint32_t i = 0; s_ranges_from && i < s_ranges_from->n; i++) {
+        IronLentGiven *g = &s_ranges_from->g[i];
+        if (at - g->r.lo < g->r.size && lent_given_written(g)) stop = true;
+    }
+    return stop;
 }
 
-const void *iron_lent_ranges_share(void) {
+static void lent_give(IronLentShare *sh, const IronLentRange *r, bool stop) {
+    IronLentGiven *g = &sh->g[sh->n++];
+    g->r = *r;
+    g->stop = stop;
+    atomic_init(&g->written, false);
+}
+
+static void *lent_ranges_share(bool stop) {
     uint32_t n = iron_lent_range_count + (s_ranges_from ? s_ranges_from->n : 0);
     if (n == 0) return NULL;
-    IronLentShare *sh = malloc(sizeof(*sh) + (size_t)n * sizeof(sh->r[0]));
+    IronLentShare *sh = malloc(sizeof(*sh) + (size_t)n * sizeof(sh->g[0]));
     if (!sh) iron_oom_abort("iron_heap_track.c:iron_lent_ranges_share");
     sh->n = 0;
-    for (uint32_t i = 0; i < iron_lent_range_count; i++) sh->r[sh->n++] = *lent_range_slot(i);
-    for (uint32_t i = 0; s_ranges_from && i < s_ranges_from->n; i++) sh->r[sh->n++] = s_ranges_from->r[i];
+    for (uint32_t i = 0; i < iron_lent_range_count; i++) {
+        IronLentRange *r = lent_range_slot(i);
+        if (r->id == 0) r->id = atomic_fetch_add_explicit(&s_range_ids, 1, memory_order_relaxed) + 1;
+        lent_give(sh, r, stop);
+    }
+    for (uint32_t i = 0; s_ranges_from && i < s_ranges_from->n; i++)
+        lent_give(sh, &s_ranges_from->g[i].r, stop && s_ranges_from->g[i].stop);
     return sh;
 }
 
-void iron_lent_ranges_unshare(const void *share) { free((void *)share); }
+void *iron_lent_ranges_share(void) { return lent_ranges_share(true); }
 
-const void *iron_lent_ranges_take(const void *share) {
-    const void *was = s_ranges_from;
+void *iron_lent_ranges_share_task(void) {
+    bool awaited = iron_lent_task_awaited;
+    iron_lent_task_awaited = false;
+    return lent_ranges_share(awaited);
+}
+
+/* What `share` was given to is done, and this thread waited for it: an
+ * entry of this thread that was written and is still in force stops the
+ * program. One this thread was itself given is handed on. An entry that
+ * has ended since is found under no name. */
+static void lent_ranges_joined(const IronLentShare *sh) {
+    bool stop = false;
+    for (uint32_t i = 0; sh && i < sh->n; i++) {
+        if (!atomic_load_explicit(&sh->g[i].written, memory_order_relaxed)) continue;
+        uint64_t id = sh->g[i].r.id;
+        for (uint32_t k = 0; k < iron_lent_range_count; k++)
+            if (lent_range_slot(k)->id == id) stop = true;
+        for (uint32_t k = 0; s_ranges_from && k < s_ranges_from->n; k++)
+            if (s_ranges_from->g[k].r.id == id && lent_given_written(&s_ranges_from->g[k])) stop = true;
+    }
+    if (stop) {
+        iron_lent_written_by_task = true;
+        iron_lent_list_changed_panic();
+    }
+}
+
+void iron_lent_ranges_joined(const void *share) { lent_ranges_joined(share); }
+
+void iron_lent_ranges_unshare(void *share) {
+    lent_ranges_joined(share);
+    free(share);
+}
+
+void iron_lent_ranges_pass(const void *share, void *to) {
+    const IronLentShare *from = share;
+    IronLentShare *sh = to;
+    for (uint32_t i = 0; from && sh && i < from->n; i++) {
+        if (!atomic_load_explicit(&from->g[i].written, memory_order_relaxed)) continue;
+        for (uint32_t k = 0; k < sh->n; k++)
+            if (sh->g[k].r.id == from->g[i].r.id)
+                atomic_store_explicit(&sh->g[k].written, true, memory_order_relaxed);
+    }
+}
+
+void *iron_lent_ranges_take(void *share) {
+    void *was = s_ranges_from;
     if (share != was) {
         s_ranges_from = share;
         lent_range_bounds();

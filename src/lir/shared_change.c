@@ -1035,7 +1035,8 @@ static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, bool *gu
 }
 
 /* Does a value of type `t` hold, in its own bytes, a list or a `Box`
- * (or an interface value, whose implementors may)? */
+ * (or an interface value, whose implementors may), or a map or a set that
+ * lends such a value out of its table (#3029)? */
 static bool lent_holds_elements(GlueWalk *w, const Iron_Type *t, int depth) {
     if (!t) return false;
     if (depth > TYPE_DEPTH) return true;
@@ -1070,7 +1071,10 @@ static bool lent_holds_elements(GlueWalk *w, const Iron_Type *t, int depth) {
         if (!od || !od->name) return true;
         if (t->object.elem && strcmp(od->name, "Box") == 0) return true;
         if (t->object.elem && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0))
-            return false;
+            return (iron_type_map_value_lends(t->object.elem) &&
+                    lent_holds_elements(w, t->object.elem, depth + 1)) ||
+                   (t->object.elem2 && iron_type_map_value_lends(t->object.elem2) &&
+                    lent_holds_elements(w, t->object.elem2, depth + 1));
         if (lent_part_is_resource(t)) return false;
         for (int i = 0; i < w->open_count; i++)
             if (w->open[i] == od) return false;

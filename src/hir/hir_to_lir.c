@@ -14923,6 +14923,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                stmt->spawn.handle_name,
                                spawn_type, span,
                                cap_vals, cap_count, cap_meta);
+            if (spawn_instr) spawn_instr->spawn.surely_awaited = stmt->spawn.surely_awaited;
 
             release_owned_temps(ctx, &pool_temp, span);
             if (cap_vals) arrfree(cap_vals);

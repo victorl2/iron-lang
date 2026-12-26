@@ -674,6 +674,7 @@ struct IronLIR_Instr {
             IronLIR_ValueId   *captures;        /* stb_ds array of captured value IDs */
             int                capture_count;
             Iron_CaptureEntry *capture_metadata; /* name/type/is_mutable per capture */
+            bool               surely_awaited;   /* Iron_SpawnStmt.surely_awaited */
         } spawn;
 
         /* IRON_LIR_PARALLEL_FOR */

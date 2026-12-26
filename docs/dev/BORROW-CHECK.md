@@ -9648,7 +9648,8 @@ elsewhere. So the key is now the memory that is shared:
   use: one for every such list of the prelude changed the C of 4,035
   programs of the repository). A list kept in columns records the rows
   of each column (`Iron_List_<T>_lent_block`) and what the rows own. The
-  values of a map and the items of a set are not walked (#3029). The
+  slots of a map are walked where the map lends its values
+  (`emit_lent_deep_table`, #3029, below). The
   walk costs one pass over the elements for each lend of a value whose
   elements own blocks, and only where the callee or something it reaches
   writes shared memory (below). The walk is shared with the
@@ -9719,7 +9720,7 @@ elsewhere. So the key is now the memory that is shared:
   turn: the loop takes a copy of the starter's entries
   (`iron_lent_ranges_share`), each turn asks about them beside its own
   (`iron_lent_ranges_take`), and the copy is freed after the barrier. A
-  task started with `spawn` is given none: it may outlive the call.
+  task started with `spawn` is given a copy as well (#3029, below).
 - **Not stopped.** A number written to a field of the value itself (the
   callee has its own copy); a push that fits the capacity (the callee
   reads the count it was given); a write to another value, to a local
@@ -9730,14 +9731,62 @@ elsewhere. So the key is now the memory that is shared:
   write; `test_lent_list_written_matrix` runs one in three): 505 must
   stop, 381 must run and read the value as it was. The 14 cells that
   were held as known gaps and one of the third probing round must stop
-  (`around_`); three cells hold what is left (#3029: the values of a
-  map; #3034: a list below more than sixteen objects nested by value,
-  which no walk of the type reaches). Not asked, and not a hole of this
+  (`around_`); one cell holds what is left (#3034: a list below more
+  than sixteen objects nested by value, which no walk of the type
+  reaches). Not asked, and not a hole of this
   rule: what a `Mutex` or an `RWLock` in the value guards (a lock is
-  shared by design), and a pointer cast to another type with `Ptr.cast`
-  (raw memory). The fixtures
+  shared by design; the cells `lock_` hold it), and a pointer cast to
+  another type with `Ptr.cast` (raw memory). The fixtures
   `operand_kept/stopped_lent_written_*` run under valgrind in
   `test_borrow_operands_*_memcheck`.
+
+**What a map value names, and a task under the call (#3029).** Two ways
+the walk and the record above did not reach.
+
+- **A map.** `get` of most maps copies the value in depth, and what the
+  copy owns is nobody else's. A value that is or holds a `Box`, an
+  interface value or a `nocopy` part is lent instead
+  (`iron_type_map_value_lends`): what `m.get(k)`, a loop or a match hands
+  out names the blocks of the value in the table. The keep walks the full
+  slots of such a map, and of no other, and records what each value owns
+  (`emit_lent_deep_table`, called from both walks; keys and the items of a
+  set by the same test). The table is not recorded: only `put`, `remove`
+  and `clear` write a slot, and they stop at its pin.
+  `lent_note_table` notes the types, `lent_holds_elements` counts such a
+  map as a part that shares, or the keep would be pruned. One pass over
+  the slots for each such call, where the callee or what it calls writes
+  memory of that kind.
+- **A task.** `handle_start` gives each task a copy of the entries of the
+  thread that starts it (`iron_lent_ranges_share_task`; nothing where the
+  thread has none). An entry the task writes cannot simply stop it: a task
+  that is not awaited under the call may write just before or just after
+  the call ends, and a correct program would stop by the speed of a
+  thread. So there are two answers. Where the block that starts the task
+  always awaits it (`spawn_surely_awaited` of the capture analysis, kept
+  as `surely_awaited` from the AST to the instruction; the generated code
+  sets `iron_lent_task_awaited` right before the start), every entry is in
+  force for as long as the task runs, and the write stops. Otherwise the
+  write is noted in the task's copy, and who waits for the task asks
+  (`iron_lent_ranges_joined` in `iron_future_await`): an entry of its own
+  that was written and is in force stops there; one it was itself given
+  is handed on, so a task awaited by a task is seen by the outermost
+  starter. Entries are compared by a number they get when they are first
+  given away, not by their key: the slot of a keep that ended is used
+  again by the next call. The turns of a parallel `for` hand on the same
+  way at its barrier.
+- **A pool.** A pool waits for its tasks where it ends, with or without
+  their handles. It takes a copy of the entries of the thread that opens
+  it; a task notes there what it wrote (`iron_lent_ranges_pass`), and
+  `IronWorkerPoolClose` asks after the barrier. A pool that was open
+  before the call and is ended under it (a global one that is replaced)
+  has no such entry, and its tasks without a handle are not seen.
+- **Left: a channel (#3088).** A write that is ordered before the read by
+  a message and by no `await` is not seen. The cells
+  `gap_task_channel_*` hold it.
+- **The gate.** The cells `table_` (13 kinds of map by place and way: 273
+  must stop, 234 must run; `test_lent_table_written_matrix` runs one in
+  four), `task_` (20 ways by three kinds of memory: 42 must stop, 18 must
+  run) and `lock_` of the same matrix.
 
 
 **An object converted to an interface at the call (#2572).** An object of

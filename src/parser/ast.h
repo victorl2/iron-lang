@@ -944,6 +944,7 @@ typedef struct {
     Iron_CaptureEntry *captures;      /* set by capture analysis; NULL before analysis */
     int                capture_count; /* 0 for non-capturing spawn blocks */
     struct Iron_Type  *result_type;   /* set by the type checker: the body's first return value */
+    bool               surely_awaited; /* set by capture analysis: the block that starts it always awaits it */
 } Iron_SpawnStmt;
 
 typedef struct {

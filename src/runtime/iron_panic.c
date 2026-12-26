@@ -1488,6 +1488,8 @@ void iron_lent_list_changed_panic(void) {
               "  fields as they were; a list, a map, a set or a Box it owns is not\n"
               "  copied, so nothing can be written inside one where the value is kept\n"
               "  until the call is done (change it before the call or afterwards)\n", stderr);
+        if (iron_lent_written_by_task)
+            fputs("  (written by a task that was started under the call and waited for here)\n", stderr);
     }
     iron_borrow_audit_note(NULL, 0, "B3");
     fflush(stdout);
