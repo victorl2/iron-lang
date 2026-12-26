@@ -16,7 +16,8 @@ This writes one program for every
 and requires
 
   - one place twice: E0377 (E0328 for a plain name) in the three modes,
-    and built with --no-borrow-check an invalid read under valgrind;
+    and built with --no-borrow-check an invalid read under valgrind, or
+    the stop at the pin of the view before one;
   - a near miss: accepted by a plain check, and a default build runs to
     its end under valgrind with no memory error.
 
@@ -187,6 +188,7 @@ def one(job):
     else:
         rc, o, e = run(['valgrind', '-q', '--error-exitcode=9', './p'], d)
         end = ('invalid' if 'Invalid read' in e or 'Invalid write' in e else
+               'pinned' if 'value changed while a view of it is in use' in e else
                'clean' if rc == 0 and o.rstrip().endswith('end') else 'rc=%d' % rc)
     problems = []
     opened = False
@@ -203,8 +205,8 @@ def one(job):
             elif m not in want:
                 problems.append('%s: %s, expected %s' % (label, m, want[0]))
         # (`name` is E0328, an error that --no-borrow-check leaves on.)
-        if call != 'name' and end != 'invalid':
-            problems.append('built without the rule it ends %s, expected an invalid read' % end)
+        if call != 'name' and end not in ('invalid', 'pinned'):
+            problems.append('built without the rule it ends %s, expected an invalid read or a stop' % end)
         if opened and not a.expect_open:
             problems.append('accepted by a plain check')
     shutil.rmtree(d)

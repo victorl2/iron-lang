@@ -6467,7 +6467,8 @@ on every build and whatever the view is of, the call that makes two names
 one place because it is written with one place twice (`run(w.c, w.c)`,
 `run(cs[i], cs[i])`, `c.join(c)`, or `stock(c, c.items)` with a part of the
 other argument): give one of them a `copy()`. Two elements that may be one
-(`run(cs[i], cs[j])`) are held this way where borrow checking is on.
+(`run(cs[i], cs[j])`) are held this way where borrow checking is on, and a
+default build stops at the change when they are one.
 
 A function value whose function the code does not show (one read from a
 `var`, a field, a list or a global, a parameter, the result of a call) may

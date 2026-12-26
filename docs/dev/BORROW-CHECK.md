@@ -16139,11 +16139,11 @@ made before the change, as #2821 says of the same call with nothing given
 twice. The flow of the views tells the two readings apart (`copied` of
 `Iron_ViewLive.live`), and one other reading after the change is enough.
 
-**Not closed here.** Two arguments that may be one place and are not
-written so: `run(cs[i], cs[j])` with `i == j` when the program runs, and
-two `shared` handles to one object (`run(s.c, t.c)`). An error of every
-build would refuse the programs where they differ. They need the change to
-stop at run time, which is what the pin of a view does (#2963).
+**Two arguments that may be one place and are not written so**:
+`run(cs[i], cs[j])` with `i == j` when the program runs, and two `shared`
+handles to one object (`run(s.c, t.c)`). An error of every build would
+refuse the programs where they differ. They stop at run time, at the pin of
+the view ("Two parameters that are one place when the program runs").
 
 **Tests.** `tests/integration/place_given_twice/matrix.py`: 243 programs,
 ten bodies by nineteen ways of writing one place twice and by near misses
