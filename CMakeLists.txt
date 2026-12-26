@@ -5595,7 +5595,7 @@ if(Python3_EXECUTABLE)
         # A call lent such a variable by value, or lent the element by a
         # stage, over an array of fixed size or a bounded vector: the
         # object is recorded where the element lies by then (#3042). Every
-        # 41st of the 3048 programs.
+        # 41st of the 3264 programs.
         add_test(NAME test_for_round_lent_nocopy_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_nocopy_matrix.py
                 $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 41 --valgrind)

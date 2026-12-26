@@ -3958,13 +3958,13 @@ static Iron_Type *emit_track_element_type(IronLIR_Func *fn, IronLIR_ValueId roun
  * that `v` is, or is a part of in its bytes (hir_to_lir.c,
  * round_track_of). The variable may be read as the element of the loop's
  * own copy of the array it is the bytes of, so it is found by its type:
- * no value holds one of its own type in its bytes. */
+ * no value holds one of its own type in its bytes. (The copy need not lie
+ * in a slot: its address is written as that of `v`, whose guard it is.) */
 static IronLIR_ValueId emit_track_variable(IronLIR_Func *fn, IronLIR_ValueId v, IronLIR_ValueId round) {
     Iron_Type *et = emit_track_element_type(fn, round);
     for (int depth = 0; et && depth < 256; depth++) {
         Iron_Type *vt = emit_get_value_type(fn, v);
-        if (vt && iron_type_equals(vt, et))
-            return emit_vid_is_storage_path(fn, v) ? v : IRON_LIR_VALUE_INVALID;
+        if (vt && iron_type_equals(vt, et)) return v;
         IronLIR_Instr *d = emit_def_instr(fn, v);
         if (!d) break;
         if (d->kind == IRON_LIR_GET_FIELD) v = d->field.object;
@@ -10535,7 +10535,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_ValueId var = instr->call.arg_count == 3 ? emit_track_variable(fn, av, instr->call.args[2])
                                                                  : IRON_LIR_VALUE_INVALID;
                 if (!lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size < 0 ||
-                    (!emit_vid_is_storage_path(fn, av) && !emit_lent_param_part(fn, av)) ||
+                    (var == IRON_LIR_VALUE_INVALID && !emit_vid_is_storage_path(fn, av) &&
+                     !emit_lent_param_part(fn, av)) ||
                     (instr->call.arg_count == 3 && var == IRON_LIR_VALUE_INVALID)) {
                     iron_strbuf_appendf(sb, "#error \"loop over an array without the place of its elements\"\n");
                     break;

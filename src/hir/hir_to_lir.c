@@ -4148,8 +4148,9 @@ static int loop_hold_lists(IronHIR_Expr *source, IronHIR_Expr **out, int max) {
  * one, from a pointer or from a handle (emit_c.c, emit_vid_is_storage_path,
  * which has the last word). A parameter taken by value is the function's
  * own bytes: what its elements own is released where the caller keeps the
- * array, and the caller keeps it for the call. */
-static bool value_reads_storage(IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
+ * array, and the caller keeps it for the call. With `narrowed` also through
+ * the value of an optional a null check narrowed, which lies in it. */
+static bool value_reads_storage_through(IronLIR_Func *fn, IronLIR_ValueId v, int depth, bool narrowed) {
     if (depth > 32 || v == IRON_LIR_VALUE_INVALID || (ptrdiff_t)v >= arrlen(fn->value_table)) return false;
     IronLIR_Instr *in = fn->value_table[v];
     if (!in) return false;
@@ -4162,6 +4163,17 @@ static bool value_reads_storage(IronLIR_Func *fn, IronLIR_ValueId v, int depth) 
                slot->alloca.alloc_type->kind != IRON_TYPE_WEAK_RC &&
                slot->alloca.alloc_type->kind != IRON_TYPE_PTR;
     }
+    if (narrowed && in->kind == IRON_LIR_CAST && in->cast.target_type) {
+        IronLIR_ValueId of = in->cast.value;
+        IronLIR_Instr *od = of != IRON_LIR_VALUE_INVALID && (ptrdiff_t)of < arrlen(fn->value_table)
+                            ? fn->value_table[of] : NULL;
+        const Iron_Type *ot = od ? od->type : NULL;
+        if (!od && of != IRON_LIR_VALUE_INVALID && of >= 1 && of <= (IronLIR_ValueId)fn->param_count)
+            ot = fn->params[of - 1].type;
+        return ot && ot->kind == IRON_TYPE_NULLABLE &&
+               iron_type_equals(ot->nullable.inner, in->cast.target_type) &&
+               value_reads_storage_through(fn, of, depth + 1, true);
+    }
     if (in->kind == IRON_LIR_GET_FIELD) {
         IronLIR_ValueId obj = in->field.object;
         IronLIR_Instr *od = obj != IRON_LIR_VALUE_INVALID && (ptrdiff_t)obj < arrlen(fn->value_table)
@@ -4172,7 +4184,7 @@ static bool value_reads_storage(IronLIR_Func *fn, IronLIR_ValueId v, int depth) 
             ot = fn->params[obj - 1].type;
         if (ot && (ot->kind == IRON_TYPE_RC || ot->kind == IRON_TYPE_PTR)) return true;
         if (fn->is_mut_receiver_method && obj == 1) return true;
-        return value_reads_storage(fn, obj, depth + 1);
+        return value_reads_storage_through(fn, obj, depth + 1, narrowed);
     }
     if (in->kind == IRON_LIR_GET_INDEX) {
         IronLIR_ValueId arr = in->index.array;
@@ -4181,9 +4193,12 @@ static bool value_reads_storage(IronLIR_Func *fn, IronLIR_ValueId v, int depth) 
         const Iron_Type *at = ad ? ad->type : NULL;
         if (!at || at->kind != IRON_TYPE_ARRAY) return false;
         if (at->array.size < 0 && !at->array.is_bounded) return true;   /* a list: its buffer */
-        return value_reads_storage(fn, arr, depth + 1);
+        return value_reads_storage_through(fn, arr, depth + 1, narrowed);
     }
     return false;
+}
+static bool value_reads_storage(IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
+    return value_reads_storage_through(fn, v, depth, false);
 }
 
 /* A value hold_kind gives no keep because a part of it is never copied (a
@@ -4728,8 +4743,8 @@ static IronHIR_Expr *loop_track_place(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *source,
                                       IronLIR_ValueId *outer) {
     *outer = round_track_of(ctx, source);
     if (*outer != IRON_LIR_VALUE_INVALID) return source;
-    IronHIR_Expr *place = match_hold_place(ctx, for_element_place(ctx, source), 0);
-    if (place && place != source && place != named && !match_place_reads_only(place)) return NULL;
+    IronHIR_Expr *place = match_hold_place(ctx, narrowed_element_place(ctx, source, 0), 0);
+    if (place && place != source && place != named && !guard_place_reads_only(place)) return NULL;
     return place;
 }
 
@@ -4740,7 +4755,7 @@ static void loop_track_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, bool read
     *slot = IRON_LIR_VALUE_INVALID;
     if (!place || !ctx->current_block || block_is_terminated(ctx->current_block)) return;
     IronLIR_ValueId at = read ? value : lower_expr(ctx, place);
-    if (value_reads_storage(ctx->current_func, at, 0) ||
+    if (value_reads_storage_through(ctx->current_func, at, 0, true) ||
         (at != IRON_LIR_VALUE_INVALID && at >= 1 &&
          at <= (IronLIR_ValueId)ctx->current_func->param_count))
         loop_track_start(ctx, at, outer, slot, span);

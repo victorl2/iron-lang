@@ -27,7 +27,8 @@ otherwise.
           whose class has a `drop` block (`drop`), one that owns nothing
           (`number`), an object given to a parameter of interface type
           (`conv`), the object itself given to one (`self`); `each` and
-          `eachpart` are `direct` and `part` in the function of a
+          `eachpart` (and `eachnumber`, of an object that owns nothing)
+          are `direct` and `part` in the function of a
           `forEach`, whose call is itself lent the element
   cont    a growable list (as the measure: only with `none`), an array of
           fixed size, a bounded vector
@@ -207,8 +208,9 @@ func ost(e: H?) -> String {
 ''', 'H', 'I', 'x.h', 'p.c.text()', 'oclose({at})', 'ost({at})', None)
 KINDS['each'] = KINDS['direct']
 KINDS['eachpart'] = KINDS['part']
+KINDS['eachnumber'] = KINDS['direct']
 OPTIONAL = ('optel', 'optpart')
-STAGES = ('each', 'eachpart')
+STAGES = ('each', 'eachpart', 'eachnumber')
 CONTS = ('list', 'array', 'bvec')
 LOCS = ('global', 'self', 'shared', 'elem', 'column', 'param', 'inlist', 'inarray')
 BEFORES = ('none', 'reverse', 'insert', 'remove', 'grow', 'replace', 'object')
@@ -224,7 +226,7 @@ def program(kind, cont, loc, before, target):
     there = {'shared': 'g.inner.xs', 'elem': 'gs[0].xs', 'column': 'gs[0].xs', 'inlist': 'gs[0].xs',
              'inarray': 'g.boxes[0].xs'}.get(loc, 'g.xs')
     here = {'self': 'self.xs', 'param': 'xs', 'inlist': 'o.xs', 'inarray': 'o.xs'}.get(loc, there)
-    conn = NUMBER if kind == 'number' else CONN + ('    drop { drops = drops + 1 }\n' if kind == 'drop' else '') + '}\n'
+    conn = NUMBER if kind in ('number', 'eachnumber') else CONN + ('    drop { drops = drops + 1 }\n' if kind == 'drop' else '') + '}\n'
 
     def at_id(name, params, ret, body, other):
         """A function that finds the element with the number `id`."""
@@ -321,6 +323,8 @@ def expected(kind, cont, loc, before, target):
         return 'removed'        # and here it does not let it leave the vector
     if kind in STAGES and loc == 'column' and before == 'grow':
         return 'pin'            # nor does a list in columns grow while its row is lent
+    if kind == 'eachnumber' and cont != 'list':
+        return 'stop'           # the stage records the whole array: any change in it stops
     if kind in STAGES and before == 'remove':
         return 'removed'        # nothing leaves the vector under a stage (#2390)
     if kind in STAGES and before in ('replace', 'object'):
