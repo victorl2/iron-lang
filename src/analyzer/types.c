@@ -1404,10 +1404,7 @@ const Iron_Type *iron_type_lent_part(const Iron_Type *t) {
 }
 
 bool iron_type_keeps_bytes_inline(const Iron_Type *t) {
-    if (!t) return false;
-    if (t->kind != IRON_TYPE_STRING && !(t->kind == IRON_TYPE_ARRAY && t->array.size >= 0))
-        return false;
-    return iron_type_lent_part(t) == NULL;
+    return t && (t->kind == IRON_TYPE_STRING || (t->kind == IRON_TYPE_ARRAY && t->array.size >= 0));
 }
 
 bool iron_func_type_lends_source(const Iron_Type *ft, int i) {

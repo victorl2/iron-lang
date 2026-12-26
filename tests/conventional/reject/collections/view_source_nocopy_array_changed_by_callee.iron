@@ -1,0 +1,26 @@
+// expect: E0377 every build
+// A function returns a view of its array parameter and replaces an element
+// of the global array that was given. The element holds an object declared
+// `nocopy` (#3111).
+nocopy object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+}
+
+object Host {
+    var conn: Conn
+    init(i: Int) { self.conn = Conn(i) }
+}
+
+var hosts: [Host; 2] = [Host(1), Host(2)]
+
+func renew() { hosts[0] = Host(3) }
+
+func all(v: [Host; 2]) -> View[Host] {
+    renew()
+    return v.view()
+}
+
+func main() {
+    println(all(hosts)[0].conn.name)
+}

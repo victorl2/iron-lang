@@ -1,0 +1,65 @@
+// A function that is given an array by value and returns a view of it
+// returns a view of the caller's array, also where the elements hold an
+// object declared `nocopy` (#3111): a change made after the call shows.
+nocopy object Conn {
+    var open: Bool
+    var name: String
+    init(i: Int) {
+        self.open = true
+        self.name = "connection number {i} long enough for the heap"
+    }
+    func shut() { self.open = false }
+}
+
+object Host {
+    var conn: Conn
+    var port: Int
+    init(i: Int) {
+        self.conn = Conn(i)
+        self.port = i
+    }
+}
+
+object Rack {
+    var hosts: [Host; 2]
+    var spare: [Conn; <=4]
+    init(i: Int) {
+        self.hosts = [Host(i), Host(i + 1)]
+        self.spare = [Conn(i + 2)]
+    }
+}
+
+var racks: [Rack; 2] = [Rack(10), Rack(20)]
+var rows: [Rack] = [Rack(30)]
+var columns: [Rack, layout: soa] = [Rack(40)]
+
+func all(v: [Host; 2]) -> View[Host] { return v.view() }
+func last(v: [Host; 2]) -> View[Host] { return all(v).slice(1, 2) }
+func spares(v: [Conn; <=4]) -> View[Conn] { return v.view() }
+
+func after(f: func() -> Void, v: View[Host]) -> Bool {
+    f()
+    return v[0].conn.open
+}
+
+func after_spare(f: func() -> Void, v: View[Conn]) -> Bool {
+    f()
+    return v[0].open
+}
+
+func shut_rack() { racks[0].hosts[0].conn.shut() }
+func shut_last() { racks[1].hosts[1].conn.shut() }
+func shut_row() { rows[0].hosts[0].conn.shut() }
+func shut_column() { columns[0].hosts[0].conn.shut() }
+func shut_spare() { rows[0].spare[0].shut() }
+
+func main() {
+    println("rack before {all(racks[0].hosts)[0].conn.open}")
+    println("rack {after(func() { shut_rack() }, all(racks[0].hosts))}")
+    println("last {after(func() { shut_last() }, last(racks[1].hosts))}")
+    println("row {after(func() { shut_row() }, all(rows[0].hosts))}")
+    println("column {after(func() { shut_column() }, all(columns[0].hosts))}")
+    println("spare {after_spare(func() { shut_spare() }, spares(rows[0].spare))}")
+    var mine = Rack(50)
+    println("mine {all(mine.hosts)[1].conn.name} {last(mine.hosts)[0].port}")
+}

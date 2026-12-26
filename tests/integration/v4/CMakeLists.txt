@@ -115,6 +115,16 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_view_of_parameter_place PROPERTIES LABELS "integration" TIMEOUT 600)
+    # The same for an array whose elements are or hold an object declared
+    # `nocopy` (#3111). Every eleventh program; the whole matrix is
+    # view_of_nocopy_array/matrix.py without --sample.
+    add_test(
+        NAME test_view_of_nocopy_array_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_of_nocopy_array/matrix.py
+                ${CMAKE_BINARY_DIR}/ironc --sample 0/11 --jobs 2
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_view_of_nocopy_array_matrix PROPERTIES LABELS "integration" TIMEOUT 600 PROCESSORS 2)
     add_test(
         NAME test_dead_functions_smoke
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/dead_functions_smoke.sh
