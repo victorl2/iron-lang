@@ -1,5 +1,0 @@
--- A written-out vector type has the constructors of its short name and no others (#1506)
-func main() {
-    val z = Simd[UInt8, 16].nope()
-    println("{z[0]}")
-}

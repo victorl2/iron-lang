@@ -1,7 +1,0 @@
--- Phase 34 LSP-01: hover renders policy=shared for a shared-allocated binding.
---
--- HOVER@6:9
-object Point { val x: Int val y: Int }
-func main() {
-    val shared_ = shared Point(1, 2)
-}

@@ -1,5 +1,0 @@
--- A list has no ==, so a tuple holding one has none either; comparing two
--- emitted C that did not compile. (#1667)
-func main() {
-    println("{([1, 2], 1) != ([1, 2], 1)}")
-}

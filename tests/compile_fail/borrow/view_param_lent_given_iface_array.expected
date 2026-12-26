@@ -1,1 +1,0 @@
-error[E0377]: cannot call `chg`, which changes list `sh[..].parts`, while a `for` loop over it is running

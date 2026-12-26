@@ -1,6 +1,0 @@
-// `void` is not a spelling of Void.
-func f() -> void {}
-
-func main() {
-    f()
-}

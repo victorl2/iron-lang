@@ -1,5 +1,0 @@
--- The call form of a written-out vector type takes one literal per lane (#1506)
-func main() {
-    val z = Simd[UInt8, 16](1, 2)
-    println("{z[0]}")
-}

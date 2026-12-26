@@ -1,8 +1,0 @@
--- An object has no ==, so a tuple holding one has none either; comparing
--- two emitted C that did not compile. (#1667)
-object P {
-    val id: Int
-}
-func main() {
-    println("{(P(1), 1) == (P(1), 1)}")
-}

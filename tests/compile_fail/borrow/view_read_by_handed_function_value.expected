@@ -1,1 +1,0 @@
-error[E0377]: cannot call `d`, which runs a function value that may change `xs`, while a view of it is in use

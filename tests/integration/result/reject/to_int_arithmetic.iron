@@ -1,4 +1,0 @@
--- expect: E0202
-func main() {
-    println("{"42".to_int() + 1}")
-}

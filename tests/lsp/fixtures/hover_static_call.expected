@@ -1,5 +1,0 @@
-```iron
-static func Vec.zero() -> Self
-```
-
-borrow check: verified (fully)

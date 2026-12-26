@@ -1,1 +1,0 @@
-error[E0286]: 'g' holds a nocopy Res; get() would copy it

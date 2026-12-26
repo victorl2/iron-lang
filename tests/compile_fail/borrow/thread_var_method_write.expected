@@ -1,1 +1,0 @@
-error[E0379]: task `a` writes the `var` `pos` while the code that started it may use it

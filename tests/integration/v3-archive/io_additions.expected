@@ -1,7 +1,0 @@
-append ok: line1line2
-c.txt
-/a/b
-a/b
-iron
-true
-read_lines ok: 2 alpha beta

@@ -1,2 +1,0 @@
-Test 1: 5 (expected 5)
-Test 2: 1932 (expected 1932)

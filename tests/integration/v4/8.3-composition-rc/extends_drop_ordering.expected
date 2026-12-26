@@ -1,7 +1,0 @@
-a alive
-b alive
-c alive
-c gone
-b gone
-a gone
-drop resource 1

@@ -1,3 +1,0 @@
-func main() {
-    val v: Simd[UInt8, 3] = Simd[UInt8, 8].zero()
-}

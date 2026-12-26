@@ -1,7 +1,0 @@
-assets > equities > tech > ACME (depth 4, root assets)
-assets > futures > CL (depth 3, root assets)
-cash (depth 1, root cash)
-assets (depth 1, root assets)
-true false false false
-tech null null 1
-deepest ACME at 4 of 7

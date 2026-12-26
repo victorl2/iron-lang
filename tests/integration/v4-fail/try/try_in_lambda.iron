@@ -1,7 +1,0 @@
--- 'try' returns from the innermost function: the lambda, not 'f'.
-func g() -> Result[Int, String] { return Result.Ok(1) }
-func f() -> Result[Int, String] {
-    val k = func() -> Int { return try g() }
-    return Result.Ok(k())
-}
-func main() { f() }

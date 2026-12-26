@@ -1,4 +1,0 @@
-expected 'String', got 'Bag[Int]'
-no field 'nope' on type 'Bag[Int]'
-fields of 'Bag[Int]': items
-no method 'grab' on type 'Bag[Int]'

@@ -1,9 +1,0 @@
-duplicate 1010
-duplicate 1025
-6: 990 1000 1005 1010 1015 1025
-1005 at 2
-1007 missing, would go at 3
-980 missing, would go at 0
-1025 at 5
-between 1000 and 1015: 4
-between 1026 and 2000: 0

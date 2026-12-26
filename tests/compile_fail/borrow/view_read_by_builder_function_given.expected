@@ -1,1 +1,0 @@
-error[E0377]: cannot give `show` here: `apply` calls it so that it changes `rows[..].sb` while a view of it that it holds is in use

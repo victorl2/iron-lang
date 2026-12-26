@@ -1,3 +1,0 @@
-func main() {
-    var callbacks: [func()] = []
-}

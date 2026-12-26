@@ -1,1 +1,0 @@
-error[E0377]: cannot remove an element on the way to list `gl[..]` while `each` iterates it

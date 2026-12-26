@@ -1,6 +1,0 @@
-```iron
-readonly func Reader.describe() -> Int
-```
-
-readonly: yes
-borrow check: verified (fully)

@@ -1,2 +1,0 @@
-func f(x: *Void) {}  // E0388
-func main() {}

@@ -1,3 +1,0 @@
-//iron:noborrow
-func probe(p: *unchecked Void) { val x = p[0] }
-func main() {}

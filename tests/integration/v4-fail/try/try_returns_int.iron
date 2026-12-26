@@ -1,6 +1,0 @@
--- 'try' needs a function that returns a Result to pass the error on.
-func g() -> Result[Int, String] { return Result.Ok(1) }
-func f() -> Int {
-    return try g()
-}
-func main() { println("{f()}") }

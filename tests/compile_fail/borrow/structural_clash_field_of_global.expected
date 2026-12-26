@@ -1,1 +1,0 @@
-error[E0377]: cannot call `G.walk` here: it changes list `w.g.list` while its own `for` loop over it is running

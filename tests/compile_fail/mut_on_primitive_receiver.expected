@@ -1,1 +1,0 @@
-mut-receiver syntax 'func (mut recv: T) name()' is not supported

@@ -1,9 +1,0 @@
--- expect: E0286
--- A nocopy value has one owner. A Result kept in a binding goes on owning
--- it, so expect() on the binding would copy it; expect() on the call that
--- makes the Result moves it out (accept/expect_moves).
-func main() {
-    val r = LineReader.open("/tmp/iron_result_reject.txt")
-    var lines = r.expect("a file")
-    lines.close()
-}

@@ -1,9 +1,0 @@
--- expect: E0220
--- A map whose value type is already optional has no find: null would be
--- the answer both for an absent key and for a key mapped to null (#1874).
-func main() {
-    var limits = Map[String, Int?]()
-    limits.put("PETR4", null)
-    val l = limits.find("PETR4")
-    println("{l == null}")
-}

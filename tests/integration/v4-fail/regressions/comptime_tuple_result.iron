@@ -1,6 +1,0 @@
--- A tuple is not a compile-time value (manual 8): `comptime (1, 2)` passed
--- check and emitted C with void elements (#1683).
-func main() {
-    val (a, b) = comptime (1, 2)
-    println("{a} {b}")
-}

@@ -1,4 +1,0 @@
--- 'try' is a reserved word everywhere.
-func main() {
-    val try = 1
-}

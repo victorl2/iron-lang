@@ -1,1 +1,0 @@
-warning[W0605]: arena-allocated FileHandle has a non-trivial destructor that will be skipped

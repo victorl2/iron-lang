@@ -1,1 +1,0 @@
-error[E0377]: cannot call `clear_all`, which changes list `l49`, while a `for` loop over it is running

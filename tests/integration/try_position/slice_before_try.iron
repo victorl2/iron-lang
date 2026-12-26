@@ -1,8 +1,0 @@
-func g(n: Int) -> Result[Int, String] { return Result.Ok(n) }
-func total(xs: [Int], n: Int) -> Int { return xs.len() + n }
-func f() -> Result[Int, String] {
-    val xs = [1, 2, 3]
-    val v = total(xs[0..2], try g(1))
-    return Result.Ok(v)
-}
-func main() { f() }

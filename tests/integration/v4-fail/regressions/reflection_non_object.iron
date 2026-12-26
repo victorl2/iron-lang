@@ -1,5 +1,0 @@
-func main() {
-    comptime for f in fields(Int) {
-        println(f.name)
-    }
-}

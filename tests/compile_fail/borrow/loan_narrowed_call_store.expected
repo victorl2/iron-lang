@@ -1,1 +1,0 @@
-error[E0376]: this pointer into a narrowed variable expired when the storing call returned

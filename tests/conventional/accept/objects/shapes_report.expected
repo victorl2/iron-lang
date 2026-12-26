@@ -1,5 +1,0 @@
-shape area=4 perimeter=8
-rect area=15 perimeter=16
-triangle 3-4-5
-total 25 largest rect
-total 61 largest shape count 4

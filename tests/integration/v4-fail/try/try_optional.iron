@@ -1,6 +1,0 @@
-func n() -> Int? { return 1 }
-func f() -> Result[Int, String] {
-    val x = try n()
-    return Result.Ok(x)
-}
-func main() { f() }

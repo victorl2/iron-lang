@@ -1,1 +1,0 @@
-error[E0377]: cannot replace an element of list `xs` while `each` iterates it

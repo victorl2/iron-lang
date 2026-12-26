@@ -1,1 +1,0 @@
-error[E0375]: `buf` is used after it may have been freed

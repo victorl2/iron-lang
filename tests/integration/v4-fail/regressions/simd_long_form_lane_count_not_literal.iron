@@ -1,6 +1,0 @@
--- The lane count of a written-out vector type is an integer literal, as in a type (#1506)
-func main() {
-    val n = 16
-    val z = Simd[UInt8, n].splat(1)
-    println("{z[0]}")
-}

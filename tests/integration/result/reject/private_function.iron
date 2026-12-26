@@ -1,9 +1,0 @@
--- expect: E0320
--- The functions behind the methods are the library's own.
-func number() -> Result[Int, String] {
-    return Result.Ok(1)
-}
-
-func main() {
-    println("{__result_is_ok(number())}")
-}

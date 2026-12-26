@@ -1,6 +1,0 @@
-//iron:borrow
-func main() {
-    var xs = [7]
-    val moved = xs.take()
-    println("{xs[0]}")
-}

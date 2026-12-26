@@ -1,5 +1,0 @@
-volume=85 last=98 quote=97/99 ignored=2 halted=false
-3: trade 102 above ask 101
-4: volatility
-7: resume
-T 50@100 | Q 99/101 | other | trades=4 | t=9

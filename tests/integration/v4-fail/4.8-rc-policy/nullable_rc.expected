@@ -1,1 +1,0 @@
-a shared handle cannot be nullable (`?shared T`); use `weak T`

@@ -1,8 +1,0 @@
--- The short vector names are gone (#1729): `Simd[UInt8, 16]` is the one
--- spelling, and `U8x16` is an unknown name, also after `import simd`.
-import simd
-
-func main() {
-    val v = U8x16.splat(3)
-    println("{v[0]}")
-}

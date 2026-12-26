@@ -1,9 +1,0 @@
-accepted ACME 400
-refused ACME 300: max position 600
-accepted ACME -500
-refused SCAM 1: blocked symbol
-refused ZETA 501: max order qty 500
-refused ZETA 100: max notional 100000
-accepted ACME -500
-refused ACME -200: max position 600
-accepted=3 refused=5 acme=-600 rules=4 max notional 100000

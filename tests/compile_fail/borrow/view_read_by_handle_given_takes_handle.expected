@@ -1,1 +1,0 @@
-error[E0377]: cannot give `chgb` here: `hold` calls it so that it adds to or removes from `gb.items` while `hold` holds a view of it

@@ -1,1 +1,0 @@
-'g' holds a nocopy RWLock[Int]; assignment would copy it

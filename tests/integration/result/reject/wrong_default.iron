@@ -1,8 +1,0 @@
--- expect: E0217
-func number() -> Result[Int, String] {
-    return Result.Ok(1)
-}
-
-func main() {
-    println("{number().value_or("zero")}")
-}

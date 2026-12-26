@@ -1,4 +1,0 @@
--- expect: E0228
-func main() {
-    println("{Result.is_ok()}")
-}

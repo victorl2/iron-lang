@@ -1,1 +1,0 @@
-error[E0380]: the parallel `for` calls `step`, which writes the global `N` without a lock

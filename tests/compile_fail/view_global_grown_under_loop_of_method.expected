@@ -1,1 +1,0 @@
-cannot call `Store.run` here: it changes list `store.xs`

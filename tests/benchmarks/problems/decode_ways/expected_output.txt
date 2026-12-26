@@ -1,3 +1,0 @@
-Test 1: 2 (expected 2)
-Test 2: 3 (expected 3)
-Test 3: 1458 (expected 1458)

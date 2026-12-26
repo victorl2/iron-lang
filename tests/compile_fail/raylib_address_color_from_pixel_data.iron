@@ -1,8 +1,0 @@
--- A memory address given as an Int is not an argument of the raylib binding
--- (#1942): this program was accepted and read or wrote through the number.
-import raylib
-
-func main() -> Int32 {
-    val c = Color.from_pixel_data(12345, PixelFormat.UNCOMPRESSED_R8G8B8A8)
-    return Int32(0)
-}

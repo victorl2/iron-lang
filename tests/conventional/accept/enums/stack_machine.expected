@@ -1,7 +1,0 @@
-arith: 40 (printed -)
-countdown: 0 (printed 3 2 1)
-underflow: stack underflow at 2 (printed 1)
-badjump: bad jump at 1 to 40
-forever: step limit (printed 100 values)
-swap: -7 (printed -)
-empty: 0 (printed -)

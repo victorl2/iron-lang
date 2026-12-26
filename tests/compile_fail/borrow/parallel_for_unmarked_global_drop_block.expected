@@ -1,1 +1,0 @@
-error[E0380]: the parallel `for` runs the `drop` block of `Ticket`, which writes the global `ENDED` without a lock

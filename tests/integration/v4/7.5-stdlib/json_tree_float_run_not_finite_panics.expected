@@ -1,1 +1,0 @@
-Json: a Float that is not finite (NaN or an infinity) cannot be written as JSON

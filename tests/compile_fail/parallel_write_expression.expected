@@ -1,1 +1,0 @@
-error[E0208]: cannot call mutating method 'bump' on outer variable 'q' in parallel for body; use mutex for shared state (E0208)

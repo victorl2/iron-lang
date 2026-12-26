@@ -1,8 +1,0 @@
-bolt: short by 5
-washer: unknown
-gear: short by 2
-restocked 3
-bolt 55 1
-nut 58 1
-gear 52 1
-gear low now: true

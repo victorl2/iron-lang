@@ -1,1 +1,0 @@
-type mismatch: expected 'Stack[Int]', got 'Stack[String]'

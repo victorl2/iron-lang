@@ -1,9 +1,0 @@
-ann -120: left 380
-bob -120: wants 120, has 80
-cy -5: no account for cy
-ann -12o: cannot read '12o': 'o' is not a digit
-ann -: cannot read '': nothing to read
-bob -1000000: cannot read '1000000': 7 characters is too long
-ann -380: left 0
-ann -1: wants 1, has 0
-ann 0 bob 80 user errors 3

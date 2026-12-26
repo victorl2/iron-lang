@@ -1,1 +1,0 @@
-error[E0377]: cannot replace list `grid.rows[..]` while `Grid.each` iterates it

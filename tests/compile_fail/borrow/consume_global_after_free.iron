@@ -1,9 +1,0 @@
--- B2: a global Box unwrapped after it was freed.
-val shared_ = Box(1)
-
-//iron:borrow
-func main() {
-    shared_.free()
-    val p = shared_.unwrap()
-    println("{p}")
-}

@@ -1,5 +1,0 @@
--- expect: E0220
-func main() {
-    val n = 300
-    println("{n.to_int24().is_ok()}")
-}

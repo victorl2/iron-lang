@@ -1,6 +1,0 @@
-3 registered, failed: bad, worse
-band: net 1, level(95..105) at 93
-fast: net 0, trend(2) seen 2
-slow: net 0, trend(4) seen 4
-registered copy: level(95..105) at 0; missing: true
--1 level(95..105) at 110 | level(95..105) at 0

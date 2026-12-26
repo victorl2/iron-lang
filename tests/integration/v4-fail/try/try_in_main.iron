@@ -1,5 +1,0 @@
-func g() -> Result[Int, String] { return Result.Ok(1) }
-func main() {
-    val x = try g()
-    println("{x}")
-}

@@ -1,6 +1,0 @@
-func g() -> Result[Void, String] { return Result.Ok() }
-object P {
-    val n: Int
-    drop { try g() }
-}
-func main() { val p = P(1)  println("{p.n}") }

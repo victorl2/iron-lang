@@ -1,4 +1,0 @@
-first client: GET /a1 <Host: a>
-second client: GET /b1 <Host: b>
-parked client: GET /p1 <Host: p>
-parked client, second request: GET /p2 <Host: p>

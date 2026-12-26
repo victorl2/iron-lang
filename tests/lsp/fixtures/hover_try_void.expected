@@ -1,5 +1,0 @@
-```iron
-try: Void
-```
-
-Goes on after an `Ok`. An `Err(String)` is returned at once from `Runner.run`, as the `Err` of its `Result[Int, String]`.

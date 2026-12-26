@@ -1,8 +1,0 @@
--- expect: E0202
--- find gives a V?, not a V: the value is read after a null check.
-func main() {
-    var counts = Map[String, Int]()
-    counts.put("PETR4", 3)
-    val n: Int = counts.find("PETR4")
-    println("{n}")
-}

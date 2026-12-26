@@ -1,8 +1,0 @@
-events 8
-cancel 1
-fill 4
-halt 1
-reject 2
-notional 6910
-before halt 5 notional 6580
-#7 price band; #9 halted

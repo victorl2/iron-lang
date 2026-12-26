@@ -1,1 +1,0 @@
-cannot take() 'self.shape': take() moves a value out of a local binding

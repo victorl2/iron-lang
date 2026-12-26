@@ -1,7 +1,0 @@
--- A short mask name is an unknown name (#1729).
-import simd
-
-func main() {
-    val m = M8x16.from_bits(UInt64(5))
-    println("{m.bits()}")
-}

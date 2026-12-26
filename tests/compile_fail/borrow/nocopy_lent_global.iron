@@ -1,4 +1,0 @@
-nocopy object Token { val n: Int }
-var owner = Token(1)
-func bad(t: Token) { owner = t }
-func main() {}

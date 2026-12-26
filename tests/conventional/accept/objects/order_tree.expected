@@ -1,9 +1,0 @@
-3 children of #1: 333 333 334, counted 3
-child #100 +200, parent #1 remaining 800
-child #101 +333, parent #1 remaining 467
-child #102 +334, parent #1 remaining 133
-867 false 133
-leaving the block
-parent #1 released at 867/1000
-child #100 +133, parent gone
-child #100 filled 333/333

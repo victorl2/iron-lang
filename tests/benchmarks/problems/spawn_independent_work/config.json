@@ -1,1 +1,0 @@
-{"iterations": 1, "timeout_sec": 120, "max_ratio": 2.4, "rationale": "Observed ratio 1.00 with 45.8% variance across 5 runs; 2.4x covers mean+2sigma with 15% headroom; 2026-04-10 audit"}

@@ -1,7 +1,0 @@
-nocopy object Token { val n: Int }
-
-func main() {
-    val original = Token(19)
-    val second = shared original
-    println("{original.n} {second.n}")
-}

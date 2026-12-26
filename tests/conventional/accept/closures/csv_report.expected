@@ -1,7 +1,0 @@
-5 columns, 7 fills
-position: ACME=0 BOLT=0 CRUX=1000
-cash: ACME=140 BOLT=250 CRUX=-3000
-traded: mon=5000 tue=2430 wed=9060
-count: B=4 S=3
-sells 3 best price 320
-flat: ACME,BOLT
