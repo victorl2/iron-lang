@@ -6243,11 +6243,24 @@ compiled code", below):
 - A list, a map and a set are never copied implicitly. One that is the
   element, or that the element owns, is pinned for the round, and the
   loop variable goes on reading it where it is: an element of that list
-  assigned in the round, or a value put into that map, is what the
-  variable reads afterwards. A change that would move or free the buffer
+  assigned in the round<!-- unreleased --> is what the
+  variable reads afterwards<!-- /unreleased --><!-- released: , or a value put into that map, is what the
+  variable reads afterwards -->. A change that would move or free the buffer
   of the list (replacing the element, growing the list in it past its
   capacity, removing from it, clearing it), or that replaces, frees or
   grows the table of the map or the set, stops the program with a panic.
+<!-- unreleased -->
+  So does every other `put`, `add`, `remove`, `clear` and `take` of that
+  map or set while the round may still read the variable, whatever the
+  capacity and whether or not the entry was there: the variable has the
+  length the table had when the round started, which would no longer say
+  what the table holds. A loop over a list or a view goes on when the
+  table is changed after the last read of the variable in the round. A
+  loop over an array of fixed size or a bounded vector pins the tables of
+  the elements it has still to read as well, each until its round ends.
+  To change the table of the element under its loop, loop over the
+  indices and name the element (`xs[i]`).
+<!-- /unreleased -->
   What else the element owns is kept by a count.
 <!-- unreleased -->
 - The variable of a loop over interface values (a list, an array of

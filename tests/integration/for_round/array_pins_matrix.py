@@ -98,14 +98,14 @@ DROPS = (LOOP_GUARD, 'pop() of an element that is in use')
 #   behind  the change is behind a buffer, a cell or a lock the copy shares
 #           with the element: the variable reads what is there now
 #   stop    the change frees or moves a buffer or a cell the copy has
-#           pinned
+#           pinned, or changes a map it has pinned (#3007)
 #   drops   the change releases an object with a `drop` block where the
 #           array lies: the guard of the loop stops it before the block
 #           runs (#2398)
 EFFECTS = {
     'order': ('stop', {'elem': 'drop', 'cell': 'behind', 'sym': 'keep'}),
-    'book': ('stop', {'elem': 'drop', 'put': 'behind', 'grow': 'stop'}),
-    'mapel': ('stop', {'elem': 'drop', 'put': 'behind'}),
+    'book': ('stop', {'elem': 'drop', 'put': 'stop', 'grow': 'stop'}),
+    'mapel': ('stop', {'elem': 'drop', 'put': 'stop'}),
     'listel': ('stop', {'elem': 'drop', 'cell': 'behind'}),
     # (an enum with a list in its payload is copied, list and all, as the
     # round of a loop over a list copies it)
@@ -308,10 +308,8 @@ func main() {{
 def behind_value(kind, change, base, v):
     if (kind, change) in PARTS:
         return PARTS[(kind, change)](v, base)
-    if kind in ('order', 'book'):
+    if kind == 'order':
         return name_len(base) * 1000 + v
-    if kind == 'mapel':
-        return v
     return name_len(v)
 
 

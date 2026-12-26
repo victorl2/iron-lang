@@ -5030,7 +5030,7 @@ for the round:
 | a `String`, a function value, or an object, tuple, optional or enum made of these, of handles and of plain values | the copy a `val` binding makes, in a slot of the round (`$copy`, `$drop`): one count for each counted part | goes on; the variable reads the value it had |
 | an enum whose copy makes another value (a recursive payload), in a list | the same copy; the variable reads it | goes on |
 | an interface value or such an enum in an element that is held by its address | the hold of the place (`$match_hold`, the lists on the way pinned) | the release waits for the end of the round |
-| a handle; a list, a map, a set; a value that owns one; a value whose copy or drop would run a block; a value with a part that is never copied (a `Box`, a `nocopy` object, a `StringBuilder`, an interface value with such an implementor) and no lock, channel or file in its own bytes (#2360) | what it owns, from its bytes (`$lent_pin_round`, the walk of #2027): counts retained, buffers pinned, that of a builder included (#2539) | goes on when it only releases counts; stops with the pin's panic when it frees or moves a buffer, or frees the cell of a box, the variable may read |
+| a handle; a list, a map, a set; a value that owns one; a value whose copy or drop would run a block; a value with a part that is never copied (a `Box`, a `nocopy` object, a `StringBuilder`, an interface value with such an implementor) and no lock, channel or file in its own bytes (#2360) | what it owns, from its bytes (`$lent_pin_round`, the walk of #2027): counts retained, buffers pinned, that of a builder included (#2539) | goes on when it only releases counts; stops with the pin's panic when it frees or moves a buffer, changes a map or a set, or frees the cell of a box, the variable may read |
 
 The value that owns a list or a table is not cloned for the round, though
 decision A on #2136 names a copy "for the rest". A clone was built and
@@ -5043,10 +5043,8 @@ depend on whether the round happens to run other code that keeps it. The
 pin changes the output of none of them: the variable reads what it read
 before, and only a change that frees or moves a buffer it may read stops.
 
-A map or a set is pinned for the round by its storage alone
-(`EmitCtx.lent_storage`: the first array of the table, `keys` or `items`,
-which `rehash` and `free` hand to `iron_mem_free` before anything else,
-and `iron_mem_free` looks at the pins). The pin an operand gets
+A map or a set is pinned for the round as it is for an operand: on `st`
+(`emit_lent_stmt`). The pin an operand gets
 (`__hash.pin`, on `st`) stops every `put`, `remove` and `clear`, because
 an operation may have been lent a value out of a slot. It stops them for
 a second reason, which holds for a set as well: a table that is lent by
@@ -5062,10 +5060,20 @@ of a set now start with the check `put`, `remove`, `clear` and `take` of
 a map start with, whether or not the entry is there: what stops is the
 operation, as the checker rejects it where it runs (`E0377`), not what
 the table happens to hold. `tests/integration/lent_table_changed/matrix.py`
-holds a set and a map to the same outcome, cell by cell. The variable of a
-loop reads the table through its own copy of the header and is lent no
-slot, so `books[i].levels.put(k, v)` run in the round goes on unless it
-has to grow the table, as it did before the round kept anything. A list
+holds a set and a map to the same outcome, cell by cell. The second reason
+holds for the variable of a loop: it reads the table through its own copy
+of the header. The round pinned the first array alone (`keys` or `items`)
+until #3007, so a change that moved nothing went on and the variable read
+the length it had (`2000` for a set of two that was cleared).
+`books[i].levels.put(k, v)` run in the round now stops while the variable
+may still be read, whether or not the table has to grow, and goes on after
+its last read (`iron_lir_settle_round_ends`; the pointer `__hash.pin`
+yields and its end is given is no pointer into the element that escapes,
+or the keep of a round that lent the variable's map to a call would last
+to the end of the round). The copy a loop over an array owns
+(`$loop_pin`) pins its tables in the same way, each until its round ends.
+`tests/integration/for_round/table_matrix.py` crosses what is looped over,
+the change and when in the round it is made. A list
 keeps the pin it always had: `remove`, `pop`, `insert` and `clear` leave
 a header that names slots whose values moved or were released.
 
@@ -5860,7 +5868,7 @@ program of #2287 with the list behind `self`, a handle in a field and a
 `var` parameter, for Strings, objects of Strings, handles, optionals and
 a recursive enum, with `break`, `continue` and `return` out of the
 round, a loop inside a loop, a map and an object that owns a map updated
-where they are, and an element with a `drop` block;
+after the last read of the variable, and an element with a `drop` block;
 `borrow_for_element_stops/` holds the cases that stop at the pin (the
 element is a list, the element owns one). `for_round/matrix.py` writes
 every kind of element by where the list is (a field of `self`, behind a

@@ -9551,9 +9551,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * at a copy of its cell, and the operation reads the slot. */
                 bool take = emit_hold_takes(fn, ka);
                 Iron_StrBuf walk = iron_strbuf_create(256);
-                /* For the round of a `for` loop (keep_for_round) a map or
-                 * a set is pinned by its storage alone. */
-                ctx->lent_storage = strstr(gname, "_round") != NULL;
+                /* The keep of the round of a `for` loop (keep_for_round). */
+                bool round = strstr(gname, "_round") != NULL;
                 /* The cell of an interface value that is taken is guarded
                  * as the bytes of the place: by the guard of an operation
                  * (`$lent_guard`, #2390), or by that of a round, which
@@ -9562,14 +9561,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* (The copy of an array a loop owns is kept this way only
                  * for an element that holds no interface value, #2136:
                  * nothing is taken there.) */
-                ctx->lent_take_how = ctx->lent_storage ? "IRON_LENT_CELL_ROUND" : "IRON_LENT_CELL_OPERATION";
+                ctx->lent_take_how = round ? "IRON_LENT_CELL_ROUND" : "IRON_LENT_CELL_OPERATION";
                 /* An operation reads the lists of a value with parts
                  * where the owner keeps them (#2876): the walk records
                  * them. The round of a loop does not. */
-                bool ranges = !ctx->lent_storage && emit_type_lent_ranges(kt);
+                bool ranges = !round && emit_type_lent_ranges(kt);
                 emit_lent_value(ctx, &walk, kt, "(*_lent)", gname[6] == 'p', take);
                 ctx->lent_take_how = NULL;
-                ctx->lent_storage = false;
                 if (walk.len > 0) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "{ %s *_lent = (%s *)", ktc, ktc);
@@ -9625,9 +9623,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 const char *ktc = emit_type_to_c(kt, ctx);
                 Iron_StrBuf walk = iron_strbuf_create(256);
-                /* A map or a set is pinned by its storage alone, as for the
-                 * round of a loop over a list. */
-                ctx->lent_storage = true;
                 /* The cell the loop takes a copy of is guarded as the
                  * elements are where the array keeps them (#2891): by the
                  * guard of the loop and of its rounds where the loop has
@@ -9649,7 +9644,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_lent_value(ctx, &walk, kt, "(*_lent)", true, true);
                 else
                     emit_lent_value(ctx, &walk, kt->array.elem, "(*_lent).data[_at]", false, true);
-                ctx->lent_storage = false;
                 ctx->lent_take_how = NULL;
                 if (walk.len > 0) {
                     emit_indent(sb, ind);
