@@ -11831,12 +11831,16 @@ static bool match_arm_views_payload(const IronHIR_MatchArm *arm) {
  *     about, is one of a loop that has no element to name
  *     (for_element_note) or whose element has no one address and is
  *     not held by its entry either (operand_keep_place), and is left
- *     alone as before. */
+ *     alone as before. A part of such a variable that lies in a list of
+ *     the element (`x.items[0]` in a loop over a view or an array) is no
+ *     part of the bytes that were copied: it lies in the buffer of that
+ *     list, at one address whoever names it, and is held there (#2653). */
 static bool match_subject_needs_hold(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *subject) {
     IronHIR_VarId root = IRON_HIR_VAR_INVALID;
     if (!subject || !iron_hir_expr_is_place(subject)) return false;
     if (place_is_private(ctx, subject, &root)) return false;
     const IronHIR_Expr *e = subject;
+    bool in_list = false;       /* in the buffer of a list on the way */
     for (int guard = 0; e && guard < 256; guard++) {
         const IronHIR_Expr *base = NULL;
         if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
@@ -11847,6 +11851,7 @@ static bool match_subject_needs_hold(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *su
         } else if (e->kind == IRON_HIR_EXPR_INDEX) {
             base = e->index.array;
             if (!base || !base->type || base->type->kind != IRON_TYPE_ARRAY) return true;
+            if (match_growable_list(base->type)) in_list = true;
         } else {
             break;
         }
@@ -11855,7 +11860,8 @@ static bool match_subject_needs_hold(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *su
     if (!e || e->kind != IRON_HIR_EXPR_IDENT) return true;
     IronHIR_VarId vid = e->ident.var_id;
     if (vid == IRON_HIR_VAR_INVALID) return true;
-    return hmgeti(ctx->view_vars, vid) < 0 && hmgeti(ctx->loop_vars, vid) < 0;
+    if (hmgeti(ctx->loop_vars, vid) >= 0) return in_list;
+    return hmgeti(ctx->view_vars, vid) < 0;
 }
 
 /* The subject of a match as the place it names, for its hold: `xs.get(i)`
