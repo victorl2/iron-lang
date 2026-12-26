@@ -1,0 +1,24 @@
+// The handle that is awaited is that of one of the two tasks (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+val ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func wipe() { gm = Msg.Empty }
+func one() -> Task[Void] {
+    val t = spawn("t") { wipe() }
+    return t.take()
+}
+func pair() -> Task[Void] {
+    one()
+    return one()
+}
+func main() {
+    var keep = ys.view()
+    val h = pair()
+    await h
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    println(keep[0])
+}

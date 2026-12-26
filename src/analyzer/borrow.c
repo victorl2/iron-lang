@@ -194,6 +194,29 @@ bool iron_borrow_violation_promote(Iron_BorrowFunc *fn, int code, Iron_Span span
     return false;
 }
 
+/* Takes back the violations recorded at `span` for one that is an error of
+ * every build. False when one of them is that already, or none is there. */
+bool iron_borrow_violation_yield(Iron_BorrowFunc *fn, int code, Iron_Span span) {
+    if (!iron_borrow_violation_at(fn, code, span)) return false;
+    for (int pass = 0; pass < 2; pass++) {
+        int kept = 0;
+        for (int i = 0; i < fn->log->count; i++) {
+            const Iron_BorrowViolation *v = &fn->log->items[i];
+            bool there = v->code == code && v->span.line == span.line && v->span.col == span.col;
+            if (pass == 0) {
+                if (there && v->always) return false;
+            } else if (!there) {
+                fn->log->items[kept++] = *v;
+            }
+        }
+        if (pass == 1) {
+            fn->violations -= fn->log->count - kept;
+            fn->log->count = kept;
+        }
+    }
+    return true;
+}
+
 /* What a violation does to the function's stamp, whatever the enforcement. */
 static void account(Iron_BorrowFunc *fn, Iron_Arena *arena, int code, Iron_Span span,
                     const char *message) {

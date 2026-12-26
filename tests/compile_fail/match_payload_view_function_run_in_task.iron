@@ -1,0 +1,20 @@
+// The function that is given runs in a task that is still running (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+val ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func wipe() { gm = Msg.Empty }
+func start(f: func() -> Void) -> Task[Void] {
+    val t = spawn("t") { f() }
+    return t.take()
+}
+func main() {
+    var keep = ys.view()
+    val h = start(func() { wipe() })
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    await h
+    println(keep[0])
+}

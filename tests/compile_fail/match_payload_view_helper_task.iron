@@ -1,0 +1,19 @@
+// A function that was called leaves the task running that replaces the subject (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+var gms: [Msg] = [Msg.Items([name(1), name(2)])]
+func wipe() { gm = Msg.Empty }
+func wipes() { gms = [] }
+func run(f: func() -> Void) { f() }
+func start() { spawn("t") { wipe() } }
+func main() {
+    var keep = ys.view()
+    start()
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    println(keep[0])
+}

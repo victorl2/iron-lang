@@ -1,0 +1,22 @@
+// One `await` ends one task, and one of an earlier round was not awaited (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+var gms: [Msg] = [Msg.Items([name(1), name(2)])]
+func wipe() { gm = Msg.Empty }
+func wipes() { gms = [] }
+func run(f: func() -> Void) { f() }
+func main() {
+    var keep = ys.view()
+    for i in range(2) {
+        val h = spawn("t") { wipe() }
+        if i == 0 { continue }
+        await h
+        match gm {
+            Msg.Items(q) -> { keep = q.view() }
+            else -> {}
+        }
+        println(keep[0])
+    }
+}

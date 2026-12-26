@@ -3942,6 +3942,18 @@ if(UNIX)
         LABELS "integration;codegen" TIMEOUT 1500 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "deep_value_types_matrix (OK|SKIPPED)")
 
+    # A view of the payload of a match by the route it is read (#3019):
+    # how it is made or carried, where it is read, what is matched. Every
+    # break is rejected and every near miss accepted; a part of them run
+    # under valgrind.
+    add_test(NAME test_match_payload_route_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/match_payload_route_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_match_payload_route_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "match_payload_route_matrix OK")
+
     # The matrix of #2745: every method that changes a list by how the list
     # is reached, under a view that is read afterwards. The methods are read
     # out of borrow_builtins.c, so one that is added there needs a cell.
