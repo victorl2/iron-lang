@@ -5594,11 +5594,11 @@ if(Python3_EXECUTABLE)
             PASS_REGULAR_EXPRESSION "for_round_nocopy_matrix (OK|SKIPPED)")
         # A call lent such a variable by value, or lent the element by a
         # stage, over an array of fixed size or a bounded vector: the
-        # object is recorded where the element lies by then (#3042). Every
-        # 17th of the 3264 programs.
+        # object is recorded where the element lies by then (#3042), and the
+        # same through a view (#3105). Every 53rd of the 10308 programs.
         add_test(NAME test_for_round_lent_nocopy_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_nocopy_matrix.py
-                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 17 --valgrind)
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 53 --valgrind)
         set_tests_properties(test_for_round_lent_nocopy_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_lent_nocopy_matrix (OK|SKIPPED)")

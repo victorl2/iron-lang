@@ -1,0 +1,41 @@
+-- A function is given a view, and the element of the round has changed its
+-- place in the bounded vector when it is lent to a call (#3105). What lies
+-- where the view has the element is no object any more, so the record is
+-- read out of the variable.
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var cs: [Conn; 2]
+    var n: Int
+    init(i: Int) {
+        self.cs = [Conn(i), Conn(i + 10)]
+        self.n = i
+    }
+}
+var hosts: [Host; <= 4] = [Host(1), Host(2)]
+func use(h: Host, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {h.cs[1].name}")
+    return h.cs[1].open
+}
+func leave() { val gone = hosts.remove(0) }
+func visit(view: View[Host]) {
+    for h in view {
+        if h.n == 2 {
+            leave()
+            println("open {use(h, func() { hosts[0].cs[1].close() })}")
+            return
+        }
+    }
+}
+func main() {
+    visit(hosts.view())
+}

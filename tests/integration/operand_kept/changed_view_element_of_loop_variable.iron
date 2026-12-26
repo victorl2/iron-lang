@@ -1,0 +1,37 @@
+-- An element read by its index through a view of an array in the variable of
+-- a loop: the view reads the copy the variable is, and the element of the
+-- loop is what is recorded for the call (#3105).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+object Farm {
+    var hosts: [Host; 2]
+    init(i: Int) { self.hosts = [Host(i), Host(i + 1)] }
+}
+var farms: [Farm] = [Farm(1), Farm(3)]
+func use(h: Host, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {h.c.name}")
+    return h.c.open
+}
+func visit(view: View[Host]) {
+    println("open {use(view[1], func() { farms[0].hosts[1].c.close() })}")
+}
+func main() {
+    for farm in farms { visit(farm.hosts.view()) }
+}

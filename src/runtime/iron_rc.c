@@ -623,7 +623,8 @@ void iron_rc_release(void *user_ptr) {
         if (rch->drop_fn) {
             rch->drop_fn(user_ptr);
         }
-        IRON_LENT_HOME_GONE(user_ptr);
+        IRON_LENT_HOME_GONE(user_ptr, ((IronAllocHdr *)((char *)user_ptr - sizeof(IronAllocHdr)))->size &
+                                          ~IRON_ALLOC_PADDED);
 
         /* The object is gone: a checked pointer into it (`&r.field`) is
          * stale from here on, even while weak handles keep the block (#540). */

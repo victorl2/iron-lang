@@ -28,6 +28,12 @@
 #include <stdlib.h>  /* malloc, free, abort */
 #include <string.h>  /* memset (DBG-01 poison) */
 #include <stdbool.h>
+/* The size of a block of the allocator (iron_lent_block_gone). */
+#if defined(__APPLE__)
+#include <malloc/malloc.h>
+#elif defined(_WIN32) || defined(__linux__) || defined(__EMSCRIPTEN__)
+#include <malloc.h>
+#endif
 
 /* Process-global allocation-id counter; declaration in iron_runtime.h. */
 iron_atomic_u64 iron_alloc_id_counter;
@@ -810,6 +816,11 @@ static struct {
      * is not cleared or freed under it. Each entry with a `home` counts
      * in iron_list_pin_count, so that what ends a block asks. */
     bool track; size_t off; uintptr_t home;
+    /* A track whose element the variable of a loop is a copy of, once a
+     * view was made of an array in that variable (#3105): the bytes at
+     * `off` in the variable at `var` stand for the ones at `at`. 0 on
+     * every other entry. */
+    uintptr_t var;
 } *s_guards;
 static size_t s_nguards, s_guardcap;
 
@@ -872,6 +883,25 @@ static void tracks_split(uintptr_t lo, size_t size, bool cut) {
         guard_put(&rest);
         /* (`g` is looked at again, and the rest when its turn comes) */
     }
+}
+
+/* The `home` of a track in a block nothing names: a view is an address and
+ * a length, and what it was made of is not known where it is read (#3105).
+ * It ends with the block all the same: what gives a block back or empties
+ * a list says which bytes those are (iron_lent_bytes_gone). */
+#define VIEW_HOME ((uintptr_t)1)
+
+/* The `size` bytes at `lo` hold nothing any more. Is one of them read by an
+ * operation that was lent an element found through a view? If not, what
+ * goes by them ends. Called with the pin lock held. */
+static bool guards_bytes_gone(uintptr_t lo, size_t size, bool stops) {
+    for (size_t g = s_nguards; g-- > 0;) {
+        if (s_guards[g].home != VIEW_HOME || s_guards[g].track || s_guards[g].at - lo >= size) continue;
+        if (stops) return true;
+        guard_del(g);
+    }
+    tracks_split(lo, size, true);
+    return false;
 }
 
 /* The block at `home` ends or loses what is in it (a list that is cleared
@@ -1228,6 +1258,98 @@ void iron_lent_track_part(const void *span, const void *addr, size_t size, size_
     pin_unlock();
 }
 
+/* A round of a loop over a view has begun (#3105). The loop reads each
+ * element where the view has it, `addr`, so the element is there now, and
+ * `key` follows it from here. Where the view is of an array in the variable
+ * of a loop around this one (iron_lent_track_var), the element is where
+ * the element of that loop is, or what is left of it. */
+void iron_lent_track_at(const void *key, const void *addr, size_t size) {
+    if (!addr || size == 0) return;
+    uintptr_t lo = (uintptr_t)addr, hi = lo + size;
+    bool in_variable = false;
+    pin_lock();
+    size_t n = s_nguards;
+    for (size_t g = 0; g < n; g++) {
+        if (!s_guards[g].track || !s_guards[g].var) continue;
+        uintptr_t from = s_guards[g].var + s_guards[g].off, to = from + s_guards[g].size;
+        uintptr_t a = from > lo ? from : lo, b = to < hi ? to : hi;
+        if (a >= b) continue;
+        in_variable = true;
+        __typeof__(*s_guards) e = s_guards[g];
+        e.key = key;
+        e.at += a - from;
+        e.off = a - lo;
+        e.size = b - a;
+        e.var = 0;
+        guard_put(&e);
+    }
+    if (!in_variable) {
+        __typeof__(*s_guards) e;
+        memset(&e, 0, sizeof e);
+        e.key = key;
+        e.at = lo;
+        e.size = size;
+        e.count = 1;
+        e.track = true;
+        e.home = VIEW_HOME;
+        guard_put(&e);
+    }
+    pin_unlock();
+}
+
+/* A view is made of an array in the variable at `var` of the round `round`,
+ * whose element the round follows. */
+void iron_lent_track_var(const void *round, const void *var) {
+    pin_lock();
+    for (size_t g = 0; g < s_nguards; g++)
+        if (s_guards[g].track && s_guards[g].key == round) s_guards[g].var = (uintptr_t)var;
+    pin_unlock();
+}
+
+/* The member at `off` of the element of the round `key` of a loop over a list
+ * kept in columns: `size` bytes at `addr`, in the column of the member. */
+void iron_lent_track_member(const void *key, const void *addr, size_t size, size_t off) {
+    if (!addr || size == 0) return;
+    __typeof__(*s_guards) e;
+    memset(&e, 0, sizeof e);
+    e.key = key;
+    e.at = (uintptr_t)addr;
+    e.size = size;
+    e.off = off;
+    e.count = 1;
+    e.track = true;
+    e.home = VIEW_HOME;
+    pin_lock();
+    guard_put(&e);
+    pin_unlock();
+}
+
+/* The `size` bytes at `from` are about to be given back, or the list in
+ * them emptied (#3105, IRON_LENT_BYTES_GONE). */
+void iron_lent_bytes_gone(const void *from, size_t size) {
+    if (!from || size == 0) return;
+    pin_lock();
+    bool lent = guards_bytes_gone((uintptr_t)from, size, true);
+    pin_unlock();
+    if (lent) iron_list_lent_panic();
+}
+
+/* The bytes of a block of the allocator. Where the platform does not say,
+ * only what starts with the block is found. */
+void iron_lent_block_gone(void *block) {
+    if (!block) return;
+#if defined(_WIN32)
+    size_t size = _msize(block);
+#elif defined(__APPLE__)
+    size_t size = malloc_size(block);
+#elif defined(__linux__) || defined(__EMSCRIPTEN__)
+    size_t size = malloc_usable_size(block);
+#else
+    size_t size = 1;
+#endif
+    iron_lent_bytes_gone(block, size);
+}
+
 /* The round of the element that had the index `index` when the loop
  * started has begun: where that element is, or what is left of it, goes to
  * the key of the round, or is forgotten without one. */
@@ -1261,7 +1383,12 @@ void iron_lent_track_next(const void *span, size_t index, const void *key) {
  * `round` reads, where it lies now. What lay in a part that was replaced
  * since the loop began is no longer there: a guard of the whole value goes
  * to the parts that are left, and an object or an implementor with a part
- * of its own that was replaced is still the same one where it is. */
+ * of its own that was replaced is still the same one where it is.
+ *
+ * Without a `round` the same for an element read through a view (#3105):
+ * where that lies in the variable of a loop the view was made of
+ * (iron_lent_track_var), the element of that loop is meant. Anywhere else
+ * it is where the view has it, and nothing is moved. */
 void iron_lent_guard_to_round(const void *key, const void *var, size_t size, const void *round) {
     uintptr_t lo = (uintptr_t)var;
     pin_lock();
@@ -1269,32 +1396,33 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
     for (size_t g = 0; g < n; g++) {
         if (s_guards[g].track || s_guards[g].key != key || s_guards[g].at - lo >= size) continue;
         __typeof__(*s_guards) e = s_guards[g];
-        size_t from = e.at - lo, to = from + e.size;
-        bool one = e.copy && !e.place;
+        uintptr_t from = e.at, to = from + e.size;
+        bool one = e.copy && !e.place, found = round != NULL;
         size_t best = (size_t)-1;
         for (size_t t = 0; t < n; t++) {
-            if (!s_guards[t].track || s_guards[t].key != round) continue;
-            size_t a = s_guards[t].off, b = a + s_guards[t].size;
+            if (!s_guards[t].track || (round ? s_guards[t].key != round : !s_guards[t].var)) continue;
+            uintptr_t a = (round ? lo : s_guards[t].var) + s_guards[t].off, b = a + s_guards[t].size;
             if (a >= to || b <= from) continue;
+            found = true;
             if (one) {
-                if (best == (size_t)-1 || a < s_guards[best].off) best = t;
+                if (best == (size_t)-1 || s_guards[t].off < s_guards[best].off) best = t;
                 continue;
             }
             __typeof__(*s_guards) part = e;
-            size_t x = from > a ? from : a, y = to < b ? to : b;
+            uintptr_t x = from > a ? from : a, y = to < b ? to : b;
             part.at = s_guards[t].at + (x - a);
             part.size = y - x;
             part.home = s_guards[t].home;
             guard_put(&part);
         }
         if (best != (size_t)-1) {
-            e.at = s_guards[best].at + from - s_guards[best].off;
+            e.at = s_guards[best].at + from - (round ? lo : s_guards[best].var) - s_guards[best].off;
             e.home = s_guards[best].home;
             guard_put(&e);
         }
         /* The entry on the variable goes at the end: it is emptied here,
          * so that the entries before `n` stay where they are. */
-        s_guards[g].size = 0;
+        if (found) s_guards[g].size = 0;
     }
     for (size_t g = s_nguards; g-- > 0;)
         if (s_guards[g].size == 0) guard_del(g);
@@ -1321,10 +1449,11 @@ void iron_lent_track_home(const void *from, const void *to) {
     pin_unlock();
 }
 
-/* The object at `home` has been released. */
-void iron_lent_home_gone(const void *home) {
+/* The object of `size` bytes at `home` has been released. */
+void iron_lent_home_gone(const void *home, size_t size) {
     pin_lock();
     guards_home_ends(home);
+    (void)guards_bytes_gone((uintptr_t)home, size, false);
     pin_unlock();
 }
 
@@ -2649,7 +2778,7 @@ void iron_heap_free_dbg(Iron_FatPtr fp, const char *free_file, int free_line) {
     iron_debug_registry_unlink(hdr);
 
     /* DBG-01: poison the user payload so any UAF read hits 0xDD garbage. */
-    IRON_LENT_HOME_GONE(fp.addr);
+    IRON_LENT_HOME_GONE(fp.addr, hdr->size & ~IRON_ALLOC_PADDED);
     memset(fp.addr, 0xDD, (size_t)(hdr->size & ~IRON_ALLOC_PADDED));
     IRON_ATOMIC_U64_STORE_RELEASE(hdr->gen, 0);
     /* Retain rather than free: the poison above and the free-site recorded in
@@ -2681,7 +2810,7 @@ void iron_heap_free(Iron_FatPtr fp) {
      * still valid until free(hdr) below). Early-returns at zero cost when
      * IRON_LEAK_CHECK is unset. No poison in release. */
     iron_leakcheck_unregister(fp.addr);
-    IRON_LENT_HOME_GONE(fp.addr);
+    IRON_LENT_HOME_GONE(fp.addr, hdr->size & ~IRON_ALLOC_PADDED);
     iron_payload_free(hdr, hdr->size);
 }
 
