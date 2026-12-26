@@ -2520,6 +2520,21 @@ if(NOT WIN32)
             LABELS "integration" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "heap_of_place_memcheck (OK|SKIPPED)")
     endif()
+    # A heap or arena cell is checked before it is used or given back
+    # (#2978, #2979, #2980): kinds of value by uses of the handle, live,
+    # freed, freed twice, and in an arena that was reset. Each cell runs to
+    # its end or to the stop the table names, in three builds, and the
+    # default one runs clean under valgrind.
+    if(NOT WIN32)
+        add_test(
+            NAME test_heap_cell_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/heap_cell_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_heap_cell_matrix PROPERTIES
+            LABELS "integration" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "heap_cell_matrix (OK|SKIPPED)")
+    endif()
     # An element of a list of interface values read on one side of a
     # library boundary (the variable of a `for` loop, the binding of an arm
     # of a type match, a value lent to a call) while the other side changes

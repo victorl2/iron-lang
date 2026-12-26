@@ -3958,7 +3958,10 @@ or holds a `nocopy` part, by value or through a list, a map or a set,
 cannot be copied (`E0286`): construct it in the allocation. `free` drops
 the whole value it releases (an object's `drop` block and what its fields
 own, the elements of a list, the payload of an enum) before it gives the
-memory back.
+memory back, and it makes the generation check first: a second `free` stops
+before anything is dropped. The check is made at every use of the binding,
+whatever the value is (a method of a list or a map, a view, a copy into a
+field or another binding).
 <!-- /unreleased -->
 
 ```iron
@@ -4475,7 +4478,9 @@ before it is: restoring to one taken before a `reset`, or before an
 earlier `restore` to an older save point, or to a save point of another
 arena, aborts with `arena restored to a stale save point`. A value allocated after a restore never reuses the
 validity of one the restore ended. `shared` allocation inside an `in arena`
-block is an error (`E0301`).
+block is an error (`E0301`).<!-- unreleased --> `free` of a `val` made with `heap(in: a)` is
+an error (`E0212`), and `free` of any other binding that holds an arena
+value aborts with `free of a value allocated in an arena`.<!-- /unreleased -->
 `a.used()` and `a.capacity()` report the arena's byte counts. An arena
 value releases its memory when its binding ends; a `heap Arena(bytes)` is
 freed with `free`, like any heap value.

@@ -741,6 +741,9 @@ struct IronLIR_Instr {
              * given `fp` again and reads the object where it is made. */
             bool               lent_value;
             bool               read_at_call;
+            /* The value `free` drops: the cell is checked as `free` checks
+             * it (iron_heap_free_check), not as a read (#2978). */
+            bool               for_free;
         } ptr_load;
 
         /* IRON_LIR_PTR_STORE — Phase 20 PTR-06 OQ-A write half.

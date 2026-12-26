@@ -347,6 +347,20 @@ static void collect_stmts(EscapeCtx *ctx, Iron_Node **stmts, int count) {
 static void validate_free_leak(EscapeCtx *ctx, Iron_Node **stmts, int count);
 static void validate_node(EscapeCtx *ctx, Iron_Node *node);
 
+/* Whether `e` names a `val` made with `heap(in: a)`. It never holds another
+ * cell, and the arena releases its cells together (manual 6.6), so a `free`
+ * of it can only stop the program. A `var` may have been given a cell of its
+ * own since, and a plain `heap` takes the arena of the `in` block it runs
+ * in: those are the run-time check's (iron_heap_free_check). */
+static bool names_arena_value(const Iron_Node *e) {
+    if (!e || e->kind != IRON_NODE_IDENT) return false;
+    const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+    const Iron_Node *decl = sym ? sym->decl_node : NULL;
+    if (!decl || decl->kind != IRON_NODE_VAL_DECL) return false;
+    const Iron_Node *init = ((const Iron_ValDecl *)decl)->init;
+    return init && init->kind == IRON_NODE_HEAP && ((const Iron_HeapExpr *)init)->arena_expr;
+}
+
 static void validate_node(EscapeCtx *ctx, Iron_Node *node) {
     if (!node) return;
     switch ((int)(node->kind)) {
@@ -361,6 +375,12 @@ static void validate_node(EscapeCtx *ctx, Iron_Node *node) {
                     char msg[256];
                     snprintf(msg, sizeof(msg),
                              "'free' on '%s': not a heap-allocated value", name);
+                    emit_err(ctx, IRON_ERR_FREE_NON_HEAP, fs->span, msg);
+                } else if (names_arena_value(fs->expr)) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "'free' on '%s': the value was allocated in an arena, which "
+                             "releases its values together (reset, restore, or its end)", name);
                     emit_err(ctx, IRON_ERR_FREE_NON_HEAP, fs->span, msg);
                 } else {
                     /* Phase 31 DBG-06 (W0607 unreachable-free): a heap binding
