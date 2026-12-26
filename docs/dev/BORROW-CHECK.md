@@ -12038,7 +12038,8 @@ Not closed (each accepted with an invalid read before this change too):
 
 Found by the probes of this change and not pinned by a fixture, each
 accepted before it too: an assignment to an interface, enum or optional
-place whose `drop` block changes the list (#2614); a view kept as the
+place whose `drop` block changes the list (#2614, closed: "The value an
+assignment ends", below); a view kept as the
 payload of an enum (#2615, which has the options); a call in the
 initializer of a global, which no rule of B3 walked (#2608; walked since
 #2639, below).
@@ -16021,6 +16022,45 @@ Not covered here: an address inside the narrowed value given to a call
 callee replaces the field is #2849, which pins the interface value for
 the call at run time; an enum is reached through a `match` binding, which
 has its own rule.
+
+### The value an assignment ends (#2614)
+
+`s = Quiet()` on a place of interface type, `e = E.None` and `d = null` run
+the `drop` block of the value that was there. When the block changes the
+list a view is of, the view read freed memory, in every build. The walk
+that holds views (`view_round`) asks at the events the flow of
+`view_check.c` knows, and an assignment is one event, the statement: the
+target is written, not read, so it has no event of its own.
+`iron_borrow_blocks_at` answers for expressions, and so the blocks came
+from the value that is stored alone. A concrete object was rejected only
+because the value that is stored has the type of the one that ends.
+
+**The rule.** At the statement the blocks of the replaced value count
+(`iron_borrow_blocks_replaced`, asked by `view_hold_may_change` and, in
+the walk of the views, by `block_changes`). They are read from the type of
+the target, whatever is stored:
+
+- `drop` blocks alone: replacing a value copies none;
+- for an interface value, the blocks of the objects that implement the
+  interface and of what they hold, not any block of the program as
+  `blocks_of` has it for a value that may be handed on. The blocks a
+  library states for objects its stub does not declare always count;
+- nothing for a first store: the value of an arm of a value `match`, and a
+  field of `self` that an `init` stores in a statement of its body, when no
+  statement before it names the field or hands `self` on (`first_store`).
+
+A loop is held in the walk of the function itself, which visits the target
+as an expression, and is as it was.
+
+`tests/integration/assign_drop_view_matrix.py` writes 13 kinds of value by
+13 places, and 4 more views for 12 of the cells: each is E0377 in the
+three modes and reads freed memory when it is built without the rule. Its
+near misses are accepted and run clean. Two stores of one field in an
+`init` are E0377 as well, though the block does not run there yet (#1758).
+
+Not followed: a local that ends with an inner block, under a view taken in
+the block and kept in a variable outside it (#3130). The end of a scope is
+no event of the flow either.
 
 ### A view in a list of a value given by value (#2966)
 

@@ -1,0 +1,34 @@
+// The strategy is replaced once the view of the book has been read, and a
+// view of another list is read across it (#2614).
+var orders: [String] = []
+
+interface Strategy {
+    func signal(price: Int) -> Int
+}
+
+object Momentum impl Strategy {
+    val name: String
+    init(name: String) { self.name = name }
+    func signal(price: Int) -> Int { return price - 100 }
+    drop { orders.push("close every open position of {self.name}") }
+}
+
+object Flat impl Strategy {
+    val limit: Int
+    init() { self.limit = 0 }
+    func signal(price: Int) -> Int { return self.limit }
+}
+
+func main() {
+    val venues = ["the first venue", "the second venue"]
+    var active: Strategy = Momentum("the momentum strategy of the morning")
+    orders.push("buy 100 at the open, routed to the first venue")
+    val book = orders.view()
+    println(book[0])
+    println("{active.signal(101)}")
+    val routes = venues.view()
+    active = Flat()
+    println(routes[1])
+    println("{active.signal(101)}")
+    for order in orders { println(order) }
+}

@@ -185,6 +185,13 @@ void iron_borrow_blocks_note(const Iron_BorrowSummaries *table, const Iron_Node 
  * node `set` has marked, for the name of a function or a type, and for a
  * statement. */
 void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const Iron_Node ***out);
+/* The `drop` blocks the assignment `n` may run when it stores: those of the
+ * value the target had, by the type of the target (#2614). They are not
+ * those of the value that is stored: `s = Quiet()` on a place of interface
+ * type, `e = E.None`, `d = null`. Appended to `out` (stb_ds); nothing for
+ * any other node, and for an assignment that gives a place its first value.
+ * `decl` is the function `n` is written in (NULL: not known). */
+void iron_borrow_blocks_replaced(const Iron_Node *decl, const Iron_Node *n, const Iron_Node ***out);
 /* Has the program any such block at all? */
 bool iron_borrow_operand_any_blocks(void);
 /* Is `is_one` true of some `drop` or `copy` block of the program (those a

@@ -268,6 +268,7 @@ typedef struct { const Iron_Type *key; const Iron_Node **value; } BlocksByType;
 typedef struct { const Iron_Type *key; char value; } TypeFlag;
 static _Thread_local BlocksByName *g_blocks;
 static _Thread_local BlocksByType *g_type_blocks;
+static _Thread_local BlocksByType *g_type_replaced;   /* `drop` blocks: replaced_blocks_of() */
 static _Thread_local TypeFlag     *g_type_open;   /* any block of the program */
 static _Thread_local bool          g_blocks_read;
 
@@ -305,6 +306,9 @@ void iron_borrow_operand_forget(void) {
     shfree(g_blocks);
     for (int i = 0; i < (int)hmlen(g_type_blocks); i++) arrfree(g_type_blocks[i].value);
     hmfree(g_type_blocks);
+    for (int i = 0; i < (int)hmlen(g_type_replaced); i++) arrfree(g_type_replaced[i].value);
+    hmfree(g_type_replaced);
+    g_type_replaced = NULL;
     hmfree(g_type_open);
     g_type_open = NULL;
     g_blocks = NULL;
@@ -352,14 +356,47 @@ static void read_blocks(void) {
     }
 }
 
+/* The blocks of the objects that implement the interface `name` (added to
+ * `out`), and the types of their fields (added to `todo`). An object of a
+ * library that its stub does not declare may be one: the blocks of a
+ * library that stand under its stub's function are in it. */
+static void implementor_blocks(const char *name, const Iron_Node ***out, const Iron_Type ***todo) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (d && is_stub_blocks(d)) arrput(*out, d);
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+        bool one = false;
+        for (int k = 0; !one && od->implements_names && k < od->implements_count; k++)
+            one = od->implements_names[k] && strcmp(od->implements_names[k], name) == 0;
+        if (!one || !od->name) continue;
+        ptrdiff_t at = shgeti(g_blocks, od->name);
+        for (int k = 0; at >= 0 && k < (int)arrlen(g_blocks[at].value); k++)
+            arrput(*out, g_blocks[at].value[k]);
+        for (int k = 0; k < od->field_count; k++) {
+            const Iron_Field *fd = (const Iron_Field *)od->fields[k];
+            if (!fd || fd->kind != IRON_NODE_FIELD) continue;
+            const Iron_Type *ft = fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
+            if (ft) arrput(*todo, ft);
+        }
+    }
+}
+
 /* The blocks a value of type `first` may run, its own and those of every
  * type it holds: a list of types still to look at and a set of those met,
  * not recursion with a limit, so a long chain of types is followed to its
  * end and a type nested deep is not taken for one that runs any block
  * (#1622; the walk of effects.c, #1617). The list is a stack whose entries
  * are taken in the order they are written, so the blocks come out as a
- * walk by recursion gives them. */
-static void collect_blocks(const Iron_Type *first, const Iron_Node ***out, bool *open) {
+ * walk by recursion gives them.
+ *
+ * `implementors`: an interface value is one of the objects of the program
+ * that implement the interface, and runs their blocks and those of what
+ * they hold, not any block of the program. */
+static void collect_blocks(const Iron_Type *first, bool implementors, const Iron_Node ***out,
+                           bool *open) {
     /* The set of types met: a short list, and past TYPES_LISTED of them a
      * table too. */
     enum { TYPES_LISTED = 24 };
@@ -419,8 +456,13 @@ static void collect_blocks(const Iron_Type *first, const Iron_Node ***out, bool 
                 }
                 break;
             }
-            case IRON_TYPE_INTERFACE: case IRON_TYPE_FUNC: case IRON_TYPE_GENERIC_PARAM:
-            case IRON_TYPE_ERROR:
+            case IRON_TYPE_INTERFACE:
+                if (implementors && t->interface.decl && t->interface.decl->name) {
+                    implementor_blocks(t->interface.decl->name, out, &todo);
+                    break;
+                }
+                /* fall through */
+            case IRON_TYPE_FUNC: case IRON_TYPE_GENERIC_PARAM: case IRON_TYPE_ERROR:
                 /* What an interface value is, what a closure captured and what
                  * a type parameter stands for are not known here: any block of
                  * the program. */
@@ -465,7 +507,7 @@ static bool blocks_open(const Iron_Type *t) {
         const Iron_Node **found = NULL;
         bool open = false;
         read_blocks();
-        collect_blocks(t, &found, &open);
+        collect_blocks(t, false, &found, &open);
         arrfree(found);
         hmput(g_type_open, t, (char)open);
         at = hmgeti(g_type_open, t);
@@ -487,11 +529,35 @@ static const Iron_Node **blocks_of(const Iron_Type *t) {
     if (at < 0) {
         const Iron_Node **found = NULL;
         bool open = false;
-        collect_blocks(t, &found, &open);
+        collect_blocks(t, false, &found, &open);
         hmput(g_type_blocks, t, found);
         at = hmgeti(g_type_blocks, t);
     }
     return g_type_blocks[at].value;
+}
+
+/* The `drop` blocks that run when a place of type `t` loses its value to
+ * another (stb_ds array, kept). An interface value runs those of the
+ * objects that implement the interface. */
+static const Iron_Node **replaced_blocks_of(const Iron_Type *t) {
+    if (arrlen(blocks_of(t)) == 0) return NULL;
+    ptrdiff_t at = hmgeti(g_type_replaced, t);
+    if (at < 0) {
+        const Iron_Node **found = NULL, **drops = NULL;
+        bool open = false;
+        collect_blocks(t, true, &found, &open);
+        for (int i = 0; i < (int)arrlen(found); i++) {
+            /* (The blocks of a library stand under one function for both.) */
+            bool skip = found[i]->kind == IRON_NODE_METHOD_DECL &&
+                        ((const Iron_MethodDecl *)found[i])->is_copy;
+            for (int k = 0; !skip && k < (int)arrlen(drops); k++) skip = drops[k] == found[i];
+            if (!skip) arrput(drops, found[i]);
+        }
+        arrfree(found);
+        hmput(g_type_replaced, t, drops);
+        at = hmgeti(g_type_replaced, t);
+    }
+    return g_type_replaced[at].value;
 }
 
 const Iron_Node **iron_borrow_operand_blocks_of(const Iron_Type *t) {
@@ -1788,6 +1854,62 @@ void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *read_in_place,
     }
     if (!may_run_blocks(n, read_in_place)) return;
     const Iron_Node **blocks = blocks_of(((const Iron_ExprNode *)n)->resolved_type);
+    for (int k = 0; k < (int)arrlen(blocks); k++) arrput(*out, blocks[k]);
+}
+
+/* Finds a use of `self` that is not another field of it by name. */
+typedef struct { const char *field; const Iron_Node *plain; bool found; } SelfUse;
+
+static bool self_use_visit(Iron_Visitor *v, Iron_Node *n) {
+    SelfUse *x = (SelfUse *)v->ctx;
+    if (n->kind == IRON_NODE_FIELD_ACCESS) {
+        const Iron_FieldAccess *fa = (const Iron_FieldAccess *)n;
+        if (fa->field && strcmp(fa->field, x->field) != 0) x->plain = fa->object;
+    } else if (n->kind == IRON_NODE_IDENT && n != x->plain && ((const Iron_Ident *)n)->name &&
+               strcmp(((const Iron_Ident *)n)->name, "self") == 0) {
+        x->found = true;
+    }
+    return !x->found;
+}
+
+/* Does the assignment `as` give its place a first value? The value of an
+ * arm of a value `match`, and in an `init` the statement of its body that
+ * stores a field no statement before it names, nor hands on with `self`:
+ * the object is new, and its field holds nothing yet. */
+static bool first_store(const Iron_Node *decl, const Iron_AssignStmt *as) {
+    if (as->match_arm_value) return true;
+    if (!decl || decl->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)decl)->is_init ||
+        as->target->kind != IRON_NODE_FIELD_ACCESS)
+        return false;
+    const Iron_FieldAccess *fa = (const Iron_FieldAccess *)as->target;
+    const Iron_Node *body = ((const Iron_MethodDecl *)decl)->body;
+    if (!fa->field || !fa->object || fa->object->kind != IRON_NODE_IDENT ||
+        !((const Iron_Ident *)fa->object)->name ||
+        strcmp(((const Iron_Ident *)fa->object)->name, "self") != 0 || !body ||
+        body->kind != IRON_NODE_BLOCK)
+        return false;
+    SelfUse use = { fa->field, NULL, false };
+    Iron_Visitor v = { &use, self_use_visit, NULL };
+    const Iron_Block *b = (const Iron_Block *)body;
+    for (int i = 0; i < b->stmt_count; i++) {
+        if (b->stmts[i] == (const Iron_Node *)as) {
+            iron_ast_walk(as->value, &v);
+            return !use.found;
+        }
+        iron_ast_walk(b->stmts[i], &v);
+        if (use.found) return false;
+    }
+    return false;
+}
+
+void iron_borrow_blocks_replaced(const Iron_Node *decl, const Iron_Node *n,
+                                 const Iron_Node ***out) {
+    if (n->kind != IRON_NODE_ASSIGN) return;
+    const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
+    if (as->op != IRON_TOK_ASSIGN || !as->target || !is_expression(as->target)) return;
+    const Iron_Node **blocks =
+        replaced_blocks_of(((const Iron_ExprNode *)as->target)->resolved_type);
+    if (arrlen(blocks) == 0 || first_store(decl, as)) return;
     for (int k = 0; k < (int)arrlen(blocks); k++) arrput(*out, blocks[k]);
 }
 

@@ -15,6 +15,8 @@
  *     it, which B3 reads from its body;
  *   - for a function that starts a task, every write of a global by any
  *     function of the program, which the thread rule reads;
+ *   - the `drop` blocks each of its assignments may run, by the type of the
+ *     place: for an interface, those of the objects that implement it;
  *   - the stamp of every function it calls. Functions are processed
  *     callees first, a group of mutually recursive ones together, so an
  *     edit that leaves a function's stamp and summary as they were changes
@@ -45,7 +47,7 @@
 
 /* Bump whenever a rule, a summary or the key changes what an entry means:
  * every earlier entry then misses. */
-#define IRON_BORROW_RULES_VERSION 219u
+#define IRON_BORROW_RULES_VERSION 220u
 
 /* The version in force: IRON_BORROW_RULES_VERSION unless a test set
  * another (0 restores it). */

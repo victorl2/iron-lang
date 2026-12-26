@@ -350,4 +350,52 @@ for call in 'ap(w2, b)' 'b.hc(touch, b)' 'b.hc(gi, b)' 'top(z1, touch, b)' 'z(to
     "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "places (${call}): a warm cache rejected the first program"; }
 done
 
+# ── An object starts implementing the interface of a replaced value (#2614) ─
+# `swap` ends the value of an interface place under a view. The `drop` block
+# of `D` counts once `D` is a `Step`, or once a `Step` holds one.
+swapped_with() {   # $1: what follows `object D `; $2: a field of `Other`
+    cat > src/main.iron <<IRON
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+interface Step { func run() -> Int }
+object D $1{
+    val n: Int
+    init() { self.n = 0 }
+    func run() -> Int { return self.n }
+    drop { grow() }
+}
+object Quiet impl Step {
+    val n: Int
+    init() { self.n = 0 }
+    func run() -> Int { return self.n }
+}
+object Other impl Step {
+    val part: $2
+    init(part: $2) { self.part = part }
+    func run() -> Int { return 1 }
+}
+func swap(var s: Step) {
+    val v = xs.view()
+    s = Quiet()
+    println(v[0].upper())
+}
+func main() {
+    var s: Step = Quiet()
+    swap(s)
+}
+IRON
+}
+for edit in "impl Step |Int" "|D"; do
+    swapped_with "" "Int"
+    "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "swapped (${edit}): the first program was rejected"; }
+    swapped_with "${edit%|*}" "${edit#*|}"
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "swapped (${edit}): uncached, accepted"
+    grep -q 'E0377' plain.txt || { cat plain.txt; fail "swapped (${edit}): uncached, no E0377"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "swapped (${edit}): a warm cache accepted"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "swapped (${edit}): warm and uncached differ"; }
+    swapped_with "" "Int"
+    "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "swapped (${edit}): a warm cache rejected the first program"; }
+done
+
 echo "borrow_cache_stale OK"
