@@ -1,0 +1,14 @@
+-- The block of a captured value calls the function value that was
+-- assigned over (#2832).
+object D {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}")
+        hook() }
+}
+var hook: func() -> Void = func() { }
+func setup() { val d = D(6)
+    hook = func() { println("hook {d.n}") } }
+func main() { setup()
+    hook = func() { println("new hook") }
+    println("end") }

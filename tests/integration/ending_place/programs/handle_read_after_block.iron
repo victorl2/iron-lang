@@ -1,0 +1,17 @@
+-- A global handle is read after the assignment whose block assigned it
+-- again (#2804).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var armed = 1
+object D {
+    var nm: String
+    init(i: Int) { self.nm = name(i) }
+    drop { if armed == 1 { armed = 0
+        o = shared Owner(2) } }
+}
+object Owner { var d: D
+    init(i: Int) { self.d = D(i) } }
+var o = shared Owner(1)
+func main() {
+    o = shared Owner(3)
+    println(o.d.nm)
+}

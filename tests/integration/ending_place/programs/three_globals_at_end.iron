@@ -1,0 +1,13 @@
+-- Globals that end one after the other and read each other.
+object In { var s: String
+    init(s: String) { self.s = s } 
+    drop { println("in {self.s}") } }
+object Owner { var i: In
+    var n: Int
+    init(n: Int) { self.i = In("first {n} padded out to the heap")
+       self.n = n }
+    drop { self.i = In("second {self.n} padded out to the heap")
+       g.i = In("third {self.n} padded out to the heap") } }
+var g = Owner(1)
+func main() { g = Owner(2)
+ println("end") }

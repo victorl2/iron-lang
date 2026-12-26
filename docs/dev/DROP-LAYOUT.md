@@ -103,6 +103,19 @@ The user-written `drop { ... }` body runs BEFORE any field destructors.
 This gives the user-written body access to all fields in their initialized
 state.
 
+### When a release runs, and what the place holds then
+
+The value an assignment replaces is moved to a slot of the function
+(`$replaced`), the new value is stored, and the old one is dropped last, so
+a `drop` block that names the place finds the new value (#2805). This is
+the order whenever the release may run code of the program
+(`iron_lir_drop_runs_code`); any other release comes before the store.
+
+A global ends where it lies when the program ends. A field that has ended
+is left as zero bytes when a later one of the same object runs code, and the
+glue notes the value it is ending (`IRON_ENDING_ENTER` / `_LEAVE`), so that
+an assignment of it stops the program.
+
 ---
 
 ## 3. Copy helper signature: `<TypeName>_copy`

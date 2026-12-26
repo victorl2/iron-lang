@@ -1,0 +1,21 @@
+-- The list in a field of an element is assigned and the block of an old
+-- element empties the outer list (#2805).
+var armed = 0
+object D {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { if self.n == 6 and armed == 1 { armed = 0
+        g = [] } }
+}
+object Row { var ds: [D]
+    init() { self.ds = [] } }
+var g: [Row] = []
+func main() {
+    g.push(Row())
+    g[0].ds.push(D(5))
+    g[0].ds.push(D(6))
+    g[0].ds.push(D(7))
+    armed = 1
+    g[0].ds = [D(8)]
+    println("after {g.len()}")
+}

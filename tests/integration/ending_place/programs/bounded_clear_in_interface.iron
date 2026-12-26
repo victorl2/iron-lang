@@ -1,0 +1,35 @@
+-- clear() of a bounded vector in the object of an interface value the
+-- block of an element replaces (#2805).
+interface Shape { readonly func area() -> Int }
+object Other impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    init() { self.a = 6666  self.b = 6666  self.c = 6666  self.d = 6666 }
+    readonly func area() -> Int { return self.a }
+}
+object Thing {
+    var id: Int
+    var name: String
+    init(k: Int) { self.id = k  self.name = "a thing long enough for the heap {k}" }
+    drop { if self.id == 1 { change() } }
+}
+object Sq impl Shape {
+    var tbv: [Thing; <=3]
+    var xs: [Thing]
+    init() { self.tbv = [Thing(2), Thing(1), Thing(2)]  self.xs = [Thing(2), Thing(2)] }
+    readonly func area() -> Int { return 1 }
+}
+object Desk {
+    var shape: Shape
+    init() { self.shape = Sq() }
+    func run() -> Int {
+        if self.shape is Sq { self.shape.tbv.clear()  return 1 }
+        return -1
+    }
+}
+var gd: Desk = Desk()
+var armed: Bool = true
+func change() { if armed { armed = false  gd.shape = Other() } }
+func main() { println("{gd.run()}") }

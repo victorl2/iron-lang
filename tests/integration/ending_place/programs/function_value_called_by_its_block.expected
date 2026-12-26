@@ -1,0 +1,5 @@
+drop 6
+hook 6
+drop 6
+new hook
+end

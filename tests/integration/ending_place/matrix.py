@@ -28,6 +28,10 @@ stop, so that a change of what stops is seen.
   matrix.py IRONC WORKDIR [-j N] [--only SUBSTRING] [--shard K/N]
             [--stride N] [--print-outcomes] [--expect-unkept]
 
+programs/ holds single programs for places the matrix does not have, and
+those of the issues: each prints what NAME.expected says, where a last line
+"stops: TEXT" is the stop it ends with. They run with the first shard.
+
 --shard K/N takes every Nth program from the Kth (0-based): the shards
 together are the whole matrix. --expect-unkept counts faults and does not
 fail (a compiler from before the change).
@@ -39,12 +43,17 @@ import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
+PROGRAMS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'programs')
+
 STOPS = ('value assigned while it was ending',
          'shared object kept or replaced while it was ending',
          'function value called while it was ending',
          'collection changed while its elements were ending',
          # a list that is ending is empty (#2009)
-         'index out of bounds')
+         'index out of bounds',
+         # programs/ only: the place is lent while the block changes it
+         'list changed while a pointer to one of its elements is in use',
+         'a part of a value that is in use was released')
 
 PRELUDE = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var armed = 0
@@ -162,6 +171,15 @@ def programs():
     return out
 
 
+def single_programs():
+    out = {}
+    for f in sorted(os.listdir(PROGRAMS)):
+        if f.endswith('.iron'):
+            path = os.path.join(PROGRAMS, f[:-5])
+            out['program-' + f[:-5]] = (open(path + '.iron').read(), open(path + '.expected').read())
+    return out
+
+
 OUTCOMES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'outcomes.txt')
 
 
@@ -196,9 +214,13 @@ def run_one(args):
     if r.returncode in (134, -6):
         for s in STOPS:
             if s in r.stderr:
-                return name, 'stops', s
+                return name, 'stops', (r.stdout + 'stops: ' + s + '\n' if name.startswith('program-') else s)
     if r.returncode != 0:
         return name, 'exit %d' % r.returncode, r.stderr[:600]
+    if name.startswith('program-'):
+        if 'definitely lost' in r.stderr:
+            return name, 'leak', r.stderr[:900]
+        return name, 'runs', r.stdout
     made = Counter(re.findall(r'^new (\d+)$', r.stdout, re.M))
     ended = Counter(re.findall(r'^drop (\d+)$', r.stdout, re.M))
     if made != ended:
@@ -224,6 +246,8 @@ def main():
     progs = [p for p in programs() if flags['--only'] in p[0]][::int(flags['--stride'])]
     k, n = map(int, flags['--shard'].split('/'))
     progs = progs[k::n]
+    single = single_programs() if k == 0 else {}
+    progs += [(name, v[0]) for name, v in single.items() if flags['--only'] in name]
     ironc, work = os.path.abspath(pos[0]), os.path.abspath(pos[1])
     os.makedirs(work, exist_ok=True)
     if subprocess.run(['sh', '-c', 'command -v valgrind'], capture_output=True).returncode != 0:
@@ -235,8 +259,13 @@ def main():
     failures = 0
     for name, outcome, detail in results:
         if '--print-outcomes' in on:
-            if outcome == 'stops':
+            if outcome == 'stops' and name not in single:
                 print('%s   # %s' % (name, detail))
+            continue
+        if name in single:
+            if outcome not in ('runs', 'stops') or detail != single[name][1]:
+                failures += 1
+                print('FAIL %s: %s, expected\n%s\ngot\n%s' % (name, outcome, single[name][1], detail))
             continue
         want = 'stops' if name in expected else 'runs'
         if outcome != want or (outcome == 'stops' and expected[name] != detail):

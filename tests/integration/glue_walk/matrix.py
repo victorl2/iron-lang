@@ -483,7 +483,7 @@ def load_outcomes():
 
 # Cells that still read freed memory, each for a cause of its own that is
 # not a walk of a collection, with the issue that holds it. A program
-# listed here must still make a memory error: the list only shrinks.
+# listed here must still make a memory error. Empty since #2805 and #2804.
 KNOWN = {}
 
 

@@ -1,0 +1,21 @@
+-- A list is assigned after take().
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var armed = 0
+object D { var n: Int
+    var nm: String
+    init(n: Int) { self.n = n
+      self.nm = name(n) }
+    drop { println("drop {self.n}")
+        if self.n == 1 and armed == 1 { armed = 0
+            act() } } }
+func act() { gs = [D(5)] }
+var gs: [D] = [D(1), D(2)]
+func main() {
+  var xs = [D(7)]
+  for i in range(3) {
+    armed = 1
+    gs = xs.take()
+    xs = [D(1), D(20 + i)]
+    xs = [D(1), D(30 + i)]
+  }
+  println("end {gs.len()}") }

@@ -1325,6 +1325,11 @@ void iron_ending_leave(size_t at) {
         if (s_ending[i].done) continue;
         if (v->at >= s_ending[i].at && v->at - s_ending[i].at < s_ending[i].size) {
             v->done = true;
+            /* (the elements of an array end one after the other: one note) */
+            if (at >= 2 && s_ending[at - 2].done && s_ending[at - 2].at + s_ending[at - 2].size == v->at) {
+                s_ending[at - 2].size += v->size;
+                s_ending_len = at - 1;
+            }
             return;
         }
         break;

@@ -1,0 +1,30 @@
+-- An interface value is assigned through a var parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var armed = 0
+object D { var n: Int
+    var nm: String
+    init(n: Int) { self.n = n
+      self.nm = name(n) }
+    drop { println("drop {self.n}")
+        if self.n == 1 and armed == 1 { armed = 0
+            act() } } }
+interface S { readonly func tell() -> String }
+object A impl S { var d: D
+    var t: String
+    init(n: Int) { self.d = D(n)
+      self.t = name(n) }
+    readonly func tell() -> String { return "{self.d.nm} {self.t}" } }
+object B impl S { var x: Int
+    init() { self.x = 1 }
+    readonly func tell() -> String { return "b" } }
+
+var a = A(1)
+var ss: [S] = [A(5)]
+func act() { a = A(3) }
+func put(var s: S) { s = A(2)
+  println(s.tell()) }
+func main() { armed = 1
+  put(a)
+  println(a.tell())
+  put(ss[0])
+  println(ss[0].tell()) }

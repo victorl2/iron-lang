@@ -1,0 +1,4 @@
+drop 6
+end
+drop 6
+stops: function value called while it was ending

@@ -1,0 +1,28 @@
+-- An optional is assigned after take().
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var armed = 0
+object D { var n: Int
+    var nm: String
+    init(n: Int) { self.n = n
+      self.nm = name(n) }
+    drop { println("drop {self.n}")
+        if self.n == 1 and armed == 1 { armed = 0
+            act() } } }
+interface S { readonly func tell() -> String }
+object A impl S { var d: D
+    init(n: Int) { self.d = D(n) }
+    readonly func tell() -> String { return self.d.nm } }
+object O { var d: S?
+  init() { self.d = A(1) } }
+var o = O()
+func act() { o.d = A(3) }
+func main() {
+  var x: S? = A(7)
+  for i in range(3) {
+    armed = 1
+    if x != null { o.d = x.take() }
+    x = A(1)
+    armed = 1
+    x = A(20 + i)
+  }
+  println("end {x != null}") }

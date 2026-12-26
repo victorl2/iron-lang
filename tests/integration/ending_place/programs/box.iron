@@ -1,0 +1,25 @@
+-- A value in a Box is assigned.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var armed = 0
+object D { var n: Int
+    var nm: String
+    init(n: Int) { self.n = n
+      self.nm = name(n) }
+    drop { println("drop {self.n}")
+        if self.n == 1 and armed == 1 { armed = 0
+            act() } } }
+interface S { readonly func tell() -> String }
+object A impl S { var d: D
+    var t: String
+    init(n: Int) { self.d = D(n)
+      self.t = name(n) }
+    readonly func tell() -> String { return "{self.d.nm} {self.t}" } }
+object B impl S { var x: Int
+    init() { self.x = 1 }
+    readonly func tell() -> String { return "b" } }
+
+var b = Box(D(1))
+func act() { b = Box(D(3)) }
+func main() { armed = 1
+  b = Box(D(2))
+  println("end") }
