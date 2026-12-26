@@ -5493,6 +5493,17 @@ if(Python3_EXECUTABLE)
     set_tests_properties(test_iface_list_copy_matrix PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
         PASS_REGULAR_EXPRESSION "iface_list_copy_matrix OK")
+    # A loop over an `[I, unordered]` list whose elements are changed by
+    # position under an `[I]` name (#2286): each program ends as its twin
+    # over an `[I]` list does, with no read of freed memory. A sample here;
+    # the whole matrix (matrix.py without --stride) when the lowering of a
+    # `for` loop over interface values or the order index changes.
+    add_test(NAME test_unordered_loop_by_position_matrix
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/unordered_loop_by_position/matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/unordered_loop_by_position_matrix -j 4 --stride 13)
+    set_tests_properties(test_unordered_loop_by_position_matrix PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "unordered_loop_by_position OK")
     # A set or a map lent by value, or owned by a value that is lent, is
     # not changed while the callee reads it (#2862): the table, how the
     # lent value holds it, where the value is kept, the route of the

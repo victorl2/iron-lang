@@ -741,6 +741,10 @@ typedef struct {
     /* Enclosing loops, innermost last (stb_ds): where `break` and
      * `continue` jump, and the defer depth of the loop body they unwind. */
     struct HIR_LoopTarget { IronLIR_BlockId exit_id, next_id; int base_depth; } *loops;
+
+    /* The interfaces of the `[I, unordered]` loops written one implementor
+     * after another (unordered_loop_by_position). */
+    IronLIR_IfaceSet *unordered_loops;
 } HIR_to_LIR_Ctx;
 
 static bool var_is_capture(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid);
@@ -11845,6 +11849,36 @@ static bool type_view_needed(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
            ctx->hir->name_table[vid].needs_storage || var_is_capture(ctx, vid);
 }
 
+/* Whether a loop over the list, of a type `[I, unordered]`, reads its
+ * elements by position (#2286). Such a list has no positions under its own
+ * name (E0329), and its loop was always written one implementor after
+ * another, from the counts of the list value it took. The same list can
+ * have an `[I]` name as well: a list given to such a parameter, or an `[I]`
+ * list given to an `[I, unordered]` one. Through that name an element is
+ * assigned another implementor, or changed where it lies, while the loop
+ * runs or before it starts on a value of the list taken earlier, and the
+ * counts then name slots whose element is gone.
+ *
+ * So where any code of the program may do that to an element of a list of
+ * the interface, the loop visits the positions of the list, grouped by
+ * implementor as they are when it starts (`$group_order`), each once, and
+ * reads and holds the element at a position as a loop over an `[I]` list
+ * does. Known once every function is lowered: the module is then lowered
+ * again (iron_hir_to_lir). */
+static bool unordered_loop_by_position(HIR_to_LIR_Ctx *ctx, const Iron_Type *list) {
+    if (!list || list->kind != IRON_TYPE_ARRAY || !list->array.is_unordered || !list->array.elem ||
+        list->array.elem->kind != IRON_TYPE_INTERFACE || !list->array.elem->interface.decl)
+        return false;
+    const Iron_InterfaceDecl *decl = list->array.elem->interface.decl;
+    if (hmgeti(ctx->lir_module->position_ifaces, (const void *)decl) >= 0) return true;
+    if (iron_lir_iface_crosses_library(decl)) {
+        hmput(ctx->lir_module->position_ifaces, (const void *)decl, true);
+        return true;
+    }
+    hmput(ctx->unordered_loops, (const void *)decl, true);
+    return false;
+}
+
 /* The element the `for` variable `vid` is a copy of, as a value that names
  * the element where its list keeps it, for the view of a type match arm
  * on the variable (#2192); INVALID when there is none to name.
@@ -11880,7 +11914,10 @@ static IronLIR_ValueId type_view_for_element(HIR_to_LIR_Ctx *ctx, IronHIR_VarId 
     /* An unordered list has no element positions (E0329): nothing assigns
      * an element where it is, and what takes one out stops at the pin of
      * the loop. */
-    if (lt->kind == IRON_TYPE_ARRAY && lt->array.is_unordered) return IRON_LIR_VALUE_INVALID;
+    /* (One whose elements the program changes by position under an `[I]`
+     * name has them: its loop goes by position, #2286.) */
+    if (lt->kind == IRON_TYPE_ARRAY && lt->array.is_unordered && !unordered_loop_by_position(ctx, lt))
+        return IRON_LIR_VALUE_INVALID;
     IronLIR_ValueId list = fe.list;
     if (lt->kind == IRON_TYPE_ARRAY && (lt->array.size >= 0 || lt->array.is_bounded)) {
         if (!iron_hir_expr_is_place(fe.source) || !match_place_reads_only(fe.source))
@@ -13625,6 +13662,24 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             arrfree(iter_temps);
             iter_temps = NULL;
         }
+        /* The positions of an unordered list whose elements the program
+         * changes by position, in the order the loop visits them (#2286): a
+         * list of the loop's own, taken before the list is pinned and
+         * dropped after the pin ends. */
+        int order_scope_depth = 0;
+        IronLIR_ValueId loop_order = IRON_LIR_VALUE_INVALID;
+        Iron_Type *order_type = NULL;
+        if (!blocks && source && iterable_val != IRON_LIR_VALUE_INVALID && ctx->current_block &&
+            !block_is_terminated(ctx->current_block) && unordered_loop_by_position(ctx, source->type)) {
+            order_type = iron_type_make_array(ctx->lir_arena, iron_type_make_primitive(IRON_TYPE_INT), -1, false);
+            loop_order = emit_alloca_in_entry(ctx, order_type, "__for_order", span);
+            IronLIR_ValueId oargs[2] = { loop_order, iterable_val };
+            intr_call(ctx, "$group_order", NULL, oargs, 2, NULL, true, span);
+            push_defer_scope(ctx);
+            order_scope_depth = ctx->defer_depth;
+            IronLIR_DropEntry oe = { loop_order, order_type, false, false, NULL, false, 0, 0, NULL, 0, 0, 0 };
+            arrput(ctx->drop_stacks[ctx->defer_depth - 1], oe);
+        }
         /* The loop reads the elements in place, through the list value it
          * took here. A list another name can reach is pinned for the loop
          * (#734): growing it past its capacity, removing from it, clearing
@@ -13799,6 +13854,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         iron_lir_store(ctx->current_func, pre_header, idx_alloca,
                        slice_checked ? from_val : zero_val, span);
 
+        /* Where the element of the round lies in the list: the index of the
+         * round, or the position it stands for (loop_order). */
+        IronLIR_ValueId at_alloca = loop_order == IRON_LIR_VALUE_INVALID ? idx_alloca
+                                  : emit_alloca_in_entry(ctx, int_type, "__for_pos", span);
+
         /* Alloca for loop variable */
         Iron_Type *elem_type = NULL;
         if (source && source->type && source->type->kind == IRON_TYPE_ARRAY)
@@ -13815,7 +13875,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                                           for_name ? for_name : "__for_var", span);
         hmput(ctx->var_alloca_map, stmt->for_loop.var_id, var_alloca);
         if (!blocks && !loop_keep)
-            for_element_note(ctx, stmt->for_loop.var_id, source, iterable_val, idx_alloca,
+            for_element_note(ctx, stmt->for_loop.var_id, source, iterable_val, at_alloca,
                              iter_scope_depth != 0 || arrlen(iter_temps) != 0,
                              pin_scope_depth != 0, span);
         /* The element the variable copies, for an arm of a type match on
@@ -13823,7 +13883,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * which is the loop's own. */
         if (!blocks && !loop_keep && iter_scope_depth == 0 && arrlen(iter_temps) == 0 &&
             iterable_val != IRON_LIR_VALUE_INVALID) {
-            struct ForVarElement fe = { iterable_val, idx_alloca, source, ctx->current_func };
+            struct ForVarElement fe = { iterable_val, at_alloca, source, ctx->current_func };
             hmput(ctx->for_var_elements, stmt->for_loop.var_id, fe);
         }
 
@@ -13862,6 +13922,12 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* Body: load element, store to var, execute body */
         switch_block(ctx, body_blk);
         IronLIR_ValueId idx_body = iron_lir_load(ctx->current_func, body_blk, idx_alloca, int_type, span)->id;
+        if (loop_order != IRON_LIR_VALUE_INVALID) {
+            IronLIR_ValueId order = iron_lir_load(ctx->current_func, body_blk, loop_order,
+                                                  order_type, span)->id;
+            idx_body = iron_lir_get_index(ctx->current_func, body_blk, order, idx_body, int_type, span)->id;
+            iron_lir_store(ctx->current_func, body_blk, at_alloca, idx_body, span);
+        }
         IronLIR_ValueId elem_val;
         /* The variable of a loop over a list of interface values that other
          * code can reach is kept for the round (#2218, and the decision on
@@ -13892,8 +13958,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * (iron_lir_prune_round_holds), and neither is written out for an
          * interface whose list elements no code of the program assigns
          * (emit_c.c). Not kept: a loop over a
-         * temporary, which the loop owns, and over an unordered list, whose
-         * elements have no position to assign (E0329). */
+         * temporary, which the loop owns, and over an unordered list that
+         * is read one implementor after another (unordered_loop_by_position):
+         * no code of the program assigns or changes an element of one. */
         bool keep_round = false;
         if (blocks) {
             IronLIR_ValueId offset = iron_lir_binop(ctx->current_func, body_blk, IRON_LIR_MUL,
@@ -13905,7 +13972,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                                     idx_body, elem_type, span);
             elem_val = get->id;
             keep_round = pin_scope_depth != 0 && elem_type->kind == IRON_TYPE_INTERFACE &&
-                         elem_type->interface.decl && !source->type->array.is_unordered;
+                         elem_type->interface.decl &&
+                         (!source->type->array.is_unordered || loop_order != IRON_LIR_VALUE_INVALID);
             get->index.for_element_copy = keep_round;
         }
         iron_lir_store(ctx->current_func, body_blk, var_alloca, elem_val, span);
@@ -14079,7 +14147,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
              * The variable and the index are named for the pass that
              * decides where: an element read where it sits is read through
              * the index. */
-            IronLIR_ValueId named[2] = { var_alloca, idx_alloca };
+            IronLIR_ValueId named[2] = { var_alloca, at_alloca };
             for (int k = 0; k < 2; k++)
                 if (named[k] != IRON_LIR_VALUE_INVALID &&
                     (ptrdiff_t)named[k] < arrlen(ctx->current_func->value_table) &&
@@ -14143,16 +14211,20 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
 
         switch_block(ctx, exit_blk);
         release_owned_temps(ctx, &iter_temps, span);
-        if (iter_scope_depth > 0) {
-            emit_scope_defers(ctx, iter_scope_depth - 1, span);
-            pop_defer_scope(ctx);
-        }
         if (guard_scope_depth > 0) {
             emit_scope_defers(ctx, guard_scope_depth - 1, span);
             pop_defer_scope(ctx);
         }
         if (pin_scope_depth > 0) {
             emit_scope_defers(ctx, pin_scope_depth - 1, span);
+            pop_defer_scope(ctx);
+        }
+        if (order_scope_depth > 0) {
+            emit_scope_defers(ctx, order_scope_depth - 1, span);
+            pop_defer_scope(ctx);
+        }
+        if (iter_scope_depth > 0) {
+            emit_scope_defers(ctx, iter_scope_depth - 1, span);
             pop_defer_scope(ctx);
         }
         if (copy_scope_depth > 0) {
@@ -16314,9 +16386,62 @@ static IronLIR_Func *lower_again_for_keep_move(void *vctx, const IronLIR_Func *o
     return made;
 }
 
-IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
-                                Iron_Scope *global_scope,
-                                Iron_Arena *lir_arena, Iron_DiagList *diags) {
+static void free_ctx(HIR_to_LIR_Ctx *ctx) {
+    hmfree(ctx->loop_vars);
+    hmfree(ctx->for_elements);
+    hmfree(ctx->for_lists);
+    hmfree(ctx->for_var_elements);
+    hmfree(ctx->for_vars_unkept);
+    hmfree(ctx->owned_vars);
+    hmfree(ctx->view_subjects);
+    hmfree(ctx->view_subject_places);
+    hmfree(ctx->lambda_lent_params);
+    hmfree(ctx->for_vars_kept);
+    hmfree(ctx->view_keep_rounds);
+    for (ptrdiff_t i = 0; i < arrlen(ctx->view_rounds); i++) arrfree(ctx->view_rounds[i].pending);
+    arrfree(ctx->view_rounds);
+    hmfree(ctx->type_views);
+    hmfree(ctx->unkept_params);
+    hmfree(ctx->value_params);
+    hmfree(ctx->own_byte_params);
+    hmfree(ctx->lent_params);
+    hmfree(ctx->source_slots);
+    shfree(ctx->string_stub_cache);
+    hmfree(ctx->var_alloca_map);
+    hmfree(ctx->take_flags);
+    hmfree(ctx->val_binding_map);
+    hmfree(ctx->payload_aliases);
+    hmfree(ctx->param_map);
+    shfree(ctx->global_slot_map);
+    if (ctx->defer_stacks) {
+        for (int d = 0; d < ctx->defer_depth; d++) {
+            arrfree(ctx->defer_stacks[d]);
+        }
+        arrfree(ctx->defer_stacks);
+    }
+    if (ctx->drop_stacks) {
+        for (int d = 0; d < (int)arrlen(ctx->drop_stacks); d++) {
+            arrfree(ctx->drop_stacks[d]);
+        }
+        arrfree(ctx->drop_stacks);
+    }
+    /* The last function's var-param state (earlier ones are reset when the
+     * next function starts). */
+    hmfree(ctx->var_param_ids);
+    arrfree(ctx->loops);
+    arrfree(ctx->rounds_open);
+    arrfree(ctx->round_edges);
+    arrfree(ctx->scope_ids);
+    hmfree(ctx->var_scope_map);
+    hmfree(ctx->unordered_loops);
+}
+
+/* Lowers the module, or, given no `by_position` yet, may find that loops
+ * over an unordered list have to be written by position and lower it a
+ * second time with the interfaces those are of (#2286). */
+static IronLIR_Module *lower_module(IronHIR_Module *hir, Iron_Program *program,
+                                    Iron_Scope *global_scope, Iron_Arena *lir_arena,
+                                    Iron_DiagList *diags, IronLIR_IfaceSet *by_position) {
     if (!hir || !lir_arena) return NULL;
 
     /* Create LIR module */
@@ -16332,6 +16457,7 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     ctx.diags        = diags;
     ctx.lir_module   = lir_module;
     ctx.label_counter = 0;
+    lir_module->position_ifaces = by_position;
 
     /* ── Pass 0: Register type declarations from AST ── */
     lower_type_decls_from_ast(&ctx);
@@ -16354,6 +16480,26 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     for (int fi = 0; fi < hir->func_count; fi++) {
         IronHIR_Func *hir_func = hir->funcs[fi];
         flatten_func(&ctx, hir_func);
+    }
+
+    /* ── Pass 1.1: loops over unordered lists whose elements the program
+     * changes by position (#2286, unordered_loop_by_position). What was
+     * lowered is dropped and the module is lowered again. ── */
+    if (hmlen(ctx.unordered_loops) > 0) {
+        IronLIR_IfaceSet *changed = iron_lir_ifaces_changed_by_position(lir_module);
+        IronLIR_IfaceSet *again = NULL;
+        for (ptrdiff_t i = 0; i < hmlen(ctx.unordered_loops); i++)
+            if (hmgeti(changed, ctx.unordered_loops[i].key) >= 0)
+                hmput(again, ctx.unordered_loops[i].key, true);
+        hmfree(changed);
+        if (hmlen(again) > 0) {
+            /* (Those already known go on being written by position.) */
+            for (ptrdiff_t i = 0; i < hmlen(lir_module->position_ifaces); i++)
+                hmput(again, lir_module->position_ifaces[i].key, true);
+            free_ctx(&ctx);
+            iron_lir_module_destroy(lir_module);
+            return lower_module(hir, program, global_scope, lir_arena, diags, again);
+        }
     }
 
     /* ── Pass 1.2: a copy made to keep an argument the caller was about to
@@ -16422,53 +16568,7 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
         ssa_construct_func(fn);
     }
 
-    /* ── Cleanup context ── */
-    hmfree(ctx.loop_vars);
-    hmfree(ctx.for_elements);
-    hmfree(ctx.for_lists);
-    hmfree(ctx.for_var_elements);
-    hmfree(ctx.for_vars_unkept);
-    hmfree(ctx.owned_vars);
-    hmfree(ctx.view_subjects);
-    hmfree(ctx.view_subject_places);
-    hmfree(ctx.lambda_lent_params);
-    hmfree(ctx.for_vars_kept);
-    hmfree(ctx.view_keep_rounds);
-    for (ptrdiff_t i = 0; i < arrlen(ctx.view_rounds); i++) arrfree(ctx.view_rounds[i].pending);
-    arrfree(ctx.view_rounds);
-    hmfree(ctx.type_views);
-    hmfree(ctx.unkept_params);
-    hmfree(ctx.value_params);
-    hmfree(ctx.own_byte_params);
-    hmfree(ctx.lent_params);
-    hmfree(ctx.source_slots);
-    shfree(ctx.string_stub_cache);
-    hmfree(ctx.var_alloca_map);
-    hmfree(ctx.take_flags);
-    hmfree(ctx.val_binding_map);
-    hmfree(ctx.payload_aliases);
-    hmfree(ctx.param_map);
-    shfree(ctx.global_slot_map);
-    if (ctx.defer_stacks) {
-        for (int d = 0; d < ctx.defer_depth; d++) {
-            arrfree(ctx.defer_stacks[d]);
-        }
-        arrfree(ctx.defer_stacks);
-    }
-    if (ctx.drop_stacks) {
-        for (int d = 0; d < (int)arrlen(ctx.drop_stacks); d++) {
-            arrfree(ctx.drop_stacks[d]);
-        }
-        arrfree(ctx.drop_stacks);
-    }
-    /* The last function's var-param state (earlier ones are reset when the
-     * next function starts). */
-    hmfree(ctx.var_param_ids);
-    arrfree(ctx.loops);
-    arrfree(ctx.rounds_open);
-    arrfree(ctx.round_edges);
-    arrfree(ctx.scope_ids);
-    hmfree(ctx.var_scope_map);
+    free_ctx(&ctx);
 
     /* Stack scopes (#537): only blocks one of whose locals has its address
      * taken keep their markers. */
@@ -16482,4 +16582,10 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     }
 
     return lir_module;
+}
+
+IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
+                                Iron_Scope *global_scope,
+                                Iron_Arena *lir_arena, Iron_DiagList *diags) {
+    return lower_module(hir, program, global_scope, lir_arena, diags, NULL);
 }

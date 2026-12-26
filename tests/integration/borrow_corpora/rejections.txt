@@ -324,6 +324,7 @@ tests/integration/operand_kept/kept_interface_nocopy_part.iron | E0377 | correct
 tests/integration/operand_kept/kept_interface_nocopy_part_others.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_optional_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_under_optional.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_interface_unordered_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_values.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_var_ref_lent.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_variant_size.iron | E0377 | correct-rejection

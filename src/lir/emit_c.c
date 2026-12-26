@@ -6286,6 +6286,24 @@ static size_t utf8_seq_len(const unsigned char *p, size_t avail) {
     return n;
 }
 
+/* Whether hir_to_lir wrote the loops over the `[I, unordered]` lists of this
+ * type by position (#2286): every element of one is then read through the
+ * order of the list, also where the code that made it so was dropped since. */
+static bool emit_loops_by_position(EmitCtx *ctx, const Iron_Type *list) {
+    return list && list->kind == IRON_TYPE_ARRAY && list->array.elem &&
+           list->array.elem->kind == IRON_TYPE_INTERFACE &&
+           hmgeti(ctx->module->position_ifaces, (const void *)list->array.elem->interface.decl) >= 0;
+}
+
+/* A loop written one implementor after another reads by the counts of its
+ * list value, which are wrong once an element is given another implementor.
+ * hir_to_lir writes none where the program assigns an element
+ * (iron_lir_ifaces_changed_by_position); if one is found all the same the
+ * build fails here, since the loop could read freed memory. */
+static bool emit_loop_by_count_is_wrong(EmitCtx *ctx, const char *iface_c) {
+    return ctx->iface_elem_assigned && shgeti(ctx->iface_elem_assigned, iface_c) >= 0;
+}
+
 /* Is `get` the element read of a `for` loop over its list? Lowering
  * (hir_to_lir.c) gives such a loop the blocks for_pre -> for_header ->
  * for_body: for_pre reads the list's `.count`, the header branches to the
@@ -8924,7 +8942,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * element than the same read unoptimized (#1673). */
                     bool no_order = sp_arr_t && sp_arr_t->kind == IRON_TYPE_ARRAY &&
                                     sp_arr_t->array.is_unordered &&
+                                    !emit_loops_by_position(ctx, sp_arr_t) &&
                                     emit_get_index_is_for_read(fn, instr);
+                    if (no_order && emit_loop_by_count_is_wrong(ctx, sp_iface)) {
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "#error \"unordered loop by count over elements that are assigned\"\n");
+                    }
                     if (no_order) {
                         Iron_StrBuf arr0 = iron_strbuf_create(48);
                         emit_expr_to_buf(&arr0, instr->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -9594,6 +9617,24 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
                 }
+                break;
+            }
+            if (gname && strcmp(gname, "$group_order") == 0 && instr->call.arg_count == 2) {
+                /* The positions a loop over an unordered list visits, in
+                 * the order it visits them (#2286, hir_to_lir.c,
+                 * unordered_loop_by_position), into the slot given. */
+                Iron_Type *lt = emit_get_value_type(fn, instr->call.args[1]);
+                const char *order_fn = emit_split_ensure_group_order(ctx, lt);
+                emit_indent(sb, ind);
+                if (!order_fn) {
+                    iron_strbuf_appendf(sb, "#error \"order of a list that is not split\"\n");
+                    break;
+                }
+                iron_strbuf_appendf(sb, "*(Iron_List_int64_t *)");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, " = %s(", order_fn);
+                emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ");\n");
                 break;
             }
             if (gname && ((strcmp(gname, "$loop_pin") == 0 &&
@@ -19410,7 +19451,9 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
              * floating-point sum, observes the order). */
             {
                 Iron_Type *it = emit_get_value_type(fn, split_arr_vid);
-                if (!it || it->kind != IRON_TYPE_ARRAY || !it->array.is_unordered) continue;
+                if (!it || it->kind != IRON_TYPE_ARRAY || !it->array.is_unordered ||
+                    emit_loops_by_position(ctx, it))
+                    continue;
             }
 
             /* Find header block (JUMP target of pre) */
@@ -19568,6 +19611,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                 }
                 if (sp_entry2) {
                     IronLIR_Block *body_blk = fn->blocks[matched->body_bi];
+                    if (emit_loop_by_count_is_wrong(ctx, sp_iface))
+                        iron_strbuf_appendf(sb, "\n#error \"unordered loop by count over elements that are assigned\"\n");
                     /* Emit any non-GET_INDEX, non-STORE instructions from pre block
                      * (like initial value assignments) */
                     for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {

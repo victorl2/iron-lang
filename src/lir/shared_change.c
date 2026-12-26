@@ -607,6 +607,9 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
                 strcmp(name, "$loop_pin") == 0 || strcmp(name, "$loop_unpin_at") == 0 ||
                 strcmp(name, "$loop_unpin_rest") == 0)
                 return false;
+            /* The positions a loop over an unordered list visits (#2286):
+             * a list of the loop's own, made from the order of the list. */
+            if (strcmp(name, "$group_order") == 0) return false;
             /* The guard on the bytes a lent value lies in, and its end
              * (#2390): nothing is taken, released or written. */
             if (strcmp(name, "$lent_guard") == 0 || strcmp(name, "$lent_unguard") == 0 ||

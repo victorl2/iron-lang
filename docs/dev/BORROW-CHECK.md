@@ -7136,8 +7136,10 @@ place the view of a `for` variable is held by since #2192:
   implementor after another (`in_split_loop`) is held by the pin of a
   loop alone (`_hp`, `iron_list_iter_pin`), under which nothing moves:
   the list may have no order, and the loop does not know the entry of the
-  element it reads. Such a list has no element to assign under its own
-  name (E0329); under a `[I]` name it has, which is #2286.
+  element it reads. No code of the program assigns an element of such a
+  list: where some does, under an `[I]` name of the list, the loop is
+  written by position and its variable is held like that of a loop over an
+  `[I]` list (#2286, docs/dev/POINTER-SAFETY.md).
 - `Iron_SplitList_<I>_set` looks for a hold on the entry and hands the
   old element over as an interface value that owns it
   (`iron_match_park_value_slow`, the text #2192 added for a viewed
@@ -7226,9 +7228,6 @@ compiler fails 150 of them).
 
 Not covered:
 
-- the variable of a loop over an `[I, unordered]` list whose elements are
-  assigned through a `[I]` name while the loop runs (#2286): the loop
-  itself reads freed elements there;
 - an element of a list of interface values that a built-in walks
   (`xs.map`, `xs.forEach`, `xs.filter` with a function value that assigns
   an element): the built-in reads the columns itself;
@@ -8527,11 +8526,12 @@ The read of the element that names the place is not emitted
 fixed size the whole array, on every round.
 
 No view is taken for the variable of a loop over a temporary (the list is
-the loop's own), over an unordered list (which has no element to assign,
-`E0329`), and for an array of fixed size reached through a call or a
-computed index, which cannot be named again, or lying in the variable
-of an outer loop or in the binding of a match (`for row in grid { for x
-in row`), which is itself a copy. An arm that can release
+the loop's own), over an unordered list whose loop is not written by
+position (no code of the program assigns an element of one, #2286), and
+for an array of fixed size reached through a call or a computed index,
+which cannot be named again, or lying in the variable of an outer loop or
+in the binding of a match (`for row in grid { for x in row`), which is
+itself a copy. An arm that can release
 nothing cannot release the element: `prune_match_holds(module, true)`
 (`lir_optimize.c`), by the fact that removes the hold of an enum subject,
 turns the view into `$match_alias` (the pointer is set, nothing is held)
@@ -8753,7 +8753,8 @@ may change a place that is not a local of the function
 written for an interface whose list elements no code of the program
 assigns (`iface_elem_assigned`: no `_set` helper exists, and what takes
 an element out or moves one stops at the loop's pin). A loop over a
-temporary and over an unordered list keeps nothing.
+temporary and over an unordered list that is read one implementor after
+another (#2286) keeps nothing.
 
 **A number written into an implementor (#2490).** The hold of a round, the
 copy a loop over an array takes and the hold of a value lent to a call do

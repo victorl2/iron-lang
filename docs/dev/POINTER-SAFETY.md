@@ -455,9 +455,28 @@ the order index as it was when the copy began and asks
 if not, the program stops at the pin, whether the list or a second value of
 it is copied. `Iron_SplitList_<I>_lent_ranges`, which records for a call
 what it reads of the elements (#2876), walks the order index for the same
-reason. A `for` loop over an `[I, unordered]` list still walks the
-arrays by count (#2286). `tests/integration/iface_list_copy/matrix.py`
-compares copies with a model.
+reason. `tests/integration/iface_list_copy/matrix.py` compares copies with
+a model.
+
+A `for` loop over an `[I, unordered]` list walks the arrays by count, one
+implementor after another, only where no code of the program assigns, takes
+out or lends by address an element of a list of the interface
+(`iron_lir_ifaces_changed_by_position`). An unordered list has no positions
+under its own name (`E0329`) but may have an `[I]` name too, in either
+direction: it is given to an `[I]` parameter, or an `[I]` list is given to
+an `[I, unordered]` one. Where some code does change elements by position
+(#2286) `hir_to_lir` lowers the module a second time with every such loop
+written by position: `$group_order` (`Iron_SplitList_<I>_group_order`) makes
+a list of the positions, grouped by implementor as they are when the loop
+starts, the loop visits each of them once, and the element at a position is
+read, kept in the variable and held for the round as in a loop over an
+`[I]` list. The order the loop visits is therefore the same in both forms,
+and an element assigned ahead of the loop is visited at its position as the
+value it is by then. The cost is one list of `Int` for each such loop; a
+program that changes nothing by position has the C it had. An interface
+whose lists cross a library boundary counts as changed.
+`tests/integration/unordered_loop_by_position/matrix.py` compares each
+program with its twin over an `[I]` list.
 
 A method that changes its receiver, called on an element of a list of
 interface values (`xs[i].m()`), is given the element in place, as an

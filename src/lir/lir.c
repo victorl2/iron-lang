@@ -120,6 +120,7 @@ void iron_lir_module_destroy(IronLIR_Module *mod) {
     shfree(mod->mono_registry);
     shfree(mod->user_glue);
     hmfree(mod->implementor_parts);
+    hmfree(mod->position_ifaces);
     hmfree(mod->declared_objects);
     /* Caller is responsible for iron_arena_free() on the arena */
 }
