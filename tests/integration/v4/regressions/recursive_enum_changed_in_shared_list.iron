@@ -1,0 +1,43 @@
+// A tree of strings has no code of the program in its copy or its drop. The
+// walk over the enum used to give up where the enum holds itself and take it
+// for one that has, so an element lent by value was stopped when the list it
+// came from was changed through a shared handle (#3034).
+enum Tree {
+    Leaf(String),
+    Group(String, [Tree]),
+}
+
+object Forest {
+    var trees: [Tree]
+    init(trees: [Tree]) {
+        self.trees = trees.copy()
+    }
+}
+
+func grow(n: Int) -> Tree {
+    return Tree.Group("group {n} with a name on the heap", [Tree.Leaf("leaf {n} with a name on the heap")])
+}
+
+func show(t: Tree, forest: shared Forest, depth: Int) -> String {
+    if depth == 1 {
+        forest.trees[0] = grow(9)
+        forest.trees.pop()
+    }
+    match t {
+        Leaf(name) -> { return name }
+        Group(name, kids) -> {
+            var out = name
+            for k in kids {
+                out = "{out} / {show(k, forest, depth + 1)}"
+            }
+            return out
+        }
+    }
+}
+
+func main() {
+    val forest = shared Forest([grow(1), grow(2)])
+    println(show(forest.trees[0], forest, 0))
+    println("{forest.trees.len()}")
+    println(show(forest.trees[0], forest, 2))
+}

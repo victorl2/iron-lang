@@ -1,0 +1,88 @@
+-- @expected-error: E0368
+interface S { readonly func f() -> Int }
+object O20 {
+    //iron:align=64
+    var o: Int
+    init(r: Int) { self.o = r }
+}
+object O19 {
+    var o: O20
+    init(r: Int) { self.o = O20(r) }
+}
+object O18 {
+    var o: O19
+    init(r: Int) { self.o = O19(r) }
+}
+object O17 {
+    var o: O18
+    init(r: Int) { self.o = O18(r) }
+}
+object O16 {
+    var o: O17
+    init(r: Int) { self.o = O17(r) }
+}
+object O15 {
+    var o: O16
+    init(r: Int) { self.o = O16(r) }
+}
+object O14 {
+    var o: O15
+    init(r: Int) { self.o = O15(r) }
+}
+object O13 {
+    var o: O14
+    init(r: Int) { self.o = O14(r) }
+}
+object O12 {
+    var o: O13
+    init(r: Int) { self.o = O13(r) }
+}
+object O11 {
+    var o: O12
+    init(r: Int) { self.o = O12(r) }
+}
+object O10 {
+    var o: O11
+    init(r: Int) { self.o = O11(r) }
+}
+object O9 {
+    var o: O10
+    init(r: Int) { self.o = O10(r) }
+}
+object O8 {
+    var o: O9
+    init(r: Int) { self.o = O9(r) }
+}
+object O7 {
+    var o: O8
+    init(r: Int) { self.o = O8(r) }
+}
+object O6 {
+    var o: O7
+    init(r: Int) { self.o = O7(r) }
+}
+object O5 {
+    var o: O6
+    init(r: Int) { self.o = O6(r) }
+}
+object O4 {
+    var o: O5
+    init(r: Int) { self.o = O5(r) }
+}
+object O3 {
+    var o: O4
+    init(r: Int) { self.o = O4(r) }
+}
+object O2 {
+    var o: O3
+    init(r: Int) { self.o = O3(r) }
+}
+object O1 impl S {
+    var o: O2
+    init(r: Int) { self.o = O2(r) }
+    readonly func f() -> Int { return 1 }
+}
+func main() {
+    val s: S = O1(3)
+    println("{s.f()}")
+}

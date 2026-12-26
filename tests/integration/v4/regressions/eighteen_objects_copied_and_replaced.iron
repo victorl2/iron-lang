@@ -1,0 +1,140 @@
+// Eighteen objects in each other and a list in the innermost one: copy()
+// copies the list, and the list of a global that is assigned a second value is
+// freed (#3034, #2267).
+
+object O18 {
+    var inner: [Int]
+    init(r: Int) {
+        self.inner = [r, r]
+    }
+}
+
+object O17 {
+    var inner: O18
+    init(r: Int) {
+        self.inner = O18(r)
+    }
+}
+
+object O16 {
+    var inner: O17
+    init(r: Int) {
+        self.inner = O17(r)
+    }
+}
+
+object O15 {
+    var inner: O16
+    init(r: Int) {
+        self.inner = O16(r)
+    }
+}
+
+object O14 {
+    var inner: O15
+    init(r: Int) {
+        self.inner = O15(r)
+    }
+}
+
+object O13 {
+    var inner: O14
+    init(r: Int) {
+        self.inner = O14(r)
+    }
+}
+
+object O12 {
+    var inner: O13
+    init(r: Int) {
+        self.inner = O13(r)
+    }
+}
+
+object O11 {
+    var inner: O12
+    init(r: Int) {
+        self.inner = O12(r)
+    }
+}
+
+object O10 {
+    var inner: O11
+    init(r: Int) {
+        self.inner = O11(r)
+    }
+}
+
+object O9 {
+    var inner: O10
+    init(r: Int) {
+        self.inner = O10(r)
+    }
+}
+
+object O8 {
+    var inner: O9
+    init(r: Int) {
+        self.inner = O9(r)
+    }
+}
+
+object O7 {
+    var inner: O8
+    init(r: Int) {
+        self.inner = O8(r)
+    }
+}
+
+object O6 {
+    var inner: O7
+    init(r: Int) {
+        self.inner = O7(r)
+    }
+}
+
+object O5 {
+    var inner: O6
+    init(r: Int) {
+        self.inner = O6(r)
+    }
+}
+
+object O4 {
+    var inner: O5
+    init(r: Int) {
+        self.inner = O5(r)
+    }
+}
+
+object O3 {
+    var inner: O4
+    init(r: Int) {
+        self.inner = O4(r)
+    }
+}
+
+object O2 {
+    var inner: O3
+    init(r: Int) {
+        self.inner = O3(r)
+    }
+}
+
+object O1 {
+    var inner: O2
+    init(r: Int) {
+        self.inner = O2(r)
+    }
+}
+
+var held = O1(1)
+
+func main() {
+    val x = O1(3)
+    var y = x.copy()
+    y.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner[0] = 70
+    println("{x.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner[0]} {y.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner[0]}")
+    held = O1(2)
+    println("{held.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner[0]}")
+}
