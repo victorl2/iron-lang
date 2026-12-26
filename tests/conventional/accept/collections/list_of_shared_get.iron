@@ -1,0 +1,112 @@
+// `get` and `get_unchecked` of a list of handles read the element as `xs[i]`
+// does (#2549): the list keeps its handle, whoever stores the one that was
+// read has a count of its own, and nothing behind it is copied. The numbers
+// at the end are the `drop` blocks that ran.
+var gone = 0
+
+object Item {
+    var n: Int
+    var name: String
+    init(n: Int) {
+        self.n = n
+        self.name = "item number {n}, long enough for the heap"
+    }
+    drop { gone += 1 }
+    readonly func seen() -> Int { return self.n }
+    func bump() { self.n += 1 }
+}
+
+object Shelf {
+    val items: [Item]
+    val shared_items: [shared Item]
+    init(n: Int) {
+        self.items = [Item(n), Item(n + 1)]
+        self.shared_items = [shared Item(n + 2), shared Item(n + 3)]
+    }
+}
+
+object Kept {
+    val item: shared Item
+    init(item: shared Item) { self.item = item }
+}
+
+func number(i: shared Item) -> Int { return i.n }
+
+func index(fail: Bool) -> Result[Int, String] {
+    if fail { return Result.Err("no index") }
+    return Result.Ok(1)
+}
+
+func name_at(xs: [shared Item], fail: Bool) -> Result[String, String] {
+    return Result.Ok(xs.get(try index(fail)).name)
+}
+
+func first[T](xs: [T]) -> T { return xs.get(0) }
+
+func made() -> [shared Item] { return [shared Item(50), shared Item(51)] }
+
+func reads() {
+    val xs = [shared Item(1), shared Item(2)]
+    println("{xs[0].n} {xs.get(0).n} {xs.get_unchecked(0).n}")
+    println("{xs.get(0).seen()} {xs.get(0).seen()}")
+    xs.get(0).bump()
+    println("{number(xs.get(0))} {xs[0].n}")
+    println(xs.get(1).name)
+}
+
+func keeps() {
+    var xs = [shared Item(3), shared Item(4)]
+    val a = xs.get(0)
+    val k = Kept(xs.get_unchecked(1))
+    xs.push(xs.get(0))
+    xs.clear()
+    println("{a.n} {k.item.n}")
+}
+
+func behind() {
+    val shelves = [shared Shelf(10), shared Shelf(20)]
+    for i in shelves.get(0).items { println("{i.n}") }
+    println("{shelves.get(1).items[1].n} {shelves.get(1).items.get(0).seen()}")
+    println("{shelves.get(1).shared_items.get(1).n}")
+    println("{first(shelves[0].shared_items).n}")
+    match name_at(shelves[0].shared_items, false) {
+        Result.Ok(s) -> println(s)
+        Result.Err(e) -> println(e)
+    }
+    match name_at(shelves[0].shared_items, true) {
+        Result.Ok(s) -> println(s)
+        Result.Err(e) -> println(e)
+    }
+}
+
+func rows() {
+    val rows: [shared [Item]] = [shared [Item(30), Item(31)]]
+    println("{rows.get(0).get(1).seen()} {rows.get(0)[1].seen()} {rows.get(0).len()}")
+    val behind = shared [shared Item(40), shared Item(41)]
+    println("{behind.get(0).n} {behind.get_unchecked(1).seen()}")
+}
+
+func others() {
+    val fixed: [shared Item; 2] = [shared Item(60), shared Item(61)]
+    val bounded: [shared Item; <=3] = [shared Item(62)]
+    val maybe: [shared Item?] = [shared Item(63), null]
+    println("{fixed.get(1).n} {bounded.get(0).n} {made().get(1).n} {made().get_unchecked(0).n}")
+    val m = maybe.get(0)
+    if m != null { println("{m.n} {maybe.get(1) == null}") }
+    val weaks: [weak Item] = [fixed[0].weak()]
+    val s = weaks.get(0).shared()
+    if s != null { println("{s.n}") }
+}
+
+func main() {
+    reads()
+    println("gone {gone}")
+    keeps()
+    println("gone {gone}")
+    behind()
+    println("gone {gone}")
+    rows()
+    println("gone {gone}")
+    others()
+    println("gone {gone}")
+}
