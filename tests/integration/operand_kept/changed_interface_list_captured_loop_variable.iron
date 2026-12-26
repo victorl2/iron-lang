@@ -1,0 +1,42 @@
+-- The same for an implementor that owns a list, which the copy the call reads
+-- shares: a method that writes in the list stops (#3107, #2384).
+interface Link {
+    readonly func state() -> String
+    func shut()
+    func look()
+}
+object Tcp impl Link {
+    var open: Bool
+    var log: [Int]
+    init() {
+        self.open = true
+        self.log = [0]
+    }
+    readonly func state() -> String { return "open {self.open} {self.log.len()}" }
+    func shut() {
+        self.open = false
+        self.log.push(1)
+    }
+    func look() {}
+}
+object Spare impl Link {
+    val ids: [Int]
+    init() { self.ids = [1] }
+    readonly func state() -> String { return "spare {self.ids[0]}" }
+    func shut() {}
+    func look() {}
+}
+func use(l: Link, f: func() -> Void) -> String {
+    println("before")
+    f()
+    println("after")
+    return l.state()
+}
+func run(f: func() -> Void) { f() }
+var links: [Link] = [Tcp(), Spare()]
+func round() {
+    for l in links {
+        run(func() { println("state {use(l, func() { links[0].shut() })}") })
+    }
+}
+func main() { round() }

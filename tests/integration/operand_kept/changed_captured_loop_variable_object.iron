@@ -1,0 +1,33 @@
+-- The object declared nocopy itself, a field of the captured variable of a loop,
+-- lent by a lambda to a parameter of its own type: what is lent is the loop's
+-- copy, which a change of the element does not reach (#3107, #3106).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+var hosts: [Host] = [Host(1), Host(2)]
+func use(c: Conn, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {c.name}")
+    return c.open
+}
+func run(f: func() -> Void) { f() }
+func main() {
+    for h in hosts {
+        run(func() { println("open {use(h.c, func() { hosts[0].c.close() })}") })
+    }
+}

@@ -1,0 +1,36 @@
+-- The variable of a loop over a list of interface values, captured by a lambda
+-- and lent from there: the implementor declared nocopy is recorded in the list
+-- (#3107).
+interface Link {
+    readonly func state() -> String
+    func shut()
+    func look()
+}
+nocopy object Tcp impl Link {
+    var open: Bool
+    init() { self.open = true }
+    readonly func state() -> String { return "open {self.open}" }
+    func shut() { self.open = false }
+    func look() {}
+}
+object Spare impl Link {
+    val ids: [Int]
+    init() { self.ids = [1] }
+    readonly func state() -> String { return "spare {self.ids[0]}" }
+    func shut() {}
+    func look() {}
+}
+func use(l: Link, f: func() -> Void) -> String {
+    println("before")
+    f()
+    println("after")
+    return l.state()
+}
+func run(f: func() -> Void) { f() }
+var links: [Link] = [Tcp(), Spare()]
+func round() {
+    for l in links {
+        run(func() { println("state {use(l, func() { links[0].shut() })}") })
+    }
+}
+func main() { round() }

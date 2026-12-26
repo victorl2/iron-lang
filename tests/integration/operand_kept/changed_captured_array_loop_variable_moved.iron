@@ -1,0 +1,35 @@
+-- The same in a lambda inside a lambda, for a loop over an array of fixed
+-- size that was reversed before the call: the element is found where it is by
+-- then (#3107).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+var hosts: [Host; 2] = [Host(1), Host(2)]
+func use(h: Host, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {h.c.name}")
+    return h.c.open
+}
+func run(f: func() -> Void) { f() }
+func turn() { hosts.reverse() }
+func main() {
+    for h in hosts {
+        turn()
+        run(func() { run(func() { println("open {use(h, func() { hosts[1].c.close() })}") }) })
+    }
+}

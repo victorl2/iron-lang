@@ -1,0 +1,33 @@
+-- The same for the receiver of a method called in a lambda in a lambda (#3107).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+    readonly func ask(f: func() -> Void) -> Bool {
+        f()
+        return self.open
+    }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+var hosts: [Host] = [Host(1), Host(2)]
+func shut() {
+    println("before")
+    hosts[0].c.close()
+}
+func run(f: func() -> Void) { f() }
+func main() {
+    for h in hosts {
+        run(func() { run(func() { println("open {h.c.ask(shut)}") }) })
+    }
+}
