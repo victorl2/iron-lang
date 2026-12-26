@@ -365,8 +365,10 @@ const Iron_Type *iron_type_lent_part(const Iron_Type *t);
 /* A value whose bytes, or whose elements, lie in the value itself: a
  * String (23 bytes or less are kept in it), an array of fixed size and a
  * bounded vector. A view of a parameter of such a type taken in the
- * callee's own copy would end with the call (#2781). False for a type
- * that is lent by its kind already (iron_type_lent_part). */
+ * callee's own copy would end with the call (#2781). True also where the
+ * elements are or hold a part that is never copied: an array that is lent
+ * by its kind is given to the callee as a copy of its bytes (#2420), and a
+ * view of that copy shows no later change of the array (#3111). */
 bool iron_type_keeps_bytes_inline(const Iron_Type *t);
 /* Whether parameter `i` of a function of type `ft` is given the address of
  * the caller's place beside its value (#2781): the function returns a

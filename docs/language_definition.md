@@ -975,7 +975,9 @@ hands out a view is given the place of such an argument beside its value:
 the parameter reads as a copy made when the function starts, and the view
 reads the caller's place. A call cannot change the place of such an
 argument while it runs, in the function, in a function it runs or in a
-later argument (`E0377`, in every build). A function value may run any
+later argument (`E0377`, in every build); a change inside an object
+declared `nocopy` in such an array that is not seen when the program is
+compiled stops the program (section 6.9.7). A function value may run any
 function, so a global, or a field or an element of one, is not given to
 a function value that returns a view of it: give it a copy in a local.
 The variable of a `for` loop is the element as the round read it, and a

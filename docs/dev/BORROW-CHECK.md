@@ -14767,7 +14767,7 @@ function pointer casts included:
 
 | asked of | by | answer |
 |---|---|---|
-| a type | `iron_type_keeps_bytes_inline` (types.c) | String, `[T; N]`, `[T; <=N]`, unless the type is lent by its kind already (`iron_type_lent_part`) |
+| a type | `iron_type_keeps_bytes_inline` (types.c) | String, `[T; N]`, `[T; <=N]`, whatever the elements are |
 | a function type | `iron_func_type_lends_source` | the result is a view and the parameter is of such a type |
 | declared parameters | `iron_params_lend_source` (list_ownership.c) | the same, or a `var` view parameter beside it; never a `var` parameter |
 | a function being lowered | `source_lent_parameter` (hir_to_lir.c) | the same on the lowered signature; never a foreign function or one the runtime implements |
@@ -14858,6 +14858,39 @@ is lent to. The write lists of the summaries leave out a store that frees
 nothing, so the operand rule does not see it. The view then reads the
 caller's array as it is after the write, which is memory that is alive,
 while the parameter reads the copy made on entry (#2802).
+
+**Elements with a `nocopy` part (#3111).** An array whose elements are or
+hold an object declared `nocopy`, a lock or an object with a `drop` block
+was left out of the convention at first: a parameter of such a type is
+lent through a pointer by its kind (`param_is_lent`), so the view was
+already of the caller's place. That stopped being true with #2420, which
+gives such a parameter the address of a copy of the bytes, made for the
+call under a guard. The view was then of that copy. It read memory that
+was alive (a variable of the caller) and showed nothing the caller changed
+afterwards; handed on by a second function it was a view of a frame that
+had returned.
+
+These arrays now follow the convention. Two things are particular to them:
+
+- `param_is_lent` says how the C parameter is written, so it is not set
+  for a parameter that is given the caller's place: its reads are of the
+  copy made on entry. The lowering still asks `lent_parameter`, so such a
+  parameter is no private place of the callee and an operand read from it
+  is guarded as before.
+- The copy on entry is a second set of bytes of each `nocopy` object in
+  the array, wherever the array lies, so a change of the object where it
+  is has to stop the program (#2391). The guard of a value lent as a
+  guarded copy recorded that; an array in a list kept in columns, or in a
+  list that cannot be named a second time (`g[next()].rs[0].xs`), was lent
+  where it lies and had no such record. `note_operand` is told that its
+  operand is given to such a parameter (`operand_source`) and makes the
+  record that a converted object has (#2572), with the lists on the way
+  pinned by the read of the argument where they have no name.
+
+A plain number beside such an object is the case of #2802: the parameter
+reads it as it was, the view as it is. `tests/integration/
+view_of_nocopy_array/matrix.py` holds the kinds of element, the ways of
+calling, the places the array lies in and the changes.
 
 ### A view that has no one name (#2427)
 

@@ -637,6 +637,10 @@ typedef struct {
      * note_operand: an object given to a parameter of interface type is
      * converted at the call, which copies its bytes (#2572). */
     const Iron_Type *operand_param_type;
+    /* The next operand given to note_operand is given to a parameter that
+     * takes the caller's place for a view (source_lent_parameter); cleared
+     * as operand_param_type is. */
+    bool operand_source;
     /* Set by note_operand around the keep of such an operand: the guard
      * taken for it is marked call.converted (note_lent_guard), and counted
      * in `converted_guards`. */
@@ -3587,11 +3591,22 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
                                     IronLIR_ValueId av, int hold, IronLIR_ValueId *slot,
                                     Iron_Span span) {
     const Iron_Type *pt = ctx->operand_param_type;
+    bool source = ctx->operand_source;
     ctx->operand_param_type = NULL;
+    ctx->operand_source = false;
     IronHIR_Expr *place = hold != HOLD_NO && ae ? operand_keep_place(ctx, ae) : NULL;
+    /* An array whose elements are or hold an object declared `nocopy`,
+     * given to a function that hands out a view of it (#3111): the callee
+     * reads the copy it makes on entry, wherever the array lies, so the
+     * same record is made as for a converted object. A list on the way that
+     * is not a place to read again (`g[next()].rs[0].xs`) is pinned by the
+     * read of the argument. */
+    bool copied = source && place && !ctx->no_lent_guard && type_holds_declared_nocopy(place->type, 0);
     bool converts = place && av != IRON_LIR_VALUE_INVALID && ctx->current_block &&
-                    !block_is_terminated(ctx->current_block) && operand_converts(ctx, place, pt) &&
-                    (place_lists_pinned_by_name(place) || (place == ae && place_in_list_behind_value(place)));
+                    !block_is_terminated(ctx->current_block) &&
+                    (copied || operand_converts(ctx, place, pt)) &&
+                    (place_lists_pinned_by_name(place) ||
+                     (place == ae && (copied || place_in_list_behind_value(place))));
     if (!converts) {
         /* (an operand lowered inside the keep of a converted one) */
         bool outer = ctx->operand_converted;
@@ -7844,6 +7859,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             if (lent) hold_address_operand(ctx, &temps, &addr_pins, ops, op_count, i + 1, av, span);
             hold_pointer_operand(ctx, &temps, &addr_pins, ops, op_count, i + 1, av, span);
             ctx->operand_param_type = pt;
+            ctx->operand_source = source;
             av = note_operand(ctx, &temps, expr->call.args[i], av,
                               operand_needs_hold_for(ctx, ops, op_count, i + 1, callee_is_value, op_by_addr,
                                                      func_runs_program_code(callee_hf),
@@ -9705,6 +9721,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 callee_tf ? (pi < callee_tf->param_count ? callee_tf->params[pi].type : NULL)
                 : iface_sig && pi >= 1 && pi - 1 < iface_sig->param_count && iface_sig->params[pi - 1]
                   ? ((Iron_Param *)iface_sig->params[pi - 1])->resolved_type : NULL;
+            ctx->operand_source = source;
             av = note_operand(ctx, &temps, ae, av,
                               operand_needs_hold_for(ctx, mops, mop_count, i + 1, false, mop_by_addr,
                                                      method_runs,
@@ -15145,7 +15162,9 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     }
 
     for (int p = 0; p < param_count; p++) {
-        if (!lent_parameter(hir_func, p)) continue;
+        /* (One that is given the caller's place for a view is a copy made
+         * on entry, below: its reads are of a variable of the function.) */
+        if (!lent_parameter(hir_func, p) || source_lent_parameter(hir_func, p)) continue;
         if (!lir_func->param_is_lent)
             lir_func->param_is_lent = iron_arena_alloc(ctx->lir_arena,
                 (size_t)param_count * sizeof(bool), _Alignof(bool));
