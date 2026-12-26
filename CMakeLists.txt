@@ -4879,8 +4879,9 @@ if(Python3_EXECUTABLE)
     # or given, of a lambda; the change made by the callee, a function it
     # calls, through an interface, by a function it is given, through a
     # second view parameter. A break that the checker accepts, an
-    # interface value that is lent and read without valgrind seeing it,
-    # and a near miss that is rejected or does not run clean all fail.
+    # interface value that is lent and not held for the call (#2999: a read
+    # of freed memory, a stop, another value printed), and a near miss that
+    # is rejected or does not run clean all fail.
     # Seeds of their own.
     if(IRON_MATCHHELD_VALGRIND)
         add_test(NAME prog_fuzz_borrow_viewlent

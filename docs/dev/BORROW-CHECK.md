@@ -15658,7 +15658,9 @@ freed memory since the operand is held through a view as well, #2999,
 `borrow_view_read_memcheck.sh`), the near misses above, the cases
 `held_*` of `stub_changes.sh`, and the area `viewlent` of `prog_fuzz.py
 borrow` (`prog_fuzz_borrow_viewlent`, seeds 1-300: 168 breaks and 132 near
-misses; the compiler before the change misses 159 of the breaks).
+misses; the compiler before the change misses 159 of the breaks; an
+interface value that is lent must print what was lent and read nothing
+freed when the checker is off, #2999).
 
 ### A view of something an element owns, by how it is reached (#2547)
 

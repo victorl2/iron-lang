@@ -13361,12 +13361,14 @@ def area_viewlent(g):
     lent is, the list is `clear`ed.
 
     `g.expect`: `checker` for a break, which a default build accepts and
-    the checker rejects (E0377). An interface value that is lent reads
-    freed memory when the program runs (PF_BORROW_MEMCHECK); the other
-    values are kept or pinned by the generated code and the run is not
-    asked for (`g.stale_only`). `safe` for a near miss, accepted in every
-    mode and clean: a view of the twin of the list (`other`), the twin
-    changed (`twin`), a view of a local list (`local`)."""
+    the checker rejects (E0377). An interface value that is lent is held
+    for the call (#2999): the run reads no freed memory
+    (PF_BORROW_MEMCHECK) and prints the value that was lent
+    (`g.held_out`). The other values are kept or pinned by the generated
+    code and the run is not asked for (`g.stale_only`). `safe` for a near
+    miss, accepted in every mode and clean: a view of the twin of the list
+    (`other`), the twin changed (`twin`), a view of a local list
+    (`local`)."""
     g.family = 'elemwrite'
     value = g.pick('iface', 'iface', 'list', 'elem', 'later')
     route = g.pick('param', 'param', 'handed', 'varcopy', 'method', 'bound', 'given', 'lambda',
@@ -13487,7 +13489,9 @@ def area_viewlent(g):
     g.must = False
     g.expect = 'safe' if g.safe else 'checker'
     g.view_loop = False
-    g.stale_only = not g.safe and (value != 'iface' or change == 'clear')
+    g.stale_only = not g.safe and value != 'iface'
+    if not g.safe and value == 'iface':
+        g.held_out = 'NAME NUMBER 1 LONG ENOUGH FOR THE HEAP\ndone\nend\n'
     return b
 
 
@@ -13551,11 +13555,12 @@ def settle_every_build(g, res):
     program built with the rule waived (pf_borrow.classify, `waived`) must
     fail at run time, but where the generator knows it reads no freed memory
     (`stale_only`: the slots are zeroed) or the round keeps what the view
-    reads (`kept`, `loop_stops`, `guard_stops`, `builder_stops`)."""
+    reads (`kept`, `loop_stops`, `guard_stops`, `builder_stops`) or the call
+    holds what it was lent (`held_out`)."""
     import os
     waived = res.get('waived')
     quiet = any(getattr(g, a, False) for a in ('stale_only', 'kept', 'loop_stops', 'guard_stops',
-                                                 'builder_stops'))
+                                                 'builder_stops', 'held_out'))
     if getattr(g, 'safe', False):
         res['detail'] = f'a near miss that is rejected ({",".join(g.tags)}): {res.get("detail", "")}'
         res['status'] = 'over_reject'
@@ -13629,6 +13634,15 @@ def settle(g, res):
                 res.get('panic') is not None
             if saw or (st != 'reject_ran' and not stopped):
                 res['detail'] = f'the loop variable is kept for the round and the run is not clean ({",".join(g.tags)}): {st} {res.get("detail", "")}'
+                st = res['status'] = 'missed'
+            else:
+                st = res['status'] = 'agree'
+        elif getattr(g, 'held_out', None) is not None:
+            # the value that is lent is held for the call (area_viewlent): a
+            # run that reads freed memory, that stops or that prints another
+            # value is a miss
+            if saw or st != 'reject_ran' or res.get('out') != g.held_out:
+                res['detail'] = f'a value lent to a call is not held for it ({",".join(g.tags)}): {st} {res.get("out", res.get("detail", ""))}'
                 st = res['status'] = 'missed'
             else:
                 st = res['status'] = 'agree'
