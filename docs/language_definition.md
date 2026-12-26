@@ -7422,11 +7422,9 @@ keeps an operand that is in use by value, in every mode:
   interface values that is lent, and for the variable of a `for` loop over
   such a list that is given to a call; the loop itself reads what the
   method left. A large value (one kept behind a
-  pointer, below) cannot be copied either: it is lent where the variable
-  keeps it, and a method that changes it there is stopped in the same
-  way. The variable of a `for` loop whose element holds such an interface
-  value is stopped in the same way ("The loop variable kept in compiled
-  code", above).
+  pointer, below) is stopped in the same way, and so is the variable of a
+  `for` loop whose element holds such an interface value ("The loop
+  variable kept in compiled code", above).
   An interface value whose type holds no such part is read as it was at
   the call and is not stopped either.
 - Nor can a method write inside a list, a map, a set or a `Box` of a lent
@@ -7530,10 +7528,11 @@ keeps an operand that is in use by value, in every mode:
   a file, a `nocopy` object other than a `Box`, or an object with a `drop`
   block is the exception: a large value of it is lent where the variable
   keeps it, and the operation sees such a change. --><!-- unreleased -->A value whose implementor holds
-  a `nocopy` object other than a `Box` is the exception: it is
-  never copied, and a change of it where the variable keeps it while it
-  is lent stops the program, as described above; the other implementors
-  of the same interface are copied. A value that holds a
+  a `nocopy` object other than a `Box` is the exception: a
+  change of it where the variable keeps it while it is lent to a call
+  stops the program, as described above. The binding of an arm of a
+  `match` on such a value reads it as it was when the `match` started,
+  whatever the size of the implementor. A value that holds a
   lock, a channel, a file or an object with a `drop` block is read as it
   was like any other.<!-- /unreleased --> (A list, a map,
   a set and a `Box`

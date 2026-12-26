@@ -8,7 +8,7 @@
 # taken: once code the round ran had replaced the array, a default build
 # read freed memory.
 #   for_round_iface_inner_array/kept_*.iron    the array (of Strings, of
-#       arrays of Strings, of objects with a `drop` block; in the variable
+#       arrays of Strings; in the variable
 #       narrowed by `is`, in an object in a field of it, in an element of
 #       a list of it) is replaced in a round of the inner loop, by a
 #       function, a function value, a `var` parameter, a statement of the
@@ -23,7 +23,9 @@
 #       generated C has no copy.
 #   for_round_iface_inner_array_stops/*.iron   the elements of the array
 #       are or own lists, which the loop pins: the program stops at the
-#       pin when the array is replaced, without a memory error.
+#       pin when the array is replaced, without a memory error. Those of
+#       drop_*.iron have a `drop` block: it stops at the guard of the
+#       round, before a block runs (#3018).
 # fixtures.py in for_round_iface_inner_array writes the programs.
 # Usage: for_round_iface_inner_array_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
@@ -90,7 +92,7 @@ for f in "${TESTS}"/integration/for_round_iface_inner_array/*.iron; do
         *) fail "a fixture of no kind: ${f}" ;;
     esac
 done
-[ "${kept}" -ge 16 ] || fail "only ${kept} kept fixtures found"
+[ "${kept}" -ge 15 ] || fail "only ${kept} kept fixtures found"
 [ "${quiet}" -ge 1 ] || fail "only ${quiet} quiet fixtures found"
 
 stops=0
@@ -107,13 +109,15 @@ for f in "${TESTS}"/integration/for_round_iface_inner_array_stops/*.iron; do
         valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
         rc=$?
         [ "${rc}" -ne 0 ] && [ "${rc}" -ne 77 ] || { cat "${work}/${name}.vg"; fail "not stopped (${flavor:-default}, exit ${rc}): ${f}"; }
-        grep -q 'list changed while a pointer to one of its elements is in use' "${work}/${name}.vg" ||
-            { cat "${work}/${name}.vg"; fail "not stopped by the pin (${flavor:-default}): ${f}"; }
+        stop='list changed while a pointer to one of its elements is in use'
+        case "${name}" in stop_drop_*) stop='a part of a value that is in use was released' ;; esac
+        grep -q "${stop}" "${work}/${name}.vg" ||
+            { cat "${work}/${name}.vg"; fail "not stopped by the pin or the guard (${flavor:-default}): ${f}"; }
         grep -qE 'Invalid (read|write|free)' "${work}/${name}.vg" &&
             { cat "${work}/${name}.vg"; fail "memory error before the stop (${flavor:-default}): ${f}"; }
     done
     stops=$((stops + 1))
 done
-[ "${stops}" -ge 3 ] || fail "only ${stops} stop fixtures found"
+[ "${stops}" -ge 4 ] || fail "only ${stops} stop fixtures found"
 
-echo "for_round_iface_inner_array_memcheck OK (${kept} inner loops read what the array held when they started, ${quiet} take no copy, in four builds; ${stops} stopped by the pin; ${every} of them rejected on every build)"
+echo "for_round_iface_inner_array_memcheck OK (${kept} inner loops read what the array held when they started, ${quiet} take no copy, in four builds; ${stops} stopped by the pin or the guard; ${every} of them rejected on every build)"

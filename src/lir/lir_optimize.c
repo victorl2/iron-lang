@@ -1502,6 +1502,25 @@ static LirRecvLoadEntry *lir_collect_addr_of_slots(IronLIR_Func *fn) {
     return set;
 }
 
+/* The slot the arms of a type match read an optional interface value from,
+ * when the match was lent it (`lower_lent_subject`): the value stored is what
+ * the hold of the place yields. An object that cannot be copied for a call
+ * (a lock, a `nocopy` object in it) is given to it by its address, and the
+ * address of the hold's result is that of the place itself where the
+ * implementor lies in the value: with the slot forwarded away the call read
+ * the place, as it is and not as it was, and the place was pinned for it, so
+ * assigning the place stopped the program (#3051). The slot of a subject that
+ * is no optional is never forwarded (it is of interface type). */
+static bool lir_store_fills_lent_optional(IronLIR_Func *fn, const IronLIR_Instr *store) {
+    IronLIR_Instr *slot = fn->value_table[store->store.ptr];
+    IronLIR_ValueId v = store->store.value;
+    if (!slot || !slot->type || slot->type->kind != IRON_TYPE_NULLABLE || !slot->type->nullable.inner ||
+        slot->type->nullable.inner->kind != IRON_TYPE_INTERFACE ||
+        v == IRON_LIR_VALUE_INVALID || (ptrdiff_t)v >= arrlen(fn->value_table))
+        return false;
+    return iron_lir_hold_yields(fn, fn->value_table[v]);
+}
+
 static bool run_copy_propagation(IronLIR_Module *module) {
     bool changed = false;
     for (int fi = 0; fi < module->func_count; fi++) {
@@ -1538,7 +1557,12 @@ static bool run_copy_propagation(IronLIR_Module *module) {
                         !(fn->value_table[ptr]->type &&
                           fn->value_table[ptr]->type->kind == IRON_TYPE_INTERFACE)) {
                         ptrdiff_t idx = hmgeti(store_info, ptr);
-                        if (idx < 0) {
+                        if (lir_store_fills_lent_optional(fn, in)) {
+                            StoreInfoVal sv;
+                            sv.count = 2;  /* signal: not safe for copy-prop */
+                            sv.val   = IRON_LIR_VALUE_INVALID;
+                            hmput(store_info, ptr, sv);
+                        } else if (idx < 0) {
                             StoreInfoVal sv;
                             sv.count = 1;
                             sv.val   = in->store.value;
@@ -2557,6 +2581,12 @@ static bool run_store_load_elim(IronLIR_Module *module) {
                     /* The parameter ID denotes the caller’s address. Only its
                      * pointee can be used as the loaded value. */
                     if (lir_vid_is_var_param(fn, in->store.value)) {
+                        if (last_store) hmdel(last_store, in->store.ptr);
+                        break;
+                    }
+                    if (in->store.ptr != IRON_LIR_VALUE_INVALID &&
+                        (ptrdiff_t)in->store.ptr < arrlen(fn->value_table) &&
+                        fn->value_table[in->store.ptr] && lir_store_fills_lent_optional(fn, in)) {
                         if (last_store) hmdel(last_store, in->store.ptr);
                         break;
                     }

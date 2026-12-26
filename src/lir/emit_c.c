@@ -10579,7 +10579,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * keeps is not released in the list during the round
                      * (#2320). */
                     emit_lent_guard_element(sb, ctx, fn, kt, el->index.array, el->index.index, ka,
-                                            true, false, ind);
+                                            false, false, ind);
                 } else {
                     iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
@@ -10689,8 +10689,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                     if (kt != kit) iron_strbuf_appendf(sb, ").value");
                     iron_strbuf_appendf(sb, ").data, sizeof(((%s *)0)->data));\n", nkc);
-                    /* A large implementor lies outside those bytes and is
-                     * read where it is: its cell is recorded (#2891). */
+                    /* A large implementor lies outside those bytes: its
+                     * cell is recorded (#2891). */
                     if (emit_ensure_iface_lent_cells(ctx, kit)) {
                         const char *nktc = emit_type_to_c(kt, ctx);
                         emit_indent(sb, ind);
@@ -10847,7 +10847,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * the end of the hold. */
                     bool refp = kt == kit && emit_held_ref_place(ctx, fn, ka) != IRON_LIR_VALUE_INVALID;
                     if (refp) {
-                        const char *rsfx = emit_ensure_iface_lent_ref_glue(ctx, kit);
+                        emit_ensure_iface_lent_glue(ctx, kit, true);
                         emit_ensure_iface_ref_glue(ctx, kit);
                         emit_indent(sb, ind);
                         if (hold) {
@@ -10863,7 +10863,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                             iron_strbuf_appendf(sb, ");\n");
                             emit_indent(sb, ind + 1);
-                            iron_strbuf_appendf(sb, "%s_lent_take%s((%s *)", kc, rsfx, kc);
+                            iron_strbuf_appendf(sb, "%s_lent_take((%s *)", kc, kc);
                             emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                             /* (The implementor itself is guarded by
                              * `_lent_ref_guard` below as well; the guard
@@ -10885,7 +10885,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_indent(sb, ind);
                             iron_strbuf_appendf(sb, "} else {\n");
                         } else {
-                            iron_strbuf_appendf(sb, "if (_hd%u) %s_lent_untake%s((%s *)", (unsigned)ka, kc, rsfx, kc);
+                            iron_strbuf_appendf(sb, "if (_hd%u) %s_lent_untake((%s *)", (unsigned)ka, kc, kc);
                             emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                             iron_strbuf_appendf(sb, ");\n");
                             emit_indent(sb, ind);
@@ -10899,9 +10899,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * recorded for the hold and a method that changes the
                      * object there stops the program (#2384,
                      * IRON_LENT_LIST_CHANGE_CHECK). The cell of one that
-                     * is or holds an object declared `nocopy` is not
-                     * copied (emit_iface_lent_takes) and is recorded the
-                     * same way: a method that changes it there stops the
+                     * is or holds an object declared `nocopy` is recorded
+                     * the same way: a method that changes it there stops the
                      * program as for one that lies in the bytes (#2891,
                      * IRON_LENT_CHANGE_CHECK).
                      * The subject of a type match is not recorded against
@@ -10995,9 +10994,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                          * hold is armed stops the program (#2320). A
                          * variant kept behind a pointer lies outside these
                          * bytes: it is copied, and `_lent_take` guards the
-                         * cell the same way (#2891); one that is or holds
-                         * an object declared `nocopy` is read where it is,
-                         * and its cell was recorded above. */
+                         * cell the same way (#2891). */
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "iron_lent_guard((const void *)");
                         emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);

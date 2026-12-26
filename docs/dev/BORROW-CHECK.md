@@ -5098,8 +5098,9 @@ that slot already. The element of a list of interface values is not such
 a copy (it is held by its entry and reads what a method left, #2327).
 An implementor that has a `drop` block or holds a lock, a channel or a
 file is taken like any other since #2891 (below, "The copy a lent
-interface value is given from"); one that is or holds an object declared
-`nocopy` is not, and the round records it instead.
+interface value is given from"), and since #2971 so is one that is or
+holds an object declared `nocopy`: the round reads the copy and records the
+cell, so a method that changes the object there stops the program.
 `tests/integration/for_round/cell_matrix.py` (the ways the value lies in
 the element by what is looped over, in the three layouts, under
 valgrind) holds each combination to one model, the kinds `dropimpl`,
@@ -8780,8 +8781,7 @@ keep of what the value owns for a call or for a round (`$lent_pin`,
 `$lent_pin_round`, `prune_iter_pins`).
 `tests/integration/iface_layout/round_matrix.py` holds the readers to one
 model in three layouts, `holder_matrix.py` those of a value that holds the
-interface value. Open: a large implementor with a `nocopy` part is read
-where it lies by a call and by a loop over an array (#2971).
+interface value.
 
 More keeps stay than before, and with them the record that stops a method
 which writes inside a list of a lent value (#2384). A `var` parameter
@@ -9268,8 +9268,24 @@ cell. Main has the first of these for a large implementor (#2576). So:
   well (`nested_matrix.py`; an object lent by value ran the `drop` block of
   an inner implementor before the program stopped).
   `tests/integration/iface_layout/match_matrix.py` compares
-  the two layouts; what the binding shows of such an implementor after a
-  change that releases nothing still differs between them (#2971).
+  the two layouts.
+- A large implementor that is or holds such an object is copied out of its
+  cell like every other since #2971 (`emit_iface_lent_takes` has no
+  exception left, and `_lent_take_ref` is `_lent_take`). It was read where
+  it lies, so the binding of an arm read `7` or `8` after a change that
+  releases nothing by whether another implementor was constructed. The copy
+  is bytes: it runs no block and has no second owner, and what a small
+  implementor's bytes give a reader is the same. The record and the guard of
+  the cell stay, so an operation and a round still stop where the object is
+  changed or a part of it is released.
+- An optional subject (`var s: Shape?`) was held and copied like any other,
+  but the slot the arms read it from is of an optional type, and copy
+  propagation forwarded it away. A binding that cannot be copied for a call
+  (a lock or a `nocopy` object in it) is given by address, and the address
+  of the hold's result is that of the place when the implementor lies in the
+  value: the call read the place as it is, and pinned it, so a program that
+  assigned the place stopped. The slot is kept now
+  (`lir_store_fills_lent_optional`, #3051).
 - A value that is wrapped at the call from an object of a concrete type
   has the same record, taken on the place the object was read from
   (#2572, below). An element of a list of
@@ -11625,13 +11641,14 @@ over objects:
   still to read is freed or moved;
 - elements with a `drop` block: the copy counts what they own, so the
   loop reads memory it still owns, and the block of an element that is
-  replaced runs when it is replaced, as it did. Where a guard of the
-  block lies on the element (#2382, #2398) the change stops the program
-  first; that depends on the layout of the implementor and on what the
-  outer loop runs over, as it did for the binding of an arm, and is not
-  changed here: an implementor kept in its column has no guard, and its
-  loop reads an element after the block ran (#3018; the matrix accepts
-  either for these cells).
+  replaced runs when it is replaced, as it did. A guard of the
+  block lies on the element of the outer loop (#2382, #2398), so a change
+  under the round stops the program before the block runs. An implementor
+  kept in its column had no such guard: the round over a list of interface
+  values asked for one only where the implementor lies in the value
+  (`emit_lent_guard_element`, `inline_only`), so its loop read an element
+  after the block ran (#2971, #3018). The guard is now the same in both
+  layouts.
 
 Where nothing the loop runs may change a place that is not a local of
 the function the copy is taken out again (`iron_lir_prune_round_keeps`),
@@ -11645,13 +11662,13 @@ array of lists under such a loop and never read the stale elements again
 the pin now, as it does over an array anywhere else (the decision on
 #2136).
 
-Evidence: `tests/integration/for_round_iface_inner_array/` (17 programs)
+Evidence: `tests/integration/for_round_iface_inner_array/` (16 programs)
 in four builds under valgrind with leak checking, by
-`for_round_iface_inner_array_memcheck.sh`: the 16 `kept_*` programs read
+`for_round_iface_inner_array_memcheck.sh`: the 15 `kept_*` programs read
 freed memory with the compiler before and now print what the array held
 when the loop started; `quiet_no_change` is accepted in the three modes
-and takes no copy. `for_round_iface_inner_array_stops/` (3 programs)
-stop at the pin. `for_round_iface_inner_array/matrix.py` writes 4320
+and takes no copy. `for_round_iface_inner_array_stops/` (4 programs)
+stop at the pin, or at the guard of a `drop` block (#3018). `for_round_iface_inner_array/matrix.py` writes 4320
 programs (what the outer loop runs over, the layout of the implementor,
 array or bounded vector, nine kinds of element, who changes the element,
 how the variable is narrowed, the change), each built by a default build
@@ -11661,7 +11678,9 @@ whose variable is narrowed by `is` and whose element is changed in
 place, the 80 that a guard of a `drop` block stops excepted); now none
 does, 592 of those run to their end and 192 stop at the pin, and the
 other 3536 do what they did (2608 run, 576 stop at the pin, 352 at a
-guard). `test_for_round_iface_inner_array_matrix` runs every 19th.
+guard). `test_for_round_iface_inner_array_matrix` runs every 19th. Since
+#2971 every one of the 384 `drop` cells other than `whole` stops at the
+guard, in each layout.
 
 ### A view of a part of an element of a view that has no one name (#2721)
 

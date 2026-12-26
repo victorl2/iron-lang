@@ -1,6 +1,6 @@
-// #2857: the elements have a `drop` block and own a String. The array is
-// replaced as a whole: the blocks of the old elements run then, and the
-// loop reads memory it still owns.
+// #3018, #2971: the elements have a `drop` block and own a String, and the
+// implementor is kept in its column. The guard of the round stops the program
+// before the block of an element the loop reads runs.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var dropped: Int = 0
 interface Shape {

@@ -47,11 +47,10 @@ and holds a default build of each, under valgrind, to this:
   - `after`, a builder: the program stops at the pin of the keep
     ("StringBuilder changed while a for loop is reading the element it
     is in");
-  - a builder that is assigned in an implementor that lies in the
-    interface value (`small`, `only`): the program stops at the guard of
-    the round, `before` and `after` ("a part of a value that is in use
-    was released": a builder has a drop block, #2382), with or without
-    the view;
+  - a builder that is assigned: the program stops at the guard of the
+    round in every layout, `before` and `after` ("a part of a value that is in use
+    was released": a builder has a drop block, #2382, #2971), with or
+    without the view;
   - `after`: `--borrow-check=on` rejects the program with E0377, and a
     default build either accepts it or, where the variable is a part of
     a global that code which is called changes, rejects it with E0377
@@ -86,11 +85,11 @@ GUARD = 'a part of a value that is in use was released'
 
 def stop_of(cell):
     """The panic a cell stops with, or None for one that runs to its end."""
-    impl, part, _, _, change, when = cell
-    # A builder has a drop block: replacing the one of an implementor that
-    # lies in the interface value stops at the guard of the round (#2382),
-    # whether a view is read afterwards or not, as it does without a view.
-    if part == 'sb' and change == 'assign' and impl != 'large':
+    _, part, _, _, change, when = cell
+    # A builder has a drop block: replacing it stops at the guard of the
+    # round (#2382, #2971), whether a view is read afterwards or not, as it
+    # does without a view.
+    if part == 'sb' and change == 'assign':
         return GUARD
     if when == 'after' and part != 'bytes':
         return SB_PIN if part == 'sb' else PIN
