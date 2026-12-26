@@ -2323,7 +2323,7 @@ if(NOT WIN32)
     if(NOT WIN32)
         add_test(
             NAME test_narrowed_ptr_matrix
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/narrowed_ptr_matrix.py
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/narrowed_ptr_matrix.py
                     $<TARGET_FILE:ironc> --jobs 4
         )
         set_tests_properties(test_narrowed_ptr_matrix PROPERTIES
