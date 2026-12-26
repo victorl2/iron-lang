@@ -48,8 +48,9 @@ lambda that reads first).
 
 A part of the cells is built (--no-borrow-check for a break) and run under
 valgrind: a near miss runs clean; of the breaks that were accepted by a
-default build before the rule (FREED), each reads freed memory, so the
-error stands for a real failure.
+default build before the rule (FREED), each reads freed memory, or stops
+where a view held over a call of a function value is pinned (#2963) before it
+does: the error stands for a real failure. No near miss may stop (#3139).
 
 Usage: match_payload_route_matrix.py IRONC [--full] [--only SUBSTRING] [--write DIR]
 """
@@ -229,6 +230,14 @@ def freed(cell):
     return form == "break" and (c, r) in FREED.get(s, ())
 
 
+VIEW_PIN_STOP = "value changed while a view of it is in use"
+
+
+def stopped_by_view_pin(rc, out):
+    """The change stopped the program, and nothing freed was read before."""
+    return rc != 0 and VIEW_PIN_STOP in out and "Invalid" not in out
+
+
 PAST = {(c, r) for c in ("kept", "keptslice", "keptpart", "given", "carried") for r in READS}
 FREED = {
     "local": {(c, r) for c, r in PAST if r == "lambda"},
@@ -286,7 +295,7 @@ def observe(ironc, work, cell, full, valgrind):
     elif cell[3] != "break":
         if rc != 0:
             return "%s: does not run clean (exit %d)\n%s" % (label, rc, out[:900])
-    elif freed(cell) and "Invalid read" not in out:
+    elif freed(cell) and "Invalid read" not in out and not stopped_by_view_pin(rc, out):
         return "%s: no read of freed memory without the rule (exit %d)\n%s" % (label, rc, out[:900])
     return None
 
