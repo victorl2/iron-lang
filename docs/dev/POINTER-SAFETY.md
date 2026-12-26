@@ -439,6 +439,26 @@ when the array it needs is absent. The loop variable
 of a large implementor, which points into the array, is a separate matter
 (#2218).
 
+Such a value shares the arrays and the order index, but its counts are its
+own, and an assignment that changes an implementor changes only the counts
+of the list it is written through. A reader that goes by position is right;
+one that walks an array up to its count reads the element that left, which
+is released, and misses the one that came. `copy()` did (#2970). Where the
+elements of the interface can be assigned, `Iron_SplitList_<I>_settle`
+takes the elements of a copy from the order index: when the entries are
+exactly the first `count` slots of every array the arrays are duplicated
+whole, otherwise each element is taken from the slot its entry names (a
+push within the capacity before the assignment leaves gaps, so corrected
+counts would not be enough). A copy whose glue runs a `copy` block walks
+the order index as it was when the copy began and asks
+`Iron_SplitList_<I>_keeps` before each element that the list still has it;
+if not, the program stops at the pin, whether the list or a second value of
+it is copied. `Iron_SplitList_<I>_lent_ranges`, which records for a call
+what it reads of the elements (#2876), walks the order index for the same
+reason. A `for` loop over an `[I, unordered]` list still walks the
+arrays by count (#2286). `tests/integration/iface_list_copy/matrix.py`
+compares copies with a model.
+
 A method that changes its receiver, called on an element of a list of
 interface values (`xs[i].m()`), is given the element in place, as an
 element lent to a `var` parameter is, and holds the list for the call
