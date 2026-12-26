@@ -996,6 +996,28 @@ static bool ast_expr_is_pure(Iron_Node *n) {
     }
 }
 
+/* Is `mc` a `get` or a `get_unchecked` of a list, a bounded vector or an
+ * array of fixed size whose elements are counted handles (`shared T`,
+ * `shared T?`, `weak T`)? It is lowered as the subscript. As a call it
+ * handed over the handle the list holds, and lowering takes what a call
+ * gives for a count of its own: whoever used the handle released the
+ * list's, and the object was freed while the list still referred to it
+ * (#2549). The subscript is a place, so who keeps the handle counts it, who
+ * reads through it does not, and a list that is a temporary is held or its
+ * element counted before it is released. */
+static bool list_get_reads_handle(const Iron_MethodCallExpr *mc, const IronHIR_Expr *list,
+                                  int arg_count) {
+    if (!mc->method || mc->intrinsic || arg_count != 1 || !list ||
+        (strcmp(mc->method, "get") != 0 && strcmp(mc->method, "get_unchecked") != 0))
+        return false;
+    const Iron_Type *lt = list->type;
+    if (lt && lt->kind == IRON_TYPE_RC) lt = lt->rc.inner;
+    if (!lt || lt->kind != IRON_TYPE_ARRAY) return false;
+    const Iron_Type *t = lt->array.elem;
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC);
+}
+
 /* Lower `node` once, bind the result to a synthetic immutable temp (LET is
  * emitted into ctx->current_block), and return an IDENT reference to it.
  * A second, independent IDENT reference is written to *second_out so the
@@ -3089,6 +3111,14 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
              obj->type->ptr.pointee->kind == IRON_TYPE_FLOAT)) {
             obj = iron_hir_expr_deref(mod, obj, ptr_gen_source(mc->object),
                                       obj->type->ptr.pointee, span);
+        }
+        /* `hs.get(i)` of a list of handles reads the element `hs[i]` is
+         * (#2549). */
+        if (list_get_reads_handle(mc, obj, arg_count)) {
+            IronHIR_Expr *elem = iron_hir_expr_index(mod, obj, args[0], mc->resolved_type, span);
+            elem->index.unchecked = strcmp(mc->method, "get_unchecked") == 0;
+            arrfree(args);
+            return elem;
         }
         /* NOTE: args stb_ds array ownership transfers to the HIR expr — do NOT arrfree */
         IronHIR_Expr *mce = iron_hir_expr_method_call(mod, obj, mc->method,
