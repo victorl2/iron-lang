@@ -56,6 +56,17 @@ if(NOT WIN32)
     )
     set_tests_properties(test_box_store_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # `return x` of a binding the function does not own, whose value is,
+    # holds or keeps a nocopy part (#2784): one error on each marked line
+    # of return_lent_nocopy.iron and nothing else, in every mode.
+    add_test(
+        NAME test_return_lent_nocopy_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc return_lent_nocopy
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_return_lent_nocopy_positions PROPERTIES
+        LABELS "integration;compile-fail")
     # The setter of a `pub var` field is not given a value that cannot be
     # copied (#2880): the marked error on each marked line of
     # pub_setter_nocopy_shapes.iron and nothing else, in every mode.

@@ -16364,29 +16364,31 @@ static void check_match_result_destructor(TypeCtx *ctx, Iron_VarDecl *vd, Iron_T
  * of the match is a value nothing else owns and the store is the arm's
  * last statement (IRON_NODE_MATCH_CASE): a value that is never copied
  * implicitly moves out of the subject. The store is written as the take()
- * of the payload binding, the move every later pass knows. */
-static void move_payload_into_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
-    if (!ctx->movable_store || ctx->movable_store != (const Iron_Node *)as ||
-        !as->value || as->value->kind != IRON_NODE_IDENT)
+ * of the payload binding, the move every later pass knows. The arm of
+ * `return match ...` gives its value by returning it (#2784): a copy there
+ * left a nocopy part to the subject and to the caller. */
+static void move_payload_into_arm_value(TypeCtx *ctx, const Iron_Node *store, Iron_Node **value) {
+    if (!ctx->movable_store || ctx->movable_store != store ||
+        !*value || (*value)->kind != IRON_NODE_IDENT)
         return;
-    Iron_Ident *id = (Iron_Ident *)as->value;
+    Iron_Ident *id = (Iron_Ident *)*value;
     Iron_Symbol *sym = tc_lookup(ctx, id->name);
     if (!sym || sym->decl_node != ctx->movable_pattern || sym->sym_kind != IRON_SYM_VARIABLE)
         return;
-    Iron_Type *vt = check_expr(ctx, as->value);
+    Iron_Type *vt = check_expr(ctx, *value);
     if (!vt || vt->kind == IRON_TYPE_ERROR || !never_copied_implicitly(vt)) return;
     Iron_MethodCallExpr *mc = ARENA_ALLOC(ctx->arena, Iron_MethodCallExpr);
     if (!mc) return;
     memset(mc, 0, sizeof(*mc));
-    mc->span = as->value->span;
+    mc->span = (*value)->span;
     mc->kind = IRON_NODE_METHOD_CALL;
-    mc->object = as->value;
+    mc->object = *value;
     mc->method = "take";
     mc->moves_binding = true;
     mc->moves_payload = true;
     mc->resolved_type = vt;
     if (ctx->program) ctx->program->has_binding_take = true;
-    as->value = (Iron_Node *)mc;
+    *value = (Iron_Node *)mc;
 }
 
 /* A value read without running code of the program and with nothing to
@@ -16467,7 +16469,7 @@ static void check_match_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
         ? (Iron_VarDecl *)sym->decl_node : NULL;
     int first = ctx->diags->count;
     bool inferred = vd && !vd->type_ann;
-    move_payload_into_arm_value(ctx, as);
+    move_payload_into_arm_value(ctx, (const Iron_Node *)as, &as->value);
     if (vd && !vd->declared_type) {
         /* The first arm that gives a value: as `var name = value`. */
         int errs_before = ctx->diags->error_count;
@@ -17800,6 +17802,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 break;
             }
 
+            if (rs->match_arm_value) move_payload_into_arm_value(ctx, node, &rs->value);
+
             if (rs->value) {
                 /* `return f()` in a function that returns nothing is E0215
                  * below, whatever f returns. A spawn body returns what it
@@ -19127,16 +19131,19 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 int vi = st && st->kind == IRON_TYPE_ENUM && st->enu.decl && p->variant_name
                     ? find_variant_index(st->enu.decl, p->variant_name) : -1;
                 Iron_Node *last = b->stmt_count > 0 ? b->stmts[b->stmt_count - 1] : NULL;
+                Iron_Node *given = NULL;   /* the value the arm gives */
+                if (last && last->kind == IRON_NODE_ASSIGN &&
+                    ((Iron_AssignStmt *)last)->match_arm_value)
+                    given = ((Iron_AssignStmt *)last)->value;
+                else if (last && last->kind == IRON_NODE_RETURN &&
+                         ((Iron_ReturnStmt *)last)->match_arm_value)
+                    given = ((Iron_ReturnStmt *)last)->value;
                 if (vi >= 0 && ((Iron_EnumVariant *)st->enu.decl->variants[vi])->payload_count == 1 &&
                     p->binding_count == 1 && p->binding_names && p->binding_names[0] &&
                     !(p->nested_patterns && p->nested_patterns[0]) &&
                     !iron_type_enum_has_boxed_payload(st) &&
-                    last && last->kind == IRON_NODE_ASSIGN &&
-                    ((Iron_AssignStmt *)last)->match_arm_value &&
-                    ((Iron_AssignStmt *)last)->value &&
-                    ((Iron_AssignStmt *)last)->value->kind == IRON_NODE_IDENT &&
-                    strcmp(((Iron_Ident *)((Iron_AssignStmt *)last)->value)->name,
-                           p->binding_names[0]) == 0) {
+                    given && given->kind == IRON_NODE_IDENT &&
+                    strcmp(((Iron_Ident *)given)->name, p->binding_names[0]) == 0) {
                     ctx->movable_pattern = mc->pattern;
                     ctx->movable_store = last;
                 }

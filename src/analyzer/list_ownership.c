@@ -523,6 +523,21 @@ static bool is_top_level_decl(ListOwnCtx *c, Iron_Node *decl) {
     return false;
 }
 
+/* Has the type checker reported E0286 at `value`? It does for a nocopy
+ * object returned where the function returns that type; not where the
+ * result is an optional or an interface, nor in the body of a spawn. */
+static bool nocopy_already_reported(ListOwnCtx *c, const Iron_Node *value) {
+    for (int i = 0; i < c->diags->count; i++) {
+        const Iron_Diagnostic *o = &c->diags->items[i];
+        if (o->code == IRON_ERR_COPY_OF_NOCOPY_TYPE &&
+            o->span.line == value->span.line && o->span.col == value->span.col &&
+            o->span.filename && value->span.filename &&
+            strcmp(o->span.filename, value->span.filename) == 0)
+            return true;
+    }
+    return false;
+}
+
 /* `return x` of a `var` local that a lambda or a spawn captures (#2735).
  * The local lives in a cell the function shares with the closures, and
  * the cell drops what it holds when the last of them lets go. A list is
@@ -545,19 +560,7 @@ static bool returns_cell_nocopy(ListOwnCtx *c, Iron_Node *value) {
     const Iron_Type *nc = iron_type_nocopy_part(t);
     if (!nc) nc = iron_type_kept_nocopy_part(t);
     if (!nc) return false;
-    /* (the type checker reports a nocopy object itself where the function
-     * returns that type; not where the result is an optional or an
-     * interface, nor in the body of a spawn) */
-    if (t == nc && nc->kind == IRON_TYPE_OBJECT) {
-        for (int i = 0; i < c->diags->count; i++) {
-            const Iron_Diagnostic *o = &c->diags->items[i];
-            if (o->code == IRON_ERR_COPY_OF_NOCOPY_TYPE &&
-                o->span.line == value->span.line && o->span.col == value->span.col &&
-                o->span.filename && value->span.filename &&
-                strcmp(o->span.filename, value->span.filename) == 0)
-                return true;
-        }
-    }
+    if (t == nc && nc->kind == IRON_TYPE_OBJECT && nocopy_already_reported(c, value)) return true;
     /* (an optional lock or channel is never destroyed, #1871: nothing is
      * dropped twice) */
     if (t->kind == IRON_TYPE_NULLABLE && iron_type_is_shared_handle(strip_nullable(t)))
@@ -577,26 +580,57 @@ static bool returns_cell_nocopy(ListOwnCtx *c, Iron_Node *value) {
     return true;
 }
 
-/* `return xs` moves a list the function owns: a local val / var. Anything
- * else (a parameter, which is borrowed, a global, a field, an element or a
- * loop variable) is still owned elsewhere. */
+/* Is `value` the name of a binding the function being walked owns: a `val`
+ * or `var` local, a part of a destructuring `val` included? Such a binding
+ * moves out with `return x`. */
+static bool names_owned_local(ListOwnCtx *c, Iron_Node *value) {
+    if (!value || value->kind != IRON_NODE_IDENT) return false;
+    Iron_Symbol *sym = ((Iron_Ident *)value)->resolved_sym;
+    Iron_Node *d = sym ? sym->decl_node : NULL;
+    return sym && sym->sym_kind == IRON_SYM_VARIABLE && d &&
+           (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL) &&
+           !is_top_level_decl(c, d);
+}
+
+/* Is the local `value` names a `heap` binding? The value it reads is in the
+ * allocation, which `free` drops: naming it copies the value out. */
+static bool names_heap_local(Iron_Node *value) {
+    const Iron_Node *d = ((Iron_Ident *)value)->resolved_sym->decl_node;
+    const Iron_Node *init = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init
+                                                          : ((const Iron_VarDecl *)d)->init;
+    return init && init->kind == IRON_NODE_HEAP;
+}
+
+/* `return x` moves a local the function owns to the caller. Any other
+ * binding is still owned elsewhere: a parameter by the caller, a global by
+ * the module, a loop variable by the collection, a pattern binding by the
+ * value the match looks at, the value behind a `heap` local by its
+ * allocation. Returning one copies it, so a list or an
+ * interface value is E0328, and a value that is, holds or keeps a nocopy
+ * part is E0286 whatever the type of the result: the copy shared the part,
+ * and both owners dropped it (#2784). The payload a value match gives
+ * moves where nothing else owns the subject, and is a `take()` by now
+ * (typecheck.c, move_payload_into_arm_value). */
 static void check_return(ListOwnCtx *c, Iron_Node *value) {
-    /* a local moves out; a field or element is still owned (a nocopy
-     * binding itself is the type checker's E0286) */
     if (iron_report_lent_use(c->arena, c->diags, value, "return", "copy")) return;
-    if (value && value->kind != IRON_NODE_IDENT) require_fresh_nocopy(c, value, false, "return",
-        "return a fresh value, or return a shared reference to share ownership");
     if (returns_cell_nocopy(c, value)) return;
-    if (!is_list_place(value)) return;
-    if (value->kind == IRON_NODE_IDENT) {
-        Iron_Symbol *sym = ((Iron_Ident *)value)->resolved_sym;
-        Iron_Node *d = sym ? sym->decl_node : NULL;
-        if (sym && sym->sym_kind == IRON_SYM_VARIABLE && d &&
-            (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL) &&
-            !is_top_level_decl(c, d))
-            return;
+    if (!value) return;
+    bool heap = false;
+    if (names_owned_local(c, value)) {
+        if (!names_heap_local(value)) return;
+        heap = true;
     }
-    require_fresh(c, value, "return");
+    const Iron_Type *t = node_type(value);
+    /* (an optional lock or channel is never destroyed, #1871: nothing is
+     * dropped twice, and it stays accepted until that is settled) */
+    if (value->kind == IRON_NODE_IDENT && t && t->kind == IRON_TYPE_NULLABLE &&
+        iron_type_is_shared_handle(strip_nullable(t)))
+        return;
+    if (value->kind != IRON_NODE_IDENT || !nocopy_already_reported(c, value))
+        require_fresh_nocopy_part(c, value, false, "return",
+                                  "return a fresh value, or return a shared reference to share ownership",
+                                  heap);
+    if (!heap) require_fresh_list_only(c, value);
 }
 
 /* ── `return x` of a captured binding (#2592) ─────────────────────────────

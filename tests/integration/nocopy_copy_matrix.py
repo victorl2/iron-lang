@@ -36,10 +36,15 @@ with --borrow-check=on and with --borrow-check=strict.
           names a tuple is taken apart into), and a copy written in the
           initializer of a global
 
-Such a value moves instead: `take()` of a local binding (manual 6.8.1) and
-the payload of a `match` on a fresh value. The MOVES of the kinds that
-keep the part run under valgrind like the controls: each `drop` block
-runs once.
+RETURNS are the places a function can return such a value from without
+owning it: a parameter, a global, the variable of a loop, the payload of a
+match, whatever the type of the result (#2784). They are crossed with the
+kinds above and with RETURN_KINDS, which hold the `nocopy` object by value.
+
+Such a value moves instead: `take()` of a local binding (manual 6.8.1),
+`return` of a local, and the payload of a `match` on a fresh value, also
+as the value of `return match ...` (RETURN_MOVES). These run under
+valgrind like the controls: each `drop` block runs once.
 
 KNOWN lists the cells an open issue holds: they are accepted and drop the
 part twice. A listed cell that is rejected fails the test: remove it.
@@ -104,6 +109,7 @@ object Book {
     val n: Int
 }
 enum Slot { Empty, Full([Res]) }
+enum Has { Empty, One(Res) }
 object WSlot {
     val s: Slot
 }
@@ -233,8 +239,6 @@ WAYS = {
     'var_param': ('    var v: T = mkv(1)\n    swap(v)\n', 'swap'),
     'return_field': ('    val w = Wrap(mkv(1))\n    val y = out_field(w)\n', 'Wrap out_field'),
     'return_index': (LIST + '    val y = out_index(xs)\n', 'out_index'),
-    'return_param': (VAL + '    val w = back(v)\n', 'back'),
-    'return_global': ('    val w = get_global()\n', 'G get_global'),
     'shared': (VAL + '    val h = shared v\n', ''),
     'heap': (VAL + '    val h = heap v\n    free h\n', ''),
     'heap_field': ('    val w = Wrap(mkv(1))\n    val h = heap w.f\n    free h\n', 'Wrap'),
@@ -259,9 +263,7 @@ DECLS = {
     'swap': 'func swap(var v: T) {\n    val old = v\n    v = mkv(3)\n}\n',
     'out_field': 'func out_field(w: Wrap) -> T { return w.f }\n',
     'out_index': 'func out_index(xs: [T]) -> T { return xs[0] }\n',
-    'back': 'func back(v: T) -> T { return v }\n',
     'G': 'val G: T = mkv(7)\n',
-    'get_global': 'func get_global() -> T { return G }\n',
     'Maybe': 'enum Maybe { None, Some(T) }\nfunc pick(i: Int) -> Maybe { return Maybe.Some(mkv(i)) }\n',
     'TWrap': 'object TWrap {\n    val t: (Int, T)\n}\n',
     'mkt': 'func mkt(i: Int) -> TWrap { return TWrap((i, mkv(i))) }\n',
@@ -291,12 +293,146 @@ def unwritable(kind, way):
 
 
 # Cells an open issue holds: accepted, and the part is dropped twice.
-#   #2784  `return x` of a parameter or a global that is not a list place
 KNOWN = {}
-for _k in ('slot', 'wslot', 'optslot', 'farr'):
-    KNOWN[(_k, 'return_param')] = 2784
-    KNOWN[(_k, 'return_global')] = 2784
-KNOWN[('holder', 'return_global')] = 2784
+
+# More kinds, for the returns below: the `nocopy` object itself and the
+# values that hold it by value, not in a list, a map or a set.
+RETURN_KINDS = {
+    'res': ('Res', 'mk(I)'),
+    'optres': ('Res?', 'mk(I)'),
+    'optholder': ('Holder?', 'Holder(mk(I), 3)'),
+    'restuple': ('(Res, Int)', '(mk(I), 3)'),
+    'has': ('Has', 'Has.One(mk(I))'),
+    'opthas': ('Has?', 'Has.One(mk(I))'),
+    'resarr': ('[Res; 1]', '[mk(I)]'),
+}
+
+# `return x` of a binding the function does not own (#2784): a parameter, a
+# global, the variable of a loop, the payload of a match, in a function, a
+# method, a generic function, a lambda and a spawn. The result has the type
+# of the value or is an optional of it; an optional is also returned
+# narrowed (N is the type a null test finds).
+RETURNS = {
+    'return_param': (VAL + '    val w = back(v)\n', 'func back(v: T) -> T { return v }\n'),
+    'return_param_opt': (VAL + '    val w = back(v)\n', 'func back(v: T) -> T? { return v }\n'),
+    'return_param_narrowed': (VAL + '    val w = back(v)\n',
+                              'func back(v: T) -> N {\n    if v != null { return v }\n    return mkn(2)\n}\n'),
+    'return_var_param': ('    var v: T = mkv(1)\n    val w = back(v)\n',
+                         'func back(var v: T) -> T { return v }\n'),
+    'return_either': (VAL + '    val u: T = mkv(2)\n    val w = back(v, u, 1)\n',
+                      'func back(a: T, b: T, n: Int) -> T {\n    if n > 0 { return a }\n    return b\n}\n'),
+    'return_generic': (VAL + '    val w = ident(v)\n', 'func ident[X](x: X) -> X { return x }\n'),
+    'return_method': (VAL + '    var b = Back(1)\n    val w = b.back(v)\n',
+                      'object Back {\n    val n: Int\n    func back(v: T) -> T { return v }\n}\n'),
+    'return_global': ('    val w = get_global()\n', 'val G: T = mkv(7)\nfunc get_global() -> T { return G }\n'),
+    'return_global_var': ('    val w = get_global()\n',
+                          'var G: T = mkv(7)\nfunc get_global() -> T { return G }\n'),
+    'return_global_opt': ('    val w = get_global()\n',
+                          'val G: T = mkv(7)\nfunc get_global() -> T? { return G }\n'),
+    'return_global_narrowed': ('    val w = get_global()\n',
+                               'val G: T = mkv(7)\nfunc get_global() -> N {\n'
+                               '    if G != null { return G }\n    return mkn(2)\n}\n'),
+    'return_global_lambda': ('    val f = func() -> T { return G }\n    val w = f()\n', 'val G: T = mkv(7)\n'),
+    'return_global_spawn': ('    val t = spawn("t") { return G }\n    val w = await t\n',
+                            'val G: T = mkv(7)\n'),
+    'return_loop': (LIST + '    val w = first(xs)\n',
+                    'func first(xs: [T]) -> T {\n    for x in xs { return x }\n    return mkv(2)\n}\n'),
+    'return_loop_opt': (LIST + '    val w = first(xs)\n',
+                        'func first(xs: [T]) -> T? {\n    for x in xs { return x }\n    return null\n}\n'),
+    'return_loop_local': ('    val w = first()\n',
+                          'func first() -> T {\n' + LIST + '    for x in xs { return x }\n'
+                          '    return mkv(2)\n}\n'),
+    'return_loop_narrowed': (LIST + '    val w = first(xs)\n',
+                             'func first(xs: [T]) -> N {\n    for x in xs {\n'
+                             '        if x != null { return x }\n    }\n    return mkn(2)\n}\n'),
+    'return_map_loop': (MAP + '    val w = first(m)\n',
+                        'func first(m: Map[Int, T]) -> T {\n    for (k, x) in m { return x }\n'
+                        '    return mkv(2)\n}\n'),
+    'return_map_loop_narrowed': (MAP + '    val w = first(m)\n',
+                                 'func first(m: Map[Int, T]) -> N {\n    for (k, x) in m {\n'
+                                 '        if x != null { return x }\n    }\n    return mkn(2)\n}\n'),
+    'return_payload': ('    val e = Maybe.Some(mkv(1))\n    val w = out(e)\n',
+                       'enum Maybe { None, Some(T) }\nfunc out(e: Maybe) -> T {\n    match e {\n'
+                       '        Maybe.Some(x) -> { return x }\n        Maybe.None -> { println("none") }\n'
+                       '    }\n    return mkv(2)\n}\n'),
+    'return_payload_opt': ('    val e = Maybe.Some(mkv(1))\n    val w = out(e)\n',
+                           'enum Maybe { None, Some(T) }\nfunc out(e: Maybe) -> T? {\n    match e {\n'
+                           '        Maybe.Some(x) -> { return x }\n        Maybe.None -> { println("none") }\n'
+                           '    }\n    return null\n}\n'),
+    'return_payload_local': ('    val w = out()\n',
+                             'enum Maybe { None, Some(T) }\nfunc out() -> T {\n'
+                             '    val e = Maybe.Some(mkv(1))\n    return match e {\n        Maybe.Some(x) -> x\n'
+                             '        Maybe.None -> mkv(2)\n    }\n}\n'),
+    'return_payload_fresh': ('    val w = out(1)\n',
+                             'enum Maybe { None, Some(T) }\nfunc pick(i: Int) -> Maybe { return Maybe.Some(mkv(i)) }\n'
+                             'func out(n: Int) -> T {\n    match pick(n) {\n        Maybe.Some(x) -> { return x }\n'
+                             '        Maybe.None -> { println("none") }\n    }\n    return mkv(2)\n}\n'),
+    'return_payload_two': ('    val w = out(1)\n',
+                           'enum Pair { None, Two(T, Int) }\nfunc pick(i: Int) -> Pair { return Pair.Two(mkv(i), i) }\n'
+                           'func out(n: Int) -> T {\n    return match pick(n) {\n        Pair.Two(x, k) -> x\n'
+                           '        Pair.None -> mkv(2)\n    }\n}\n'),
+    'return_heap': ('    val w = out(1)\n',
+                    'func out(i: Int) -> T {\n    val h = heap mkv(i)\n    defer { free h }\n    return h\n}\n'),
+    'return_heap_opt': ('    val w = out(1)\n',
+                        'func out(i: Int) -> T? {\n    val h = heap mkv(i)\n    defer { free h }\n    return h\n}\n'),
+    'return_lambda_param': (VAL + '    val f = func(x: T) -> T { return x }\n    val w = f(v)\n', ''),
+    'return_lambda_map': (LIST + '    val ys = xs.map(func(x: T) -> T { return x })\n', ''),
+    'return_lambda_loop': (LIST + '    val f = func(ys: [T]) -> T {\n        for y in ys { return y }\n'
+                           '        return mkv(2)\n    }\n    val w = f(xs)\n', ''),
+}
+
+# The same value returned where the function owns it: it moves.
+RETURN_MOVES = {
+    'return_own': ('    val w = own(1)\n', 'func own(i: Int) -> T {\n    val v: T = mkv(i)\n    return v\n}\n'),
+    'return_own_var': ('    val w = own(1)\n',
+                       'func own(i: Int) -> T {\n    var v: T = mkv(i)\n    if i > 5 { v = mkv(i + 1) }\n    return v\n}\n'),
+    'return_own_opt': ('    val w = own(1)\n', 'func own(i: Int) -> T? {\n    val v: T = mkv(i)\n    return v\n}\n'),
+    'return_own_narrowed': ('    val w = own(1)\n',
+                            'func own(i: Int) -> N {\n    val v: T = mkv(i)\n    if v != null { return v }\n'
+                            '    return mkn(2)\n}\n'),
+    'return_own_part': ('    val w = own(1)\n',
+                        'func own(i: Int) -> T {\n    val (v, n) = (mkv(i), i)\n    return v\n}\n'),
+    # the payload a value match gives, of a subject nothing else owns
+    'return_match_fresh': ('    val w = out(1)\n    val u = out(0)\n',
+                           'enum Maybe { None, Some(T) }\nfunc pick(i: Int) -> Maybe {\n'
+                           '    if i > 0 { return Maybe.Some(mkv(i)) }\n    return Maybe.None\n}\n'
+                           'func out(n: Int) -> T {\n    return match pick(n) {\n        Maybe.Some(y) -> y\n'
+                           '        Maybe.None -> mkv(2)\n    }\n}\n'),
+    'return_match_opt': ('    val w = out(1)\n    val u = out(0)\n',
+                         'enum Maybe { None, Some(T) }\nfunc pick(i: Int) -> Maybe {\n'
+                         '    if i > 0 { return Maybe.Some(mkv(i)) }\n    return Maybe.None\n}\n'
+                         'func out(n: Int) -> T? {\n    return match pick(n) {\n        Maybe.Some(y) -> y\n'
+                         '        Maybe.None -> null\n    }\n}\n'),
+    'return_match_result': ('    val w = out(1)\n    val u = out(0)\n',
+                            'func pick(i: Int) -> Result[T, String] {\n    if i > 0 { return Result.Ok(mkv(i)) }\n'
+                            '    return Result.Err("no value for the number {i}, a text for the heap")\n}\n'
+                            'func out(n: Int) -> T {\n    val held = mkv(n + 10)\n    return match pick(n) {\n'
+                            '        Result.Ok(y) -> {\n            val here = mkv(n + 20)\n            y\n        }\n'
+                            '        Result.Err(e) -> mkv(2)\n    }\n}\n'),
+    'return_match_nested': ('    val w = out(1)\n    val u = out(0)\n',
+                            'enum Maybe { None, Some(T) }\nfunc pick(i: Int) -> Maybe {\n'
+                            '    if i > 0 { return Maybe.Some(mkv(i)) }\n    return Maybe.None\n}\n'
+                            'func out(n: Int) -> T {\n    for i in range(3) {\n        if i == 1 {\n'
+                            '            return match pick(n + 3) {\n                Maybe.Some(y) -> match pick(n) {\n'
+                            '                    Maybe.Some(z) -> z\n                    Maybe.None -> mkv(2)\n'
+                            '                }\n                Maybe.None -> mkv(5)\n            }\n        }\n    }\n'
+                            '    return mkv(6)\n}\n'),
+}
+ALL_KINDS = {**KINDS, **RETURN_KINDS}
+OPTIONALS = ('opt', 'optslot', 'optres', 'optholder', 'opthas')
+
+
+def unwritable_return(kind, way):
+    if kind == 'res' and way in ('return_own', 'return_own_var', 'return_own_part'):
+        return True                     # E0286 also for a local: written `return v.take()`
+    if way.endswith('narrowed'):
+        return kind not in OPTIONALS
+    if kind in OPTIONALS and way.endswith('_opt'):
+        return True                     # no optional of an optional
+    if kind in ('tuple', 'restuple') and ('loop' in way and 'map' not in way or way == 'return_lambda_map'):
+        return True                     # no list of tuples (E0202)
+    return False
+
 
 # The ways such a value moves: the body of main and the declarations.
 MOVES = {
@@ -332,12 +468,19 @@ CONTROL_SKIP = {('label', 'mutex_get'), ('label', 'read_get'), ('label', 'write_
 
 def program(kinds, kind, way):
     ty, fresh = kinds[kind]
-    body, needs = WAYS[way] if way in WAYS else MOVES[way]
+    returns = RETURNS.get(way) or RETURN_MOVES.get(way)
+    body, needs = returns or (WAYS[way] if way in WAYS else MOVES[way])
     out = [f'-- generated by nocopy_copy_matrix.py: {kind} {way}\n', PRELUDE]
-    for name in needs.split():
-        out.append(DECLS[name])
+    if returns:
+        out.append(needs)
+        if way.endswith('narrowed'):
+            out.append(f'func mkn(i: Int) -> N {{ return {fresh.replace("I", "i")} }}\n')
+    else:
+        out += [DECLS[name] for name in needs.split()]
     out.append(f'func mkv(i: Int) -> T {{ return {fresh.replace("I", "i")} }}\n')
     out.append('func main() {\n' + body + '    println("end")\n}\n')
+    if returns:
+        out = [part if part is PRELUDE else re.sub(r'\bN\b', ty.rstrip('?'), part) for part in out]
     return ''.join(part if part is PRELUDE else re.sub(r'\bT\b', ty, part) for part in out)
 
 
@@ -367,7 +510,7 @@ def reject_cell(ironc, work, kind, way):
     """('ok' | 'accepted' | 'other', detail) for a cell that must be rejected."""
     path = os.path.join(work, f'{kind}__{way}.iron')
     with open(path, 'w') as f:
-        f.write(program(KINDS, kind, way))
+        f.write(program(ALL_KINDS, kind, way))
     vs = verdicts(ironc, path)
     if any(v == 'accepted' for v in vs):
         return 'accepted', ' '.join(m for (m, _), v in zip(MODES, vs) if v == 'accepted')
@@ -417,11 +560,15 @@ def main():
 
     cells = [(k, w) for k in KINDS for w in WAYS
              if not unwritable(k, w) and args.only in f'{k}__{w}']
+    cells += [(k, w) for k in ALL_KINDS for w in RETURNS
+              if not unwritable_return(k, w) and args.only in f'{k}__{w}']
     controls = [(k, w) for k in CONTROLS if k not in HANDLES for w in CONTROL_WAYS
                 if (k, w) not in CONTROL_SKIP and args.only in f'{k}__{w}']
     controls += [(k, w) for k in HANDLES for w in HANDLE_WAYS if args.only in f'{k}__{w}']
     moves = [(k, w) for k in MOVE_KINDS for w in MOVES
              if (k, w) not in MOVE_SKIP and args.only in f'{k}__{w}']
+    moves += [(k, w) for k in ALL_KINDS for w in RETURN_MOVES
+              if not unwritable_return(k, w) and args.only in f'{k}__{w}']
     if args.list:
         for k, w in cells:
             print(f'{k}__{w}', f'#{KNOWN[(k, w)]}' if (k, w) in KNOWN else 'reject')
@@ -441,7 +588,7 @@ def main():
             if not args.expect_broken:
                 ctl = {c: pool.submit(control_cell, ironc, work, CONTROLS, c[0], c[1], valgrind)
                        for c in controls}
-                ctl.update({c: pool.submit(control_cell, ironc, work, KINDS, c[0], c[1], valgrind)
+                ctl.update({c: pool.submit(control_cell, ironc, work, ALL_KINDS, c[0], c[1], valgrind)
                             for c in moves})
             for (k, w), fut in rej.items():
                 what, detail = fut.result()

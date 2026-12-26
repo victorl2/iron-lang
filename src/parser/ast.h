@@ -843,6 +843,9 @@ typedef struct {
     Iron_Span     span;
     Iron_NodeKind kind;  /* IRON_NODE_RETURN */
     Iron_Node    *value;  /* NULL if bare return */
+    /* The value of an arm of `return match ...` (match_value.c), not a
+     * `return` the program wrote. */
+    bool          match_arm_value;
 } Iron_ReturnStmt;
 
 typedef struct {

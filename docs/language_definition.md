@@ -2399,7 +2399,8 @@ a value nothing else owns (the result of a call, of an `await` or of a
 `try`, or an enum written in place) and the arm gives the payload itself
 as its last line: `val conn = match connect(url) { Result.Ok(c) -> c ... }`
 moves the connection out of the call's `Result`, which then holds nothing
-and is not dropped. A payload of a subject kept in a binding, a field or
+and is not dropped.<!-- unreleased --> `return match connect(url) { Result.Ok(c) -> c ... }` moves it to
+the caller in the same way.<!-- /unreleased --> A payload of a subject kept in a binding, a field or
 an element, one of several payloads of a variant, and a payload named
 anywhere but as the arm's value stay views (`E0286` for a `nocopy` value,
 `E0328` for a list or an interface value); a deferred block of the arm
@@ -4643,6 +4644,41 @@ func main() {
     println("{a.j.name} {b.j.name}")
 }
 ```
+
+<!-- unreleased -->
+`return x` moves a `val` or `var` local out of the function. Any other
+binding belongs to something else: a parameter to the caller, a global to
+the module, the variable of a `for` loop to the collection, a payload named
+in a `match` arm to the value the `match` looks at, and the value behind a
+`heap` binding to its allocation. Returning one of these is a copy, so it is
+`E0286` when the value is, holds or keeps a `nocopy` part, whatever the
+result type is (`T`, `T?`, the type a null test found). Return a fresh
+value, or hold the part behind a `shared` handle. The payload that
+`return match f() { ... }` gives moves (4.7.1).
+
+<!-- doctest-expect-error: E0286 -->
+```iron
+nocopy object Session {
+    val id: Int
+    drop { println("close {self.id}") }
+}
+
+object Desk {
+    val s: Session
+}
+
+val desk: Desk = Desk(Session(1))
+
+func current() -> Desk {
+    return desk
+}
+
+func main() {
+    val d = current()
+    println("{d.s.id}")
+}
+```
+<!-- /unreleased -->
 
 A closure or a thread can only borrow a `nocopy` value, as it borrows a
 list (6.8): a lambda passed directly as an argument to a callee that only

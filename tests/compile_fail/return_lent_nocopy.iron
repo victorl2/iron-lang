@@ -1,0 +1,65 @@
+-- #2784: `return x` of a binding the function does not own copied the value
+-- for the caller, and the nocopy part was dropped by both. An error on
+-- every build, whatever the type of the result.
+nocopy object Tok {
+    val id: Int
+    drop { println("drop tok {self.id}") }
+}
+object Wrap {
+    val t: Tok
+    val n: Int
+}
+enum Slot { Empty, Full([Tok]) }
+enum Event { None, Held(Wrap) }
+
+val tk: Tok = Tok(4)
+val g: Wrap = Wrap(Tok(1), 1)
+val o: Tok? = Tok(2)
+
+func global_whole() -> Wrap { return g }  // E0286
+func global_as_optional() -> Wrap? { return g }  // E0286
+func global_narrowed() -> Tok? {
+    if o != null { return o }  // E0286
+    return null
+}
+func global_itself() -> Tok { return tk }  // E0286
+func global_itself_as_optional() -> Tok? { return tk }  // E0286
+func by_task() -> Int {
+    val t = spawn("t") { return tk }  // E0286
+    val r = await t
+    return r.id
+}
+func parameter(s: Slot) -> Slot { return s }  // E0286
+func loop_variable(xs: [Wrap]) -> Wrap? {
+    for x in xs { return x }  // E0286
+    return null
+}
+func payload(e: Event) -> Wrap? {
+    match e {
+        Event.Held(w) -> { return w }  // E0286
+        Event.None -> { println("none") }
+    }
+    return null
+}
+func payload_of_kept(n: Int) -> Wrap {
+    val e = Event.Held(Wrap(Tok(n), n))
+    return match e {
+        Event.Held(w) -> w  // E0286
+        Event.None -> Wrap(Tok(5), 5)
+    }
+}
+func in_lambda() -> Int {
+    val f = func(w: Slot) -> Slot { return w }  // E0286
+    val h = func() -> Wrap? { return g }  // E0286
+    return 1
+}
+func behind_heap() -> Wrap {
+    val h = heap Wrap(Tok(3), 3)
+    defer { free h }
+    return h  // E0286
+}
+
+func main() {
+    val a = global_whole()
+    println("{a.n}")
+}

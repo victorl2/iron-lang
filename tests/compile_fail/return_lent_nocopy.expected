@@ -1,0 +1,1 @@
+error[E0286]: 'g' holds a nocopy Tok; return would copy it
