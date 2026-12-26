@@ -15991,12 +15991,14 @@ both compilers and run, all 65 end as they did: no program of the repository
 is stopped.
 
 **Tests.** `tests/integration/view_task_pins/matrix.py`
-(`test_view_task_pins_matrix_1` and `_2`): 18 sources by eight ways the
+(`test_view_task_pins_matrix_1` to `_4`): 18 sources by eight ways the
 handle goes, by a change that ends what the view reads, a change of
 something else, the view read before the change and the view taken after it;
 eleven holders of the view; the ways a pin ends. The order is set by
 channels, never by time. 325 programs under valgrind, 157 of which must
-stop. `library.py` beside it (`test_view_task_pins_library`): the task is
+stop. 276 more view the payload of a `match`, by 19 subjects and four
+holders, read past the arm, in it, and past it after a change in it
+(#3109): 62 must stop. `library.py` beside it (`test_view_task_pins_library`): the task is
 started by a function of a library and runs a function of the program, by 25
 ways the view is held or given (to a function by name, as a value, through an
 interface, as a lambda, one of the library), 50 programs.
