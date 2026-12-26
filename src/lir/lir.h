@@ -1024,6 +1024,9 @@ typedef struct {
 
 /* ── Module ───────────────────────────────────────────────────────────────── */
 
+/* A set of interfaces, by declaration (stb_ds map). */
+typedef struct { const void *key; bool value; } IronLIR_IfaceSet;
+
 struct IronLIR_Module {
     const char        *name;
 
@@ -1059,6 +1062,11 @@ struct IronLIR_Module {
     bool               implementor_parts_known;
     /* Some call carries IronLIR_Instr.call.hold_for. */
     bool               has_callee_holds;
+    /* The interfaces whose `[I, unordered]` loops hir_to_lir wrote by
+     * position (#2286, iron_lir_ifaces_changed_by_position): such a loop
+     * reads each element through the order of the list, and the emitter
+     * writes none of them one implementor after another. stb_ds map. */
+    IronLIR_IfaceSet  *position_ifaces;
 
     /* Monomorphization registry: maps mangled name -> seen */
     struct { char *key; bool value; } *mono_registry; /* stb_ds string map */

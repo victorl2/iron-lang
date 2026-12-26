@@ -95,6 +95,12 @@ void iron_lir_set_archive_abi(bool on);
 bool iron_lir_archive_abi(void);
 bool iron_lir_iface_crosses_library(const Iron_InterfaceDecl *decl);
 
+/* The interfaces an element of whose lists some code of the module assigns,
+ * takes out or lends by address, whatever name it reaches the list by
+ * (#2286). Asked of the functions as hir_to_lir flattened them. The caller
+ * frees the map (hmfree). */
+IronLIR_IfaceSet *iron_lir_ifaces_changed_by_position(IronLIR_Module *module);
+
 void iron_lir_optimize_info_free(IronLIR_OptimizeInfo *info);
 
 /* Compute module-wide function purity analysis and store on info->func_purity.

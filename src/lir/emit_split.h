@@ -58,4 +58,10 @@ bool emit_split_order_optional(EmitCtx *ctx, const char *iface_mangled);
 void emit_split_note_order_use(EmitCtx *ctx, const char *iface_mangled);
 void emit_split_order_defines(EmitCtx *ctx, Iron_StrBuf *out);
 
+/* The function that gives the positions of a list of interface values
+ * grouped by implementor, each group in the order of the list (#2286), as an
+ * `Iron_List_int64_t`; its name, or NULL for a type that is no such list.
+ * Written the first time it is asked for. */
+const char *emit_split_ensure_group_order(EmitCtx *ctx, const Iron_Type *list_type);
+
 #endif /* IRON_EMIT_SPLIT_H */

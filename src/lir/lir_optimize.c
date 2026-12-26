@@ -10083,7 +10083,7 @@ static const char *round_hold_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
  * emit_split.c; the emitter refuses a hold that was not told of its
  * variable for an interface it finds lent). An element of an array of
  * fixed size counts here too: more is no harm. */
-typedef struct { const void *key; bool value; } RoundLentIface;
+typedef IronLIR_IfaceSet RoundLentIface;
 static void round_note_lent(IronLIR_Func *fn, IronLIR_ValueId v, RoundLentIface **lent) {
     if (v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(fn->value_table)) return;
     IronLIR_Instr *el = fn->value_table[v];
@@ -10114,6 +10114,47 @@ static RoundLentIface *round_lent_ifaces(IronLIR_Module *module) {
         }
     }
     return lent;
+}
+
+IronLIR_IfaceSet *iron_lir_ifaces_changed_by_position(IronLIR_Module *module) {
+    IronLIR_IfaceSet *set = round_lent_ifaces(module);
+    (void)hmdel(set, (const void *)module);
+    static const char *const changes[] = {
+        "_set", "_set_unchecked", "_insert", "_remove", "_pop", "_reverse", "_sort",
+    };
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (!fn || fn->is_extern) continue;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                IronLIR_ValueId list = IRON_LIR_VALUE_INVALID;
+                if (in->kind == IRON_LIR_SET_INDEX) {
+                    list = in->index.array;
+                } else if (in->kind == IRON_LIR_CALL && !in->call.func_decl && in->call.arg_count > 0) {
+                    const char *n = call_callee_name(fn, in);
+                    size_t nl = n ? strlen(n) : 0;
+                    if (!n || strncmp(n, "Iron_List_", 10) != 0) continue;
+                    for (size_t c = 0; c < sizeof(changes) / sizeof(changes[0]); c++) {
+                        size_t cl = strlen(changes[c]);
+                        if (nl > cl && strcmp(n + nl - cl, changes[c]) == 0) list = in->call.args[0];
+                    }
+                }
+                if (list == IRON_LIR_VALUE_INVALID) continue;
+                Iron_Type *t = NULL;
+                if (list <= (IronLIR_ValueId)fn->param_count) t = fn->params[list - 1].type;
+                if (list < (IronLIR_ValueId)arrlen(fn->value_table) && fn->value_table[list]) {
+                    IronLIR_Instr *d = fn->value_table[list];
+                    t = d->kind == IRON_LIR_ALLOCA ? d->alloca.alloc_type : d->type;
+                }
+                if (t && t->kind == IRON_TYPE_PTR && t->ptr.pointee) t = t->ptr.pointee;
+                if (t && t->kind == IRON_TYPE_ARRAY && t->array.elem &&
+                    t->array.elem->kind == IRON_TYPE_INTERFACE && t->array.elem->interface.decl)
+                    hmput(set, (const void *)t->array.elem->interface.decl, true);
+            }
+        }
+    }
+    return set;
 }
 
 /* ── The view keeps of rounds that need none (#2505) ─────────────────────
