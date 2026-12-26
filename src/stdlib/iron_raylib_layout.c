@@ -127,9 +127,15 @@ _Static_assert(offsetof(struct Iron_Color, a) == offsetof(Color, a), "Iron_Color
 
 /* ── Image / Texture / Font types (Plan 60-03) ────────────────────── */
 
+/* A resource ends with `_held`, which raylib does not have (#3118): its
+ * shims copy raylib's bytes to and from the front of it, so `_held` lies
+ * after them. The types that have a resource inside (RenderTexture,
+ * GlyphInfo, Font, MaterialMap, Material, Sound, Music) have a layout of
+ * their own and are converted field by field. */
+
 /* Image: size + 5 offsets. `_data` maps to C's `data`. */
-_Static_assert(sizeof(struct Iron_Image) == sizeof(Image),
-               "Iron_Image size must equal Image");
+_Static_assert(offsetof(struct Iron_Image, _held) >= sizeof(Image),
+               "Iron_Image._held must lie after raylib's fields");
 _Static_assert(offsetof(struct Iron_Image, _data)   == offsetof(Image, data),
                "Iron_Image._data offset must equal Image.data");
 _Static_assert(offsetof(struct Iron_Image, width)   == offsetof(Image, width),
@@ -142,20 +148,13 @@ _Static_assert(offsetof(struct Iron_Image, format)  == offsetof(Image, format),
                "Iron_Image.format offset mismatch");
 
 /* Texture: size + 5 offsets. */
-_Static_assert(sizeof(struct Iron_Texture) == sizeof(Texture),
-               "Iron_Texture size must equal Texture");
+_Static_assert(offsetof(struct Iron_Texture, _held) >= sizeof(Texture),
+               "Iron_Texture._held must lie after raylib's fields");
 _Static_assert(offsetof(struct Iron_Texture, id)      == offsetof(Texture, id),      "Iron_Texture.id offset mismatch");
 _Static_assert(offsetof(struct Iron_Texture, width)   == offsetof(Texture, width),   "Iron_Texture.width offset mismatch");
 _Static_assert(offsetof(struct Iron_Texture, height)  == offsetof(Texture, height),  "Iron_Texture.height offset mismatch");
 _Static_assert(offsetof(struct Iron_Texture, mipmaps) == offsetof(Texture, mipmaps), "Iron_Texture.mipmaps offset mismatch");
 _Static_assert(offsetof(struct Iron_Texture, format)  == offsetof(Texture, format),  "Iron_Texture.format offset mismatch");
-
-/* RenderTexture: size + 3 offsets. Embedded Iron_Texture by value. */
-_Static_assert(sizeof(struct Iron_RenderTexture) == sizeof(RenderTexture),
-               "Iron_RenderTexture size must equal RenderTexture");
-_Static_assert(offsetof(struct Iron_RenderTexture, id)      == offsetof(RenderTexture, id),      "Iron_RenderTexture.id offset mismatch");
-_Static_assert(offsetof(struct Iron_RenderTexture, texture) == offsetof(RenderTexture, texture), "Iron_RenderTexture.texture offset mismatch");
-_Static_assert(offsetof(struct Iron_RenderTexture, depth)   == offsetof(RenderTexture, depth),   "Iron_RenderTexture.depth offset mismatch");
 
 /* NPatchInfo: size + 6 offsets. Embedded Iron_Rectangle by value. */
 _Static_assert(sizeof(struct Iron_NPatchInfo) == sizeof(NPatchInfo),
@@ -166,26 +165,6 @@ _Static_assert(offsetof(struct Iron_NPatchInfo, top)    == offsetof(NPatchInfo, 
 _Static_assert(offsetof(struct Iron_NPatchInfo, right)  == offsetof(NPatchInfo, right),  "Iron_NPatchInfo.right offset mismatch");
 _Static_assert(offsetof(struct Iron_NPatchInfo, bottom) == offsetof(NPatchInfo, bottom), "Iron_NPatchInfo.bottom offset mismatch");
 _Static_assert(offsetof(struct Iron_NPatchInfo, layout) == offsetof(NPatchInfo, layout), "Iron_NPatchInfo.layout offset mismatch");
-
-/* GlyphInfo: size + 5 offsets. Embedded Iron_Image by value. */
-_Static_assert(sizeof(struct Iron_GlyphInfo) == sizeof(GlyphInfo),
-               "Iron_GlyphInfo size must equal GlyphInfo");
-_Static_assert(offsetof(struct Iron_GlyphInfo, value)    == offsetof(GlyphInfo, value),    "Iron_GlyphInfo.value offset mismatch");
-_Static_assert(offsetof(struct Iron_GlyphInfo, offsetX)  == offsetof(GlyphInfo, offsetX),  "Iron_GlyphInfo.offsetX offset mismatch");
-_Static_assert(offsetof(struct Iron_GlyphInfo, offsetY)  == offsetof(GlyphInfo, offsetY),  "Iron_GlyphInfo.offsetY offset mismatch");
-_Static_assert(offsetof(struct Iron_GlyphInfo, advanceX) == offsetof(GlyphInfo, advanceX), "Iron_GlyphInfo.advanceX offset mismatch");
-_Static_assert(offsetof(struct Iron_GlyphInfo, image)    == offsetof(GlyphInfo, image),    "Iron_GlyphInfo.image offset mismatch");
-
-/* Font: size + 6 offsets. `_recs` maps to C's `recs`, `_glyphs` maps
- * to C's `glyphs`. Embeds Iron_Texture by value. */
-_Static_assert(sizeof(struct Iron_Font) == sizeof(Font),
-               "Iron_Font size must equal Font");
-_Static_assert(offsetof(struct Iron_Font, baseSize)     == offsetof(Font, baseSize),     "Iron_Font.baseSize offset mismatch");
-_Static_assert(offsetof(struct Iron_Font, glyphCount)   == offsetof(Font, glyphCount),   "Iron_Font.glyphCount offset mismatch");
-_Static_assert(offsetof(struct Iron_Font, glyphPadding) == offsetof(Font, glyphPadding), "Iron_Font.glyphPadding offset mismatch");
-_Static_assert(offsetof(struct Iron_Font, texture)      == offsetof(Font, texture),      "Iron_Font.texture offset mismatch");
-_Static_assert(offsetof(struct Iron_Font, _recs)        == offsetof(Font, recs),         "Iron_Font._recs offset must equal Font.recs");
-_Static_assert(offsetof(struct Iron_Font, _glyphs)      == offsetof(Font, glyphs),       "Iron_Font._glyphs offset must equal Font.glyphs");
 
 /* ── Camera / Mesh / Model types (Plan 60-04) ─────────────────────── */
 
@@ -227,8 +206,8 @@ _Static_assert(offsetof(struct Iron_ModelSkeleton, _bones)    == offsetof(ModelS
 _Static_assert(offsetof(struct Iron_ModelSkeleton, _bindPose) == offsetof(ModelSkeleton, bindPose),  "Iron_ModelSkeleton._bindPose offset mismatch");
 
 /* Mesh — size + 16 offsets. */
-_Static_assert(sizeof(struct Iron_Mesh) == sizeof(Mesh),
-               "Iron_Mesh size must equal Mesh");
+_Static_assert(offsetof(struct Iron_Mesh, _held) >= sizeof(Mesh),
+               "Iron_Mesh._held must lie after raylib's fields");
 _Static_assert(offsetof(struct Iron_Mesh, vertexCount)    == offsetof(Mesh, vertexCount),    "Iron_Mesh.vertexCount offset mismatch");
 _Static_assert(offsetof(struct Iron_Mesh, triangleCount)  == offsetof(Mesh, triangleCount),  "Iron_Mesh.triangleCount offset mismatch");
 _Static_assert(offsetof(struct Iron_Mesh, _vertices)      == offsetof(Mesh, vertices),       "Iron_Mesh._vertices offset mismatch");
@@ -247,28 +226,14 @@ _Static_assert(offsetof(struct Iron_Mesh, vaoId)          == offsetof(Mesh, vaoI
 _Static_assert(offsetof(struct Iron_Mesh, _vboId)         == offsetof(Mesh, vboId),          "Iron_Mesh._vboId offset mismatch");
 
 /* Shader — size + 2 offsets. */
-_Static_assert(sizeof(struct Iron_Shader) == sizeof(Shader),
-               "Iron_Shader size must equal Shader");
+_Static_assert(offsetof(struct Iron_Shader, _held) >= sizeof(Shader),
+               "Iron_Shader._held must lie after raylib's fields");
 _Static_assert(offsetof(struct Iron_Shader, id)    == offsetof(Shader, id),   "Iron_Shader.id offset mismatch");
 _Static_assert(offsetof(struct Iron_Shader, _locs) == offsetof(Shader, locs), "Iron_Shader._locs offset mismatch");
 
-/* MaterialMap — size + 3 offsets. */
-_Static_assert(sizeof(struct Iron_MaterialMap) == sizeof(MaterialMap),
-               "Iron_MaterialMap size must equal MaterialMap");
-_Static_assert(offsetof(struct Iron_MaterialMap, texture) == offsetof(MaterialMap, texture), "Iron_MaterialMap.texture offset mismatch");
-_Static_assert(offsetof(struct Iron_MaterialMap, color)   == offsetof(MaterialMap, color),   "Iron_MaterialMap.color offset mismatch");
-_Static_assert(offsetof(struct Iron_MaterialMap, value)   == offsetof(MaterialMap, value),   "Iron_MaterialMap.value offset mismatch");
-
-/* Material — size + 3 offsets. `params` is inline float[4]. */
-_Static_assert(sizeof(struct Iron_Material) == sizeof(Material),
-               "Iron_Material size must equal Material");
-_Static_assert(offsetof(struct Iron_Material, shader) == offsetof(Material, shader), "Iron_Material.shader offset mismatch");
-_Static_assert(offsetof(struct Iron_Material, _maps)  == offsetof(Material, maps),   "Iron_Material._maps offset mismatch");
-_Static_assert(offsetof(struct Iron_Material, params) == offsetof(Material, params), "Iron_Material.params offset mismatch");
-
 /* Model — size + 8 offsets. */
-_Static_assert(sizeof(struct Iron_Model) == sizeof(Model),
-               "Iron_Model size must equal Model");
+_Static_assert(offsetof(struct Iron_Model, _held) >= sizeof(Model),
+               "Iron_Model._held must lie after raylib's fields");
 _Static_assert(offsetof(struct Iron_Model, transform)     == offsetof(Model, transform),     "Iron_Model.transform offset mismatch");
 _Static_assert(offsetof(struct Iron_Model, meshCount)     == offsetof(Model, meshCount),     "Iron_Model.meshCount offset mismatch");
 _Static_assert(offsetof(struct Iron_Model, materialCount) == offsetof(Model, materialCount), "Iron_Model.materialCount offset mismatch");
@@ -280,8 +245,8 @@ _Static_assert(offsetof(struct Iron_Model, _currentPose)  == offsetof(Model, cur
 _Static_assert(offsetof(struct Iron_Model, _boneMatrices) == offsetof(Model, boneMatrices),  "Iron_Model._boneMatrices offset mismatch");
 
 /* ModelAnimation — size + 4 offsets. */
-_Static_assert(sizeof(struct Iron_ModelAnimation) == sizeof(ModelAnimation),
-               "Iron_ModelAnimation size must equal ModelAnimation");
+_Static_assert(offsetof(struct Iron_ModelAnimation, _held) >= sizeof(ModelAnimation),
+               "Iron_ModelAnimation._held must lie after raylib's fields");
 _Static_assert(offsetof(struct Iron_ModelAnimation, name)        == offsetof(ModelAnimation, name),          "Iron_ModelAnimation.name offset mismatch");
 _Static_assert(offsetof(struct Iron_ModelAnimation, boneCount)   == offsetof(ModelAnimation, boneCount),   "Iron_ModelAnimation.boneCount offset mismatch");
 _Static_assert(offsetof(struct Iron_ModelAnimation, keyframeCount)  == offsetof(ModelAnimation, keyframeCount),  "Iron_ModelAnimation.keyframeCount offset mismatch");
@@ -312,8 +277,8 @@ _Static_assert(offsetof(struct Iron_BoundingBox, min) == offsetof(BoundingBox, m
 _Static_assert(offsetof(struct Iron_BoundingBox, max) == offsetof(BoundingBox, max), "Iron_BoundingBox.max offset mismatch");
 
 /* Wave — size + 5 offsets. */
-_Static_assert(sizeof(struct Iron_Wave) == sizeof(Wave),
-               "Iron_Wave size must equal Wave");
+_Static_assert(offsetof(struct Iron_Wave, _held) >= sizeof(Wave),
+               "Iron_Wave._held must lie after raylib's fields");
 _Static_assert(offsetof(struct Iron_Wave, frameCount) == offsetof(Wave, frameCount), "Iron_Wave.frameCount offset mismatch");
 _Static_assert(offsetof(struct Iron_Wave, sampleRate) == offsetof(Wave, sampleRate), "Iron_Wave.sampleRate offset mismatch");
 _Static_assert(offsetof(struct Iron_Wave, sampleSize) == offsetof(Wave, sampleSize), "Iron_Wave.sampleSize offset mismatch");
@@ -321,28 +286,13 @@ _Static_assert(offsetof(struct Iron_Wave, channels)   == offsetof(Wave, channels
 _Static_assert(offsetof(struct Iron_Wave, _data)      == offsetof(Wave, data),       "Iron_Wave._data offset mismatch");
 
 /* AudioStream — size + 5 offsets. */
-_Static_assert(sizeof(struct Iron_AudioStream) == sizeof(AudioStream),
-               "Iron_AudioStream size must equal AudioStream");
+_Static_assert(offsetof(struct Iron_AudioStream, _held) >= sizeof(AudioStream),
+               "Iron_AudioStream._held must lie after raylib's fields");
 _Static_assert(offsetof(struct Iron_AudioStream, _buffer)    == offsetof(AudioStream, buffer),    "Iron_AudioStream._buffer offset mismatch");
 _Static_assert(offsetof(struct Iron_AudioStream, _processor) == offsetof(AudioStream, processor), "Iron_AudioStream._processor offset mismatch");
 _Static_assert(offsetof(struct Iron_AudioStream, sampleRate) == offsetof(AudioStream, sampleRate), "Iron_AudioStream.sampleRate offset mismatch");
 _Static_assert(offsetof(struct Iron_AudioStream, sampleSize) == offsetof(AudioStream, sampleSize), "Iron_AudioStream.sampleSize offset mismatch");
 _Static_assert(offsetof(struct Iron_AudioStream, channels)   == offsetof(AudioStream, channels),   "Iron_AudioStream.channels offset mismatch");
-
-/* Sound — size + 2 offsets. */
-_Static_assert(sizeof(struct Iron_Sound) == sizeof(Sound),
-               "Iron_Sound size must equal Sound");
-_Static_assert(offsetof(struct Iron_Sound, stream)     == offsetof(Sound, stream),     "Iron_Sound.stream offset mismatch");
-_Static_assert(offsetof(struct Iron_Sound, frameCount) == offsetof(Sound, frameCount), "Iron_Sound.frameCount offset mismatch");
-
-/* Music — size + 5 offsets. */
-_Static_assert(sizeof(struct Iron_Music) == sizeof(Music),
-               "Iron_Music size must equal Music");
-_Static_assert(offsetof(struct Iron_Music, stream)     == offsetof(Music, stream),     "Iron_Music.stream offset mismatch");
-_Static_assert(offsetof(struct Iron_Music, frameCount) == offsetof(Music, frameCount), "Iron_Music.frameCount offset mismatch");
-_Static_assert(offsetof(struct Iron_Music, looping)    == offsetof(Music, looping),    "Iron_Music.looping offset mismatch");
-_Static_assert(offsetof(struct Iron_Music, ctxType)    == offsetof(Music, ctxType),    "Iron_Music.ctxType offset mismatch");
-_Static_assert(offsetof(struct Iron_Music, _ctxData)   == offsetof(Music, ctxData),    "Iron_Music._ctxData offset mismatch");
 
 /* FilePathList — size + 2 offsets. */
 _Static_assert(sizeof(struct Iron_FilePathList) == sizeof(FilePathList),

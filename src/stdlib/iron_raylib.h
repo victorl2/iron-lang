@@ -17,11 +17,14 @@
  * Same trap as iron_net.h; see that file's top-of-file comment for the
  * full history.
  *
- * Layout contract: every Iron-side `Iron_<Typename>` struct declared
- * below must be byte-for-byte identical to raylib's corresponding
- * `typedef ... <Typename>` from src/vendor/raylib/raylib.h. iron_raylib_layout.c
- * emits a `_Static_assert` for the total size PLUS one per field offset
- * to enforce this at build time — no runtime drift possible.
+ * Layout contract: an `Iron_<Typename>` struct declared below is byte-for-byte
+ * identical to raylib's `typedef ... <Typename>` from
+ * src/vendor/raylib/raylib.h. iron_raylib_layout.c emits a `_Static_assert`
+ * for the total size PLUS one per field offset to enforce this at build time.
+ * The resources a program unloads are the exception: they end with `_held`,
+ * the number of the resource in the table of iron_raylib.c, which raylib does
+ * not have (#3118). Their other fields lie where raylib's do, unless one of
+ * them is a resource itself; the shims convert between the two.
  *
  * Method-call mangling: the Iron-side `func Texture.draw(t: Texture, ...)
  * {}` lowers to `Iron_texture_draw(Iron_Texture t, ...)` at the C level
@@ -133,6 +136,7 @@ struct Iron_Image {
     int height;
     int mipmaps;
     int format;
+    int64_t _held;
 };
 
 /* GPU texture — raylib.h `Texture { unsigned int id; int width; ... }`. */
@@ -142,6 +146,7 @@ struct Iron_Texture {
     int height;
     int mipmaps;
     int format;
+    int64_t _held;
 };
 
 /* Render texture — embedded Iron_Texture by value. */
@@ -242,12 +247,14 @@ struct Iron_Mesh {
     float         *_animNormals;
     unsigned int   vaoId;
     unsigned int  *_vboId;
+    int64_t _held;
 };
 
 /* Shader — unsigned int id + opaque int* locs. */
 struct Iron_Shader {
     unsigned int id;
     int         *_locs;
+    int64_t _held;
 };
 
 /* MaterialMap — embedded Texture + Color + float. */
@@ -260,8 +267,9 @@ struct Iron_MaterialMap {
 /* Material — embedded Shader + opaque MaterialMap* + inline float[4]. */
 struct Iron_Material {
     struct Iron_Shader       shader;
-    struct Iron_MaterialMap *_maps;
+    void                    *_maps;
     float                    params[4];
+    int64_t _held;
 };
 
 /* Model — raylib 6 embeds a skeleton plus runtime pose/bone-matrix pointers. */
@@ -269,12 +277,13 @@ struct Iron_Model {
     struct Iron_Matrix        transform;
     int                       meshCount;
     int                       materialCount;
-    struct Iron_Mesh         *_meshes;
-    struct Iron_Material     *_materials;
+    void                     *_meshes;
+    void                     *_materials;
     int                      *_meshMaterial;
     struct Iron_ModelSkeleton skeleton;
     struct Iron_Transform    *_currentPose;
     struct Iron_Matrix       *_boneMatrices;
+    int64_t _held;
 };
 
 /* ModelAnimation — raylib 6 stores the name first, then the pose table. */
@@ -283,6 +292,7 @@ struct Iron_ModelAnimation {
     int                     boneCount;
     int                     keyframeCount;
     struct Iron_Transform **_keyframePoses;
+    int64_t _held;
 };
 
 /* ── 3D helpers / audio / file types (Plan 60-05) ─────────────────── */
@@ -317,6 +327,7 @@ struct Iron_Wave {
     unsigned int sampleSize;
     unsigned int channels;
     void        *_data;
+    int64_t _held;
 };
 
 /* AudioStream — 2 opaque raylib-internal pointers + 3 unsigned ints.
@@ -330,6 +341,7 @@ struct Iron_AudioStream {
     unsigned int sampleRate;
     unsigned int sampleSize;
     unsigned int channels;
+    int64_t _held;
 };
 
 /* Sound — embedded AudioStream by value. */

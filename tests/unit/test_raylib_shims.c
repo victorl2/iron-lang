@@ -8,12 +8,17 @@
 #undef NDEBUG
 #include <assert.h>
 #include <limits.h>
+#include <pthread.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <sys/resource.h>
 
 static Iron_String str(const char *s) { return iron_string_from_cstr(s, strlen(s)); }
 
@@ -917,9 +922,9 @@ static void materials(void) {
     /* A material with raylib's table of maps, made by hand:
      * Material.default needs a window (#1786) and this test has none. */
     struct Iron_Material material = {0};
-    material._maps = MemAlloc(12 * sizeof(struct Iron_MaterialMap));
+    material._maps = MemAlloc(12 * sizeof(MaterialMap));
     assert(material._maps != NULL);
-    struct Iron_MaterialMap *maps = material._maps;
+    MaterialMap *maps = material._maps;
     struct Iron_Texture texture = {.id = 0, .width = 7, .height = 9, .mipmaps = 1, .format = 7};
     /* raylib's table of maps has 12 entries. */
     int32_t outside[] = {-1, 12, 13, 4096, INT32_MAX, INT32_MIN};
@@ -1004,8 +1009,8 @@ static struct Iron_Texture texture_of(int width, int height, int format) {
     assert(image.data != NULL);
     Texture loaded = LoadTextureFromImage(image);
     UnloadImage(image);
-    struct Iron_Texture tex;
-    memcpy(&tex, &loaded, sizeof(tex));
+    struct Iron_Texture tex = {0};
+    memcpy(&tex, &loaded, sizeof(loaded));
     return tex;
 }
 
@@ -1129,11 +1134,386 @@ static void textures(void) {
     stops(call_update_rec, tex, none, 64, "Texture.update_rec needs a window, and none is open");
 }
 
+/* Resources used after they were freed (#3118). A statement that must stop
+ * the program runs in a child, and its message is compared. */
+static pid_t stop_child;
+
+/* In the child: -1. In the parent: where the child's errors are read. */
+static int start_child(void) {
+    int fds[2];
+    assert(pipe(fds) == 0);
+    fflush(NULL);
+    stop_child = fork();
+    assert(stop_child >= 0);
+    if (stop_child != 0) {
+        close(fds[1]);
+        return fds[0];
+    }
+    dup2(fds[1], STDERR_FILENO);
+    close(fds[0]);
+    close(fds[1]);
+    return -1;
+}
+
+static void expect_stop(int fd, const char *want, int line) {
+    char text[4096];
+    size_t len = 0;
+    ssize_t n;
+    while (len < sizeof(text) - 1 && (n = read(fd, text + len, sizeof(text) - 1 - len)) > 0) len += (size_t)n;
+    text[len] = '\0';
+    close(fd);
+    int status;
+    assert(waitpid(stop_child, &status, 0) == stop_child);
+    if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGABRT || !strstr(text, want)) {
+        fprintf(stderr, "line %d: expected a stop with [%s], got status %d and [%s]\n", line, want, status, text);
+        abort();
+    }
+}
+
+#define STOPS(statement, want) do { \
+        int fd_ = start_child(); \
+        if (fd_ < 0) { statement; _exit(0); } \
+        expect_stop(fd_, "iron: " want " that was freed", __LINE__); \
+    } while (0)
+
+static void freed_images(void) {
+    struct Iron_Image none = {0};
+    struct Iron_Color red = {255, 0, 0, 255};
+    struct Iron_Image img = Iron_image_color(none, 8, 8, red);
+    struct Iron_Image other = Iron_image_color(none, 8, 8, red);
+    /* Drawn on in place: the value it was called on is still good. */
+    struct Iron_Image drawn = Iron_image_draw_pixel(img, 1, 1, red);
+    assert(drawn._held == img._held && Iron_image_is_valid(img));
+    drawn = Iron_image_draw(img, &img, (struct Iron_Rectangle){0, 0, 8, 8}, (struct Iron_Rectangle){0, 0, 8, 8}, red);
+    assert(drawn._held == img._held);
+    /* A changed image takes the place of the old one. */
+    struct Iron_Image same = Iron_image_resize_nn(img, 0, 4);  /* refused: as it was */
+    assert(same._held == img._held && Iron_image_is_valid(img));
+    struct Iron_Image small = Iron_image_resize_nn(img, 4, 4);
+    assert(!Iron_image_is_valid(img) && Iron_image_is_valid(small));
+    STOPS(Iron_image_copy(img), "Image.copy uses an Image");
+    STOPS(Iron_image_unload(img), "Image.unload uses an Image");
+    STOPS(Iron_image_resize_nn(img, 0, 4), "Image.resize_nn uses an Image");
+    STOPS(Iron_image_draw_pixel(img, 1, 1, red), "Image.draw_pixel uses an Image");
+    STOPS(Iron_image_draw(other, &img, (struct Iron_Rectangle){0, 0, 1, 1}, (struct Iron_Rectangle){0, 0, 1, 1}, red),
+          "Image.draw uses an Image");
+    STOPS(Iron_image_alpha_mask(other, &img), "Image.alpha_mask uses an Image");
+    STOPS(Iron_image_load_colors(img), "Image.load_colors uses an Image");
+    Iron_String path = str("/dev/null");
+    STOPS(Iron_image_export_as_code(img, path), "Image.export_as_code uses an Image");
+    /* Its own mask, as raylib allows. */
+    struct Iron_Image masked = Iron_image_alpha_mask(other, &other);
+    assert(Iron_image_is_valid(masked) && !Iron_image_is_valid(other));
+    Iron_image_unload(masked);
+    Iron_image_unload(small);
+    /* The allocator gives the same address to the next image of the size. */
+    struct Iron_Image first = Iron_image_color(none, 8, 8, red);
+    for (int i = 0; i < 100; i++) {
+        struct Iron_Image next = Iron_image_color(none, 8, 8, red);
+        assert(next._held != first._held);
+        Iron_image_unload(first);
+        STOPS(Iron_image_copy(first), "Image.copy uses an Image");
+        first = next;
+        if (i > 4) i += 20;
+    }
+    Iron_image_unload(first);
+    /* What owns nothing is never freed. */
+    Iron_image_unload(none);
+    Iron_image_unload(none);
+
+    /* The table grows, and gives its entries back in any order. */
+    enum { many = 1000 };
+    static struct Iron_Image all[many];
+    for (int i = 0; i < many; i++) all[i] = Iron_image_color(none, 1, 1, red);
+    for (int step = 0; step < 3; step++) {
+        for (int i = step; i < many; i += 3) Iron_image_unload(all[i]);
+        for (int i = 0; i < many; i++) assert(Iron_image_is_valid(all[i]) == (i % 3 > step));
+    }
+    iron_string_release(&path);
+}
+
+static void freed_sounds(const char *wav_path) {
+    struct Iron_Wave no_wave = {0};
+    struct Iron_Sound no_sound = {0};
+    struct Iron_Music no_music = {0};
+    struct Iron_AudioStream no_stream = {0};
+    Iron_String path = str(wav_path), code = str("/dev/null");
+    struct Iron_Wave wave = Iron_wave_load(no_wave, path);
+    struct Iron_Wave copy = Iron_wave_copy(wave);
+    struct Iron_Wave part = Iron_wave_crop(wave, 0, 10);
+    assert(Iron_wave_is_valid(copy) && !Iron_wave_is_valid(wave));
+    STOPS(Iron_wave_copy(wave), "Wave.copy uses a Wave");
+    STOPS(Iron_wave_format(wave, 8000, 8, 1), "Wave.format uses a Wave");
+    STOPS(Iron_wave_load_samples(wave), "Wave.load_samples uses a Wave");
+    STOPS(Iron_wave_export_as_code(wave, code), "Wave.export_as_code uses a Wave");
+    STOPS(Iron_wave_to_sound(wave), "Wave.to_sound uses a Wave");
+    STOPS(Iron_wave_unload(wave), "Wave.unload uses a Wave");
+    Iron_wave_unload(part);
+
+    Iron_audio_init();
+    struct Iron_Sound sound = Iron_sound_from_wave(no_sound, &copy);
+    Iron_wave_unload(copy);
+    STOPS(Iron_sound_from_wave(no_sound, &copy), "Sound.from_wave uses a Wave");
+    assert(Iron_sound_is_valid(sound));
+    struct Iron_AudioStream inside = sound.stream;
+    Iron_audiostream_set_volume(inside, 0.5f);
+    assert(Iron_sound_play(sound).tag == Iron_Result_void_AudioError_TAG_Ok);
+    Iron_sound_unload(sound);
+    assert(!Iron_sound_is_valid(sound));
+    STOPS(Iron_sound_play(sound), "Sound.play uses a Sound");
+    STOPS(Iron_sound_stop(sound), "Sound.stop uses a Sound");
+    STOPS(Iron_sound_is_playing(sound), "Sound.is_playing uses a Sound");
+    STOPS(Iron_sound_alias(sound), "Sound.alias uses a Sound");
+    STOPS(Iron_sound_unload(sound), "Sound.unload uses a Sound");
+    STOPS(Iron_audiostream_set_volume(inside, 0.5f), "AudioStream.set_volume uses an AudioStream");
+
+    /* A sound's stream unloaded on its own ends the sound, and what plays. */
+    struct Iron_Sound playing = Iron_sound_load(no_sound, path);
+    assert(Iron_sound_play(playing).tag == Iron_Result_void_AudioError_TAG_Ok);
+    assert(Iron_audio_active_slot_count() == 1);
+    Iron_audiostream_unload(playing.stream);
+    assert(Iron_audio_active_slot_count() == 0);
+    Iron_audio_detach_all();
+    STOPS(Iron_sound_unload(playing), "Sound.unload uses a Sound");
+
+    struct Iron_Music music = Iron_music_load(no_music, path);
+    assert(Iron_music_is_valid(music));
+    struct Iron_Music looping = Iron_music_set_looping(music, true);
+    Iron_music_update(music);   /* one stream under both values */
+    Iron_music_update(looping);
+    Iron_music_unload(looping);
+    assert(!Iron_music_is_valid(music));
+    STOPS(Iron_music_update(music), "Music.update uses a Music");
+    STOPS(Iron_music_play(looping), "Music.play uses a Music");
+    STOPS(Iron_music_seek(music, 0.0f), "Music.seek uses a Music");
+    STOPS(Iron_music_unload(music), "Music.unload uses a Music");
+
+    struct Iron_AudioStream stream = Iron_audiostream_load(no_stream, 8000, 32, 1);
+    assert(Iron_audiostream_is_valid(stream));
+    Iron_audiostream_unload(stream);
+    STOPS(Iron_audiostream_play(stream), "AudioStream.play uses an AudioStream");
+    STOPS(Iron_audiostream_attach_processor(no_stream, &stream, (Iron_Closure){.fn = no_callback}),
+          "AudioStream.attach_processor uses an AudioStream");
+    STOPS(Iron_audiostream_unload(stream), "AudioStream.unload uses an AudioStream");
+    Iron_audio_close();
+    iron_string_release(&path);
+    iron_string_release(&code);
+}
+
+/* The repository has no animated model: one bone that moves, in glTF. */
+static void freed_animations(const char *scratch_dir) {
+    static const char model[] =
+        "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"body\",\"c"
+        "hildren\":[1]},{\"name\":\"bone\"}],\"skins\":[{\"joints\":[1]}],\"buffers\":[{\"byteLength\":32,\"uri"
+        "\":\"data:application/octet-stream;base64,AAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAQAAAQEA=\"}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":8},{\"buffer\":0,\"byteOffset\":8,\"by"
+        "teLength\":24}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALA"
+        "R\",\"min\":[0],\"max\":[1]},{\"bufferView\":1,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"}],\""
+        "animations\":[{\"name\":\"move\",\"samplers\":[{\"input\":0,\"output\":1,\"interpolation\":\"LINEAR\"}]"
+        ",\"channels\":[{\"sampler\":0,\"target\":{\"node\":1,\"path\":\"translation\"}}]}]}";
+    char file[1024];
+    snprintf(file, sizeof(file), "%s/one_bone.gltf", scratch_dir);
+    FILE *f = fopen(file, "w");
+    assert(f != NULL && fputs(model, f) >= 0 && fclose(f) == 0);
+    struct Iron_ModelAnimation none = {0};
+    struct Iron_Model no_model = {0};
+    Iron_String path = str(file);
+    Iron_List_Iron_ModelAnimation anims = Iron_modelanimation_load(none, path);
+    assert(anims.count == 1 && anims.items[0].keyframeCount > 0);
+    (void)Iron_model_animation_valid(no_model, &anims.items[0]);
+    Iron_modelanimation_unload_all(none, anims);
+    STOPS(Iron_model_animation_valid(no_model, &anims.items[0]), "Model.animation_valid uses a ModelAnimation");
+    STOPS(Iron_modelanimation_unload(anims.items[0]), "ModelAnimation.unload uses a ModelAnimation");
+    STOPS(Iron_modelanimation_unload_all(none, anims), "ModelAnimation.unload_all uses a ModelAnimation");
+    free(anims.items);
+    remove(file);
+    iron_string_release(&path);
+}
+
+static void freed_in_window(void) {
+    struct Iron_Image no_image = {0};
+    struct Iron_RenderTexture no_target = {0};
+    struct Iron_Font no_font = {0};
+    struct Iron_Mesh no_mesh = {0};
+    struct Iron_Model no_model = {0};
+    struct Iron_Material no_material = {0};
+    struct Iron_Shader no_shader = {0};
+    struct Iron_Color white = {255, 255, 255, 255};
+    struct Iron_Vector3 origin = {0, 0, 0};
+    struct Iron_Matrix unit = Iron_matrix_identity();
+    Iron_String text = str("abc"), title = str("t"), empty = str("");
+    Iron_window_init(64, 64, title);
+    assert(Iron_window_is_ready());
+    struct Iron_Image img = Iron_image_color(no_image, 8, 8, white);
+
+    /* A texture, and the next one, which OpenGL gives the same name. */
+    struct Iron_Texture tex = Iron_image_to_texture(img);
+    struct Iron_Texture mip = Iron_texture_gen_mipmaps(tex);
+    assert(mip._held == tex._held);
+    Iron_texture_draw(tex, 0, 0, white);
+    Iron_texture_unload(tex);
+    struct Iron_Texture next = Iron_image_to_texture(img);
+    assert(next._held != tex._held && Iron_texture_is_valid(next) && !Iron_texture_is_valid(tex));
+    STOPS(Iron_texture_draw(tex, 0, 0, white), "Texture.draw uses a Texture");
+    STOPS(Iron_texture_draw(mip, 0, 0, white), "Texture.draw uses a Texture");
+    STOPS(Iron_image_from_texture(no_image, &tex), "Image.from_texture uses a Texture");
+    STOPS(Iron_texture_unload(tex), "Texture.unload uses a Texture");
+
+    struct Iron_RenderTexture target = Iron_rendertexture_load(no_target, 16, 16);
+    Iron_draw_begin_texture_mode(&target);
+    Iron_draw_end_texture_mode();
+    Iron_texture_draw(target.texture, 0, 0, white);
+    Iron_rendertexture_unload(target);
+    STOPS(Iron_draw_begin_texture_mode(&target), "Draw.begin_texture_mode uses a RenderTexture");
+    STOPS(Iron_texture_draw(target.texture, 0, 0, white), "Texture.draw uses a Texture");
+    STOPS(Iron_rendertexture_unload(target), "RenderTexture.unload uses a RenderTexture");
+
+    /* The default font may be asked for in every frame, and unloading it
+     * does nothing, as in raylib. */
+    struct Iron_Font standard = Iron_font_default(no_font);
+    assert(standard.texture._held != 0 && standard.texture._held == Iron_font_default(no_font).texture._held);
+    Iron_font_unload(standard);
+    Iron_font_unload(standard);
+    assert(Iron_font_measure_ex(standard, text, 10, 1).x > 0);
+    struct Iron_GlyphInfo glyph = Iron_font_get_glyph_info(standard, 'a');
+    assert(Iron_image_is_valid(glyph.image));
+    Iron_image_unload(glyph.image);
+    STOPS(Iron_image_copy(glyph.image), "Image.copy uses an Image");
+
+    /* A font out of an image: letters 2 pixels wide between key pixels. */
+    struct Iron_Color key = {255, 0, 255, 255};
+    struct Iron_Image letters = Iron_image_color(no_image, 13, 6, key);
+    for (int i = 0; i < 4; i++) letters = Iron_image_draw_rectangle(letters, 1 + 3 * i, 1, 2, 4, white);
+    struct Iron_Font font = Iron_font_from_image(no_font, &letters, key, 'a');
+    assert(font.glyphCount == 4 && font.texture._held != standard.texture._held);
+    assert(Iron_font_measure_ex(font, text, 10, 1).x > 0);
+    Iron_font_unload(font);
+    STOPS(Iron_font_measure_ex(font, text, 10, 1), "Font.measure_ex uses a Font");
+    STOPS(Iron_font_draw_ex(font, text, (struct Iron_Vector2){0, 0}, 10, 1, white), "Font.draw_ex uses a Font");
+    STOPS(Iron_font_get_glyph_info(font, 'a'), "Font.get_glyph_info uses a Font");
+    STOPS(Iron_image_text_ex(no_image, &font, text, 10, 1, white), "Image.text_ex uses a Font");
+    STOPS(Iron_texture_draw(font.texture, 0, 0, white), "Texture.draw uses a Texture");
+    STOPS(Iron_font_unload(font), "Font.unload uses a Font");
+
+    /* A mesh: uploading changes it in place, new tangents replace the old. */
+    struct Iron_Mesh cube = Iron_mesh_cube(no_mesh, 1, 1, 1);
+    struct Iron_Mesh with = Iron_mesh_gen_tangents(cube);
+    assert(with._held == cube._held && with._tangents);
+    struct Iron_Mesh again = Iron_mesh_gen_tangents(with);
+    assert(again._held != with._held);
+    STOPS(Iron_mesh_bounding_box(with), "Mesh.bounding_box uses a Mesh");
+    STOPS(Iron_mesh_unload(cube), "Mesh.unload uses a Mesh");
+    struct Iron_Material material = Iron_material_default(no_material);
+    Iron_mesh_draw(again, &material, unit);
+
+    /* Its model owns it. */
+    struct Iron_Model model = Iron_model_from_mesh(no_model, &again);
+    Iron_mesh_draw(again, &material, unit);
+    Iron_model_draw(Iron_model_set_mesh_material(model, 0, 0), origin, 1, white);
+    Iron_model_unload(model);
+    assert(!Iron_model_is_valid(model));
+    STOPS(Iron_model_draw(model, origin, 1, white), "Model.draw uses a Model");
+    STOPS(Iron_model_bounding_box(model), "Model.bounding_box uses a Model");
+    STOPS(Iron_model_unload(model), "Model.unload uses a Model");
+    STOPS(Iron_mesh_draw(again, &material, unit), "Mesh.draw uses a Mesh");
+    struct Iron_Mesh poly = Iron_mesh_poly(no_mesh, 5, 1);
+    struct Iron_Model early = Iron_model_from_mesh(no_model, &poly);
+    Iron_mesh_unload(poly);
+    STOPS(Iron_model_draw(early, origin, 1, white), "Model.draw uses a Model");
+    STOPS(Iron_model_unload(early), "Model.unload uses a Model");
+
+    /* A material and the textures it was given. */
+    material = Iron_material_set_texture(no_material, &material, 0, &next);
+    material = Iron_material_set_texture(no_material, &material, 1, &next);
+    Iron_texture_draw(next, 0, 0, white);
+    struct Iron_Texture second = Iron_image_to_texture(img);
+    struct Iron_Material changed = Iron_material_set_texture(no_material, &material, 0, &second);
+    assert(changed._held == material._held);
+    assert(Iron_texture_is_valid(next));      /* map 1 has it still */
+    struct Iron_Texture third = Iron_image_to_texture(img);
+    material = Iron_material_set_texture(no_material, &material, 1, &third);
+    assert(!Iron_texture_is_valid(next));     /* the last map gave it up */
+    struct Iron_Mesh plane = Iron_mesh_plane(no_mesh, 1, 1, 1, 1);
+    Iron_mesh_draw(plane, &material, unit);
+    struct Iron_Material shares = Iron_material_default(no_material);
+    shares = Iron_material_set_texture(no_material, &shares, 0, &third);
+    Iron_material_unload(material);
+    assert(!Iron_texture_is_valid(second) && !Iron_texture_is_valid(third));
+    STOPS(Iron_mesh_draw(plane, &material, unit), "Mesh.draw uses a Material");
+    STOPS(Iron_material_set_texture(no_material, &material, 0, &third), "Material.set_texture uses a Material");
+    STOPS(Iron_material_unload(material), "Material.unload uses a Material");
+    STOPS(Iron_mesh_draw(plane, &shares, unit), "Mesh.draw uses a Texture");
+    /* The name of `third` is another's by now, and stays with it. */
+    struct Iron_Texture reuses = Iron_image_to_texture(img);
+    Iron_material_unload(shares);
+    struct Iron_Image pixels = Iron_image_from_texture(no_image, &reuses);
+    assert(pixels.width == 8 && Iron_image_is_valid(pixels));
+    Iron_image_unload(pixels);
+    /* A map the material does not have: the texture is released. */
+    struct Iron_Material last = Iron_material_default(no_material);
+    last = Iron_material_set_texture(no_material, &last, 12, &reuses);
+    assert(!Iron_texture_is_valid(reuses));
+    Iron_material_unload(last);
+
+    /* The software renderer has no shaders: the default one is what a load
+     * with no source gives. It is raylib's. */
+    struct Iron_Shader shader = Iron_shader_load_from_memory(no_shader, empty, empty);
+    Iron_shader_unload(shader);
+    (void)Iron_shader_is_valid(shader);
+    Iron_mesh_unload(plane);
+    Iron_image_unload(img);
+    Iron_image_unload(letters);
+    Iron_window_close();
+    /* raylib frees its default font with the window. */
+    STOPS(Iron_font_measure_ex(standard, text, 10, 1), "Font.measure_ex uses a Font");
+    iron_string_release(&text);
+    iron_string_release(&title);
+    iron_string_release(&empty);
+}
+
+/* One thread copies an image while another unloads it. The unload waits for
+ * a copy at work, and a copy that comes after it stops the program: never a
+ * read of freed pixels, which AddressSanitizer would report. */
+static atomic_int copies;
+
+static void *copy_until_gone(void *arg) {
+    const struct Iron_Image *img = arg;
+    while (Iron_image_is_valid(*img)) {
+        Iron_image_unload(Iron_image_copy(*img));
+        atomic_fetch_add(&copies, 1);
+    }
+    return NULL;
+}
+
+static void freed_in_a_thread(void) {
+    for (int round = 0; round < 20; round++) {
+        fflush(NULL);
+        pid_t child = fork();
+        assert(child >= 0);
+        if (child == 0) {
+            freopen("/dev/null", "w", stderr);
+            struct Iron_Image img = Iron_image_color((struct Iron_Image){0}, 512, 512, (struct Iron_Color){1, 2, 3, 4});
+            pthread_t reader;
+            assert(pthread_create(&reader, NULL, copy_until_gone, &img) == 0);
+            while (atomic_load(&copies) < round) sched_yield();
+            Iron_image_unload(img);
+            assert(pthread_join(reader, NULL) == 0);
+            _exit(0);
+        }
+        int status;
+        assert(waitpid(child, &status, 0) == child);
+        assert((WIFEXITED(status) && WEXITSTATUS(status) == 0) ||
+               (WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT));
+    }
+}
+
 /* test_raylib_shims WAV DIR [GROUP]: every group, or the one named. */
 int main(int argc, char **argv) {
     assert(argc == 3 || argc == 4);  /* a WAV file, and a directory to write in */
     const char *only = argc == 4 ? argv[3] : NULL;
 #define GROUP(name, call) do { if (!only || strcmp(only, name) == 0) { call; } } while (0)
+    /* Hundreds of children end with abort(): none of them writes a core. */
+    setrlimit(RLIMIT_CORE, &(struct rlimit){0, 0});
     iron_runtime_init(0, NULL);  /* the table of interned strings */
     GROUP("formats", formats());
     GROUP("strings", strings());
@@ -1148,6 +1528,11 @@ int main(int argc, char **argv) {
     GROUP("images", images(argv[2]));
     GROUP("audio", audio(argv[1]));
     GROUP("textures", textures());
+    GROUP("freed_images", freed_images());
+    GROUP("freed_sounds", freed_sounds(argv[1]));
+    GROUP("freed_animations", freed_animations(argv[2]));
+    GROUP("freed_in_window", freed_in_window());
+    GROUP("freed_in_a_thread", freed_in_a_thread());
     iron_runtime_shutdown();
     return 0;
 }

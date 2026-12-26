@@ -338,6 +338,25 @@ rt.unload()
 Window.close()
 ```
 
+<!-- unreleased -->
+A resource used after it was freed stops the program, in a build without the
+borrow checker as well: `iron: Texture.draw uses a Texture that was freed`.
+`is_valid()` answers `false` for it. What frees a resource:
+
+- its `unload()`. The parts go with it: the texture of a font or of a render
+  texture, the stream of a sound, the mesh a model was made from
+  (`Model.from_mesh`), the textures a material was given
+  (`Material.set_texture`).
+- a method that gives back a changed `Image` or `Wave`, such as `resize` or
+  `format`: raylib frees the old pixels or samples, so go on with the result.
+  The drawing methods (`draw_pixel`, `clear_background`) and `alpha_clear`
+  write into the pixels the image has, and the image they were called on stays
+  good.
+
+raylib's default font and default shader are its own: `unload()` leaves them
+alone, and the font ends when the window closes.
+<!-- /unreleased -->
+
 Shader uniforms are resolved by name once at load time and written per
 frame with `Shader.set_value`. The invert shader takes a `u_intensity`
 float, passed as its little-endian IEEE-754 bytes:

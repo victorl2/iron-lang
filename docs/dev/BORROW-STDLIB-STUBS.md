@@ -190,6 +190,15 @@ looping setter, and the model's mesh-material setter.
 transfers the material and texture into the returned material. Replacing
 a texture releases the previous one on the graphics thread.
 
+These rules are the checker's. A build without it stops at run time (#3118):
+each resource ends with `_held`, the number of an entry in the table of
+`iron_raylib.c`, and a shim that takes a resource reads it through `RL_USE`,
+which panics when the entry is gone, or `RL_TAKE`, which removes it. A new
+shim uses one of them for every resource among its arguments and gives what
+raylib returns through `hold_x`. The run-time rule is narrower than
+`consumes`: it ends a value when raylib frees its memory, so the receiver of a
+call that changes the resource in place can still be used.
+
 ## raylib and threads
 
 raylib is not thread-safe, and the vendored version (6.0, desktop GLFW
