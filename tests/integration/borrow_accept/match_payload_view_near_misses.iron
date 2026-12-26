@@ -1,0 +1,147 @@
+// Correct programs next to #3019: the view was read, or is a view of
+// something else, when the subject of the match is changed.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func refill(i: Int) { gm = Msg.Items([name(i), name(i + 1)]) }
+func put(q: View[String], var k: View[String]) { k = q }
+func in_order(a: func() -> Void, b: func() -> Void) {
+    a()
+    b()
+}
+func handed(a: func() -> Void) {
+    in_order(a, func() { refill(70) })
+}
+// The subject is assigned before the match (#2737).
+func before() {
+    var keep = ys.view()
+    var m = Msg.Items([name(1)])
+    m = Msg.Items([name(2)])
+    match m {
+        Msg.Items(p) -> { keep = p.view() }
+        else -> {}
+    }
+    println("{keep.len()} {keep[0]}")
+}
+// The variable is given another view before it is read again.
+func given_again() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    println(keep[0])
+    refill(10)
+    keep = ys.view()
+    println(keep[0])
+    match gm {
+        Msg.Items(q) -> {
+            put(q, keep)
+            println(keep[1])
+            put(ys, keep)
+        }
+        else -> {}
+    }
+    refill(20)
+    println(keep[1])
+}
+// Each round takes its view after the match is entered.
+func rounds() {
+    var keep = ys.view()
+    for i in range(3) {
+        match gm {
+            Msg.Items(q) -> {
+                put(q.view().slice(0, 1), keep)
+                println(keep[0])
+            }
+            else -> {}
+        }
+        refill(30 + i)
+    }
+}
+// The callee runs the lambda that reads before the one that changes.
+func reads_first() {
+    match gm {
+        Msg.Items(q) -> { in_order(func() { println(q[0]) }, func() { refill(50) }) }
+        else -> {}
+    }
+    match gm {
+        Msg.Items(q) -> { handed(func() { println(q[1]) }) }
+        else -> {}
+    }
+}
+// The loop walks the view it was entered with, not the one the variable is
+// given in its body.
+func loop_keeps_its_view() {
+    refill(60)
+    var keep = ys.view()
+    for s in keep {
+        println(s)
+        match gm {
+            Msg.Items(q) -> { keep = q.view() }
+            else -> {}
+        }
+        refill(61)
+    }
+}
+func in_order_with(a: func() -> Void, b: func() -> Void, k: Int) {
+    a()
+    b()
+}
+func again(n: Int, a: func() -> Void, b: func() -> Void) {
+    if n > 0 {
+        again(n - 1, a, b)
+        return
+    }
+    a()
+    b()
+}
+func counts_first(a: func() -> Void, b: func() -> Void) {
+    for i in range(2) { println("{i}") }
+    val part = ys.view()
+    println("{part.len()}")
+    a()
+    b()
+}
+// A later argument, a function that calls itself and the locals of the
+// callee change nothing before the lambda that reads is run.
+func reads_before_the_change() {
+    refill(80)
+    match gm {
+        Msg.Items(q) -> { in_order_with(func() { println(q[0]) }, func() { refill(81) }, ys.len()) }
+        else -> {}
+    }
+    match gm {
+        Msg.Items(q) -> { again(1, func() { println(q[0]) }, func() { refill(82) }) }
+        else -> {}
+    }
+    match gm {
+        Msg.Items(q) -> { counts_first(func() { println(q[0]) }, func() { refill(83) }) }
+        else -> {}
+    }
+}
+var log: [String] = []
+func timed(f: func() -> Void) {
+    log.push("start")
+    f()
+    refill(91)
+}
+// What the callee changes before it runs the lambda is something else.
+func changes_something_else() {
+    refill(90)
+    match gm {
+        Msg.Items(q) -> { timed(func() { println(q[0]) }) }
+        else -> {}
+    }
+    println("{log.len()}")
+}
+func main() {
+    before()
+    given_again()
+    rounds()
+    reads_first()
+    loop_keeps_its_view()
+    reads_before_the_change()
+    changes_something_else()
+}

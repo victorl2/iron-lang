@@ -1,0 +1,21 @@
+// The task that is awaited leaves another one running (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+val ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func wipe() { gm = Msg.Empty }
+func other() { spawn("other") { wipe() } }
+func start() -> Task[Void] {
+    val t = spawn("t") { other() }
+    return t.take()
+}
+func main() {
+    var keep = ys.view()
+    val h = start()
+    await h
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    println(keep[0])
+}
