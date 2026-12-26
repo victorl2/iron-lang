@@ -100,7 +100,7 @@ the invalid internal state being reported.
 | E0268 | `IRON_ERR_PTR_NO_ARITH` | Checked pointer arithmetic is forbidden. | Add one to `*Int`. | emitted |
 | E0269 | `IRON_ERR_PTR_CAST_SIZE_MISMATCH` | Pointer cast changes pointee size. | Former checked pointer size check. | retired |
 | E0270 | `IRON_ERR_PTR_ADDRESS_OF_TEMPORARY` | Address is taken from a temporary. | `sink(make())` for a checked pointer parameter | emitted |
-| E0271 | `IRON_ERR_PTR_ESCAPE_STACK_REF` | Pointer to a stack local escapes its frame. | Return `local` from a function returning a checked pointer. | emitted |
+| E0271 | `IRON_ERR_PTR_ESCAPE_STACK_REF` | Pointer to a stack local escapes its frame, or a closure or a task that may outlive the call captures `self` or a `var` parameter. | Return `local` from a function returning a checked pointer; `return func() -> Int { return self.n }` in a method. | emitted |
 | E0272 | `IRON_ERR_PTR_NULL_DEREF` | Null is assigned to a non-null pointer or dereferenced. | `val p: *Int = null` | emitted |
 | E0273 | `IRON_ERR_HEAP_BAD_POSITION` | `heap` appears outside an allocation expression. | `val p: heap P = heap P()` | emitted |
 | E0274 | `IRON_ERR_FREE_NOT_BINDING` | `free` target is not a binding name. | `free holder.item` | emitted |
