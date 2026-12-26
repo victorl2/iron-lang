@@ -397,6 +397,9 @@ LENT_GUARD_STOP = 'a part of a value that is in use was released'
 # changed where it lies while a call reads a copy of the value it is in
 # (#2391, #2420).
 LENT_CHANGE_STOP = 'an object that is in use was changed'
+# The stop of a view that is read after a function value, or a change through
+# another parameter, freed or moved what it reads (#2963, #3001).
+VIEW_PIN_STOP = 'value changed while a view of it is in use'
 
 # ------------------------------------------------------------------ declarations
 
@@ -13321,6 +13324,10 @@ def settle(g, res):
             # the same value is lent as the bytes it had at the call
             # (#2420), and the push to the builder where it lies stops the
             # program before its buffer moves
+            st = res['status'] = 'agree'
+        elif st == 'other_exit' and VIEW_PIN_STOP in str(res.get('detail', '')):
+            # the view is pinned over the change, which stops the program
+            # before the freed memory is read
             st = res['status'] = 'agree'
         elif getattr(g, 'builder_stops', False):
             # the round pins the buffer of the builder (area_builder): a run

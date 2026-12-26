@@ -1329,8 +1329,9 @@ void iron_sb_pinned_panic(void) {
 }
 
 /* What a view reads was moved or freed, or the list it was taken of lost
- * elements, by a call that ran a function value, and the view is read after
- * it (#2963). */
+ * elements, by a call that ran a function value or through a parameter that
+ * is the same place as another (#3001), and the view is read after it
+ * (#2963). */
 void iron_view_pinned_panic(void) {
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
@@ -1341,11 +1342,11 @@ void iron_view_pinned_panic(void) {
         fputs("{\"panic\":\"view_source_changed\"}\n", stderr);
     } else {
         fputs("iron: value changed while a view of it is in use\n", stderr);
-        fputs("  a view (`xs.view()`, `s.bytes()`) is read after a call that ran a function\n"
-              "  value, and that function changed what the view reads: a list grew past its\n"
-              "  capacity, lost elements or was freed, or a String or a StringBuilder was\n"
-              "  replaced (read what is needed before the call, take the view again after\n"
-              "  it, or take it of a `copy()`)\n", stderr);
+        fputs("  a view (`xs.view()`, `s.bytes()`) is read after what it reads was changed, by\n"
+              "  a function value that a call ran or through another parameter that is the\n"
+              "  same value: a list grew past its capacity, lost elements or was freed, or a\n"
+              "  String or a StringBuilder was replaced (read what is needed before the\n"
+              "  change, take the view again after it, or take it of a `copy()`)\n", stderr);
     }
     iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
                            iron_list_call_line, "B3");
