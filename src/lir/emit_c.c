@@ -10262,6 +10262,23 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "; if (*_vh) iron_view_keeps_end(_vh); }\n");
                 break;
             }
+            if (gname && (strcmp(gname, "$view_pin") == 0 || strcmp(gname, "$view_unpin") == 0)) {
+                /* A view that is read after a call that may run a function
+                 * value is pinned while the call runs (#2963,
+                 * iron_lir_pin_views_over_calls). */
+                bool pin = gname[6] == 'p';
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, pin ? "{ __typeof__(" : "iron_view_unpin(");
+                if (pin) {
+                    emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ") _vv = ");
+                    emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, "; iron_view_pin(");
+                }
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, pin ? ", _vv.ptr, _vv.len, sizeof(*_vv.ptr)); }\n" : ");\n");
+                break;
+            }
             if (gname && strcmp(gname, "$round_guard") == 0 &&
                 (instr->call.arg_count == 2 || instr->call.arg_count == 3)) {
                 /* The element the variable of a `for` loop is the bytes

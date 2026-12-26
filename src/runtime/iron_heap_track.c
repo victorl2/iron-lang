@@ -28,6 +28,12 @@
 #include <stdlib.h>  /* malloc, free, abort */
 #include <string.h>  /* memset (DBG-01 poison) */
 #include <stdbool.h>
+/* The size of a block of the allocator (iron_view_free_check). */
+#if defined(__APPLE__)
+#include <malloc/malloc.h>
+#elif defined(_WIN32) || defined(__linux__) || defined(__EMSCRIPTEN__)
+#include <malloc.h>
+#endif
 
 /* Process-global allocation-id counter; declaration in iron_runtime.h. */
 iron_atomic_u64 iron_alloc_id_counter;
@@ -218,14 +224,15 @@ uint64_t iron_heap_next_gen(void) {
 _Atomic uint64_t iron_list_pin_count;
 static atomic_flag s_pin_lock = ATOMIC_FLAG_INIT;
 /* kind 0 list, 1 receiver, 2 the row of a receiver, 3 an interface value
- * used as one of its implementors */
-static struct { const void *buf; uint64_t count; int kind; } *s_pins;
+ * used as one of its implementors, 4 the start of a view, whose elements end
+ * at `end` (NULL for the other kinds) */
+static struct { const void *buf; const void *end; uint64_t count; int kind; } *s_pins;
 static size_t s_npins, s_pincap;
 
 static void pin_lock(void)   { while (atomic_flag_test_and_set_explicit(&s_pin_lock, memory_order_acquire)) { } }
 static void pin_unlock(void) { atomic_flag_clear_explicit(&s_pin_lock, memory_order_release); }
 
-static void addr_pin(const void *buf, int kind) {
+static void addr_pin_to(const void *buf, const void *end, int kind) {
     pin_lock();
     size_t i = 0;
     while (i < s_npins && !(s_pins[i].buf == buf && s_pins[i].kind == kind)) i++;
@@ -238,14 +245,19 @@ static void addr_pin(const void *buf, int kind) {
             s_pincap = cap;
         }
         s_pins[s_npins].buf = buf;
+        s_pins[s_npins].end = NULL;
         s_pins[s_npins].count = 0;
         s_pins[s_npins].kind = kind;
         s_npins++;
     }
     s_pins[i].count++;
+    /* (Two views that start at one place: the longer of them.) */
+    if ((uintptr_t)end > (uintptr_t)s_pins[i].end) s_pins[i].end = end;
     atomic_fetch_add_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
     pin_unlock();
 }
+
+static void addr_pin(const void *buf, int kind) { addr_pin_to(buf, NULL, kind); }
 
 static void addr_unpin(const void *buf, int kind) {
     pin_lock();
@@ -504,10 +516,77 @@ bool iron_list_is_grow_pinned(const void *buf) {
     return pinned;
 }
 
-bool iron_list_is_pinned_hard(const void *buf) { return addr_is_pinned(buf, 0); }
+bool iron_list_is_pinned_hard(const void *buf) {
+    return addr_is_pinned(buf, 0) || iron_view_is_pinned(buf);
+}
 
 bool iron_list_is_pinned(const void *buf) {
-    return addr_is_pinned(buf, 0) || iron_list_is_grow_pinned(buf);
+    return iron_list_is_pinned_hard(buf) || iron_list_is_grow_pinned(buf);
+}
+
+/* (A view of a builder is asked about where its buffer moves or is freed:
+ * finish() gives the buffer to a String, where a view goes on reading it.) */
+bool iron_builder_is_pinned(const void *buf) { return addr_is_pinned(buf, 0); }
+
+/* ── The pin of a view (iron_runtime.h, #2963) ───────────────────────────── */
+_Atomic uint64_t iron_view_pin_count;
+
+void iron_view_pin(int64_t *slot, const void *ptr, int64_t len, size_t size) {
+    if (!ptr || len <= 0) {
+        *slot = 0;
+        return;
+    }
+    *slot = (int64_t)(intptr_t)ptr;
+    addr_pin_to(ptr, (const char *)ptr + (size_t)len * size, 4);
+    atomic_fetch_add_explicit(&iron_view_pin_count, 1, memory_order_relaxed);
+}
+
+void iron_view_unpin(int64_t *slot) {
+    const void *ptr = (const void *)(intptr_t)*slot;
+    if (!ptr) return;
+    *slot = 0;
+    atomic_fetch_sub_explicit(&iron_view_pin_count, 1, memory_order_relaxed);
+    addr_unpin(ptr, 4);
+}
+
+bool iron_view_is_pinned(const void *buf) {
+    return atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed) && addr_is_pinned(buf, 4);
+}
+
+void iron_view_range_check(const void *from, size_t bytes) {
+    bool pinned = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !pinned; i++)
+        pinned = s_pins[i].kind == 4 && (uintptr_t)s_pins[i].buf < (uintptr_t)from + bytes &&
+                 (uintptr_t)s_pins[i].end > (uintptr_t)from;
+    pin_unlock();
+    if (pinned) iron_view_pinned_panic();
+}
+
+/* The bytes of a block of the allocator from its start. Where the platform
+ * does not say, only a view that starts with the block is found. */
+static size_t block_size(const void *block) {
+#if defined(_WIN32)
+    return _msize((void *)(uintptr_t)block);
+#elif defined(__APPLE__)
+    return malloc_size(block);
+#elif defined(__linux__) || defined(__EMSCRIPTEN__)
+    return malloc_usable_size((void *)(uintptr_t)block);
+#else
+    (void)block;
+    return 1;
+#endif
+}
+
+void iron_view_free_check(const void *block) {
+    if (!block) return;
+    size_t size = block_size(block);
+    bool pinned = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !pinned; i++)
+        pinned = s_pins[i].kind == 4 && (uintptr_t)s_pins[i].buf - (uintptr_t)block < size;
+    pin_unlock();
+    if (pinned) iron_view_pinned_panic();
 }
 
 /* The buffer `p` of a list is about to be given to its allocator to grow.
@@ -567,7 +646,7 @@ void *iron_list_grow_slow(void *p, size_t old_bytes, size_t bytes, size_t align,
         if (held) iron_list_grow_end(p, q);
         return q;
     }
-    if (addr_is_pinned(p, 0)) iron_list_pinned_panic(p);
+    if (iron_list_is_pinned_hard(p)) iron_list_pinned_panic(p);
     bool packed = stored && align == IRON_LIST_PACKED;
     void *q = (align > 16 && !packed) ? iron_mem_alloc_aligned(bytes, align) : iron_mem_alloc(bytes);
     if (!q) return NULL;
@@ -590,7 +669,8 @@ void *iron_list_grow_slow(void *p, size_t old_bytes, size_t bytes, size_t align,
 
 /* IRON_LIST_HANDOUT_CHECK, when something is pinned. */
 void iron_list_handout_slow(const void *buf, const void *place, size_t size, const char *op) {
-    if (addr_is_pinned(buf, 0)) iron_list_pinned_panic(buf);
+    if (iron_list_is_pinned_hard(buf)) iron_list_pinned_panic(buf);
+    IRON_VIEW_RANGE_CHECK(place, size);
     if (iron_list_is_grow_pinned(buf) && iron_match_held_in(place, size))
         iron_element_held_panic(op);
 }
