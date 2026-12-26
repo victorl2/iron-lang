@@ -15627,6 +15627,35 @@ of a global is an error of every build, as for the view it is. A change
 of an element is kept for the round, and a view of an array of fixed
 size has no buffer to leave: those stay with the checker.
 
+**Everything the callee holds is told** (#2996). A function that loops
+over a view of a list of its receiver (`val v = self.xs.view(); for s in v
+{ more() }`) leaves two clashes: the loop holds `self.xs`, and so does the
+view. The call that gives `store` for `self` placed them in that order and
+stopped at the first, so the report was the loop's, which is one of the
+checker, and a default build read the buffer the list gave back. The same
+with a view beside the loop: `for s in self.xs { val b =
+self.xs[0].bytes(); swap_first(); ... b ... }`. Now a report of the
+checker does not end the comparison (`report_settled`): the clashes that
+are left are placed too, and one of a view a callee reaches makes the
+report an error of every build (`view_reported`). It holds for the clashes
+of a callee (`call_clashes`), of a function a callee calls with places
+(`value_fn_placed`) and of one that is given a view (`clash_given`), and
+wherever one event is compared with several holds (`report_ends`: the
+Effects of a callee, a function value nothing shows, a `drop` block, a
+statement of a lambda): `r.f()` under a view of a local whose address was
+taken and a view of a global told the first and lost the second. The
+view of a clash that the callee takes of the variable of its loop, and
+reads in that round (`Hold.kept`), does not raise the report: the round
+keeps or pins what it reads. The loop alone never does: over a list it is
+pinned, an element that is replaced is kept for the round, and a loop over
+a view that is left (`break`) before the view is read again reads nothing
+of it. No program is reported that the checker did not report.
+`tests/integration/view_loop_of_callee/matrix.py` (356 programs) is every
+shape that is held by every change, by how the place is reached and how
+the change is made. In the repository (7,659 `.iron` files under `tests/`
+and `examples/`, three modes, main at dfecd6d8) only the three new
+fixtures get another verdict, each in the default mode.
+
 **A `drop` or `copy` block** is reported once per function
 (`block_reported`). When that one report was made for a hold of the
 checker (a loop over another list), a later run of the block under a

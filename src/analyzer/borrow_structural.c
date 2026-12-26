@@ -6395,6 +6395,7 @@ static const Iron_Node *clash_argument(const Clash *k, const Iron_Node *call,
 }
 
 static bool view_in_round(const Hold *h, const Iron_Node *at);
+static bool report_ends(Structural *c, const Iron_Node *at, bool told, bool *met);
 
 static void clash_hold_as(const Clash *k, Hold *h) {
     h->kind = k->kind;
@@ -6812,12 +6813,35 @@ static ViolationDoor view_door(Structural *c, const Hold *h, const Iron_Node *at
 static bool view_reported(Structural *c, const Iron_Node *at, const Hold *h) {
     if (c->collect) return true;
     if (hmgeti(c->reported, at) >= 0) {
-        if (view_every_build(c, h, at))
+        /* (The view of a clash that its function takes of the variable of a
+         * loop and reads in that round is left to the keep of the round, as
+         * one that is taken here is: view_in_round.) */
+        if (!(h->kept && !h->origin) && view_every_build(c, h, at)) {
             iron_borrow_violation_promote(c->fn, IRON_ERR_BORROW_STRUCTURAL, at->span);
+            hmput(c->reported, at, 2);
+        }
         return true;
     }
-    hmput(c->reported, at, 1);
+    hmput(c->reported, at, view_every_build(c, h, at) ? 2 : 1);
     return false;
+}
+
+/* Is the report that was made at `at` one that nothing can add to? One of
+ * the checker is made an error of every build by any other hold that is a
+ * view a callee reaches (view_reported): what the event does is compared
+ * with the holds that are left (#2996). */
+static bool report_settled(Structural *c, const Iron_Node *at) {
+    if (c->collect) return true;
+    ptrdiff_t told = hmgeti(c->reported, at);
+    return told >= 0 && c->reported[told].value > 1;
+}
+
+/* One hold was compared with what the event `at` does, and `told` says
+ * whether that made a report (`met` remembers one). Is the event done? */
+static bool report_ends(Structural *c, const Iron_Node *at, bool told, bool *met) {
+    if (!told) return false;
+    *met = true;
+    return report_settled(c, at);
 }
 
 #define UNKNOWN_HINT \
@@ -6952,13 +6976,15 @@ static bool unknown_run(Structural *c, const Iron_Node *n, const Hold *own, int 
     for (int k = held - 1; !view && k >= c->barrier; k--) view = c->holds[k].kind == HOLD_VIEW;
     if (!view || !(runs_unknown(c, n) || later_runs_given(c, n))) return false;
     const Iron_Node *callee = is_call_node(n) ? target_of(c->summaries, n) : NULL;
+    bool met = false;
     for (int k = held - 1 + own_count; k >= 0; k--) {
         bool mine = k >= held;
         if (!mine && k < c->barrier) break;
         const Hold *h = mine ? &own[k - held] : &c->holds[k];
-        if (unknown_held(c, n, callee, h, h->span, c->decl, false)) return true;
+        if (report_ends(c, n, unknown_held(c, n, callee, h, h->span, c->decl, false), &met))
+            return true;
     }
-    return false;
+    return met;
 }
 
 /* The place `path[0..depth)` under a view parameter, when the parameter is
@@ -7051,6 +7077,7 @@ static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *f
                         const Clash *k, const Hold *h) {
     bool handed = c->collect;
     const Clash *theirs = clashes_of(fn);
+    bool met = false;   /* as in call_clashes(), #2996 */
     for (int i = 0; i < (int)arrlen(theirs); i++) {
         const Clash *kf = &theirs[i];
         if (kf->given || kf->calls) continue;
@@ -7058,7 +7085,8 @@ static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *f
             /* It reads the view after it ran a function value. */
             Hold under;
             if (hold_under_view(kf, h, &under) &&
-                unknown_held(c, call, fn, &under, kf->span, kf->holder, true))
+                report_ends(c, call, unknown_held(c, call, fn, &under, kf->span, kf->holder, true),
+                            &met))
                 return true;
             continue;
         }
@@ -7074,7 +7102,8 @@ static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *f
             if (!effect_hits(&kf->change, &place, table, &held)) continue;
             if (c->collect) continue;
             report_clash(c, call, fn, kf, &held);
-            return true;
+            if (report_ends(c, call, true, &met)) return true;
+            continue;
         }
         Effect hold, change;
         if (!handed || !held_effect(&held, c->decl, &hold) ||
@@ -7094,7 +7123,7 @@ static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *f
         clash_add(c, &hold, &held, kf->span, kf->holder, &change);
         c->clash_later = false;
     }
-    return false;
+    return met;
 }
 
 /* The function `fn`, named where it is given, runs while the view `h` is
@@ -7601,9 +7630,14 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
             held = c->holds[k].kind == HOLD_VIEW;
         if (!held || !gives_by_value(callee)) return false;
     }
-    if (stage_placed(c, call, callee)) return true;
     const Clash *theirs = clashes_of(callee);
     int count = (int)arrlen(theirs);
+    /* A clash that was reported to the checker is not the last one that is
+     * asked: `for s in v` with `v` a view of a list of the receiver is a
+     * loop over that list and then a view of it, and only the second is an
+     * error of every build (report_settled, #2996). */
+    bool met = false;
+    if (report_ends(c, call, stage_placed(c, call, callee), &met)) return true;
     /* (What the callee holds itself first, then what a function it is
      * given does: the report that names the callee is the plainer one.) */
     for (int i = 0; i < 2 * count; i++) {
@@ -7614,36 +7648,40 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
             Place place;
             bool table;
             if (effect_place(&k->change, call, callee, &place, &table) &&
-                value_change_met(c, call, NULL, NULL, true, &k->change, &place, table))
+                report_ends(c, call, value_change_met(c, call, NULL, NULL, true, &k->change, &place,
+                                                      table), &met))
                 return true;
             continue;
         }
         if (k->calls) {
-            if (calls_placed(c, call, callee, k)) return true;
+            if (report_ends(c, call, calls_placed(c, call, callee, k), &met))
+                return true;
             continue;
         }
         if (!any) continue;
         if (k->given) {
-            if (!c->view_pass && given_placed(c, call, callee, k)) return true;
+            if (!c->view_pass && report_ends(c, call, given_placed(c, call, callee, k), &met))
+                return true;
             continue;
         }
         if (!c->view_pass) {
-            if (clash_hold(k, call, callee, &h)) {
-                if (clash_placed(c, call, callee, k, &h)) return true;
-            } else if (k->runs == RUNS_UNKNOWN && unknown_behind_handle(c, call, callee, k)) {
-                return true;
-            } else if (k->runs && k->runs != RUNS_UNKNOWN && !k->gives &&
-                       runs_on_temporary(c, call, callee, k)) {
-                return true;
-            }
+            bool told = false;
+            if (clash_hold(k, call, callee, &h))
+                told = clash_placed(c, call, callee, k, &h);
+            else if (k->runs == RUNS_UNKNOWN && unknown_behind_handle(c, call, callee, k))
+                told = true;
+            else if (k->runs && k->runs != RUNS_UNKNOWN && !k->gives)
+                told = runs_on_temporary(c, call, callee, k);
+            if (report_ends(c, call, told, &met)) return true;
             continue;
         }
         const Hold *may_be = views_given_for(c, clash_root_argument(k, call, callee));
         for (int g = 0; g < (int)arrlen(may_be); g++)
-            if (hold_under_view(k, &may_be[g], &h) && clash_placed(c, call, callee, k, &h))
+            if (hold_under_view(k, &may_be[g], &h) &&
+                report_ends(c, call, clash_placed(c, call, callee, k, &h), &met))
                 return true;
     }
-    return false;
+    return met;
 }
 
 /* ── A function given to a function value (#2570) ────────────────────────── */
@@ -8638,6 +8676,7 @@ static bool given_meets(Structural *c, const Iron_Node *call, HolderKind kind, i
     int count, recv;
     decl_params(fn, &params, &count, &recv, &body);
     if (!body) return false;
+    bool met = false;
     const Clash *theirs = clashes_of(fn);
     for (int i = 0; i < (int)arrlen(theirs); i++) {
         const Clash *kf = &theirs[i];
@@ -8661,8 +8700,9 @@ static bool given_meets(Structural *c, const Iron_Node *call, HolderKind kind, i
                 on.via = fn;
                 on.via_given = true;
                 on.beside_view = kf->gives != 0;
-                if (given_meets(c, call, HOLDER_STAGE, -1, NULL, &on, kf->given_at, kf->span,
-                                kf->holder, depth + 1))
+                if (report_ends(c, call,
+                                given_meets(c, call, HOLDER_STAGE, -1, NULL, &on, kf->given_at,
+                                            kf->span, kf->holder, depth + 1), &met))
                     return true;
                 continue;
             }
@@ -8685,8 +8725,9 @@ static bool given_meets(Structural *c, const Iron_Node *call, HolderKind kind, i
                 }
                 on.via = fn;
                 on.via_given = true;
-                if (given_meets(c, call, HOLDER_UNKNOWN, -1, NULL, &on, kf->given_at, kf->span,
-                                kf->holder, depth + 1))
+                if (report_ends(c, call,
+                                given_meets(c, call, HOLDER_UNKNOWN, -1, NULL, &on, kf->given_at,
+                                            kf->span, kf->holder, depth + 1), &met))
                     return true;
                 continue;
             }
@@ -8716,8 +8757,8 @@ static bool given_meets(Structural *c, const Iron_Node *call, HolderKind kind, i
             }
             HolderKind hk = g->kind == GIVEN_FN ? HOLDER_FN
                           : g->kind == GIVEN_PARAM ? HOLDER_PARAM : HOLDER_UNKNOWN;
-            if (given_meets(c, call, hk, g->param, g->fn, &next, kf->given_at, kf->span,
-                            kf->holder, depth + 1))
+            if (report_ends(c, call, given_meets(c, call, hk, g->param, g->fn, &next, kf->given_at,
+                                                 kf->span, kf->holder, depth + 1), &met))
                 return true;
             continue;
         }
@@ -8735,9 +8776,9 @@ static bool given_meets(Structural *c, const Iron_Node *call, HolderKind kind, i
         h.view_of = kf->view_of;
         h.owns = kf->owns;
         clash_hold_as(kf, &h);
-        if (given_meets_hold(c, call, fn, kf, g, &h)) return true;
+        if (report_ends(c, call, given_meets_hold(c, call, fn, kf, g, &h), &met)) return true;
     }
-    return false;
+    return met;
 }
 
 /* ── A handle given beside the function (#2645) ──────────────────────────── */
@@ -8880,12 +8921,14 @@ static bool given_meets_beside(Structural *c, const Iron_Node *call, HolderKind 
     int count, recv;
     decl_params(fn, &params, &count, &recv, &body);
     if (!body) return false;
+    bool met = false;
     const Clash *theirs = clashes_of(fn);
     for (int i = 0; i < (int)arrlen(theirs); i++) {
         const Clash *kf = &theirs[i];
         if (kf->calls || kf->given_with) continue;
         if (kf->given) {
-            if (giver_meets(c, call, fn, recv, kf, g, at, beside_at, beside, made, depth))
+            if (report_ends(c, call, giver_meets(c, call, fn, recv, kf, g, at, beside_at, beside,
+                                                 made, depth), &met))
                 return true;
             continue;
         }
@@ -8900,9 +8943,9 @@ static bool given_meets_beside(Structural *c, const Iron_Node *call, HolderKind 
         h.view_of = kf->view_of;
         h.owns = kf->owns;
         clash_hold_as(kf, &h);
-        if (given_meets_hold(c, call, fn, kf, g, &h)) return true;
+        if (report_ends(c, call, given_meets_hold(c, call, fn, kf, g, &h), &met)) return true;
     }
-    return false;
+    return met;
 }
 
 /* What `arg`, given for the function a clash hands on, is in the function
@@ -9039,11 +9082,12 @@ static bool given_placed(Structural *c, const Iron_Node *call, const Iron_Node *
             return false;
         }
     }
-    bool reported = false;
+    bool met = false, reported = false;
     for (int i = 0; !reported && i < (int)arrlen(given); i++) {
         if (!has_beside) {
-            reported = given_meets(c, call, kind, param, fn, &given[i], k->given_at, k->span,
-                                   k->holder, 0);
+            reported = report_ends(c, call,
+                                   given_meets(c, call, kind, param, fn, &given[i], k->given_at,
+                                               k->span, k->holder, 0), &met);
             continue;
         }
         Given *gb = &given[i];
@@ -9056,11 +9100,13 @@ static bool given_placed(Structural *c, const Iron_Node *call, const Iron_Node *
             gb->local = true;
             gb->named = false;
         }
-        reported = given_meets_beside(c, call, kind, param, fn, gb, k->given_at, k->beside,
-                                      &beside, made, k->span, k->holder, 0);
+        reported = report_ends(c, call,
+                               given_meets_beside(c, call, kind, param, fn, gb, k->given_at,
+                                                  k->beside, &beside, made, k->span, k->holder, 0),
+                               &met);
     }
     arrfree(given);
-    return reported;
+    return met;
 }
 
 /* A call of a function value that is given functions: each is given to
@@ -9074,13 +9120,14 @@ static void value_call_gives(Structural *c, const Iron_Node *call) {
     int param = call->kind == IRON_NODE_CALL
                     ? fn_param_index(c->decl, ((const Iron_CallExpr *)call)->callee) : -1;
     if (param >= 0) kind = HOLDER_PARAM;
-    bool reported = false;
+    bool met = false, reported = false;
     for (int i = 0; !reported && i < arg_count; i++) {
         Given *given = NULL;
         givens_of(c, args[i], &given);
         for (int g = 0; !reported && g < (int)arrlen(given); g++)
-            reported = given_meets(c, call, kind, param, NULL, &given[g], i + 1, call->span,
-                                   c->decl, 0);
+            reported = report_ends(c, call,
+                                   given_meets(c, call, kind, param, NULL, &given[g], i + 1,
+                                               call->span, c->decl, 0), &met);
         arrfree(given);
     }
     /* And beside each handle the call gives: the function behind the value
@@ -9098,8 +9145,10 @@ static void value_call_gives(Structural *c, const Iron_Node *call) {
             givens_beside(c, args[i], &beside, &given);
             for (int g = 0; !reported && g < (int)arrlen(given); g++) {
                 given[g].beside = &beside;
-                reported = given_meets_beside(c, call, kind, param, NULL, &given[g], i + 1, j + 1,
-                                              &beside, false, call->span, c->decl, 0);
+                reported = report_ends(c, call,
+                                       given_meets_beside(c, call, kind, param, NULL, &given[g],
+                                                          i + 1, j + 1, &beside, false, call->span,
+                                                          c->decl, 0), &met);
             }
             arrfree(given);
         }
@@ -9127,7 +9176,7 @@ static void stage_gives(Structural *c, const Iron_Node *call) {
     int arg_count;
     const Iron_Node *receiver = NULL;
     call_args(call, &receiver, &args, &arg_count);
-    bool reported = false, view = false;
+    bool met = false, reported = false, view = false;
     for (int i = 0; i < arg_count; i++) view = view || (args[i] && is_view(expr_type(args[i])));
     for (int i = 0; !reported && i < arg_count; i++) {
         const Iron_Node *a = args[i];
@@ -9136,8 +9185,9 @@ static void stage_gives(Structural *c, const Iron_Node *call) {
         givens_of(c, a, &given);
         for (int g = 0; g < (int)arrlen(given); g++) given[g].beside_view = view;
         for (int g = 0; !reported && g < (int)arrlen(given); g++)
-            reported = given_meets(c, call, HOLDER_STAGE, -1, NULL, &given[g], i + 1, call->span,
-                                   c->decl, 0);
+            reported = report_ends(c, call,
+                                   given_meets(c, call, HOLDER_STAGE, -1, NULL, &given[g], i + 1,
+                                               call->span, c->decl, 0), &met);
         arrfree(given);
     }
 }
@@ -10551,6 +10601,7 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, cons
         return;
     }
     note_clashes(c, place, how, table, at->span, NULL, 0);
+    bool met = false;
     for (int i = (int)arrlen(c->holds) - 1; i >= c->barrier; i--) {
         const Hold *h = &c->holds[i];
         /* The loop's own body, and no lambda in between: nothing else
@@ -10565,11 +10616,13 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, cons
         if (h->kind == HOLD_VIEW) {
             if (!view_hit(how, place, table, h)) continue;
             report_view_change(c, at, h, place, how);
-            return;
+            if (report_ends(c, at, true, &met)) return;
+            continue;
         }
         if (element_change(place, replaced, how->owned, h)) {
             report_element(c, at, h, place, replaced, table, how->builder, own_body);
-            return;
+            if (report_ends(c, at, true, &met)) return;
+            continue;
         }
         if (how->inside || h->elements_only) continue;
         if (h->fixed) {
@@ -10582,7 +10635,8 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, cons
             bool same = !replaced && shrinks && !table && same_place(place, &h->place);
             bool outer = !replaced && shrinks && !table && holds_element_to(place, &h->place);
             if (!(replaced ? is_prefix(place, &h->place) : same || outer)) continue;
-            if (c->collect || hmgeti(c->reported, at) >= 0) return;
+            if (c->collect) return;
+            if (hmgeti(c->reported, at) >= 0) continue;
             hmput(c->reported, at, 1);
             if (already_e0370(c, at)) return;
             char name[160], msg[320];
@@ -10607,12 +10661,14 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, cons
                 iron_borrow_violation_labeled(c->fn, c->arena, c->diags,
                                               IRON_ERR_BORROW_STRUCTURAL, at->span, msg, NULL,
                                               h->span, ELEMENT_LABEL, ELEMENT_HINT);
-            return;
+            if (report_ends(c, at, true, &met)) return;
+            continue;
         }
         /* A list that loses an element ends the lists inside it. */
         if (!replaced && shrinks && !table && holds_element_to(place, &h->place)) {
             report(c, at, h, "remove an element on the way to");
-            return;
+            if (report_ends(c, at, true, &met)) return;
+            continue;
         }
         if (replaced ? !is_prefix(place, &h->place) : !same_place(place, &h->place)) continue;
         if (!replaced && h->is_table != table) continue;
@@ -10621,7 +10677,8 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, cons
             place->written == h->place.written && c->lambda_depth == h->lambda_depth)
             continue;
         report(c, at, h, what);
-        return;
+        if (report_ends(c, at, true, &met)) return;
+        continue;
     }
 }
 
@@ -11729,6 +11786,7 @@ static bool value_change_met(Structural *c, const Iron_Node *call, const Iron_No
         c->views_only = false;
     }
     int held = (int)arrlen(c->holds);
+    bool met = false;
     for (int v = held - 1 + c->call_own_count; v >= 0; v--) {
         bool mine = v >= held;
         if (!mine && v < c->barrier) break;
@@ -11736,9 +11794,9 @@ static bool value_change_met(Structural *c, const Iron_Node *call, const Iron_No
         if (h->kind != HOLD_VIEW || !view_hit(e, place, table, h)) continue;
         if (fn) report_value_change(c, call, fn, via, direct, e, h, place);
         else report_call(c, call, target_of(c->summaries, call), e, h, place);
-        return true;
+        if (report_ends(c, call, true, &met)) return true;
     }
-    return false;
+    return met;
 }
 
 /* The function `fn`, which `via` calls with `av`, holds `hold` (its clash
@@ -11978,6 +12036,7 @@ static bool value_fn_changes(Structural *c, const Iron_Node *call, const Iron_No
                              const Iron_Node *via, int recv, const Av *av, int n, bool direct) {
     const Effect *own_effects = effects_of(fn), *routed = routed_of(fn);
     int own_count = (int)arrlen(own_effects);
+    bool met = false;
     for (int i = 0; i < own_count + (int)arrlen(routed); i++) {
         const Effect *e = i < own_count ? &own_effects[i] : &routed[i - own_count];
         Place place;
@@ -11993,14 +12052,16 @@ static bool value_fn_changes(Structural *c, const Iron_Node *call, const Iron_No
                     !iron_type_equals(h->elem, e->elem))
                     continue;
                 report_call(c, call, fn, e, h, NULL);
-                return true;
+                if (report_ends(c, call, true, &met)) return true;
             }
             continue;
         }
         if (!av_effect_place(e, recv, av, n, NULL, true, &place, &table)) continue;
-        if (value_change_met(c, call, fn, via, direct, e, &place, table)) return true;
+        if (report_ends(c, call, value_change_met(c, call, fn, via, direct, e, &place, table),
+                        &met))
+            return true;
     }
-    return false;
+    return met;
 }
 
 /* The clashes of `fn`, which is not called here by its name: `via` calls
@@ -12014,18 +12075,21 @@ static bool value_fn_placed(Structural *c, const Iron_Node *call, const Iron_Nod
     decl_params(fn, &params, &count, &recv, &body);
     if (!body || count - recv != n) return false;
     const Clash *theirs = clashes_of(fn);
+    bool met = false;   /* as in call_clashes(), #2996 */
     for (int i = 0; i < (int)arrlen(theirs); i++) {
         const Clash *kf = &theirs[i];
         if (kf->changed) {
             Place place;
             bool table;
             if (av_effect_place(&kf->change, recv, av, n, NULL, true, &place, &table) &&
-                value_change_met(c, call, fn, via, depth == 1, &kf->change, &place, table))
+                report_ends(c, call, value_change_met(c, call, fn, via, depth == 1, &kf->change,
+                                                      &place, table), &met))
                 return true;
             continue;
         }
         if (kf->calls) {
-            if (call_record_meets(c, call, fn, kf, av, n, NULL, depth)) return true;
+            if (report_ends(c, call, call_record_meets(c, call, fn, kf, av, n, NULL, depth), &met))
+                return true;
             continue;
         }
         /* (One that gives something to a function it is given: #2570,
@@ -12036,7 +12100,9 @@ static bool value_fn_placed(Structural *c, const Iron_Node *call, const Iron_Nod
         if (kf->runs && kf->runs != RUNS_UNKNOWN) {
             /* It reads a view after it ran a function it was given, which
              * the arguments name here. */
-            if (value_runs_placed(c, call, fn, kf, recv, av, n, NULL, &h, depth)) return true;
+            if (report_ends(c, call,
+                            value_runs_placed(c, call, fn, kf, recv, av, n, NULL, &h, depth), &met))
+                return true;
             continue;
         }
         if (kf->runs == RUNS_UNKNOWN) {
@@ -12044,7 +12110,7 @@ static bool value_fn_placed(Structural *c, const Iron_Node *call, const Iron_Nod
             c->given_to = via;
             bool told = unknown_held(c, call, fn, &h, kf->span, kf->holder, true);
             c->given_to = was;
-            if (told) return true;
+            if (report_ends(c, call, told, &met)) return true;
             continue;
         }
         Place changed_place;
@@ -12055,7 +12121,8 @@ static bool value_fn_placed(Structural *c, const Iron_Node *call, const Iron_Nod
         if (one_root(&changed_place, &h)) {
             if (!effect_hits(&kf->change, &changed_place, table, &h) || c->collect) continue;
             report_value_clash(c, call, fn, via, depth == 1, kf, &h, &changed_place);
-            return true;
+            if (report_ends(c, call, true, &met)) return true;
+            continue;
         }
         if (!c->collect || c->later > 0) continue;
         Effect hold, change;
@@ -12074,7 +12141,7 @@ static bool value_fn_placed(Structural *c, const Iron_Node *call, const Iron_Nod
         change.cause = kf->change.cause;
         clash_add(c, &hold, &h, kf->span, kf->holder, &change);
     }
-    return value_fn_changes(c, call, fn, via, recv, av, n, depth == 1);
+    return value_fn_changes(c, call, fn, via, recv, av, n, depth == 1) || met;
 }
 
 /* The record `k` of `owner`, whose parameters are `av` here: `owner` calls
@@ -12697,6 +12764,7 @@ static bool routed_changes(Structural *c, const Iron_Node *call, const Iron_Node
     const Effect *routed = routed_of(callee);
     for (int i = 0; !view && i < (int)arrlen(routed); i++) view = routed[i].viewed;
     if (!view) return false;
+    bool met = false;
     for (int i = 0; i < (int)arrlen(routed); i++) {
         const Effect *e = &routed[i];
         Place place;
@@ -12713,7 +12781,7 @@ static bool routed_changes(Structural *c, const Iron_Node *call, const Iron_Node
                 const Hold *h = mine ? &own[k - held] : &c->holds[k];
                 if (!effect_hits(e, &place, table, h)) continue;
                 report_call(c, call, callee, e, h, &place);
-                return true;
+                if (report_ends(c, call, true, &met)) return true;
             }
             continue;
         }
@@ -12726,7 +12794,7 @@ static bool routed_changes(Structural *c, const Iron_Node *call, const Iron_Node
                     !iron_type_equals(h->elem, e->elem))
                     continue;
                 report_call(c, call, callee, e, h, NULL);
-                return true;
+                if (report_ends(c, call, true, &met)) return true;
             }
             continue;
         }
@@ -12746,10 +12814,10 @@ static bool routed_changes(Structural *c, const Iron_Node *call, const Iron_Node
                                      : !round_held(c, h, call) || !effect_hits(e, &place, table, h))
                 continue;
             report_call(c, call, callee, e, h, &place);
-            return true;
+            if (report_ends(c, call, true, &met)) return true;
         }
     }
-    return false;
+    return met;
 }
 
 /* What a called function does to a list it can reach: its body, and the
@@ -12770,9 +12838,11 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
     bool clashed = call_clashes(c, call, callee);
     c->call_own = NULL;
     c->call_own_count = 0;
-    if (clashed) return true;
-    if ((int)arrlen(c->holds) <= c->barrier && own_count == 0) return false;
-    if (routed_changes(c, call, callee, false, own, own_count)) return true;
+    bool met = false;
+    if (report_ends(c, call, clashed, &met)) return true;
+    if ((int)arrlen(c->holds) <= c->barrier && own_count == 0) return met;
+    if (report_ends(c, call, routed_changes(c, call, callee, false, own, own_count), &met))
+        return true;
     const Effect *effects = effects_of(callee);
     for (int i = 0; c->collect && i < (int)arrlen(effects); i++) {
         Place place;
@@ -12787,12 +12857,12 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
         for (int k = 0; k < own_count; k++)
             if (effect_hits(&effects[i], &place, table, &own[k])) {
                 report_call(c, call, callee, &effects[i], &own[k], &place);
-                return true;
+                if (report_ends(c, call, true, &met)) return true;
             }
         for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--)
             if (effect_hits(&effects[i], &place, table, &c->holds[k])) {
                 report_call(c, call, callee, &effects[i], &c->holds[k], &place);
-                return true;
+                if (report_ends(c, call, true, &met)) return true;
             }
     }
     /* What it changes under a receiver or an argument that is behind a
@@ -12812,7 +12882,7 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
             const Hold *h = mine ? &own[k - (int)arrlen(c->holds)] : &c->holds[k];
             if (h->kind != HOLD_VIEW || !view_hit(&effects[i], &place, table, h)) continue;
             report_call(c, call, callee, &effects[i], h, &place);
-            return true;
+            if (report_ends(c, call, true, &met)) return true;
         }
     }
     /* A list behind an `rc` handle may be reached through another handle
@@ -12827,10 +12897,10 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
                 !iron_type_equals(h->elem, effects[i].elem))
                 continue;
             report_call(c, call, callee, &effects[i], h, NULL);
-            return true;
+            if (report_ends(c, call, true, &met)) return true;
         }
     }
-    return false;
+    return met;
 }
 
 /* An expression under a hold: the `drop` and `copy` blocks its value may
@@ -12840,18 +12910,17 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
 static void block_changes(Structural *c, const Iron_Node *n) {
     const Iron_Node **blocks = NULL;
     iron_borrow_blocks_at(n, c->read_in_place, &blocks);
+    bool met = false;
     for (int b = 0; b < (int)arrlen(blocks); b++) {
         if (blocks[b] == c->decl || !effect_decl(blocks[b])) continue;
         /* A block that runs a function value read out of storage. */
         if (iron_borrow_operand_function_runs_unknown(c->summaries, blocks[b])) {
-            bool told = false;
-            for (int k = (int)arrlen(c->holds) - 1; !told && k >= c->barrier; k--)
-                told = unknown_held(c, n, blocks[b], &c->holds[k], c->holds[k].span, c->decl,
-                                    false);
-            if (told) {
-                arrfree(blocks);
-                return;
-            }
+            for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--)
+                if (report_ends(c, n, unknown_held(c, n, blocks[b], &c->holds[k], c->holds[k].span,
+                                                   c->decl, false), &met)) {
+                    arrfree(blocks);
+                    return;
+                }
         }
         /* What the block changes, and for a view that is held what it
          * changes through an interface (routed_of). */
@@ -12915,6 +12984,7 @@ static void block_changes(Structural *c, const Iron_Node *n) {
                 }
                 if (hit) {
                     report_block(c, n, blocks[b], e, h);
+                    if (!report_ends(c, n, true, &met)) continue;
                     arrfree(blocks);
                     return;
                 }
@@ -13059,6 +13129,7 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
     call_args(call, &given_receiver, &given_args, &given_count);
     const Iron_Node *fn = function_value(given_args[i]);
     if (!fn || fn->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)fn)->body) return;
+    bool met = false;
     if (!param_called(c->summaries, decl, first + i)) {
         /* The callee hands it to a function value, which may run it: the
          * views that are held are compared with what it changes (#2376). */
@@ -13068,7 +13139,9 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
             bool mine = k >= held_count;
             if (!mine && k < c->barrier) break;
             Hold h = mine ? own[k - held_count] : c->holds[k];
-            if (h.kind == HOLD_VIEW && function_changes_held(c, call, fn, NULL, &h, h.span, c->decl, NULL, 0))
+            if (h.kind == HOLD_VIEW &&
+                report_ends(c, call, function_changes_held(c, call, fn, NULL, &h, h.span, c->decl,
+                                                           NULL, 0), &met))
                 return;
         }
         return;
@@ -13081,7 +13154,10 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
     own = held;
     own_count = (int)arrlen(held);
     if ((int)arrlen(c->holds) <= c->barrier && own_count == 0) { arrfree(held); return; }
-    if (routed_changes(c, call, fn, true, own, own_count)) { arrfree(held); return; }
+    if (report_ends(c, call, routed_changes(c, call, fn, true, own, own_count), &met)) {
+        arrfree(held);
+        return;
+    }
     const Effect *effects = effects_of(fn);
     for (int e = 0; e < (int)arrlen(effects); e++) {
         Place place;
@@ -13093,12 +13169,14 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
         for (int k = 0; k < own_count; k++)
             if (effect_hits(&effects[e], &place, table, &own[k])) {
                 report_call(c, call, fn, &effects[e], &own[k], &place);
+                if (!report_ends(c, call, true, &met)) continue;
                 arrfree(held);
                 return;
             }
         for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--)
             if (effect_hits(&effects[e], &place, table, &c->holds[k])) {
                 report_call(c, call, fn, &effects[e], &c->holds[k], &place);
+                if (!report_ends(c, call, true, &met)) continue;
                 arrfree(held);
                 return;
             }
@@ -13123,6 +13201,7 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
             const Hold *h = mine ? &own[k - (int)arrlen(c->holds)] : &c->holds[k];
             if (h->kind != HOLD_VIEW || !view_hit(&behind, &place, table, h)) continue;
             report_call(c, call, fn, &behind, h, &place);
+            if (!report_ends(c, call, true, &met)) continue;
             arrfree(held);
             return;
         }
@@ -13138,6 +13217,7 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
                 !iron_type_equals(h->elem, effects[e].elem))
                 continue;
             report_call(c, call, fn, &effects[e], h, NULL);
+            if (!report_ends(c, call, true, &met)) continue;
             arrfree(held);
             return;
         }
@@ -14046,12 +14126,15 @@ static void start_call_read(Structural *c, Iron_Node *call) {
                 arrput(held, h);
             }
         }
-        bool reported = hmgeti(c->reported, (const Iron_Node *)call) >= 0;
+        /* (What was reported above is not asked again, unless a view that
+         * is held makes it an error of every build.) */
+        bool met = hmgeti(c->reported, (const Iron_Node *)call) >= 0;
+        bool reported = met && report_settled(c, call);
         /* A view given to a function value read out of storage, or beside
          * one: what it does before it reads the view is not known. (The
          * views live across the call were asked above, unknown_run.) */
         for (int k = live; !reported && k < (int)arrlen(held) && runs_unknown(c, call); k++)
-            reported = unknown_given(c, call, &held[k]);
+            reported = report_ends(c, call, unknown_given(c, call, &held[k]), &met);
         for (int i = 0; arrlen(held) > 0 && i < arg_count; i++) {
             const Iron_Node *a = args[i];
             const Iron_Type *at = a ? expr_type(a) : NULL;
@@ -14075,7 +14158,7 @@ static void start_call_read(Structural *c, Iron_Node *call) {
                 /* In a lambda that runs later no caller is asked. */
                 for (int k = live; c->later > c->asked_later && !reported && k < (int)arrlen(held);
                      k++)
-                    reported = unknown_given(c, call, &held[k]);
+                    reported = report_ends(c, call, unknown_given(c, call, &held[k]), &met);
                 /* What it changes the callers know (Clash.runs). */
                 for (int k = 0; c->collect && c->later == 0 && k < (int)arrlen(held); k++) {
                     Clash n;
@@ -14096,8 +14179,9 @@ static void start_call_read(Structural *c, Iron_Node *call) {
             if (!fn || fn->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)fn)->body)
                 continue;
             for (int k = 0; !reported && k < (int)arrlen(held); k++)
-                reported = function_changes_held(c, call, fn, NULL, &held[k], held[k].span, c->decl,
-                                                 NULL, 0);
+                reported = report_ends(c, call,
+                                       function_changes_held(c, call, fn, NULL, &held[k],
+                                                             held[k].span, c->decl, NULL, 0), &met);
             /* A list stage gives the function the view it was given: what
              * the function does while it holds its view parameter, it does
              * to that view (#2651). */
@@ -14109,7 +14193,8 @@ static void start_call_read(Structural *c, Iron_Node *call) {
                 memset(&gives, 0, sizeof(gives));
                 gives.gives = p + 1;
                 for (int k = live; !reported && k < (int)arrlen(held); k++)
-                    reported = clash_given(c, call, fn, &gives, &held[k]);
+                    reported = report_ends(c, call, clash_given(c, call, fn, &gives, &held[k]),
+                                           &met);
             }
         }
         arrfree(held);
@@ -14298,11 +14383,12 @@ static void changed_behind(Structural *c, const Iron_Node *at, const Place *plac
     c->views_only = true;
     note_clashes(c, place, how, table, at->span, NULL, 0);
     c->views_only = false;
+    bool met = false;
     for (int i = (int)arrlen(c->holds) - 1; i >= c->barrier; i--) {
         const Hold *h = &c->holds[i];
         if (h->kind != HOLD_VIEW || !view_hit(how, place, table, h)) continue;
         report_view_change(c, at, h, place, how);
-        return;
+        if (report_ends(c, at, true, &met)) return;
     }
 }
 
