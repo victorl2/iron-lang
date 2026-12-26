@@ -5795,6 +5795,16 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_in_lent_matrix PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_in_lent_matrix (OK|SKIPPED)")
+        # A view held across a call that runs a function value is pinned
+        # while it runs (#2963): what the view is of by what the function
+        # changes by how the holder comes to run it, each under valgrind.
+        # --all for the whole matrix, --release for a release build.
+        add_test(NAME test_view_value_pins_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_value_pins/matrix.py
+                $<TARGET_FILE:ironc> --jobs 4)
+        set_tests_properties(test_view_value_pins_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1200
+            PASS_REGULAR_EXPRESSION "0 failed|SKIPPED")
         # A view read after a function of a library changed what it is of: the
         # verdict against the library's stub is that with its source (#2966).
         add_test(NAME test_view_in_lent_stub

@@ -8321,7 +8321,8 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
         /* The keep of what a view of a part of a `for` variable points
          * into, and its end (#2505): a count and a pin, given back. */
         if (cname && !in->call.func_decl &&
-            (strcmp(cname, "$view_keep") == 0 || strcmp(cname, "$view_unkeep") == 0))
+            (strcmp(cname, "$view_keep") == 0 || strcmp(cname, "$view_unkeep") == 0 ||
+             strcmp(cname, "$view_pin") == 0 || strcmp(cname, "$view_unpin") == 0))
             return false;
         /* As for `$round_guard`, for the guard of a loop over an array of
          * fixed size or a bounded vector and of its rounds (#2398). */
@@ -10509,6 +10510,445 @@ void iron_lir_prune_view_keeps(IronLIR_Module *module) {
         }
         hmfree(dead);
     }
+    if (shared) iron_lir_shared_change_free(shared);
+}
+
+/* ── Views read after a call that may run a function value (#2963) ───────
+ * A view is a pointer and a length and pins nothing. A change of what it
+ * reads that the code shows is an error of every build where the callee
+ * reaches it without being given it (E0377, view_every_build in
+ * borrow_structural.c). What a function value changes is not shown, nor
+ * which function is behind one, so that is left to the checker, and a build
+ * without it read freed memory. Here each view that may be read after such
+ * a call is pinned while the call runs: `$view_pin(slot, view)` before it,
+ * `$view_unpin(slot)` after it (iron_view_pin). What moves or frees the
+ * bytes the view reads then stops the program.
+ *
+ * The calls:
+ *   - a call of a function value, unless it is a lambda written in this
+ *     function whose body changes nothing;
+ *   - a call that is given a function value, and one of a function that
+ *     makes such a call, itself or through what it calls;
+ *   - a call of an interface method, of a function of a library or of a
+ *     foreign function, whose body is not here (a native of the standard
+ *     library runs only what it is given);
+ *   - in a function that may be run by a function value (its name is used
+ *     as a value, it is a lambda, it is a method an interface may run, or
+ *     such a function calls it), every
+ *     instruction that may change a place that is not its own: the caller
+ *     that gives it a view, or the value it takes a view in, does not name
+ *     it, so nobody was told of the clash.
+ * None of them where the callee changes no place but its own
+ * (shared_change.h). A view held across anything else is not pinned: its
+ * change is shown to the checker. */
+typedef struct { char *key; int value; } ViewPinFuncs;
+#define VP_RUNS   1     /* may run a function value whose body is not known where it is called */
+#define VP_VALUE  2     /* may be run by a function value */
+#define VP_LIB    4     /* a function of a library: its body is not here */
+
+static bool view_pin_type_is_func(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && t->kind == IRON_TYPE_FUNC;
+}
+
+static Iron_Type *view_pin_value_type(IronLIR_Func *fn, IronLIR_ValueId v) {
+    if (v == IRON_LIR_VALUE_INVALID) return NULL;
+    if (v < (IronLIR_ValueId)arrlen(fn->value_table) && fn->value_table[v]) {
+        IronLIR_Instr *d = fn->value_table[v];
+        return d->kind == IRON_LIR_ALLOCA ? d->alloca.alloc_type : d->type;
+    }
+    return v >= 1 && v <= (IronLIR_ValueId)fn->param_count ? fn->params[v - 1].type : NULL;
+}
+
+/* The function a call runs, as far as the function `fn` shows it: its name,
+ * or the lambda that was made right here. */
+static const char *view_pin_callee(IronLIR_Func *fn, IronLIR_Instr *in, bool *lambda) {
+    const char *name = call_callee_name(fn, in);
+    *lambda = false;
+    if (name || in->call.func_decl) return name;
+    IronLIR_ValueId fp = in->call.func_ptr;
+    IronLIR_Instr *fd = fp != IRON_LIR_VALUE_INVALID && fp < (IronLIR_ValueId)arrlen(fn->value_table)
+                        ? fn->value_table[fp] : NULL;
+    if (!fd || fd->kind != IRON_LIR_MAKE_CLOSURE) return NULL;
+    *lambda = true;
+    return fd->make_closure.lifted_func_name;
+}
+
+/* May the call `in` run a function value (VP_RUNS)? */
+static bool view_pin_call_runs(IronLIR_Module *module, ViewPinFuncs *funcs,
+                               IronLIR_SharedChangeEntry *shared, IronLIR_Func *fn,
+                               IronLIR_Instr *in) {
+    bool lambda;
+    const char *name = view_pin_callee(fn, in, &lambda);
+    if (!name) return true;
+    if (name[0] == '$') return false;
+    for (int i = 0; i < in->call.arg_count; i++)
+        if (view_pin_type_is_func(view_pin_value_type(fn, in->call.args[i]))) return true;
+    ptrdiff_t at = shgeti(funcs, name);
+    if (at >= 0) return (funcs[at].value & VP_RUNS) != 0;
+    /* The runtime runs no code of the program but what it is given, and a
+     * built-in that changes nothing (`range`, and `assert`, which may end
+     * the program) runs none. */
+    return strcmp(name, "assert") != 0 && strncmp(name, "Iron_", 5) != 0 && strncmp(name, "iron_", 5) != 0 &&
+           iron_lir_instr_changes_shared(module, fn, in, shared, false);
+}
+
+static bool view_pin_mark(ViewPinFuncs *funcs, const char *name, int what) {
+    ptrdiff_t at = name ? shgeti(funcs, name) : -1;
+    if (at < 0 || (funcs[at].value & what) == what) return false;
+    funcs[at].value |= what;
+    return true;
+}
+
+/* Is `fn` a method of an object that implements an interface, or one the
+ * interface gives? A call through the interface runs it and does not name
+ * it. */
+static bool view_pin_of_implementor(IronLIR_Func *fn) {
+    const Iron_Type *t = fn->param_count > 0 ? fn->params[0].type : NULL;
+    if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+    return t && (t->kind == IRON_TYPE_INTERFACE ||
+                 (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->implements_count > 0));
+}
+
+static ViewPinFuncs *view_pin_functions(IronLIR_Module *module, IronLIR_SharedChangeEntry *shared) {
+    ViewPinFuncs *funcs = NULL;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (!fn->name) continue;
+        if (!fn->is_extern && fn->block_count > 0) shput(funcs, (char *)fn->name, 0);
+        /* A native of the library runs no function value but one it is
+         * given, except those of ml, which keep a function (the hook of a
+         * gradient) and run it in a later call. (An audio callback of
+         * raylib runs on a thread of its own and is `threadsafe`.) */
+        else if (fn->is_runtime_stub)
+            shput(funcs, (char *)fn->name, strncmp(fn->name, "mlnative_", 9) == 0 ? VP_RUNS : 0);
+        else if (fn->is_library_decl)
+            shput(funcs, (char *)fn->name, VP_RUNS | VP_LIB);
+    }
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0) continue;
+        if (view_pin_of_implementor(fn)) view_pin_mark(funcs, fn->name, VP_VALUE);
+        struct { IronLIR_ValueId key; bool value; } *called = NULL;
+        for (int bi = 0; bi < fn->block_count; bi++)
+            for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                if (in->kind == IRON_LIR_CALL && !in->call.func_decl)
+                    hmput(called, in->call.func_ptr, true);
+                if (in->kind == IRON_LIR_MAKE_CLOSURE)
+                    view_pin_mark(funcs, in->make_closure.lifted_func_name, VP_VALUE);
+            }
+        /* A name that is an operand of anything but its own call. */
+        for (int bi = 0; bi < fn->block_count; bi++)
+            for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                if (in->kind == IRON_LIR_FUNC_REF && hmgeti(called, in->id) < 0)
+                    view_pin_mark(funcs, in->func_ref.func_name, VP_VALUE);
+            }
+        hmfree(called);
+    }
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int fi = 0; fi < module->func_count; fi++) {
+            IronLIR_Func *fn = module->funcs[fi];
+            if (fn->is_extern || fn->block_count == 0) continue;
+            int mine = shget(funcs, fn->name);
+            for (int bi = 0; bi < fn->block_count; bi++)
+                for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                    IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                    if (in->kind != IRON_LIR_CALL) continue;
+                    if (!(mine & VP_RUNS) && view_pin_call_runs(module, funcs, shared, fn, in)) {
+                        mine |= VP_RUNS;
+                        shput(funcs, fn->name, mine);
+                        changed = true;
+                    }
+                    bool lambda;
+                    if ((mine & VP_VALUE) &&
+                        view_pin_mark(funcs, view_pin_callee(fn, in, &lambda), VP_VALUE))
+                        changed = true;
+                }
+        }
+    }
+    return funcs;
+}
+
+/* Whether a view that is read after `in` is pinned while `in` runs. */
+static bool view_pin_wanted(IronLIR_Module *module, ViewPinFuncs *funcs,
+                            IronLIR_SharedChangeEntry *shared, IronLIR_Func *fn, bool by_value,
+                            IronLIR_Instr *in) {
+    if (in->kind == IRON_LIR_CALL && view_pin_call_runs(module, funcs, shared, fn, in)) {
+        bool lambda;
+        const char *name = view_pin_callee(fn, in, &lambda);
+        /* A body that is here says what it changes; that it runs a
+         * function value it was given is one of those changes. */
+        if (name && shgeti(funcs, name) >= 0) return iron_lir_shared_change_lookup(shared, name);
+        if (!name) return true;
+        return iron_lir_instr_changes_shared(module, fn, in, shared, false);
+    }
+    switch ((int)in->kind) {
+    case IRON_LIR_CALL:
+    case IRON_LIR_STORE:
+    case IRON_LIR_SET_FIELD:
+    case IRON_LIR_SET_INDEX:
+    case IRON_LIR_PTR_STORE:
+    case IRON_LIR_RC_RELEASE:
+        return by_value && iron_lir_instr_changes_shared(module, fn, in, shared, true);
+    default:
+        return false;
+    }
+}
+
+/* The views of a function: a parameter, the value of an instruction, and a
+ * variable of view type (a slot), with the sets of those that may be read
+ * from the start of each block on. */
+typedef struct {
+    IronLIR_Func *fn;
+    struct { IronLIR_ValueId key; int value; } *index;
+    IronLIR_ValueId *views;          /* stb_ds */
+    bool            *slots;          /* stb_ds: the view is what a slot holds */
+    struct { IronLIR_BlockId key; int value; } *block_at;
+    uint64_t        *sets;           /* `words` for each block */
+    int              words;
+} ViewReads;
+
+static void view_reads_note(ViewReads *r, IronLIR_ValueId v, const Iron_Type *t, bool slot) {
+    if (v == IRON_LIR_VALUE_INVALID || !t || t->kind != IRON_TYPE_VIEW || hmgeti(r->index, v) >= 0)
+        return;
+    hmput(r->index, v, (int)arrlen(r->views));
+    arrput(r->views, v);
+    arrput(r->slots, slot);
+}
+
+static void view_reads_find(ViewReads *r, IronLIR_Func *fn) {
+    memset(r, 0, sizeof(*r));
+    r->fn = fn;
+    for (int p = 0; p < fn->param_count; p++)
+        if (!fn->param_is_var || !fn->param_is_var[p])
+            view_reads_note(r, (IronLIR_ValueId)(p + 1), fn->params[p].type, false);
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            bool slot = in->kind == IRON_LIR_ALLOCA;
+            view_reads_note(r, in->id, slot ? in->alloca.alloc_type : in->type, slot);
+        }
+}
+
+static void view_reads_free(ViewReads *r) {
+    hmfree(r->index);
+    arrfree(r->views);
+    arrfree(r->slots);
+    hmfree(r->block_at);
+    free(r->sets);
+}
+
+/* `live` holds what may be read after `in`; it is left with what may be
+ * read before it. `after` (not NULL) is given what may be read once `in`
+ * has run and has made its value or its store. */
+static void view_reads_step(ViewReads *r, IronLIR_Instr *in, uint64_t *live, uint64_t *after) {
+    IronLIR_BlockId to[2];
+    int ns = 0;
+    if (in->kind == IRON_LIR_JUMP) {
+        to[ns++] = in->jump.target;
+    } else if (in->kind == IRON_LIR_BRANCH) {
+        to[ns++] = in->branch.then_block;
+        to[ns++] = in->branch.else_block;
+    } else if (in->kind == IRON_LIR_SWITCH) {
+        to[ns++] = in->sw.default_block;
+    }
+    int cases = in->kind == IRON_LIR_SWITCH ? in->sw.case_count : 0;
+    for (int k = 0; k < ns + cases; k++) {
+        ptrdiff_t s = hmgeti(r->block_at, k < ns ? to[k] : in->sw.case_blocks[k - ns]);
+        for (int w = 0; s >= 0 && w < r->words; w++)
+            live[w] |= r->sets[(size_t)r->block_at[s].value * (size_t)r->words + (size_t)w];
+    }
+    /* A value is made once, and a store gives a slot another view: before
+     * either there is nothing to read. */
+    ptrdiff_t made = in->id != IRON_LIR_VALUE_INVALID ? hmgeti(r->index, in->id) : -1;
+    ptrdiff_t over = in->kind == IRON_LIR_STORE ? hmgeti(r->index, in->store.ptr) : -1;
+    if (over >= 0 && !r->slots[r->index[over].value]) over = -1;
+    /* The length of a view is a part of it, not of what it reads: a view of
+     * which nothing else is read later need not be pinned, and neither need
+     * the variable it is loaded from. */
+    bool reads = !(in->kind == IRON_LIR_GET_FIELD && in->field.field &&
+                   strcmp(in->field.field, "len") == 0 && hmgeti(r->index, in->field.object) >= 0) &&
+                 !(in->kind == IRON_LIR_LOAD && made >= 0 &&
+                   !((live[r->index[made].value / 64] >> (r->index[made].value % 64)) & 1));
+    if (made >= 0) live[r->index[made].value / 64] &= ~(1ull << (r->index[made].value % 64));
+    if (over >= 0) live[r->index[over].value / 64] &= ~(1ull << (r->index[over].value % 64));
+    if (after) memcpy(after, live, (size_t)r->words * sizeof(uint64_t));
+    if (!reads) return;
+    IronLIR_Operands ops = iron_lir_operands(in);
+    IronLIR_ValueId o;
+    while (iron_lir_next_operand(&ops, &o)) {
+        ptrdiff_t u = hmgeti(r->index, o);
+        if (u < 0 || u == over) continue;
+        live[r->index[u].value / 64] |= 1ull << (r->index[u].value % 64);
+    }
+}
+
+static void view_reads_solve(ViewReads *r) {
+    IronLIR_Func *fn = r->fn;
+    r->words = ((int)arrlen(r->views) + 63) / 64;
+    r->sets = calloc((size_t)fn->block_count * (size_t)r->words, sizeof(uint64_t));
+    uint64_t *live = calloc((size_t)r->words, sizeof(uint64_t));
+    if (!r->sets || !live) iron_oom_abort("lir_optimize.c:view_reads_solve");
+    for (int bi = 0; bi < fn->block_count; bi++) hmput(r->block_at, fn->blocks[bi]->id, bi);
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int bi = fn->block_count - 1; bi >= 0; bi--) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            memset(live, 0, (size_t)r->words * sizeof(uint64_t));
+            for (int ii = blk->instr_count - 1; ii >= 0; ii--)
+                view_reads_step(r, blk->instrs[ii], live, NULL);
+            for (int w = 0; w < r->words; w++) {
+                uint64_t *set = &r->sets[(size_t)bi * (size_t)r->words + (size_t)w];
+                if ((live[w] | *set) != *set) {
+                    *set |= live[w];
+                    changed = true;
+                }
+            }
+        }
+    }
+    free(live);
+}
+
+/* Is view `v` the value read out of a slot that is itself in `set`? One pin
+ * is enough. */
+static bool view_reads_of_slot(const ViewReads *r, int v, const uint64_t *set) {
+    IronLIR_ValueId id = r->views[v];
+    IronLIR_Instr *d = id < (IronLIR_ValueId)arrlen(r->fn->value_table) ? r->fn->value_table[id] : NULL;
+    if (r->slots[v] || !d || d->kind != IRON_LIR_LOAD) return false;
+    for (int s = 0; s < (int)arrlen(r->views); s++)
+        if (r->views[s] == d->load.ptr) return (set[s / 64] >> (s % 64)) & 1;
+    return false;
+}
+
+/* The views the call `in` may read more than once while it runs, in `set`
+ * beside those that are read after it: what a lambda written as an argument
+ * captured, which the callee may run again after a change (`forEach`), and
+ * a view given to a function of a library, whose body does not know that a
+ * function value runs it. A callee that is here pins what it was given
+ * itself. */
+static void view_reads_in_call(ViewReads *r, ViewPinFuncs *funcs, IronLIR_Instr *in,
+                               uint64_t *set) {
+    if (in->kind != IRON_LIR_CALL) return;
+    bool lambda;
+    const char *name = view_pin_callee(r->fn, in, &lambda);
+    ptrdiff_t at = name ? shgeti(funcs, name) : -1;
+    bool library = at >= 0 && (funcs[at].value & VP_LIB) != 0;
+    for (int i = 0; i < in->call.arg_count; i++) {
+        IronLIR_ValueId a = in->call.args[i];
+        ptrdiff_t given = library ? hmgeti(r->index, a) : -1;
+        if (given >= 0) set[r->index[given].value / 64] |= 1ull << (r->index[given].value % 64);
+        IronLIR_Instr *d = a != IRON_LIR_VALUE_INVALID && a < (IronLIR_ValueId)arrlen(r->fn->value_table)
+                           ? r->fn->value_table[a] : NULL;
+        for (int c = 0; d && d->kind == IRON_LIR_MAKE_CLOSURE && c < d->make_closure.capture_count; c++) {
+            ptrdiff_t held = hmgeti(r->index, d->make_closure.captures[c]);
+            if (held >= 0) set[r->index[held].value / 64] |= 1ull << (r->index[held].value % 64);
+        }
+    }
+}
+
+static void view_pin_glue(IronLIR_Func *fn, IronLIR_Block *blk, const char *name,
+                          IronLIR_ValueId slot, IronLIR_ValueId view, Iron_Span span) {
+    IronLIR_Instr *ref = iron_lir_func_ref(fn, blk, name, NULL, span);
+    IronLIR_ValueId args[2] = { slot, view };
+    IronLIR_Instr *call = iron_lir_call(fn, blk, NULL, ref->id, args,
+                                        view == IRON_LIR_VALUE_INVALID ? 1 : 2, NULL, span);
+    /* The slot is given by its address: it holds a pointer, whatever values
+     * the function is seen to store in it (value_range.c). */
+    call->call.self_by_addr = true;
+}
+
+void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
+    if (!module) return;
+    ViewPinFuncs *funcs = NULL;
+    IronLIR_SharedChangeEntry *shared = NULL;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0) continue;
+        ViewReads r;
+        view_reads_find(&r, fn);
+        int nv = (int)arrlen(r.views);
+        if (nv == 0) {
+            view_reads_free(&r);
+            continue;
+        }
+        if (!shared) shared = iron_lir_shared_change_compute(module);
+        if (!funcs) funcs = view_pin_functions(module, shared);
+        bool by_value = (shget(funcs, fn->name) & VP_VALUE) != 0;
+        /* The instructions a view is pinned over, each with the views that
+         * are read after it. */
+        struct { IronLIR_Instr *key; uint64_t *value; } *over = NULL;
+        IronLIR_ValueId *slot_of = NULL;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            int wanted = 0;
+            for (int ii = 0; ii < blk->instr_count; ii++)
+                wanted += view_pin_wanted(module, funcs, shared, fn, by_value, blk->instrs[ii]);
+            if (wanted == 0) continue;
+            if (!r.sets) view_reads_solve(&r);
+            uint64_t *live = calloc((size_t)r.words, sizeof(uint64_t));
+            if (!live) iron_oom_abort("lir_optimize.c:iron_lir_pin_views_over_calls");
+            for (int ii = blk->instr_count - 1; ii >= 0; ii--) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                uint64_t *after = NULL;
+                if (view_pin_wanted(module, funcs, shared, fn, by_value, in)) {
+                    after = calloc((size_t)r.words, sizeof(uint64_t));
+                    if (!after) iron_oom_abort("lir_optimize.c:iron_lir_pin_views_over_calls");
+                }
+                view_reads_step(&r, in, live, after);
+                if (after) view_reads_in_call(&r, funcs, in, after);
+                if (after) hmput(over, in, after);
+            }
+            free(live);
+        }
+        /* A slot for the pin of each such view, at the start of the function. */
+        for (int v = 0; v < nv; v++) {
+            bool pinned = false;
+            for (ptrdiff_t k = 0; k < hmlen(over) && !pinned; k++)
+                pinned = ((over[k].value[v / 64] >> (v % 64)) & 1) &&
+                         !view_reads_of_slot(&r, v, over[k].value);
+            arrput(slot_of, IRON_LIR_VALUE_INVALID);
+            if (!pinned) continue;
+            IronLIR_Block *entry = fn->blocks[0];
+            slot_of[v] = iron_lir_alloca(fn, entry, iron_type_make_primitive(IRON_TYPE_INT),
+                                         "__view_pin", entry->instrs[0]->span)->id;
+            IronLIR_Instr *slot = arrpop(entry->instrs);
+            arrins(entry->instrs, 0, slot);
+        }
+        for (int bi = 0; bi < fn->block_count && hmlen(over) > 0; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            IronLIR_Instr **old = blk->instrs;
+            int count = blk->instr_count;
+            blk->instrs = NULL;
+            blk->instr_count = 0;
+            for (int ii = 0; ii < count; ii++) {
+                IronLIR_Instr *in = old[ii];
+                ptrdiff_t at = hmgeti(over, in);
+                const uint64_t *set = at >= 0 ? over[at].value : NULL;
+                for (int v = 0; set && v < nv; v++) {
+                    if (!((set[v / 64] >> (v % 64)) & 1) || view_reads_of_slot(&r, v, set)) continue;
+                    IronLIR_ValueId view = r.views[v];
+                    if (r.slots[v])
+                        view = iron_lir_load(fn, blk, view, fn->value_table[view]->alloca.alloc_type,
+                                             in->span)->id;
+                    view_pin_glue(fn, blk, "$view_pin", slot_of[v], view, in->span);
+                }
+                arrput(blk->instrs, in);
+                blk->instr_count = (int)arrlen(blk->instrs);
+                for (int v = nv - 1; set && v >= 0; v--)
+                    if (((set[v / 64] >> (v % 64)) & 1) && !view_reads_of_slot(&r, v, set))
+                        view_pin_glue(fn, blk, "$view_unpin", slot_of[v], IRON_LIR_VALUE_INVALID, in->span);
+            }
+            arrfree(old);
+        }
+        for (ptrdiff_t k = 0; k < hmlen(over); k++) free(over[k].value);
+        hmfree(over);
+        arrfree(slot_of);
+        view_reads_free(&r);
+    }
+    shfree(funcs);
     if (shared) iron_lir_shared_change_free(shared);
 }
 
