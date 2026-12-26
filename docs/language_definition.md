@@ -7062,8 +7062,10 @@ The rule in full:
   that list. A handle that is the result of a call is kept by the
   statement, and so is the copy a map hands out. To keep the object for the call, bind the
   handle to a `val` and take the view through that (`val h = lib.b`,
-  `show(h.items.view(), f)`). The compiled code does not keep such a
-  handle: this operand is the checker's alone.<!-- /unreleased -->
+  `show(h.items.view(), f)`). The compiled code keeps such a handle for
+  the operation in every mode ("Operands kept in compiled code" below), so
+  a program the checker does not check reads the object the view was taken
+  of.<!-- /unreleased -->
 - *A later operand changes a place* when evaluating it assigns the place or
   a place it is part of, adds to, removes from or replaces a list, a map or
   a set that holds it, or calls a function that does, directly or through
@@ -7213,7 +7215,17 @@ keeps an operand that is in use by value, in every mode:
   for the operation as a `val` binding would hold them, and let go when
   the operation is done. The operation is given the value the operand had
   when it was evaluated: with the program above, `width` receives
-  `"a long enough name"` and `xs` is empty afterwards.
+  `"a long enough name"` and `xs` is empty afterwards.<!-- unreleased -->
+- A view keeps nothing by itself. The `shared` handle a view was read
+  through where it is written as an operand (`show(gx.items.view(), f)`,
+  `lib.b.title.bytes()`, a slice of such a view, a view a function makes
+  of one), the nearest handle on the way to the list or the `String`, is
+  held until the operation on the view is done. When the place the handle
+  was read out of is given another handle meanwhile, the operation goes on
+  reading the object the view was taken of, and a `drop` block of that
+  object runs when the operation is done. This keeps the object and not
+  the buffer of its list: a list that is changed where it is (`push`,
+  `clear`) under a view of it is not kept.<!-- /unreleased -->
 - A list and a map are never copied implicitly (`E0328`). They are pinned
   for the operation instead, as a list is by a `for` loop over it: a later
   operand, or a function the callee runs, that would move or free the

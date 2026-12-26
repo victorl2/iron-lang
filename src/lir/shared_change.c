@@ -562,6 +562,11 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
                type_may_own(value_type(fn, in->ptr_store.value), 0);
 
     case IRON_LIR_RC_RELEASE: {
+        /* The end of the keep of a handle a view operand was read through
+         * (#2982) gives back the count its start took. It ends the object
+         * only when something between the two let go of the place the
+         * handle was read out of, and that is what changes a place. */
+        if (in->view_handle != 0) return false;
         Iron_Type *t = value_type(fn, in->rc_release.target);
         if (!own_locals || !own_handle(fn, in->rc_release.target)) return true;
         return type_glue_runs_code(module, t, false);

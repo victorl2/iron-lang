@@ -2443,6 +2443,23 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "borrow_view_read_memcheck (OK|SKIPPED)")
     endif()
+    # The `shared` handle a view operand was read through is kept until the
+    # operation on the view is done (#2982): where the handle lies, what the
+    # view is of, the operation. Built with the checker off, the computed
+    # output and nothing from valgrind; and no handle retained where nothing
+    # can change a place.
+    if(NOT WIN32)
+        foreach(_shard 0 1 2)
+            add_test(
+                NAME test_view_handle_keep_matrix_${_shard}
+                COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_handle_keep_matrix.py
+                        $<TARGET_FILE:ironc> --jobs 2 --shard ${_shard}/3
+            )
+            set_tests_properties(test_view_handle_keep_matrix_${_shard} PROPERTIES
+                LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+                PASS_REGULAR_EXPRESSION "view_handle_keep_matrix (OK|SKIPPED)")
+        endforeach()
+    endif()
     # The initializer of a global is held to the view rules (#2639): the
     # marked error on each marked line of tests/integration/view_global and
     # nothing else; shapes*.iron in every mode (E0369, E0370), held*.iron
