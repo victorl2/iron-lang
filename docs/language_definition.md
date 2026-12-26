@@ -6619,7 +6619,7 @@ twice is an error on every build, whatever the view is of: `run(w.c, w.c)`,
 other argument, where the function reads a view it took under one name after
 a change it made under the other. Give one of them a `copy()`. Two elements
 that may be one (`run(cs[i], cs[j])`) are held this way where borrow checking
-is on.
+is on, and a default build stops at the change when they are one.
 
 A function value whose function the code does not show (one read from a
 `var`, a field, a list or a global, a parameter, the result of a call) may
