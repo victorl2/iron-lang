@@ -736,14 +736,19 @@ void iron_lent_ranges_end(const void *key);
 bool iron_lent_range_hit(const void *addr);
 extern _Thread_local bool iron_lent_task_awaited;
 extern _Thread_local bool iron_lent_written_by_task;   /* for the text of the stop */
-void *iron_lent_ranges_share(void);
+const void *iron_lent_ranges_share(void);
 void *iron_lent_ranges_share_task(void);
 void iron_lent_ranges_joined(const void *share);
-void iron_lent_ranges_unshare(void *share);
+void iron_lent_ranges_unshare(const void *share);
+void iron_lent_ranges_free(void *share);
 /* What was written in `share` is written in `to` as well, where `to` has
  * the entry: a pool that was opened while it was in force. */
 void iron_lent_ranges_pass(const void *share, void *to);
-void *iron_lent_ranges_take(void *share);
+const void *iron_lent_ranges_take(const void *share);
+/* The body of a task runs between these two. */
+typedef struct { const void *from; uint32_t base; } IronLentTask;
+IronLentTask iron_lent_task_begin(void *share);
+void iron_lent_task_end(IronLentTask was);
 #define IRON_LENT_RANGE_PIN(addr, size)                                             \
     do {                                                                            \
         if (iron_lent_walk_key)                                                     \

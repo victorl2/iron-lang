@@ -1444,6 +1444,7 @@ func sink(n: Int) {}
 func write() { @W }
 func number() { w.r += 100 }
 func other() { o.xs[0] = 70 }
+func peek() { sink(o.total()) }
 func through(v: Wide, f: func() -> Void) -> Int {
     f()
     return v.total()
@@ -1671,7 +1672,7 @@ func go(v: Wide) -> Int { return v.total() }
 """),
     "pool_of_reads": ("run", """func job() {
     val p = Pool("p", 2)
-    for i in range(20) { spawn("a", p) { sink(o.total()) } }
+    for i in range(20) { spawn("a", p) { peek() } }
 }
 func go(v: Wide) -> Int { return v.total() }
 """, """func main() {
@@ -1693,6 +1694,26 @@ func go(v: Wide) -> Int { return v.total() }
     return v.total() + k * 0
 }
 """, None),
+    # Started before the call, released by a message and awaited under it.
+    "channel_awaited": ("gap", """val gate = Channel[Int](1)
+func fin(v: Wide, var t: Task[Int]) -> Int {
+    w.r += 100
+    gate.send(1)
+    val k = await t
+    return v.total() + k * 0
+}
+func go(v: Wide) -> Int { return 0 }
+""", """func main() {
+    println("direct {w.total()}")
+    var t = spawn("a") {
+        val g = gate.recv()
+        write()
+        return g
+    }
+    println("callee {fin(w, t)}")
+    println("end")
+}
+"""),
     "channel_worker": ("gap", """val jobs = Channel[Int](1)
 val done = Channel[Int](1)
 func serve() {

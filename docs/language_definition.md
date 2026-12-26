@@ -7495,8 +7495,8 @@ keeps an operand that is in use by value, in every mode:
   it, at the `await` or where the pool it runs on ends, when the
   operation is still running there. A task that is awaited after the
   operation is done stops nothing, whenever it wrote. Not seen: a write
-  by a task that the operation waits for by a channel and not by an
-  `await`. What a `Mutex` or an `RWLock` in the value guards is shared by
+  by a task that was running before the operation started, or that the
+  operation waits for by a channel and not by an `await`. What a `Mutex` or an `RWLock` in the value guards is shared by
   everybody who holds the lock, the operation included: setting it while
   the operation runs is not stopped, and the operation reads what the
   lock guards as it is then. Nor is a write through a pointer that was

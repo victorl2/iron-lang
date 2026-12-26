@@ -267,12 +267,12 @@ static void *pool_worker(void *arg) {
         IRON_MUTEX_UNLOCK(pool->lock);
 
         /* Execute the work item (a named task renames the thread) */
-        void *lent_was = item.lent ? iron_lent_ranges_take(item.lent) : NULL;
+        const void *lent_was = item.lent ? iron_lent_ranges_take(item.lent) : NULL;
         item.fn(item.arg);
         if (item.lent) {
             iron_lent_ranges_take(lent_was);
             iron_lent_ranges_pass(item.lent, pool->lent);
-            free(item.lent);
+            iron_lent_ranges_free(item.lent);
         }
         if (pool_item_counted(pool, item.fn)) task_end(pool_is_own(pool));
         iron_thread_set_name(pool->name);
@@ -882,10 +882,10 @@ static void *handle_thread_fn(void *arg) {
 
     /* The task asks about the bytes the code that started it was lent
      * (#3029). */
-    void *lent_was = iron_lent_ranges_take(h->lent);
+    IronLentTask lent_was = iron_lent_task_begin(h->lent);
     if (result_fn) result_fn(fn_arg, h);
     else fn(fn_arg);
-    iron_lent_ranges_take(lent_was);
+    iron_lent_task_end(lent_was);
     if (pool_lent) iron_lent_ranges_pass(h->lent, pool_lent);
 
     /* The task has ended once nothing of it can run any more (#1929):
@@ -1011,7 +1011,7 @@ void Iron_handle_destroy(Iron_Handle *handle) {
     if (!handle) return;
     IRON_MUTEX_DESTROY(handle->lock);
     IRON_COND_DESTROY(handle->cond);
-    free(handle->lent);
+    iron_lent_ranges_free(handle->lent);
     free(handle);
 }
 

@@ -9780,9 +9780,19 @@ the walk and the record above did not reach.
   `IronWorkerPoolClose` asks after the barrier. A pool that was open
   before the call and is ended under it (a global one that is replaced)
   has no such entry, and its tasks without a handle are not seen.
+- **A task run by the thread that waits for it.** A worker that awaits a
+  queued task of its own pool runs it meanwhile
+  (`help_queued_handle`), with its own entries in force. They are hidden
+  from the task (`iron_lent_task_begin`): another worker would not have
+  seen them, and a task that was started before the call stopped or ran
+  by which worker took it. `test_runtime_lent_tasks` holds this.
+- **Cost.** A task or a loop started while something is lent is given a
+  snapshot; every start until the entries change is given the same one,
+  so many starts under one call copy the entries once.
 - **Left: a channel (#3088).** A write that is ordered before the read by
-  a message and by no `await` is not seen. The cells
-  `gap_task_channel_*` hold it.
+  a message and by no `await`, or that a task makes that was running
+  before the call and is only awaited under it, is not seen: the task was
+  given nothing. The cells `gap_task_channel_*` hold it.
 - **The gate.** The cells `table_` (13 kinds of map by place and way: 273
   must stop, 234 must run; `test_lent_table_written_matrix` runs one in
   four), `task_` (20 ways by three kinds of memory: 42 must stop, 18 must
