@@ -1670,6 +1670,7 @@ static void walk_node_for_lambdas(CaptureCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_HEAP: {
             Iron_HeapExpr *he = (Iron_HeapExpr *)node;
+            walk_node_for_lambdas(ctx, he->arena_expr);
             walk_node_for_lambdas(ctx, he->inner);
             break;
         }

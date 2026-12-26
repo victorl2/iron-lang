@@ -1,0 +1,23 @@
+// A lambda written in the arena of an allocation captures what is around it,
+// as in any other argument.
+object Node {
+    var size: Int
+    init(size: Int) { self.size = size }
+}
+
+func checked(a: Arena, check: func() -> Int) -> Arena {
+    println("check {check()}")
+    return a
+}
+
+func main() {
+    val limits = [3, 4]
+    val base = 5
+    var asked = 0
+    val a = Arena(1024)
+    val node = heap(in: checked(a, func() -> Int {
+        asked += 1
+        return limits.sum() + base
+    })) Node(3)
+    println("{node.size} after {asked}")
+}

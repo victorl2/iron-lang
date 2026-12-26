@@ -309,6 +309,8 @@ void iron_ast_walk(Iron_Node *root, Iron_Visitor *v) {
         }
         case IRON_NODE_HEAP: {
             Iron_HeapExpr *n = (Iron_HeapExpr *)root;
+            /* the arena of `heap(in: EXPR) T()`, evaluated first */
+            walk_child(n->arena_expr, v);
             walk_child(n->inner, v);
             break;
         }

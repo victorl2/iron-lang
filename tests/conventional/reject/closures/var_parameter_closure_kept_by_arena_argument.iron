@@ -1,0 +1,40 @@
+// expect: E0271 every build
+// Mistake: `measure` hands its function to one that keeps it, in the arena of
+// an allocation, so a closure over a `var` parameter outlives the call. The
+// list then moves the account the closure reads.
+object Node {
+    var size: Int
+    init(size: Int) { self.size = size }
+}
+
+var checks: [func() -> Int] = []
+
+func arena_for(a: Arena, check: func() -> Int) -> Arena {
+    checks.push(check)
+    return a
+}
+
+object Account {
+    var cash: Int
+    init(cash: Int) { self.cash = cash }
+}
+
+func measure(check: func() -> Int) -> Int {
+    val a = Arena(1024)
+    val node = heap(in: arena_for(a, check)) Node(3)
+    return node.size + check()
+}
+
+func audit(var account: Account) -> Int {
+    return measure(func() -> Int { return account.cash })
+}
+
+func main() {
+    var accounts = [Account(10), Account(20)]
+    println("{audit(accounts[0])}")
+    for i in range(200) {
+        accounts.push(Account(i))
+    }
+    val check = checks[0]
+    println("{check()}")
+}
