@@ -6944,6 +6944,32 @@ static bool later_operand_runs(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n, i
     return false;
 }
 
+/* Argument `i` of a call, an object given by value and lowered to `v`, read
+ * through its handle where it is written (#2973). A `heap` or arena binding
+ * has the type of its value and is lowered to its handle, and a call that is
+ * given the handle reads the object when it is made, after the later operands
+ * have run. Where nothing is kept of the object (note_operand reads the one
+ * that is kept), it is read here when a later operand runs code. So it is
+ * where the call itself does not read it: a function value, a method of an
+ * interface and the key of a map (`through_value`) and a `T?` parameter were
+ * given the handle for the object, and the C did not compile (#2984, #2393).
+ * A parameter that is `lent` its argument by address is given the handle,
+ * whose address is that of the object, unless it is a `T?`: the optional is
+ * made here, of the value. */
+static IronLIR_ValueId read_handle_argument(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n, int i,
+                                            const Iron_Type *pt, bool lent, bool through_value,
+                                            IronLIR_ValueId v, Iron_Span span) {
+    bool optional = pt && pt->kind == IRON_TYPE_NULLABLE;
+    if (lent && !optional) return v;
+    Iron_Type *t = ops[i] ? ops[i]->type : NULL;
+    IronLIR_GenSource source = IRON_LIR_GEN_HEAP;
+    if (!t || t->kind != IRON_TYPE_OBJECT || !ctx->current_block ||
+        block_is_terminated(ctx->current_block) || !fat_handle_value_source(ctx, v, &source))
+        return v;
+    if (!through_value && !optional && !later_operand_runs(ctx, ops, n, i)) return v;
+    return iron_lir_ptr_load(ctx->current_func, ctx->current_block, v, source, t, span)->id;
+}
+
 /* The type of the object behind the receiver `recv` of a call of `callee`,
  * a method of the program that is given its receiver by value (it does not
  * change it and does not borrow it through a pointer), when the receiver
@@ -8346,6 +8372,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             if (round_operand_waits(ctx, expr->call.args[i], pt, lent, hold, &round_read, &late_keeps)) hold = HOLD_NO;
             av = note_operand(ctx, &temps, expr->call.args[i], av, hold, &slot, span);
             place_handle_end(arg_temp);
+            av = read_handle_argument(ctx, ops, op_count, i + 1, pt, lent, indirect, av, span);
             IronLIR_ValueId wrapped = coerce_to_optional(ctx, av, pt, span);
             if (lent) mark_address_argument(ctx, &by_addr_flags, expr->call.arg_count, i);
             av = lent && wrapped == av ? slot : wrapped;
@@ -8967,6 +8994,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                       operand_needs_hold(ctx, expr->method_call.args,
                                                          expr->method_call.arg_count, i, false, NULL, false),
                                       NULL, span);
+                    av = read_handle_argument(ctx, expr->method_call.args, expr->method_call.arg_count,
+                                              i, NULL, false, true, av, span);
                 } else if (ae && ae->type) {
                     if (type_is_rc_like(ae->type)) {
                         if (!rc_expr_transfers_ownership(ae))
@@ -9110,11 +9139,15 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     bool lends = is_hash && hash_method_lends_arg(m, i);
                     bool takes = (is_hash && !lends) ||
                                  (res_elem && (strcmp(m, "set") == 0 || strcmp(m, "send") == 0));
-                    if (lends)
+                    if (lends) {
                         av = note_operand(ctx, &htemps, ae, av,
                                           operand_needs_hold(ctx, expr->method_call.args,
                                                              expr->method_call.arg_count, i, false, NULL, false),
                                           NULL, span);
+                        av = read_handle_argument(ctx, expr->method_call.args,
+                                                  expr->method_call.arg_count, i, NULL, false, true,
+                                                  av, span);
+                    }
                     if (takes && ae && ae->type) {
                         if (type_is_rc_like(ae->type)) {
                             if (!rc_expr_transfers_ownership(ae))
@@ -10155,6 +10188,9 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                                                callee_tf && !callee_tf->is_library_decl
                                                                ? callee_tf->name : NULL),
                                         NULL, span);
+                if (callee_tf && func_runs_program_code(callee_tf))
+                    self_val = read_handle_argument(ctx, mops, mop_count, 1, NULL,
+                                                    lent_parameter(callee_tf, 0), false, self_val, span);
             }
             note_round_receiver(ctx, &temps, callee_tf, mops, mop_count, 1, mop_by_addr, method_runs,
                                 self_val, &round_read, &late_keeps, span);
@@ -10221,6 +10257,12 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 hold = HOLD_NO;
             av = note_operand(ctx, &temps, ae, av, hold, &slot, span);
             place_handle_end(arg_temp);
+            const Iron_Type *given_to =
+                callee_tf ? (pi < callee_tf->param_count ? callee_tf->params[pi].type : NULL)
+                : iface_sig && pi >= 1 && pi - 1 < iface_sig->param_count && iface_sig->params[pi - 1]
+                  ? ((Iron_Param *)iface_sig->params[pi - 1])->resolved_type : NULL;
+            av = read_handle_argument(ctx, mops, mop_count, i + 1, given_to, lent,
+                                      !callee_tf && iface_sig, av, span);
             IronLIR_ValueId original = av;
             /* A `T?` parameter takes a T argument (or null) wrapped, as a
              * function call does: `w.show("x")` and `T("t")` through an

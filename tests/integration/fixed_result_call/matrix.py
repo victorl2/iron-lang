@@ -256,9 +256,7 @@ RECEIVERS = (("recvelem", tuple(CHANGES)), ("recvnocopyelem", tuple(CHANGES)), (
              ("gettershared", ("none",)))
 
 # A cell that fails for a cause of its own, with any result: the issue.
-OPEN = {
-    "heaparg_interface": "#2984",
-}
+OPEN = {}
 
 
 def matrix():

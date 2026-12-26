@@ -6813,6 +6813,14 @@ had ended.
   written all the same, so the method reads the object as it was. The
   same for a `heap` or an arena binding, which is lowered to its handle
   (the binding that is kept is read in `note_operand`, #2580).
+  An argument read from such a binding, the receiver written as the first
+  argument of `Type.method(x)` and the key a map is asked for are read in
+  the same way (`read_handle_argument`, #2973); a function value, a method
+  of an interface, a `T?` parameter and the key are given the object read
+  there also when no later operand runs code, since the generated call reads
+  through a handle only for a parameter of object type of a function of the
+  module. `tests/integration/heap_argument_matrix.py` compares every way
+  with the same object in a local.
 - A handle read from a place the method can reach
   (`handle_read_from_shared_place`) is retained while the pin lasts, with
   the pair of #2419 (`for_kept_receiver`): the last release of the handle

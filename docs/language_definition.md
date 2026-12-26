@@ -7718,8 +7718,10 @@ keeps an operand that is in use by value, in every mode:
   the change, since what is written through them is written unasked. A
   plain field of the value beside that object may be changed. A value that is itself an
   object declared `nocopy`, a lock, a channel or a file is borrowed
-  (section 6.7), and so is a value behind a `heap` binding: the operation
-  reads it where it is kept and sees a change made there.<!-- /unreleased -->
+  (section 6.7): the operation reads it where it is kept and sees a change
+  made there. An object behind a `heap` or an arena binding is lent as the
+  same object in a variable is: given by value, it is read when the operand
+  is evaluated, before the later operands run.<!-- /unreleased -->
 - The element that `forEach`, `map`, `filter` or `reduce` hands to its
   function is an operand of a call of that function, and is kept for the
   call as the variable of a `for` loop given to the function would be: a
