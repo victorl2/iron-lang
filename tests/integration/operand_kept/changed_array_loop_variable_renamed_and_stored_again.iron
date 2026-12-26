@@ -1,0 +1,45 @@
+-- The element is given to a variable, a `String` field of the object is
+-- assigned there through a `var` parameter, and the variable is stored
+-- (#3104). The release of the old text changes the bytes the object is
+-- known by, so the question is asked before it.
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+object Farm {
+    var hosts: [Host; 2]
+    init(i: Int) { self.hosts = [Host(i), Host(i + 1)] }
+}
+var farms: [Farm] = [Farm(1), Farm(5)]
+var spare: [Farm] = []
+func use(h: Host, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {h.c.name}")
+    return h.c.open
+}
+func rename(var c: Conn) { c.name = "renamed, and still too long for the short form" }
+func move() {
+    var f = farms.remove(0)
+    rename(f.hosts[0].c)
+    spare.push(f.take())
+}
+func main() {
+    for h in farms[0].hosts {
+        move()
+        println("open {use(h, func() { spare[0].hosts[0].c.close() })}")
+    }
+}
