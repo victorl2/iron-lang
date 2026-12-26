@@ -9717,10 +9717,9 @@ elsewhere. So the key is now the memory that is shared:
   race, #2336). The turns of a parallel `for` run on other threads while
   the thread that started the loop waits, and that thread runs turns
   itself, so without more the stop would depend on which thread ran the
-  turn: the loop takes a copy of the starter's entries
-  (`iron_lent_ranges_share`), each turn asks about them beside its own
-  (`iron_lent_ranges_take`), and the copy is freed after the barrier. A
-  task started with `spawn` is given a copy as well (#3029, below).
+  turn: each turn is told the starter's entries
+  (`iron_lent_turn_begin`) and runs with those alone. Tasks and channels:
+  #3029 and #3088, below.
 - **Not stopped.** A number written to a field of the value itself (the
   callee has its own copy); a push that fits the capacity (the callee
   reads the count it was given); a write to another value, to a local
@@ -9756,47 +9755,69 @@ the walk and the record above did not reach.
   map as a part that shares, or the keep would be pruned. One pass over
   the slots for each such call, where the callee or what it calls writes
   memory of that kind.
-- **A task.** `handle_start` gives each task a copy of the entries of the
-  thread that starts it (`iron_lent_ranges_share_task`; nothing where the
-  thread has none). An entry the task writes cannot simply stop it: a task
-  that is not awaited under the call may write just before or just after
-  the call ends, and a correct program would stop by the speed of a
-  thread. So there are two answers. Where the block that starts the task
-  always awaits it (`spawn_surely_awaited` of the capture analysis, kept
-  as `surely_awaited` from the AST to the instruction; the generated code
-  sets `iron_lent_task_awaited` right before the start), every entry is in
-  force for as long as the task runs, and the write stops. Otherwise the
-  write is noted in the task's copy, and who waits for the task asks
-  (`iron_lent_ranges_joined` in `iron_future_await`): an entry of its own
-  that was written and is in force stops there; one it was itself given
-  is handed on, so a task awaited by a task is seen by the outermost
-  starter. Entries are compared by a number they get when they are first
-  given away, not by their key: the slot of a keep that ended is used
-  again by the next call. The turns of a parallel `for` hand on the same
-  way at its barrier.
-- **A pool.** A pool waits for its tasks where it ends, with or without
-  their handles. It takes a copy of the entries of the thread that opens
-  it; a task notes there what it wrote (`iron_lent_ranges_pass`), and
-  `IronWorkerPoolClose` asks after the barrier. A pool that was open
-  before the call and is ended under it (a global one that is replaced)
-  has no such entry, and its tasks without a handle are not seen.
+- **Another thread (#3029, #3088).** A write of another thread counts when
+  the program orders it after the start of the call and before something
+  the callee goes on from. So the runtime follows that order, for the
+  keeps in force only. The entries of one keep form a group
+  (`IronLentGroup`: the bytes, sorted, and `ended`, set by the thread whose
+  keep it is). Each thread holds the groups it was told of, each with
+  whether it was written since (`s_known`). What it knows, its own groups
+  included, is given as a snapshot (`iron_lent_tell`) to whoever goes on
+  from it, and that thread adds it to what it knows (`iron_lent_learn`):
+
+  | From | To | Where |
+  |---|---|---|
+  | the starter of a task | the task | `iron_lent_task_begin` |
+  | a task that is done | who awaits it, wherever that is | `iron_future_await` |
+  | every task of a pool that is done | who ends the pool, also one that was open before the call | `IronWorkerPoolClose` |
+  | the starter of a parallel `for`, and its turns | the turns, and the starter | `iron_lent_turn_begin`, `iron_lent_loop_done` |
+  | the sender of a message | who receives it | `channel_lent` |
+  | who took an item out of a channel | who sends into the place that became free: that `send` could not go on before. Only between one sender and one receiver | `channel_lent` |
+
+  A write asks the groups the thread was told of beside its own entries. It
+  is noted there and told on the same ways, over any number of threads. A
+  thread that learns that a group of its own that is in force was written
+  stops the program, at the `await`, the `recv`, the `send` or the end of
+  the pool. A thread that was not told of a group wrote before the call, or
+  beside it with nothing that orders the two, and notes nothing; one that
+  learns of the write after the call finds the group ended. So a stop
+  always names a write made while the call ran, and an `await` or a message
+  of the only sender stops in every run or in none. Where several tasks
+  send into one channel, whose message comes first is open in the program
+  itself, and so is at which `recv` it stops, or whether the call waited
+  for that message at all. The order by a free place is followed between
+  one sender and one receiver only: two workers that report on one full
+  channel would otherwise hand each other's writes on, by speed
+  (`channel_reports_shared`).
+- **A task its block always awaits** (`spawn_surely_awaited` of the capture
+  analysis, kept as `surely_awaited` from the AST to the instruction; the
+  generated code sets `iron_lent_task_awaited` right before the start), and
+  a turn of a parallel `for`, runs with every entry of its starter in
+  force: the write itself stops (`IronLentFact.stop`). Any other task may
+  write just before or just after the call ends, so there the write is only
+  noted. A group a thread was told of by a message is only noted as well.
 - **A task run by the thread that waits for it.** A worker that awaits a
   queued task of its own pool runs it meanwhile
   (`help_queued_handle`), with its own entries in force. They are hidden
-  from the task (`iron_lent_task_begin`): another worker would not have
+  from the task (`s_known.base`): another worker would not have
   seen them, and a task that was started before the call stopped or ran
   by which worker took it. `test_runtime_lent_tasks` holds this.
-- **Cost.** A task or a loop started while something is lent is given a
-  snapshot; every start until the entries change is given the same one,
-  so many starts under one call copy the entries once.
-- **Left: a channel (#3088).** A write that is ordered before the read by
-  a message and by no `await`, or that a task makes that was running
-  before the call and is only awaited under it, is not seen: the task was
-  given nothing. The cells `gap_task_channel_*` hold it.
+- **Cost.** A snapshot is made once and shared by everything given away
+  until the thread lends or learns something new, and one that was learned
+  from last adds nothing the second time. A message
+  costs about 18 instructions at each end, and about 105 more while
+  something is lent (`callgrind`, `--release`). A thread forgets a group once its keep has
+  ended. A write inside the bounds that meets no entry remembers the bytes
+  around it that are free (`s_gap_lo`), so a loop that writes beside a
+  value with many inner lists searches once.
+- **Left: a lock and an atomic (#3098).** Who takes a lock does not wait
+  for a certain other holder, so whether the write was before or after is a
+  matter of speed, and so would be the stop. The cells `gap_task_lock_*`
+  and `gap_task_atomic_*` hold it.
 - **The gate.** The cells `table_` (13 kinds of map by place and way: 273
   must stop, 234 must run; `test_lent_table_written_matrix` runs one in
-  four), `task_` (20 ways by three kinds of memory: 42 must stop, 18 must
-  run) and `lock_` of the same matrix.
+  four), `task_` (38 ways by three kinds of memory: 84 must stop, 30 must
+  run; two more ways are held by #3098) and `lock_` of the same matrix.
 
 
 **An object converted to an interface at the call (#2572).** An object of

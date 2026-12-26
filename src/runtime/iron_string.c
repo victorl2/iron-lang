@@ -675,6 +675,7 @@ void iron_runtime_shutdown(void) {
 
     /* Shut down thread pool before freeing strings */
     iron_threads_shutdown();
+    iron_lent_thread_end();
 
     iron__ensure_intern_lock();
     IRON_MUTEX_LOCK(s_intern_lock);

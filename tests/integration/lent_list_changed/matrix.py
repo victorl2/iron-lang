@@ -84,10 +84,11 @@ group (`object_`) writes one program for every combination of
           method of an element, an element or an inner list replaced,
           added to or sorted, `len`, `contains`)
 
-one program for each way a task started under the call reaches the write
-and is waited for (`task_`, TASK_WAYS), for a list, a `Box` and a value of
-a map: it stops where the call goes on after the task, and runs where the
-task outlives the call; what a lock guards (`lock_`) is shared and stops
+one program for each way a task reaches the write and is waited for, by an
+`await`, the end of its pool or a message on a channel, started under the
+call or before it (`task_`, TASK_WAYS), for a list, a `Box` and a value of
+a map: it stops where the call goes on after the write, and runs where the
+write is made before the call or is waited for after it; what a lock guards (`lock_`) is shared and stops
 nothing;
 
 and the cells that #2384 left as known gaps (CLOSED, `around_`) must stop.
@@ -1413,11 +1414,12 @@ CLOSED = ["plain_object", "handed_out_before", "readonly_receiver", "object_para
 
 
 # ── A task started under the call (#3029) ───────────────────────────────────
-# The record of the lent bytes is that of a thread, and a task is given a
-# copy of the starter's. A task its block always waits for stops at the
-# write; any other at what waits for it (an `await` anywhere, the end of
-# its pool), where the entry is still in force. A task that outlives the
-# call writes freely.
+# The record of the lent bytes is that of a thread. It is told to the tasks
+# the thread starts and to who receives its messages, and they tell on the
+# same ways what they wrote there (#3088). A task its block always waits for
+# stops at the write; for any other what waits for it stops (an `await`
+# anywhere, the end of its pool, a `recv`), where the entry is still in
+# force. A task that outlives the call writes freely.
 TASK_HEAD = """object Pt {
     var a: Int
     init(a: Int) { self.a = a }
@@ -1683,7 +1685,7 @@ func go(v: Wide) -> Int { return v.total() }
 """),
     # What orders the write and the read is a channel and no `await`
     # (#3088).
-    "channel_no_handle": ("gap", """func go(v: Wide) -> Int {
+    "channel_no_handle": ("stop", """func go(v: Wide) -> Int {
     w.r += 100
     val c = Channel[Int](1)
     spawn("a") {
@@ -1695,7 +1697,7 @@ func go(v: Wide) -> Int { return v.total() }
 }
 """, None),
     # Started before the call, released by a message and awaited under it.
-    "channel_awaited": ("gap", """val gate = Channel[Int](1)
+    "channel_awaited": ("stop", """val gate = Channel[Int](1)
 func fin(v: Wide, var t: Task[Int]) -> Int {
     w.r += 100
     gate.send(1)
@@ -1714,7 +1716,7 @@ func go(v: Wide) -> Int { return 0 }
     println("end")
 }
 """),
-    "channel_worker": ("gap", """val jobs = Channel[Int](1)
+    "channel_worker": ("stop", """val jobs = Channel[Int](1)
 val done = Channel[Int](1)
 func serve() {
     val j = jobs.recv()
@@ -1735,14 +1737,369 @@ func go(v: Wide) -> Int {
     println("end")
 }
 """),
+    # The job passes through two workers, and so does the answer.
+    "channel_passed_on": ("stop", """val jobs = Channel[Int](1)
+val next = Channel[Int](1)
+val last = Channel[Int](1)
+val done = Channel[Int](1)
+func first() { next.send(jobs.recv()) }
+func second() {
+    val j = next.recv()
+    write()
+    last.send(j)
+}
+func third() { done.send(last.recv()) }
+func go(v: Wide) -> Int {
+    w.r += 100
+    jobs.send(1)
+    val k = done.recv()
+    return v.total() + k * 0
+}
+""", """func main() {
+    val a = spawn("a") { first() }
+    val b = spawn("b") { second() }
+    val c = spawn("c") { third() }
+    println("direct {w.total()}")
+    println("callee {go(w)}")
+    await a
+    await b
+    await c
+    println("end")
+}
+"""),
+    # The answer goes to a task that is awaited, not to the callee.
+    "channel_then_await": ("stop", """val done = Channel[Int](1)
+func go(v: Wide) -> Int {
+    w.r += 100
+    spawn("a") {
+        write()
+        done.send(1)
+    }
+    val t = spawn("b") { return done.recv() }
+    val k = await t
+    return v.total() + k * 0
+}
+""", None),
+    # The second `send` waits until the task has taken the first item out.
+    "channel_full": ("stop", """val jobs = Channel[Int](1)
+func serve() {
+    write()
+    sink(jobs.recv())
+    sink(jobs.recv())
+}
+func go(v: Wide) -> Int {
+    w.r += 100
+    val t = spawn("a") { serve() }
+    jobs.send(1)
+    jobs.send(2)
+    println("acts on {v.total()}")
+    await t
+    return v.total()
+}
+""", None),
+    # The same, and the task is not known to be awaited.
+    "channel_full_no_handle": ("stop", """val jobs = Channel[Int](1)
+func serve() {
+    write()
+    sink(jobs.recv())
+    sink(jobs.recv())
+}
+func go(v: Wide) -> Int {
+    w.r += 100
+    spawn("a") { serve() }
+    jobs.send(1)
+    jobs.send(2)
+    return v.total()
+}
+""", None),
+    # A worker that serves many calls: only the last of its jobs writes.
+    "channel_worker_loop": ("stop", """val jobs = Channel[Int](4)
+val done = Channel[Int](4)
+func serve() {
+    while true {
+        val j = jobs.recv()
+        if j < 0 { return }
+        if j == 9 { write() }
+        done.send(j)
+    }
+}
+func go(v: Wide, j: Int) -> Int {
+    jobs.send(j)
+    val k = done.recv()
+    return v.total() + k * 0
+}
+""", """func main() {
+    val t = spawn("worker") { serve() }
+    println("direct {w.total()}")
+    for i in range(8) { sink(go(w, i)) }
+    println("callee {go(w, 9)}")
+    jobs.send(-1)
+    await t
+    println("end")
+}
+"""),
+    # The channel lies in an object the task and the callee share.
+    "channel_shared_handle": ("stop", """func serve(c: shared Channel[Int], d: shared Channel[Int]) {
+    val j = c.recv()
+    write()
+    d.send(j)
+}
+func ask(v: Wide, c: shared Channel[Int], d: shared Channel[Int]) -> Int {
+    w.r += 100
+    c.send(1)
+    val k = d.recv()
+    return v.total() + k * 0
+}
+func go(v: Wide) -> Int { return 0 }
+""", """func main() {
+    val c = shared Channel[Int](1)
+    val d = shared Channel[Int](1)
+    val t = spawn("worker") { serve(c, d) }
+    println("direct {w.total()}")
+    println("callee {ask(w, c, d)}")
+    await t
+    println("end")
+}
+"""),
+    "channel_pool_worker": ("stop", """val jobs = Channel[Int](1)
+val done = Channel[Int](1)
+func serve() {
+    val j = jobs.recv()
+    write()
+    done.send(j)
+}
+func go(v: Wide) -> Int {
+    w.r += 100
+    jobs.send(1)
+    val k = done.recv()
+    return v.total() + k * 0
+}
+""", """func main() {
+    println("direct {w.total()}")
+    val p = Pool("p", 2)
+    spawn("a", p) { serve() }
+    println("callee {go(w)}")
+    println("end")
+}
+"""),
+    # The item is received in a turn of a parallel `for`.
+    "channel_loop_turn": ("stop", """val done = Channel[Int](4)
+func go(v: Wide) -> Int {
+    w.r += 100
+    spawn("a") {
+        write()
+        done.send(1)
+    }
+    for i in range(1) parallel { sink(done.recv()) }
+    return v.total()
+}
+""", None),
+    # What a channel carries and must run. The write was before the call.
+    "channel_before_the_call": ("run", """val ready = Channel[Int](1)
+val done = Channel[Int](1)
+func go(v: Wide) -> Int {
+    val k = done.recv()
+    return v.total() + k * 0
+}
+""", """func main() {
+    val t = spawn("a") {
+        write()
+        ready.send(1)
+        done.send(1)
+    }
+    sink(ready.recv())
+    println("direct {w.total()}")
+    println("callee {go(w)}")
+    await t
+    println("end")
+}
+"""),
+    # The answer is received after the call, where another call with the
+    # same frame has begun and ended.
+    "channel_after_the_call": ("run", """val jobs = Channel[Int](1)
+val done = Channel[Int](1)
+func serve() {
+    for i in range(50) {
+        val j = jobs.recv()
+        write()
+        done.send(j)
+    }
+}
+func start(v: Wide) -> Int {
+    val k = v.total()
+    jobs.send(1)
+    return k
+}
+func go(v: Wide) -> Int { return v.total() }
+""", """func main() {
+    val t = spawn("worker") { serve() }
+    println("direct {w.total()}")
+    println("callee {start(w)}")
+    sink(done.recv())
+    for i in range(49) {
+        sink(start(w))
+        sink(go(o))
+        sink(done.recv())
+        sink(go(w))
+    }
+    await t
+    println("end")
+}
+"""),
+    "channel_other_value": ("run", """val jobs = Channel[Int](1)
+val done = Channel[Int](1)
+func serve() {
+    val j = jobs.recv()
+    other()
+    number()
+    sink(w.total())
+    done.send(j)
+}
+func go(v: Wide) -> Int {
+    jobs.send(1)
+    val k = done.recv()
+    return v.total() + k * 0
+}
+""", """func main() {
+    val t = spawn("worker") { serve() }
+    println("direct {w.total()}")
+    println("callee {go(w)}")
+    await t
+    println("end")
+}
+"""),
+    # What orders the write is a lock or an atomic, which waits for no
+    # certain task (#3098).
+    "lock_polled": ("gap", """val m = Mutex[Int](0)
+func go(v: Wide) -> Int {
+    w.r += 100
+    spawn("a") {
+        write()
+        m.lock().set(1)
+    }
+    while m.lock().get() == 0 {}
+    return v.total()
+}
+""", None),
+    "atomic_polled": ("gap", """val m = AtomicBool.new(false)
+func go(v: Wide) -> Int {
+    w.r += 100
+    spawn("a") {
+        write()
+        m.set(true)
+    }
+    while not m.get() {}
+    return v.total()
+}
+""", None),
+    # Two workers report on one full channel. The callee waits for the
+    # second, which does not wait for the first: its write, made after the
+    # callee has read, stops nothing in any run.
+    "channel_reports_shared": ("run", """val ja = Channel[Int](1)
+val jb = Channel[Int](1)
+val db = Channel[Int](1)
+val log = Channel[Int](1)
+func first() {
+    sink(ja.recv())
+    write()
+    log.send(1)
+}
+func second() {
+    sink(jb.recv())
+    log.send(2)
+    db.send(1)
+}
+func logger() { for i in range(2) { sink(log.recv()) } }
+func go(v: Wide) -> Int {
+    val k = v.total()
+    ja.send(1)
+    jb.send(1)
+    sink(db.recv())
+    return k
+}
+""", """func main() {
+    println("direct {w.total()}")
+    val a = spawn("a") { first() }
+    val b = spawn("b") { second() }
+    val c = spawn("c") { logger() }
+    println("callee {go(w)}")
+    await a
+    await b
+    await c
+    println("end")
+}
+"""),
+    # Nobody awaits the task, and the end of its pool waits for the `drop`
+    # of its result, which writes.
+    "pool_drops_result": ("stop", """nocopy object Res {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { write() }
+}
+val gate = Channel[Int](1)
+func job() {
+    val p = Pool("p", 1)
+    if w.r > 0 {
+        val t = spawn("a", p) {
+            sink(gate.recv())
+            return Res(1)
+        }
+    }
+    gate.send(1)
+}
+func go(v: Wide) -> Int {
+    w.r += 100
+    job()
+    return v.total()
+}
+""", None),
+    # The task that is awaited was started by the one that wrote.
+    "written_by_starter": ("stop", """object Slot {
+    var ts: [Task[Int]]
+    init() { self.ts = [] }
+}
+var slot = Slot()
+val gate = Channel[Int](1)
+val ready = Mutex[Int](0)
+func maker() {
+    sink(gate.recv())
+    write()
+    val t = spawn("q") { return 1 }
+    slot.ts.push(t.take())
+    ready.lock().set(1)
+}
+func go(v: Wide) -> Int {
+    w.r += 100
+    gate.send(1)
+    while ready.lock().get() == 0 {}
+    val k = await slot.ts[0]
+    return v.total() + k * 0
+}
+""", """func main() {
+    println("direct {w.total()}")
+    val m = spawn("m") { maker() }
+    println("callee {go(w)}")
+    await m
+    println("end")
+}
+"""),
+    # A pool that was open before the call and ends under it.
+    "pool_open_before": ("stop", """var p = Pool("p", 2)
+func go(v: Wide) -> Int {
+    w.r += 100
+    spawn("a", p) { write() }
+    p = Pool("q", 1)
+    return v.total()
+}
+""", None),
 }
 
 
 def task_cells():
     for way, (want, funcs, body) in TASK_WAYS.items():
         for kind, write in TASK_WRITES.items():
-            text = (TASK_HEAD + funcs + (body or TASK_GO)).replace("@W", write)
-            name = "gap_task_%s_%s_issue_3088" % (way, kind) if want == "gap" else "task_%s_%s" % (way, kind)
+            text = (("import atomic\n" if "Atomic" in funcs else "") + TASK_HEAD + funcs + (body or TASK_GO)).replace("@W", write)
+            name = "gap_task_%s_%s_issue_3098" % (way, kind) if want == "gap" else "task_%s_%s" % (way, kind)
             yield name, text, want
 
 
@@ -1869,7 +2226,7 @@ def run_cell(ironc, work, cell, valgrind, release):
     if want in ("stop", "pin"):
         ok = (r.returncode != 0 and ((MESSAGE if want == "stop" else PIN_MESSAGE) in r.stderr or
                                     # (the end of a pool is a destructor)
-                                    ("task_pool_ends" in name and "cause: " + MESSAGE[6:] in r.stderr)) and
+                                    ("task_pool_" in name and "cause: " + MESSAGE[6:] in r.stderr)) and
               len(out) == 1 and
               out[0].startswith("direct "))
         what = "stops" if ok else "must stop with the message, and did this (exit %d):\n%s%s" % (

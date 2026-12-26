@@ -7489,14 +7489,17 @@ keeps an operand that is in use by value, in every mode:
   an element, a `StringBuilder` in an element. So is what a value of a
   `Map` owns where the map lends the value (one that is or holds a `Box`,
   an interface value or a `nocopy` object): with a `Map[Int, Box[Pt]]` in
-  the value, `w.m.get(0).unwrap().a = 70` stops. A task that is started
-  while the operation runs counts as well. One that its block always
-  awaits stops where it writes; any other stops the code that waits for
-  it, at the `await` or where the pool it runs on ends, when the
-  operation is still running there. A task that is awaited after the
-  operation is done stops nothing, whenever it wrote. Not seen: a write
-  by a task that was running before the operation started, or that the
-  operation waits for by a channel and not by an `await`. What a `Mutex` or an `RWLock` in the value guards is shared by
+  the value, `w.m.get(0).unwrap().a = 70` stops. A write by another
+  task counts as well when the operation waits for it: the task was
+  started, or was sent a message, while the operation runs, it writes, and
+  the operation goes on only after that. A task started there that its
+  block always awaits stops where it writes; any other stops the code that
+  waits for it, at the `await`, where the pool it runs on ends, or at the
+  `recv` (or the `send` into a full channel) that a message of the task
+  lets go on, when the operation is still running there. The order may
+  pass through other tasks. A task that is waited for after the operation
+  is done stops nothing, whenever it wrote. Not seen: a write that only a
+  lock or an atomic number puts before what the operation reads. What a `Mutex` or an `RWLock` in the value guards is shared by
   everybody who holds the lock, the operation included: setting it while
   the operation runs is not stopped, and the operation reads what the
   lock guards as it is then. Nor is a write through a pointer that was

@@ -709,21 +709,30 @@ IRON_NORETURN void iron_lent_list_changed_panic(void);
  * program as the method of #2384 does. A push that fits the capacity is
  * not asked: the call reads the count it was given.
  * The record is that of the thread: a keep ends on the thread it started
- * on and a check reads only what its own thread lent. The turns of a
- * parallel `for` run on other threads while the thread that started the
- * loop waits, so the loop hands each turn a copy of that thread's entries
- * made when it started (iron_lent_ranges_share, iron_lent_ranges_take),
- * which nobody changes while the loop runs. A task started with `spawn`
- * is given one too (iron_lent_ranges_share_task, #3029). Where the block
- * that starts the task always waits for it (iron_lent_task_awaited, set
- * just before the start by the generated code), every entry is still in
- * force while the task runs, and the write stops the program. Any other
- * task may outlive the call: its write is written down in its copy, and
- * the thread that waits for the task (an `await`, the end of the pool it
- * runs on) stops if it finds the entry still in force
- * (iron_lent_ranges_joined), or hands it on if it was given the entry
- * itself. So whether the program stops never depends on which of the two
- * was faster.
+ * on and a check reads only what its own thread lent. What another thread
+ * does to those bytes counts when the program orders it after the start of
+ * the call and before something the call goes on from (#3029, #3088). So a
+ * thread tells what is in force, and what it was told itself, to whoever
+ * goes on from it: the task it starts, who receives the message it sends,
+ * who sends into the place it made free in a full channel, the turns of a
+ * parallel `for` (iron_lent_tell). Who was told of an entry and writes it
+ * notes that, and tells it on the same ways: to who waits for the task, at
+ * an `await`, the end of the loop or of the pool it ran on, and to who
+ * receives its message. The thread whose entry it is stops there when it is
+ * still in force (iron_lent_learn). A thread that was never told of an
+ * entry wrote before the call, or beside it with nothing that orders the
+ * two, and notes nothing. So a stop always names a write that was made
+ * while the call ran, and an `await`, or a message of the only sender,
+ * stops in every run or in none. Where several tasks send into one channel
+ * the program itself leaves open whose message comes first, and with it at
+ * which `recv` the stop is, or whether the call waits for it at all. A lock and an atomic number tell nothing: who
+ * takes a lock does not wait for a certain other holder, and whether a
+ * write was before or after it is a matter of speed.
+ * Where the block that starts a task always waits for it
+ * (iron_lent_task_awaited, set just before the start by the generated
+ * code), and in the turns of a parallel `for`, every entry of the starter
+ * is in force for as long as the task runs, and the write stops the program
+ * where it is made.
  * The check is one comparison of the address with the bounds of the
  * thread's entries, which no address meets while nothing is lent that
  * way; an address inside the bounds asks the entries. */
@@ -735,20 +744,43 @@ void iron_lent_range_pin(const void *key, const void *addr, size_t size);
 void iron_lent_ranges_end(const void *key);
 bool iron_lent_range_hit(const void *addr);
 extern _Thread_local bool iron_lent_task_awaited;
-extern _Thread_local bool iron_lent_written_by_task;   /* for the text of the stop */
-const void *iron_lent_ranges_share(void);
-void *iron_lent_ranges_share_task(void);
-void iron_lent_ranges_joined(const void *share);
-void iron_lent_ranges_unshare(const void *share);
-void iron_lent_ranges_free(void *share);
-/* What was written in `share` is written in `to` as well, where `to` has
- * the entry: a pool that was opened while it was in force. */
-void iron_lent_ranges_pass(const void *share, void *to);
-const void *iron_lent_ranges_take(const void *share);
-/* The body of a task runs between these two. */
-typedef struct { const void *from; uint32_t base; } IronLentTask;
-IronLentTask iron_lent_task_begin(void *share);
-void iron_lent_task_end(IronLentTask was);
+extern _Thread_local const char *iron_lent_written_by;  /* for the text of the stop, or NULL */
+#define IRON_LENT_BY_TASK    "written by a task that was waited for here"
+#define IRON_LENT_BY_MESSAGE "written by a task before the channel let this one go on here"
+/* What this thread knows, for another one: NULL when that is nothing, and
+ * otherwise given back with iron_lent_told_free. */
+void *iron_lent_tell(void);
+void iron_lent_told_free(void *told);
+void *iron_lent_told_again(void *told);        /* the same, for a second holder */
+/* This thread goes on from what `told` says: whether an entry of its own
+ * that is in force was written. The caller then lets go of what it holds
+ * and calls iron_lent_learned_stop. */
+bool iron_lent_learn(const void *told);
+IRON_NORETURN void iron_lent_learned_stop(const char *how);
+/* `*into` says what it said and what `told`, which is given up, says. */
+void iron_lent_told_add(void **into, void *told);
+/* The body of a task runs between these two; `stop` as
+ * iron_lent_awaited_take answered where it was started. The end is given
+ * up `given`, what the task began with, and answers what the task tells. */
+typedef struct {
+    void *facts, *snap, *seen;
+    uint32_t n, cap, base;
+    bool news;
+    uint64_t self;
+} IronLentTask;
+/* A number for the code that runs on this thread now: a task, a turn of a
+ * parallel `for`, or what the thread runs beside them. */
+uint64_t iron_lent_self(void);
+bool iron_lent_awaited_take(void);
+IronLentTask iron_lent_task_begin(const void *told, bool stop);
+void *iron_lent_task_end(IronLentTask was, void *given);
+/* A thread that ran code of the program ends, and lets go of what it was told. */
+void iron_lent_thread_end(void);
+/* A parallel `for`, each of its turns, and the end once all are done. */
+void *iron_lent_loop_start(void);
+IronLentTask iron_lent_turn_begin(const void *loop);
+void iron_lent_turn_end(IronLentTask was, void *loop);
+void iron_lent_loop_done(void *loop);
 #define IRON_LENT_RANGE_PIN(addr, size)                                             \
     do {                                                                            \
         if (iron_lent_walk_key)                                                     \
@@ -2867,7 +2899,8 @@ typedef struct Iron_Handle {
     void          (*drop_result)(void *slot);
     bool            done;
     void           *result;
-    void           *lent;       /* the starter's lent bytes (#3029), or NULL */
+    void           *lent;       /* what the starter told, then what the task tells (iron_lent_tell) */
+    bool            lent_stop;  /* iron_lent_awaited_take of the starter */
     iron_mutex_t    lock;
     iron_cond_t     cond;
 } Iron_Handle;

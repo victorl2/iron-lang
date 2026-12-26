@@ -89,6 +89,112 @@ void test_each_start_is_given_what_is_in_force(void) {
     TEST_ASSERT_FALSE(s_hit);
 }
 
+/* What a thread tells and learns (#3088). The snapshots are given from one
+ * thread to another by hand here. */
+static void *s_told;
+static bool s_learned;
+
+static void learns_and_writes(void *arg) {
+    (void)arg;
+    s_learned = iron_lent_learn(s_told);
+    s_hit = iron_lent_range_hit(&s_block[7]);       /* noted, not stopped */
+    s_hit_other = iron_lent_range_hit(&s_other[1]);
+}
+static void learns(void *arg) { (void)arg; s_learned = iron_lent_learn(s_told); }
+
+/* The write of a thread that was told of the entry by a message comes back
+ * with what it tells, and stops only while the entry is in force. */
+void test_a_write_after_a_message_is_told(void) {
+    for (int ended = 0; ended < 2; ended++) {
+        int key = 0;
+        Iron_Handle *t;
+        iron_lent_range_pin(&key, s_block, sizeof(s_block[0]));
+        iron_lent_range_pin(&key, &s_block[4], 4 * sizeof(s_block[0]));
+        s_told = iron_lent_tell();
+        TEST_ASSERT_NOT_NULL(s_told);
+        /* (the start tells as well: the entries are hidden from it here) */
+        IronLentTask was = iron_lent_task_begin(NULL, false);
+        t = Iron_handle_create(learns_and_writes, NULL, NULL);
+        TEST_ASSERT_NULL(iron_lent_task_end(was, NULL));
+        Iron_handle_wait(t);
+        TEST_ASSERT_FALSE(s_learned);
+        TEST_ASSERT_FALSE(s_hit);
+        TEST_ASSERT_FALSE(s_hit_other);
+        iron_lent_told_free(s_told);
+        s_told = t->lent;
+        t->lent = NULL;
+        Iron_handle_destroy(t);
+        TEST_ASSERT_NOT_NULL(s_told);
+        if (ended) {
+            iron_lent_ranges_end(&key);
+            iron_lent_range_pin(&key, s_block, sizeof(s_block));
+        }
+        TEST_ASSERT_EQUAL(!ended, iron_lent_learn(s_told));
+        /* A third thread hands it on and does not stop. */
+        was = iron_lent_task_begin(NULL, false);
+        iron_future_await(Iron_handle_create(learns, NULL, NULL));
+        TEST_ASSERT_FALSE(s_learned);
+        iron_lent_told_free(iron_lent_task_end(was, NULL));
+        iron_lent_told_free(s_told);
+        iron_lent_ranges_end(&key);
+        TEST_ASSERT_EQUAL_UINT64(0, iron_lent_range_span);
+        TEST_ASSERT_NULL(iron_lent_tell());
+    }
+}
+
+/* Two that are put together say what either says. */
+void test_what_two_tasks_tell_is_put_together(void) {
+    int one = 0, two = 0;
+    iron_lent_range_pin(&one, s_block, sizeof(s_block));
+    iron_lent_range_pin(&two, s_other, sizeof(s_other));
+    void *given = iron_lent_tell(), *sum = NULL;
+    TEST_ASSERT_EQUAL_PTR(given, iron_lent_tell());         /* the same one */
+    iron_lent_told_free(given);
+    const int64_t *at[] = { &s_block[0], &s_other[7] };
+    for (int i = 0; i < 2; i++) {
+        IronLentTask was = iron_lent_task_begin(given, false);
+        TEST_ASSERT_FALSE(iron_lent_range_hit(at[i]));
+        iron_lent_told_add(&sum, iron_lent_task_end(was, NULL));
+    }
+    iron_lent_told_free(given);
+    /* The first keep ends: what is left of it is forgotten, the write in
+     * the bytes of the second is still told. */
+    iron_lent_ranges_end(&one);
+    TEST_ASSERT_TRUE(iron_lent_learn(sum));
+    iron_lent_ranges_end(&two);
+    TEST_ASSERT_FALSE(iron_lent_learn(sum));
+    iron_lent_told_free(sum);
+}
+
+/* A write between two entries is remembered, and an entry that comes there
+ * later is found all the same, also one another thread told of. */
+void test_a_free_gap_is_forgotten_when_an_entry_comes(void) {
+    int one = 0, two = 0;
+    iron_lent_range_pin(&one, &s_block[0], sizeof(s_block[0]));
+    iron_lent_range_pin(&one, &s_block[6], sizeof(s_block[0]));
+    for (int k = 0; k < 8; k++) TEST_ASSERT_EQUAL(k == 0 || k == 6, iron_lent_range_hit(&s_block[k]));
+    TEST_ASSERT_FALSE(iron_lent_range_hit(&s_block[3]));
+    iron_lent_range_pin(&two, &s_block[3], sizeof(s_block[0]));
+    TEST_ASSERT_TRUE(iron_lent_range_hit(&s_block[3]));
+    void *told = iron_lent_tell();
+    iron_lent_ranges_end(&two);
+    TEST_ASSERT_FALSE(iron_lent_range_hit(&s_block[3]));
+    iron_lent_told_free(told);
+    told = iron_lent_tell();
+    IronLentTask was = iron_lent_task_begin(NULL, false);
+    iron_lent_range_pin(&two, &s_block[2], sizeof(s_block[0]));
+    iron_lent_range_pin(&two, &s_block[7], sizeof(s_block[0]));
+    TEST_ASSERT_FALSE(iron_lent_range_hit(&s_block[6]));
+    TEST_ASSERT_FALSE(iron_lent_learn(told));
+    TEST_ASSERT_FALSE(iron_lent_range_hit(&s_block[6]));    /* noted now */
+    iron_lent_ranges_end(&two);
+    void *back = iron_lent_task_end(was, NULL);
+    TEST_ASSERT_TRUE(iron_lent_learn(back));
+    iron_lent_told_free(back);
+    iron_lent_told_free(told);
+    iron_lent_ranges_end(&one);
+}
+
 int main(void) {
     iron_runtime_init(0, NULL);
     UNITY_BEGIN();
@@ -96,5 +202,8 @@ int main(void) {
     RUN_TEST(test_an_awaited_task_is_given_what_its_starter_was_lent);
     RUN_TEST(test_a_task_awaited_after_the_call_writes_freely);
     RUN_TEST(test_each_start_is_given_what_is_in_force);
+    RUN_TEST(test_a_write_after_a_message_is_told);
+    RUN_TEST(test_what_two_tasks_tell_is_put_together);
+    RUN_TEST(test_a_free_gap_is_forgotten_when_an_entry_comes);
     return UNITY_END();
 }
