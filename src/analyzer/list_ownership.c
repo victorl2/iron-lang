@@ -131,14 +131,31 @@ static Iron_Type *node_type(Iron_Node *n) {
     }
 }
 
+/* `rows.get(i)` and `rows.get_unchecked(i)` where the element is a list:
+ * the header is handed out as it lies in `rows`, so it is the place
+ * `rows[i]`, and a binding, an element or a field that keeps it would own
+ * the buffer a second time (#1982). Any other element that owns a list (an
+ * object, a map, a set, an optional) and the value of a map's `get` are
+ * copied for the caller, unless an interface value or a nocopy part is in
+ * them (iron_type_map_value_lends). */
+static bool getter_lends_row(Iron_Node *n) {
+    if (!iron_is_lending_getter(n)) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    const Iron_Type *receiver = ((const Iron_ExprNode *)mc->object)->resolved_type;
+    const Iron_Type *t = mc->resolved_type;
+    return receiver->kind == IRON_TYPE_ARRAY && t && t->kind == IRON_TYPE_ARRAY &&
+           is_dynamic_list(t);
+}
+
 /* A list that already has an owner: a variable, parameter, field or
- * element. Literals, calls and method calls (copy / take included) produce
- * fresh lists and are not places. */
+ * element, also one a list getter lends. Literals, calls and other method
+ * calls (copy / take included) produce fresh lists and are not places. */
 static bool is_list_place(Iron_Node *n) {
     const Iron_Type *type = node_type(n);
     /* What a getter lends stays its container's, whatever holds the
      * interface value in it: a list or a table as well (#1523). */
     if (n && n->kind == IRON_NODE_METHOD_CALL && iron_type_held_interface(type)) return true;
+    if (getter_lends_row(n)) return true;
     if (!owns_list(type) && !iron_type_holds_interface(type)) return false;
     if (n->kind == IRON_NODE_IDENT) {
         Iron_Symbol *sym = ((Iron_Ident *)n)->resolved_sym;
@@ -445,6 +462,20 @@ static void require_fresh_nocopy(ListOwnCtx *c, Iron_Node *value, bool tc_covers
     require_fresh_nocopy_part(c, value, tc_covers, operation, help, false);
 }
 
+/* Does the element a getter lends lie in a list no binding holds, as in
+ * `make().get(0)` and `[[1], [2]].get(0)`? That list ends with the
+ * expression. */
+static bool lent_by_temporary(Iron_Node *n) {
+    while (n) {
+        if (iron_is_lending_getter(n)) n = ((Iron_MethodCallExpr *)n)->object;
+        else if (n->kind == IRON_NODE_FIELD_ACCESS) n = ((Iron_FieldAccess *)n)->object;
+        else if (n->kind == IRON_NODE_INDEX) n = ((Iron_IndexExpr *)n)->object;
+        else break;
+    }
+    return n && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_CONSTRUCT ||
+                 n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_ARRAY_LIT);
+}
+
 static void require_fresh_list_only(ListOwnCtx *c, Iron_Node *value) {
     if (!is_list_place(value)) return;
     const char *name = iron_ownership_expr(value, c->arena);
@@ -483,10 +514,19 @@ static void require_fresh_list_only(ListOwnCtx *c, Iron_Node *value) {
                          : "list";
         snprintf(msg, sizeof(msg), "%s '%s' cannot be duplicated implicitly", kind, name);
     }
-    snprintf(help, sizeof(help), "%suse %s.copy() for an independent copy, %s%s, or use a shared handle",
-             nullable ? "check for null, then " : "", name,
-             collection ? name : "move the contents of a mutable collection field with ",
-             collection ? ".take() to move its contents out" : "take()");
+    if (value->kind == IRON_NODE_METHOD_CALL && lent_by_temporary(value))
+        snprintf(help, sizeof(help), "bind the list first (`val rows = ...`) and write "
+                 "rows.%s(...).copy() to keep an independent copy of the element",
+                 ((Iron_MethodCallExpr *)value)->method);
+    else if (value->kind == IRON_NODE_METHOD_CALL)
+        /* (what `get` lends is read, not changed: no take() of it) */
+        snprintf(help, sizeof(help), "write %s.copy() to keep an independent copy, or read the "
+                 "element where it is: a method call, a parameter and a `for` loop lend it", name);
+    else
+        snprintf(help, sizeof(help), "%suse %s.copy() for an independent copy, %s%s, or use a shared handle",
+                 nullable ? "check for null, then " : "", name,
+                 collection ? name : "move the contents of a mutable collection field with ",
+                 collection ? ".take() to move its contents out" : "take()");
     iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR, IRON_ERR_LIST_IMPLICIT_COPY,
                    value->span, msg, help);
 }
