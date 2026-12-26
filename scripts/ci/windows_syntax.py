@@ -8,7 +8,8 @@ for Windows does not have). This check is the cheap part of that job: it
 configures the tree for Windows with the MinGW-w64 cross compiler, which
 makes CMake take every `if(WIN32)` branch and write the compile command of
 every file the Windows build compiles, and then runs each command with
--fsyntax-only. Nothing is built or linked; about fifteen seconds.
+-fsyntax-only. Nothing is built or linked; with the two passes below about
+forty seconds on the hosted runner.
 
 What it finds: a name the Windows shims (src/util/os.h,
 src/util/pthread_compat.h, tests/support/posix_test.h) do not provide, a
