@@ -10076,6 +10076,7 @@ static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h) {
         const Iron_Node **blocks = NULL;
         bool far = false;
         iron_borrow_blocks_at(n, c->read_in_place, &blocks);
+        iron_borrow_blocks_replaced(c->decl, n, &blocks);
         for (int b = 0; !far && b < (int)arrlen(blocks); b++) {
             if (blocks[b] == c->decl || !effect_decl(blocks[b])) continue;
             const Effect *effects = effects_of(blocks[b]);
@@ -12911,6 +12912,10 @@ static void block_changes(Structural *c, const Iron_Node *n) {
     const Iron_Node **blocks = NULL;
     iron_borrow_blocks_at(n, c->read_in_place, &blocks);
     bool met = false;
+    /* The value an assignment replaces ends at the statement: the flow of
+     * the views has no event for the target (#2614). For a loop the walk
+     * asks where it visits the target itself. */
+    if (c->view_pass) iron_borrow_blocks_replaced(c->decl, n, &blocks);
     for (int b = 0; b < (int)arrlen(blocks); b++) {
         if (blocks[b] == c->decl || !effect_decl(blocks[b])) continue;
         /* A block that runs a function value read out of storage. */

@@ -1,0 +1,31 @@
+// expect: E0377 every build
+// The desk holds one strategy at a time. A strategy that ends flushes a
+// closing order into the book, so replacing it under a view of the book
+// adds to the list the view reads (#2614).
+var orders: [String] = []
+
+interface Strategy {
+    func signal(price: Int) -> Int
+}
+
+object Momentum impl Strategy {
+    val name: String
+    init(name: String) { self.name = name }
+    func signal(price: Int) -> Int { return price - 100 }
+    drop { orders.push("close every open position of {self.name}") }
+}
+
+object Flat impl Strategy {
+    val limit: Int
+    init() { self.limit = 0 }
+    func signal(price: Int) -> Int { return self.limit }
+}
+
+func main() {
+    var active: Strategy = Momentum("the momentum strategy of the morning")
+    orders.push("buy 100 at the open, routed to the first venue")
+    val book = orders.view()
+    active = Flat()
+    println(book[0])
+    println("{active.signal(101)}")
+}

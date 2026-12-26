@@ -2429,6 +2429,20 @@ if(NOT WIN32)
             LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 3600
             PASS_REGULAR_EXPRESSION "iface_field_assign_matrix OK")
     endif()
+    # An assignment whose old value runs a `drop` block that changes the
+    # list a view is of (#2614): kinds of value by places by views. Each is
+    # E0377 in the three modes and reads freed memory without the rule; the
+    # near misses are accepted and run clean.
+    if(NOT WIN32)
+        add_test(
+            NAME test_assign_drop_view_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/assign_drop_view_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_assign_drop_view_matrix PROPERTIES
+            LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 1200
+            PASS_REGULAR_EXPRESSION "assign_drop_view_matrix OK")
+    endif()
     # A view read after a function changed what it is a view of (#2228):
     # each program of tests/compile_fail/borrow/view_read_by_* is rejected
     # in the three modes, and reads or writes freed memory under valgrind
