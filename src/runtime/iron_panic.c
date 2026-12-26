@@ -1174,6 +1174,29 @@ void iron_panic_arena_stale(const char *deref_file,
     abort();
 }
 
+/* `free` of a value that lives in an arena (#2980): the arena gives back
+ * its cells together, one alone cannot be given back. */
+void iron_panic_free_in_arena(const char *free_file, int free_line) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor)
+        iron_destructor_panic_rule("free of a value allocated in an arena", free_file, free_line, "B2");
+    const char *ff = free_file ? free_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"free_in_arena\",\"free_site\":", stderr);
+        write_json_site(ff, free_line);
+        fputs("}\n", stderr);
+    } else {
+        fputs("iron: free of a value allocated in an arena\n", stderr);
+        fprintf(stderr, "  free site: %s:%d\n", ff, free_line);
+        fputs("  an arena releases its values together: `reset()`, `restore(point)`, or the end of the arena\n", stderr);
+    }
+    iron_borrow_audit_note(ff, free_line, "B2");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A value a method is running on was freed, or its arena reset or restored
  * past it, or its last rc handle released, before the method returned. */
 void iron_panic_receiver_pinned(uint64_t gen) {
