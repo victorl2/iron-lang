@@ -334,6 +334,32 @@ void     iron_glue_changed_panic(void);
     (self)->items = NULL; (self)->count = 0; (self)->capacity = 0
 #define IRON_LIST_WALK_END(self)                                                    \
     do { if ((self)->items) iron_glue_changed_panic(); } while (0)
+/* ── Values that end where the program can still name them (#2805) ──────
+ * At the end of the program the globals are released where they lie, and a
+ * `drop` block that runs then may name the global, or a part of it. What
+ * has ended is left as zero bytes (IRON_SLOT_LEFT), and the drop glue
+ * notes each value it is ending (IRON_ENDING_ENTER / _LEAVE), so that an
+ * assignment of such a value, which would release it a second time, stops
+ * the program (IRON_ENDING_CHECK). Only the thread that releases the
+ * globals keeps the notes; before that point each of these is one test. */
+extern _Thread_local bool iron_ending_on;
+void     iron_ending_begin(void);
+size_t   iron_ending_enter(const void *place, size_t size, const char *type);
+void     iron_ending_leave(size_t at);
+void     iron_ending_check(const void *place, size_t size, const char *type);
+void     iron_ended_global(void *place, size_t size);
+void     iron_ending_kept_panic(void);
+void     iron_closure_ended(void *env);
+#define IRON_ENDING_ENTER(place, type)                                              \
+    size_t _ending = __builtin_expect(iron_ending_on, 0)                            \
+        ? iron_ending_enter((const void *)(place), sizeof(*(place)), (type)) : 0
+#define IRON_ENDING_LEAVE()                                                         \
+    do { if (_ending) iron_ending_leave(_ending); } while (0)
+#define IRON_ENDING_CHECK(place, size, type)                                        \
+    do {                                                                            \
+        if (__builtin_expect(iron_ending_on, 0))                                    \
+            iron_ending_check((const void *)(place), (size), (type));               \
+    } while (0)
 /* A slot that a list or a bounded vector gives up (pop, the last slot after
  * a remove, every slot of a clear) is left holding bytes that own nothing
  * (#2772). A view does not follow its container: a `for` loop over a view
@@ -3039,6 +3065,9 @@ uint64_t iron_cell_ptr_gen(void *value);
 void  iron_cell_release_closure(void *value);
 void  iron_closure_retain(Iron_Closure c);
 void  iron_closure_release(Iron_Closure c);
+/* Release the function value in a place that the code this runs may still
+ * name: a call through the place stops the program (#2805). */
+void  iron_closure_end(Iron_Closure *place);
 
 /* Call a closure. Casts fn to the actual signature and passes env as first arg.
  * For void closures with no extra args: IRON_CALL_CLOSURE(c)

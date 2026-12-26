@@ -10172,6 +10172,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_ValueId tv = instr->call.args[0];
                 Iron_Type *tt = emit_get_value_type(fn, tv);
                 if (!tt) break;
+                if (iron_lir_drop_runs_code(ctx->module, tt)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_ENDING_CHECK(");
+                    emit_receiver_addr(sb, fn, ctx, tv, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s), \"%s\");\n", emit_type_to_c(tt, ctx),
+                                        emit_type_to_c(tt, ctx));
+                }
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "IRON_TAKE_CHECK(");
                 emit_receiver_addr(sb, fn, ctx, tv, ctx->current_block_id);
@@ -10258,6 +10265,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                                    : "IRON_LENT_GUARD_CHECK");
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                     iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
+                }
+                if (iron_lir_drop_runs_code(ctx->module, mt)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_ENDING_CHECK(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s), \"%s\");\n", emit_type_to_c(mt, ctx),
+                                        emit_type_to_c(mt, ctx));
                 }
                 emit_indent(sb, ind);
                 if (replaced) {
@@ -11363,6 +11377,21 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, ";\n");
                 break;
             }
+            /* The globals end where they lie (`__iron_module_deinit`,
+             * #2805): `$ending` before the first, `$ended` after each. */
+            if (gname && strcmp(gname, "$ending") == 0) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_ending_begin();\n");
+                break;
+            }
+            if (gname && strcmp(gname, "$ended") == 0 && instr->call.arg_count == 1) {
+                IronLIR_ValueId ev = instr->call.args[0];
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_ended_global(");
+                emit_receiver_addr(sb, fn, ctx, ev, ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(emit_get_value_type(fn, ev), ctx));
+                break;
+            }
             if (gname && gname[0] == '$' && instr->call.arg_count == 1) {
                 if (ctx->fusion_dead && hmgeti(ctx->fusion_dead, (const void *)instr) >= 0) break;
                 bool is_drop = strcmp(gname, "$drop") == 0;
@@ -11411,7 +11440,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* A closure shares its counted env (#190). */
                 if (gt && gt->kind == IRON_TYPE_FUNC) {
                     emit_indent(sb, ind);
-                    iron_strbuf_appendf(sb, "%s(*", is_drop ? "iron_closure_release" : "iron_closure_retain");
+                    bool named = is_drop && emit_vid_global_slot(fn, ga);
+                    iron_strbuf_appendf(sb, "%s(%s", named ? "iron_closure_end"
+                                        : is_drop ? "iron_closure_release" : "iron_closure_retain",
+                                        named ? "" : "*");
                     emit_receiver_addr(sb, fn, ctx, ga, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
                     break;

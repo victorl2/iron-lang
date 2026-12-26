@@ -2167,8 +2167,9 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                         if (drop) {
                             iron_strbuf_appendf(&arm,
                                 "        %s_free(v->data.%s._%d);\n"
-                                "        iron_mem_free(v->data.%s._%d);\n",
-                                mangled, variant_c, k2, variant_c, k2);
+                                "        iron_mem_free(v->data.%s._%d);\n"
+                                "        v->data.%s._%d = NULL;\n",
+                                mangled, variant_c, k2, variant_c, k2, variant_c, k2);
                         } else {
                             /* A copy owns its own boxes: the copy of a
                              * recursive value shared them with the original
@@ -2188,6 +2189,14 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                     snprintf(lv, sizeof(lv), "v->data.%s._%d", variant_c, k2);
                     size_t before = arm.len;
                     emit_elem_lifecycle_stmt(ctx, &arm, pt, lv, drop);
+                    /* (what ended is not read by the code a later payload
+                     * runs, #2805) */
+                    bool later = false;
+                    for (int k3 = k2 + 1; drop && k3 < ev2->payload_count && !later; k3++)
+                        later = vpt && vpt[j2] && vpt[j2][k3] &&
+                                iron_lir_drop_runs_code(ctx->module, vpt[j2][k3]);
+                    if (later && arm.len > before)
+                        iron_strbuf_appendf(&arm, "        IRON_SLOT_LEFT(&%s, sizeof(%s));\n", lv, lv);
                     bool box_payload = pt->kind == IRON_TYPE_OBJECT && pt->object.decl &&
                                        pt->object.decl->name && pt->object.elem &&
                                        strcmp(pt->object.decl->name, "Box") == 0;
@@ -2229,6 +2238,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
             }
             iron_strbuf_appendf(&ctx->struct_bodies, "%s", iron_strbuf_get(&protos));
             if (drop) {
+                bool noted = iron_lir_drop_runs_code(ctx->module, td->type);
                 iron_strbuf_appendf(&ctx->struct_bodies,
                     "static void %s_free(%s *v) {\n"
                     "    if (!v) return;\n"
@@ -2238,11 +2248,14 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                      * run the block under the round (#2382). */
                     "%s"
                     "    if (iron_match_park(v, sizeof(*v), _Alignof(__typeof__(*v)))) return;\n"
-                    "    switch (v->tag) {\n%s    default: break;\n    }\n}\n"
+                    "%s%s%s"
+                    "    switch (v->tag) {\n%s    default: break;\n    }\n%s}\n"
                     "static void %s_drop(%s *v) { %s_free(v); }\n\n",
                     mangled, mangled,
                     emit_type_drop_part(ctx, td->type) ? "    IRON_LENT_ROUND_CHECK(v, sizeof(*v));\n" : "",
-                    iron_strbuf_get(&body), mangled, mangled, mangled);
+                    noted ? "    IRON_ENDING_ENTER(v, \"" : "", noted ? mangled : "", noted ? "\");\n" : "",
+                    iron_strbuf_get(&body), noted ? "    IRON_ENDING_LEAVE();\n" : "",
+                    mangled, mangled, mangled);
             } else {
                 iron_strbuf_appendf(&ctx->struct_bodies,
                     "static void %s_copied(%s *v) {\n"

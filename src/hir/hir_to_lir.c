@@ -16356,7 +16356,24 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
         arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
         span0 = g->span;
     }
-    emit_drop_entries_at_depth(ctx, ctx->defer_depth - 1, span0);
+    /* A `drop` block that runs here may name any global. One that has
+     * ended is left as zero bytes, and an assignment of a value that is
+     * ending, or has ended, stops the program (#2805). */
+    IronLIR_DropEntry *owned = ctx->drop_stacks[ctx->defer_depth - 1];
+    bool runs_code = false;
+    for (int i = 0; i < (int)arrlen(owned) && !runs_code; i++)
+        runs_code = replaced_value_runs_code(ctx, owned[i].object_type);
+    if (!runs_code) {
+        emit_drop_entries_at_depth(ctx, ctx->defer_depth - 1, span0);
+    } else {
+        for (int i = (int)arrlen(owned) - 1; i >= 0; i--) {
+            IronLIR_DropEntry de = owned[i];
+            if (i == (int)arrlen(owned) - 1)
+                emit_lifecycle_glue_call(ctx, "$ending", de.alloca_id, span0);
+            emit_drop_entry(ctx, &de, span0);
+            emit_lifecycle_glue_call(ctx, "$ended", de.alloca_id, span0);
+        }
+    }
     pop_defer_scope(ctx);
 
     if (ctx->current_block && !block_is_terminated(ctx->current_block)) {

@@ -585,6 +585,10 @@ void iron_rc_retain(void *user_ptr) {
  * Reference: https://mara.nl/atomics/building-arc.html ;
  *            https://github.com/rust-lang/rust/issues/62230
  */
+/* The count of an object while its drop glue runs: far from 0 and from
+ * the overflow guard, so the retains and releases of that glue balance. */
+#define IRON_RC_ENDING (UINT64_C(1) << 62)
+
 void iron_rc_release(void *user_ptr) {
     if (!user_ptr) return;
     Iron_RcHeader *rch = iron_rc_header_of(user_ptr);
@@ -621,7 +625,16 @@ void iron_rc_release(void *user_ptr) {
         IRON_HB_AFTER(&rch->refcount);
 
         if (rch->drop_fn) {
+            /* The glue may run code of the program that still has a name for
+             * the object (a global handle at the end of the program). What
+             * that code retains it releases again: counted from 0, its
+             * release was a last one too, and the object was destroyed
+             * inside its own destruction (#2831). */
+            IRON_ATOMIC_U64_STORE_RELEASE(rch->refcount, IRON_RC_ENDING);
             rch->drop_fn(user_ptr);
+            if (IRON_ATOMIC_U64_LOAD_ACQUIRE(rch->refcount) != IRON_RC_ENDING)
+                iron_ending_kept_panic();
+            IRON_ATOMIC_U64_STORE_RELEASE(rch->refcount, 0);
         }
 
         /* The object is gone: a checked pointer into it (`&r.field`) is
@@ -795,7 +808,8 @@ void *iron_rc_upgrade(void *weak_user_ptr) {
     if (!weak_user_ptr) return NULL;   /* weak rc null → upgrade always null */
     Iron_RcHeader *rch = iron_rc_header_of(weak_user_ptr);
     uint64_t s = IRON_ATOMIC_U64_LOAD_ACQUIRE(rch->refcount);
-    while (s != 0) {
+    /* (an object whose glue is running is gone for a weak handle) */
+    while (s != 0 && s < IRON_RC_ENDING / 2) {
         if (IRON_ATOMIC_U64_CAS_WEAK_RELAXED(rch->refcount, &s, s + 1)) {
             return weak_user_ptr;  /* race-won; new strong ref reserved */
         }

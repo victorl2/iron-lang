@@ -113,6 +113,8 @@ bool iron_lir_copy_runs_code(IronLIR_Module *module, const Iron_Type *t);
  * block) or code this module cannot see. A copy made for a call is dropped
  * after it, so such a value is not kept by a copy either (#2027). */
 bool iron_lir_drop_runs_code(IronLIR_Module *module, const Iron_Type *t);
+/* The same for an object given by its declaration (its drop glue). */
+bool iron_lir_object_drop_runs_code(IronLIR_Module *module, const Iron_ObjectDecl *od);
 
 /* Whether a value of type `t`, which a parameter borrows through a
  * pointer because it owns a `Box` (iron_type_lent_part), is lent as the

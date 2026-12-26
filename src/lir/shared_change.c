@@ -923,6 +923,15 @@ bool iron_lir_drop_runs_code(IronLIR_Module *module, const Iron_Type *t) {
     return !module || !module->user_glue_known || type_glue_runs_code(module, t, false);
 }
 
+bool iron_lir_object_drop_runs_code(IronLIR_Module *module, const Iron_ObjectDecl *od) {
+    if (!module || !module->user_glue_known || !object_is_plain_decl(od)) return true;
+    ptrdiff_t gi = shgeti(module->user_glue, od->name);
+    if (gi >= 0 && (module->user_glue[gi].value & GLUE_DROP)) return true;
+    for (int i = 0; i < od->field_count; i++)
+        if (type_glue_runs_code(module, field_type(od->fields[i]), false)) return true;
+    return false;
+}
+
 /* A `Mutex`, an `RWLock`, a `Channel` or a `FileHandle`. */
 static bool lent_part_is_resource(const Iron_Type *t) {
     const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
