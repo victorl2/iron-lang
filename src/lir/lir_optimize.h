@@ -191,6 +191,12 @@ void iron_lir_settle_round_ends(IronLIR_Module *module);
  * not a local of the function. Run once, before SSA construction. */
 void iron_lir_prune_round_keeps(IronLIR_Module *module);
 
+/* Take out the keeps of handles that view operands were read through
+ * (IronLIR_Instr.view_handle, #2982) where nothing between the start of a
+ * keep and its ends may change a place that holds the handle. Before the
+ * other passes that ask what a function changes. */
+void iron_lir_prune_view_handles(IronLIR_Module *module);
+
 /* Look up the array parameter mode. Non-static so emit_c.c can call it.
  * Note: stb_ds shgeti modifies the map header internally, so info cannot be const. */
 /* Whether `value` is an operand of `instr`. */
