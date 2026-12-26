@@ -4200,12 +4200,8 @@ bool emit_place_may_be_iface_ref(IronLIR_Func *fn, IronLIR_ValueId place) {
     if (!t || t->kind != IRON_TYPE_INTERFACE || !t->interface.decl) return false;
     if (d->alloca.source_param) return false;
     if (d->alloca.reference_param) return true;
-    if (!d->alloca.name_hint || d->alloca.global_name || !fn->capture_metadata) return false;
-    for (int ci = 0; ci < fn->capture_count; ci++)
-        if (fn->capture_metadata[ci].is_mutable && !fn->capture_metadata[ci].is_heap_handle &&
-            strcmp(d->alloca.name_hint, fn->capture_metadata[ci].name) == 0)
-            return true;
-    return false;
+    const Iron_CaptureEntry *cap = iron_lir_slot_capture(fn, d);
+    return cap && cap->is_mutable && !cap->is_heap_handle;
 }
 
 bool emit_lent_value_takes(EmitCtx *ctx, const Iron_Type *t) {

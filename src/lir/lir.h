@@ -324,6 +324,13 @@ struct IronLIR_Instr {
             /* `//iron:align=N` on the binding (IRON_ALIGN_CACHELINE =
              * cacheline); emitted as _Alignas. 0 = natural alignment. */
             uint16_t    align;
+            /* The slot of the variable of a lifted body that stands for
+             * entry `capture - 1` of the function's capture_metadata: its
+             * loads and stores are those of the environment's field. 0 for
+             * every other slot. Ask iron_lir_slot_capture. A slot is a
+             * capture of the function it was made in only, so inlining
+             * clears it (#3149). */
+            int         capture;
         } alloca;
 
         /* IRON_LIR_LOAD */
@@ -954,6 +961,7 @@ struct IronLIR_Func {
     /* The var parameter flags select the C by-reference ABI and exclude caller-owned storage from value optimizations. */
     Iron_CaptureEntry *web_frame_captures;
     int                web_frame_capture_count;
+    IronLIR_ValueId   *web_frame_slots;  /* the ALLOCA of each web_frame_captures entry */
 
     /* Phase 20 PTR-10 (Plan 20-02b): propagated from
      * IronHIR_Func.takes_local_addr (which mirrors Iron_FuncDecl /
@@ -1115,6 +1123,11 @@ IronLIR_Instr *iron_lir_binop(IronLIR_Func *fn, IronLIR_Block *block,
 IronLIR_Instr *iron_lir_unop(IronLIR_Func *fn, IronLIR_Block *block,
                             IronLIR_InstrKind kind, IronLIR_ValueId operand,
                             Iron_Type *type, Iron_Span span);
+/* The capture of `fn` that `slot` stands for, or NULL. The name_hint of a
+ * slot does not tell: a parameter of an inlined callee may have the name of
+ * a capture. */
+const Iron_CaptureEntry *iron_lir_slot_capture(const IronLIR_Func *fn, const IronLIR_Instr *slot);
+
 IronLIR_Instr *iron_lir_alloca(IronLIR_Func *fn, IronLIR_Block *block,
                               Iron_Type *alloc_type, const char *name_hint,
                               Iron_Span span);

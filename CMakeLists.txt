@@ -2247,6 +2247,20 @@ if(NOT WIN32)
             LABELS "integration;codegen;memcheck" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "closure_handle_matrix (OK|SKIPPED)")
     endif()
+    # A captured variable beside a parameter or local of the same name in a
+    # function that is inlined into the lambda, task or parallel for (#3149):
+    # bodies, kinds of captured value and callees, in the default mode, with
+    # --no-optimize and with --debug.
+    if(NOT WIN32)
+        add_test(
+            NAME test_capture_name_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/capture_name_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_capture_name_matrix PROPERTIES
+            LABELS "integration;codegen" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "capture_name_matrix OK")
+    endif()
     # A heap or arena binding captured by a lambda, a task or a parallel for,
     # and again by a body inside that one (#2660, #2794): the binding, the
     # bodies, a read or a write. The computed output, no memory error and no

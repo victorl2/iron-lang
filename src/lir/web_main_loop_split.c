@@ -402,7 +402,7 @@ static ws_CaptureTmp *ws_compute_loop_captures(IronLIR_Func *fn,
             if (seen_idx < 0) {
                 ws_CaptureTmp tmp;
                 tmp.alloca_id  = def->id;
-                tmp.name_hint  = def->alloca.name_hint ? def->alloca.name_hint : "(anon)";
+                tmp.name_hint  = def->alloca.name_hint;
                 tmp.alloc_type = def->alloca.alloc_type;
                 tmp.is_mutable = is_store;
                 int new_idx = (int)arrlen(out);
@@ -417,6 +417,30 @@ static ws_CaptureTmp *ws_compute_loop_captures(IronLIR_Func *fn,
 
     hmfree(seen);
     return out;
+}
+
+/* The FrameState field of entry `at`: the name of the local, or one with a
+ * number when the slot has no name (the result of an inlined call) or an
+ * earlier entry has the same (two locals of one name in different scopes,
+ * a local and a parameter of an inlined callee, #3149). */
+static const char *ws_field_name(ws_CaptureTmp *tmps, int at, Iron_Arena *arena) {
+    const char *base = tmps[at].name_hint;
+    bool taken = !base;
+    for (int i = 0; i < at && !taken; i++)
+        taken = tmps[i].name_hint && strcmp(tmps[i].name_hint, base) == 0;
+    if (!taken) return iron_arena_strdup(arena, base, strlen(base));
+    size_t cap = strlen(base ? base : "_slot") + 24;
+    char *out = (char *)iron_arena_alloc(arena, cap, 1);
+    if (!out) iron_oom_abort("web_main_loop_split.c:ws_field_name");
+    /* The id of the slot is unique; the name must also not be one the
+     * program wrote. */
+    for (unsigned n = 0;; n++) {
+        snprintf(out, cap, "%s__%u_%u", base ? base : "_slot", (unsigned)tmps[at].alloca_id, n);
+        bool clash = false;
+        for (int i = 0; i < (int)arrlen(tmps) && !clash; i++)
+            clash = tmps[i].name_hint && strcmp(tmps[i].name_hint, out) == 0;
+        if (!clash) return out;
+    }
 }
 
 /* ── Error emission ───────────────────────────────────────────────────────── */
@@ -569,19 +593,25 @@ static void ws_process_function(IronLIR_Func *fn, Iron_Arena *arena, Iron_DiagLi
             Iron_CaptureEntry *entries = (Iron_CaptureEntry *)iron_arena_alloc(
                 arena, sizeof(Iron_CaptureEntry) * (size_t)cap_count, _Alignof(Iron_CaptureEntry));
             if (!entries) iron_oom_abort("web_main_loop_split.c:ws_process_function entries");
+            IronLIR_ValueId *slots = (IronLIR_ValueId *)iron_arena_alloc(
+                arena, sizeof(IronLIR_ValueId) * (size_t)cap_count, _Alignof(IronLIR_ValueId));
+            if (!slots) iron_oom_abort("web_main_loop_split.c:ws_process_function slots");
             for (int i = 0; i < cap_count; i++) {
-                entries[i].name       = iron_arena_strdup(arena, tmps[i].name_hint, strlen(tmps[i].name_hint));
+                entries[i].name       = ws_field_name(tmps, i, arena);
+                slots[i]              = tmps[i].alloca_id;
                 if (!entries[i].name) iron_oom_abort("web_main_loop_split.c:ws_process_function entry_name");
                 entries[i].type       = tmps[i].alloc_type;
                 entries[i].is_mutable = tmps[i].is_mutable;
             }
             fn->web_frame_captures      = entries;
+            fn->web_frame_slots         = slots;
             fn->web_frame_capture_count = cap_count;
         } else {
             /* Zero captures — still a valid canonical loop (user wrote a purely
              * pass-through frame body that reads nothing from outer scope). Leave
              * the pointer NULL / count 0 (matches memset-zeroed defaults). */
             fn->web_frame_captures      = NULL;
+            fn->web_frame_slots         = NULL;
             fn->web_frame_capture_count = 0;
         }
 
