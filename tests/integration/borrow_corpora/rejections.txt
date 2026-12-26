@@ -128,7 +128,6 @@ tests/integration/for_round_iface_inline/var_parameter.iron | E0377 | correct-re
 tests/integration/for_round_iface_inner_array/kept_array_of_arrays.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inner_array/kept_bounded_vector.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inner_array/kept_change_before_the_loop.iron | E0377 | correct-rejection
-tests/integration/for_round_iface_inner_array/kept_drop_block_elements.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inner_array/kept_function_value.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inner_array/kept_issue_as_filed.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inner_array/kept_large_implementor.iron | E0377 | correct-rejection
@@ -142,6 +141,7 @@ tests/integration/for_round_iface_inner_array/kept_under_method_call.iron | E037
 tests/integration/for_round_iface_inner_array/kept_var_parameter.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inner_array/kept_ways_out_of_the_loop.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inner_array_stops/array_of_lists.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_inner_array_stops/drop_block_elements.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inner_array_stops/objects_that_own_lists.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inner_array_stops/objects_that_own_lists_viewed.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_under_method/closure_hands_on.iron | E0377 | correct-rejection

@@ -3178,9 +3178,9 @@ static void emit_parts_hold_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type 
                                     "sizeof(%s));\n", at, key, tc);
         /* An interface value that can be or hold an object declared
          * `nocopy` (#2891): the variable reads the bytes of the element
-         * (an implementor that lies in them) or the cell where the element
-         * keeps it (one behind a pointer, which is not copied,
-         * emit_iface_lent_takes). Either is recorded under the key of this
+         * (an implementor that lies in them) or a copy of the cell where
+         * the element keeps it (one behind a pointer). The bytes and the
+         * cell are recorded under the key of this
          * hold, as for an operation (#2391), so a method that changes the
          * implementor where the element keeps it stops the program in both
          * layouts; the record ends with the hold, and does not count once
@@ -4055,10 +4055,8 @@ bool emit_type_lent_change_listed(EmitCtx *ctx, const Iron_Type *t) {
  * copy for the operation, when the implementor is or holds a list, a map,
  * a set or a `Box`. False, and nothing written, for an interface with no
  * such implementor.
- * The cell of one that is or holds an object declared `nocopy` is not
- * copied (emit_iface_lent_takes): the operation, or the round, reads it
- * where it is. It is recorded the same way, so a method that changes it
- * there stops the program as for one that lies in the bytes (#2391), and
+ * The cell of one that is or holds an object declared `nocopy` is
+ * recorded the same way, so a method that changes it there stops the program as for one that lies in the bytes (#2391), and
  * guarded as those bytes are (`how`, iron_lent_guard_cell), so releasing
  * a part of it, or all of it where nothing parks the value, stops the
  * program before a `drop` block runs (#2891). For the subject of a type
@@ -4088,7 +4086,7 @@ bool emit_ensure_iface_lent_cells(EmitCtx *ctx, const Iron_Type *it) {
         if (!emit_impl_lent_listed(ctx, im) && !single) continue;
         bool cell = iface_variant_indirect(ctx, ic, im->type_name);
         const char *impl_c = emit_c_user_identifier(im->type_name, ctx->arena);
-        /* An implementor that is read where it is may hold an interface
+        /* An implementor that is recorded here may hold an interface
          * value whose own implementor lies in a cell: that one is outside
          * these bytes and is recorded and guarded like the outer (#2972). */
         Iron_StrBuf inner = iron_strbuf_create(64);
@@ -4185,15 +4183,12 @@ bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it) {
     /* An interface reached again while it is looked at lies behind one of
      * its own cells: a value cannot hold itself inline. */
     if (known >= 0) return ctx->lent_takes[known].value != 0;
-    /* An implementor that is or holds an object declared `nocopy` cannot
-     * be copied: it is lent where the caller keeps it, and the cell is
-     * recorded for the operation instead (`_lent_cells`, #2391, #2891).
-     * That is decided for each implementor, not for the interface: the
-     * glue of a take leaves such an implementor where it is and copies
-     * the others, so what is read of an implementor that can be copied
-     * does not depend on whether another one, which cannot, is
-     * constructed (ensure_iface_lent_glue). An interface takes when an
-     * implementor that can be copied gives it something to take.
+    /* An interface takes when an implementor gives it something to take: a
+     * cell of its own, or one of an interface value it holds. One that is
+     * or holds an object declared `nocopy` is copied like the others
+     * (#2971): it is the bytes that are copied, as they are for a small
+     * one, and the cell is recorded for the operation (`_lent_cells`,
+     * #2391, #2891), so a method that changes the object under it stops.
      * A part whose release runs code or gives a resource back (a `drop`
      * block, a lock, a channel, a file) is copied with the cell like the
      * rest, bytes only: the copy never runs the block, keeps a lock or a
@@ -4204,7 +4199,7 @@ bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it) {
     bool takes = false;
     for (int j = 0; j < e->impl_count && !takes; j++) {
         Iron_IfaceImpl *im = &e->impls[j];
-        if (!im->is_alive || !im->decl || emit_impl_lent_single(ctx, im)) continue;
+        if (!im->is_alive || !im->decl) continue;
         takes = iface_variant_indirect(ctx, ic, im->type_name) || lent_fields_take(ctx, im->decl, 0);
     }
     shput(ctx->lent_takes, ic, takes ? 1 : 0);
@@ -4509,8 +4504,7 @@ void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const ch
  * under the key of the guard), and a method that changes its receiver
  * there stops the program (IRON_LENT_CHANGE_CHECK). The walk is that of
  * emit_lent_stmt, over the place: `lv` names it, `key` the guard. An
- * implementor kept behind a pointer lies outside those bytes and is read
- * where it is (it is not copied, emit_iface_lent_takes): its cell is
+ * implementor kept behind a pointer lies outside those bytes: its cell is
  * recorded (`_lent_cells`), so the program stops in either layout
  * (#2891). With `how` only the cells are written, with that guard: the
  * bytes `lv` lies in were recorded by the caller (#2972). */
@@ -4576,8 +4570,8 @@ static void emit_copy_guard_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type 
     } else if (t->kind == IRON_TYPE_INTERFACE) {
         if (!how) iron_strbuf_appendf(sb, "        iron_lent_copy_guard(%s, (const void *)&%s.data, sizeof(%s.data));\n",
                             key, lv, lv);
-        /* A large implementor with such a part is not copied and is read
-         * where it is: its cell is recorded as well (#2891). */
+        /* A large implementor with such a part lies outside those bytes:
+         * its cell is recorded as well (#2891). */
         if (emit_ensure_iface_lent_cells(ctx, t))
             iron_strbuf_appendf(sb, "        %s_lent_cells(%s, &%s, %s);\n",
                                 emit_type_to_c((Iron_Type *)t, ctx), key, lv,
@@ -4613,20 +4607,16 @@ void emit_copy_guard_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, co
  * the copy owns is walked like the fields of a small one. The operation
  * reads the key of that hold, so an interface value the element holds
  * that can lie behind a pointer is taken as well (#2088).
- * `take`: `<Iface>_lent_take` / `_lent_untake` (#2088, above). */
-/* `ref`: `<Iface>_lent_take_ref` / `_lent_untake_ref`, the take of the
- * value behind a descriptor (#2585), which copies every implementor kept
- * behind a pointer. `_lent_take` leaves one that is or holds an object
- * declared `nocopy` where it is, pinned as `_lent_pin` pins it, and walks
- * one that lies in the bytes as `_lent_pin` does (#2891): the operation
- * reads it there, and `_lent_cells` records it. */
-static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take, bool elem, bool ref) {
+ * `take`: `<Iface>_lent_take` / `_lent_untake` (#2088, above). Every
+ * implementor kept behind a pointer is copied, also one that is or holds an
+ * object declared `nocopy` (#2971): the copy is bytes, runs nothing and is
+ * read as the bytes of a small one are, and `_lent_cells` records the cell. */
+static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take, bool elem) {
     Iron_IfaceEntry *e = iface_entry_of(ctx, it);
     if (!e) return;
     const char *ic = emit_mangle_name(e->iface_name, ctx->arena);
     char done[600];
-    snprintf(done, sizeof(done), "%s%s", ic, elem ? "#elem" : ref ? ":takeref" : take ? ":take" : "");
-    const char *sfx = ref ? "_ref" : "";
+    snprintf(done, sizeof(done), "%s%s", ic, elem ? "#elem" : take ? ":take" : "");
     for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
         if (strcmp(ctx->emitted_lent[i], done) == 0) return;
     char *name_copy = iron_arena_strdup(ctx->arena, done, strlen(done));
@@ -4636,8 +4626,8 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
      * the glue of that one is written first and calls this one. */
     if (take)
         iron_strbuf_appendf(&ctx->lifted_funcs,
-            "static void %s_lent_take%s(%s *self, int how);\nstatic void %s_lent_untake%s(%s *self);\n",
-            ic, sfx, ic, ic, sfx, ic);
+            "static void %s_lent_take(%s *self, int how);\nstatic void %s_lent_untake(%s *self);\n",
+            ic, ic, ic, ic);
     /* One glue for every use: the pin of an operation. An interface value
      * held in a cell that is taken is taken with the guard of the one
      * that holds it (`how`); the glue of an element is that of an
@@ -4657,12 +4647,10 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
             const char *impl_c = emit_c_user_identifier(im->type_name, ctx->arena);
             Iron_StrBuf arm = iron_strbuf_create(64);
             char lv[300];
-            /* (left where it is by a take: see above) */
-            bool in_place = take && !ref && emit_impl_lent_single(ctx, im);
             if (iface_variant_indirect(ctx, ic, im->type_name) && elem) {
                 snprintf(lv, sizeof(lv), "(*self->data.%s)", impl_c);
                 emit_lent_fields(ctx, &arm, im->decl, lv, pin, true, 0);
-            } else if (iface_variant_indirect(ctx, ic, im->type_name) && take && !in_place) {
+            } else if (iface_variant_indirect(ctx, ic, im->type_name) && take) {
                 const char *impl_t = emit_mangle_name(im->type_name, ctx->arena);
                 Iron_StrBuf parts = iron_strbuf_create(64);
                 snprintf(lv, sizeof(lv), "(*self->data.%s)", impl_c);
@@ -4707,7 +4695,7 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
                                     pin ? "iron_list_iter_pin" : "iron_list_iter_unpin", impl_c);
             } else {
                 snprintf(lv, sizeof(lv), "self->data.%s", impl_c);
-                emit_lent_fields(ctx, &arm, im->decl, lv, pin, (take && !in_place) || elem, 0);
+                emit_lent_fields(ctx, &arm, im->decl, lv, pin, take || elem, 0);
             }
             if (arm.len > 0)
                 iron_strbuf_appendf(&body, "    case %s_TAG_%s:\n%s        break;\n", ic, impl_c,
@@ -4717,7 +4705,7 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void %s_lent_%s%s(%s *self%s) {\n%s"
             "    switch (self->tag) {\n%s    default:\n        break;\n    }\n}\n\n",
-            ic, take ? (pin ? "take" : "untake") : (pin ? "pin" : "unpin"), elem ? "_elem" : sfx, ic,
+            ic, take ? (pin ? "take" : "untake") : (pin ? "pin" : "unpin"), elem ? "_elem" : "", ic,
             take && pin ? ", int how" : "", take && pin ? "    (void)how;\n" : "",
             iron_strbuf_get(&body));
         iron_strbuf_free(&body);
@@ -4727,21 +4715,11 @@ static void ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take,
 }
 
 void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take) {
-    ensure_iface_lent_glue(ctx, it, take, false, false);
-}
-
-const char *emit_ensure_iface_lent_ref_glue(EmitCtx *ctx, const Iron_Type *it) {
-    /* The same glue where no implementor is left in place. */
-    if (!emit_type_lent_single(ctx, it)) {
-        ensure_iface_lent_glue(ctx, it, true, false, false);
-        return "";
-    }
-    ensure_iface_lent_glue(ctx, it, true, false, true);
-    return "_ref";
+    ensure_iface_lent_glue(ctx, it, take, false);
 }
 
 void emit_ensure_iface_lent_elem_glue(EmitCtx *ctx, const Iron_Type *it) {
-    ensure_iface_lent_glue(ctx, it, false, true, false);
+    ensure_iface_lent_glue(ctx, it, false, true);
 }
 
 /* ── A value handed over in place of its copy (#2315) ────────────────────
