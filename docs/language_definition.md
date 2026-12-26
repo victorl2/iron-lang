@@ -6461,7 +6461,12 @@ without being given it, and nothing stops the read at run time. That
 includes the call that makes two names one place, as when a method called
 on an element of a global list replaces a part of `self` while it reads a
 view of the same part taken through the global. A call whose function
-changes nothing the view reads is accepted, whatever else it does. A view
+changes nothing the view reads is accepted, whatever else it does. So is, on
+every build and whatever the view is of, the call that makes two names one
+place because it is written with one place twice (`run(w.c, w.c)`,
+`run(cs[i], cs[i])`, `c.join(c)`, or `stock(c, c.items)` with a part of the
+other argument): give one of them a `copy()`. Two elements that may be one
+(`run(cs[i], cs[j])`) are held this way where borrow checking is on. A view
 of another local, of a parameter or of the receiver is held this way where
 borrow checking is on, and so are two views that a default build reads
 safely: a view of a part of the variable of a `for` loop, read in the
