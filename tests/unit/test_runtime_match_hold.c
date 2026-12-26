@@ -1167,7 +1167,7 @@ void test_track_moves_a_guard_to_the_element(void) {
     iron_lent_track_next(&span, 0, &round);
     IRON_MATCH_REVERSED(buf, 3, sizeof(Val));                       /* now at 2 */
     IRON_MATCH_SHIFTED(&buf[0], &buf[1], 3 * sizeof(Val));          /* now at 3 */
-    iron_lent_guard(&call, &var, sizeof var);
+    iron_lent_guard_object(&call, &var, sizeof var);
     iron_lent_copy_guard_object(&call, &var.payload, sizeof var.payload);
     iron_lent_guard_to_round(&call, &var, sizeof var, &round);
     TEST_ASSERT_FALSE(lent_at(&var));
@@ -1191,25 +1191,25 @@ void test_track_ends_with_what_is_replaced(void) {
     iron_lent_track_span(&span, buf, sizeof(Val), 2, NULL);
     iron_lent_track_next(&span, 0, &round);
     TEST_ASSERT_FALSE(iron_lent_copy_replaced(&buf[1], sizeof(Val)));   /* the other one */
-    iron_lent_guard(&call, &var, sizeof var);
+    iron_lent_guard_object(&call, &var, sizeof var);
     iron_lent_guard_to_round(&call, &var, sizeof var, &round);
     TEST_ASSERT_TRUE(lent_at(&buf[0]));
     IRON_LENT_UNGUARD(&call);
     TEST_ASSERT_FALSE(iron_lent_copy_replaced(&buf[0].payload, sizeof buf[0].payload));
-    iron_lent_guard(&call, &var, sizeof var);
+    iron_lent_guard_object(&call, &var, sizeof var);
     iron_lent_guard_to_round(&call, &var, sizeof var, &round);
     TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0].tag, sizeof buf[0].tag));
     TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0].payload, sizeof buf[0].payload));
     IRON_LENT_UNGUARD(&call);
     TEST_ASSERT_FALSE(iron_lent_copy_replaced(&buf[0], sizeof(Val)));   /* all of it goes */
-    iron_lent_guard(&call, &var, sizeof var);
+    iron_lent_guard_object(&call, &var, sizeof var);
     iron_lent_guard_to_round(&call, &var, sizeof var, &round);
     TEST_ASSERT_FALSE(lent_at(&buf[0]));
     TEST_ASSERT_FALSE(lent_at(&var));
     IRON_LENT_UNGUARD(&call);
     /* the round of the replaced second element finds none */
     iron_lent_track_next(&span, 1, &round);
-    iron_lent_guard(&call, &var, sizeof var);
+    iron_lent_guard_object(&call, &var, sizeof var);
     iron_lent_guard_to_round(&call, &var, sizeof var, &round);
     TEST_ASSERT_FALSE(lent_at(&buf[1]));
     IRON_LENT_UNGUARD(&call);
@@ -1231,7 +1231,7 @@ void test_track_of_an_array_in_an_outer_variable(void) {
     iron_lent_track_part(&inner, o.xs, sizeof(Val), 2, &o, &oround);
     IRON_MATCH_REVERSED(rows[1].xs, 2, sizeof(Val));
     iron_lent_track_next(&inner, 1, &round);
-    iron_lent_guard(&call, &x, sizeof x);
+    iron_lent_guard_object(&call, &x, sizeof x);
     iron_lent_guard_to_round(&call, &x, sizeof x, &round);
     TEST_ASSERT_TRUE(lent_at(&rows[1].xs[0]));
     TEST_ASSERT_FALSE(lent_at(&rows[1].xs[1]));
@@ -1254,7 +1254,7 @@ void test_track_ends_with_its_block(void) {
     TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_list_pin_count));
     iron_lent_track_next(&span, 0, &round);
     TEST_ASSERT_EQUAL_UINT64(2, atomic_load(&iron_list_pin_count));
-    iron_lent_guard(&call, &var, sizeof var);
+    iron_lent_guard_object(&call, &var, sizeof var);
     iron_lent_guard_to_round(&call, &var, sizeof var, &round);
     TEST_ASSERT_TRUE(iron_list_is_pinned(buf));
     IRON_LENT_UNGUARD(&call);
