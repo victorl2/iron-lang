@@ -57,7 +57,15 @@
  * gives to a function it is given (`gives(N:S)PLACE`), which the call
  * that gives the view compares (#2734); a view type may be named in a
  * place. In a stub of an older format a function that has a view parameter
- * holds any place while it makes any change. */
+ * holds any place while it makes any change.
+ *
+ * Format 11 adds `//iron:clashes` above every function, method and
+ * interface method that has something to say in it: the lists and the views
+ * the function holds under one name while it makes a change under another or
+ * runs a function it is given (Clash and Loops in borrow_structural.c,
+ * #1770, #1760). A consumer places them at a call as it does those it reads
+ * from a body. A declaration without the line has none, and in a stub of an
+ * older format nothing is said: the call is accepted, as it was. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -70,7 +78,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 10
+#define IRON_STUB_BORROW_VERSION 11
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot

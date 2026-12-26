@@ -335,6 +335,7 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
     iron_borrow_summaries_infer(program, result->summaries, arena, cancel_flag);
     iron_borrow_structural_begin(result->summaries);
     iron_borrow_structural_set_program(program);
+    iron_borrow_structural_stub_check(arena, diags);
     clock_t infer_done = trace ? clock() : 0;
     int units = 0;
     for (int i = 0; i < total; i++)

@@ -1544,9 +1544,12 @@ static void escaped_forget(void) {
  *                   does not follow, the parameter of a lambda. */
 typedef enum { HANDLE_UNKNOWN, HANDLE_PARAM, HANDLE_FRESH, HANDLE_PRIVATE } HandleKnown;
 
+static bool stub_handle_fresh(const Iron_Node *d);
+
 static HandleKnown handle_known(const Iron_Symbol *sym, const Iron_Node *decl) {
     const Iron_Node *d = sym ? sym->decl_node : NULL;
     if (!d) return HANDLE_UNKNOWN;
+    if (stub_handle_fresh(d)) return HANDLE_FRESH;
     if (d->kind == IRON_NODE_PARAM) {
         Iron_Node **params, *body;
         int count, recv;
@@ -2018,6 +2021,9 @@ static _Thread_local bool                        g_cycle;
 
 static void global_loops_forget(void);
 static void clashes_forget(void);
+static void stub_symbols_forget(void);
+static const Iron_Symbol *stub_global_symbol(const char *file, const char *name, size_t len,
+                                             const Iron_Type *type);
 
 /* ── A local copy of a global handle (#1769) ─────────────────────────────── */
 
@@ -2688,6 +2694,7 @@ void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
     }
     hmfree(g_effects);
     clashes_forget();
+    stub_symbols_forget();
     kept_lambda_views_forget();
     for (int i = 0; i < (int)arrlen(g_library_globals); i++) free(g_library_globals[i]);
     arrfree(g_library_globals);
@@ -2798,6 +2805,21 @@ typedef struct {
     EffectHead *heads;   /* stb_ds: hash -> the last effect added with it */
     int        *next;    /* stb_ds: per effect, the one before it with its hash, or -1 */
 } EffectSet;
+
+typedef struct ClashSet ClashSet;
+typedef struct Loops Loops;
+
+/* What the `//iron:clashes` line above a declaration of a library stub is
+ * read into; any part may be NULL. */
+typedef struct {
+    ClashSet  *clashes;
+    int        param;      /* `loops`: around the calls of params[param] */
+    Loops     *loops;
+    EffectSet *does, *may; /* what the function changes; valid with `exact` */
+    bool       exact;      /* the line lists every change */
+} StubLine;
+
+static bool stub_clashes_read(const Iron_Node *decl, StubLine *into);
 
 /* Equal for effects that same_effect() calls the same. The element type of
  * a shared list is compared by structure there, and is left out here. */
@@ -3987,6 +4009,10 @@ static const Iron_Symbol *library_global_symbol(const Iron_Node *decl, const cha
     sym->decl_node = (Iron_Node *)decl;
     sym->span = decl->span;
     sym->is_mutable = decl->kind == IRON_NODE_VAR_DECL;
+    /* (Read for a handle, global_object: a stub has no initializer.) */
+    if (decl->kind == IRON_NODE_VAR_DECL) sym->type = ((const Iron_VarDecl *)decl)->declared_type;
+    else if (decl->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)decl)->binding_count == 0)
+        sym->type = ((const Iron_ValDecl *)decl)->declared_type;
     arrput(g_library_globals, sym);
     return sym;
 }
@@ -4076,6 +4102,14 @@ static void stated_effects(const Iron_Node *decl, const Iron_BorrowSummary *s,
                 name = ((const Iron_ValDecl *)g)->name;
             if (name && g->span.filename && iron_borrow_is_library_stub(g->span.filename))
                 e.global = library_global_symbol(g, name);
+            /* A private global of the library: a function of the library
+             * that the program calls or gives may hold a view of it. */
+            if (!e.global && w->hidden) {
+                const Iron_Type *t = w->types[0];
+                e.global = stub_global_symbol(decl->span.filename, w->hidden, strlen(w->hidden),
+                                              rc_object(t) ? t : NULL);
+                all = true;
+            }
             if (!e.global) {
                 all = true;
                 continue;
@@ -4100,8 +4134,10 @@ static void stated_effects(const Iron_Node *decl, const Iron_BorrowSummary *s,
         if (part) e.stored = PLACE_MAX;
         if (w->adds && !part) {
             /* A list that is only added to: its elements move, and none
-             * ends. (Of a parameter itself or a global the summary has it.) */
-            if (e.depth > 0) add_effect(found, &e);
+             * ends. (Of a parameter itself the summary has it. Of a global
+             * it has a list that is replaced or loses elements, and not one
+             * that only grows, which leaves a view of it all the same.) */
+            if (e.depth > 0 || e.root == ROOT_GLOBAL) add_effect(found, &e);
             continue;
         }
         add_stated(found, &e);
@@ -4203,6 +4239,22 @@ static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes
     if (!body || iron_borrow_decl_is_foreign(decl)) {
         iron_borrow_operand_write_summary(g_effect_summaries, decl, writes);
         if (signature) *routed = signature_routed(decl);
+        /* A function of a library: the changes its stub lists, place by
+         * place, and what the methods and blocks of this program do that it
+         * may run. */
+        EffectSet does = { NULL, NULL, NULL }, may = { NULL, NULL, NULL };
+        StubLine line = { NULL, -1, NULL, &does, &may, false };
+        bool exact = stub_clashes_read(decl, &line) && line.exact;
+        Effect *stated = effect_set_take(&does);
+        if (exact) {
+            for (int i = 0; i < (int)arrlen(*routed); i++) add_effect(&may, &(*routed)[i]);
+            arrfree(*routed);
+            *routed = effect_set_take(&may);
+            return stated;
+        }
+        arrfree(stated);
+        stated = effect_set_take(&may);
+        arrfree(stated);
         return summary_effects(decl, *writes);
     }
     EffectWalk w = { decl, { NULL, NULL, NULL }, 0, NULL, NULL, NULL, NULL,
@@ -4599,7 +4651,7 @@ typedef struct {
 
 typedef struct { uint64_t key; int value; } UnderSeen;
 
-typedef struct {
+struct Loops {
     UnderLoop  *under;    /* stb_ds */
     GlobalLoop *globals;  /* stb_ds */
     /* A hash of each entry of `under` -> the first entry that has it: a
@@ -4607,7 +4659,8 @@ typedef struct {
      * type has k + k*k + ... paths, and looking for each among all of them
      * was most of the time of a check. */
     UnderSeen  *seen;     /* stb_ds */
-} Loops;
+};
+
 
 typedef struct { const Iron_Node *key; Loops *value; } LoopsSlot;
 /* By the parameter node the function is given for (kept for one program). */
@@ -4889,6 +4942,7 @@ static void bodies_of(const Iron_BorrowSummaries *table, const Iron_Node *decl,
     decl_params(decl, &params, &count, &recv, &body);
     if (iron_borrow_operand_is_signature(decl)) {
         iron_borrow_operand_implementations(table, decl, out);
+        if (iron_borrow_stub_clashes_line(decl)) arrput(*out, decl);
         return;
     }
     if (body) arrput(*out, decl);
@@ -5185,6 +5239,16 @@ static const Loops *loops_during(const Iron_BorrowSummaries *table, const Iron_N
         Iron_Node **wp, *wbody;
         int wcount, wrecv;
         decl_params(w.decl, &wp, &wcount, &wrecv, &wbody);
+        if (iron_borrow_stub_clashes_line(w.decl)) {
+            /* A function of a library: as its stub states them. */
+            for (int i = 0; i < wcount; i++)
+                {
+                    if (wp[i] != w.fparam) continue;
+                    StubLine line = { NULL, i, l, NULL, NULL, false };
+                    (void)stub_clashes_read(w.decl, &line);
+                }
+            continue;
+        }
         if (!wbody) continue;
         LoopWalk x;
         memset(&x, 0, sizeof(x));
@@ -5416,6 +5480,8 @@ typedef struct {
      * `calls`, one of which is that place. `held` has one argument, the view
      * (`func z(q) { val n = shared Shop(); n.hc(q, n) }`). */
     const CallRec   *held;
+    /* (A new field of this, or of CallRec, Effect, UnderLoop or GlobalLoop,
+     * is written in the stub of a library too: st_clash and sr_clash.) */
 } Clash;
 
 #define RUNS_UNKNOWN 0x7fff   /* past every parameter: `runs - 1` names none */
@@ -5424,11 +5490,11 @@ typedef struct {
  * it is run with functions nobody names, and nothing holds a view. */
 #define RUNS_STAGE   0x7ffe
 
-typedef struct ClashSet {
+struct ClashSet {
     Clash      *list;    /* stb_ds, in the order found */
     EffectHead *heads;   /* stb_ds: hash -> the last clash added with it */
     int        *next;    /* stb_ds: per clash, the one before it with its hash, or -1 */
-} ClashSet;
+};
 
 typedef struct {
     const Iron_Node *key;
@@ -5743,6 +5809,9 @@ static ptrdiff_t by_value_slot(const Iron_Node *decl) {
         Iron_Visitor v = { &slot, by_value_visit, NULL };
         iron_ast_walk(body, &v);
     }
+    /* (What the line of a library stub says cannot be known without reading
+     * it: a clash is all that is asked for when this is true.) */
+    if (iron_borrow_stub_clashes_line(decl)) slot.direct = true;
     hmputs(g_by_value, slot);
     return hmgeti(g_by_value, decl);
 }
@@ -9925,7 +9994,9 @@ static void may_change_site(void *ctx, Iron_Node *n) {
 
 static bool view_may_change(void *ctx, Iron_Node *n, Iron_Node *origin, bool part) {
     Structural *c = (Structural *)ctx;
-    if (!is_call_node(n) && !c->blocks) return false;
+    /* (An assignment changes what it names in every program, also in one
+     * with no `drop` or `copy` block: a library has no prelude.) */
+    if (!is_call_node(n) && n->kind != IRON_NODE_ASSIGN && !c->blocks) return false;
     /* The flow asks again on every pass and for every binding that has the
      * value. The answer is the same until it names another view on the
      * way to an element (view_element), and a view of a part of such an
@@ -13950,7 +14021,8 @@ static void start_call_read(Structural *c, Iron_Node *call) {
         takes = args[i] && takes_function(expr_type(args[i]));
     if (takes && !value_call) {
         const Iron_Node *target = decl ? decl : iron_borrow_callee_of(c->summaries, call);
-        if (target ? iron_borrow_decl_is_foreign(target) && !iron_borrow_operand_is_signature(target)
+        if (target ? iron_borrow_decl_is_foreign(target) && !iron_borrow_operand_is_signature(target) &&
+                         !iron_borrow_stub_states_calls(target)
                    : call->kind == IRON_NODE_METHOD_CALL && !iron_borrow_bound_callee(call))
             stage_gives(c, call);
     }
@@ -14622,6 +14694,7 @@ static uint64_t clashes_hash(const Iron_Node *decl) {
     for (int i = 0; i < (int)arrlen(clashes); i++) {
         const Clash *k = &clashes[i];
         h = (h ^ 0x636c6173u ^ (uint64_t)k->kind ^ ((uint64_t)k->view_of << 8) ^
+             (k->under ? 1ull << 18 : 0) ^ (k->fixed ? 1ull << 19 : 0) ^
              (k->owns ? 1ull << 16 : 0) ^ (k->later ? 1ull << 17 : 0) ^
              (k->hold.kept ? 1ull << 18 : 0) ^
              ((uint64_t)k->runs << 20) ^
@@ -14706,6 +14779,895 @@ static void structural_free(Structural *c) {
     arrfree(c->made_symbols);
 }
 
+/* ── The clashes and the loops of a library function, in its stub (#1770) ── */
+
+/* A library stub has no body to read, and what a function changes
+ * (`//iron:changes`) does not say what it holds meanwhile. The library's
+ * build knows both, and writes the two lists other functions are read for,
+ * its clashes (Clash) and the loops it runs while it calls a function it is
+ * given (Loops), above the declaration:
+ *
+ *     //iron:clashes for(owns)param(0).pages while=global(book).pages:rso;
+ *     pub func fwalk(var o: Book) {
+ *
+ * Items, each ended by `;`:
+ *
+ *     KIND(ATTRS)PLACE while=PLACE EXTRA...     a clash
+ *     loop(N,ATTRS)PLACE                        a loop around a call of the
+ *                                               function given for params[N]
+ *     does PLACE                                a change (effects_of)
+ *     may PLACE                                 one held to views (routed_of)
+ *     exact                                     every change is listed: without
+ *                                               it `//iron:changes` answers
+ *     unlisted                                  there is a clash or a loop that
+ *                                               cannot be written here
+ *
+ * KIND is `for`, `element` or `view`; ATTRS the flags of the hold and, for a
+ * view, what it is a view of (k_view_of). PLACE is a root (`self`,
+ * `param(N)`, `global(NAME)`, `extern(NAME)` for a global of another
+ * library, `handle{T}`, `shared{T}`, `beside`, `-` for none), the steps
+ * (`.field`, `[]`), then `:` and the letters of k_marks, `@N` and `^N`
+ * (Effect.stored, Effect.lent) and `%{T}` (Effect.elem). EXTRA are the other
+ * fields of a clash, by name. Nothing here is a rule: what is read back is
+ * the clash as the library's build had it, without the places in the source
+ * (a consumer has no source to show), and a call places it as it places one
+ * that was read from a body. */
+
+static const char *const k_view_of[] = { "list", "text", "bounded", "fixed", "param",
+                                         "builder", "part", "param_part" };
+#define VIEW_OF_COUNT ((int)(sizeof(k_view_of) / sizeof(k_view_of[0])))
+
+typedef struct {
+    Iron_StrBuf         sb;
+    Iron_Arena         *arena;
+    const char       ***types;   /* the types of the whole stub */
+    const char        **mine;    /* stb_ds: those of this item */
+    const Iron_Node    *decl;
+    const Iron_Symbol **locals;  /* stb_ds: the locals the list names, by number */
+    bool                fails;
+} StubText;
+
+static void st_put(StubText *t, const char *s) { iron_strbuf_append(&t->sb, s, strlen(s)); }
+
+static bool stub_word(const char *s) {
+    if (!s || !*s) return false;
+    for (; *s; s++)
+        if (!((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9') ||
+              *s == '_'))
+            return false;
+    return true;
+}
+
+static void st_word(StubText *t, const char *s) {
+    if (stub_word(s)) st_put(t, s);
+    else t->fails = true;
+}
+
+/* `{T}`. `needed`: the item says nothing without it; otherwise a type the
+ * stub cannot name is `{}`, which every reader takes for one that owns
+ * memory. */
+static void st_type(StubText *t, const Iron_Type *ty, bool needed) {
+    if (needed && !ty) { t->fails = true; return; }
+    if (iron_borrow_stub_type_text(&t->sb, ty, t->arena, &t->mine)) return;
+    if (needed) t->fails = true;
+    else st_put(t, "{}");
+}
+
+static void st_path(StubText *t, const char *const *path, int depth) {
+    for (int i = 0; i < depth; i++) {
+        if (is_element_step(path[i])) { st_put(t, "[]"); continue; }
+        st_put(t, ".");
+        st_word(t, path[i]);
+    }
+}
+
+static void st_counts(StubText *t, int stored, int lent) {
+    if (stored) iron_strbuf_appendf(&t->sb, "@%d", stored);
+    if (lent) iron_strbuf_appendf(&t->sb, "^%d", lent);
+}
+
+/* A global: by its name in the stub it is declared in, with the type of the
+ * object when it is a `shared` handle (the consumer has no declaration of a
+ * private one to read it from). */
+static void st_global(StubText *t, const Iron_Symbol *g) {
+    const Iron_Node *d = g->decl_node;
+    bool other = d && d->span.filename && iron_borrow_is_library_stub(d->span.filename);
+    st_put(t, other ? "extern(" : "global(");
+    st_word(t, g->name);
+    st_put(t, ")");
+    const Iron_Type *object = other ? NULL : global_object(g);
+    if (object) st_type(t, object, false);
+}
+
+static const struct { char mark; size_t at; } k_marks[] = {
+    { 'r', offsetof(Effect, replaced) }, { 's', offsetof(Effect, shrinks) },
+    { 't', offsetof(Effect, is_table) }, { 'w', offsetof(Effect, whole) },
+    { 'h', offsetof(Effect, handle) },   { 'k', offsetof(Effect, kept) },
+    { 'o', offsetof(Effect, owned) },    { 'i', offsetof(Effect, inside) },
+    { 'x', offsetof(Effect, text) },     { 'b', offsetof(Effect, builder) },
+    { 'v', offsetof(Effect, viewed) },
+};
+#define MARK_COUNT ((int)(sizeof(k_marks) / sizeof(k_marks[0])))
+
+static void st_effect(StubText *t, const Effect *e) {
+    if (e->root == ROOT_SELF) st_put(t, "self");
+    else if (e->root >= 0) iron_strbuf_appendf(&t->sb, "param(%d)", e->root);
+    else if (e->root == ROOT_BESIDE) st_put(t, "beside");
+    else if (e->root == ROOT_BEHIND) { st_put(t, "handle"); st_type(t, e->behind, true); }
+    else if (e->root == ROOT_SHARED) { st_put(t, "shared"); st_type(t, e->elem, true); }
+    else if (e->global) st_global(t, e->global);
+    else { st_put(t, "-"); return; }
+    st_path(t, e->path, e->depth);
+    bool any = false;
+    for (int i = 0; i < MARK_COUNT; i++) {
+        if (!*(const bool *)((const char *)e + k_marks[i].at)) continue;
+        if (!any) st_put(t, ":");
+        any = true;
+        iron_strbuf_append_char(&t->sb, k_marks[i].mark);
+    }
+    st_counts(t, e->stored, e->lent);
+    if (e->elem && e->root != ROOT_SHARED) { st_put(t, "%"); st_type(t, e->elem, false); }
+}
+
+/* A local of the function (CallArg.own): no caller names it, and it is one
+ * place with nothing but itself. `own(NAME#N)`: the name for a message. */
+static void st_own(StubText *t, const Place *p) {
+    if (!p->root) { t->fails = true; return; }
+    int n = 0;
+    while (n < (int)arrlen(t->locals) && t->locals[n] != p->root) n++;
+    if (n == (int)arrlen(t->locals)) arrput(t->locals, p->root);
+    iron_strbuf_appendf(&t->sb, "own(%s#%d)", stub_word(p->root_name) ? p->root_name : "_", n);
+    if (p->object) st_type(t, p->object, true);
+    st_path(t, p->path, p->depth);
+    char marks[8];
+    int m = 0;
+    if (p->root_is_handle) marks[m++] = 'h';
+    if (p->root_is_rc) marks[m++] = 'r';
+    if (p->root_is_list_handle) marks[m++] = 'l';
+    if (p->through_shared) marks[m++] = 's';
+    if (p->object && handle_known(p->root, t->decl) != HANDLE_UNKNOWN) marks[m++] = 'n';
+    marks[m] = '\0';
+    if (m) { st_put(t, ":"); st_put(t, marks); }
+    st_counts(t, p->stored, p->lent);
+}
+
+static void st_fn(StubText *t, const Iron_Node *fn) {
+    if (!fn || fn->kind != IRON_NODE_FUNC_DECL) { t->fails = true; return; }
+    st_put(t, "fn(");
+    st_word(t, ((const Iron_FuncDecl *)fn)->name);
+    st_put(t, ")");
+}
+
+static void st_rec(StubText *t, const char *name, const CallRec *rec) {
+    if (!rec) return;
+    iron_strbuf_appendf(&t->sb, " %s[", name);
+    for (int i = 0; i < rec->count; i++) {
+        const CallArg *a = &rec->args[i];
+        if (i) st_put(t, ",");
+        switch (a->kind) {
+            case CARG_LAMBDA: case CARG_NONE: st_put(t, "_"); break;
+            case CARG_FN: st_fn(t, a->fn); break;
+            case CARG_PARAM: iron_strbuf_appendf(&t->sb, "given(%d)", a->param); break;
+            case CARG_PLACE:
+                st_put(t, "at(");
+                if (a->far) st_put(t, "far,");
+                if (a->owns) st_put(t, "owns,");
+                if (a->view) st_put(t, k_view_of[a->view_of]);
+                st_put(t, ")");
+                if (a->named) st_effect(t, &a->at);
+                else st_own(t, &a->own);
+                if (a->elem) { st_put(t, "/"); st_type(t, a->elem, false); }
+                break;
+        }
+        if (a->type && !is_function_type(a->type)) {
+            st_put(t, "=");
+            st_type(t, a->type, is_handle(a->type));
+        }
+    }
+    st_put(t, "]");
+}
+
+static void st_clash(StubText *t, const Clash *k) {
+    st_put(t, k->kind == HOLD_FOR ? "for(" : k->kind == HOLD_ELEMENT ? "element(" : "view(");
+    if (k->fixed) st_put(t, "fixed,");
+    if (k->owns) st_put(t, "owns,");
+    if (k->under) st_put(t, "under,");
+    if (k->later) st_put(t, "later,");
+    if (k->changed) st_put(t, "changed,");
+    if (k->kind == HOLD_VIEW) st_put(t, k_view_of[k->view_of]);
+    st_put(t, ")");
+    /* (Where nothing is held, or what is changed is what a function it runs
+     * changes, that part of the clash is not filled in.) */
+    if (k->given && !k->beside_named) st_put(t, "-");
+    else st_effect(t, &k->hold);
+    st_put(t, " while=");
+    if (k->runs && !k->given) st_put(t, "-");
+    else st_effect(t, &k->change);
+    if (k->runs == RUNS_UNKNOWN) st_put(t, " runs(_)");
+    else if (k->runs == RUNS_STAGE) st_put(t, " runs(stage)");
+    else if (k->runs) iron_strbuf_appendf(&t->sb, " runs(%d)", k->runs - 1);
+    if (k->gives) iron_strbuf_appendf(&t->sb, " gives(%d)", k->gives - 1);
+    if (k->given) {
+        static const char *const kinds[] = { "none", "fn", "param", "unknown", "change" };
+        iron_strbuf_appendf(&t->sb, " given(%s%s:%d)", kinds[k->given],
+                            k->given_lambda ? "+lambda" : "", k->given_at);
+        if (k->given_param) iron_strbuf_appendf(&t->sb, " from(%d)", k->given_param - 1);
+        if (k->given_fn) { st_put(t, " "); st_fn(t, k->given_fn); }
+    }
+    if (k->beside)
+        iron_strbuf_appendf(&t->sb, " beside(%s:%d)",
+                            k->beside_named ? "-" : stub_word(k->beside_name) ? k->beside_name : "_",
+                            k->beside);
+    st_rec(t, "calls", k->calls);
+    st_rec(t, "run_with", k->run_with);
+    st_rec(t, "given_with", k->given_with);
+    st_rec(t, "held", k->held);
+}
+
+static void st_loop(StubText *t, int param, const UnderLoop *u, const GlobalLoop *g) {
+    Effect e;
+    memset(&e, 0, sizeof(e));
+    bool fixed = u ? u->fixed : g->fixed, view = u ? u->view : g->view;
+    if (u) {
+        e.root = u->root == UNDER_SELF ? ROOT_SELF : u->root;
+        e.depth = u->depth;
+        e.stored = u->stored;
+        for (int i = 0; i < u->depth; i++) e.path[i] = u->path[i];
+        e.elem = u->elem;
+        e.is_table = u->is_table;
+    } else {
+        e.root = ROOT_GLOBAL;
+        e.global = g->place.root;
+        e.depth = g->place.depth;
+        e.stored = g->place.stored;
+        for (int i = 0; i < g->place.depth; i++) e.path[i] = g->place.path[i];
+        e.elem = g->elem;
+        e.is_table = g->is_table;
+    }
+    iron_strbuf_appendf(&t->sb, "loop(%d%s%s)", param, fixed ? ",fixed" : "", view ? ",view" : "");
+    st_effect(t, &e);
+}
+
+/* The item that was just written into `t`: kept, or dropped when a part of
+ * it could not be written. */
+static void st_end(StubText *t, Iron_StrBuf *out, bool *unlisted) {
+    if (t->fails) {
+        *unlisted = true;
+    } else {
+        const char *got = iron_strbuf_get(&t->sb);
+        iron_strbuf_append(out, got, strlen(got));
+        iron_strbuf_append(out, "; ", 2);
+        for (int i = 0; i < (int)arrlen(t->mine); i++) {
+            bool seen = false;
+            for (int k = 0; !seen && k < (int)arrlen(*t->types); k++)
+                seen = strcmp((*t->types)[k], t->mine[i]) == 0;
+            if (!seen) arrput(*t->types, t->mine[i]);
+        }
+    }
+    iron_strbuf_reset(&t->sb);
+    arrfree(t->mine);
+    t->mine = NULL;
+    t->fails = false;
+}
+
+const char *iron_borrow_structural_clashes_text(const Iron_Node *decl, Iron_Arena *arena,
+                                                const char ***types) {
+    if (!effect_decl(decl)) return NULL;
+    Iron_StrBuf out = iron_strbuf_create(128);
+    StubText t;
+    memset(&t, 0, sizeof(t));
+    t.sb = iron_strbuf_create(128);
+    t.arena = arena;
+    t.types = types;
+    t.decl = decl;
+    bool unlisted = false;
+    const Clash *clashes = clashes_of(decl);
+    for (int i = 0; i < (int)arrlen(clashes); i++) {
+        st_clash(&t, &clashes[i]);
+        st_end(&t, &out, &unlisted);
+    }
+    Iron_Node **params, *body;
+    int count, recv;
+    decl_params(decl, &params, &count, &recv, &body);
+    const Iron_Node **bodies = NULL;
+    bodies_of(g_effect_summaries, decl, &bodies);
+    for (int p = recv; p < count; p++) {
+        const Iron_Type *pt = params[p] && params[p]->kind == IRON_NODE_PARAM
+                                  ? ((const Iron_Param *)params[p])->resolved_type : NULL;
+        while (pt && pt->kind == IRON_TYPE_NULLABLE) pt = pt->nullable.inner;
+        if (!pt || pt->kind != IRON_TYPE_FUNC) continue;
+        for (int b = 0; b < (int)arrlen(bodies); b++) {
+            Iron_Node **bp, *bbody;
+            int bcount, brecv;
+            decl_params(bodies[b], &bp, &bcount, &brecv, &bbody);
+            int at = p - recv + brecv;
+            if (at >= bcount || !bp[at]) continue;
+            const Loops *l = loops_during(g_effect_summaries, bodies[b], bp[at]);
+            for (int i = 0; l && i < (int)arrlen(l->under); i++) {
+                UnderLoop u = l->under[i];
+                if (u.root != UNDER_SELF && u.root >= brecv) u.root += recv - brecv;
+                st_loop(&t, p, &u, NULL);
+                st_end(&t, &out, &unlisted);
+            }
+            for (int i = 0; l && i < (int)arrlen(l->globals); i++) {
+                st_loop(&t, p, NULL, &l->globals[i]);
+                st_end(&t, &out, &unlisted);
+            }
+        }
+    }
+    arrfree(bodies);
+    if (unlisted) iron_strbuf_append(&out, "unlisted; ", 10);
+    const Effect *lists[2] = { effects_of(decl), routed_of(decl) };
+    bool inexact = false;
+    for (int l = 0; l < 2; l++)
+        for (int i = 0; i < (int)arrlen(lists[l]); i++) {
+            st_put(&t, l == 0 ? "does " : "may ");
+            st_effect(&t, &lists[l][i]);
+            st_end(&t, &out, &inexact);
+        }
+    /* (Also where `//iron:changes` has entries and none is one of these: a
+     * global handle that is pointed elsewhere is asked about by the operand
+     * rule alone; and where the summary says that a global is written, which
+     * is a number that is written into it.) */
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(g_effect_summaries, decl);
+    if (!inexact && (arrlen(lists[0]) + arrlen(lists[1]) > 0 ||
+                     arrlen(iron_borrow_structural_writes_of(decl)) > 0 ||
+                     (s && (s->writes_globals || s->written_global_count > 0))))
+        iron_strbuf_append(&out, "exact; ", 7);
+    const char *got = iron_strbuf_get(&out);
+    size_t len = got ? strlen(got) : 0;
+    const char *text = len ? iron_arena_strdup(arena, got, len - 1) : NULL;
+    arrfree(t.locals);
+    iron_strbuf_free(&t.sb);
+    iron_strbuf_free(&out);
+    return text;
+}
+
+/* The globals of the library that are a `val` bound to a `shared T(...)`
+ * written there: each is a handle to an object of its own (HANDLE_FRESH),
+ * and a stub shows no initializer. One line for the library, above the
+ * function whose parameters are the types its lists name:
+ *
+ *     //iron:clashes fresh(book); fresh(desk);
+ */
+const char *iron_borrow_structural_fresh_text(Iron_Arena *arena) {
+    Iron_StrBuf out = iron_strbuf_create(64);
+    for (int i = 0; g_effect_program && i < g_effect_program->decl_count; i++) {
+        const Iron_Node *d = g_effect_program->decls[i];
+        if (!d || d->kind != IRON_NODE_VAL_DECL || iron_borrow_decl_is_foreign(d)) continue;
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        if (!vd->is_global || vd->binding_count != 0 || !vd->init ||
+            vd->init->kind != IRON_NODE_RC || !stub_word(vd->name))
+            continue;
+        iron_strbuf_appendf(&out, "fresh(%s); ", vd->name);
+    }
+    const char *got = iron_strbuf_get(&out);
+    size_t len = got ? strlen(got) : 0;
+    const char *text = len ? iron_arena_strdup(arena, got, len - 1) : NULL;
+    iron_strbuf_free(&out);
+    return text;
+}
+
+/* Reading. What an item names is kept for the program: the names in the
+ * arena of the stubs, a symbol for each global and local in g_stub_symbols. */
+typedef struct {
+    const char      *file;
+    const Iron_Node *owner;    /* a local: the function; NULL: a private global */
+    const char      *name;
+    int              number;   /* of a local */
+    Iron_Symbol     *sym;
+} StubSymbol;
+static _Thread_local StubSymbol *g_stub_symbols;   /* stb_ds */
+
+/* A global of a stub -> does the stub say its handle is to an object of its
+ * own (`fresh`)? By its declaration: the stub's, or the one stub_symbol()
+ * makes for a private one. */
+typedef struct { const Iron_Node *key; bool value; } StubFresh;
+static _Thread_local StubFresh *g_stub_fresh;      /* stb_ds */
+
+static void stub_symbols_forget(void) {
+    arrfree(g_stub_symbols);
+    g_stub_symbols = NULL;
+    hmfree(g_stub_fresh);
+    g_stub_fresh = NULL;
+}
+
+static bool stub_handle_fresh(const Iron_Node *d) {
+    const char *name = NULL, *file = d->span.filename;
+    if (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global)
+        name = ((const Iron_VarDecl *)d)->name;
+    else if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global)
+        name = ((const Iron_ValDecl *)d)->name;
+    if (!name || !file || !iron_borrow_is_library_stub(file)) return false;
+    ptrdiff_t at = hmgeti(g_stub_fresh, d);
+    if (at >= 0) return g_stub_fresh[at].value;
+    bool fresh = false;
+    for (int i = 0; !fresh && g_effect_program && i < g_effect_program->decl_count; i++) {
+        const Iron_Node *f = g_effect_program->decls[i];
+        if (!f || f->kind != IRON_NODE_FUNC_DECL || !f->span.filename ||
+            !iron_origin_is_stub_changes_types(f->span.filename, ((const Iron_FuncDecl *)f)->name) ||
+            strcmp(f->span.filename, file) != 0)
+            continue;
+        const char *line = iron_borrow_stub_clashes_line(f);
+        size_t len = strlen(name);
+        while (!fresh && line && (line = strstr(line, "fresh("))) {
+            line += 6;
+            fresh = strncmp(line, name, len) == 0 && line[len] == ')';
+        }
+    }
+    hmput(g_stub_fresh, d, fresh);
+    return fresh;
+}
+
+/* The symbol of a private global of the stub `file`, or of a local of its
+ * function `owner`. A consumer has no declaration of either, so one is
+ * made: the rules ask it whether the place is a global, and whether a
+ * handle is known to be to an object of its own (`fresh`, handle_known). */
+static const Iron_Symbol *stub_symbol(const char *file, const Iron_Node *owner, const char *name,
+                                      size_t len, int number, const Iron_Type *type, bool fresh) {
+    for (int i = 0; i < (int)arrlen(g_stub_symbols); i++) {
+        const StubSymbol *s = &g_stub_symbols[i];
+        if (s->owner != owner || s->number != number || strcmp(s->file, file) != 0 ||
+            strlen(s->name) != len || memcmp(s->name, name, len) != 0)
+            continue;
+        if (!s->sym->type) s->sym->type = (Iron_Type *)type;
+        return s->sym;
+    }
+    Iron_Arena *a = iron_borrow_stub_arena();
+    Iron_Symbol *sym = ARENA_ALLOC(a, Iron_Symbol);
+    const char *kept = iron_arena_strdup(a, name, len);
+    if (!sym || !kept) return NULL;
+    memset(sym, 0, sizeof(*sym));
+    sym->name = kept;
+    sym->sym_kind = IRON_SYM_VARIABLE;
+    sym->type = (Iron_Type *)type;
+    sym->span = iron_span_make(file, 0, 0, 0, 0);
+    if (!owner) {
+        Iron_VarDecl *vd = ARENA_ALLOC(a, Iron_VarDecl);
+        if (!vd) return NULL;
+        memset(vd, 0, sizeof(*vd));
+        vd->kind = IRON_NODE_VAR_DECL;
+        vd->span = sym->span;
+        vd->name = kept;
+        vd->is_global = true;
+        vd->declared_type = (Iron_Type *)type;
+        sym->decl_node = (Iron_Node *)vd;
+        sym->is_mutable = true;
+    } else if (fresh) {
+        Iron_RcExpr *rc = ARENA_ALLOC(a, Iron_RcExpr);
+        if (!rc) return NULL;
+        memset(rc, 0, sizeof(*rc));
+        rc->kind = IRON_NODE_RC;
+        rc->span = sym->span;
+        sym->decl_node = (Iron_Node *)rc;
+    } else {
+        sym->decl_node = (Iron_Node *)owner;
+    }
+    StubSymbol s = { file, owner, kept, number, sym };
+    arrput(g_stub_symbols, s);
+    return sym;
+}
+
+/* A global a stub names, declared in it or not. */
+static const Iron_Symbol *stub_global_symbol(const char *file, const char *name, size_t len,
+                                             const Iron_Type *type) {
+    const Iron_Node *g = iron_borrow_stub_global(file, name, len);
+    if (!g) return stub_symbol(file, NULL, name, len, 0, type, false);
+    const char *own = NULL;
+    if (g->kind == IRON_NODE_VAR_DECL) own = ((const Iron_VarDecl *)g)->name;
+    else if (g->kind == IRON_NODE_VAL_DECL) own = ((const Iron_ValDecl *)g)->name;
+    return own ? library_global_symbol(g, own) : NULL;
+}
+
+/* The global `name` of a library that the stub `file` uses: declared in the
+ * stub of that library, when the program has it. */
+static const Iron_Symbol *extern_global_symbol(const char *file, const char *name, size_t len) {
+    int total = g_effect_program ? g_effect_program->decl_count + g_effect_program->prelude_decl_count
+                                 : 0;
+    const char *asked = file;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = g_effect_program->decls[i];
+        const char *of = d ? d->span.filename : NULL;
+        if (!of || of == asked || (d->kind != IRON_NODE_VAR_DECL && d->kind != IRON_NODE_VAL_DECL) ||
+            strcmp(of, file) == 0 || !iron_borrow_is_library_stub(of))
+            continue;
+        asked = of;
+        if (iron_borrow_stub_global(of, name, len)) return stub_global_symbol(of, name, len, NULL);
+    }
+    return NULL;
+}
+
+typedef struct {
+    const char      *s;
+    const char      *file;
+    const Iron_Node *decl;
+    bool             ok;
+} StubRead;
+
+static bool sr_take(StubRead *r, const char *word) {
+    size_t n = strlen(word);
+    if (!r->ok || strncmp(r->s, word, n) != 0) return false;
+    r->s += n;
+    return true;
+}
+
+static void sr_need(StubRead *r, const char *word) {
+    if (!sr_take(r, word)) r->ok = false;
+}
+
+static int sr_int(StubRead *r) {
+    char *end = NULL;
+    long v = r->ok ? strtol(r->s, &end, 10) : 0;
+    if (!end || end == r->s || v < -1 || v > 100000) { r->ok = false; return 0; }
+    r->s = end;
+    return (int)v;
+}
+
+/* The index of a parameter of the function. */
+static int sr_param(StubRead *r) {
+    Iron_Node **params, *body;
+    int count, recv, at = sr_int(r);
+    decl_params(r->decl, &params, &count, &recv, &body);
+    if (at < 0 || at >= count) r->ok = false;
+    return at;
+}
+
+/* The word at the cursor: its length (0: none, an error). */
+static size_t sr_word(StubRead *r, const char **at) {
+    *at = r->s;
+    size_t n = 0;
+    while (r->ok && ((r->s[n] >= 'a' && r->s[n] <= 'z') || (r->s[n] >= 'A' && r->s[n] <= 'Z') ||
+                     (r->s[n] >= '0' && r->s[n] <= '9') || r->s[n] == '_'))
+        n++;
+    if (n == 0) r->ok = false;
+    r->s += n;
+    return n;
+}
+
+static const Iron_Type *sr_type(StubRead *r) {
+    const Iron_Type *t = NULL;
+    if (!r->ok || !iron_borrow_stub_type_read(r->file, &r->s, &t)) r->ok = false;
+    return t;
+}
+
+static int sr_path(StubRead *r, const char **path) {
+    int depth = 0;
+    while (r->ok && (*r->s == '.' || (r->s[0] == '[' && r->s[1] == ']'))) {
+        if (depth == PLACE_MAX) { r->ok = false; break; }
+        if (sr_take(r, "[]")) { path[depth++] = ELEMENT; continue; }
+        r->s++;
+        const char *w;
+        size_t n = sr_word(r, &w);
+        path[depth++] = iron_arena_strdup(iron_borrow_stub_arena(), w, n);
+    }
+    return depth;
+}
+
+static void sr_counts(StubRead *r, int *stored, int *lent) {
+    if (sr_take(r, "@")) *stored = sr_int(r);
+    if (sr_take(r, "^")) *lent = sr_int(r);
+}
+
+static void sr_effect(StubRead *r, Effect *e) {
+    memset(e, 0, sizeof(*e));
+    e->root = ROOT_GLOBAL;
+    if (sr_take(r, "-")) return;
+    bool named = false, other = false;
+    if (sr_take(r, "self")) {
+        e->root = ROOT_SELF;
+        if (r->decl->kind == IRON_NODE_FUNC_DECL && !iron_borrow_operand_is_signature(r->decl))
+            r->ok = false;
+    } else if (sr_take(r, "param(")) {
+        e->root = sr_param(r);
+        sr_need(r, ")");
+    } else if (sr_take(r, "beside")) e->root = ROOT_BESIDE;
+    else if (sr_take(r, "handle")) { e->root = ROOT_BEHIND; e->behind = sr_type(r); }
+    else if (sr_take(r, "shared")) { e->root = ROOT_SHARED; e->elem = sr_type(r); }
+    else if (sr_take(r, "global(")) named = true;
+    else if (sr_take(r, "extern(")) named = other = true;
+    else r->ok = false;
+    if ((e->root == ROOT_BEHIND && !e->behind) || (e->root == ROOT_SHARED && !e->elem)) r->ok = false;
+    if (named) {
+        const char *w;
+        size_t n = sr_word(r, &w);
+        sr_need(r, ")");
+        const Iron_Type *object = r->ok && *r->s == '{' ? sr_type(r) : NULL;
+        if (!r->ok) return;
+        /* (The symbol of a handle has the type of the handle.) */
+        Iron_Type *handle = object ? ARENA_ALLOC(iron_borrow_stub_arena(), Iron_Type) : NULL;
+        if (handle) {
+            memset(handle, 0, sizeof(*handle));
+            handle->kind = IRON_TYPE_RC;
+            handle->rc.inner = (Iron_Type *)object;
+        }
+        e->global = other ? extern_global_symbol(r->file, w, n)
+                          : stub_global_symbol(r->file, w, n, handle);
+        /* One this program cannot name: a place of its own. */
+        if (!e->global) e->global = stub_symbol(r->file, NULL, w, n, other ? 1 : 0, handle, false);
+        if (!e->global) r->ok = false;
+    }
+    e->depth = sr_path(r, e->path);
+    if (sr_take(r, ":")) {
+        while (r->ok && *r->s >= 'a' && *r->s <= 'z') {
+            int i = 0;
+            while (i < MARK_COUNT && k_marks[i].mark != *r->s) i++;
+            if (i == MARK_COUNT) { r->ok = false; break; }
+            *(bool *)((char *)e + k_marks[i].at) = true;
+            r->s++;
+        }
+    }
+    sr_counts(r, &e->stored, &e->lent);
+    if (sr_take(r, "%")) e->elem = sr_type(r);
+}
+
+static void sr_own(StubRead *r, Place *p) {
+    const char *w;
+    size_t n = sr_word(r, &w);
+    sr_need(r, "#");
+    int number = sr_int(r);
+    sr_need(r, ")");
+    memset(p, 0, sizeof(*p));
+    if (r->ok && *r->s == '{') p->object = sr_type(r);
+    p->depth = sr_path(r, p->path);
+    bool fresh = false;
+    if (sr_take(r, ":")) {
+        for (; r->ok && *r->s >= 'a' && *r->s <= 'z'; r->s++) {
+            if (*r->s == 'h') p->root_is_handle = true;
+            else if (*r->s == 'r') p->root_is_rc = true;
+            else if (*r->s == 'l') p->root_is_list_handle = true;
+            else if (*r->s == 's') p->through_shared = true;
+            else if (*r->s == 'n') fresh = true;
+            else r->ok = false;
+        }
+    }
+    sr_counts(r, &p->stored, &p->lent);
+    if (!r->ok) return;
+    p->root = stub_symbol(r->file, r->decl, w, n, number, NULL, fresh);
+    if (!p->root) { r->ok = false; return; }
+    p->written = p->root;
+    p->root_name = p->root->name;
+}
+
+/* The word before `,` or `)` among the attributes of a view. */
+static bool sr_view_of(StubRead *r, ViewOf *out) {
+    for (int i = VIEW_OF_COUNT - 1; i >= 0; i--) {
+        size_t n = strlen(k_view_of[i]);
+        if (strncmp(r->s, k_view_of[i], n) != 0 || r->s[n] != ')') continue;
+        r->s += n;
+        *out = (ViewOf)i;
+        return true;
+    }
+    return false;
+}
+
+/* `NAME)`: a function of the stub, whose private ones a line names are
+ * declared in it. */
+static const Iron_Node *sr_fn(StubRead *r) {
+    const char *w;
+    size_t n = sr_word(r, &w);
+    sr_need(r, ")");
+    int total = g_effect_program ? g_effect_program->decl_count + g_effect_program->prelude_decl_count
+                                 : 0;
+    const Iron_Node *other = NULL;
+    for (int i = 0; r->ok && i < total; i++) {
+        const Iron_Node *d = g_effect_program->decls[i];
+        if (!d || d->kind != IRON_NODE_FUNC_DECL) continue;
+        const char *name = ((const Iron_FuncDecl *)d)->name;
+        if (!name || strlen(name) != n || memcmp(name, w, n) != 0 || !d->span.filename) continue;
+        if (strcmp(d->span.filename, r->file) == 0) return d;
+        if (iron_borrow_is_library_stub(d->span.filename) ||
+            iron_stdlib_origin_classify(d->span.filename) == 1)
+            other = d;
+    }
+    if (!other) r->ok = false;
+    return other;
+}
+
+static const CallRec *sr_rec(StubRead *r) {
+    CallArg *args = NULL;   /* stb_ds */
+    while (r->ok && !sr_take(r, "]")) {
+        if (arrlen(args) > 0) sr_need(r, ",");
+        CallArg a;
+        memset(&a, 0, sizeof(a));
+        if (sr_take(r, "_")) {
+            a.kind = CARG_NONE;
+        } else if (sr_take(r, "fn(")) {
+            a.kind = CARG_FN;
+            a.fn = sr_fn(r);
+        } else if (sr_take(r, "given(")) {
+            a.kind = CARG_PARAM;
+            a.param = sr_param(r);
+            sr_need(r, ")");
+        } else {
+            sr_need(r, "at(");
+            a.kind = CARG_PLACE;
+            a.far = sr_take(r, "far,");
+            a.owns = sr_take(r, "owns,");
+            a.view = r->ok && sr_view_of(r, &a.view_of);
+            sr_need(r, ")");
+            if (sr_take(r, "own(")) {
+                sr_own(r, &a.own);
+            } else {
+                a.named = true;
+                sr_effect(r, &a.at);
+            }
+            if (sr_take(r, "/")) a.elem = sr_type(r);
+        }
+        if (sr_take(r, "=")) a.type = sr_type(r);
+        arrput(args, a);
+        if (arrlen(args) > 1000) r->ok = false;
+    }
+    const CallRec *rec = r->ok ? call_rec_of(args, (int)arrlen(args)) : NULL;
+    if (!rec) r->ok = false;
+    arrfree(args);
+    return rec;
+}
+
+static bool sr_clash(StubRead *r, Clash *k) {
+    memset(k, 0, sizeof(*k));
+    if (sr_take(r, "for(")) k->kind = HOLD_FOR;
+    else if (sr_take(r, "element(")) k->kind = HOLD_ELEMENT;
+    else if (sr_take(r, "view(")) k->kind = HOLD_VIEW;
+    else return false;
+    k->fixed = sr_take(r, "fixed,");
+    k->owns = sr_take(r, "owns,");
+    k->under = sr_take(r, "under,");
+    k->later = sr_take(r, "later,");
+    k->changed = sr_take(r, "changed,");
+    if (k->kind == HOLD_VIEW && !sr_view_of(r, &k->view_of)) r->ok = false;
+    sr_need(r, ")");
+    sr_effect(r, &k->hold);
+    sr_need(r, " while=");
+    sr_effect(r, &k->change);
+    if (sr_take(r, " runs(")) {
+        if (sr_take(r, "_")) k->runs = RUNS_UNKNOWN;
+        else if (sr_take(r, "stage")) k->runs = RUNS_STAGE;
+        else k->runs = sr_param(r) + 1;
+        sr_need(r, ")");
+    }
+    if (sr_take(r, " gives(")) {
+        k->gives = sr_int(r) + 1;
+        if (k->gives < 1) r->ok = false;
+        sr_need(r, ")");
+    }
+    if (sr_take(r, " given(")) {
+        if (sr_take(r, "fn")) k->given = GIVEN_FN;
+        else if (sr_take(r, "param")) k->given = GIVEN_PARAM;
+        else if (sr_take(r, "unknown")) k->given = GIVEN_UNKNOWN;
+        else if (sr_take(r, "change")) k->given = GIVEN_CHANGE;
+        else r->ok = false;
+        k->given_lambda = sr_take(r, "+lambda");
+        sr_need(r, ":");
+        k->given_at = sr_int(r);
+        sr_need(r, ")");
+        if (sr_take(r, " from(")) {
+            k->given_param = sr_param(r) + 1;
+            sr_need(r, ")");
+        }
+        if (sr_take(r, " fn(")) k->given_fn = sr_fn(r);
+        if (k->given == GIVEN_FN && !k->given_fn) r->ok = false;
+    }
+    if (sr_take(r, " beside(")) {
+        if (sr_take(r, "-")) {
+            k->beside_named = true;
+        } else {
+            const char *w;
+            size_t n = sr_word(r, &w);
+            k->beside_name = iron_arena_strdup(iron_borrow_stub_arena(), w, n);
+        }
+        sr_need(r, ":");
+        k->beside = sr_int(r);
+        sr_need(r, ")");
+    }
+    if (sr_take(r, " calls[")) k->calls = sr_rec(r);
+    if (sr_take(r, " run_with[")) k->run_with = sr_rec(r);
+    if (sr_take(r, " given_with[")) k->given_with = sr_rec(r);
+    if (sr_take(r, " held[")) k->held = sr_rec(r);
+    if (k->held && k->held->count != 1) r->ok = false;
+    k->holder = r->decl;
+    return r->ok;
+}
+
+/* `loop(N,ATTRS)PLACE`, into `l` when it is about params[param]. */
+static bool sr_loop(StubRead *r, int param, Loops *l) {
+    if (!sr_take(r, "loop(")) return false;
+    int at = sr_param(r);
+    bool fixed = sr_take(r, ",fixed"), view = sr_take(r, ",view");
+    sr_need(r, ")");
+    Effect e;
+    sr_effect(r, &e);
+    if (!r->ok || !l || at != param) return r->ok;
+    if (e.root == ROOT_GLOBAL && e.global) {
+        GlobalLoop g;
+        memset(&g, 0, sizeof(g));
+        g.place.root = g.place.written = e.global;
+        g.place.root_name = e.global->name;
+        g.place.object = global_object(e.global);
+        g.place.root_is_rc = g.place.root_is_handle = g.place.object != NULL;
+        g.place.depth = e.depth;
+        g.place.stored = e.stored;
+        for (int i = 0; i < e.depth; i++) g.place.path[i] = e.path[i];
+        g.is_table = e.is_table;
+        g.fixed = fixed;
+        g.view = view;
+        g.elem = e.elem;
+        loops_add_global(l, &g);
+    } else if (e.root == ROOT_SELF || e.root >= 0) {
+        UnderLoop u;
+        memset(&u, 0, sizeof(u));
+        u.root = e.root == ROOT_SELF ? UNDER_SELF : e.root;
+        u.depth = e.depth;
+        u.stored = e.stored;
+        for (int i = 0; i < e.depth; i++) u.path[i] = e.path[i];
+        u.is_table = e.is_table;
+        u.fixed = fixed;
+        u.view = view;
+        u.elem = e.elem;
+        loops_add_under(l, &u);
+    } else {
+        r->ok = false;
+    }
+    return r->ok;
+}
+
+/* The items above `decl`. False when the line cannot be read. */
+static bool stub_clashes_read(const Iron_Node *decl, StubLine *into) {
+    const char *line = iron_borrow_stub_clashes_line(decl);
+    if (!line) return true;
+    StubRead r = { line, decl->span.filename, decl, true };
+    for (;;) {
+        while (*r.s == ' ' || *r.s == '\t') r.s++;
+        if (!*r.s) return true;
+        bool does = false;
+        if (sr_take(&r, "exact")) {
+            into->exact = true;
+        } else if ((does = sr_take(&r, "does ")) || sr_take(&r, "may ")) {
+            Effect e;
+            sr_effect(&r, &e);
+            EffectSet *set = does ? into->does : into->may;
+            if (r.ok && set) add_effect(set, &e);
+        } else if (sr_take(&r, "fresh(")) {
+            const char *w;
+            if (decl->kind != IRON_NODE_FUNC_DECL ||
+                !iron_origin_is_stub_changes_types(r.file, ((const Iron_FuncDecl *)decl)->name))
+                r.ok = false;
+            (void)sr_word(&r, &w);
+            sr_need(&r, ")");
+        } else if (!sr_take(&r, "unlisted")) {
+            Clash k;
+            if (strncmp(r.s, "loop(", 5) == 0) (void)sr_loop(&r, into->param, into->loops);
+            else if (sr_clash(&r, &k)) { if (into->clashes) clash_put(into->clashes, &k); }
+            else r.ok = false;
+        }
+        sr_need(&r, ";");
+        if (!r.ok) return false;
+    }
+}
+
+/* Every line of the program is read once where the check starts: one that
+ * cannot be read is E0382, and not a function that holds nothing. */
+void iron_borrow_structural_stub_check(Iron_Arena *arena, Iron_DiagList *diags) {
+    for (int i = 0; g_effect_program && i < g_effect_program->decl_count; i++) {
+        const Iron_Node *d = g_effect_program->decls[i];
+        if (!d || !iron_borrow_is_library_stub(d->span.filename)) continue;
+        int methods = d->kind == IRON_NODE_INTERFACE_DECL
+                          ? ((const Iron_InterfaceDecl *)d)->method_count : 1;
+        for (int m = 0; m < methods; m++) {
+            const Iron_Node *fn = d->kind == IRON_NODE_INTERFACE_DECL
+                                      ? ((const Iron_InterfaceDecl *)d)->method_sigs[m] : d;
+            StubLine line = { NULL, -1, NULL, NULL, NULL, false };
+            if (!effect_decl(fn) || stub_clashes_read(fn, &line)) continue;
+            char who[200], msg[320];
+            callee_text(fn, who, sizeof(who));
+            snprintf(msg, sizeof(msg), "the `//iron:clashes` line of `%s` cannot be read", who);
+            iron_diag_emit(diags, arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, fn->span,
+                           iron_arena_strdup(arena, msg, strlen(msg)),
+                           "the compiler writes it in the `.iron-stub` of a library: rebuild the "
+                           "library");
+        }
+    }
+}
+
 /* The clashes of the signature of an interface method: those of every
  * method that implements it (#2473). A call through the interface runs one
  * of them, and which one is not known where the call is written, as for
@@ -14784,6 +15746,9 @@ static Clash *signature_clashes(const Iron_Node *sig) {
         }
     }
     arrfree(impls);
+    /* (One of a library stub: its implementors in the library.) */
+    StubLine line = { &set, -1, NULL, NULL, NULL, false };
+    (void)stub_clashes_read(sig, &line);
     hmfree(set.heads);
     arrfree(set.next);
     return set.list;
@@ -14794,6 +15759,15 @@ static Clash *signature_clashes(const Iron_Node *sig) {
  * holds, and nothing is reported. */
 static Clash *compute_clashes(const Iron_Node *decl) {
     if (iron_borrow_operand_is_signature(decl)) return signature_clashes(decl);
+    if (iron_borrow_decl_is_foreign(decl)) {
+        /* A function of a library: as its stub states them. */
+        ClashSet stated = { NULL, NULL, NULL };
+        StubLine line = { &stated, -1, NULL, NULL, NULL, false };
+        (void)stub_clashes_read(decl, &line);
+        hmfree(stated.heads);
+        arrfree(stated.next);
+        return stated.list;
+    }
     ptrdiff_t at = clash_scan(decl);
     bool walk = g_clash_scans[at].may_hold;
     const Iron_Node **edges = g_clash_scans[at].edges;

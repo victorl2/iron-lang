@@ -132,6 +132,7 @@ is language syntax instead. The hints are:
 | `//iron:caps LIST` | a function, a method or an object; above an `extern func` it is an error (`E0385`) | the capabilities (`io`, `net`, `spawn`, `time`, `random`, `ffi`, `panic`, or `none`) the function, or each method of the object, may use; checked against what it calls (section 5.11) |
 | `//iron:stamp STAMP` | a function, a method or an object of a library stub, written by the compiler | what the borrow check of the library found for it: `verified`, `vouched` or `unverified`, and ` full` after the first two when nothing the function can reach is unverified; above an object, the name of a block (`drop`, `copy`, `hash`, `equals`) comes first (section 6.9.11) |
 | `//iron:changes ITEMS` | a function or a method of a library stub, written by the compiler; anywhere else it is an error (`E0382`) | the places the function changes, for the rule on operands in use: `none`, `all`, or the items of section 6.9.11 |
+| <!-- unreleased -->`//iron:clashes ITEMS` | a function or a method of a library stub, written by the compiler; anywhere else it is an error (`E0382`) | what the function holds while it changes something or runs a function it is given, for the rule on lists and views (section 6.9.11)<!-- /unreleased --> |
 
 `//iron:borrow` and `//iron:noborrow` on an object are the default for the
 methods written in its body; a method's own hint comes first, and the
@@ -9127,6 +9128,26 @@ call gives a view of:
 
 A stub of an older format states none of these: a function of it that has
 a view parameter holds any place while it makes any change.
+
+Above `//iron:changes` may stand `//iron:clashes` (borrow format 11), with
+what the rule on lists and views (section 6.9.7) reads from a body: the
+loops, elements and views the function holds while it makes a change under
+another name or runs a function it is given, and each place it changes.
+
+```text
+//iron:clashes for(owns,)param(0).pages%{String} while=global(book).pages:ro; does global(book).pages:ro; exact;
+//iron:changes global(book){Book}.pages
+pub func fwalk(var o: Book) {
+}
+```
+
+A call is then judged as with the source of the library: `fwalk(book)` is
+`E0377` with the checker on, since its loop runs over the list it changes,
+and a call that gives a function a view of what it frees is `E0377` on every
+build. The form of the items belongs to the compiler and changes with the
+format. A line that cannot be read is an error (`E0382`). A stub of an older
+format has no such line, and those calls are not reported: rebuild the
+library.
 <!-- /unreleased -->
 
 `PATH` is the steps from there to the place, each after the type of the
@@ -9259,7 +9280,8 @@ functions and types has them all.
 The compiler writes `//iron:stamp` and `//iron:changes`; `//iron:stamp`
 anywhere but above a function, a method or an object of a stub, or with
 another value, and `//iron:changes` anywhere but above a function or a
-method of a stub, is an error (`E0382`).
+method of a stub, is an error (`E0382`).<!-- unreleased --> So is
+`//iron:clashes` anywhere else.<!-- /unreleased -->
 
 A change to a public function's stamp, summary or list of changes changes
 the stub, so it is a change to the library's interface: code that the old
@@ -13581,7 +13603,7 @@ codes cited in this manual:
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function; a turn of a parallel `for` that runs a function which writes a global, or which reads a global list whose own element the turn writes, where no lock could order the turns (6.9.8), in every build |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
-| E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method |
+| E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method<!-- unreleased -->; `//iron:clashes` there, or one in a stub that cannot be read<!-- /unreleased --> |
 | E0383 | pointee access or arithmetic on an opaque unchecked pointer |
 | E0388 | `Void` outside a result type (of a function or of a task, `Task[Void]`), `*unchecked Void` and a type argument of an enum; a call or an `await` that gives nothing, used as a value (2.1.1) |
 | E0389 | an assignment whose target is not a variable, a field or an element, or is a field of a temporary (4.3) |

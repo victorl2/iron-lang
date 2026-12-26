@@ -12,7 +12,7 @@ element of a `var` parameter ended no view, in every mode.
   l_*  a view in a list of a value given by value, held by the callee
   r_*  a view of a String of an element
 
-MORE lists what the stub rejects and the source does not, with the issue.
+MORE lists what the stub rejects and the source does not (none since #1770).
 Each rejected program is built with `--no-borrow-check` and
 must fail when it runs (an invalid read, or a stop), where valgrind is
 installed, but for the few NO_READ and NOT_BUILT name.
@@ -130,10 +130,8 @@ NO_READ = {'d_more', 'd_meth_more', 'd_pushin'}
 # The C of a call that converts an implementor to an interface of the library
 # does not compile against the stub (#1656): checked and not built.
 NOT_BUILT = {'d_gfix', 'l_gfix'}
-# Rejected against the stub alone. The summary of a stub takes a list that is
-# added to for one that is taken from, and a global that is written for one
-# that is replaced (#2415).
-MORE = {'d_gn', 'd_gpush', 'r_more', 'r_pushin', 'r_popin'}
+# Rejected against the stub alone.
+MORE = set()
 
 
 def run(cmd, **kw):

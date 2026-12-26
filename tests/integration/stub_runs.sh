@@ -569,7 +569,8 @@ IRON
 # Without the word the same program is accepted: the vector is added to,
 # and the places the list still names lie behind lists the variable does
 # not hold.
-sed 's|^\(//iron:changes param(0){\[Wide; <=4\]}\)\*|\1+|' "${STUB}" > nostar.iron-stub
+# (Without the line that lists the changes one by one for this rule, #1770.)
+sed -e '/^ *\/\/iron:clashes /d' -e 's|^\(//iron:changes param(0){\[Wide; <=4\]}\)\*|\1+|' "${STUB}" > nostar.iron-stub
 cmp -s "${STUB}" nostar.iron-stub && fail "no \`*\` to take out of the line of churn"
 pack nostar.iron-stub more_than_the_list_keeps
 "${IRONC}" check --borrow-check=strict --packed-source package.iron > check.log 2>&1 ||
@@ -577,7 +578,7 @@ pack nostar.iron-stub more_than_the_list_keeps
 
 # A stub of format 8 has `all` alone, which does not say what the function
 # changes far from what it is given: anything (#2288).
-sed -e 's/^-- iron-stub-borrow: 10$/-- iron-stub-borrow: 8/' \
+sed -e 's/^-- iron-stub-borrow: 11$/-- iron-stub-borrow: 8/' \
     -e 's|^\( *//iron:changes all\) [^l].*$|\1|' "${STUB}" > format8.iron-stub
 pack format8.iron-stub kept_run_later
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 && fail "format 8, a kept function run later: accepted"
@@ -585,7 +586,7 @@ grep -q '^error\[E0377\]' check.log || { cat check.log; fail "format 8, a kept f
 
 # A stub that does not state what a function changes (#2135): the function
 # may change anything, the element the loop variable reads too.
-grep -v -F '//iron:changes' "${STUB}" > bare.iron-stub
+grep -v -e '//iron:changes' -e '//iron:clashes' "${STUB}" > bare.iron-stub
 pack bare.iron-stub kept_not_called
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 && fail "no stated changes: accepted"
 grep -q '`s` is an element of `names` as it sits there' check.log ||

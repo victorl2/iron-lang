@@ -5802,6 +5802,25 @@ if(Python3_EXECUTABLE)
                 ${CMAKE_BINARY_DIR} -j 4)
         set_tests_properties(test_view_in_lent_stub PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 600)
+        # What a library function holds while it changes something under
+        # another name or runs a function it is given, read through its stub
+        # (#1770, #1760): the verdict with the library's source, and what a
+        # rejected program does when it runs.
+        add_test(NAME test_stub_clashes
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/stub_clashes/cases.py
+                ${CMAKE_BINARY_DIR} -j 4)
+        set_tests_properties(test_stub_clashes PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "stub_clashes_cases OK")
+        # The fixtures of the same rule, each split into a library and a
+        # program: one in eight, and every known difference. The whole set
+        # without --stride when the stub format or the rule changes.
+        add_test(NAME test_stub_clashes_split
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/stub_clashes/split.py
+                ${CMAKE_BINARY_DIR} -j 4 --stride 8)
+        set_tests_properties(test_stub_clashes_split PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "stub_clashes_split OK")
         # A value lent beside the place it lies in, given by address (#2542).
         add_test(NAME test_operand_beside_address_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/operand_beside_address/matrix.py

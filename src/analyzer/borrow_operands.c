@@ -813,10 +813,15 @@ static bool step_eq(const char *a, const char *b) {
 /* Entries kept under one that covers them (Iron_OperandWrite.covered). */
 #define COVERED_MAX 64
 
+static bool same_hidden(const Iron_OperandWrite *a, const Iron_OperandWrite *b) {
+    return a->hidden == b->hidden ||
+           (a->hidden && b->hidden && strcmp(a->hidden, b->hidden) == 0);
+}
+
 bool iron_borrow_operand_writes_same(const Iron_OperandWrite *a, const Iron_OperandWrite *b) {
     if (a->kind != b->kind || a->index != b->index || a->global != b->global ||
         a->depth != b->depth || a->opaque != b->opaque || a->covered != b->covered ||
-        a->adds != b->adds || a->listed != b->listed)
+        a->adds != b->adds || a->listed != b->listed || !same_hidden(a, b))
         return false;
     bool lends = a->kind == IRON_OPW_LENDS || a->kind == IRON_OPW_HELD || a->kind == IRON_OPW_GIVES;
     if (a->kind == IRON_OPW_GIVES && (a->slot != b->slot || a->group != b->group || a->beside != b->beside))
@@ -1036,7 +1041,9 @@ static void add_write(Iron_OperandWrite **list, const Iron_OperandWrite *w) {
         if (o->kind == w->kind && o->index == w->index && o->global == w->global &&
             o->depth <= w->depth && (o->opaque || !w->opaque) &&
             (o->kind != IRON_OPW_HANDLE || iron_type_equals(o->pointee, w->pointee)) &&
-            /* Two globals of a library are told apart by their type only. */
+            /* Two globals of a library are told apart by the name its stub
+             * states, or by their type only. */
+            (o->kind != IRON_OPW_GLOBAL || o->global || same_hidden(o, w)) &&
             (o->kind != IRON_OPW_GLOBAL || o->global ||
              (o->types[0] && w->types[0] && iron_type_equals(o->types[0], w->types[0])))) {
             bool prefix = true;
@@ -1135,7 +1142,7 @@ static uint64_t write_hash(uint64_t h, const Iron_OperandWrite *w) {
                       (w->by_address ? 1ull << 40 : 0) | (w->own ? 1ull << 41 : 0) |
                       (w->during ? 1ull << 42 : 0) |
                       ((uint64_t)(uint8_t)w->slot << 44))) * 0x100000001b3ull;
-        for (const char *s = global_name(w->global); s && *s; s++)
+        for (const char *s = w->hidden ? w->hidden : global_name(w->global); s && *s; s++)
             h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
         h = type_hash(h, w->pointee, 0);
         for (int k = 0; k < (w->depth ? w->depth : 1); k++) h = type_hash(h, w->types[k], 0);
@@ -1676,6 +1683,21 @@ static void value_call_arguments(const Operands *c, const Iron_BorrowSummaries *
     }
 }
 
+/* Is `callee` a function of a library, written in Iron there, whose stub
+ * lists what it holds, calls and changes (`//iron:clashes`, format 11)? Not
+ * the signature of an interface method, and not a C function the library
+ * declares. */
+bool iron_borrow_stub_states_calls(const Iron_Node *callee) {
+    if (!callee) return false;
+    const char *file = callee->span.filename;
+    if (!file || !iron_borrow_is_library_stub(file) || iron_borrow_stub_unreadable(file) ||
+        iron_stub_borrow_version(file) < 11)
+        return false;
+    if (callee->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)callee)->is_extern) return false;
+    return (callee->kind == IRON_NODE_FUNC_DECL || callee->kind == IRON_NODE_METHOD_DECL) &&
+           !iron_borrow_operand_is_signature(callee);
+}
+
 /* ── Where a block may run ───────────────────────────────────────────────── */
 
 /* A value that is only looked into runs no block: the object of a field
@@ -1727,7 +1749,9 @@ void iron_borrow_blocks_note(const Iron_BorrowSummaries *table, const Iron_Node 
                     : callee->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)callee)->body
                     : callee->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)callee)->body
                                                             : NULL;
-    if (!body || iron_borrow_decl_is_foreign(callee) || iron_borrow_operand_is_signature(callee))
+    /* (One of a library has its body there.) */
+    if (!iron_borrow_stub_states_calls(callee) &&
+        (!body || iron_borrow_decl_is_foreign(callee) || iron_borrow_operand_is_signature(callee)))
         return;
     Iron_Node **args;
     int arg_count;
@@ -1944,10 +1968,12 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
          * elements of a list. When those are functions, a function that is
          * given runs function values of an origin the code does not show:
          * `gs.forEach(plain)` runs every function in `gs` (#2570). (A
-         * lambda's body is read where it is written.) */
+         * lambda's body is read where it is written.) Not a function of a
+         * library whose stub says what it calls a parameter with. */
         bool fills = a->kind != IRON_NODE_LAMBDA && takes_function(expr_type(a)) &&
                      (!callee || (iron_borrow_decl_is_foreign(callee) &&
-                                  !iron_borrow_operand_is_signature(callee)));
+                                  !iron_borrow_operand_is_signature(callee) &&
+                                  !iron_borrow_stub_states_calls(callee)));
         if (fn) {
             callee_changes(c, table, n, fn, true, sink, ctx);
             if (fills && runs_a_parameter(fn))
@@ -2479,11 +2505,11 @@ static bool type_in_stub(const Iron_Type *t, int depth) {
             }
             int args = 0;
             if (!name || !file || generic > 0 || iron_generics_argument_texts(name, &args)) return false;
-            /* Of the library's own source: a type of another library, of a
-             * vendored package or of the standard library is one the
-             * consumer may not have. */
-            if (iron_borrow_is_library_stub(file) || iron_stdlib_origin_classify(file) == 1 ||
-                strncmp(file, "vendor/", 7) == 0)
+            /* Of the library's own source, a vendored package in it (the
+             * stub declares its types as well, #1770): a type of another
+             * library or of the standard library is one the consumer may
+             * not have. */
+            if (iron_borrow_is_library_stub(file) || iron_stdlib_origin_classify(file) == 1)
                 return false;
             const Iron_Program *program = iron_borrow_structural_program();
             for (int i = 0; program && i < program->decl_count; i++)
@@ -2889,6 +2915,9 @@ typedef struct {
     const Iron_Type **types;   /* stb_ds */
 } StubTypes;
 static _Thread_local StubTypes  *g_stub_types;   /* stb_ds */
+/* The parts of a long `//iron:clashes` line, joined (clashes_directive). */
+typedef struct { const Iron_Node *key; const char *value; } JoinedLine;
+static _Thread_local JoinedLine *g_joined_lines;   /* stb_ds; the texts are in g_stub_arena */
 static _Thread_local Iron_Arena  g_stub_arena;
 static _Thread_local bool        g_stub_arena_made;
 
@@ -2899,6 +2928,8 @@ static void forget_stub_changes(void) {
     }
     arrfree(g_stub_types);
     g_stub_types = NULL;
+    hmfree(g_joined_lines);
+    g_joined_lines = NULL;
     if (g_stub_arena_made) iron_arena_free(&g_stub_arena);
     g_stub_arena_made = false;
 }
@@ -2999,6 +3030,24 @@ static const Iron_Node *stub_global(const char *file, const char *name, size_t l
     return NULL;
 }
 
+/* For the `//iron:clashes` line, which borrow_structural.c writes and reads
+ * (#1770): the types and the names of a stub are spelled as in a list of
+ * changes. */
+bool iron_borrow_stub_type_text(Iron_StrBuf *sb, const Iron_Type *t, Iron_Arena *arena,
+                                const char ***types) {
+    return changes_type(sb, t, arena, types);
+}
+
+bool iron_borrow_stub_type_read(const char *file, const char **at, const Iron_Type **out) {
+    return read_type(stub_types(file), at, out);
+}
+
+const Iron_Node *iron_borrow_stub_global(const char *file, const char *name, size_t len) {
+    return stub_global(file, name, len);
+}
+
+Iron_Arena *iron_borrow_stub_arena(void) { return stub_arena(); }
+
 /* The signature of method `m` of the interface `iface` the stub `file`
  * declares, or NULL. */
 static const Iron_Node *stub_signature(const char *file, const char *iface, size_t ilen,
@@ -3022,9 +3071,9 @@ static const Iron_Node *stub_signature(const char *file, const char *iface, size
     return NULL;
 }
 
-/* The text after `changes` of the `//iron:changes` directive of `decl`;
- * NULL when it has none or more than one. */
-static const char *changes_directive(const Iron_Node *decl) {
+/* The text after `word` of the `//iron:WORD` directive of `decl`; NULL when
+ * it has none or more than one. */
+static const char *stub_line_of(const Iron_Node *decl, const char *word) {
     const Iron_Directive *dirs = NULL;
     int count = 0;
     if (decl->kind == IRON_NODE_FUNC_DECL) {
@@ -3035,14 +3084,88 @@ static const char *changes_directive(const Iron_Node *decl) {
         count = ((const Iron_MethodDecl *)decl)->directive_count;
     }
     const char *found = NULL;
+    size_t len = strlen(word);
     for (int i = 0; i < count; i++) {
         const char *v = dirs[i].value;
         if (dirs[i].trailing || !dirs[i].key || strcmp(dirs[i].key, "iron") != 0 || !v) continue;
-        if (strncmp(v, "changes", 7) != 0 || (v[7] != ' ' && v[7] != '\t')) continue;
+        if (strncmp(v, word, len) != 0 || (v[len] != ' ' && v[len] != '\t')) continue;
         if (found) return NULL;
-        found = v + 7;
+        found = v + len;
     }
     return found;
+}
+
+static const char *changes_directive(const Iron_Node *decl) {
+    return stub_line_of(decl, "changes");
+}
+
+/* The text of the `//iron:clashes` line of `decl`: one line, or the parts
+ * `1/N`, `2/N` ... of a long one in their order (a comment is cut at 8 KB,
+ * clashes_write). NULL when it has none. "?", which no reader takes, for a
+ * line with nothing on it, one stated twice and parts that are not all
+ * there: what is missing would be taken for "holds nothing". */
+static const char *clashes_directive(const Iron_Node *decl) {
+    static const char k_bad[] = "?";
+    const Iron_Directive *dirs = NULL;
+    int count = 0;
+    if (decl->kind == IRON_NODE_FUNC_DECL) {
+        dirs = ((const Iron_FuncDecl *)decl)->directives;
+        count = ((const Iron_FuncDecl *)decl)->directive_count;
+    } else if (decl->kind == IRON_NODE_METHOD_DECL) {
+        dirs = ((const Iron_MethodDecl *)decl)->directives;
+        count = ((const Iron_MethodDecl *)decl)->directive_count;
+    }
+    const char *one = NULL;
+    int found = 0, total = 0;
+    Iron_StrBuf joined;
+    memset(&joined, 0, sizeof(joined));
+    for (int i = 0; i < count; i++) {
+        const char *v = dirs[i].value;
+        if (dirs[i].trailing || !dirs[i].key || strcmp(dirs[i].key, "iron") != 0 || !v) continue;
+        if (strncmp(v, "clashes", 7) != 0 || (v[7] && v[7] != ' ' && v[7] != '\t')) continue;
+        v += 7;
+        while (*v == ' ' || *v == '\t') v++;
+        found++;
+        if (found == 1) one = *v ? v : k_bad;
+        if (*v < '0' || *v > '9') {
+            if (total) { iron_strbuf_free(&joined); return k_bad; }
+            continue;
+        }
+        if (found > 1 && !total) return k_bad;
+        ptrdiff_t kept = hmgeti(g_joined_lines, decl);
+        if (kept >= 0) return g_joined_lines[kept].value;
+        char *end = NULL;
+        long part = strtol(v, &end, 10);
+        long of = *end == '/' ? strtol(end + 1, &end, 10) : 0;
+        if (part != found || of < 2 || of > 100000 || (total && of != total) || *end != ' ') {
+            if (total) iron_strbuf_free(&joined);
+            return k_bad;
+        }
+        if (!total) joined = iron_strbuf_create(16384);
+        else iron_strbuf_append(&joined, " ", 1);
+        total = (int)of;
+        while (*end == ' ') end++;
+        iron_strbuf_append(&joined, end, strlen(end));
+    }
+    if (total) {
+        const char *text = k_bad;
+        if (found == total) {
+            const char *got = iron_strbuf_get(&joined);
+            text = iron_arena_strdup(stub_arena(), got, strlen(got));
+        }
+        iron_strbuf_free(&joined);
+        hmput(g_joined_lines, decl, text);
+        return text;
+    }
+    return found > 1 ? k_bad : one;
+}
+
+const char *iron_borrow_stub_clashes_line(const Iron_Node *decl) {
+    const char *file = decl ? decl->span.filename : NULL;
+    if (!file || !iron_borrow_is_library_stub(file) || iron_borrow_stub_unreadable(file) ||
+        iron_stub_borrow_version(file) < 11)
+        return NULL;
+    return clashes_directive(decl);
 }
 
 /* A function whose list does not say what it lends: any place, while any
@@ -3270,6 +3393,11 @@ static bool stub_changes(const Iron_Node *decl, Iron_OperandWrite **found) {
             const char *close = *s == '(' ? strchr(s, ')') : NULL;
             if (!close || close == s + 1) { ok = false; break; }
             w.global = stub_global(file, s + 1, (size_t)(close - s - 1));
+            /* (A private global: the consumer has no declaration of it, and
+             * a function of the library may hold a view of it all the same
+             * while it runs another one, #1770.) */
+            if (!w.global && !(close == s + 2 && s[1] == '_'))
+                w.hidden = iron_arena_strdup(stub_arena(), s + 1, (size_t)(close - s - 1));
             s = close + 1;
         } else if (starts(&s, "handle")) {
             w.kind = IRON_OPW_HANDLE;

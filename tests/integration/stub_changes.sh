@@ -342,7 +342,7 @@ STUB="${WORK}/lib/target/cells.iron-stub"
 [ -f "${STUB}" ] || fail "no stub written"
 
 # What the stub states.
-grep -q '^-- iron-stub-borrow: 10$' "${STUB}" || fail "the stub is not of borrow format 10"
+grep -q '^-- iron-stub-borrow: 11$' "${STUB}" || fail "the stub is not of borrow format 11"
 expect_line() {   # $1: the declaration line, $2: the changes line above it
     grep -B1 -F -- "$1" "${STUB}" | head -1 | grep -qxF -- "$2" ||
         { grep -B3 -F -- "$1" "${STUB}"; fail "above \`$1\` the stub does not state \`$2\`"; }
@@ -899,7 +899,7 @@ unread() {   # $1: what was done to the stub; the stub is on stdin
 }
 pack "${STUB}" strict
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "strict: rejected with the stub as written"; }
-grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 10$/-- iron-stub-borrow: 6/' | unread "format 6"
+grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 11$/-- iron-stub-borrow: 6/' | unread "format 6"
 awk '{ if (NR > 1 && !(prev ~ /iron:changes/ && $0 ~ /^pub func peek\(/)) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "no line"
 sed '/^pub func peek(/i //iron:changes none' "${STUB}" | unread "two lines"
 awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "handle{Nothing}{shared Cell}.s", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a type that is not listed"
@@ -920,7 +920,7 @@ func main() {
     println("{got}")
 }
 IRON
-sed -e 's/^-- iron-stub-borrow: 10$/-- iron-stub-borrow: 7/' -e '/iron:changes/s/ lends[_a-z]*([0-9_]*)[^ ]*//g' "${STUB}" > edited.iron-stub
+sed -e 's/^-- iron-stub-borrow: 11$/-- iron-stub-borrow: 7/' -e '/iron:changes/s/ lends[_a-z]*([0-9_]*)[^ ]*//g' "${STUB}" > edited.iron-stub
 grep -q 'iron:changes.*lends' edited.iron-stub && fail "format 7: a lends item is left"
 pack edited.iron-stub lends
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 && { cat check.log; fail "format 7: accepted"; }
@@ -993,7 +993,7 @@ IRON
 pack "${STUB}" held
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "held: rejected with the stub as written"; }
 # (A type in braces may hold a space: `{shared Cell}`.)
-sed -E -e 's/^-- iron-stub-borrow: 10$/-- iron-stub-borrow: 9/' \
+sed -E -e 's/^-- iron-stub-borrow: 11$/-- iron-stub-borrow: 9/' \
     -e '/iron:changes/s/ (while=([^ {]|\{[^}]*\})* )?held[_a-z]*\([ol]\)([^ {]|\{[^}]*\})*//g' \
     -e '/iron:changes/s/ gives\([0-9_:]*\)([^ {]|\{[^}]*\})*//g' "${STUB}" > edited.iron-stub
 grep -qE 'iron:changes.* (while=|held[_a-z]*\(|gives\()' edited.iron-stub && fail "format 9: a held item is left"
