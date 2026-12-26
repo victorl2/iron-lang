@@ -434,6 +434,7 @@ typedef struct {
     IronLIR_ValueId slot;
     Iron_Type *type;
     IronLIR_ValueId active;  /* only needed for a short-circuited operand */
+    int view_handle;         /* the keep of a handle a view was read through (view_handle_keep), or 0 */
 } StatementTemp;
 
 /* An expression evaluated ahead of the statement it is part of: its value
@@ -463,6 +464,12 @@ struct ViewSubjectPlace {
     IronLIR_Func    *func;
     IronLIR_ValueId  place;
 };
+
+/* An entry of view_handle_reads. */
+typedef struct {
+    const IronHIR_Expr *key;
+    struct ViewHandleValue { IronLIR_Func *func; IronLIR_ValueId value; } value;
+} ViewHandleRead;
 
 struct ForVarElement {
     IronLIR_ValueId list;
@@ -531,6 +538,11 @@ typedef struct {
     /* The name at the root of the argument a callee takes a view of
      * (lower_source_argument). */
     IronHIR_Expr    *source_root;
+    /* The value each expression of a `shared` type was lowered to inside
+     * an expression of a view type (view_handle_keep). */
+    ViewHandleRead  *view_handle_reads;
+    int              view_exprs;         /* above zero inside an expression of a view type */
+    int              view_handle_keeps;  /* how many the module has: the number of the last one */
     /* The parameters of lambdas that are given by value and that every
      * caller keeps by what they own for the call, as lent_params for a
      * named function: see subject_in_kept_parameter (#2433). */
@@ -1319,7 +1331,7 @@ static void emit_owned_drop(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId slot,
  * trips around a loop. Arm the slot only after the constructor has run. */
 static IronLIR_ValueId register_statement_temp(HIR_to_LIR_Ctx *ctx, Iron_Type *type,
                                                 IronLIR_ValueId slot, Iron_Span span) {
-    StatementTemp temp = { slot, type, IRON_LIR_VALUE_INVALID };
+    StatementTemp temp = { slot, type, IRON_LIR_VALUE_INVALID, 0 };
     if (ctx->conditional_operand) {
         Iron_Type *bt = iron_type_make_primitive(IRON_TYPE_BOOL);
         temp.active = emit_alloca_in_entry(ctx, bt, "__temp_active", span);
@@ -1337,6 +1349,7 @@ static IronLIR_ValueId register_statement_temp(HIR_to_LIR_Ctx *ctx, Iron_Type *t
 static IronLIR_ValueId intr_call(HIR_to_LIR_Ctx *ctx, const char *base, const char *suffix,
                                  IronLIR_ValueId *args, int argc, Iron_Type *type,
                                  bool by_addr, Iron_Span span);
+static void view_handles_end(HIR_to_LIR_Ctx *ctx, ptrdiff_t first, Iron_Span span);
 
 static void finish_statement_temp(HIR_to_LIR_Ctx *ctx, StatementTemp temp, Iron_Span span) {
     if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
@@ -1351,6 +1364,13 @@ static void finish_statement_temp(HIR_to_LIR_Ctx *ctx, StatementTemp temp, Iron_
         switch_block(ctx, drop);
         IronLIR_Instr *no = iron_lir_const_bool(ctx->current_func, drop, false, bt, span);
         iron_lir_store(ctx->current_func, drop, temp.active, no->id, span);
+    }
+    if (temp.view_handle != 0) {
+        IronLIR_Block *blk = ctx->current_block;
+        int from = blk->instr_count;
+        emit_rc_release_for_type(ctx, temp.type, temp.slot, span);
+        for (int i = from; i < blk->instr_count; i++) blk->instrs[i]->view_handle = -temp.view_handle;
+        return;
     }
     if (!temp.type) /* token for a map value lent through this expression */
         intr_call(ctx, "iron_list_iter_unpin", NULL, &temp.slot, 1, NULL, false, span);
@@ -5866,7 +5886,10 @@ static IronLIR_ValueId lower_short_circuit_and(HIR_to_LIR_Ctx *ctx,
     switch_block(ctx, rhs_block);
     bool outer_conditional = ctx->conditional_operand;
     ctx->conditional_operand = true;
+    ptrdiff_t first_temp = arrlen(ctx->statement_temps);
     IronLIR_ValueId right_val = lower_expr_region(ctx, expr->binop.right);
+    /* (a keep made in what may be skipped ends in it) */
+    view_handles_end(ctx, first_temp, span);
     ctx->conditional_operand = outer_conditional;
     IronLIR_Block   *rhs_end_block = ctx->current_block;
     if (!block_is_terminated(rhs_end_block)) {
@@ -5906,7 +5929,10 @@ static IronLIR_ValueId lower_short_circuit_or(HIR_to_LIR_Ctx *ctx,
     switch_block(ctx, rhs_block);
     bool outer_conditional = ctx->conditional_operand;
     ctx->conditional_operand = true;
+    ptrdiff_t first_temp = arrlen(ctx->statement_temps);
     IronLIR_ValueId right_val = lower_expr_region(ctx, expr->binop.right);
+    /* (a keep made in what may be skipped ends in it) */
+    view_handles_end(ctx, first_temp, span);
     ctx->conditional_operand = outer_conditional;
     IronLIR_Block   *rhs_end_block = ctx->current_block;
     if (!block_is_terminated(rhs_end_block)) {
@@ -11199,6 +11225,127 @@ static bool view_keep_reads_view(const IronHIR_Expr *expr) {
     return false;
 }
 
+/* ── The handle a view operand was read through (#2982) ──────────────────
+ * A view is a pointer and a length and retains nothing. `show(gx.items.view(),
+ * f)` with `gx` a `shared` handle reads the handle, takes the address of the
+ * list in the object and lets the handle go: when `f` gave `gx` another
+ * handle the object ended and `show` read the list of a freed object. A
+ * handle that is itself the operand is retained for the operation (#1522),
+ * and a program the checker does not check must not read freed memory
+ * either (manual 6.9.7).
+ *
+ * So the handle a view was read through, the nearest one on the way to what
+ * the view is of, is retained where the view is made and released when the
+ * operation on the view is done. That is the first expression around the
+ * view whose value is its own (a number, the result of a call): one that
+ * gives another view, or a value that is read where the list keeps it (an
+ * element of the view), hands the keep on. What is left ends with the
+ * statement. A view through a handle cannot be bound to a name (E0370), so
+ * no view outlives the statement it is made in.
+ *
+ * Nothing is kept where the handle is a binding of this function that
+ * nothing can assign or move out of, and one an expression made is kept by
+ * the statement already. A keep under which nothing may change a place is
+ * taken out again (iron_lir_prune_view_handles). It keeps the object, not
+ * the buffer of the list: a list that is changed where it is (`push`,
+ * `clear`) moves or ends its buffer all the same. */
+
+/* The nearest handle on the way to the place `e`, NULL when there is none:
+ * the place lies in a binding, behind a pointer or in an element of a view
+ * (what that view was read through is kept where it was made). */
+static IronHIR_Expr *view_source_handle(IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 256; guard++) {
+        if (e->type && (e->type->kind == IRON_TYPE_RC || type_is_nullable_rc(e->type))) return e;
+        if (e->type && (e->type->kind == IRON_TYPE_VIEW || e->type->kind == IRON_TYPE_PTR)) return NULL;
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
+        else if (e->kind == IRON_HIR_EXPR_INDEX) e = e->index.array;
+        else if (e->kind == IRON_HIR_EXPR_CAST) e = e->cast.value;
+        else if (iron_hir_expr_is_borrowed_elem(e)) e = e->method_call.object;
+        else return NULL;
+    }
+    return NULL;
+}
+
+/* A `val` or a parameter taken by value of this function: it holds its
+ * handle until the function is done, whatever runs meanwhile. */
+static bool view_handle_is_held(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *h) {
+    IronHIR_VarId root = IRON_HIR_VAR_INVALID;
+    if (h->kind != IRON_HIR_EXPR_IDENT || !place_is_private(ctx, h, &root)) return false;
+    return !ctx->hir->name_table[root].is_mutable && !ctx->hir->name_table[root].is_taken;
+}
+
+static void view_handle_keep_source(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *source, Iron_Span span) {
+    IronHIR_Expr *h = view_source_handle(source);
+    if (!h || view_handle_is_held(ctx, h)) return;
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    ptrdiff_t ri = hmgeti(ctx->view_handle_reads, (const IronHIR_Expr *)h);
+    IronLIR_ValueId hv = ri >= 0 && ctx->view_handle_reads[ri].value.func == ctx->current_func
+                         ? ctx->view_handle_reads[ri].value.value : IRON_LIR_VALUE_INVALID;
+    /* One the statement owns, a call result or a read out of a temporary. */
+    if (rc_expr_transfers_ownership(h) && !iron_hir_expr_is_borrowed_elem(h)) return;
+    if (hv == IRON_LIR_VALUE_INVALID) hv = lower_expr(ctx, h);
+    if (hv == IRON_LIR_VALUE_INVALID || !ctx->current_block || block_is_terminated(ctx->current_block))
+        return;
+    IronLIR_Block *blk = ctx->current_block;
+    int id = ++ctx->view_handle_keeps, from = blk->instr_count;
+    emit_rc_retain_for_type(ctx, h->type, hv, span);
+    for (int i = from; i < blk->instr_count; i++) blk->instrs[i]->view_handle = id;
+    StatementTemp temp = { hv, h->type, IRON_LIR_VALUE_INVALID, id };
+    arrput(ctx->statement_temps, temp);
+}
+
+/* `expr` of a view type was lowered: keep the handles that what it is made
+ * of was read through. A view it is made of has its own keep. */
+static void view_handle_keep(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
+    IronHIR_Expr **args = NULL;
+    int argc = 0;
+    if (expr->kind == IRON_HIR_EXPR_METHOD_CALL) {
+        view_handle_keep_source(ctx, expr->method_call.object, expr->span);
+        args = expr->method_call.args;
+        argc = expr->method_call.arg_count;
+    } else if (expr->kind == IRON_HIR_EXPR_CALL) {
+        args = expr->call.args;
+        argc = expr->call.arg_count;
+    } else if (expr->kind == IRON_HIR_EXPR_SLICE) {
+        view_handle_keep_source(ctx, expr->slice.array, expr->span);
+    }
+    for (int i = 0; i < argc; i++) {
+        const Iron_Type *t = args[i] ? args[i]->type : NULL;
+        /* A number or a Bool is a copy: no view is of it. */
+        if (!t || t->kind == IRON_TYPE_BOOL || iron_type_is_numeric(t)) continue;
+        view_handle_keep_source(ctx, args[i], expr->span);
+    }
+}
+
+/* Whether the value of `expr` is its own: nothing in it is read out of a
+ * view that was an operand of it. */
+static bool view_handles_done(const IronHIR_Expr *expr) {
+    const Iron_Type *t = expr->type;
+    if (!t || t->kind == IRON_TYPE_VOID || t->kind == IRON_TYPE_BOOL || iron_type_is_numeric(t)) return true;
+    if (t->kind == IRON_TYPE_VIEW || t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_FUNC ||
+        (t->kind == IRON_TYPE_NULLABLE && t->nullable.inner && t->nullable.inner->kind == IRON_TYPE_PTR))
+        return false;
+    if (expr->kind == IRON_HIR_EXPR_METHOD_CALL) {
+        /* `get` lends the element. */
+        return !(expr->method_call.method && strncmp(expr->method_call.method, "get", 3) == 0 &&
+                 !(expr->method_call.object && expr->method_call.object->type &&
+                   expr->method_call.object->type->kind == IRON_TYPE_OBJECT &&
+                   !iron_hir_map_get_lends(expr)));
+    }
+    return expr->kind == IRON_HIR_EXPR_CALL || expr->kind == IRON_HIR_EXPR_INTERP_STRING ||
+           expr->kind == IRON_HIR_EXPR_CONSTRUCT || expr->kind == IRON_HIR_EXPR_BINOP;
+}
+
+/* End the keeps of handles made since `first`. */
+static void view_handles_end(HIR_to_LIR_Ctx *ctx, ptrdiff_t first, Iron_Span span) {
+    for (ptrdiff_t i = arrlen(ctx->statement_temps); i-- > first;) {
+        StatementTemp temp = ctx->statement_temps[i];
+        if (temp.view_handle == 0) continue;
+        arrdel(ctx->statement_temps, i);
+        finish_statement_temp(ctx, temp, span);
+    }
+}
+
 static IronLIR_ValueId lower_expr_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr);
 static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     /* An index of the target of an assignment, kept for the second
@@ -11308,12 +11455,20 @@ static IronLIR_ValueId lower_expr_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) 
     /* What a view is made of is read where the caller keeps it. */
     bool view_expr = expr && expr->type && expr->type->kind == IRON_TYPE_VIEW;
     if (view_expr) ctx->source_ctx++;
+    if (view_expr) ctx->view_exprs++;
     ctx->view_keep_no_offer++;
     long view_reads_before = ctx->view_keep_reads;
     IronLIR_ValueId result = lower_expr_inner(ctx, expr);
     ctx->view_keep_no_offer--;
     if (view_expr) ctx->source_ctx--;
+    if (view_expr) ctx->view_exprs--;
+    if (ctx->view_exprs > 0 && result != IRON_LIR_VALUE_INVALID && expr && expr->type &&
+        (expr->type->kind == IRON_TYPE_RC || type_is_nullable_rc(expr->type))) {
+        struct ViewHandleValue read = { ctx->current_func, result };
+        hmput(ctx->view_handle_reads, (const IronHIR_Expr *)expr, read);
+    }
     view_keep_note(ctx, expr, result);
+    if (view_expr) view_handle_keep(ctx, expr);
     place_handle_end(recv_handle);
     if (ctx->view_rounds_open > 0 && expr) {
         /* After an operation on a view, and after each read or call made
@@ -11328,6 +11483,8 @@ static IronLIR_ValueId lower_expr_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) 
     }
     if (part_read) result = own_part_read(ctx, result, expr->type, expr->span);
     if (recv_handle.at) place_temp_done(ctx, recv_handle, expr->span);
+    if (arrlen(ctx->statement_temps) > first && expr && view_handles_done(expr))
+        view_handles_end(ctx, first, expr->span);
     if (part_read) return result;
     if (arrlen(ctx->statement_temps) <= first || !expr || !expr->type) return result;
     bool copy = expr->kind == IRON_HIR_EXPR_METHOD_CALL && expr->method_call.method &&
@@ -15249,6 +15406,7 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     hmfree(ctx->source_slots);
     ctx->source_slots = NULL;
     ctx->source_ctx = 0;
+    ctx->view_exprs = 0;
     ctx->source_root = NULL;
 
     arrfree(ctx->loops);
@@ -15412,6 +15570,7 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
         hmput(ctx->source_slots, hir_func->params[p].var_id, src->id);
     }
     ctx->source_ctx = 0;
+    ctx->view_exprs = 0;
 
     /* Lower function body (push function-level defer scope) */
     push_defer_scope(ctx);
@@ -16405,6 +16564,8 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
 
     /* ── Pass 1.6: what each function was lent (#2007) ── */
     /* Where the keep of each `for` variable ends (keep_for_round). */
+    /* The keeps of handles that no operation on a view needs (#2982). */
+    iron_lir_prune_view_handles(lir_module);
     iron_lir_settle_round_ends(lir_module);
     iron_lir_hold_lent_params(lir_module);
     /* The holds of `for` rounds that no round needs (#2218). */
@@ -16442,6 +16603,7 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     hmfree(ctx.own_byte_params);
     hmfree(ctx.lent_params);
     hmfree(ctx.source_slots);
+    hmfree(ctx.view_handle_reads);
     shfree(ctx.string_stub_cache);
     hmfree(ctx.var_alloca_map);
     hmfree(ctx.take_flags);

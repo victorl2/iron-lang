@@ -9510,6 +9510,90 @@ static bool round_keep_holds_iface(IronLIR_Func *fn, int id) {
     return false;
 }
 
+/* Whether the keep of a handle that starts at instruction `at` of `blk`
+ * (IronLIR_Instr.view_handle, #2982) is needed: something on a way from
+ * there to an end of the keep may change a place. The question is asked
+ * with the locals of the function counted as places: the handle may have
+ * been read out of one, and a later operand may take it from there. A way
+ * on which the keep does not end is no way to take it out by. */
+static bool view_handle_needed(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Block *blk, int at,
+                               IronLIR_SharedChangeEntry *shared) {
+    int id = blk->instrs[at]->view_handle;
+    bool needed = false;
+    struct { IronLIR_BlockId key; bool value; } *seen = NULL;
+    struct ViewHandleWork { IronLIR_Block *blk; int from; } *work = NULL, item = { blk, at + 1 };
+    IronLIR_BlockId *succ = NULL;
+    arrput(work, item);
+    while (arrlen(work) > 0 && !needed) {
+        item = arrpop(work);
+        bool left = false;      /* the keep ends in the block, or the block goes on to others */
+        for (int ii = item.from; ii < item.blk->instr_count && !needed && !left; ii++) {
+            IronLIR_Instr *in = item.blk->instrs[ii];
+            if (in->view_handle == -id) { left = true; break; }
+            if (in->view_handle == id || in->kind == IRON_LIR_RETURN) { needed = true; break; }
+            if (in->kind != IRON_LIR_JUMP && in->kind != IRON_LIR_BRANCH && in->kind != IRON_LIR_SWITCH) {
+                needed = !round_quiet_call(fn, in) &&
+                         !round_made_function_changes_nothing(module, fn, in, shared) &&
+                         iron_lir_instr_changes_shared(module, fn, in, shared, false);
+                continue;
+            }
+            round_successors(in, &succ);
+            for (ptrdiff_t k = 0; k < arrlen(succ); k++) {
+                if (hmgeti(seen, succ[k]) >= 0) continue;
+                hmput(seen, succ[k], true);
+                struct ViewHandleWork next = { find_block(fn, succ[k]), 0 };
+                if (!next.blk) { needed = true; break; }
+                arrput(work, next);
+            }
+            left = true;
+        }
+        if (!left) needed = true;
+    }
+    arrfree(succ);
+    arrfree(work);
+    hmfree(seen);
+    return needed;
+}
+
+void iron_lir_prune_view_handles(IronLIR_Module *module) {
+    if (!module) return;
+    IronLIR_SharedChangeEntry *shared = NULL;
+    bool computed = false;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0) continue;
+        struct { int key; bool value; } *dead = NULL;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                int id = blk->instrs[ii]->view_handle;
+                if (id <= 0) continue;
+                if (!computed) {
+                    shared = iron_lir_shared_change_compute(module);
+                    computed = true;
+                }
+                if (!view_handle_needed(module, fn, blk, ii, shared)) hmput(dead, id, true);
+            }
+        }
+        if (hmlen(dead) == 0) continue;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            int n = 0;
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                int id = blk->instrs[ii]->view_handle;
+                if (id != 0 && hmgeti(dead, id < 0 ? -id : id) >= 0) continue;
+                blk->instrs[n++] = blk->instrs[ii];
+            }
+            if (n != blk->instr_count) {
+                arrsetlen(blk->instrs, n);
+                blk->instr_count = n;
+            }
+        }
+        hmfree(dead);
+    }
+    iron_lir_shared_change_free(shared);
+}
+
 void iron_lir_prune_round_keeps(IronLIR_Module *module) {
     if (!module) return;
     IronLIR_SharedChangeEntry *shared = NULL;

@@ -241,6 +241,12 @@ struct IronLIR_Instr {
      * hir_to_lir.c, loop_copy_kind) and goes with the keep when
      * iron_lir_prune_round_keeps takes the keep out. */
     bool               round_aux;
+    /* The `shared` handle a view operand was read through, kept until the
+     * operation on the view is done (hir_to_lir.c, view_handle_keep,
+     * #2982): the number of the keep in the module, positive on the
+     * IRON_LIR_RC_RETAIN that starts it and negative on every
+     * IRON_LIR_RC_RELEASE that ends it. 0 on every other instruction. */
+    int                view_handle;
 
     union {
         /* IRON_LIR_CONST_INT */

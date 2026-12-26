@@ -7,12 +7,15 @@
 #       mode accepts each, or rejects it with E0377 alone when the view is
 #       of a global, of a part of one or of a local that a closure shares
 #       (#2840: an error of every build); --no-borrow-check builds each,
-#       and built so every one reads or writes freed memory: the view points into a buffer that the list
-#       left, into text that was given back, or past the end of a bounded
+#       and built so every one reads or writes freed memory: the view
+#       points into a buffer that the list left, into text that was given back, or past the end of a bounded
 #       vector, into the buffer a StringBuilder left (view_read_by_builder_*,
 #       #2344). The rejection stands for a real failure. A view pins
 #       nothing and retains nothing, so if code generation comes to keep
 #       the source of a view this fails and the rule can be relaxed.
+#       view_read_by_handle_repointed_* are rejected in the same way and run
+#       clean: the compiled code keeps the `shared` handle a view operand
+#       was read through until the operation is done (#2982).
 #   compile_fail/view_global_*.iron, view_shared_local_*.iron   the same
 #       rule on every build (#2840): no hint, E0377 and nothing else in the
 #       three modes, and an invalid read when --no-borrow-check builds it.
@@ -116,6 +119,7 @@ every=0
 kept_round=0
 stopped_builder=0
 left_slot=0
+kept_handle=0
 for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
@@ -160,6 +164,14 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
                 { cat "${work}/${name}.vg"; fail "the slot of an element that left owns nothing, and a failure at run time (exit ${rc}): ${f}"; }
             left_slot=$((left_slot + 1))
             continue ;;
+        # The view was read through a `shared` handle whose place is given
+        # another handle: the compiled code keeps the handle for the
+        # operation (#2982), so the object is read while it lives.
+        view_read_by_handle_repointed_*)
+            [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
+                { cat "${work}/${name}.vg"; fail "the handle the view was read through is kept for the operation, and a failure at run time (exit ${rc}): ${f}"; }
+            kept_handle=$((kept_handle + 1))
+            continue ;;
         view_read_by_builder_*)
             if [ "${rc}" -eq 134 ] && grep -q 'an object that is in use was changed' "${work}/${name}.vg"; then
                 grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
@@ -175,6 +187,7 @@ done
 [ "${kept_round}" -eq 1 ] || fail "${kept_round} fixtures kept by the round of a loop over a view, expected 1"
 [ "${left_slot}" -eq 1 ] || fail "${left_slot} fixtures that read the slot of an element that left, expected 1"
 [ "${stopped_builder}" -eq 5 ] || fail "${stopped_builder} fixtures stopped at the push to a lent builder, expected 5"
+[ "${kept_handle}" -ge 39 ] || fail "${kept_handle} fixtures kept by the handle of the view, expected 39 or more"
 [ "${called}" -ge 490 ] || fail "only ${called} fixtures of a view read after a call"
 [ "${every}" -ge 1 ] || fail "no fixture of a view read after a call is an error of every build (#2840)"
 

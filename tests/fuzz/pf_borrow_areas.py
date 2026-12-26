@@ -6794,9 +6794,11 @@ def area_viewrepoint(g):
     (`list`), a slice of it (`slice`), the bytes of a String (`bytes`), one
     a function makes of the view it is given (`made`).
 
-    Every break is accepted by a default build and reads the memory the
-    object left (the test runs under valgrind, PF_BORROW_MEMCHECK), and is
-    E0377 with the checker. Near misses (`g.safe`), which are exact and
+    Every break is accepted by a default build and is E0377 with the
+    checker. The compiled code keeps the handle the view was read through
+    for the operation (#2982), so the run is clean under valgrind
+    (PF_BORROW_MEMCHECK) where it read the memory the object left
+    (`g.kept`). Near misses (`g.safe`), which are exact and
     accepted in every mode: another place is changed (`other`), the view
     is taken through a `val` that copies the handle (`valcopy`), a method called
     through the handle holds the view of its own list (`receiver`), the
@@ -6947,6 +6949,7 @@ def area_viewrepoint(g):
     g.safe = near is not None
     g.must = False
     g.expect = 'safe' if g.safe else 'checker'
+    g.kept = not g.safe
     g.view_loop = False
     g.loop_stops = False
     g.stale_only = False

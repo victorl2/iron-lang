@@ -12301,17 +12301,34 @@ behind a reference that holds a handle of the same type; a map `get` that
 lends, with the handle in a field of the value; the receiver of the call
 being the handle the view is read through.
 
-**The compiled code is unchanged.** A handle operand is kept by the
-compiled code for the operation in every mode (manual 6.9.7, "Operands
-kept in compiled code"); the handle a view operand was read through is
-not, so a function the checker does not check still reads freed memory
-here, as for every other rule of a view (#2228). Keeping it is a question
-of code generation, raised on the issue.
+**The compiled code keeps the handle (#2982).** A handle operand is kept
+by the compiled code for the operation in every mode (manual 6.9.7,
+"Operands kept in compiled code"), and since #2982 so is the handle a view
+operand was read through. `hir_to_lir.c` (`view_handle_keep`) retains it
+where the view is made: the nearest handle on the way to what the view is
+of, from the value the view was read through (`view_handle_reads`), not
+from a second read of the place. A view of a view, and a view a function
+makes of one, hand the keep on. It ends after the first expression around
+the view whose value is its own (`view_handles_done`: a number, the result
+of a call); an element read out of the view goes on lying in the list, so
+the keep goes on to what uses it, at the latest to the end of the
+statement. No view through a handle outlives its statement (E0370). In the
+right side of `and` and `or` the keep ends in what may be skipped.
+
+Nothing is kept for a handle in a `val` or in a parameter taken by value
+(`view_handle_is_held`), or for one an expression made, which the statement
+holds. `iron_lir_prune_view_handles` takes the pair out again where nothing
+between the retain and its releases may change a place
+(`shared_change.h`), so `sum(gx.nums.view())` costs nothing. A release that
+ends a keep is no change itself: the object ends there only when something
+else let its place go. The checker's rejection stays: what it says is that
+the place was given another handle while the view was in use, and the
+program the user meant may be the one that reads the new object.
 
 **Tests.** `tests/compile_fail/borrow/view_read_by_handle_repointed_*.iron`
 (39 programs, in `borrow_view_read_memcheck.sh` with the others: each is
-E0377 and nothing else in the three modes, and without the hint builds and
-reads freed memory; main accepts all 39 with `--borrow-check=strict`). The
+E0377 and nothing else in the three modes; without the hint each builds,
+and ran into freed memory before #2982 and runs clean since; main accepts all 39 with `--borrow-check=strict`). The
 matrix, by the place that keeps the handle and what changes it:
 
 | the place | pointed elsewhere | around it replaced | list or element removed | by a method of the holder |
@@ -12332,8 +12349,10 @@ accepted and runs clean. The generated area `viewrepoint`
 (`prog_fuzz_borrow_viewrepoint`, seeds 1 to 300) draws seven places, the
 changes of each, six routes, four views and five near misses: 174 breaks,
 each E0377 and each a read of freed memory when built without the
-checker, and 126 near misses that are accepted and run clean. The compiler
-before the rule accepts all 174.
+checker before #2982 (clean since), and 126 near misses that are accepted and run clean. The compiler
+before the rule accepts all 174. `view_handle_keep_matrix.py` holds the
+keep in the compiled code: where the handle lies, what the view is of and
+the operation that uses it, each run under valgrind.
 
 **In the repository.** Over the 7,360 `.iron` files of `tests/` and
 `examples/` no verdict differs from main's in any of the three modes but
