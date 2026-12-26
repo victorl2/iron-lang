@@ -9,13 +9,11 @@ element, an array of fixed size), and the bindings that are names for a
 value elsewhere (the variable of a for loop, the binding of a match arm, a
 val view).
 
-  reject_*.iron   every line marked `// E0369` or `// E0370` gets exactly
+  reject_*.iron   every line marked `// E0369`, `// E0370` or `// E0377` (a
+                  change made through a second handle, #2963) gets exactly
                   that error and the file gets no other, in the default
                   mode, with --borrow-check=on and with strict: the rule
-                  holds on every build. A line marked `// E0377 checked`
-                  gets that error with the checker only (a change made
-                  through a second handle, which no rule of every build
-                  follows).
+                  holds on every build.
   accept_*.iron   correct programs: accepted in the three modes, built,
                   run, the output compared with the .expected beside it,
                   and run under valgrind when it is installed.
@@ -47,18 +45,18 @@ def main():
         want = []
         with open(path) as f:
             for number, line in enumerate(f, 1):
-                m = re.search(r"// (E\d{4})( checked)?\s*$", line)
+                m = re.search(r"// (E\d{4})\s*$", line)
                 if m:
-                    want.append((number, m.group(1), bool(m.group(2))))
+                    want.append((number, m.group(1)))
         # Nothing compared is no comparison.
         if not want:
             failures.append(f"{path}: no marked line")
         marks += len(want)
+        wanted = sorted(want)
         for mode in MODES:
             rc, out = run([ironc, "check", path] + mode)
             got = sorted((int(line), code) for code, line in
                          re.findall(r"^error\[(E\d+)\][^\n]*\n\s*--> [^\n]*?:(\d+):\d+", out, re.M))
-            wanted = sorted((line, code) for line, code, checked in want if mode or not checked)
             if rc != 1 or got != wanted:
                 failures.append(f"{path} {' '.join(mode) or 'default'}: exit {rc}, "
                                 f"got {got}, want {wanted}")

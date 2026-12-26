@@ -283,6 +283,7 @@ static void rc_page_release(IronRcPage *page, uint64_t count) {
     if (IRON_ATOMIC_U64_FETCH_SUB_RELEASE(page->live, count) == count) {
         IRON_ATOMIC_FENCE_ACQUIRE();
         iron_rc_page_batch_release(page->batch);
+        IRON_VIEW_FREE_CHECK(page);
         free(page);
     }
 }
