@@ -21,7 +21,7 @@ all; and `free` gave an arena's memory to free().
           "free of a value allocated in an arena", and nothing is dropped
   flow    a loop, a branch, a callee or an argument between check and use
 
-Each cell is a function of one program, chosen by its argument, that is
+Each cell is a function of a program, chosen by its argument, that is
 built in the default mode, with --release and with --no-optimize: exactly
 the stop of the table, and in the default build, under valgrind, no invalid
 access and no uninitialised read. An element, a loop or an argument of a heap list, any
@@ -151,6 +151,7 @@ KINDS = {
     'closure': ('call()', {}),
     'box': ('Box(Own(long(1)))', {}),
 }
+PART = 25   # cells in one program: the C compiler is slow on one with all of them
 STALE = 'iron: stale pointer dereference\n'
 STALE_ARENA = 'iron: stale pointer dereference (arena)\n'
 IN_ARENA = 'iron: free of a value allocated in an arena\n'
@@ -222,27 +223,29 @@ def main():
     work = tempfile.mkdtemp(prefix='heap_cells_')
     failures = []
     try:
-        src = os.path.join(work, 'cells.iron')
-        with open(src, 'w') as f:
-            f.write(DECLS)
-            for i, (_, body, _, _) in enumerate(todo):
-                f.write(f'func cell{i}() {{\n    {body}\n    {END}\n}}\n')
-            f.write('func main(args: [String]) {\n    val cell = args[args.len() - 1]\n')
-            for i, (name, _, _, _) in enumerate(todo):
-                f.write(f'    if cell == "{name}" {{ cell{i}() }}\n')
-            f.write('}\n')
+        parts = [todo[i:i + PART] for i in range(0, len(todo), PART)]
+        for p, part in enumerate(parts):
+            with open(os.path.join(work, f'cells{p}.iron'), 'w') as f:
+                f.write(DECLS)
+                for i, (_, body, _, _) in enumerate(part):
+                    f.write(f'func cell{i}() {{\n    {body}\n    {END}\n}}\n')
+                f.write('func main(args: [String]) {\n    val cell = args[args.len() - 1]\n')
+                for i, (name, _, _, _) in enumerate(part):
+                    f.write(f'    if cell == "{name}" {{ cell{i}() }}\n')
+                f.write('}\n')
         flavors = {'default': [], 'release': ['--release'], 'no-optimize': ['--no-optimize']}
 
-        def build(flavor):
-            out = os.path.join(work, flavor)
-            r = subprocess.run([ironc, 'build', *flavors[flavor], src, '-o', out], cwd=work,
+        def build(job):
+            flavor, p = job
+            out = os.path.join(work, f'{flavor}{p}')
+            r = subprocess.run([ironc, 'build', *flavors[flavor], f'cells{p}.iron', '-o', out], cwd=work,
                                capture_output=True, text=True)
             return flavor, None if os.path.exists(out) else r.stdout + r.stderr
 
         def run(job):
-            flavor, (name, _, stop, printed) = job
+            flavor, p, (name, _, stop, printed) = job
             tool = ['valgrind', '-q'] if flavor == 'default' else []
-            r = subprocess.run([*tool, os.path.join(work, flavor), name],
+            r = subprocess.run([*tool, os.path.join(work, f'{flavor}{p}'), name],
                                capture_output=True, text=True, errors='replace', timeout=300)
             why = None
             if 'Invalid ' in r.stderr or 'uninitialised' in r.stderr:
@@ -256,11 +259,11 @@ def main():
             return why and f'{flavor} {name}: {why}\n{r.stderr[:600]}'
 
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-            for flavor, log in pool.map(build, flavors):
+            for flavor, log in pool.map(build, [(f, p) for f in flavors for p in range(len(parts))]):
                 if log is not None:
                     failures.append(f'{flavor} does not build:\n{log[:3000]}')
             if not failures:
-                failures = [w for w in pool.map(run, [(f, c) for f in flavors for c in todo]) if w]
+                failures = [w for w in pool.map(run, [(f, p, c) for f in flavors for p, part in enumerate(parts) for c in part]) if w]
     finally:
         shutil.rmtree(work)
     for w in failures[:40]:
