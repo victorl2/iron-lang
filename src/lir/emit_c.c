@@ -35,7 +35,6 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 #include <ctype.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -3407,6 +3406,17 @@ static bool emit_param_writes(EmitCtx *ctx, IronLIR_Func *callee, int k) {
     return how != 0;
 }
 
+/* The method part of the function name `name` when it is a method of the
+ * type `type` (`<type>_<method>`, the type in any case: the name of a
+ * function may spell it in lower case), else NULL. Written out because
+ * strncasecmp is POSIX and the Windows C library does not have it. */
+static const char *emit_method_of_type(const char *name, const char *type) {
+    for (; *type; name++, type++) {
+        if (tolower((unsigned char)*name) != tolower((unsigned char)*type)) return NULL;
+    }
+    return *name == '_' ? name + 1 : NULL;
+}
+
 /* May the method `name` of the interface `t` (the call names the
  * dispatcher, `<interface>_<method>`) write inside such a part of its
  * receiver? No, when every implementor's method is readonly (it is given
@@ -3416,20 +3426,19 @@ static bool emit_iface_method_writes(EmitCtx *ctx, const Iron_Type *t, const cha
     Iron_IfaceEntry *e = iron_iface_lookup(ctx->iface_reg, t->interface.decl->name);
     if (!e || e->library_abi || !t->interface.decl->name) return true;
     if (strncmp(name, "Iron_", 5) == 0) name += 5;
-    size_t il = strlen(t->interface.decl->name);
-    if (strncasecmp(name, t->interface.decl->name, il) != 0 || name[il] != '_') return true;
-    const char *method = name + il + 1;
+    const char *method = emit_method_of_type(name, t->interface.decl->name);
+    if (!method) return true;
     for (int j = 0; j < e->impl_count; j++) {
         Iron_IfaceImpl *im = &e->impls[j];
         if (!im->type_name) return true;
-        size_t tl = strlen(im->type_name);
         IronLIR_Func *f = NULL;
         for (int i = 0; !f && i < ctx->module->func_count; i++) {
             IronLIR_Func *c = ctx->module->funcs[i];
             const char *cn = c && c->name ? c->name : NULL;
             if (!cn) continue;
             if (strncmp(cn, "Iron_", 5) == 0) cn += 5;
-            if (strncasecmp(cn, im->type_name, tl) == 0 && cn[tl] == '_' && strcmp(cn + tl + 1, method) == 0)
+            const char *cm = emit_method_of_type(cn, im->type_name);
+            if (cm && strcmp(cm, method) == 0)
                 f = c;
         }
         if (!f) {

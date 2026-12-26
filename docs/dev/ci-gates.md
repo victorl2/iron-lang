@@ -42,8 +42,24 @@ gh workflow run full-ci.yml -f ref=<branch>            # every test workflow
 gh workflow run full-ci.yml -f ref=<branch> -f long=true   # and soak, fuzz and leaks
 ```
 
-Full CI lists the workflows it started in its run summary, with the
-command that shows their results for the commit.
+**`Full CI: success` says that the workflows were started, not that they
+passed.** Its only job starts them and ends; the result of each is its own
+run, hours later for `CI`. From 2026-12-23 to 2026-12-25 every nightly Full
+CI was a success while the `CI` run it had started failed, among other
+things because main did not build on Windows (#3054). Read the runs of the
+commit, which the run summary of Full CI names, and wait until none is
+still going:
+
+```sh
+gh run list --commit <full sha> --event workflow_dispatch   # one line per workflow
+gh run view <run id>                                        # the jobs of one that failed
+```
+
+The one to read first is `CI`: it holds the suite on Linux and macOS, the
+Windows build and corpus, and the editor tests. A push to main has a second
+place where a platform that no longer builds shows: the `Release` run of the
+commit, which builds the development release on every platform. When it is
+red the development channel stands still.
 
 ## Which build of main becomes the development release
 
