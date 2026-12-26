@@ -187,6 +187,7 @@ static void check_expr_uses(InitCheckCtx *ctx, Iron_Node *expr) {
     }
     case IRON_NODE_HEAP: {
         Iron_HeapExpr *he = (Iron_HeapExpr *)expr;
+        check_expr_uses(ctx, he->arena_expr);
         check_expr_uses(ctx, he->inner);
         break;
     }

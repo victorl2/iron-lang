@@ -536,7 +536,9 @@ static bool expr_surely_awaits(Iron_Node *n, const char *name) {
             return false;
         }
         case IRON_NODE_RC: return expr_surely_awaits(((Iron_RcExpr *)n)->inner, name);
-        case IRON_NODE_HEAP: return expr_surely_awaits(((Iron_HeapExpr *)n)->inner, name);
+        case IRON_NODE_HEAP: 
+            return expr_surely_awaits(((Iron_HeapExpr *)n)->arena_expr, name) ||
+                   expr_surely_awaits(((Iron_HeapExpr *)n)->inner, name);
         case IRON_NODE_IS: return expr_surely_awaits(((Iron_IsExpr *)n)->expr, name);
         default: return false;
     }
@@ -1671,6 +1673,7 @@ static void walk_node_for_lambdas(CaptureCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_HEAP: {
             Iron_HeapExpr *he = (Iron_HeapExpr *)node;
+            walk_node_for_lambdas(ctx, he->arena_expr);
             walk_node_for_lambdas(ctx, he->inner);
             break;
         }

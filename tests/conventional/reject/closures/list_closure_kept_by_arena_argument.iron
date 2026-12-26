@@ -1,0 +1,31 @@
+// expect: E0328 every build
+// Mistake: a function that keeps a closure over a list is called in the arena
+// of an allocation. The closure outlives the list.
+object Node {
+    var size: Int
+    init(size: Int) { self.size = size }
+}
+
+var checks: [func() -> Int] = []
+
+func arena_for(a: Arena, check: func() -> Int) -> Arena {
+    checks.push(check)
+    return a
+}
+
+func measure(check: func() -> Int) -> Int {
+    val a = Arena(1024)
+    val node = heap(in: arena_for(a, check)) Node(3)
+    return node.size + check()
+}
+
+func total() -> Int {
+    val prices = [101, 102, 103]
+    return measure(func() -> Int { return prices.sum() })
+}
+
+func main() {
+    println("{total()}")
+    val check = checks[0]
+    println("{check()}")
+}

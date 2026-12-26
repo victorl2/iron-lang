@@ -1,0 +1,18 @@
+// expect: E0314 every build
+// Mistake: the arena of an allocation is computed from a variable that has no
+// value yet.
+object Node {
+    var size: Int
+    init(size: Int) { self.size = size }
+}
+func pick(a: Arena, n: Int) -> Arena {
+    println("arena {n}")
+    return a
+}
+func main() {
+    val a = Arena(1024)
+    var x: Int
+    val node = heap(in: pick(a, x)) Node(3)
+    x = 2
+    println("{node.size} {x}")
+}
