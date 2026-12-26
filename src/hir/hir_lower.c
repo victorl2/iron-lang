@@ -957,6 +957,153 @@ static const char *for_temp_name(IronHIR_Module *mod, const char *prefix, int n)
     return nm;
 }
 
+/* Whether copying a value of type `t`, or ending the copy, runs a `copy`
+ * or a `drop` block of the program: the type has one, or a part of it by
+ * value or in a list, a map or a set it owns does. An interface value
+ * counts when one of its implementors does. Behind a `shared` handle the
+ * object is not copied. */
+static bool type_copy_runs_block_in(const Iron_Program *p, const Iron_Type *t,
+                                    const Iron_Type **path, int depth) {
+    if (!t || !p) return false;
+    if (depth >= 64) return true;
+    /* A type that contains itself adds nothing the first visit misses. */
+    for (int i = 0; i < depth; i++)
+        if (path[i] == t) return false;
+    path[depth] = t;
+    int n = p->decl_count;
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE:
+            return type_copy_runs_block_in(p, t->nullable.inner, path, depth + 1);
+        case IRON_TYPE_ARRAY:
+            return type_copy_runs_block_in(p, t->array.elem, path, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (type_copy_runs_block_in(p, t->tuple.elem_types[i], path, depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+            if (!t->enu.decl || !t->enu.variant_payload_types) return false;
+            for (int v = 0; v < t->enu.decl->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
+                if (!ev || !t->enu.variant_payload_types[v]) continue;
+                for (int k = 0; k < ev->payload_count; k++)
+                    if (type_copy_runs_block_in(p, t->enu.variant_payload_types[v][k], path, depth + 1))
+                        return true;
+            }
+            return false;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od) return false;
+            for (int i = 0; od->name && i < n; i++) {
+                const Iron_Node *d = p->decls[i];
+                if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
+                const Iron_MethodDecl *m = (const Iron_MethodDecl *)d;
+                if ((m->is_drop || m->is_copy) && m->type_name && strcmp(m->type_name, od->name) == 0)
+                    return true;
+            }
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+                if (type_copy_runs_block_in(p, ft, path, depth + 1)) return true;
+            }
+            return type_copy_runs_block_in(p, t->object.elem, path, depth + 1) ||
+                   type_copy_runs_block_in(p, t->object.elem2, path, depth + 1);
+        }
+        case IRON_TYPE_INTERFACE: {
+            const char *in = t->interface.decl ? t->interface.decl->name : NULL;
+            for (int i = 0; in && i < n; i++) {
+                const Iron_Node *d = p->decls[i];
+                if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+                const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+                bool named = false;
+                for (int j = 0; j < od->implements_count && !named; j++)
+                    named = od->implements_names[j] && strcmp(od->implements_names[j], in) == 0;
+                if (!named) continue;
+                const char *target = od->is_patch && od->target_type_name ? od->target_type_name : od->name;
+                for (int k = 0; od->is_patch && target && k < n; k++) {
+                    const Iron_Node *o = p->decls[k];
+                    if (o && o->kind == IRON_NODE_OBJECT_DECL && !((const Iron_ObjectDecl *)o)->is_patch &&
+                        ((const Iron_ObjectDecl *)o)->name &&
+                        strcmp(((const Iron_ObjectDecl *)o)->name, target) == 0) {
+                        od = (const Iron_ObjectDecl *)o;
+                        break;
+                    }
+                }
+                Iron_Type impl;
+                memset(&impl, 0, sizeof(impl));
+                impl.kind = IRON_TYPE_OBJECT;
+                impl.object.decl = (Iron_ObjectDecl *)od;
+                /* (the implementor is a value of this frame: a cycle back
+                 * to it ends at the interface, which is in the path) */
+                if (type_copy_runs_block_in(p, &impl, path, depth + 1)) return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+static bool type_copy_runs_block(const IronHIR_LowerCtx *ctx, const Iron_Type *t) {
+    const Iron_Type *path[64];
+    return type_copy_runs_block_in(ctx->program, t, path, 0);
+}
+
+/* The expression a place starts at: where `*place` holds it. */
+static IronHIR_Expr **place_start(IronHIR_Expr **place) {
+    IronHIR_Expr **at = place;
+    for (;;) {
+        IronHIR_Expr *e = *at;
+        IronHIR_Expr **next = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? &e->field_access.object
+                            : e->kind == IRON_HIR_EXPR_INDEX        ? &e->index.array
+                            : e->kind == IRON_HIR_EXPR_CAST         ? &e->cast.value : NULL;
+        if (!next || !*next) return at;
+        at = next;
+    }
+}
+
+/* Where `*place` holds the `shared` handle it is a part of the object
+ * behind, when that handle belongs to no binding: `get()` in `get().xs`,
+ * `handles()[0]` in `handles()[0].shape`. NULL for any other place. The
+ * object owns the part, and lives as long as whoever reads the part keeps
+ * the handle (#2579). The last handle on the way is the one that keeps
+ * the object of the part (`get().child` in `get().child.xs`). */
+static IronHIR_Expr **made_handle_of(IronHIR_Expr **place) {
+    if (!*place || iron_hir_expr_is_place(*place)) return NULL;
+    for (IronHIR_Expr **at = place;;) {
+        IronHIR_Expr *e = *at;
+        IronHIR_Expr **next = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? &e->field_access.object
+                            : e->kind == IRON_HIR_EXPR_INDEX        ? &e->index.array
+                            : e->kind == IRON_HIR_EXPR_CAST         ? &e->cast.value : NULL;
+        if (!next || !*next) return NULL;
+        if (e->kind != IRON_HIR_EXPR_CAST && (*next)->type && (*next)->type->kind == IRON_TYPE_RC)
+            return next;
+        at = next;
+    }
+}
+
+/* The same path of fields from the same binding, as an expression of its
+ * own; NULL when `e` is anything else. */
+static IronHIR_Expr *field_path_again(IronHIR_Module *mod, const IronHIR_Expr *e) {
+    if (e && e->kind == IRON_HIR_EXPR_IDENT)
+        return iron_hir_expr_ident(mod, e->ident.var_id, e->ident.name, e->type, e->span);
+    if (!e || e->kind != IRON_HIR_EXPR_FIELD_ACCESS) return NULL;
+    IronHIR_Expr *object = field_path_again(mod, e->field_access.object);
+    return object ? iron_hir_expr_field_access(mod, object, e->field_access.field, e->type, e->span)
+                  : NULL;
+}
+
+/* `val name = <what the place starts at>` in `blk`; the place then starts
+ * at that binding. */
+static void bind_place_start(IronHIR_LowerCtx *ctx, IronHIR_Expr **at, const char *prefix,
+                             IronHIR_Block *blk, Iron_Span span) {
+    IronHIR_Module *mod = ctx->module;
+    const char *name = for_temp_name(mod, prefix, ctx->lift_counter++);
+    Iron_Type *t = (*at)->type;
+    IronHIR_VarId v = iron_hir_alloc_var(mod, name, t, false);
+    iron_hir_block_add_stmt(blk, iron_hir_stmt_let(mod, v, t, *at, false, span));
+    *at = iron_hir_expr_ident(mod, v, name, t, span);
+}
+
 /* ── Compound-assign target single-evaluation ─────────────────────────────── */
 
 /* Conservative purity check on AST expressions: true only when re-evaluating
@@ -1816,45 +1963,44 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                          * temporary for as long as it is read: the loop
                          * holds it in a block of its own and drops it when
                          * it is left. */
-                        IronHIR_Expr **owner = &iterable;
-                        for (;;) {
-                            IronHIR_Expr *e = *owner;
-                            if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) owner = &e->field_access.object;
-                            else if (e->kind == IRON_HIR_EXPR_INDEX) owner = &e->index.array;
-                            else if (e->kind == IRON_HIR_EXPR_CAST) owner = &e->cast.value;
-                            else break;
-                            if (!*owner) break;
-                        }
-                        if (owner != &iterable && *owner && (*owner)->type &&
+                        IronHIR_Expr **handle = made_handle_of(&iterable);
+                        IronHIR_Expr **owner = handle ? handle : place_start(&iterable);
+                        /* A table of the object behind a handle a call made
+                         * whose copy runs a block of the program is read
+                         * where the object has it, like the table of a
+                         * named handle (#2579). */
+                        bool in_place = handle &&
+                                        !iron_type_map_value_lends(it_t->object.elem2) &&
+                                        type_copy_runs_block(ctx, it_t);
+                        if (owner != &iterable && (*owner)->type &&
                             !iron_hir_expr_is_place(iterable)) {
-                            const char *on = for_temp_name(mod, "__for_owner", ctx->lift_counter++);
-                            Iron_Type *own_t = (*owner)->type;
-                            IronHIR_VarId ov = iron_hir_alloc_var(mod, on, own_t, false);
                             loop_blk = iron_hir_block_create(mod);
-                            iron_hir_block_add_stmt(loop_blk, iron_hir_stmt_let(mod, ov, own_t, *owner, false, span));
-                            *owner = iron_hir_expr_ident(mod, ov, on, own_t, span);
+                            bind_place_start(ctx, owner, "__for_owner", loop_blk, span);
                         }
-                        const char *nm = for_temp_name(mod, "__for_map", ctx->lift_counter++);
-                        Iron_Type *bind_t = iterable->type;
-                        IronHIR_VarId mv = iron_hir_alloc_var(mod, nm, bind_t, false);
-                        IronHIR_Stmt *let = iron_hir_stmt_let(mod, mv, bind_t, iterable, false, span);
-                        /* A table that cannot be copied (its values are
-                         * lent, 9.10) and that belongs to something else
-                         * (`m.get(k)`, `xs[i]`, `xs.get(i).items`) is read
-                         * in place: the binding views it and neither copies
-                         * nor drops it. A copy duplicated nocopy values,
-                         * which were then dropped twice (#1572). Every
-                         * table that lends on the way stays pinned until
-                         * the loop is left. */
-                        if (it_t == bind_t && iron_type_map_value_lends(it_t->object.elem2) &&
-                            iron_hir_expr_is_place(iterable)) {
-                            let->let.borrows = true;
-                            if (iron_hir_scope_map_loans(iterable) && loop_blk == blk)
-                                loop_blk = iron_hir_block_create(mod);
+                        if (in_place) map_again = field_path_again(mod, iterable);
+                        if (!map_again) {
+                            const char *nm = for_temp_name(mod, "__for_map", ctx->lift_counter++);
+                            Iron_Type *bind_t = iterable->type;
+                            IronHIR_VarId mv = iron_hir_alloc_var(mod, nm, bind_t, false);
+                            IronHIR_Stmt *let = iron_hir_stmt_let(mod, mv, bind_t, iterable, false, span);
+                            /* A table that cannot be copied (its values are
+                             * lent, 9.10) and that belongs to something else
+                             * (`m.get(k)`, `xs[i]`, `xs.get(i).items`) is read
+                             * in place: the binding views it and neither copies
+                             * nor drops it. A copy duplicated nocopy values,
+                             * which were then dropped twice (#1572). Every
+                             * table that lends on the way stays pinned until
+                             * the loop is left. */
+                            if (it_t == bind_t && iron_type_map_value_lends(it_t->object.elem2) &&
+                                iron_hir_expr_is_place(iterable)) {
+                                let->let.borrows = true;
+                                if (iron_hir_scope_map_loans(iterable) && loop_blk == blk)
+                                    loop_blk = iron_hir_block_create(mod);
+                            }
+                            iron_hir_block_add_stmt(loop_blk, let);
+                            iterable = iron_hir_expr_ident(mod, mv, nm, bind_t, span);
+                            map_again = iron_hir_expr_ident(mod, mv, nm, bind_t, span);
                         }
-                        iron_hir_block_add_stmt(loop_blk, let);
-                        iterable = iron_hir_expr_ident(mod, mv, nm, bind_t, span);
-                        map_again = iron_hir_expr_ident(mod, mv, nm, bind_t, span);
                     }
                 }
                 iterable = iron_hir_expr_method_call(mod, iterable, it_map ? "keys" : "values",
@@ -1894,21 +2040,19 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
              * dropped, and what the loop then read owned each `nocopy`
              * object, lock or `Box` of an element a second time, or not
              * any more (#2664). Elements that can be copied are read out of
-             * a copy the loop owns, as before. */
+             * a copy the loop owns, as before, unless copying them runs a
+             * block of the program and they lie behind a handle: the object
+             * keeps them, and the loop runs over them where they are, as
+             * it does over `h.xs` (#2579). */
+            IronHIR_Expr **made = !it_map && !it_set && iterable ? made_handle_of(&iterable) : NULL;
             if (!it_map && !it_set && iterable && iterable->type &&
                 iterable->type->kind == IRON_TYPE_ARRAY && iterable->type->array.elem &&
                 (iron_type_kept_nocopy_part(iterable->type->array.elem) ||
-                 iron_type_lent_part(iterable->type->array.elem)) &&
+                 iron_type_lent_part(iterable->type->array.elem) ||
+                 (made &&
+                  type_copy_runs_block(ctx, iterable->type->array.elem))) &&
                 !iron_hir_expr_is_place(iterable)) {
-                IronHIR_Expr **owner = &iterable;
-                for (;;) {
-                    IronHIR_Expr *e = *owner;
-                    if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) owner = &e->field_access.object;
-                    else if (e->kind == IRON_HIR_EXPR_INDEX) owner = &e->index.array;
-                    else if (e->kind == IRON_HIR_EXPR_CAST) owner = &e->cast.value;
-                    else break;
-                    if (!*owner) break;
-                }
+                IronHIR_Expr **owner = made ? made : place_start(&iterable);
                 /* What is bound is a value of its own: the result of a
                  * call, or a value that is built here (`(shared Bag(0)).l`,
                  * `[mk(0), mk(1)][0]`). A list a call returns is the loop's
@@ -1916,7 +2060,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                  * size or a bounded vector keeps its elements in its bytes
                  * and is bound as a part of a temporary is. */
                 IronHIR_Expr *root = *owner;
-                bool owned = root &&
+                bool owned = made ||
                     (iron_hir_expr_is_owned_temporary(root) || root->kind == IRON_HIR_EXPR_HEAP ||
                      root->kind == IRON_HIR_EXPR_RC || root->kind == IRON_HIR_EXPR_CONSTRUCT ||
                      root->kind == IRON_HIR_EXPR_ARRAY_LIT);
@@ -1925,12 +2069,8 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 bool inline_elems = iterable->type->array.size >= 0 || iterable->type->array.is_bounded ||
                                     (root && root->kind == IRON_HIR_EXPR_ARRAY_LIT);
                 if (owned && (owner != &iterable || inline_elems) && root->type) {
-                    const char *on = for_temp_name(mod, "__for_owner", ctx->lift_counter++);
-                    Iron_Type *own_t = (*owner)->type;
-                    IronHIR_VarId ov = iron_hir_alloc_var(mod, on, own_t, false);
                     loop_blk = iron_hir_block_create(mod);
-                    iron_hir_block_add_stmt(loop_blk, iron_hir_stmt_let(mod, ov, own_t, *owner, false, span));
-                    *owner = iron_hir_expr_ident(mod, ov, on, own_t, span);
+                    bind_place_start(ctx, owner, "__for_owner", loop_blk, span);
                 }
             }
 
@@ -2001,6 +2141,19 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 subj_name = "__type_match";
                 subj = iron_hir_alloc_var(mod, subj_name, scrut_ty, false);
                 IronHIR_Expr *sv = lower_expr_hir(ctx, ms->subject);
+                /* A part of the object behind a handle a call made: the
+                 * match keeps the handle and reads the part where the
+                 * object has it, as `val h = get(); match h.shape` does
+                 * (#2579). Read out of the handle, a value that cannot be
+                 * copied was dropped by the match and by the object. */
+                IronHIR_Block *owner_block = NULL;
+                IronHIR_Expr **handle = made_handle_of(&sv);
+                if (handle) {
+                    owner_block = iron_hir_block_create(mod);
+                    iron_hir_block_add_stmt(blk, iron_hir_stmt_block(mod, owner_block, span));
+                    bind_place_start(ctx, handle, "__match_owner", owner_block, span);
+                    subject_block = blk = owner_block;
+                }
                 IronHIR_Stmt *let = iron_hir_stmt_let(mod, subj, scrut_ty, sv, false, span);
                 if (iron_hir_expr_is_place(sv) && iron_type_kept_nocopy_part(scrut_ty) &&
                     !iron_hir_map_get_lends(sv)) {
@@ -2107,7 +2260,15 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
          * dropped when the match ends or an arm leaves it (#1119). */
         IronHIR_Block *match_blk = blk;
         IronHIR_VarId subj_var = IRON_HIR_VAR_INVALID;
-        if (scrut_ty && scrut_ty->kind == IRON_TYPE_ENUM && scrut_ty->enu.decl &&
+        /* A part of the object behind a handle a call made belongs to that
+         * object: the handle is held instead, and the subject is read where
+         * the object has it (#2579). */
+        IronHIR_Expr **handle = scrut ? made_handle_of(&scrut) : NULL;
+        if (handle && scrut_ty && scrut_ty->kind == IRON_TYPE_ENUM && scrut_ty->enu.decl &&
+            scrut_ty->enu.decl->has_payloads) {
+            match_blk = iron_hir_block_create(mod);
+            bind_place_start(ctx, handle, "__match_owner", match_blk, span);
+        } else if (scrut_ty && scrut_ty->kind == IRON_TYPE_ENUM && scrut_ty->enu.decl &&
             scrut_ty->enu.decl->has_payloads && iron_hir_expr_is_owned_temporary(scrut)) {
             match_blk = iron_hir_block_create(mod);
             IronHIR_VarId sv = iron_hir_alloc_var(mod, "__match_subj", scrut_ty, false);

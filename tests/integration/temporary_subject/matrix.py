@@ -290,14 +290,15 @@ def held(kind, way, consumer):
                                           way in ('literal_get', 'call_get')):
             return ('#2550', ('drops',))
         return None
-    if kind not in NOCOPY_KINDS or way in ('made', 'local_index', 'map_get'):
+    if kind not in NOCOPY_KINDS or way in ('made', 'local_index', 'map_get') or way.startswith('shared'):
         pass
     else:
         # An element of a list that is itself the temporary, which holds a
         # `nocopy` object, is copied out of the list, and the copy and the
         # list both drop the object (#2550: pull request #2908 reads it
         # where the list keeps it). A part of a temporary object, or of a
-        # list in one, is copied out the same way (#2819). A part only
+        # list in one, is copied out the same way (#2819; a part of the
+        # object behind a `shared` handle is not, #2579). A part only
         # tested with `is` keeps the copy undropped instead (a leak).
         issue = '#2550' if way in ('literal_index', 'call_index') else '#2819'
         whole = way in ('literal_index', 'call_index')
@@ -307,21 +308,13 @@ def held(kind, way, consumer):
             if consumer == 'is':
                 return (issue, ('leak',))
             if consumer == 'type_match':
-                return (issue, ('leak',) if way == 'shared_list_index' else ('drops',))
-            if consumer == 'argument' and way == 'shared_list_index':
-                return (issue, ('leak',))
-            if whole or (consumer == 'argument' and way == 'shared_field'):
+                return (issue, ('drops',))
+            if whole:
                 return (issue, ('drops',))
             return None
-        if (whole or (consumer == 'field' and way not in ('construct_field', 'call_field')) or
-                (way.startswith('shared') and consumer != 'method')):
+        if whole or (consumer == 'field' and way not in ('construct_field', 'call_field')):
             return (issue, ('drops',))
         return None
-    # A list of interface values read out of an object behind a `shared`
-    # handle that an expression made is handed out, and the handle is
-    # never released (#2819: the row of interface values that leaks).
-    if kind == 'interface' and way == 'shared_list_index' and consumer != 'iface_method':
-        return ('#2819', ('leak',))
     return None
 
 

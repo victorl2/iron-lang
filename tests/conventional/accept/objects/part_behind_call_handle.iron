@@ -1,0 +1,93 @@
+// A part of the object behind a `shared` handle that a function returns
+// is used where the object has it: a parameter, a method, a match, a test
+// and a loop read it there, and each `drop` block runs once, when the
+// object ends (#2579).
+nocopy object Session {
+    var user: String
+    var id: Int
+    init(id: Int) {
+        self.id = id
+        self.user = "user number {id} with a long name"
+    }
+    drop { println("close {self.id}") }
+    readonly func title() -> String { return "{self.id}: {self.user}" }
+}
+
+interface Route {
+    readonly func cost() -> Int
+}
+
+object Direct impl Route {
+    var session: Session
+    init(id: Int) { self.session = Session(id) }
+    readonly func cost() -> Int { return self.session.id }
+}
+
+object Relay impl Route {
+    var hops: [Int]
+    init() { self.hops = [1, 2, 3] }
+    readonly func cost() -> Int { return self.hops.len() }
+}
+
+enum State {
+    Open(Session),
+    Closed
+}
+
+object Desk {
+    var lead: Session
+    var spare: Session?
+    var all: [Session]
+    var pair: [Session; 2]
+    var route: Route
+    var routes: [Route]
+    var state: State
+    init() {
+        self.lead = Session(1)
+        self.spare = Session(2)
+        self.all = [Session(3), Session(4)]
+        self.pair = [Session(5), Session(6)]
+        self.route = Direct(7)
+        self.routes = [Direct(8), Relay()]
+        self.state = State.Open(Session(9))
+    }
+}
+
+val main_desk = shared Desk()
+
+func desk() -> shared Desk { return main_desk }
+
+func desks() -> [shared Desk] { return [main_desk] }
+
+func describe(s: Session) -> String { return s.title() }
+
+func price(r: Route) -> Int { return r.cost() * 10 }
+
+func first_open() -> Int {
+    for s in desk().all {
+        if s.id > 2 { return s.id }
+    }
+    return 0
+}
+
+func main() {
+    println(describe(desk().lead))
+    println(desk().lead.title())
+    println("{desk().lead.id} {desk().all[1].user}")
+    println(describe(desks()[0].all[0]))
+    println("{price(desk().route)} {price(desk().routes[1])}")
+    if desk().spare != null { println("a spare") }
+    if desk().routes[1] is Relay { println("a relay") }
+    for s in desk().all { println("all {s.id}") }
+    for s in desk().pair { println("pair {s.id}") }
+    match desk().route {
+        Direct(d) -> { println("direct {d.session.id}") }
+        Relay(r) -> { println("relay {r.hops.len()}") }
+    }
+    match desk().state {
+        State.Open(s) -> { println("open {s.user}") }
+        State.Closed -> { println("closed") }
+    }
+    println("{first_open()}")
+    println("end")
+}

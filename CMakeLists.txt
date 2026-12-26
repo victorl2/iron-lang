@@ -5887,6 +5887,18 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_lent_guard_places_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "lent_guard_places_matrix (OK|SKIPPED)")
+        # A part of the object behind a `shared` handle that belongs to no
+        # binding (`get().one`, #2579), by how the handle is made, by what
+        # is done with the part and by what a function value changes under
+        # it: each program ends as its twin that binds the handle does.
+        # One program in seven here; the whole matrix (matrix.py without
+        # --stride) when the lowering of a place changes.
+        add_test(NAME test_call_handle_part_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/call_handle_part/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/call_handle_part_matrix -j 4 --stride 7)
+        set_tests_properties(test_call_handle_part_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "call_handle_part_matrix (OK|SKIPPED)")
     endif()
     # The copy a loop over an array of fixed size or a bounded vector reads
     # owns what it copied (#2136): every kind of element such a copy is

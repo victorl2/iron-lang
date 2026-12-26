@@ -329,9 +329,7 @@ def held(kind, plc, op, change):
     and guarded since #2420).
     #2916: the receiver is the object behind a handle that is an element
     of a list, it holds a `nocopy` part or a lock and is lent where it
-    lies, and the list is pinned although the object is not in it.
-    #2579: a part read through a `shared` handle a call hands out is taken
-    for a temporary and dropped."""
+    lies, and the list is pinned although the object is not in it."""
     if kind in OPEN_KINDS:
         issue, cell, end = OPEN_KINDS[kind]
         return (issue, (end,)) if '%s-%s-%s' % (plc, op, change) == cell else (issue, None)
@@ -342,11 +340,6 @@ def held(kind, plc, op, change):
     if PLACES[plc]['behind'] and op == 'method' and change in ('grow', 'clear', 'assign') and \
             kind in ('nocopy', 'nocopy_list', 'lock'):
         return '#2916', ('stop: list changed',)
-    if plc in ('shared_call', 'shared_temp') and op == 'part':
-        if kind in ('drop', 'drop_in_owner', 'nocopy_list'):
-            return '#2579', ('after-drop', 'drop-twice')
-        if kind == 'lock':
-            return '#2579', ('invalid',)
     return None
 
 
