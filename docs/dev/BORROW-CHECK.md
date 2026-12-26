@@ -16124,6 +16124,68 @@ view_lent_*` and `borrow_accept/view_lent_near_misses.iron`, both also in
 and with its source: one verdict, but for five that the stub alone rejects
 (#2415).
 
+### A view of a match payload kept past the arm (#3089)
+
+`keep = q.view()` in the arm of `match gm { Msg.Items(q) -> ... }`, then
+`f()` and `keep[0]` after the `match`, in a function that is given `f`. The
+operand rule reports it where the checker is on (`change_hits`, a "may").
+A default build accepted it: the hold of #1994 ends with the arm, and B3,
+which says a view of a list with a name to the callers as a clash, had no
+place for the binding of an enum pattern. So `go(wipe)` read freed memory.
+
+**The place.** `payload_place` names such a binding by the subject and the
+variant (`gm.Items`, `gms[..].Items`, `a.state.Items`), through a pattern
+inside a pattern and an arm inside an arm. What is stored in the payload
+itself counts as stored under the subject (`Place.stored`), so replacing the
+subject ends it; what is in the buffer of a payload list ends when the
+subject, what it lies in, or the element it lies in is replaced or removed.
+From there everything is the rule of any view: a function given by name, a
+lambda, a second `var` parameter, a value given by value (`Place.lent`,
+#2966), a `nocopy` object, a part of an element of the kept view (#2721).
+The binding has this place only while the hold of a view is made
+(`g_name_payload`). Everywhere else it is a name of its own, because the arm
+holds the subject: a view given to a call in the arm, a loop over the
+payload, an operand.
+
+**Only past the arm.** For the same reason a view that is read while the
+arm runs must not count: an error of every build there would refuse
+programs that read what the arm keeps. The flow (`view_check.c`) knows it.
+Each view value carries the subject of the `match` it was taken in
+(`Fact.arm`, of the outermost arm when one arm matches the payload of
+another) and whether that arm has ended since (`Fact.past`), set at the end
+of the arm for every value whatever has reached it before: a change during
+the arm is put off by the hold and takes effect when the arm ends. `live`
+and `given` tell it, and when the read is not past `view_is_live` and
+`view_is_given` hold the view on the binding itself, a name of its own
+(`Place.arm`, `hold_in_arm`), as every view of a payload was held before. A
+view made of the kept view, or of the variable of a loop over it, takes over
+what that view carries. An arm that starts on the same variable or field, in
+a later round or of a later `match`, with nothing in between that may have
+changed it, holds the value the view is of (`arm_turns`), so the view is not
+past while that arm runs. Only an arm that binds something it reads in place
+holds its subject (`binding_views_payload`, the rule of
+`match_arm_views_payload` in `hir_to_lir.c`): one that binds a number, a
+String or nothing leaves the view past.
+
+**The change.** The assignment of an enum was an effect only inside an
+element or under a `var` parameter, as nothing that was held minded. It is
+kept for a global now, for views alone (`Effect.text`, as for a String).
+
+**Cost to correct programs.** The verdict is the one of a view of a list
+with a name, with its coarseness: elements at two positions are one place,
+so a view of the payload of `gms[0]` and a function that assigns `gms[1]`
+are E0377. The programs of the repository that change verdict are the new
+fixtures.
+
+**Tests.** `tests/integration/match_payload_past_arm/matrix.py`: the
+subject (14 kinds) by where the change and the read are (12 shapes), by how
+the view is made and read, and the ways a second name reaches the subject;
+386 programs, each break beside the same call with a function that changes
+nothing. `test_match_payload_past_arm_matrix` checks all and runs one in
+four under valgrind. `tests/compile_fail/view_payload_past_arm_*` (also in
+`borrow_view_read_memcheck.sh`) and
+`tests/integration/match_payload_past_arm_near_misses.iron`.
+
 ### Globals of a library in its consumers (#1612)
 
 A stub declares the `pub` globals of its library, so a consumer names

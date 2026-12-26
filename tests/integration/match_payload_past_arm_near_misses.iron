@@ -1,0 +1,96 @@
+-- Near misses of the rule for a view of a match payload kept past the arm
+-- (#3089): each function reads what is there, and none is rejected by a
+-- plain check. (The checked modes say that a function value may change the
+-- subject, and do not ask which one is given.)
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+var other: Msg = Msg.Items([name(6)])
+func wipe() { gm = Msg.Empty }
+func wipe_other() { other = Msg.Empty }
+func quiet() { println("quiet") }
+
+-- Given a function that leaves the subject as it is.
+func after(f: func() -> Void) {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    f()
+    println(keep[0])
+}
+-- Read while the arm holds the subject.
+func in_arm(f: func() -> Void) {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(q) -> {
+            keep = q.view()
+            f()
+            println(keep[1])
+        }
+        else -> {}
+    }
+}
+-- Read before the change, and given another view after it.
+func again(f: func() -> Void) {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    println(keep[0])
+    f()
+    keep = ys.view()
+    println(keep[0])
+}
+-- The view of the round before is of the value the arm holds again.
+func round_before(f: func() -> Void) {
+    var keep = ys.view()
+    for i in range(2) {
+        match gm {
+            Msg.Items(q) -> {
+                if i == 1 {
+                    f()
+                    println(keep[0])
+                }
+                keep = q.view()
+            }
+            else -> {}
+        }
+    }
+}
+-- Two variables.
+func two(var a: Msg, var b: Msg) {
+    var keep = ys.view()
+    match a {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    b = Msg.Empty
+    println(keep[0])
+}
+-- A value that is lent is kept by the call.
+func lent(m: Msg) {
+    var keep = ys.view()
+    match m {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    wipe()
+    println(keep[0])
+}
+func refill() { gm = Msg.Items([name(5), name(55)]) }
+func main() {
+    after(quiet)
+    after(wipe_other)
+    in_arm(wipe)
+    refill()
+    again(wipe)
+    refill()
+    round_before(wipe)
+    refill()
+    two(gm, other)
+    lent(gm)
+}
