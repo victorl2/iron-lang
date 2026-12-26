@@ -5330,12 +5330,12 @@ if(Python3_EXECUTABLE)
     # method or a call reads lives until the reader is done (#2913): every
     # kind of part by every way of reaching it from a temporary and every
     # reader, built in the default mode and with --release and run under
-    # valgrind. One program in five here; the whole matrix (matrix.py
+    # valgrind. One program in nine here; the whole matrix (matrix.py
     # without --stride) when the lifetime of a temporary changes.
     if(IRON_MATCHHELD_VALGRIND)
         add_test(NAME test_temporary_subject_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/temporary_subject/matrix.py
-                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/temporary_subject_matrix -j 4 --stride 5)
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/temporary_subject_matrix -j 4 --stride 9)
         set_tests_properties(test_temporary_subject_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "temporary_subject_matrix (OK|SKIPPED)")

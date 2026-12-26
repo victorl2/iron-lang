@@ -1,0 +1,146 @@
+-- A part of a temporary that cannot be copied is used where it lies, also
+-- by a statement that only looks at it (#2819):
+--
+--   a null test, `is`, a match on the type, a match on an enum,
+--   an expression that is a statement, and a part to the left of a `try`
+--
+-- of a field, an element of an array of fixed size, of a bounded vector and
+-- of a list inside the temporary. Every token has a number of its own and a
+-- `drop` block that prints it: one that is dropped twice, or before it is
+-- read, shows in the output.
+
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("  drop {self.n}") }
+}
+
+interface Shape {
+    readonly func id() -> Int
+}
+
+object Holder impl Shape {
+    var tok: Token
+    var name: String
+    init(n: Int) {
+        self.tok = Token(n)
+        self.name = "holder {n} with a name long enough for the heap"
+    }
+    readonly func id() -> Int { return self.tok.n }
+    func swap(n: Int) { self.tok = Token(n) }
+}
+
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func id() -> Int { return self.n }
+}
+
+enum Slot { Full(Holder), Free }
+
+object Desk {
+    var spare: Holder?
+    var shapes: [Shape; 2]
+    var queue: [Holder; <=3]
+    var list: [Shape]
+    var slots: [Slot]
+    init(n: Int) {
+        self.spare = Holder(n)
+        self.shapes = [Holder(n + 1), Dot(0)]
+        self.queue = [Holder(n + 2)]
+        self.list = [Holder(n + 3)]
+        self.slots = [Slot.Full(Holder(n + 4)), Slot.Free]
+    }
+}
+
+func desk(n: Int) -> Desk { return Desk(n) }
+func pair(n: Int) -> [Holder; 2] { return [Holder(n), Holder(n + 1)] }
+
+func num(n: Int) -> Result[Int, String] {
+    if n < 0 { return Result.Err("negative") }
+    return Result.Ok(n)
+}
+
+func add(h: Holder, k: Int) -> Int { return h.tok.n + k }
+
+func at(n: Int) -> Int {
+    println("  at {n}")
+    return n
+}
+
+func tests() {
+    println("null test")
+    if desk(100).spare != null { println("  some") }
+    println("is")
+    if desk(110).shapes[at(0)] is Holder { println("  holder") }
+    if desk(120).list[0] is Dot { println("  dot") } else { println("  no dot") }
+}
+
+func matches() {
+    println("match on the type")
+    match desk(200).shapes[0] {
+        Holder(h) -> println("  {h.name}")
+        Dot(d) -> println("  dot {d.n}")
+    }
+    println("match on what get lends")
+    match desk(210).list.get(0) {
+        Holder(h) -> println("  {h.name}")
+        Dot(d) -> println("  dot {d.n}")
+    }
+    println("match on an enum")
+    match desk(220).slots[at(0)] {
+        Slot.Full(h) -> println("  {h.name}")
+        Slot.Free -> println("  free")
+    }
+    println("match left with break")
+    while true {
+        match desk(230).slots[0] {
+            Slot.Full(h) -> {
+                println("  {h.name}")
+                break
+            }
+            Slot.Free -> println("  free")
+        }
+    }
+    println("value of a match")
+    val n = match desk(240).slots[0] {
+        Slot.Full(h) -> h.tok.n
+        Slot.Free -> 0
+    }
+    println("  {n}")
+}
+
+func statements() {
+    println("statement")
+    pair(300)[1]
+    desk(310).queue[0]
+    desk(320).spare
+    println("  done")
+}
+
+func tried(base: Int, k: Int) -> Result[Int, String] {
+    println("ahead of a try: {k}")
+    pair(base)[1].swap(try num(k))
+    println("  sum {add(pair(base + 10)[at(1)], try num(k))}")
+    println("  id {desk(base + 20).shapes[0].id() + try num(k)}")
+    match desk(base + 30).slots[try num(0)] {
+        Slot.Full(h) -> return Result.Ok(h.tok.n)
+        Slot.Free -> return Result.Ok(0)
+    }
+}
+
+func report(r: Result[Int, String]) {
+    match r {
+        Result.Ok(n) -> println("  ok {n}")
+        Result.Err(e) -> println("  err {e}")
+    }
+}
+
+func main() {
+    tests()
+    matches()
+    statements()
+    report(tried(400, 1))
+    report(tried(500, -1))
+    println("end")
+}

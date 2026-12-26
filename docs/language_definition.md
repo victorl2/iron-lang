@@ -3827,9 +3827,16 @@ done, so the arm's pattern bindings can view its payload, and is dropped
 when the arm ends or leaves the match with `return`, `break` or
 `continue`, as a subject bound with `val` first would be.<!-- unreleased --> So
 does a part of a list literal or of an object built where the match is
-written (`match [a, b][1] { ... }`, `match Pair(1).b { ... }`). A value
-made only to be tested with `is` (`if shape(1) is Square`) is dropped
-after the test.<!-- /unreleased --> Lock guards and the resource temporaries listed in section 7.3
+written (`match [a, b][1] { ... }`, `match Pair(1).b { ... }`). A subject
+that is a part of a temporary and cannot be copied (it is or holds a
+`nocopy` object) is viewed where it lies: the whole temporary lives until
+the match is done. A value made only to be tested with `is`
+(`if shape(1) is Square`) is dropped after the test. A part of a temporary
+that is only tested (`make().spare != null`, `make().shape is Square`) or
+is a statement of its own is not copied either. A part that cannot be
+copied, or that a method is called on, and that stands to the left of a
+`try` in the same statement (`show(make().one, try load())`) stays in its
+temporary while the `try` is evaluated.<!-- /unreleased --> Lock guards and the resource temporaries listed in section 7.3
 live through the enclosing full expression. Destruction runs the object's
 `drop` block, if any (section
 6.7), then the drops of its fields in reverse declaration order.

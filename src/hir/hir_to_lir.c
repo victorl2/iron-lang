@@ -6707,6 +6707,12 @@ static bool place_part_waits(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *place,
     return false;
 }
 
+/* A value of type `t` has one owner: a copy of its bytes shares a `nocopy`
+ * object, a lock or a `Box` with the value it was made of. */
+static bool type_is_never_copied(const Iron_Type *t) {
+    return iron_type_kept_nocopy_part(t) != NULL || iron_type_lent_part(t) != NULL;
+}
+
 typedef enum {
     PLACE_TEMP_NONE,        /* a place in a temporary is read out of it */
     PLACE_TEMP_READ,        /* the temporary is dropped when the read is done */
@@ -6742,13 +6748,16 @@ static PlaceHandle place_root_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, bo
         arrput(ctx->drop_stacks[ctx->defer_depth - 1], owner);
     } else if (!in_temp) {
         register_statement_temp(ctx, he->type, hv, span);
-    } else if (temporaries == PLACE_TEMP_STATEMENT || iron_type_lent_part(he->type) != NULL) {
+    } else if (temporaries == PLACE_TEMP_STATEMENT || type_is_never_copied(he->type)) {
         /* A temporary is dropped where it is kept, with what the
          * operation left in it. One a call was lent a part of lasts
          * through the statement, like any temporary something is lent
          * from: what the call returns may still read it (a view of the
          * part, an element `get` lends, a pinned table). So does one that
-         * is lent by address when it is used whole (note_owned_temp). */
+         * is lent by address when it is used whole (note_owned_temp), and
+         * one that keeps a `nocopy` object in a list or behind an
+         * interface: its `drop` block runs after the statement, as it does
+         * where the object lies in the bytes of the temporary. */
         register_statement_temp(ctx, he->type, slot, span);
     } else {
         /* One a value was read out of is dropped when the read is done. */
@@ -6791,6 +6800,22 @@ static PlaceHandle temp_place_lend(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, Iro
  * slot for the read. */
 static PlaceHandle temp_place_read(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, Iron_Span span) {
     return place_root_begin(ctx, place, false, false, PLACE_TEMP_READ, span);
+}
+
+/* A value nobody keeps: one that is only tested (`make().spare != null`,
+ * `make().shape is Square`), or an expression that is a statement
+ * (`make().one`). A part of a temporary is looked at where it lies. Read
+ * out of the temporary, it was copied for the test and the copy dropped
+ * beside the temporary, which ran the `drop` block of a `nocopy` object in
+ * it twice (#2819). Between this and tested_place_end the expression is a
+ * place, which owns nothing. */
+static PlaceHandle tested_place_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *value, Iron_Span span) {
+    return temp_place_read(ctx, value, span);
+}
+
+static void tested_place_end(HIR_to_LIR_Ctx *ctx, PlaceHandle ph, Iron_Span span) {
+    place_handle_end(ph);
+    place_temp_done(ctx, ph, span);
 }
 
 /* A value read out of a place that the reader will own: the copy a read
@@ -10145,6 +10170,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
     case IRON_HIR_EXPR_IS_NULL:
     case IRON_HIR_EXPR_IS_NOT_NULL: {
         IronHIR_Expr *v = expr->null_check.value;
+        PlaceHandle tested = tested_place_begin(ctx, v, span);
         IronLIR_ValueId val = lower_expr(ctx, v);
         IronLIR_ValueId res = expr->kind == IRON_HIR_EXPR_IS_NULL
             ? iron_lir_is_null(ctx->current_func, ctx->current_block, val, span)->id
@@ -10161,6 +10187,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             note_owned_temp(ctx, &temps, v, val, span);
             release_owned_temps(ctx, &temps, span);
         }
+        tested_place_end(ctx, tested, span);
         return res;
     }
 
@@ -10173,6 +10200,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         /* Type test (#179): a `$is:<O|I>:<Name>` pseudo-call the emitter
          * renders as a tag test on an interface value, or a constant on a
          * concrete one. */
+        PlaceHandle tested = tested_place_begin(ctx, expr->is_check.value, span);
         IronLIR_ValueId val = lower_expr(ctx, expr->is_check.value);
         Iron_Type *ct = expr->is_check.check_type;
         const char *tn = NULL;
@@ -10182,9 +10210,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             tn = ct->interface.decl->name;
             kind = 'I';
         }
-        if (!tn || val == IRON_LIR_VALUE_INVALID)
+        if (!tn || val == IRON_LIR_VALUE_INVALID) {
+            tested_place_end(ctx, tested, span);
             return iron_lir_const_bool(ctx->current_func, ctx->current_block, false,
                                        type, span)->id;
+        }
         size_t nl = strlen(tn) + 8;
         char *fname = (char *)iron_arena_alloc(ctx->lir_arena, nl, 1);
         if (!fname) iron_oom_abort("hir_to_lir.c:is type test name");
@@ -10196,10 +10226,12 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                             args, 1, type, span)->id;
         /* A value made only to be tested (`if mk()[1] is Square`,
          * `if shape(1) is Square`) is owned by nothing after the test: it
-         * was never dropped (#2913), as a null test's was not. A part read
-         * out of a temporary with a `nocopy` part shares that part with
-         * the temporary, which has dropped it already (#2819): that copy
-         * is left as it was. */
+         * was never dropped (#2913), as a null test's was not. A part of a
+         * temporary is tested where it lies (tested_place_begin). One that
+         * is still read out (an element of a list that is the temporary,
+         * #2550; a part behind a handle a call made, #2579) and holds a
+         * `nocopy` object shares it with its owner, which drops it: that
+         * copy is left alone. */
         IronHIR_Expr *v = expr->is_check.value;
         if (v && v->type &&
             (type_is_rc_like(v->type) ? rc_expr_transfers_ownership(v)
@@ -10211,6 +10243,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             note_owned_temp(ctx, &temps, v, val, span);
             release_owned_temps(ctx, &temps, span);
         }
+        tested_place_end(ctx, tested, span);
         return res;
     }
 
@@ -10775,6 +10808,14 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, b
         return;
     }
     bool place = iron_hir_expr_is_place(e);
+    /* A part of a temporary is read where it lies once the temporary waits
+     * in its slot: nothing else can name the temporary, so the part is the
+     * same after the `try`. A receiver, an indexed list and the object of a
+     * field read are such places, as they are without a `try`, and so is a
+     * value that has one owner, which could only wait as a second one: its
+     * `drop` block ran twice (#2819). */
+    bool in_temp = !place && (as_place || type_is_never_copied(e->type)) &&
+                   place_temp_root(ctx, e) != NULL;
     if (!has) {
         OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx, false, false };
         operand_scan(e, &scan, 0);
@@ -10796,7 +10837,7 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, b
             }
             return;
         }
-        if (!place) {
+        if (!place && !in_temp) {
             try_hoist_value(ctx, e);
             return;
         }
@@ -10818,7 +10859,7 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, b
                            (e->kind == IRON_HIR_EXPR_CALL && e->call.callee == ops[0]));
             try_walk_operand(ctx, ops[i], whole || i < last, object);
         }
-        if (whole && has && !place && ctx->current_block && !block_is_terminated(ctx->current_block))
+        if (whole && has && !place && !in_temp && ctx->current_block && !block_is_terminated(ctx->current_block))
             try_hoist_value(ctx, e);
     }
     arrfree(ops);
@@ -12061,8 +12102,10 @@ static bool subject_in_kept_parameter(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e
 /* Whether the subject of an enum match, which that match does not hold, is
  * kept all the same for as long as an arm runs (#2433):
  *   - the binding the match owns its subject in (`__match_subj`, a subject
- *     that is a temporary): no statement can name it, and it is dropped
- *     when the match is left;
+ *     that is a temporary, or the temporary the subject is a part of,
+ *     #2819), and a part of it reached through fields and elements,
+ *     elements of its lists included: no statement can name it or change
+ *     one of its lists, and it is dropped when the match is left;
  *   - the variable of a `for` loop of this function, or a part of it
  *     reached through fields and elements of arrays of fixed size, where
  *     the variable's bytes stay good for the round (for_vars_kept).
@@ -12070,6 +12113,7 @@ static bool subject_in_kept_parameter(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e
  * (view_vars value 1), so a type match on a part of it is lent the value
  * (lower_lent_subject). */
 static bool match_subject_kept_binding(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    bool through_list = false;
     for (int guard = 0; e && guard < 256; guard++) {
         const IronHIR_Expr *base = NULL;
         if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
@@ -12080,8 +12124,12 @@ static bool match_subject_kept_binding(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *
         } else if (e->kind == IRON_HIR_EXPR_INDEX) {
             base = e->index.array;
             const Iron_Type *at = base ? base->type : NULL;
-            if (!at || at->kind != IRON_TYPE_ARRAY || at->array.size < 0 || at->array.is_bounded)
-                return false;
+            if (!at || at->kind != IRON_TYPE_ARRAY) return false;
+            if (at->array.size < 0 || at->array.is_bounded) through_list = true;
+        } else if (e->kind == IRON_HIR_EXPR_METHOD_CALL && iron_hir_expr_is_borrowed_elem(e) &&
+                   !iron_hir_map_get_lends(e)) {
+            base = e->method_call.object;
+            through_list = true;
         } else {
             break;
         }
@@ -12091,7 +12139,7 @@ static bool match_subject_kept_binding(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *
     IronHIR_VarId vid = e->ident.var_id;
     if (vid == IRON_HIR_VAR_INVALID || (ptrdiff_t)vid >= arrlen(ctx->hir->name_table)) return false;
     if (var_is_capture(ctx, vid) || ctx->hir->name_table[vid].is_boxed) return false;
-    if (hmgeti(ctx->for_vars_kept, vid) >= 0) return true;
+    if (hmgeti(ctx->for_vars_kept, vid) >= 0 && !through_list) return true;
     const char *name = iron_hir_var_name(ctx->hir, vid);
     return name && strcmp(name, "__match_subj") == 0 && hmgeti(ctx->owned_vars, vid) >= 0;
 }
@@ -14843,6 +14891,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     }
 
     case IRON_HIR_STMT_EXPR: {
+        /* A part of a temporary (`pair()[1]`) is read where it lies. */
+        PlaceHandle unused = tested_place_begin(ctx, stmt->expr_stmt.expr, span);
         IronLIR_ValueId ev = lower_expr(ctx, stmt->expr_stmt.expr);
         /* Phase 37 rc-balance: a DISCARDED owned rc-like result (call
          * returning rc T per the STMT_RETURN +1 convention, bare
@@ -14862,6 +14912,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             note_owned_temp(ctx, &disc, ex, ev, span);
             release_owned_temps(ctx, &disc, span);
         }
+        tested_place_end(ctx, unused, span);
         break;
     }
 

@@ -957,6 +957,72 @@ static const char *for_temp_name(IronHIR_Module *mod, const char *prefix, int n)
     return nm;
 }
 
+/* The subject of a `match` that is a part of a temporary and cannot be
+ * copied, because it is or holds a `nocopy` object, a lock or a `Box`
+ * (`match make().shape { ... }`, `match pair()[1] { ... }`,
+ * `match make().shapes.get(0) { ... }`): the match keeps the temporary in
+ * a binding of `blk`, a block of its own, and its subject is the part of
+ * that binding, as in `val t = make(); match t.shape { ... }`. Read out of
+ * the temporary, the subject was a second owner of the object: the
+ * temporary was dropped before an arm ran, and the object again when the
+ * match was left (#2819).
+ *
+ * Returns false, with nothing done, for a subject that starts at a
+ * binding, one that is the temporary itself (the match owns that), one
+ * behind a handle, a pointer or a view, and one a table lends, which its
+ * loan keeps. */
+static bool match_keeps_temporary(IronHIR_LowerCtx *ctx, IronHIR_Expr **subject,
+                                  IronHIR_Block **blk, Iron_Span span) {
+    IronHIR_Expr **at = subject;
+    IronHIR_Expr ***indexes = NULL;
+    bool part = false;
+    if (!*at || !(iron_type_kept_nocopy_part((*at)->type) || iron_type_lent_part((*at)->type)))
+        return false;
+    for (;;) {
+        IronHIR_Expr *e = *at;
+        IronHIR_Expr **next = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? &e->field_access.object
+                            : e->kind == IRON_HIR_EXPR_INDEX        ? &e->index.array
+                            : e->kind == IRON_HIR_EXPR_CAST         ? &e->cast.value : NULL;
+        if (e->kind == IRON_HIR_EXPR_INDEX) arrput(indexes, &e->index.index);
+        if (!next && iron_hir_expr_is_borrowed_elem(e) && !iron_hir_map_get_lends(e)) {
+            next = &e->method_call.object;
+            if (e->method_call.arg_count == 1) arrput(indexes, &e->method_call.args[0]);
+        }
+        if (!next) {
+            part = at != subject && iron_hir_expr_is_owned_temporary(e) &&
+                   !(e->type->kind == IRON_TYPE_TUPLE && iron_hir_tuple_temp_moves(e));
+            break;
+        }
+        const Iron_Type *t = *next ? (*next)->type : NULL;
+        if (!t || t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_VIEW ||
+            t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC)
+            break;
+        at = next;
+    }
+    if (!part) {
+        arrfree(indexes);
+        return false;
+    }
+    IronHIR_Module *mod = ctx->module;
+    Iron_Type *t = (*at)->type;
+    IronHIR_VarId v = iron_hir_alloc_var(mod, "__match_subj", t, false);
+    *blk = iron_hir_block_create(mod);
+    iron_hir_block_add_stmt(*blk, iron_hir_stmt_let(mod, v, t, *at, false, span));
+    *at = iron_hir_expr_ident(mod, v, "__match_subj", t, span);
+    /* A match names its subject more than once: an index that is computed
+     * (`match pair()[try pick()] { ... }`) is evaluated once, after the
+     * temporary and in the order it is written in. */
+    for (ptrdiff_t i = arrlen(indexes); i-- > 0;) {
+        IronHIR_Expr *ix = *indexes[i];
+        if (!ix || !ix->type || ix->kind == IRON_HIR_EXPR_INT_LIT) continue;
+        IronHIR_VarId iv = iron_hir_alloc_var(mod, "__match_index", ix->type, false);
+        iron_hir_block_add_stmt(*blk, iron_hir_stmt_let(mod, iv, ix->type, ix, false, span));
+        *indexes[i] = iron_hir_expr_ident(mod, iv, "__match_index", ix->type, span);
+    }
+    arrfree(indexes);
+    return true;
+}
+
 /* ── Compound-assign target single-evaluation ─────────────────────────────── */
 
 /* Conservative purity check on AST expressions: true only when re-evaluating
@@ -2001,6 +2067,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 subj_name = "__type_match";
                 subj = iron_hir_alloc_var(mod, subj_name, scrut_ty, false);
                 IronHIR_Expr *sv = lower_expr_hir(ctx, ms->subject);
+                match_keeps_temporary(ctx, &sv, &subject_block, span);
                 IronHIR_Stmt *let = iron_hir_stmt_let(mod, subj, scrut_ty, sv, false, span);
                 if (iron_hir_expr_is_place(sv) && iron_type_kept_nocopy_part(scrut_ty) &&
                     !iron_hir_map_get_lends(sv)) {
@@ -2011,7 +2078,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                      * viewed with nothing to keep it (#2397). The match is
                      * lent the value instead, for a block of its own; a
                      * table on the way to it stays pinned for that block. */
-                    subject_block = iron_hir_block_create(mod);
+                    if (subject_block == blk) subject_block = iron_hir_block_create(mod);
                     let->let.subject_lent = true;
                     iron_hir_scope_map_loans(sv);
                 } else if (iron_type_holds_interface(sv->type) &&
@@ -2108,7 +2175,11 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         IronHIR_Block *match_blk = blk;
         IronHIR_VarId subj_var = IRON_HIR_VAR_INVALID;
         if (scrut_ty && scrut_ty->kind == IRON_TYPE_ENUM && scrut_ty->enu.decl &&
-            scrut_ty->enu.decl->has_payloads && iron_hir_expr_is_owned_temporary(scrut)) {
+            scrut_ty->enu.decl->has_payloads &&
+            match_keeps_temporary(ctx, &scrut, &match_blk, span)) {
+            /* The arms view the payload in the temporary. */
+        } else if (scrut_ty && scrut_ty->kind == IRON_TYPE_ENUM && scrut_ty->enu.decl &&
+                   scrut_ty->enu.decl->has_payloads && iron_hir_expr_is_owned_temporary(scrut)) {
             match_blk = iron_hir_block_create(mod);
             IronHIR_VarId sv = iron_hir_alloc_var(mod, "__match_subj", scrut_ty, false);
             subj_var = sv;

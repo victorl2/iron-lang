@@ -8189,6 +8189,42 @@ returns stays the loop's own temporary. Not covered: what `get` on the
 guard of a lock lends (`for x in g.get().xs`, #2579), which is not a
 temporary and is not bound.
 
+**A part of a temporary that is matched, tested or a statement (#2819).**
+A part of a temporary that is a receiver, an argument or read through
+several steps is used where it lies (`place_root_begin`, #2655). The other
+readers still took it out with `take_from_owned_temp`, whose copy glue
+leaves a `nocopy` object as it is, and owned the copy beside the temporary:
+the `drop` block ran twice, before an arm of a match had read the object.
+
+- A `match` whose subject cannot be copied (`iron_type_kept_nocopy_part`,
+  `iron_type_lent_part`) binds the temporary at the root of the subject in
+  a block around the match (`match_keeps_temporary` in `hir_lower.c`), and
+  the subject is the part of that binding. A type match is then lent the
+  part (`lower_lent_subject`), and the payload of an enum is viewed in it.
+  The walk to the root goes through fields, elements and what `get` of a
+  list lends, and stops at a handle, a pointer, a view and a value a table
+  lends. The binding is named `__match_subj`, as a subject that is itself
+  the temporary is: nothing the program writes can name it, so
+  `match_subject_kept_binding` counts every part of it as kept, elements of
+  its lists included. An index that is computed is evaluated once, into a
+  binding after it.
+- A null test, `is` and an expression statement look at the part in the
+  slot of the temporary (`tested_place_begin`), whatever its type, and own
+  nothing.
+- `try_walk_operand` lets the temporary wait for a later `try`, not the
+  part, where the part is a receiver, an indexed list or the object of a
+  field read, or cannot be copied. The temporary has no other name, so the
+  part reads the same after the `try`; a temporary still waiting when the
+  `try` returns is dropped there.
+- A temporary one value was read out of was dropped when the read was done
+  unless its type holds a `nocopy` object in its own bytes; one that keeps
+  it in a list lasts through the statement as well.
+
+Not covered: a part behind a `shared` handle an expression made (#2579),
+and an element of a list that is itself the temporary, read by anything but
+a `match` (#2550). `tests/integration/temporary_subject/matrix.py` names
+the programs that wait for each.
+
 **An implementor that keeps the object in a list (#2433).** The subject
 of a type match was lent only where `iron_type_nocopy_part` answered,
 which does not look into a list, a map or a set. An interface whose
