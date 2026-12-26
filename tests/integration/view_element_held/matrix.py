@@ -51,7 +51,10 @@ and requires
     `--borrow-check=on` and with `strict`; built with `--no-borrow-check`
     the program makes an invalid read under valgrind or does not print
     the note of the element (--prove: that is what makes the rejection a
-    right one; a cleared slot reads as an empty String);
+    right one; a cleared slot reads as an empty String). A pointer that
+    has come back out of the call it was lent to stops the program at its
+    first read instead (#2998), in a near miss too, as by the name of the
+    list;
   - a near miss: accepted in the three modes, and a default build runs to
     its end under valgrind with no invalid read and prints the note. The
     receiver that is read out of a copy, and the change of another
@@ -173,6 +176,10 @@ OPERANDS = ['ptr', 'optptr', 'fieldptr', 'carried', 'method', 'lambda', 'value',
 COPIED = ('readonly', 'stringmethod', 'stringmut', 'stringptr')
 # The pointer comes back out of a call: E0376 with the checker (#2754).
 RETURNED = ('carried', 'masked', 'heapkept', 'sharedkept', 'copykept')
+# The pointer is read after the call it was lent to has returned, which
+# stops the program whatever runs beside it, as by the name of the list
+# (#2998).
+OUTLIVES = RETURNED + ('stringptr',)
 # Reached through a writable view.
 WRITABLE = ('receiver', 'varparam', 'ifacevar', 'stringmut')
 CHANGES = ['grow', 'clear', 'pop', 'assign', 'nested', 'object', 'callee']
@@ -330,6 +337,8 @@ def built(ironc, d, flags, valgrind):
         return 'invalid'
     if rc == 0 and o.rstrip().endswith('end'):
         return 'clean' if NOTE in o else 'wrong'
+    if rc != 0 and 'stale pointer dereference' in e:
+        return 'stopped'
     return 'rc=%d: %s' % (rc, (e.strip() or o.strip())[:200])
 
 
@@ -352,7 +361,7 @@ def one(args):
         else:
             end = built(ironc, d, [], valgrind)
             verdict += ' | ' + end
-            if end != 'clean':
+            if end != ('stopped' if operand in OUTLIVES else 'clean'):
                 problems.append('a near miss ends %s' % end)
         return name, problems, opens, verdict
     for m, label in zip(modes, ('default', 'on', 'strict')):
@@ -374,7 +383,10 @@ def one(args):
     if shown and (prove or opens):
         end = built(ironc, d, ['--no-borrow-check'] if not opens else [], valgrind)
         verdict += ' | ' + end
-        if end not in ('invalid', 'wrong'):
+        if operand in OUTLIVES:
+            if end != 'stopped':
+                problems.append('the program ends %s, expected the stop of a stale pointer' % end)
+        elif end not in ('invalid', 'wrong'):
             problems.append('the program ends %s, expected an invalid read' % end)
     return name, problems, opens, verdict
 

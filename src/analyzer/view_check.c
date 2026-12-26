@@ -1354,8 +1354,72 @@ static void pattern_subjects(FnCtx *f, Iron_Node *pattern, Iron_Node *subject, b
         pattern_subjects(f, p->nested_patterns[i], subject, true);
 }
 
+/* Whether evaluating the index `e` may run code of the program: anything
+ * but names, literals, fields and arithmetic of these. */
+static bool index_runs(const Iron_Node *e, int depth) {
+    if (!e) return false;
+    if (depth > 32) return true;
+    switch ((int)e->kind) {
+        case IRON_NODE_IDENT:
+        case IRON_NODE_INT_LIT:
+            return false;
+        case IRON_NODE_FIELD_ACCESS:
+            return index_runs(((const Iron_FieldAccess *)e)->object, depth + 1);
+        case IRON_NODE_INDEX:
+            return index_runs(((const Iron_IndexExpr *)e)->object, depth + 1) ||
+                   index_runs(((const Iron_IndexExpr *)e)->index, depth + 1);
+        case IRON_NODE_UNARY:
+            return index_runs(((const Iron_UnaryExpr *)e)->operand, depth + 1);
+        case IRON_NODE_BINARY:
+            return index_runs(((const Iron_BinaryExpr *)e)->left, depth + 1) ||
+                   index_runs(((const Iron_BinaryExpr *)e)->right, depth + 1);
+        default:
+            return true;
+    }
+}
+
+/* The array the subscript or the slice `n` works in, when it is an array of
+ * fixed size or a bounded vector in an element reached through a view and
+ * the index or a bound may run code (#2999). Such an array keeps its
+ * elements in itself and is read, or its element is given by address, where
+ * it lies once the index has run (hir_to_lir.c, inline_array_read_after):
+ * the subscript holds the address of the array while the index runs, as a
+ * call holds the address of an element while its later operands run
+ * (#2821). A list keeps its elements elsewhere and its buffer is pinned.
+ * NULL for any other expression. `*view` is the view. */
+static Iron_Node *subscript_holds(Iron_Node *n, Iron_Node **view) {
+    Iron_Node *array;
+    if (n->kind == IRON_NODE_INDEX) {
+        Iron_IndexExpr *ix = (Iron_IndexExpr *)n;
+        if (!index_runs(ix->index, 0)) return NULL;
+        array = ix->object;
+    } else if (n->kind == IRON_NODE_SLICE) {
+        Iron_SliceExpr *sl = (Iron_SliceExpr *)n;
+        if (!index_runs(sl->start, 0) && !index_runs(sl->end, 0)) return NULL;
+        array = sl->object;
+    } else {
+        return NULL;
+    }
+    const Iron_Type *t = array ? expr_type(array) : NULL;
+    if (!t || t->kind != IRON_TYPE_ARRAY || (t->array.size < 0 && !t->array.is_bounded)) return NULL;
+    Change steps = { 0 };
+    *view = place_through_view(array, &steps);
+    return *view ? array : NULL;
+}
+
 static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
     FnCtx *f = v->ctx;
+    if (f->ctx->live && f->ctx->live->holds) {
+        Iron_Node *view = NULL, *array = subscript_holds(n, &view);
+        if (array) {
+            /* (A call around it that holds a larger part is asked for its
+             * own place; this one is the subscript's.) */
+            ptrdiff_t at = hmgeti(f->lent_places, (const Iron_Node *)array);
+            if (at < 0 || span_within(f->lent_places[at].value->span, n->span))
+                hmput(f->lent_places, (const Iron_Node *)array, n);
+            if (view->kind != IRON_NODE_IDENT) hmput(f->kept, view, true);
+        }
+    }
     if (view_slot(n)) {
         Fact origin = { .origin = n };
         if (n->kind == IRON_NODE_PARAM) {
@@ -2272,6 +2336,20 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
             else lend_view(flow, value, n, NULL);
         }
         arrfree(views);
+    }
+    if (f->ctx->live && f->ctx->live->holds) {
+        /* The array of a subscript is read where it lies when the index
+         * has run (#2999). A view with no name may be held by a call
+         * around the subscript as well, which ends it. */
+        Iron_Node *view = NULL;
+        if (subscript_holds(n, &view)) {
+            Fact **value = slot(f, state, view->kind == IRON_NODE_IDENT
+                                              ? iron_flow_ident_binding(view).decl : view);
+            if (value) {
+                read_view(flow, value, n);
+                lend_view(flow, value, n, NULL);
+            }
+        }
     }
     /* What the call leaves in the variables given for its `var` view
      * parameters, after what it was given was read and after what it

@@ -1,0 +1,19 @@
+-- #2999: an array of fixed size in an element reached through a view is
+-- read after the index has run (#2899), and the index grows the list. By
+-- the name of the list the place is found again; the view still looks at
+-- the buffer the list had left, and a default build read it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var fa: [String; 2]
+    init(i: Int) { self.fa = [name(i + 10), name(i + 10)] }
+}
+func grl(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    val v = ys.view()
+    val s = v[1].fa[grl(ys)]
+    println(s.upper())
+}

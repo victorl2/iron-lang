@@ -6486,7 +6486,10 @@ element (`use(v[0], grow(xs))`), or by a callee that is an expression.
 The call has the address when the element is given to a pointer or a
 `var` parameter, is the receiver of a method that is not `readonly`, or
 is read where it lies by a method of the library or of an interface (a
-String or a number is read out first). So has the caller of a function
+String or a number is read out first). An array of fixed size or a
+bounded vector inside the element is held in the same way while the index
+or a bound of its subscript or slice runs (`v[0].cells[grow(xs)]`). So has
+the caller of a function
 that reaches the element through a view of one parameter and changes the
 list through another, when it gives one object for both. Two elements
 of one list (`cs[0]` and `cs[1]`) are not told apart. With the list

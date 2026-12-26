@@ -1,0 +1,25 @@
+-- @expect-panic: stale pointer dereference
+-- #2998: a pointer into the value an interface element holds, and the
+-- element takes a value of another type through the view. The pointer read
+-- the bytes of the new value as the old type: a number was the address of
+-- a String.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { func count() -> *Int }
+object Square impl Shape {
+    var side: Int
+    init(i: Int) { self.side = i }
+    func count() -> *Int { return self.side }
+}
+var none: Int = 0
+object Label impl Shape {
+    var text: String
+    init(i: Int) { self.text = name(i) }
+    func count() -> *Int { return none }
+}
+func main() {
+    var shapes: [Shape; 2] = [Square(1), Square(2)]
+    var v = shapes.view_mut()
+    val q = v[1].count()
+    v[1] = Label(9)
+    println("side {q}")
+}

@@ -1086,6 +1086,11 @@ bool iron_lir_store_replaces_iface(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (!known || !vt || iron_type_stores_interface(vt)) return true;
     Iron_Type *pt = replaced_through(replaced_value_type(fn, place, &known));
     if (!known || !pt) return true;
+    /* So is an element written through a view (`v[1] = Circle(9)`, where
+     * `v` is a view of interface values): the value it replaces ends
+     * whatever names its place. */
+    if (in->kind == IRON_LIR_SET_INDEX && pt->kind == IRON_TYPE_VIEW)
+        return iron_type_stores_interface(pt->view.elem);
     /* An element of a list is in the list's own storage. */
     if (in->kind == IRON_LIR_SET_INDEX && pt->kind == IRON_TYPE_ARRAY)
         return iron_type_stores_interface(pt->array.elem);

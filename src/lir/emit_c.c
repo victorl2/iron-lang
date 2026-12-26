@@ -2661,6 +2661,58 @@ static IronLIR_ValueId emit_elem_list(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Va
     return IRON_LIR_VALUE_INVALID;
 }
 
+/* iron_lir_view_inline_source, when no handle or pointer is on the way (a
+ * `heap` binding is a slot typed as its value). */
+static IronLIR_ValueId emit_view_inline_source(IronLIR_Func *fn, IronLIR_ValueId view, bool *sliced) {
+    IronLIR_ValueId source = iron_lir_view_inline_source(fn, view, sliced);
+    IronLIR_ValueId at = source;
+    for (int depth = 0; at != IRON_LIR_VALUE_INVALID && depth < 40; depth++) {
+        if (fn->is_mut_receiver_method && at == 1) break;
+        if (emit_val_is_any_fat_ptr(fn, at)) return IRON_LIR_VALUE_INVALID;
+        IronLIR_Instr *in = emit_def_instr(fn, at);
+        if (!in) break;
+        if (in->kind == IRON_LIR_LOAD) at = in->load.ptr;
+        else if (in->kind == IRON_LIR_GET_FIELD) at = in->field.object;
+        else if (in->kind == IRON_LIR_GET_INDEX) at = in->index.array;
+        else break;
+    }
+    return source;
+}
+
+/* Whether the value `v` is a handle or a pointer: a method called on it runs
+ * on what lies behind it. */
+static bool emit_val_is_handle(IronLIR_Func *fn, IronLIR_ValueId v) {
+    const Iron_Type *t = emit_get_value_type(fn, v);
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_PTR)) || emit_val_is_any_fat_ptr(fn, v);
+}
+
+/* Whether the place `v` is (a field or an inline element of) an element
+ * reached through a view whose storage is not known here: a list may have
+ * lent it, so its address is lent to one call, as emit_elem_list says of
+ * an element named by its list (#2998). */
+static bool emit_elem_in_view(IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
+    IronLIR_Instr *d = emit_def_instr(fn, v);
+    if (!d || depth > 32) return false;
+    if (d->kind == IRON_LIR_GET_INDEX) {
+        const Iron_Type *at = emit_get_value_type(fn, d->index.array);
+        if (!at) return false;
+        if (at->kind == IRON_TYPE_VIEW)
+            return emit_view_inline_source(fn, d->index.array, NULL) == IRON_LIR_VALUE_INVALID;
+        if (at->kind != IRON_TYPE_ARRAY || (at->array.size < 0 && !at->array.is_bounded)) return false;
+        return emit_elem_in_view(fn, d->index.array, depth + 1);
+    }
+    if (d->kind == IRON_LIR_GET_FIELD) {
+        const Iron_Type *ot = emit_get_value_type(fn, d->field.object);
+        if (!ot || ot->kind == IRON_TYPE_PTR || ot->kind == IRON_TYPE_RC) return false;
+        if (emit_val_is_any_fat_ptr(fn, d->field.object)) return false;
+        return emit_elem_in_view(fn, d->field.object, depth + 1);
+    }
+    if (emit_is_optional_unwrap(fn, d) || emit_is_iface_object_view(fn, d, NULL, NULL, NULL))
+        return emit_elem_in_view(fn, d->cast.value, depth + 1);
+    return false;
+}
+
 /* Whether place `v` lies in the payload of a narrowed binding (a `T?`
  * known not to be null, an interface value known to hold one implementor)
  * whose slot can change afterwards: assigning null, another value or
@@ -4172,6 +4224,38 @@ static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
         }
         if (at && at->kind == IRON_TYPE_ARRAY && (at->array.size >= 0 || at->array.is_bounded)) {
             emit_container_gen(sb, fn, ctx, in->index.array, depth);
+            return;
+        }
+        if (at && at->kind == IRON_TYPE_VIEW) {
+            /* An element of an array of this function by its other name
+             * (#2998): what the element has by the name of the array. In a
+             * bounded vector the generation of its slot; the slot is told
+             * by the address, for a view of a part starts elsewhere. */
+            bool sliced = false;
+            IronLIR_ValueId src = emit_view_inline_source(fn, in->index.array, &sliced);
+            Iron_Type *bt = src != IRON_LIR_VALUE_INVALID ? emit_get_value_type(fn, src) : NULL;
+            if (!bt) break;
+            if (!bt->array.is_bounded || g_bvec_gen_plain) {
+                emit_container_gen(sb, fn, ctx, src, depth);
+                return;
+            }
+            const char *bv_c = emit_type_to_c(bt, ctx);
+            iron_strbuf_appendf(sb, "iron_bvec_elem_gen((const void *)(");
+            emit_receiver_addr(sb, fn, ctx, src, ctx->current_block_id);
+            iron_strbuf_appendf(sb, "), (const void *)");
+            emit_receiver_addr(sb, fn, ctx, vid, ctx->current_block_id);
+            iron_strbuf_appendf(sb, ", (int64_t)(");
+            if (sliced) {
+                emit_receiver_addr(sb, fn, ctx, vid, ctx->current_block_id);
+                iron_strbuf_appendf(sb, " - ((%s *)(", bv_c);
+                emit_receiver_addr(sb, fn, ctx, src, ctx->current_block_id);
+                iron_strbuf_appendf(sb, "))->data");
+            } else {
+                emit_expr_to_buf(sb, in->index.index, fn, ctx, ctx->current_block_id, 0);
+            }
+            iron_strbuf_appendf(sb, "), ");
+            emit_container_gen(sb, fn, ctx, src, depth);
+            iron_strbuf_appendf(sb, ")");
             return;
         }
         break;
@@ -12521,6 +12605,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (!lpinned || !lopt || !vkind) iron_oom_abort("argument pins");
             memset(lopt, 0, n * sizeof(*lopt));
         }
+        /* A pointer to an element reached through a view lives for the
+         * call too, whatever the view is of (#2998). There is no list to
+         * pin: a change of it under the call is E0377 on every build
+         * (#2821). A callee that keeps no pointer leaves none behind, and
+         * the call then makes no generation. */
+        bool may_keep = !instr->call.keeps_no_pointer;
         for (int i = 0; i < instr->call.arg_count; i++) {
             IronLIR_ValueId av = instr->call.args[i];
             IronLIR_ValueId lv = IRON_LIR_VALUE_INVALID;
@@ -12533,11 +12623,17 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (instr->call.self_by_addr && i == 0) {
                 if (instr->call.pin_recv) lv = emit_elem_list(ctx, fn, av, 0);
                 if (lv == IRON_LIR_VALUE_INVALID && instr->call.pass_self_gen)
-                    narrowed = emit_place_in_changeable_narrowed(fn, ctx, av, 0);
+                    narrowed = emit_place_in_changeable_narrowed(fn, ctx, av, 0) ||
+                               /* (A receiver behind a handle is the object,
+                                * which is not in the element.) */
+                               (may_keep && !emit_val_is_handle(fn, av) &&
+                                emit_elem_in_view(fn, av, 0));
             } else if (instr->call.var_scopes && instr->call.var_scopes[i] >= 0) {
                 lv = emit_elem_list(ctx, fn, av, 0);
                 narrowed = emit_place_in_changeable_narrowed(fn, ctx, av, 0);
                 if (iface_refs && iface_refs[i]) narrowed = true;
+                if (lv == IRON_LIR_VALUE_INVALID && may_keep && emit_elem_in_view(fn, av, 0))
+                    narrowed = true;
             } else {
                 IronLIR_Instr *ad = emit_lent_addr_arg(fn, av, &lopt[i]);
                 if (ad) {
@@ -12549,6 +12645,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * that had left since, #2848.) */
                     if (lv == IRON_LIR_VALUE_INVALID && iron_lir_addr_made_for_call(ad, instr))
                         narrowed = emit_place_in_changeable_narrowed(fn, ctx, ad->addr_of.target, 0);
+                    /* (The address of an element of a view is made for no
+                     * other use than this call, E0330.) */
+                    if (lv == IRON_LIR_VALUE_INVALID && may_keep &&
+                        emit_elem_in_view(fn, ad->addr_of.target, 0))
+                        narrowed = true;
                 }
             }
             if (lv == IRON_LIR_VALUE_INVALID && !narrowed) continue;

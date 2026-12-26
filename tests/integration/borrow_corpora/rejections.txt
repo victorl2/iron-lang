@@ -542,6 +542,7 @@ tests/integration/v4/regressions/spawn_var_outlives_block.iron | E0379 | correct
 tests/integration/v4/regressions/string_method_through_pointer.iron | E0374 | raw-memory
 tests/integration/v4/regressions/syntax_forms_4.iron | E0374 | raw-memory
 tests/integration/v4/regressions/tuple_equality_kinds.iron | E0374 | raw-memory
+tests/integration/v4/regressions/view_element_operand_is_kept.iron | E0376 E0377 | over-rejection
 tests/integration/v4/try/try_payloads.iron | E0376 | over-rejection
 tests/integration/var_iface_ref/written/own_lend_assign.iron | E0377 | correct-rejection
 tests/integration/var_iface_ref/written/own_lend_handed_assigns.iron | E0377 | correct-rejection
