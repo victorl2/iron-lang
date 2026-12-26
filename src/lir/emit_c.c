@@ -3909,12 +3909,15 @@ static bool emit_track_read(IronLIR_Func *fn, IronLIR_ValueId slot, int depth) {
         IronLIR_Block *blk = fn->blocks[bi];
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
-            if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 3 ||
-                (in->call.args[0] != slot && in->call.args[2] != slot))
+            if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2 ||
+                (in->call.args[0] != slot && in->call.args[in->call.arg_count - 1] != slot))
                 continue;
             IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
             const char *n = ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
             if (!n) continue;
+            if (in->call.args[in->call.arg_count - 1] == slot && strcmp(n, "$loop_guard_track_var") == 0)
+                return true;
+            if (in->call.arg_count != 3) continue;
             if (in->call.args[2] == slot && strcmp(n, "$lent_guard") == 0) return true;
             if (in->call.args[2] == slot && strcmp(n, "$loop_guard_track") == 0 &&
                 emit_track_read(fn, in->call.args[1], depth + 1))
@@ -3937,11 +3940,17 @@ static Iron_Type *emit_track_element_type(IronLIR_Func *fn, IronLIR_ValueId roun
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in = blk->instrs[ii];
                 if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2) continue;
-                if (pass == 0 ? in->call.arg_count != 3 || in->call.args[2] != round
+                if (pass == 0 ? in->call.args[in->call.arg_count - 1] != round
                               : in->call.args[1] != loop)
                     continue;
                 IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
                 const char *n = ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
+                if (n && pass == 0 && strcmp(n, "$loop_guard_track_at") == 0) {
+                    Iron_Type *vt = emit_get_value_type(fn, in->call.args[0]);
+                    return !vt ? NULL : vt->kind == IRON_TYPE_VIEW ? vt->view.elem
+                           : vt->kind == IRON_TYPE_ARRAY ? vt->array.elem : NULL;
+                }
+                if (pass == 0 && in->call.arg_count != 3) continue;
                 if (!n || strcmp(n, pass == 0 ? "$loop_guard_track_next" : "$loop_guard_track") != 0) continue;
                 if (pass == 0) {
                     loop = in->call.args[0];
@@ -3971,6 +3980,29 @@ static IronLIR_ValueId emit_track_variable(IronLIR_Func *fn, IronLIR_ValueId v, 
         else if (d->kind == IRON_LIR_GET_INDEX) v = d->index.array;
         else if (emit_is_optional_unwrap(fn, d)) v = d->cast.value;
         else break;
+    }
+    return IRON_LIR_VALUE_INVALID;
+}
+
+/* The read of an element of a view that `v` is, or is a part of in its
+ * bytes; IRON_LIR_VALUE_INVALID for any other place. */
+static IronLIR_ValueId emit_view_element(IronLIR_Func *fn, IronLIR_ValueId v) {
+    for (int depth = 0; depth < 256; depth++) {
+        IronLIR_Instr *d = emit_def_instr(fn, v);
+        if (!d) break;
+        IronLIR_ValueId below;
+        if (d->kind == IRON_LIR_GET_FIELD) below = d->field.object;
+        else if (d->kind == IRON_LIR_GET_INDEX) below = d->index.array;
+        else if (emit_is_optional_unwrap(fn, d)) below = d->cast.value;
+        else break;
+        Iron_Type *bt = emit_get_value_type(fn, below);
+        if (!bt) break;
+        if (d->kind == IRON_LIR_GET_INDEX && bt->kind == IRON_TYPE_VIEW) return v;
+        /* (behind a list or a handle the element of the view is not the place) */
+        if (bt->kind == IRON_TYPE_RC || bt->kind == IRON_TYPE_PTR ||
+            (bt->kind == IRON_TYPE_ARRAY && bt->array.size < 0 && !bt->array.is_bounded))
+            break;
+        v = below;
     }
     return IRON_LIR_VALUE_INVALID;
 }
@@ -10096,6 +10128,19 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     }
                     iron_strbuf_free(&walk);
                 }
+                /* An element read through a view, which may be of an array
+                 * in the variable of a loop (#3105). */
+                IronLIR_ValueId element = instr->call.arg_count == 2
+                                          ? emit_view_element(fn, instr->call.args[0]) : IRON_LIR_VALUE_INVALID;
+                if (element != IRON_LIR_VALUE_INVALID) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_LENT_GUARD_OF_VIEW(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", ");
+                    emit_receiver_addr(sb, fn, ctx, element, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s));\n",
+                                        emit_type_to_c(emit_get_value_type(fn, element), ctx));
+                }
                 /* The variable of a loop over an array of fixed size or a
                  * bounded vector (#3042): what was taken on its bytes goes
                  * to the element, where the array has it now. */
@@ -10508,12 +10553,65 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * loop_track_start, #3042). Nothing is written where no
                  * such call is left. */
                 const char *what = gname + 17;
-                IronLIR_ValueId slot = what[0] == 0 ? instr->call.args[1] : instr->call.args[0];
+                IronLIR_ValueId slot = what[0] == 0 ? instr->call.args[1]
+                                     : strcmp(what, "_at") == 0 || strcmp(what, "_var") == 0
+                                     ? instr->call.args[instr->call.arg_count - 1] : instr->call.args[0];
                 if (strcmp(what, "_take") == 0 || !emit_track_read(fn, slot, 0)) break;
                 emit_indent(sb, ind);
                 if (strcmp(what, "_end") == 0) {
                     iron_strbuf_appendf(sb, "IRON_LENT_UNGUARD(");
                     emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
+                    break;
+                }
+                if (strcmp(what, "_at") == 0) {
+                    /* (The variable was read from there just before.) */
+                    IronLIR_ValueId of = instr->call.args[0], index = instr->call.args[1];
+                    Iron_Type *vt = emit_get_value_type(fn, of);
+                    bool view = vt && vt->kind == IRON_TYPE_VIEW;
+                    Iron_Type *et = view ? vt->view.elem : vt && vt->kind == IRON_TYPE_ARRAY ? vt->array.elem : NULL;
+                    if (!et) {
+                        iron_strbuf_appendf(sb, "#error \"round of a view without the view\"\n");
+                        break;
+                    }
+                    const char *etc = emit_type_to_c(et, ctx);
+                    if (!view && emit_list_has_columns(ctx, vt) &&
+                        get_stack_array_origin(ctx, of) == IRON_LIR_VALUE_INVALID) {
+                        const Iron_ObjectDecl *od = et->object.decl;
+                        for (int f = 0; f < od->field_count; f++) {
+                            const Iron_Field *fd = (const Iron_Field *)od->fields[f];
+                            const char *fc = emit_c_user_identifier(fd->name, ctx->arena);
+                            if (f) emit_indent(sb, ind);
+                            iron_strbuf_appendf(sb, "iron_lent_track_member((const void *)");
+                            emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
+                            iron_strbuf_appendf(sb, ", (const void *)%s_field_%s(", emit_type_to_c(vt, ctx), fc);
+                            emit_expr_to_buf(sb, of, fn, ctx, ctx->current_block_id, 0);
+                            iron_strbuf_appendf(sb, ", ");
+                            emit_expr_to_buf(sb, index, fn, ctx, ctx->current_block_id, 0);
+                            iron_strbuf_appendf(sb, "), sizeof(((%s *)0)->%s), offsetof(%s, %s));\n", etc, fc, etc, fc);
+                        }
+                        break;
+                    }
+                    iron_strbuf_appendf(sb, "iron_lent_track_at((const void *)");
+                    emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", (const void *)((");
+                    emit_expr_to_buf(sb, of, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, view ? ").ptr + (" : get_stack_array_origin(ctx, of) != IRON_LIR_VALUE_INVALID
+                                                                 ? ") + (" : ").items + (");
+                    emit_expr_to_buf(sb, index, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ")), sizeof(%s));\n", etc);
+                    break;
+                }
+                if (strcmp(what, "_var") == 0) {
+                    IronLIR_ValueId var = emit_track_variable(fn, instr->call.args[0], slot);
+                    if (var == IRON_LIR_VALUE_INVALID) {
+                        iron_strbuf_appendf(sb, "#error \"view of a round without its variable\"\n");
+                        break;
+                    }
+                    iron_strbuf_appendf(sb, "iron_lent_track_var((const void *)");
+                    emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", (const void *)");
+                    emit_receiver_addr(sb, fn, ctx, var, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
                     break;
                 }

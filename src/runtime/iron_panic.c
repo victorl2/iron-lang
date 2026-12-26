@@ -1328,35 +1328,39 @@ void iron_sb_pinned_panic(void) {
     abort();
 }
 
+/* The list is pinned only because one of its elements, or an interface
+ * value in one, was lent by value (#2310): no pointer into it exists,
+ * and the list may grow, so the text says what it may not do. */
+void iron_list_lent_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("list changed while one of its elements is lent by value", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"list_element_lent\"}\n", stderr);
+    } else {
+        fputs("iron: list changed while one of its elements is lent by value\n", stderr);
+        fputs("  a call that was given an element of the list by value, or a value kept in\n"
+              "  one of its elements, or a `match` on the type of one, is still running;\n"
+              "  the list can grow, and other elements can be inserted and removed, but\n"
+              "  it cannot be cleared, replaced or freed until that is done, and a list\n"
+              "  kept in columns (`layout: soa`) cannot change at all (give the call a\n"
+              "  copy, `f(xs[i].copy())`, to change the list freely under it)\n", stderr);
+    }
+    iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
+                           iron_list_call_line, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A list whose element is borrowed by a call in progress was grown past its
  * capacity, shrunk or freed (#543). */
 void iron_list_pinned_panic(const void *buf) {
+    if (buf && iron_list_is_grow_pinned(buf) && !iron_list_is_pinned_hard(buf)) iron_list_lent_panic();
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
-    /* The list is pinned only because one of its elements, or an interface
-     * value in one, was lent by value (#2310): no pointer into it exists,
-     * and the list may grow, so the text says what it may not do. */
-    if (buf && iron_list_is_grow_pinned(buf) && !iron_list_is_pinned_hard(buf)) {
-        if (iron_in_destructor) {
-            iron_destructor_panic_rule("list changed while one of its elements is lent by value", NULL, 0, "B3");
-        }
-        if (s_iron_panic_format == 1) {
-            fputs("{\"panic\":\"list_element_lent\"}\n", stderr);
-        } else {
-            fputs("iron: list changed while one of its elements is lent by value\n", stderr);
-            fputs("  a call that was given an element of the list by value, or a value kept in\n"
-                  "  one of its elements, or a `match` on the type of one, is still running;\n"
-                  "  the list can grow, and other elements can be inserted and removed, but\n"
-                  "  it cannot be cleared, replaced or freed until that is done, and a list\n"
-                  "  kept in columns (`layout: soa`) cannot change at all (give the call a\n"
-                  "  copy, `f(xs[i].copy())`, to change the list freely under it)\n", stderr);
-        }
-        iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
-                               iron_list_call_line, "B3");
-        fflush(stdout);
-        fflush(stderr);
-        abort();
-    }
     if (iron_in_destructor) {
         iron_destructor_panic_rule("list changed while a pointer to one of its elements is in use", NULL, 0, "B3");
     }

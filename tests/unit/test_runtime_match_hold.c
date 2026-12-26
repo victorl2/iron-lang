@@ -1263,7 +1263,7 @@ void test_track_ends_with_its_block(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
     iron_lent_track_span(&span, buf, sizeof(Val), 2, buf);
-    IRON_LENT_HOME_GONE(buf);
+    IRON_LENT_HOME_GONE(buf, 2 * sizeof(Val));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
     free(buf);
@@ -1281,7 +1281,7 @@ void test_track_follows_the_columns_of_a_list(void) {
     TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
     IRON_LENT_TRACK_MOVED(a, b, 3 * sizeof(Val));
     IRON_LENT_TRACK_HOME(a, b);
-    IRON_LENT_HOME_GONE(a);
+    IRON_LENT_HOME_GONE(a, 3 * sizeof(Val));
     free(a);
     IRON_LENT_TRACK_MOVED(&b[0], NULL, sizeof(Val));            /* remove(0) */
     IRON_LENT_TRACK_MOVED(&b[1], &b[0], 2 * sizeof(Val));
@@ -1296,6 +1296,87 @@ void test_track_follows_the_columns_of_a_list(void) {
     IRON_LENT_UNGUARD(&round);
     IRON_LENT_UNGUARD(&span);
     free(b);
+}
+
+/* A round of a loop over a view (#3105) notes its element where the view
+ * reads it. The block is not known: the note ends with the bytes, and they
+ * are not given back while a call reads a copy of what lies there. */
+void test_track_of_an_element_of_a_view(void) {
+    Val *buf = malloc(4 * sizeof(Val)), var = { 2, 2 };
+    memset(buf, 0, 4 * sizeof(Val));
+    int round = 0, call = 0;
+    iron_lent_track_at(&round, &buf[1], sizeof(Val));
+    IRON_MATCH_SHIFTED(&buf[1], &buf[0], 3 * sizeof(Val));          /* remove(0) */
+    iron_lent_guard_object(&call, &var, sizeof var);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_TRUE(lent_at(&buf[0]));
+    TEST_ASSERT_FALSE(lent_at(&buf[1]));
+    IRON_LENT_BYTES_GONE(&buf[1], 3 * sizeof(Val));                 /* beside it */
+    TEST_ASSERT_TRUE(lent_at(&buf[0]));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+    IRON_LENT_BYTES_GONE(buf, 4 * sizeof(Val));                     /* clear() */
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    iron_lent_track_at(&round, &buf[2], sizeof(Val));
+    iron_lent_block_gone(buf);                                      /* freed */
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    iron_lent_track_at(&round, &buf[2], sizeof(Val));
+    IRON_LENT_HOME_GONE(buf, 4 * sizeof(Val));                      /* an object */
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
+    free(buf);
+}
+
+/* A view of an array in the variable of a loop reads a copy: the element is
+ * where the element of that loop is by then, or what is left of it. */
+void test_track_of_a_view_of_a_loop_variable(void) {
+    typedef struct { int64_t pad; Val xs[2]; } Row;
+    Row rows[2] = { { 0, { { 1, 1 }, { 2, 2 } } }, { 0, { { 3, 3 }, { 4, 4 } } } }, o = rows[0];
+    Val x = o.xs[1];
+    int outer = 0, oround = 0, round = 0, call = 0;
+    iron_lent_track_span(&outer, rows, sizeof(Row), 2, NULL);
+    iron_lent_track_next(&outer, 0, &oround);
+    IRON_MATCH_REVERSED(rows, 2, sizeof(Row));
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&rows[1].pad, sizeof rows[1].pad));
+    iron_lent_track_var(&oround, &o);
+    iron_lent_track_at(&round, &o.xs[1], sizeof(Val));
+    iron_lent_guard_object(&call, &x, sizeof x);
+    iron_lent_guard_to_round(&call, &x, sizeof x, &round);
+    TEST_ASSERT_TRUE(lent_at(&rows[1].xs[1]));
+    TEST_ASSERT_FALSE(lent_at(&rows[1].xs[0]));
+    TEST_ASSERT_FALSE(lent_at(&o.xs[1]));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&oround);
+    IRON_LENT_UNGUARD(&outer);
+    /* and in the round of a loop over a list kept in columns */
+    iron_lent_track_member(&oround, rows[0].xs, sizeof o.xs, offsetof(Row, xs));
+    iron_lent_track_var(&oround, &o);
+    iron_lent_track_at(&round, &o.xs[0], sizeof(Val));
+    iron_lent_guard_object(&call, &x, sizeof x);
+    iron_lent_guard_to_round(&call, &x, sizeof x, &round);
+    TEST_ASSERT_TRUE(lent_at(&rows[0].xs[0]));
+    TEST_ASSERT_FALSE(lent_at(&rows[0].xs[1]));
+    IRON_LENT_UNGUARD(&call);
+    /* an element of the view lent by its index, in the next round (what was
+     * asked above ended the note of the other element) */
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&oround);
+    iron_lent_track_member(&oround, rows[0].xs, sizeof o.xs, offsetof(Row, xs));
+    iron_lent_track_var(&oround, &o);
+    iron_lent_guard_object(&call, &o.xs[1], sizeof(Val));
+    IRON_LENT_GUARD_OF_VIEW(&call, &o.xs[1], sizeof(Val));
+    TEST_ASSERT_TRUE(lent_at(&rows[0].xs[1]));
+    TEST_ASSERT_FALSE(lent_at(&o.xs[1]));
+    IRON_LENT_UNGUARD(&call);
+    iron_lent_guard_object(&call, &rows[1].xs[1], sizeof(Val));     /* of no variable */
+    IRON_LENT_GUARD_OF_VIEW(&call, &rows[1].xs[1], sizeof(Val));
+    TEST_ASSERT_TRUE(lent_at(&rows[1].xs[1]));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&oround);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
 }
 
 void test_span_guard_out_of_order_and_empty(void) {
@@ -1423,6 +1504,8 @@ int main(void) {
     RUN_TEST(test_track_of_an_array_in_an_outer_variable);
     RUN_TEST(test_track_ends_with_its_block);
     RUN_TEST(test_track_follows_the_columns_of_a_list);
+    RUN_TEST(test_track_of_an_element_of_a_view);
+    RUN_TEST(test_track_of_a_view_of_a_loop_variable);
     RUN_TEST(test_span_guard_out_of_order_and_empty);
     RUN_TEST(test_span_guard_lets_go_what_the_loop_holds);
     RUN_TEST(test_many_holds);
