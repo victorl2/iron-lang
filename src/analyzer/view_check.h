@@ -53,12 +53,14 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
  * `under` is set for every event that ran between the place where the
  * address of such an operand was made for certain (`holds` says 2) and
  * the return of the call: the call itself, a later operand of it, a
- * callee that is an expression (#2821). */
+ * callee that is an expression (#2821). `copied`: what reads the view is
+ * the return of such a call, for an operand `holds` says 1 of: it may have
+ * been read out of a copy where it was written, before the event (#3001). */
 typedef struct Iron_ViewLive {
     void *ctx;
     bool (*may_change)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part);
     void (*live)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, bool held,
-                 bool under);
+                 bool under, bool copied);
     void (*given)(void *ctx, Iron_Node *event, Iron_Node *operand, Iron_Node *origin, bool part);
     void (*element)(void *ctx, Iron_Node *at, Iron_Node *origin, bool part);
     int (*holds)(void *ctx, Iron_Node *event, Iron_Node *operand);

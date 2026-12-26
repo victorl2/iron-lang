@@ -6462,7 +6462,12 @@ another handle to the object, and nothing stops the read at run time. That
 includes the call that makes two names one place, as when a method called
 on an element of a global list replaces a part of `self` while it reads a
 view of the same part taken through the global. A call whose function
-changes nothing the view reads is accepted, whatever else it does.
+changes nothing the view reads is accepted, whatever else it does. So is,
+on every build and whatever the view is of, the call that makes two names
+one place because it is written with one place twice (`run(w.c, w.c)`,
+`run(cs[i], cs[i])`, `c.join(c)`, or `stock(c, c.items)` with a part of the
+other argument): give one of them a `copy()`. Two elements that may be one
+(`run(cs[i], cs[j])`) are held this way where borrow checking is on.
 
 A function value whose function the code does not show (one read from a
 `var`, a field, a list or a global, a parameter, the result of a call) may

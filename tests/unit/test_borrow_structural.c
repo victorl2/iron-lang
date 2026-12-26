@@ -1305,6 +1305,42 @@ void test_change_under_a_pointer_through_a_view_of_a_local(void) {
                          "    ltake(v[0], 1)\n    lgrow(ys)\n}\n");
 }
 
+/* ── One place given for two names (#3001) ───────────────────────────────── */
+
+#define TWICE                                                                \
+    "object Tc {\n    var xs: [Int]\n    init() { self.xs = [1, 2] }\n"       \
+    "    func more() { self.xs.push(3) }\n}\n"                               \
+    "object Td {\n    var c: Tc\n    var d: Tc\n"                            \
+    "    init() {\n        self.c = Tc()\n        self.d = Tc()\n    }\n}\n" \
+    "func trun(var a: Tc, var b: Tc) -> Int {\n    val v = a.xs.view()\n"    \
+    "    b.more()\n    return v[0]\n}\n"                                    \
+    "func tmid(var a: Td, var b: Tc) -> Int { return trun(a.c, b) }\n"
+
+void test_one_place_given_for_two_names(void) {
+    const char *element = "cannot call `trun` here: it adds to or removes from `cs[..].xs` while "
+                          "a view of it that it holds is in use";
+    const char *field = "cannot call `trun` here: it adds to or removes from `w.c.xs` while a view "
+                        "of it that it holds is in use";
+    /* Written as one place: an error of every build. */
+    expect_b3_always(TWICE "func f(var cs: [Tc]) -> Int { return trun(cs[0], cs[0]) }\n", element);
+    expect_b3_always(TWICE "func f(var cs: [Tc], i: Int) -> Int { return trun(cs[i + 1], cs[i + 1]) }\n",
+                     element);
+    expect_b3_always(TWICE "func f(var w: Td) -> Int { return trun(w.c, w.c) }\n", field);
+    expect_b3_always(TWICE "func f(var w: Td) -> Int { return tmid(w, w.c) }\n",
+                     "cannot call `tmid` here: it adds to or removes from `w.c.xs` while a view of "
+                     "it that it holds is in use");
+    /* Two elements, which may be one: the checker alone. */
+    expect_b3(TWICE "func f(var cs: [Tc]) -> Int { return trun(cs[0], cs[1]) }\n", element);
+    expect_b3(TWICE "func f(var cs: [Tc], i: Int, j: Int) -> Int { return trun(cs[i], cs[j]) }\n",
+              element);
+    /* A `var` that a call between the two readings may assign. */
+    expect_b3(TWICE "var tn: Int = 0\nfunc tnext(var n: Int) -> Int {\n    n += 1\n    return n\n}\n"
+              "func f(var cs: [Tc]) -> Int {\n    var i = 0\n"
+              "    return trun(cs[i], cs[tnext(i)])\n}\n", element);
+    /* Two fields are two places. */
+    expect_verified(TWICE "func f(var w: Td) -> Int { return trun(w.c, w.d) }\n");
+}
+
 /* ── A view is held until it is last read (#2228) ────────────────────────── */
 
 void test_view_read_after_a_callee_changed_its_list(void) {
@@ -1478,6 +1514,7 @@ int main(void) {
     RUN_TEST(test_callee_loops_over_the_view_it_is_given);
     RUN_TEST(test_view_near_misses);
     RUN_TEST(test_change_under_a_pointer_through_a_view_of_a_local);
+    RUN_TEST(test_one_place_given_for_two_names);
     RUN_TEST(test_view_read_after_a_callee_changed_its_list);
     RUN_TEST(test_view_behind_a_handle_read_out_of_a_field);
     RUN_TEST(test_function_given_by_name_changes_behind_its_handle_parameter);
