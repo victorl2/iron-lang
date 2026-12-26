@@ -6399,8 +6399,19 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     return r;
 }
 
-/* Lambdas and spawned tasks capture the same representation. A heap
- * binding carries the checked handle even though its surface type is T. */
+/* Whether `vid` names an entry of the current lifted body's environment
+ * that is the handle of a `heap` or arena binding. */
+static bool captured_heap_handle(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
+    const char *name = ctx->cur_captures ? iron_hir_var_name(ctx->hir, vid) : NULL;
+    for (int i = 0; name && i < ctx->cur_capture_count; i++)
+        if (ctx->cur_captures[i].name && strcmp(ctx->cur_captures[i].name, name) == 0)
+            return ctx->cur_captures[i].is_heap_handle;
+    return false;
+}
+
+/* Lambdas, spawned tasks and the turns of a parallel `for` capture the same
+ * representation. A heap or arena binding carries the checked handle even
+ * though its surface type is T. */
 static IronLIR_ValueId *lower_capture_values(HIR_to_LIR_Ctx *ctx, IronHIR_VarId *ids,
                                               Iron_CaptureEntry *entries, int count,
                                               Iron_Span span) {
@@ -6421,9 +6432,18 @@ static IronLIR_ValueId *lower_capture_values(HIR_to_LIR_Ctx *ctx, IronHIR_VarId 
         Iron_Type *storage = def && slot && def->kind == IRON_LIR_ALLOCA
                              ? def->alloca.alloc_type : def ? def->type : NULL;
         if (cap && cap->type && cap->type->kind != IRON_TYPE_PTR && def &&
-            (def->kind == IRON_LIR_HEAP_ALLOC ||
+            (def->kind == IRON_LIR_HEAP_ALLOC || def->kind == IRON_LIR_ARENA_ALLOC ||
              (storage && storage->kind == IRON_TYPE_PTR && !storage->ptr.is_unchecked)))
             cap->is_heap_handle = true;
+        /* A body inside a body: the slot of the outer capture is typed T
+         * and only stands for the environment, whose entry is the handle.
+         * The inner environment takes that entry as it is (the slot is
+         * passed, not a load of the object), so both share one cell. */
+        if (cap && slot && captured_heap_handle(ctx, ids[i])) {
+            cap->is_heap_handle = true;
+            arrput(values, value);
+            continue;
+        }
         if (slot && !mut) {
             Iron_Type *t = cap && cap->is_heap_handle ? storage : cap ? cap->type : NULL;
             value = iron_lir_load(ctx->current_func, ctx->current_block, value, t, span)->id;
@@ -9954,35 +9974,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         const char *var_name = iron_hir_var_name(ctx->hir, expr->parallel_for.var_id);
 
         /* Evaluate capture values from the outer scope */
-        IronLIR_ValueId *pfor_cap_vals = NULL;
         int pfor_cap_count = expr->parallel_for.capture_count;
         Iron_CaptureEntry *pfor_cap_meta = expr->parallel_for.captures;
-        if (pfor_cap_count > 0 && expr->parallel_for.capture_var_ids) {
-            for (int ci = 0; ci < pfor_cap_count; ci++) {
-                IronHIR_VarId vid = expr->parallel_for.capture_var_ids[ci];
-                IronLIR_ValueId lir_val = IRON_LIR_VALUE_INVALID;
-                bool is_mutable = pfor_cap_meta ? pfor_cap_meta[ci].is_mutable : false;
-                if (is_mutable) {
-                    ptrdiff_t ai = hmgeti(ctx->var_alloca_map, vid);
-                    if (ai >= 0) lir_val = ctx->var_alloca_map[ai].value;
-                } else {
-                    ptrdiff_t vi2 = hmgeti(ctx->val_binding_map, vid);
-                    if (vi2 >= 0) {
-                        lir_val = ctx->val_binding_map[vi2].value;
-                    } else {
-                        ptrdiff_t ai = hmgeti(ctx->var_alloca_map, vid);
-                        if (ai >= 0) {
-                            Iron_Type *cap_ty = pfor_cap_meta ? pfor_cap_meta[ci].type : NULL;
-                            IronLIR_Instr *load = iron_lir_load(
-                                ctx->current_func, ctx->current_block,
-                                ctx->var_alloca_map[ai].value, cap_ty, span);
-                            lir_val = load->id;
-                        }
-                    }
-                }
-                arrput(pfor_cap_vals, lir_val);
-            }
-        }
+        IronLIR_ValueId *pfor_cap_vals = lower_capture_values(
+            ctx, expr->parallel_for.capture_var_ids, pfor_cap_meta, pfor_cap_count, span);
 
         IronLIR_ValueId pool = expr->parallel_for.pool ? lower_expr(ctx, expr->parallel_for.pool)
                                                        : IRON_LIR_VALUE_INVALID;

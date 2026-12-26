@@ -1740,6 +1740,22 @@ static void emit_capture_val(Iron_StrBuf *sb, IronLIR_ValueId cap_vid, EmitCtx *
     emit_val(sb, cap_vid);
 }
 
+/* A captured `heap` or arena binding captured again by a body inside the
+ * body: the environment's own entry, which is the handle (or the pointer to
+ * the cell that holds it, for a `var`), and not the object behind it. Read
+ * as a place the entry gives the address of the object, which the inner
+ * environment then kept and released as a cell (#2660). */
+static bool emit_handle_recapture(Iron_StrBuf *sb, IronLIR_ValueId cap_vid,
+                                  const Iron_CaptureEntry *cap, EmitCtx *ctx) {
+    if (!cap->is_heap_handle || !ctx->capture_alias_map) return false;
+    ptrdiff_t i = hmgeti(ctx->capture_alias_map, cap_vid);
+    if (i < 0) return false;
+    const Iron_CaptureEntry *outer = &ctx->current_captures[ctx->capture_alias_map[i].value];
+    if (!outer->is_heap_handle) return false;
+    iron_strbuf_appendf(sb, "_e->%s", cap_c_name(outer->name, ctx));
+    return true;
+}
+
 static void emit_capture_rhs(Iron_StrBuf *sb, IronLIR_ValueId cap_vid,
                               Iron_CaptureEntry *cap, EmitCtx *ctx) {
     /* Check if this is a stack-array value */
@@ -15315,7 +15331,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             for (int ci = 0; ci < cap_count; ci++) {
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "_env_%u->%s = ", instr->id, cap_c_name(cap_meta[ci].name, ctx));
-                if (cap_meta[ci].is_mutable || cap_meta[ci].is_borrowed) {
+                if (emit_handle_recapture(sb, instr->make_closure.captures[ci], &cap_meta[ci], ctx)) {
+                    /* written */
+                } else if (cap_meta[ci].is_mutable || cap_meta[ci].is_borrowed) {
                     /* var capture: store the address of the outer variable's
                      * storage. A borrowed nocopy capture uses the same address
                      * path but remains immutable in the lifted body (#704). */
@@ -15568,7 +15586,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 for (int ci = 0; ci < cap_count; ci++) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "_env_%u->%s = ", instr->id, cap_c_name(cap_meta[ci].name, ctx));
-                    if (cap_meta[ci].is_mutable || cap_meta[ci].is_borrowed) {
+                    if (emit_handle_recapture(sb, instr->spawn.captures[ci], &cap_meta[ci], ctx)) {
+                        /* written */
+                    } else if (cap_meta[ci].is_mutable || cap_meta[ci].is_borrowed) {
                         /* the outer variable's storage, as for a closure:
                          * in a lifted body that is the enclosing env's
                          * pointer, not the address of its alias slot */
@@ -15648,7 +15668,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 for (int ci = 0; ci < cap_count; ci++) {
                     emit_indent(sb, inner);
                     iron_strbuf_appendf(sb, "_env_%u->%s = ", instr->id, cap_c_name(cap_meta[ci].name, ctx));
-                    if (cap_meta[ci].is_mutable || cap_meta[ci].is_borrowed) {
+                    if (emit_handle_recapture(sb, instr->spawn.captures[ci], &cap_meta[ci], ctx)) {
+                        /* written */
+                    } else if (cap_meta[ci].is_mutable || cap_meta[ci].is_borrowed) {
                         /* the outer variable's storage, as for a closure:
                          * in a lifted body that is the enclosing env's
                          * pointer, not the address of its alias slot */
@@ -15801,7 +15823,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         if (pfor_lent) iron_strbuf_appendf(&pfor_wrap, "    const void *lent;\n");
         if (pfor_cap_count > 0 && pfor_cap_meta) {
             for (int ci = 0; ci < pfor_cap_count; ci++) {
-                const char *field_type = pfor_cap_meta[ci].type
+                const char *field_type = pfor_cap_meta[ci].is_heap_handle
+                                         ? "Iron_FatPtr"
+                                         : pfor_cap_meta[ci].type
                                          ? emit_type_to_c(pfor_cap_meta[ci].type, ctx)
                                          : "void*";
                 if (pfor_cap_meta[ci].is_mutable) {
@@ -15847,7 +15871,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* Pre-declare it in struct_bodies */
                 iron_strbuf_appendf(&ctx->struct_bodies, "typedef struct {\n");
                 for (int ci = 0; ci < pfor_cap_count; ci++) {
-                    const char *field_type = pfor_cap_meta[ci].type
+                    const char *field_type = pfor_cap_meta[ci].is_heap_handle
+                                             ? "Iron_FatPtr"
+                                             : pfor_cap_meta[ci].type
                                              ? emit_type_to_c(pfor_cap_meta[ci].type, ctx)
                                              : "void*";
                     if (pfor_cap_meta[ci].is_mutable) {
@@ -15963,7 +15989,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             for (int ci = 0; ci < pfor_cap_count; ci++) {
                 emit_indent(sb, inner2);
                 iron_strbuf_appendf(sb, "_pctx->%s = ", cap_c_name(pfor_cap_meta[ci].name, ctx));
-                if (pfor_cap_meta[ci].is_mutable) {
+                if (emit_handle_recapture(sb, instr->parallel_for.captures[ci],
+                                          &pfor_cap_meta[ci], ctx)) {
+                    /* written */
+                } else if (pfor_cap_meta[ci].is_mutable) {
                     emit_receiver_addr(sb, fn, ctx, instr->parallel_for.captures[ci],
                                        ctx->current_block_id);
                 } else {
