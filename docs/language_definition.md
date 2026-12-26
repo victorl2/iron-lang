@@ -3822,7 +3822,12 @@ change the method makes is made there, nothing is copied, and the
 temporary lives until the full expression is done, since what the call
 returns may still read it. A value read through several steps
 (`make().desk.lead.id`) is read where it lies too: only that value is
-copied out.<!-- /unreleased --> A `match` subject that is a temporary (`match make() { ... }`,
+copied out. The same holds for a part of the object behind a `shared`
+handle a call returns (`show(session().user)`, `session().desk.lead.id`,
+`handles()[0].user`, `if session().route is Direct`): the object owns the
+part, so it is used where the object has it and nothing of it is dropped,
+as with the handle in a binding. The handle is kept for as long as the
+part is used, for a `match` until the match is done.<!-- /unreleased --> A `match` subject that is a temporary (`match make() { ... }`,
 `match make().res { ... }`) is the exception: it lives until the match is
 done, so the arm's pattern bindings can view its payload, and is dropped
 when the arm ends or leaves the match with `return`, `break` or
@@ -7941,7 +7946,10 @@ until the loop is left when the elements cannot be copied, and reads them
 where they lie: each object in them is dropped once. The same holds for a
 list in a value built where the loop is written
 (`for s in (shared Bag(0)).rows`), for an array of fixed size that a call
-returns and for a literal.
+returns and for a literal. Behind a handle a call returns it also holds
+for elements that can be copied when copying them runs a `copy` or a
+`drop` block of the program: such a loop is the loop over the same list of
+a named handle, and a body that changes the list stops as it does there.
 
 A value also cannot be copied when an implementor keeps the `nocopy`
 object in a list, a map or a set of its own (`object Row impl Group` with

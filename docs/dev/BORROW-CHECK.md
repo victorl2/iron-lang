@@ -8183,9 +8183,39 @@ its elements in its bytes (an array of fixed size or a bounded vector a
 call returns, `for h in pair()`, #2664) or is a literal: the loop took the
 bytes for a temporary nothing kept for the round, and a type match under
 an enum match in the body read a copy and dropped it. A list a call
-returns stays the loop's own temporary. Not covered: what `get` on the
-guard of a lock lends (`for x in g.get().xs`, #2579), which is not a
-temporary and is not bound.
+returns stays the loop's own temporary. What `get` on the guard of a lock
+hands out is a copy, and a value that has none is E0286 there (#2612).
+Behind a handle the loop binds the handle itself, also for elements whose
+copy runs a block of the program: see "A part behind a handle a call
+made" below.
+
+**A part behind a handle a call made (#2579).** `get().one`,
+`handles()[0].shape` and `table.get("k").rows` with `shared` handles were
+read out of the handle as a part is read out of a temporary
+(`iron_hir_expr_is_place` says no: the path starts at a call), so the
+reader owned a copy of a part the object still owned: a `nocopy` object in
+it was dropped by both, a list of such objects was read after it was
+freed, and a keep or a guard was never taken, since nothing asked about a
+place. The object owns the part; only the handle is the statement's. Each
+use now lowers the place with the handle in a slot (`place_root_begin`
+with `handles`), which makes it a place like the one of a named handle, so
+the keeps, the guards and the stops are those of `h.one`:
+
+| Use | Where |
+|---|---|
+| An argument | `temp_place_lend`: the handle lasts through the statement, since what the call returns may be read out of the part. A number or a Bool is read and the handle released |
+| A value read through two or more steps (`get().one.n`) | `temp_place_read`: the value alone is copied. The handle is released when the read is done, or with the statement when the object cannot be copied, as for a temporary |
+| A list read as a value | `lower_expr_once`: `copy()` of the list where it lies |
+| `is`, `== null`, `!= null` | `tested_place_begin`: the test looks at the part in place |
+| `match` on the type of an interface value or on an enum with payloads, a `for` loop over a list, an array or a map | `made_handle_of` in `hir_lower.c`: the handle is bound in a block around the statement and the rest is the lowering of the named handle. A loop does so only where the elements cannot be copied or their copy runs a `copy` or `drop` block (`type_copy_runs_block`): any other loop runs over a copy of the list, which its body may change |
+| An operand before a later `try` (`f(get().one, try g())`) | `try_walk_operand`: where a place is read when the operation runs (a receiver, an indexed list) the handle alone waits. Elsewhere the value waits as a copy, and one that cannot be copied is E0347, as it is for a named handle |
+
+`tests/integration/call_handle_part/matrix.py` writes 752 programs (how
+the handle is made, by what is done with the part, by what a function
+value changes under it), each beside its twin that binds the handle first,
+and requires that both end the same way with the same `drop` blocks. Left
+open: a view of a temporary list is made of a copy that is never released
+(#2705).
 
 **An implementor that keeps the object in a list (#2433).** The subject
 of a type match was lent only where `iron_type_nocopy_part` answered,
@@ -9162,8 +9192,7 @@ member).
 
 Still open, each named in `held()` of the matrix: the receiver that is
 `get` of an element with a `nocopy` part or a lock (#1832: the method
-runs on a copy of the bytes), a part read through a `shared` handle a call
-returns (#2579: `geth().r` is taken for a temporary and dropped), a
+runs on a copy of the bytes), a
 value whose part with a `drop` block owns a String (#2907: the call drops
 a copy, in every place), and a receiver with a `nocopy` part or a lock
 behind a handle that is an element of a list, which pins the list it was
