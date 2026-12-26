@@ -37,8 +37,9 @@ gap is closed: `gap_<what>_issue_<n>`.
     route   how the change is reached while the call runs: a function
             value the call is given, a function the callee calls by name,
             a later argument of the same call
-    change  a method that changes the object, a field assigned by name, a
-            method of the part, a plain field beside the part, the whole
+    change  a method that changes the object, a field assigned by name,
+            what a list, a map, a set or a `Box` of it holds written by
+            the names of the fields, a method of the part, a plain field beside the part, the whole
             object replaced, another object changed (nothing)
 """
 import os
@@ -309,6 +310,9 @@ CHANGES = {
     },
     'listed': {
         'method': ('@P@.change()', 'stop', False),
+        # (what the list, the map, the set or the `Box` holds, written by
+        # the names of the fields: no method of the object is entered)
+        'by_name': ('@N@', 'stop', False),
         'number': ('@P@.number()', 'run', False),
         'nothing': ('other.change()', 'run', False),
     },
@@ -318,6 +322,16 @@ CHANGES = {
         'replace': ('@P@ = T(9)', 'run', True),
         'nothing': ('other.change()', 'run', False),
     },
+}
+
+# The write of `by_name`, for each kind of the family `listed`.
+BY_NAME = {
+    'list': '@P@.xs[0] = 70',
+    'list_large': '@P@.xs[0] = 70',
+    'map': '@P@.m.put(0, 70)',
+    'set': '@P@.s.add(70)',
+    'box': '@P@.b.unwrap().xs[0] = 70',
+    'part': '@P@.part.xs[0] = 70',
 }
 
 # way -> (declarations, the call with @L@ the lent operand and @F@ the
@@ -445,6 +459,16 @@ func outer(var t: T, f: func() -> Void) -> Int { return @CALLT@ }
     'given_columns_interface': ('''var gcs: [T, layout: soa] = []
 func outer(var t: Link, f: func() -> Void) -> Int { return @CALLT@ }
 ''', 'gcs.push(T(3))\n    gcs.push(T(4))', 't', 'gcs[0]', 'outer(gcs[0], @F@)', True),
+    # (the same for an object in a variable and in a list in rows: the
+    # parameter of the interface type is bound to the object where it lies,
+    # and the elements it owns are recorded for the call it is lent on to,
+    # #3066)
+    'given_interface': ('''var g = T(3)
+func outer(var t: Link, f: func() -> Void) -> Int { return @CALLT@ }
+''', '', 't', 'g', 'outer(g, @F@)', True),
+    'given_element_interface': ('''var gts: [T] = []
+func outer(var t: Link, f: func() -> Void) -> Int { return @CALLT@ }
+''', 'gts.push(T(3))\n    gts.push(T(4))', 't', 'gts[0]', 'outer(gts[0], @F@)', True),
     'heap_binding': ('', 'var h = heap T(3)', 'h', 'h', None, False),
     'heap_field': (OUTER, 'var ho = heap Outer()', 'ho.t', 'ho.t', None, True),
     'bounded': ('', 'var bs: [T; <=4] = []\n    bs.push(T(3))\n    bs.push(T(4))', 'bs[0]', 'bs[0]',
@@ -480,6 +504,7 @@ PARAMETER_STOPS = {
     ('box', 'parameter', 'method'),
     ('part', 'parameter', 'method'),
 }
+# (`by_name` stops there like everywhere else.)
 # (A set in such a parameter is pinned like a map since #2862, and `add`
 # stops at the pin: the cell was still held to a run, outside the programs
 # the test takes with --stride 6.)
@@ -500,16 +525,24 @@ VIA_PLACES = ('global', 'element_global', 'array', 'columns', 'rows_beside_colum
               'bounded')
 
 
+GIVEN_INTERFACE = ('given_interface', 'given_element_interface', 'given_columns_interface')
+
+
 def program(kind, place, way, change, named=False, via=None):
     decl, family = KINDS[kind]
     text, want, whole = CHANGES[family][change]
+    text = text.replace('@N@', BY_NAME.get(kind, ''))
     top, pre, lent, name, body, assignable = PLACES[place]
     if (kind, place, change) in PARAMETER_STOPS and way == 'function':
         want = 'stop'
-    if place == 'given_columns_interface' and change == 'replace' and 'string' not in kind:
+    if place == 'bounded' and change == 'by_name' and kind in ('list', 'list_large', 'part'):
+        return None         # (the C of a lambda that writes there does not compile: #1768)
+    if (place in GIVEN_INTERFACE and change == 'replace' and
+            ('string' not in kind or place == 'given_interface')):
         # an interface value that is lent, not a conversion: replaced as a
         # whole it is read as it was at the call (#2391), in rows as in
-        # columns, unless a part nothing keeps is released
+        # columns, unless a part nothing keeps is released in a list (what
+        # a variable is assigned over is kept for the call)
         want = 'run'
     wdecl, call = WAYS[way]
     if whole and not assignable and not via:
@@ -611,9 +644,7 @@ def route_program(kind, place, route, change):
 
 # A cell of a kind, a place and a change that an open issue holds: (issue,
 # what it prints).
-HELD = {(kind, 'given_columns_interface', 'method'): (3066, prints)
-        for kind, prints in (('list', 'WRONG 73 6'), ('list_large', 'WRONG 73 6'),
-                             ('box', 'WRONG 73 6'))}
+HELD = {}
 # Held by an open issue: (issue, kind, place, way, change, what it prints).
 GAPS = {
 }
@@ -882,7 +913,8 @@ def cells():
 
 # The cells a run with --stride never leaves out: the shapes and the
 # changes that each of the places of #2938 was open for, for the kinds
-# that are or hold an object declared `nocopy`.
+# that are or hold an object declared `nocopy`, and what a parameter of
+# the interface type was open for (#3066).
 ALWAYS_SHAPES = ('shape_columns_changed_', 'shape_heap_binding_changed_', 'shape_box_freed_',
                  'shape_bounded_changed_')
 ALWAYS_PLACES = ('columns', 'rows_beside_columns', 'unwrap_field', 'unwrap_element',
@@ -896,6 +928,9 @@ def always(name):
     return (any(name == f'place_{kind}_{place}_{change}'
                 for kind in ALWAYS_KINDS for place in ALWAYS_PLACES
                 for change in ('field', 'replace')) or
+            any(name == f'place_{kind}_{place}_{change}'
+                for kind in ('list', 'box') for place in GIVEN_INTERFACE
+                for change in ('method', 'by_name')) or
             any(name == f'var_{kind}_{via}_{place}_replace'
                 for kind in ('nocopy_string', 'holder_string') for via in VIAS
                 for place in ('global', 'columns', 'rows_beside_columns')))
