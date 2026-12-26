@@ -457,6 +457,15 @@ struct IronLIR_Instr {
              * owns a list, a table or a `Box`). False on every other
              * call. */
             bool            converted;
+            /* On a `$lent_guard` (#3106): the operand is the variable of a
+             * `for` loop or a part of it in its bytes, so a value that is
+             * lent where it lies (an object declared `nocopy`) is lent as
+             * the loop's copy, and what a copy records is recorded where
+             * the element is. False on every other call. */
+            bool            of_loop_copy;
+            /* With `of_loop_copy`: only that record is made, and releasing
+             * the object where the element is stops nothing. */
+            bool            records_only;
             /* The receiver is a `shared` handle to an interface value (an
              * Iron_I * in C) and the callee, the interface's dispatcher,
              * takes the value: the emitter passes `(*args[0])` (#1202). */

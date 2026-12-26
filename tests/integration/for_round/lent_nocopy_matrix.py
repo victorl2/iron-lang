@@ -29,9 +29,17 @@ otherwise.
           (`conv`), the object itself given to one (`self`); `each` and
           `eachpart` (and `eachnumber`, of an object that owns nothing)
           are `direct` and `part` in the function of a
-          `forEach`, whose call is itself lent the element
-  cont    a growable list (as the measure: only with `none`), an array of
-          fixed size, a bounded vector
+          `forEach`, whose call is itself lent the element.
+          Given to a parameter of its own type, or the receiver of a method
+          that does not change it, which are lent it where it lies (#3106):
+          the object in a field (`field`; `fieldnumber`, one that owns
+          nothing; `fieldrecv`, the receiver; `fieldcallee`, the callee
+          changes it itself; `fieldvec`, in an array in a field; `eachfield`,
+          in the function of a `forEach`), and the element itself (`bare`,
+          `barerecv`, `barecallee`, and `eachbare`, where the function of
+          the `forEach` hands on what it was lent)
+  cont    a growable list, one kept in columns (`rows`, for a few kinds),
+          an array of fixed size, a bounded vector
   loc     where it is: a field of a global (`global`), of `self`, behind a
           `shared` handle, in an element of a growable list (`elem`) or of
           one kept in columns (`column`, for three kinds), a
@@ -44,7 +52,8 @@ otherwise.
   target  what the callee's function value changes: the element the callee
           was given (`own`), the other one (`other`), what is in the place
           of the element after it was replaced (`new`); `release` replaces
-          the element itself under the call
+          the element itself under the call, and `renew` (where that runs)
+          then changes what came in its place
 
   lent_nocopy_matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]
                         [--stride N] [--valgrind] [--expect-stale]
@@ -68,6 +77,10 @@ CONN = '''nocopy object Conn {
     init(i: Int) { self.name = "connection number {i} long enough for the heap" }
     func shut() { self.name = "closed {self.name}" }
     readonly func text() -> String { return self.name }
+    readonly func ask(f: func() -> Void) -> String {
+        f()
+        return self.name
+    }
 '''
 NUMBER = '''nocopy object Conn {
     var id: Int
@@ -209,24 +222,57 @@ func ost(e: H?) -> String {
 KINDS['each'] = KINDS['direct']
 KINDS['eachpart'] = KINDS['part']
 KINDS['eachnumber'] = KINDS['direct']
+KINDS['field'] = (H, 'H', 'Conn', 'x.c', 'p.text()') + KINDS['direct'][5:]
+for name in ('fieldnumber', 'fieldrecv', 'fieldcallee', 'eachfield'):
+    KINDS[name] = KINDS['field']
+KINDS['fieldvec'] = KINDS['vec'][:2] + ('Conn', 'x.cs[1]', 'p.text()') + KINDS['vec'][5:]
+KINDS['bare'] = ('''nocopy object H {
+    var n: Int
+    var name: String
+    init(i: Int) {
+        self.n = i
+        self.name = "connection number {i} long enough for the heap"
+    }
+    func shut() { self.name = "closed {self.name}" }
+    readonly func text() -> String { return self.name }
+    readonly func ask(f: func() -> Void) -> String {
+        f()
+        return self.name
+    }
+}
+''', 'H', 'H', 'x', 'p.text()', '{at}.shut()', '{at}.text()', None)
+for name in ('barerecv', 'barecallee', 'eachbare'):
+    KINDS[name] = KINDS['bare']
 OPTIONAL = ('optel', 'optpart')
-STAGES = ('each', 'eachpart', 'eachnumber')
-CONTS = ('list', 'array', 'bvec')
+STAGES = ('each', 'eachpart', 'eachnumber', 'eachfield', 'eachbare')
+OWN_TYPE = ('field', 'fieldnumber', 'fieldrecv', 'fieldcallee', 'fieldvec', 'eachfield', 'bare', 'barerecv',
+            'barecallee', 'eachbare')
+CONTS = ('list', 'rows', 'array', 'bvec')
+
+
+def outlives(kind, cont):
+    """Whether the callee goes on with the object the loop keeps when the
+    element is replaced under the call: where nothing guarded its release
+    before the call recorded it (#3106)."""
+    return (kind in ('fieldrecv', 'barerecv', 'fieldnumber') or
+            (kind in ('fieldcallee', 'barecallee') and cont in ('array', 'bvec')))
+
+
 LOCS = ('global', 'self', 'shared', 'elem', 'column', 'param', 'inlist', 'inarray')
 BEFORES = ('none', 'reverse', 'insert', 'remove', 'grow', 'replace', 'object')
-TARGETS = ('own', 'other', 'new', 'release')
+TARGETS = ('own', 'other', 'new', 'release', 'renew')
 
 
 def program(kind, cont, loc, before, target):
     decl, ety, pty, lent, rd, change, truth, swap = KINDS[kind]
     optel = kind in OPTIONAL
     ty = ety + '?' if optel else ety
-    cty = {'list': f'[{ty}]', 'array': f'[{ty}; 2]', 'bvec': f'[{ty}; <= 4]'}[cont]
+    cty = {'list': f'[{ty}]', 'rows': f'[{ty}, layout: soa]', 'array': f'[{ty}; 2]', 'bvec': f'[{ty}; <= 4]'}[cont]
     # where main finds the array, and where the loop does
     there = {'shared': 'g.inner.xs', 'elem': 'gs[0].xs', 'column': 'gs[0].xs', 'inlist': 'gs[0].xs',
              'inarray': 'g.boxes[0].xs'}.get(loc, 'g.xs')
     here = {'self': 'self.xs', 'param': 'xs', 'inlist': 'o.xs', 'inarray': 'o.xs'}.get(loc, there)
-    conn = NUMBER if kind in ('number', 'eachnumber') else CONN + ('    drop { drops = drops + 1 }\n' if kind == 'drop' else '') + '}\n'
+    conn = NUMBER if kind in ('number', 'eachnumber', 'fieldnumber') else CONN + ('    drop { drops = drops + 1 }\n' if kind == 'drop' else '') + '}\n'
 
     def at_id(name, params, ret, body, other):
         """A function that finds the element with the number `id`."""
@@ -256,17 +302,24 @@ def program(kind, cont, loc, before, target):
 '''
     first = 'before(x.n)' if first else ''
     act = {'own': 'chg(id)', 'other': 'chg(3 - id)',
-           'new': 'chg(50 + id)' if before == 'replace' else 'chg(id)', 'release': 'put(id)'}[target]
+           'new': 'chg(50 + id)' if before == 'replace' else 'chg(id)', 'release': 'put(id)',
+           'renew': 'put(id)\n            chg(50 + id)'}[target]
     # A removed element leaves one: only the round of the second one runs
     # the change and the call.
     when = 'x.n == 2' if before == 'remove' else 'x.n == 1'
+    gone = target in ('release', 'renew') and outlives(kind, cont)
+    call = f'use({lent}, func() {{ {act} }})'
+    if kind.endswith('recv'):
+        call = f'{lent}.ask(func() {{ {act} }})'
+    if kind.endswith('callee'):
+        call = f'use({lent}, id)'
     inner = f'''if {when} {{
                 {first}
                 val id = x.n
-                val got = use({lent}, func() {{ {act} }})
-                println("R {{got}} T {{{'was' if before in ('replace', 'object') else 'truth(id)'}}}")
+                val got = {call}
+                println("R {{got}} T {{{'was' if before in ('replace', 'object') or gone else 'truth(id)'}}}")
             }}'''
-    if before in ('replace', 'object'):
+    if before in ('replace', 'object') or gone:
         inner = inner.replace('                val id', '                val was = truth0\n                val id')
         inner = inner.replace(f'                {first}', f'                val truth0 = truth(x.n)\n                {first}', 1)
     if optel:
@@ -304,8 +357,8 @@ object G {{
 }}
 var g = G()
 var gs: [Holder{', layout: soa' if loc == 'column' else ''}] = [Holder(0), Holder(20)]
-{helpers}func use(p: {pty}, f: func() -> Void) -> String {{
-    f()
+{helpers}func use(p: {pty}, {'id: Int' if kind.endswith('callee') else 'f: func() -> Void'}) -> String {{
+    {act if kind.endswith('callee') else 'f()'}
     return {rd}
 }}
 {f"func runp(var xs: {cty}) {{{chr(10)}{loop}}}{chr(10)}" if loc == 'param' else ''}func main() {{
@@ -321,6 +374,8 @@ def expected(kind, cont, loc, before, target):
         return 'guarded'        # the round keeps an object with a `drop` block (#2398)
     if kind == 'drop' and before == 'remove' and loc in ('inlist', 'inarray'):
         return 'removed'        # and here it does not let it leave the vector
+    if kind == 'eachbare' and cont == 'list' and target == 'own':
+        return 'ok'             # the function is lent the element, and so is the callee: both see it
     if kind in STAGES and loc == 'column' and before == 'grow':
         return 'pin'            # nor does a list in columns grow while its row is lent
     if kind == 'eachnumber' and cont != 'list':
@@ -329,8 +384,8 @@ def expected(kind, cont, loc, before, target):
         return 'removed'        # nothing leaves the vector under a stage (#2390)
     if kind in STAGES and before in ('replace', 'object'):
         return 'stop'           # the function of the stage is lent the element
-    if target == 'release':
-        return 'stop'
+    if target in ('release', 'renew'):
+        return 'ok' if outlives(kind, cont) else 'stop'
     if target == 'own':
         return 'ok' if before in ('replace', 'object') else 'stop'
     return 'ok'
@@ -339,8 +394,12 @@ def expected(kind, cont, loc, before, target):
 def combos():
     for c in itertools.product(KINDS, CONTS, LOCS, BEFORES, TARGETS):
         kind, cont, loc, before, target = c
-        if cont == 'list' and before != 'none':
-            continue        # the loop pins the list
+        if cont == 'list' and before != 'none' and kind in STAGES:
+            continue        # what a stage over a list lends is the element
+        if cont == 'rows' and kind not in ('direct', 'part', 'field', 'fieldrecv', 'bare'):
+            continue
+        if cont == 'rows' and loc == 'column':
+            continue
         if before in ('insert', 'remove') and cont != 'bvec':
             continue
         if loc == 'column' and kind not in ('direct', 'part', 'eachpart'):
@@ -348,6 +407,8 @@ def combos():
         if before == 'grow' and loc not in ('elem', 'column'):
             continue
         if before == 'object' and (KINDS[kind][7] is None):
+            continue
+        if target == 'renew' and (before != 'none' or not outlives(kind, cont)):
             continue
         if target == 'new' and before not in ('replace', 'object'):
             continue

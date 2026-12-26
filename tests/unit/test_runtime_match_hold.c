@@ -1298,6 +1298,32 @@ void test_track_follows_the_columns_of_a_list(void) {
     free(b);
 }
 
+/* A round of a loop over a list in columns notes each member of its row
+ * where its column has it (#3106): what is taken on the variable, of the
+ * whole value too, goes to the members, and not to what lies behind the
+ * first one. */
+void test_track_of_a_row_in_columns(void) {
+    Val *cols = malloc(4 * sizeof(Val)), var = { 2, 2 };
+    memset(cols, 0, 4 * sizeof(Val));
+    char *base = (char *)cols, *first = base, *second = base + 2 * sizeof(Val);
+    size_t half = sizeof(Val) / 2;
+    int round = 0, call = 0;
+    iron_lent_track_row(&round, first, half, 0, cols);
+    iron_lent_track_row(&round, second, half, half, cols);
+    iron_lent_copy_guard(&call, &var, sizeof var);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(first, half));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(second, half));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(first + half, half));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&var, sizeof var));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(first, half));
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
+    free(cols);
+}
+
 void test_span_guard_out_of_order_and_empty(void) {
     Val buf[4] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 } };
     int span = 0, round = 0;
@@ -1423,6 +1449,7 @@ int main(void) {
     RUN_TEST(test_track_of_an_array_in_an_outer_variable);
     RUN_TEST(test_track_ends_with_its_block);
     RUN_TEST(test_track_follows_the_columns_of_a_list);
+    RUN_TEST(test_track_of_a_row_in_columns);
     RUN_TEST(test_span_guard_out_of_order_and_empty);
     RUN_TEST(test_span_guard_lets_go_what_the_loop_holds);
     RUN_TEST(test_many_holds);

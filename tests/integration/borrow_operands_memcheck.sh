@@ -161,6 +161,13 @@
 #       size, by a stage over one, as the variable of a loop over a bounded
 #       vector whose elements moved before the call, and as a narrowed
 #       variable of a loop over a list of optional elements.
+#       changed_loop_variable_nocopy_field, _nocopy_receiver,
+#       changed_array_loop_variable_nocopy_itself,
+#       changed_bounded_vector_nocopy_by_callee (#3106): the object itself,
+#       out of the variable of a loop, given to a parameter of its own type
+#       or the receiver of a method. changed_reversed_list_loop_variable: a
+#       list reversed under its loop before the call.
+#       kept_loop_variable_nocopy_elsewhere: what goes on running there.
 #       kept_interface_nocopy_match_subject: an arm of a type match
 #       that changes its subject where it is kept.
 #   operand_kept/stopped_lent_beside_receiver.iron,
@@ -598,7 +605,7 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
     done
     changed=$((changed + 1))
 done
-[ "${changed}" -ge 58 ] || fail "only ${changed} changed fixtures found"
+[ "${changed}" -ge 63 ] || fail "only ${changed} changed fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"

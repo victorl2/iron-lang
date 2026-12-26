@@ -634,6 +634,7 @@ void   iron_lent_copy_guard(const void *key, const void *addr, size_t size);
  * that replaces a value which holds such an object asks whether recorded
  * bytes of one lie in its target (IRON_LENT_REPLACE_CHECK, #2420). */
 void   iron_lent_copy_guard_object(const void *key, const void *addr, size_t size);
+void   iron_lent_copy_ends_replaced(const void *key);
 bool   iron_lent_copy_replaced(const void *place, size_t size);
 #define IRON_LENT_REPLACE_CHECK(place, size)                                        \
     do {                                                                            \
@@ -821,6 +822,8 @@ void   iron_lent_guard_span_next(const void *span, size_t index, const void *key
  * IRON_LENT_UNGUARD. */
 void   iron_lent_track_span(const void *span, const void *addr, size_t size, size_t count,
                             const void *home);
+void   iron_lent_track_row(const void *key, const void *addr, size_t size, size_t off,
+                           const void *home);
 void   iron_lent_track_part(const void *span, const void *addr, size_t size, size_t count,
                             const void *base, const void *round);
 void   iron_lent_track_next(const void *span, size_t index, const void *key);

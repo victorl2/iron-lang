@@ -1,0 +1,60 @@
+-- What goes on running when a call is lent an object declared `nocopy` out
+-- of the variable of a loop (#3106): another element changed, the element
+-- replaced or moved before the call and what is in its place changed, a
+-- change after the call, an object behind a list in the element, which is
+-- one object for both, and the element a `forEach` over a list lends.
+-- (The checked modes reject the changes under the loops.)
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+object Rack {
+    var cs: [Conn]
+    init(i: Int) { self.cs = [Conn(i), Conn(i + 1)] }
+}
+var hosts: [Host] = [Host(1), Host(2)]
+var pair: [Conn; 2] = [Conn(3), Conn(4)]
+var conns: [Conn] = [Conn(5), Conn(6)]
+var racks: [Rack] = [Rack(7)]
+func use(c: Conn, f: func() -> Void) -> String {
+    f()
+    return "{c.open} {c.name}"
+}
+func renew() { hosts[0] = Host(9) }
+func main() {
+    for h in hosts {
+        println(use(h.c, func() { hosts[1].c.close() }))
+        renew()
+        println(use(h.c, func() { hosts[0].c.close() }))
+        break
+    }
+    hosts = [Host(1), Host(2)]
+    for h in hosts {
+        hosts.reverse()
+        println(use(h.c, func() { hosts[0].c.close() }))
+        hosts[1].c.close()
+        println("{hosts[1].c.open}")
+        break
+    }
+    for c in pair {
+        println(use(c, func() { pair[1].close() }))
+        break
+    }
+    for r in racks {
+        println(use(r.cs[0], func() { racks[0].cs[0].close() }))
+    }
+    conns.forEach(func(c: Conn) { println(use(c, func() { conns[0].close() })) })
+}

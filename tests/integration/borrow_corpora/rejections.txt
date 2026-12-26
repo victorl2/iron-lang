@@ -570,6 +570,7 @@ tests/integration/type_match_lent/default_for_defer.iron | E0377 | correct-rejec
 tests/integration/type_match_lent/default_param_lambda_kinds.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_drop_part_string_reasons.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_drop_part_string_ways.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_loop_variable_nocopy_elsewhere.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_part_string_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_part_string_tuple.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_value_receiver_behind_handle.iron | E0377 | correct-rejection

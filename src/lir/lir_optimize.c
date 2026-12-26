@@ -8504,8 +8504,10 @@ static void prune_iter_pins(IronLIR_Module *module) {
                     /* The guard of an object converted to an interface
                      * at the call (#2572): the callee reads a copy of the
                      * bytes the guard names, so any write of the place
-                     * they were read from keeps it. */
-                    if (pin->call.converted) {
+                     * they were read from keeps it. So does a write of the
+                     * element for a call that is lent the copy a loop has
+                     * of it (#3106). */
+                    if (pin->call.converted || pin->call.of_loop_copy) {
                         by_copy = true;
                         copy_root = lent_place_root(fn, pin->call.args[0]);
                         if (!writes) writes = iron_lir_shared_write_compute(module);
@@ -9479,7 +9481,16 @@ static bool round_made_function_changes_nothing(IronLIR_Module *module, IronLIR_
 static bool loop_guard_skip(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2) return false;
     const char *n = call_callee_name(fn, in);
-    return n && (strcmp(n, "$loop_guard_skip") == 0 || strcmp(n, "$loop_guard_track_next") == 0);
+    return n && (strcmp(n, "$loop_guard_skip") == 0 || strcmp(n, "$loop_guard_track_next") == 0 ||
+                 strcmp(n, "$loop_guard_track_at") == 0);
+}
+
+/* `$loop_guard_track_at(list, index, key)`, the note a round of a loop over
+ * a growable list takes of its element (#3106): it goes with the keep of
+ * the round, and `list` is no slot of a loop. */
+static bool loop_track_at(IronLIR_Func *fn, IronLIR_Instr *in) {
+    const char *n = in->kind == IRON_LIR_CALL && !in->call.func_decl ? call_callee_name(fn, in) : NULL;
+    return n && strcmp(n, "$loop_guard_track_at") == 0;
 }
 
 /* A call that reads where the element of a round is, the slot in its third
@@ -9512,7 +9523,7 @@ static void loop_tracks_unread(IronLIR_Func *fn, LoopTrackEntry *tracks, RoundDe
                     if (strcmp(call_callee_name(fn, in), "$lent_guard") == 0 ||
                         hmgeti(read, in->call.args[1]) >= 0)
                         of = in->call.args[2];
-                } else if (loop_guard_skip(fn, in) && in->call.arg_count == 3 &&
+                } else if (loop_guard_skip(fn, in) && !loop_track_at(fn, in) && in->call.arg_count == 3 &&
                            hmgeti(read, in->call.args[2]) >= 0) {
                     of = in->call.args[0];
                 }
@@ -9747,7 +9758,9 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                     if (in->kind == IRON_LIR_CALL && in->call.hold_key_round > 0 &&
                         hmgeti(dead, in->call.hold_key_round) >= 0)
                         in->call.hold_key_round = 0;
-                    if (loop_guard_skip(fn, in)) {
+                    if (loop_track_at(fn, in)) {
+                        if (hmgeti(unmade, in->call.args[2]) >= 0) continue;
+                    } else if (loop_guard_skip(fn, in)) {
                         /* `$loop_guard_skip(span, index[, key])`: without
                          * the guard of the loop there is nothing to take
                          * an element out of; without the guard of the
