@@ -1,0 +1,79 @@
+-- #2784: the payload `return match f() { Some(y) -> y }` gives moves to the
+-- caller, as the value of a bound match does: each drop block runs once.
+nocopy object Tok {
+    val id: Int
+    drop { println("drop {self.id}") }
+}
+object Wrap {
+    val t: Tok
+    val n: Int
+}
+enum Slot { Empty, Full([Tok]) }
+
+func tok(n: Int) -> Result[Tok, String] {
+    if n > 0 { return Result.Ok(Tok(n)) }
+    return Result.Err("no token {n}")
+}
+func wrap(n: Int) -> Result[Wrap, String] {
+    if n > 0 { return Result.Ok(Wrap(Tok(n), n)) }
+    return Result.Err("no wrap {n}")
+}
+func slot(n: Int) -> Result[Slot, String] {
+    var xs: [Tok] = []
+    xs.push(Tok(n))
+    return Result.Ok(Slot.Full(xs.take()))
+}
+func names(n: Int) -> Result[[String], String] {
+    return Result.Ok(["name {n}", "a second name, long enough for the heap {n}"])
+}
+
+func tok_or(n: Int) -> Tok {
+    return match tok(n) {
+        Result.Ok(t) -> t
+        Result.Err(e) -> Tok(100)
+    }
+}
+func wrap_or(n: Int) -> Wrap {
+    val held = Tok(200 + n)
+    defer { println("deferred {held.id}") }
+    return match wrap(n) {
+        Result.Ok(w) -> {
+            println("arm {w.n}")
+            w
+        }
+        Result.Err(e) -> Wrap(Tok(101), 0)
+    }
+}
+func wrap_maybe(n: Int) -> Wrap? {
+    return match wrap(n) {
+        Result.Ok(w) -> w
+        Result.Err(e) -> null
+    }
+}
+func slot_of(n: Int) -> Slot {
+    return match slot(n) {
+        Result.Ok(s) -> s
+        Result.Err(e) -> Slot.Empty
+    }
+}
+func names_of(n: Int) -> [String] {
+    return match names(n) {
+        Result.Ok(xs) -> xs
+        Result.Err(e) -> []
+    }
+}
+
+func main() {
+    val a = tok_or(1)
+    val b = tok_or(0)
+    println("tokens {a.id} {b.id}")
+    val c = wrap_or(2)
+    val d = wrap_or(0)
+    println("wraps {c.n} {d.n}")
+    val e = wrap_maybe(3)
+    val f = wrap_maybe(0)
+    println("optional {e != null} {f != null}")
+    val s = slot_of(4)
+    val xs = names_of(5)
+    println("names {xs.len()} {xs[1]}")
+}
