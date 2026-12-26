@@ -10148,10 +10148,14 @@ elements are, and the note follows them:
 
 A plain read of the variable in the round is not concerned: it reads the
 element as it was when the loop started, and that is the question of #3043.
+Not followed: an element handed out by value and stored again (#3104). Not
+noted: the variable of a loop over a view (#3105), and an object declared
+`nocopy` that is itself lent out of the variable (`use(x.c)`, #3106).
 The narrowed variable of a loop over a list of optional elements (`[H?]`,
 after `if h != null`) had the same fault for another reason, its place was
 the variable; `narrowed_element_place` names the element for the guard.
 Fixtures: `operand_kept/changed_array_*`,
+`kept_stage_array_nocopy_number`,
 `changed_bounded_vector_loop_variable_moved`,
 `changed_optional_element_loop_variable`,
 `kept_lent_array_loop_variable_gone`,
