@@ -1766,7 +1766,8 @@ static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
         if (!c || c->reported) continue;
         if (f->ctx->live) {
             f->ctx->live->live(f->ctx->live->ctx, c->site, p->origin, p->part,
-                               c->site == f->holder, p->lent_to != NULL, p->past);
+                               c->site == f->holder, p->lent_to != NULL, p->past,
+                               f->holder != NULL && !p->lent_to);
             continue;
         }
         char msg[320];

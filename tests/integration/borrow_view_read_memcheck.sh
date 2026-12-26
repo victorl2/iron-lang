@@ -39,6 +39,9 @@
 #       list of a value the function was given by value (#2966).
 #   compile_fail/view_payload_*.iron   the same for a view of the payload of
 #       a `match` that is kept past the arm (#3089).
+#   compile_fail/view_given_twice_*.iron   the same for a call that gives
+#       one place, as it is written, for the name the function has the view
+#       under and for the one it makes the change under (#3001).
 #   borrow_accept/view_read_near_misses.iron, view_route_near_misses.iron,
 #   view_handle_near_misses.iron, view_handle_other_places.iron
 #       accepted in the three modes; each prints its expected output and
@@ -261,6 +264,7 @@ done
 # (#2821).
 global=0
 for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view_shared_local_*.iron \
+         "${TESTS}"/compile_fail/view_given_twice_*.iron \
          "${TESTS}"/compile_fail/view_element_held_*.iron "${TESTS}"/compile_fail/view_lent_*.iron \
          "${TESTS}"/compile_fail/view_payload_*.iron; do
     name="$(basename "${f}" .iron)"

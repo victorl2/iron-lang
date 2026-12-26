@@ -6613,6 +6613,14 @@ round it was taken in (the round keeps the element, or the program stops
 at the change), and a view of a `val`, which nothing changes; on every build a change of it is followed where the
 call shows it (a `var` argument, a writable view that is given).
 
+The call that makes two names one place because it is written with one place
+twice is an error on every build, whatever the view is of: `run(w.c, w.c)`,
+`run(cs[i], cs[i])`, `c.join(c)`, or `stock(c, c.items)` with a part of the
+other argument, where the function reads a view it took under one name after
+a change it made under the other. Give one of them a `copy()`. Two elements
+that may be one (`run(cs[i], cs[j])`) are held this way where borrow checking
+is on.
+
 A function value whose function the code does not show (one read from a
 `var`, a field, a list or a global, a parameter, the result of a call) may
 change anything it can reach, and a function that is called through one
