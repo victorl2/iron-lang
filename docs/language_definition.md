@@ -978,7 +978,11 @@ an interface run the lambda they are given, so a change the lambda makes
 to the source of a view it reads afterwards is `E0370` as in the
 function around it. A lambda cannot assign a view to a view variable of the
 function around it, nor give that variable to a `var` parameter
-(`E0369`). The view a function takes of its parameter is a view of the
+(`E0369`), and neither can the block of a task (`spawn`): an object, an
+array of fixed size or a parameter that the task captures is a copy that
+goes with the task, and a view of a part of it would go with it too. Take
+the view after the `await`, or keep positions or a copy in the variable.
+The view a function takes of its parameter is a view of the
 caller's argument whatever the type of the parameter. The bytes of a
 String of 23 bytes or less, the elements of an array of fixed size and
 those of a bounded vector lie in the value itself, so a function that

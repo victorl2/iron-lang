@@ -1,0 +1,59 @@
+-- Beside reject_task.iron (#3014): a task assigns view variables of its
+-- own, and the view the function wants is taken after the `await`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    val tag: String
+    val items: [String]
+}
+func row(i: Int) -> Row { return Row(name(i), [name(i + 1), name(i + 2)]) }
+func put(l: [String], var out: View[String]) { out = l.view() }
+func run(f: func() -> Void) { f() }
+
+func own_variable() {
+    val t = row(1)
+    val h = spawn("own") {
+        val u = row(4)
+        var keep = u.items.view()
+        println("{keep[0]}")
+        keep = t.items.view()
+        println("{keep[1]}")
+        put(u.items, keep)
+        println("{keep[1]}")
+    }
+    await h
+}
+
+func own_variable_of_lambda_in_task() {
+    val t = row(1)
+    val h = spawn("lambda") {
+        run(func() {
+            val u = row(7)
+            var keep = u.items.view()
+            println("{keep[0]}")
+            keep = t.items.view()
+            println("{keep[0]}")
+        })
+    }
+    await h
+}
+
+func taken_after_await() {
+    val t = row(1)
+    val other = [name(9)]
+    var keep = other.view()
+    var found = 0
+    val h = spawn("search") {
+        for i in range(t.items.len()) {
+            if t.items[i] == name(3) { found = i }
+        }
+    }
+    await h
+    keep = t.items.view().slice(found, t.items.len())
+    println("{keep[0]} {keep.len()}")
+}
+
+func main() {
+    own_variable()
+    own_variable_of_lambda_in_task()
+    taken_after_await()
+}
