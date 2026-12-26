@@ -2,7 +2,7 @@
 <!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Types reference**
 >
-> Field order matches raylib's C structs. Pointer-bearing fields such as `Image._data`, `Font._recs`, and `Font._glyphs` carry a leading underscore and are opaque from Iron — load and unload them through the binding and do not dereference them directly.
+> Field order matches raylib's C structs. Pointer-bearing fields such as `Image._data`, `Font._recs`, and `Font._glyphs` carry a leading underscore and are opaque from Iron — load and unload them through the binding and do not dereference them directly.<!-- unreleased --> A resource ends with a private `_held`, the number the binding gave it: a method called on a resource that was unloaded stops the program, and `is_valid()` is `false` for it.<!-- /unreleased -->
 
 ## Math types {#math}
 

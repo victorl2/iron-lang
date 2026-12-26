@@ -638,6 +638,8 @@ Use after unload: the handle types are `nocopy` and their `unload()` consumes th
 
 Trace log: raylib reports every failure above through `TraceLog`. In this binding no callback is installed, so each message is formatted into a 256 byte buffer and printed to standard output with a `WARNING: ` prefix; the default threshold is `INFO`. Iron exposes only `Window.set_trace_log_level(level)`; `SetTraceLogCallback` is not bound and the shim never reads a message back. With the level set to `TraceLogLevel.NONE` a failed load leaves no trace at all.
 
+A use after unload stops the program in a build without the checker as well (#3118): the shims keep a table of the resources that are loaded, and `is_valid()` is false for one that was unloaded.
+
 ### ml (`src/stdlib/ml.iron`, `ml_autograd.iron`, `ml_data.iron`, `ml_nn.iron`, `ml_optim.iron`, `ml_serialize.iron`, `ml_ops.iron`)
 
 Fallible operations: 3384. Follow the rule: 24. Do not: 3360.
