@@ -2540,8 +2540,8 @@ static IronLIR_Instr *emit_lent_unguard_columns(EmitCtx *ctx, IronLIR_Func *fn, 
         IronLIR_Block *blk = fn->blocks[bi];
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
-            if (!in || in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 2 ||
-                in->call.args[1] != key)
+            if (!in || in->kind != IRON_LIR_CALL || in->call.func_decl ||
+                (in->call.arg_count != 2 && in->call.arg_count != 3) || in->call.args[1] != key)
                 continue;
             IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
             if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
@@ -3898,6 +3898,114 @@ static IronLIR_Instr *emit_loop_guard_of(IronLIR_Func *fn, IronLIR_ValueId slot)
             }
         }
     return NULL;
+}
+
+/* Whether a call that is lent the variable of a loop asks where the
+ * element is by `slot`, the slot of the loop or of its round
+ * (`$loop_guard_track`, #3042), through any number of loops. */
+static bool emit_track_read(IronLIR_Func *fn, IronLIR_ValueId slot, int depth) {
+    if (depth > 64) return true;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 3 ||
+                (in->call.args[0] != slot && in->call.args[2] != slot))
+                continue;
+            IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+            const char *n = ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
+            if (!n) continue;
+            if (in->call.args[2] == slot && strcmp(n, "$lent_guard") == 0) return true;
+            if (in->call.args[2] == slot && strcmp(n, "$loop_guard_track") == 0 &&
+                emit_track_read(fn, in->call.args[1], depth + 1))
+                return true;
+            if (in->call.args[0] == slot && strcmp(n, "$loop_guard_track_next") == 0 &&
+                emit_track_read(fn, in->call.args[2], depth + 1))
+                return true;
+        }
+    }
+    return false;
+}
+
+/* The type of the elements of the loop whose round has the slot `round`
+ * (`$loop_guard_track`), NULL when there is none. */
+static Iron_Type *emit_track_element_type(IronLIR_Func *fn, IronLIR_ValueId round) {
+    IronLIR_ValueId loop = IRON_LIR_VALUE_INVALID;
+    for (int pass = 0; pass < 2; pass++)
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2) continue;
+                if (pass == 0 ? in->call.arg_count != 3 || in->call.args[2] != round
+                              : in->call.args[1] != loop)
+                    continue;
+                IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+                const char *n = ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
+                if (!n || strcmp(n, pass == 0 ? "$loop_guard_track_next" : "$loop_guard_track") != 0) continue;
+                if (pass == 0) {
+                    loop = in->call.args[0];
+                    continue;
+                }
+                Iron_Type *at = emit_get_value_type(fn, in->call.args[0]);
+                return at && at->kind == IRON_TYPE_ARRAY ? at->array.elem : NULL;
+            }
+        }
+    return NULL;
+}
+
+/* The read of the variable of the loop whose round has the slot `round`
+ * that `v` is, or is a part of in its bytes (hir_to_lir.c,
+ * round_track_of). The variable may be read as the element of the loop's
+ * own copy of the array it is the bytes of, so it is found by its type:
+ * no value holds one of its own type in its bytes. */
+static IronLIR_ValueId emit_track_variable(IronLIR_Func *fn, IronLIR_ValueId v, IronLIR_ValueId round) {
+    Iron_Type *et = emit_track_element_type(fn, round);
+    for (int depth = 0; et && depth < 256; depth++) {
+        Iron_Type *vt = emit_get_value_type(fn, v);
+        if (vt && iron_type_equals(vt, et))
+            return emit_vid_is_storage_path(fn, v) ? v : IRON_LIR_VALUE_INVALID;
+        IronLIR_Instr *d = emit_def_instr(fn, v);
+        if (!d) break;
+        if (d->kind == IRON_LIR_GET_FIELD) v = d->field.object;
+        else if (d->kind == IRON_LIR_GET_INDEX) v = d->index.array;
+        else if (emit_is_optional_unwrap(fn, d)) v = d->cast.value;
+        else break;
+    }
+    return IRON_LIR_VALUE_INVALID;
+}
+
+/* The block of memory the place `v` lies in, as C: the buffer of the
+ * innermost list on the way to it, or the object behind the innermost
+ * handle; NULL for a place in a variable, and for one that is reached
+ * through an address, whose owner keeps it for the call. */
+static void emit_track_home(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, IronLIR_ValueId v) {
+    for (int depth = 0; depth < 256; depth++) {
+        IronLIR_Instr *d = emit_def_instr(fn, v);
+        if (!d) break;
+        IronLIR_ValueId below;
+        if (d->kind == IRON_LIR_GET_FIELD) below = d->field.object;
+        else if (d->kind == IRON_LIR_GET_INDEX) below = d->index.array;
+        else if (emit_is_optional_unwrap(fn, d)) below = d->cast.value;
+        else break;
+        Iron_Type *bt = emit_get_value_type(fn, below);
+        if (d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY && bt->array.size < 0 &&
+            !bt->array.is_bounded) {
+            iron_strbuf_appendf(sb, "(");
+            emit_expr_to_buf(sb, below, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(sb, ").items");
+            return;
+        }
+        if (d->kind == IRON_LIR_GET_FIELD &&
+            ((bt && bt->kind == IRON_TYPE_RC) || emit_val_is_any_fat_ptr(fn, below))) {
+            iron_strbuf_appendf(sb, "(");
+            emit_expr_to_buf(sb, below, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(sb, bt && bt->kind == IRON_TYPE_RC ? ")" : ").addr");
+            return;
+        }
+        v = below;
+    }
+    iron_strbuf_appendf(sb, "NULL");
 }
 
 /* The slot that names a round of a `for` loop (`$round_hold(element, key, variable)`,
@@ -9795,7 +9903,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_free(&walk);
                 break;
             }
-            if (gname && strcmp(gname, "$lent_guard") == 0 && instr->call.arg_count == 2) {
+            if (gname && strcmp(gname, "$lent_guard") == 0 &&
+                (instr->call.arg_count == 2 || instr->call.arg_count == 3)) {
                 /* The bytes a lent value was read from are guarded for the
                  * operation (#2390): a part of it that nothing keeps (an
                  * object with a `drop` block, a `nocopy` object, a lock, a
@@ -9986,6 +10095,25 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_appendf(sb, "}\n");
                     }
                     iron_strbuf_free(&walk);
+                }
+                /* The variable of a loop over an array of fixed size or a
+                 * bounded vector (#3042): what was taken on its bytes goes
+                 * to the element, where the array has it now. */
+                if (instr->call.arg_count == 3) {
+                    IronLIR_ValueId var = emit_track_variable(fn, instr->call.args[0], instr->call.args[2]);
+                    emit_indent(sb, ind);
+                    if (var == IRON_LIR_VALUE_INVALID) {
+                        iron_strbuf_appendf(sb, "#error \"lent guard of a round without its variable\"\n");
+                        break;
+                    }
+                    iron_strbuf_appendf(sb, "iron_lent_guard_to_round((const void *)");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", (const void *)");
+                    emit_receiver_addr(sb, fn, ctx, var, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s), (const void *)",
+                                        emit_type_to_c(emit_get_value_type(fn, var), ctx));
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
                 }
                 break;
             }
@@ -10372,6 +10500,62 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "IRON_LENT_UNGUARD(");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ");\n");
+                break;
+            }
+            if (gname && strncmp(gname, "$loop_guard_track", 17) == 0) {
+                /* Where the elements of such a loop are, for the calls
+                 * that are lent its variable (hir_to_lir.c,
+                 * loop_track_start, #3042). Nothing is written where no
+                 * such call is left. */
+                const char *what = gname + 17;
+                IronLIR_ValueId slot = what[0] == 0 ? instr->call.args[1] : instr->call.args[0];
+                if (strcmp(what, "_take") == 0 || !emit_track_read(fn, slot, 0)) break;
+                emit_indent(sb, ind);
+                if (strcmp(what, "_end") == 0) {
+                    iron_strbuf_appendf(sb, "IRON_LENT_UNGUARD(");
+                    emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
+                    break;
+                }
+                if (strcmp(what, "_next") == 0) {
+                    iron_strbuf_appendf(sb, "iron_lent_track_next((const void *)");
+                    emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", (size_t)(");
+                    emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, "), (const void *)");
+                    if (instr->call.arg_count == 3 && emit_track_read(fn, instr->call.args[2], 0))
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
+                    else
+                        iron_strbuf_appendf(sb, "NULL");
+                    iron_strbuf_appendf(sb, ");\n");
+                    break;
+                }
+                IronLIR_ValueId av = instr->call.args[0];
+                Iron_Type *lt = emit_get_value_type(fn, av);
+                IronLIR_ValueId var = instr->call.arg_count == 3 ? emit_track_variable(fn, av, instr->call.args[2])
+                                                                 : IRON_LIR_VALUE_INVALID;
+                if (!lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size < 0 ||
+                    (!emit_vid_is_storage_path(fn, av) && !emit_lent_param_part(fn, av)) ||
+                    (instr->call.arg_count == 3 && var == IRON_LIR_VALUE_INVALID)) {
+                    iron_strbuf_appendf(sb, "#error \"loop over an array without the place of its elements\"\n");
+                    break;
+                }
+                const char *ltc = emit_type_to_c(lt, ctx);
+                iron_strbuf_appendf(sb, "{ %s *_lg = (%s *)", ltc, ltc);
+                emit_receiver_addr(sb, fn, ctx, av, ctx->current_block_id);
+                iron_strbuf_appendf(sb, "; %s((const void *)",
+                                    instr->call.arg_count == 3 ? "iron_lent_track_part" : "iron_lent_track_span");
+                emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", (const void *)_lg->data, sizeof(_lg->data[0]), (size_t)_lg->len, "
+                                        "(const void *)");
+                if (instr->call.arg_count == 3) {
+                    emit_receiver_addr(sb, fn, ctx, var, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", (const void *)");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
+                } else {
+                    emit_track_home(sb, fn, ctx, av);
+                }
+                iron_strbuf_appendf(sb, "); }\n");
                 break;
             }
             if (gname && strncmp(gname, "$loop_guard", 11) == 0) {

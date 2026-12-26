@@ -792,6 +792,34 @@ void   iron_lent_guard_span_next(const void *span, size_t index, const void *key
             iron_lent_guard_span_next((const void *)(span), (size_t)(index),        \
                                       (const void *)(key));                         \
     } while (0)
+/* Where the elements of such a loop are now (#3042). The variable of the
+ * loop is read out of the copy, so its own bytes say nothing about what
+ * happens to the element: a call that is lent the variable by value is
+ * guarded, and an object declared `nocopy` in it is recorded, where the
+ * array has the element at that moment. `iron_lent_track_span` notes the
+ * `count` elements of `size` bytes at `addr` under `span`, a slot of the
+ * loop; `home` is the block the array lies in (the buffer of a list, the
+ * object behind a handle, the cell of a `Box`), NULL for a variable. The
+ * note guards nothing and stops nothing: it follows an element that moves
+ * (`reverse`, `insert`, `remove`, a list that grows), and what is replaced,
+ * released or handed out is no longer in it. iron_lent_track_part is the
+ * same for an array in the variable at `base` of an outer loop with the
+ * round `round`. A round takes its element over with iron_lent_track_next,
+ * and iron_lent_guard_to_round moves what `key` guards and records on the
+ * variable (`size` bytes at `var`) to the element. Both keys end with
+ * IRON_LENT_UNGUARD. */
+void   iron_lent_track_span(const void *span, const void *addr, size_t size, size_t count,
+                            const void *home);
+void   iron_lent_track_part(const void *span, const void *addr, size_t size, size_t count,
+                            const void *base, const void *round);
+void   iron_lent_track_next(const void *span, size_t index, const void *key);
+void   iron_lent_guard_to_round(const void *key, const void *var, size_t size, const void *round);
+void   iron_lent_home_gone(const void *home);
+#define IRON_LENT_HOME_GONE(home)                                                   \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_home_gone((const void *)(home));                              \
+    } while (0)
 void   iron_lent_unguard(const void *key);
 bool   iron_lent_guarded_in(const void *place, size_t size);
 bool   iron_lent_guarded_part(const void *place, size_t size);
