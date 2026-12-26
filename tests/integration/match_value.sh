@@ -17,6 +17,8 @@
 #                      whose arms give it or return (#2245): the payload of
 #                      a subject nothing else owns moves out, in a function
 #                      with another error type, a task body and a callback
+#   accept/returned_payload  `return match f() { Some(y) -> y }`: the
+#                      payload moves to the caller (#2784)
 #   accept/unset       the binding holds nothing until an arm has stored
 #                      its value: no destructor runs on it before, for an
 #                      enum, a tuple, an interface value and a binding a

@@ -352,6 +352,7 @@ static Iron_Node *make_arm_store(Ctx *c, const Target *t, Iron_Node *value) {
         r->kind  = IRON_NODE_RETURN;
         r->span  = value->span;
         r->value = value;
+        r->match_arm_value = true;
         return (Iron_Node *)r;
     }
     Iron_AssignStmt *as = ARENA_ALLOC(c->arena, Iron_AssignStmt);
