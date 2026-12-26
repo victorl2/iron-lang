@@ -7487,6 +7487,109 @@ static IronLIR_ValueId scope_place_root(IronLIR_Func *fn, IronLIR_ValueId v, int
     }
 }
 
+/* The one value the slot `slot` is ever given, or INVALID: it is assigned
+ * again, or used in a way that may assign it. */
+static IronLIR_ValueId slot_only_value(IronLIR_Func *fn, IronLIR_ValueId slot) {
+    IronLIR_ValueId stored = IRON_LIR_VALUE_INVALID;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind == IRON_LIR_LOAD && in->load.ptr == slot) continue;
+            if (in->kind == IRON_LIR_STORE && in->store.ptr == slot && in->store.value != slot) {
+                if (stored != IRON_LIR_VALUE_INVALID) return IRON_LIR_VALUE_INVALID;
+                stored = in->store.value;
+                continue;
+            }
+            IronLIR_Operands ops = iron_lir_operands(in);
+            IronLIR_ValueId o;
+            while (iron_lir_next_operand(&ops, &o))
+                if (o == slot) return IRON_LIR_VALUE_INVALID;
+        }
+    }
+    return stored;
+}
+
+IronLIR_ValueId iron_lir_view_inline_source(IronLIR_Func *fn, IronLIR_ValueId view, bool *sliced) {
+    IronLIR_ValueId source = IRON_LIR_VALUE_INVALID;
+    if (sliced) *sliced = false;
+    for (int depth = 0; depth < 16; depth++) {
+        IronLIR_Instr *d = view != IRON_LIR_VALUE_INVALID && view < (IronLIR_ValueId)arrlen(fn->value_table)
+                           ? fn->value_table[view] : NULL;
+        if (!d) return IRON_LIR_VALUE_INVALID;
+        if (d->kind == IRON_LIR_LOAD) {
+            /* `var v = xs.view_mut()`: the one value the variable is given. */
+            IronLIR_ValueId slot = d->load.ptr;
+            IronLIR_Instr *a = slot != IRON_LIR_VALUE_INVALID && slot < (IronLIR_ValueId)arrlen(fn->value_table)
+                               ? fn->value_table[slot] : NULL;
+            if (!a || a->kind != IRON_LIR_ALLOCA || a->alloca.global_name || a->alloca.is_boxed ||
+                a->alloca.reference_param)
+                return IRON_LIR_VALUE_INVALID;
+            view = slot_only_value(fn, slot);
+            continue;
+        }
+        if (d->kind != IRON_LIR_CALL || d->call.arg_count < 1) return IRON_LIR_VALUE_INVALID;
+        IronLIR_ValueId rv = d->call.func_ptr;
+        IronLIR_Instr *ref = rv != IRON_LIR_VALUE_INVALID && rv < (IronLIR_ValueId)arrlen(fn->value_table)
+                             ? fn->value_table[rv] : NULL;
+        const char *name = ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
+        if (!name) return IRON_LIR_VALUE_INVALID;
+        if (strcmp(name, "iron_view_as_read") == 0 || strcmp(name, "iron_view_slice") == 0) {
+            if (sliced && strcmp(name, "iron_view_slice") == 0) *sliced = true;
+            view = d->call.args[0];
+            continue;
+        }
+        if (strcmp(name, "iron_t_bvec_view") != 0) return IRON_LIR_VALUE_INVALID;
+        source = d->call.args[0];
+        break;
+    }
+    const Iron_Type *bt = gencheck_value_type(fn, source);
+    if (!bt || bt->kind != IRON_TYPE_ARRAY || (bt->array.size < 0 && !bt->array.is_bounded))
+        return IRON_LIR_VALUE_INVALID;
+    IronLIR_ValueId at = source;
+    for (int depth = 0; depth < 32 && at != IRON_LIR_VALUE_INVALID &&
+                        at < (IronLIR_ValueId)arrlen(fn->value_table); depth++) {
+        if (fn->is_mut_receiver_method && at == 1) return source;
+        IronLIR_Instr *d = fn->value_table[at];
+        if (!d) return IRON_LIR_VALUE_INVALID;
+        if (d->kind == IRON_LIR_LOAD) {
+            at = d->load.ptr;
+        } else if (d->kind == IRON_LIR_ALLOCA) {
+            const Iron_Type *t = d->alloca.alloc_type;
+            if (!t || (t->kind != IRON_TYPE_OBJECT && t->kind != IRON_TYPE_TUPLE &&
+                                   t->kind != IRON_TYPE_ARRAY))
+                return IRON_LIR_VALUE_INVALID;
+            if (t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && !t->array.is_bounded)
+                return IRON_LIR_VALUE_INVALID;
+            /* (The view a match arm has of its subject is no variable: a
+             * slot whose reference is a value of this function.) */
+            IronLIR_ValueId rp = d->alloca.reference_param;
+            if (rp && rp < (IronLIR_ValueId)arrlen(fn->value_table) && fn->value_table[rp])
+                return IRON_LIR_VALUE_INVALID;
+            return source;
+        } else if (d->kind == IRON_LIR_GET_FIELD) {
+            const Iron_Type *ot = gencheck_value_type(fn, d->field.object);
+            if (!(fn->is_mut_receiver_method && d->field.object == 1) &&
+                (!ot || (ot->kind != IRON_TYPE_OBJECT && ot->kind != IRON_TYPE_TUPLE)))
+                return IRON_LIR_VALUE_INVALID;
+            at = d->field.object;
+        } else if (d->kind == IRON_LIR_GET_INDEX) {
+            /* (An element of an outer array at an index the program
+             * computed is not looked for again by that index.) */
+            const Iron_Type *it = gencheck_value_type(fn, d->index.array);
+            IronLIR_ValueId iv = d->index.index;
+            if (!it || it->kind != IRON_TYPE_ARRAY || (it->array.size < 0 && !it->array.is_bounded) ||
+                iv == IRON_LIR_VALUE_INVALID || iv >= (IronLIR_ValueId)arrlen(fn->value_table) ||
+                !fn->value_table[iv] || fn->value_table[iv]->kind != IRON_LIR_CONST_INT)
+                return IRON_LIR_VALUE_INVALID;
+            at = d->index.array;
+        } else {
+            return IRON_LIR_VALUE_INVALID;
+        }
+    }
+    return IRON_LIR_VALUE_INVALID;
+}
+
 /* The scope of the local a place belongs to: its slot's, or for a `val`
  * (no slot) the scope that declared it; 0 when the place is no local's. */
 static int scope_of_place(IronLIR_Func *fn, IronLIR_ValueId v) {
@@ -7505,6 +7608,12 @@ static int scope_of_place(IronLIR_Func *fn, IronLIR_ValueId v) {
             v = d->field.object;
         } else if (d->kind == IRON_LIR_GET_INDEX) {
             Iron_Type *at = gencheck_value_type(fn, d->index.array);
+            if (at && at->kind == IRON_TYPE_VIEW) {
+                /* An element of an array of this function reached through a
+                 * view lives as long as the array does (#2998). */
+                IronLIR_ValueId src = iron_lir_view_inline_source(fn, d->index.array, NULL);
+                return src != IRON_LIR_VALUE_INVALID ? scope_of_place(fn, src) : 0;
+            }
             if (!at || at->kind != IRON_TYPE_ARRAY || (at->array.size < 0 && !at->array.is_bounded))
                 return 0;
             v = d->index.array;
@@ -7533,6 +7642,8 @@ static bool place_from_self(IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
     }
     if (d->kind == IRON_LIR_GET_INDEX) {
         Iron_Type *at = gencheck_value_type(fn, d->index.array);
+        if (at && at->kind == IRON_TYPE_VIEW)
+            return place_from_self(fn, iron_lir_view_inline_source(fn, d->index.array, NULL), depth + 1);
         if (!at || at->kind != IRON_TYPE_ARRAY || (at->array.size < 0 && !at->array.is_bounded))
             return false;
         return place_from_self(fn, d->index.array, depth + 1);

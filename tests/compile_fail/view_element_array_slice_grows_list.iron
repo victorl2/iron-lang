@@ -1,0 +1,15 @@
+-- #2999: the same for the bound of a slice of the array.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var fa: [String; 2]
+    init(i: Int) { self.fa = [name(i + 10), name(i + 10)] }
+}
+func grl(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    val v = ys.view()
+    for s in v[1].fa[0..grl(ys)] { println(s.upper()) }
+}

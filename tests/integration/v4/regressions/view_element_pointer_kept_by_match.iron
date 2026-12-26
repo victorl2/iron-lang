@@ -1,0 +1,23 @@
+-- @expect-panic: stale pointer dereference
+-- #2998: a `match` used as an argument is evaluated into a value of its
+-- own, so the pointer an arm gives has outlived the call that made it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+func two(p: *Holder, n: Int) { println(p.note.upper()) }
+func first(p: *Holder) -> *Holder { return p }
+func grl(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    val v = ys.view()
+    val k = ys.len() - 1
+    two(match k {
+        1 -> first(v[1])
+        else -> first(v[0])
+    }, grl(ys))
+}

@@ -5782,6 +5782,20 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_element_held_matrix PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_element_held_matrix (OK|SKIPPED)")
+        # What an element reached through a view is given by who uses it
+        # (#2998, #2999): a pointer that outlives its call stops the
+        # program, and an operand under a later one is kept, rejected or
+        # stopped, never read after it was freed. The view (a local, a
+        # slice, writable, with no name, and the list by its name) by what
+        # is reached by the use by the change. Built in the default mode
+        # and run under valgrind, one program in thirteen here; the whole
+        # matrix without --stride when what a call lends or keeps changes.
+        add_test(NAME test_view_element_unheld_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_element_unheld/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_element_unheld_matrix -j 4 --stride 13)
+        set_tests_properties(test_view_element_unheld_matrix PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "view_element_unheld_matrix (OK|SKIPPED)")
         # A view of something in a list of a value lent by value is E0377
         # on every build when the element is replaced under another name
         # (#2966): every shape of a view by every change, and the ways the

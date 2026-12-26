@@ -1755,6 +1755,12 @@ static bool inline_array_read_after(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *arr
         } else if (e->kind == IRON_HIR_EXPR_INDEX && e->index.array && e->index.array->type &&
                    (e->index.array->type->kind == IRON_TYPE_ARRAY ||
                     e->index.array->type->kind == IRON_TYPE_VIEW) && e->index.index) {
+            /* An element of a view with no name (`xs.view()[0].tags[f()]`):
+             * the view is made here, before the index runs, and what it
+             * names is read after (#2999). */
+            if (!any_list && e->index.array->type->kind == IRON_TYPE_VIEW &&
+                e->index.array->kind == IRON_HIR_EXPR_METHOD_CALL)
+                break;
             e = e->index.array;
         } else {
             return false;
@@ -1784,7 +1790,21 @@ static IronHIR_Expr *inline_array_place_after(HIR_to_LIR_Ctx *ctx, IronHIR_Expr 
         return iron_hir_expr_field_access(ctx->hir, inner, e->field_access.field, e->type, e->span);
     }
     /* An element: inline_array_read_after let nothing else through. */
-    IronHIR_Expr *inner = inline_array_place_after(ctx, e->index.array, depth + 1);
+    IronHIR_Expr *of = e->index.array;
+    IronHIR_Expr *inner;
+    if (of->kind == IRON_HIR_EXPR_METHOD_CALL && of->type && of->type->kind == IRON_TYPE_VIEW) {
+        /* A view with no name is a buffer and a length: a binding of its
+         * own names it. */
+        IronLIR_ValueId vv = lower_expr(ctx, of);
+        if (vv == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+            block_is_terminated(ctx->current_block))
+            return NULL;
+        IronHIR_VarId vid = iron_hir_alloc_var(ctx->hir, "__view_at", of->type, false);
+        hmput(ctx->val_binding_map, vid, vv);
+        inner = iron_hir_expr_ident(ctx->hir, vid, iron_hir_var_name(ctx->hir, vid), of->type, of->span);
+    } else {
+        inner = inline_array_place_after(ctx, of, depth + 1);
+    }
     if (!inner) return NULL;
     IronHIR_Expr *ix = e->index.index;
     if (ix->kind != IRON_HIR_EXPR_INT_LIT && !(ix = match_index_binding(ctx, ix))) return NULL;
@@ -2477,8 +2497,8 @@ static bool match_list_get(const IronHIR_Expr *e);
  * address is that of the pointee or of the element in the buffer the view
  * is of, whatever the place the handle, the pointer or the view was read
  * from holds afterwards: the read of the operand names it, and it is not
- * read again. Not an element of a view of interface values, which may be
- * kept in a column of its implementor. */
+ * read again. (A list of interface values, which keeps an element in a
+ * column of its implementor, has no view: E0220.) */
 static bool place_behind_value(const IronHIR_Expr *e) {
     for (int guard = 0; e && guard < 256; guard++) {
         if (e->kind == IRON_HIR_EXPR_DEREF) return true;
@@ -2496,8 +2516,7 @@ static bool place_behind_value(const IronHIR_Expr *e) {
         } else if (e->kind == IRON_HIR_EXPR_INDEX) {
             const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
             if (!at) return false;
-            if (at->kind == IRON_TYPE_VIEW)
-                return at->view.elem && at->view.elem->kind != IRON_TYPE_INTERFACE;
+            if (at->kind == IRON_TYPE_VIEW) return at->view.elem != NULL;
             if (at->kind != IRON_TYPE_ARRAY || (at->array.size < 0 && !at->array.is_bounded))
                 return false;
             e = e->index.array;
@@ -2607,6 +2626,21 @@ static bool operand_read_as_copy(const IronHIR_Expr *e) {
     return false;
 }
 
+/* Whether the place `e` lies in an element of a view: `v[0]`, `v[0].tag`,
+ * `v[i].rows[1]`, `v[i].items[0]`. A view names a buffer and no list, so
+ * the place cannot be found again once the list has left that buffer. */
+static bool place_in_view(const IronHIR_Expr *e) {
+    for (int depth = 0; e && depth < 64; depth++) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
+        else if (e->kind == IRON_HIR_EXPR_CAST) e = e->cast.value;
+        else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            e = e->index.array;
+            if (e && e->type && e->type->kind == IRON_TYPE_VIEW) return true;
+        } else return false;
+    }
+    return false;
+}
+
 /* How operand `e` is kept: by its type, and for a held place only where
  * the place has one address. An enum may be copied implicitly where an
  * interface value may not: one read from a place without one address, or
@@ -2638,12 +2672,19 @@ static HoldKind operand_hold_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
  * is lent where it lies everywhere else, and an interface value, whose
  * place is held, were not kept at all, and a method that changed the value
  * where the collection keeps it freed what the copy names. Not the round
- * of a loop and not the subject of a match, which ask operand_hold_kind. */
+ * of a loop and not the subject of a match, which ask operand_hold_kind.
+ *
+ * An interface value (or an optional one) read out of an element of a view
+ * is held by its place as well (#2999): the address it has in the buffer
+ * the view is of. A view names no list to pin, but the elements stay where
+ * they are for the operation: what moves or frees them under it is E0377
+ * on every build. */
 static HoldKind operand_keep_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     HoldKind kind = operand_hold_kind(ctx, e);
     Iron_Type *t = e ? e->type : NULL;
-    if (kind == HOLD_NONE && t && operand_read_as_copy(e) && type_needs_drop(t, ctx->program))
-        return HOLD_LENT;
+    if (kind != HOLD_NONE || !t || !type_needs_drop(t, ctx->program)) return kind;
+    if (operand_read_as_copy(e)) return HOLD_LENT;
+    if (hold_kind(ctx, t) == HOLD_PLACE && place_in_view(e)) return HOLD_PLACE;
     return kind;
 }
 

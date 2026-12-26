@@ -22,6 +22,9 @@
 #       that a call holds (#2821): a later argument, the callee, the
 #       caller that gives one object for the view and for the change, a
 #       method of the library that reads an array where it lies.
+#   compile_fail/view_element_array_*.iron   the same when the change runs
+#       in the index or a bound of a subscript of an array inside such an
+#       element (#2999).
 #   compile_fail/view_lent_*.iron   the same for a view of something in a
 #       list of a value the function was given by value (#2966).
 #   borrow_accept/view_read_near_misses.iron, view_route_near_misses.iron,
@@ -60,16 +63,18 @@
 #       element of a view parameter while the function that lends it
 #       makes a change, or runs a function it is given (#2734): E0377 in
 #       the three modes, at the call that gives the view. Without the hint
-#       each builds, and the ones that lend an interface value read freed
-#       memory; the others stop at a pin or run clean (the value is kept).
+#       each builds and stops at a pin or runs clean: the value is kept
+#       (the ones that lend an interface value read freed memory until
+#       #2999).
 #       borrow_accept/view_param_lent_near_misses.iron holds the near
 #       misses, borrow_accept/view_param_lent_calls_apart.iron the views
 #       that two calls of a function value give, which are not compared
 #       with each other.
 #   compile_fail/borrow/view_element_pointer_kept_*.iron   a pointer to an
 #       element reached through a view, kept after the call it was lent
-#       to (#2747): E0376 in the three modes, an invalid read without the
-#       hint.
+#       to (#2747): E0376 in the three modes; without the hint the program
+#       stops at the read (`stale pointer dereference`), as by the name of
+#       the list (#2998).
 #   borrow_accept/view_given_near_misses.iron   the same for a function
 #       value that is given a function (#2570): the function behind it may
 #       hold a view while it runs what it is given.
@@ -116,6 +121,7 @@ every=0
 kept_round=0
 stopped_builder=0
 left_slot=0
+stopped_kept=0
 for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
@@ -160,6 +166,15 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
                 { cat "${work}/${name}.vg"; fail "the slot of an element that left owns nothing, and a failure at run time (exit ${rc}): ${f}"; }
             left_slot=$((left_slot + 1))
             continue ;;
+        # What is read is a pointer to an element that a function gave
+        # back: it ended with the call that was lent it (#2998), so the
+        # read stops the program.
+        view_read_by_call_element_result_lambda)
+            [ "${rc}" -eq 134 ] && grep -q 'stale pointer dereference' "${work}/${name}.vg" &&
+                ! grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+                { cat "${work}/${name}.vg"; fail "a pointer kept past its call did not stop (exit ${rc}): ${f}"; }
+            stopped_kept=$((stopped_kept + 1))
+            continue ;;
         view_read_by_builder_*)
             if [ "${rc}" -eq 134 ] && grep -q 'an object that is in use was changed' "${work}/${name}.vg"; then
                 grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
@@ -174,6 +189,7 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
 done
 [ "${kept_round}" -eq 1 ] || fail "${kept_round} fixtures kept by the round of a loop over a view, expected 1"
 [ "${left_slot}" -eq 1 ] || fail "${left_slot} fixtures that read the slot of an element that left, expected 1"
+[ "${stopped_kept}" -eq 1 ] || fail "${stopped_kept} fixtures stopped at a pointer kept past its call, expected 1"
 [ "${stopped_builder}" -eq 5 ] || fail "${stopped_builder} fixtures stopped at the push to a lent builder, expected 5"
 [ "${called}" -ge 490 ] || fail "only ${called} fixtures of a view read after a call"
 [ "${every}" -ge 1 ] || fail "no fixture of a view read after a call is an error of every build (#2840)"
@@ -186,7 +202,8 @@ done
 # (#2821).
 global=0
 for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view_shared_local_*.iron \
-         "${TESTS}"/compile_fail/view_element_held_*.iron "${TESTS}"/compile_fail/view_lent_*.iron; do
+         "${TESTS}"/compile_fail/view_element_held_*.iron "${TESTS}"/compile_fail/view_element_array_*.iron \
+         "${TESTS}"/compile_fail/view_lent_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" && fail "an error of every build carries no hint: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -213,8 +230,8 @@ done
 
 # A pointer to an element reached through a view that is kept after the
 # call it was lent to returned (#2747): E0376 in the three modes, as for
-# the element of the list by its name, and an invalid read without the
-# hint. (Where the call that is given the result changes the list itself
+# the element of the list by its name, and without the checker the program
+# stops at the read, as by the name (#2998; it read freed memory). (Where the call that is given the result changes the list itself
 # the hold of that call reports E0377 beside it.)
 lent=0
 for f in "${TESTS}"/compile_fail/borrow/view_element_pointer_kept_*.iron; do
@@ -231,14 +248,14 @@ for f in "${TESTS}"/compile_fail/borrow/view_element_pointer_kept_*.iron; do
         { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
-    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
-        { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
+    [ "${rc}" -eq 134 ] && grep -q 'stale pointer dereference' "${work}/${name}.vg" &&
+        ! grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+        { cat "${work}/${name}.vg"; fail "the pointer did not stop at the read (exit ${rc}): ${f}"; }
     lent=$((lent + 1))
 done
 [ "${lent}" -ge 12 ] || fail "only ${lent} fixtures of a kept pointer to an element of a view"
 
 param_lent=0
-param_read=0
 for f in "${TESTS}"/compile_fail/borrow/view_param_lent_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
@@ -252,12 +269,11 @@ for f in "${TESTS}"/compile_fail/borrow/view_param_lent_*.iron; do
     (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
-    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" && param_read=$((param_read + 1))
+    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
+        { cat "${work}/${name}.vg"; fail "the value lent out of the view is not kept for the call: ${f}"; }
     param_lent=$((param_lent + 1))
 done
 [ "${param_lent}" -ge 63 ] || fail "only ${param_lent} fixtures of a value lent out of a view parameter"
-[ "${param_read}" -ge 43 ] ||
-    fail "only ${param_read} fixtures of a value lent out of a view parameter read freed memory without the rule"
 
 kept=0
 for f in "${TESTS}"/compile_fail/borrow/view_of_loop_variable_var_view_*.iron; do

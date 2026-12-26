@@ -169,6 +169,16 @@ void lower_genchecks(IronLIR_Module *module);
  * taken (#537). Runs first in iron_lir_optimize. */
 void iron_lir_prune_stack_scopes(IronLIR_Module *module);
 
+/* The array of fixed size or bounded vector the view value `view` was made
+ * of, or a part of (`*sliced`; may be NULL), when this function made the
+ * view out of a variable, `self`, a field of one or an element of an array
+ * in one at a constant index, and nothing on the way is a list, a handle,
+ * a pointer or an optional: storage that is named the same way
+ * for as long as the view can be read, so an element of the view has what
+ * the element has by the name of the array (#2998). INVALID for every other
+ * view (one of a list, a parameter, a view assigned more than once). */
+IronLIR_ValueId iron_lir_view_inline_source(IronLIR_Func *fn, IronLIR_ValueId view, bool *sliced);
+
 /* Removes the hold a `for` loop over a list of interface values has on its
  * element for the round, and the copy of a large implementor that goes
  * with it (IronLIR_Instr.index.for_element_copy), where nothing the round

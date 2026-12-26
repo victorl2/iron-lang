@@ -1,0 +1,23 @@
+-- @expect-panic: stale pointer dereference
+-- #2998: a pointer that comes back in a Result and is taken out by `try`,
+-- of an element reached through a view of a `var` parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+func two(p: *Holder, n: Int) { println(p.note.upper()) }
+func firstr(p: *Holder) -> Result[*Holder, String] { return Result.Ok(p) }
+func grl(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func run(var ys: [Holder]) -> Result[Int, String] {
+    val v = ys.view()
+    two(try firstr(v[1]), grl(ys))
+    return Result.Ok(1)
+}
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    val r = run(ys)
+}

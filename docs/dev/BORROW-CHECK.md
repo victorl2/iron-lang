@@ -14603,8 +14603,9 @@ to `v4-fail/regressions/view_element_address_*`, five to
 that was `show(first(v[1]))` is removed; over the 997 probe programs every
 program newly rejected that was compared is rejected with the list by its
 name as well. Fixtures: 6 `view_element_address_*` (E0330), 12
-`view_element_pointer_kept_*` (E0376 in the three modes, an invalid read
-without the hint, `borrow_view_read_memcheck.sh`), and
+`view_element_pointer_kept_*` (E0376 in the three modes; without the hint
+the read was one of freed memory, and it stops the program since #2998,
+`borrow_view_read_memcheck.sh`), and
 `loan_element_literal_bound` for the list by its name.
 
 **Not closed.**
@@ -15277,7 +15278,8 @@ twin by name (5 with an invalid read, 10 stopped). The matrices
 this issue. Fixtures: 63 `compile_fail/borrow/view_param_lent_*` (E0377 in
 the three modes; the programs of the issue, of #2426 and of #2607 and the
 holes of the three review rounds among them; without the hint 43 read
-freed memory and the others stop at run time or run clean,
+freed memory and the others stopped at run time or ran clean; none reads
+freed memory since the operand is held through a view as well, #2999,
 `borrow_view_read_memcheck.sh`), the near misses above, the cases
 `held_*` of `stub_changes.sh`, and the area `viewlent` of `prog_fuzz.py
 borrow` (`prog_fuzz_borrow_viewlent`, seeds 1-300: 168 breaks and 132 near
@@ -15881,21 +15883,16 @@ a view of a list inside an element when the outer list grows
 (`val v = ys[0].subs.view()`, `two(v[1], grow(ys))`: runs right,
 rejected by the rule of the operands with the checker only).
 
-**Not closed here** (each reads freed memory or a wrong value in a
-default build through a view, and is its own cause): the view itself
-read after the change, with no address held, in a function whose caller
-gives one object twice (`run(cs[0], cs[0])` with `b.more()` and then
-`v[1].note` in `run`: the rule of one thing given twice compares names,
-#3001); a pointer that
-outlives the call it was lent to (E0376 with the checker; by its name
-the pointer is stamped and the read stops, through a view it is not),
-which is also what a `match` or a `try` used as an argument becomes
-(#2998); an operand that the rule of the operands reports with the
-checker and nothing keeps through a view (an interface value replaced
-where it lies under a `readonly` receiver, a subscript whose index
-changes the list: `v[1].fa[grow(ys)]`, #2999); an element of a bounded
-vector reached through a view of the list around it, shifted by `remove`
-under the pointer (E0330 by its name, #3000).
+**Not closed here** (it reads freed memory in a default build through a
+view, and is its own cause): the view itself read after the change, with
+no address held, in a function whose caller gives one object twice
+(`run(cs[0], cs[0])` with `b.more()` and then `v[1].note` in `run`: the
+rule of one thing given twice compares names, #3001). A pointer that
+outlives its call and an operand that nothing kept are the next section.
+An element of a bounded vector shifted by `remove` under the pointer
+(#3000) reads the element that is at the index then, which is what the
+manual says of a bounded vector by its name as well (section 6.4,
+"Elements of a bounded vector").
 
 **Tests.** `tests/integration/view_element_held/matrix.py` writes 1,799
 programs: what the view is a view of (a local, a `var` parameter, a
@@ -15915,7 +15912,8 @@ argument that grows, clears, pops, replaces, the growth in another call,
 a method of the owner, the callee) and two near misses. Every change is
 E0377 in the three modes and, built with `--no-borrow-check`, makes an
 invalid read or prints the wrong String; every near miss is accepted and
-runs clean under valgrind; a receiver that is read out of a copy is
+runs clean under valgrind (a pointer that comes back out of the call it
+was lent to stops the program in both, #2998); a receiver that is read out of a copy is
 accepted by a plain check and runs right whatever runs beside it. With
 the compiler from before the change 971 of the 1,799 are accepted by a
 plain check, and each of those fails that
@@ -16021,6 +16019,79 @@ Not covered here: an address inside the narrowed value given to a call
 callee replaces the field is #2849, which pins the interface value for
 the call at run time; an enum is reached through a `match` binding, which
 has its own rule.
+
+### What an element reached through a view is given (#2998, #2999)
+
+By the name of its list an element is protected in three ways that were
+decided by the shape of the place: the generation of its pointer
+(`emit_elem_list` finds the list to pin), the hold of an operand
+(`operand_keep_kind`, `place_behind_value`) and the order in which an
+array inside it is read (`inline_array_read_after`). Each walked down to
+an `INDEX` of a list and gave up at an `INDEX` of a view.
+
+**A pointer that outlives its call.** `val q = first(v[1])`, a `match` or
+a `try` used as an argument (each is evaluated into a value of its own),
+a pointer kept in a field: E0376 with the checker, and in a default build
+the pointer had the generation of the frame that made the view, which
+does not end when the list frees its buffer. It is given the generation
+of the call, as by the name (`emit_elem_in_view`, the call emission of
+emit_c.c), so the read after the call stops with `stale pointer
+dereference`. Not for a callee that keeps no pointer
+(`call.keeps_no_pointer`: no generation is made) and not for a receiver
+that is a handle in the element (the object is the handle's, not the
+element's).
+
+**A view of an array of this function.** Where the function shows that
+the view is one of a fixed array or a bounded vector in a variable of its
+own, in `self` or in a field of one (`iron_lir_view_inline_source`: also a
+part of such a view, and one made for reading of a writable one), the
+element has what it has by the name of the array: the scope of the
+variable (`scope_of_place`, so a pointer kept past the round or the block
+the array belongs to stops), the generation of its slot in a bounded
+vector (#2848), the generation of the receiver (`mark_self_gen`). An
+element that holds an interface value ends the pointers into that value
+when it is written through the view as well
+(`iron_lir_store_replaces_iface` did not know a view: a pointer to a
+number of the old value printed the address of a String of the new one).
+
+What stops now and ran before, with the checker E0376 in each case: a
+pointer to an element of a list read after its call although nothing
+changed the list (`val q = first(v[1])` and `two(q, 1)`). It always
+stopped by the name of the list. A view that is a parameter, or that is
+of a field of a narrowed optional, does not say what it is a view of, so
+the same through such a view of a fixed array stops too.
+
+**An operand under a later one.** An interface value read out of an
+element of a view (`v[1].label(setfa(fa))`, `show(v[1].shape, g())`) is
+held by its place (`HOLD_PLACE`), as by the name: the value the element
+gives up while the call runs is released when the call has returned, and
+what it owns is retained and pinned. A view names no list to pin so that
+the element stays at the held address; what moves or frees the elements
+under the operand is E0377 on every build.
+
+**The array of a subscript or a slice.** `v[1].fixed[grow(ys)]` is read
+after the index has run (see "The array of a subscript or a slice",
+#2899), and by the name of the list its place is found again then. A view
+still looks at the buffer the list has left. Keeping the array from
+before the index would lose what the index writes into it, and a method
+that changes `m[1].cells[f()]` needs the place and not a copy, so the
+index is held to the rule of a call that has the address of an element
+(#2821): the flow of the views marks the view from the place to the
+subscript (`collect_views`, `subscript_holds`, `lent_places`), and an
+index or a bound that frees or moves what the view is a view of is E0377
+on every build. A literal, a name or an index without a call or an
+operator that can run code marks nothing. An index that changes another
+list, a list inside the element, or replaces the element where it lies is
+accepted as before. An index that calls a function value, or a method
+through an interface, that may reach the source is rejected as it is
+under a pointer (`two(v[1].cell, f.g(1))`), also when it changes nothing.
+
+**Tests.** `tests/integration/view_element_unheld/matrix.py`: the list by
+its name and the view (a local, a slice, writable, with no name) by what is
+reached by the use by the change; run under valgrind, a program ends
+with the value the element had, with a stop, or is rejected with E0377 or
+E0370. `tests/integration/v4/regressions/view_element_*`,
+`tests/compile_fail/view_element_array_*`.
 
 ### A view in a list of a value given by value (#2966)
 
