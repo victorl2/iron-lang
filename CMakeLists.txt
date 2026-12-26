@@ -5795,6 +5795,16 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_in_lent_matrix PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_in_lent_matrix (OK|SKIPPED)")
+        # A function that loops while it holds a view of the global it was
+        # reached through, changed under its other name (#2996): the call is
+        # an error of every build for the view, whatever the loop is told as.
+        # The verdicts of all 356 programs, one in five run under valgrind.
+        add_test(NAME test_view_loop_of_callee_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_loop_of_callee/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_loop_of_callee_matrix -j 4 --stride 5)
+        set_tests_properties(test_view_loop_of_callee_matrix PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "view_loop_of_callee_matrix (OK|SKIPPED)")
         # A view read after a function of a library changed what it is of: the
         # verdict against the library's stub is that with its source (#2966).
         add_test(NAME test_view_in_lent_stub

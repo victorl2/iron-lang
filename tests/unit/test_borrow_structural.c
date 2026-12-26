@@ -1306,6 +1306,33 @@ void test_change_under_a_pointer_through_a_view_of_a_local(void) {
 
 /* ── A view is held until it is last read (#2228) ────────────────────────── */
 
+/* The call that gives a method one place for two names is told of the view
+ * its loop is over as well as of the loop (#2996). */
+void test_loop_of_a_method_over_a_view_of_its_receiver(void) {
+#define LOOPED(change, loop)                                                  \
+    "object VStore {\n    var xs: [Int]\n    var ys: [Int]\n"                 \
+    "    init() {\n        self.xs = [1, 2]\n        self.ys = [1, 2]\n    }\n" \
+    "    func run() {\n" loop "    }\n}\n"                                    \
+    "var vs = VStore()\n"                                                     \
+    "func vmore() {\n    " change "\n}\n"                                     \
+    "func f() {\n    vs.run()\n}\n"
+#define OVER_VIEW                                                             \
+    "        val v = self.xs.view()\n        for x in v {\n"                  \
+    "            vmore()\n            println(\"{x}\")\n        }\n"
+#define OVER_LIST                                                             \
+    "        for x in self.xs {\n"                                            \
+    "            vmore()\n            println(\"{x}\")\n        }\n"
+    const char *msg = "cannot call `VStore.run` here: it changes list `vs.xs` while its own `for` "
+                      "loop over it is running";
+    expect_b3_always(LOOPED("vs.xs.push(4)", OVER_VIEW), msg);
+    /* The pin of a loop over the list stops the program. */
+    expect_b3(LOOPED("vs.xs.push(4)", OVER_LIST), msg);
+    expect_verified(LOOPED("vs.ys.push(4)", OVER_VIEW));
+#undef LOOPED
+#undef OVER_VIEW
+#undef OVER_LIST
+}
+
 void test_view_read_after_a_callee_changed_its_list(void) {
     const char *msg = "cannot call `vgrow`, which adds to or removes from `vg`, while a view "
                       "of it is in use";
@@ -1477,6 +1504,7 @@ int main(void) {
     RUN_TEST(test_callee_loops_over_the_view_it_is_given);
     RUN_TEST(test_view_near_misses);
     RUN_TEST(test_change_under_a_pointer_through_a_view_of_a_local);
+    RUN_TEST(test_loop_of_a_method_over_a_view_of_its_receiver);
     RUN_TEST(test_view_read_after_a_callee_changed_its_list);
     RUN_TEST(test_view_behind_a_handle_read_out_of_a_field);
     RUN_TEST(test_function_given_by_name_changes_behind_its_handle_parameter);

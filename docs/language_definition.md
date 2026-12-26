@@ -6461,8 +6461,9 @@ or not borrow checking is on: the code that is called reaches the source
 without being given it, and nothing stops the read at run time. That
 includes the call that makes two names one place, as when a method called
 on an element of a global list replaces a part of `self` while it reads a
-view of the same part taken through the global. A call whose function
-changes nothing the view reads is accepted, whatever else it does. A view
+view of the same part taken through the global, or loops over a view of its
+own list while a function it calls adds to that list through the global. A
+call whose function changes nothing the view reads is accepted, whatever else it does. A view
 of another local, of a parameter or of the receiver is held this way where
 borrow checking is on, and so are two views that a default build reads
 safely: a view of a part of the variable of a `for` loop, read in the
