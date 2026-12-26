@@ -1032,7 +1032,9 @@ function of a program that starts a task, for a view in the task itself,
 and for the block of a parallel loop. A task that has ended before the
 view is taken, that waits (for a message or a lock) until the view has
 been read, or that changes something else, runs. So does one that gives an
-element another value where it sits: the view reads the new one. The pin
+element another value where it sits: the view reads the new one. A view
+of the payload of a `match` is checked in the same way once its arm has
+ended; while the arm runs it reads the value that was matched. The pin
 is not a lock: a view taken at the very moment the task makes the change
 is a data race, as any other read at that moment is, and taking the view
 under the lock or after the message that orders the two is what avoids

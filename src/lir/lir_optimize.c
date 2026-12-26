@@ -11063,10 +11063,14 @@ typedef struct {
 /* Of a function: the slots shared with a closure or a task (a counted cell,
  * a variable a lifted function names in its environment, one whose address
  * is put in an environment), and for the slot of a parameter and the
- * variable of a `for` loop what is stored there: they hold its bytes. */
+ * variable of a `for` loop what is stored there: they hold its bytes.
+ * `lent`: the same for a slot that is given the bytes of a place and no
+ * copy of what they own (`$copy`), as the subject of a `match` is: a
+ * payload an arm views is what the place owns (#3109). */
 typedef struct {
     struct { IronLIR_ValueId key; bool value; } *shared;
     struct { IronLIR_ValueId key; IronLIR_ValueId value; } *from;
+    struct { IronLIR_ValueId key; IronLIR_ValueId value; } *lent;
 } TaskSlots;
 
 typedef struct { char *key; int *value; } TaskMethods;
@@ -11114,6 +11118,25 @@ static bool task_capture_by_address(const Iron_CaptureEntry *cap) {
     return cap->is_mutable || cap->is_borrowed;
 }
 
+/* The value a hold yields is the one it was given (iron_lir_hold_yields). */
+static IronLIR_ValueId task_yielded(IronLIR_Func *fn, const IronLIR_Instr *d) {
+    return d->kind == IRON_LIR_CALL && iron_lir_hold_yields(fn, d)
+           ? d->call.args[d->call.arg_count - 1] : IRON_LIR_VALUE_INVALID;
+}
+
+/* Is `v` read out of a place, with nothing copied? */
+static bool task_reads_place(IronLIR_Func *fn, IronLIR_ValueId v) {
+    IronLIR_Instr *d = task_def(fn, v);
+    if (!d) return v >= 1 && v <= (IronLIR_ValueId)fn->param_count;
+    switch ((int)d->kind) {
+    case IRON_LIR_LOAD: case IRON_LIR_GET_FIELD: case IRON_LIR_GET_INDEX:
+    case IRON_LIR_CAST: case IRON_LIR_PTR_LOAD:
+        return true;
+    default:
+        return task_yielded(fn, d) != IRON_LIR_VALUE_INVALID;
+    }
+}
+
 static void task_find_slots(IronLIR_Func *fn, TaskSlots *s) {
     for (int bi = 0; bi < fn->block_count; bi++)
         for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
@@ -11136,6 +11159,9 @@ static void task_find_slots(IronLIR_Func *fn, TaskSlots *s) {
                 if (d && d->kind == IRON_LIR_ALLOCA && in->store.value != in->store.ptr &&
                     (param || d->alloca.for_variable) && hmgeti(s->from, in->store.ptr) < 0)
                     hmput(s->from, in->store.ptr, in->store.value);
+                else if (d && d->kind == IRON_LIR_ALLOCA && !d->alloca.global_name &&
+                         d->alloca.reference_param == 0 && hmgeti(s->lent, in->store.ptr) < 0 && task_reads_place(fn, in->store.value))
+                    hmput(s->lent, in->store.ptr, in->store.value);
                 break;
             }
             case IRON_LIR_SPAWN:
@@ -11154,6 +11180,13 @@ static void task_find_slots(IronLIR_Func *fn, TaskSlots *s) {
             }
             for (int c = 0; ids && c < n; c++)
                 if (!caps || task_capture_by_address(&caps[c])) hmput(s->shared, ids[c], true);
+        }
+    for (int bi = 0; hmlen(s->lent) > 0 && bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            const char *n = in->kind == IRON_LIR_CALL && !in->call.func_decl ? call_callee_name(fn, in) : NULL;
+            if (n && strcmp(n, "$copy") == 0 && in->call.arg_count > 0)
+                (void)hmdel(s->lent, in->call.args[0]);
         }
 }
 
@@ -11202,8 +11235,9 @@ static TaskRoot task_root(TaskViews *tv, int fi, IronLIR_ValueId v) {
                 return r;
             }
             if (hmgeti(slots->shared, v) >= 0) { r.kind = TR_SHARED; return r; }
-            if (hmgeti(slots->from, v) < 0) return r;
-            v = hmget(slots->from, v);
+            if (hmgeti(slots->from, v) >= 0) v = hmget(slots->from, v);
+            else if (hmgeti(slots->lent, v) >= 0) v = hmget(slots->lent, v);
+            else return r;
             break;
         case IRON_LIR_LOAD:      v = d->load.ptr; break;
         case IRON_LIR_GET_FIELD: v = d->field.object; break;
@@ -11214,8 +11248,12 @@ static TaskRoot task_root(TaskViews *tv, int fi, IronLIR_ValueId v) {
         case IRON_LIR_PTR_OFFSET:
             r.kind = TR_HANDLE;
             return r;
-        default:
-            return r;
+        default: {
+            IronLIR_ValueId given = task_yielded(fn, d);
+            if (given == IRON_LIR_VALUE_INVALID) return r;
+            v = given;
+            break;
+        }
         }
     }
     r.kind = TR_HANDLE;
@@ -11332,6 +11370,10 @@ static void task_ends_instr(TaskViews *tv, TaskEnds *e, int fi, IronLIR_Instr *i
     IronLIR_Func *fn = tv->module->funcs[fi];
     switch ((int)in->kind) {
     case IRON_LIR_STORE:
+        /* (The bytes of a place written to a slot of the function's own.) */
+        if (hmgeti(tv->slots[fi].lent, in->store.ptr) >= 0 &&
+            hmgeti(tv->slots[fi].shared, in->store.ptr) < 0)
+            return;
         task_ends_place(tv, e, fi, in->store.ptr, task_place_type(fn, in->store.ptr, in->store.value));
         return;
     case IRON_LIR_SET_FIELD:
@@ -11698,6 +11740,7 @@ static void task_views_close(TaskViews *tv) {
     for (int fi = 0; tv->slots && fi < tv->module->func_count; fi++) {
         hmfree(tv->slots[fi].shared);
         hmfree(tv->slots[fi].from);
+        hmfree(tv->slots[fi].lent);
     }
     for (ptrdiff_t m = 0; m < shlen(tv->methods); m++) arrfree(tv->methods[m].value);
     shfree(tv->methods);

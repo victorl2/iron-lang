@@ -15912,6 +15912,18 @@ whose functions any task may run. To pin a view too many costs
 the pin and stops nothing, since the stop is at the release of the very
 bytes, so the answers of this pass are all on that side.
 
+*The payload of a `match` (#3109).* A match reads the bytes of its subject
+into a slot of its own (`__match_scrut`), and an arm views what those bytes
+own, which is the subject's. The source of a view was followed to that slot
+and taken for a local, so a view of a payload was pinned nowhere, and one
+kept past the arm read freed memory when a task replaced the subject. A slot
+that is given what was read out of a place and no copy of what it owns
+(`$copy`) now leads on to that place (`TaskSlots.lent`), as the slot of a
+parameter and of a `for` variable do, and so does the value a hold yields. A
+view that is read in the arm was not at risk: the arm holds its subject
+(#1994), for a change by another thread as well, and it reads the old value
+until the arm ends.
+
 **Where the pin is.** `ViewReads` with `whole` set: from the instruction
 that makes the view, or stores it in its variable, to the last read on every
 way there is, and over the plain steps that follow it, since a String read
