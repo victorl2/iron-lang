@@ -16155,13 +16155,14 @@ Each view value carries the subject of the `match` it was taken in
 another) and whether that arm has ended since (`Fact.past`), set at the end
 of the arm for every value whatever has reached it before: a change during
 the arm is put off by the hold and takes effect when the arm ends. `live`
-and `given` tell it, and `view_is_live` and `view_is_given` drop a hold
-whose place is in a payload (`Place.in_arm`) when the read is not past. A
+and `given` tell it, and when the read is not past `view_is_live` and
+`view_is_given` hold the view on the binding itself, a name of its own
+(`Place.arm`, `hold_in_arm`), as every view of a payload was held before. A
 view made of the kept view, or of the variable of a loop over it, takes over
-what that view carries. In a loop, an arm of the same `match` that starts
-again on the same variable or field, with nothing in between that may have
-changed it, holds the value the view of the round before is of
-(`arm_turns`), so that view is not past while this arm runs.
+what that view carries. An arm that starts on the same variable or field, in
+a later round or of a later `match`, with nothing in between that may have
+changed it, holds the value the view is of (`arm_turns`), so the view is not
+past while that arm runs.
 
 **The change.** The assignment of an enum was an effect only inside an
 element or under a `var` parameter, as nothing that was held minded. It is
@@ -16176,7 +16177,7 @@ fixtures.
 **Tests.** `tests/integration/match_payload_past_arm/matrix.py`: the
 subject (14 kinds) by where the change and the read are (12 shapes), by how
 the view is made and read, and the ways a second name reaches the subject;
-381 programs, each break beside the same call with a function that changes
+384 programs, each break beside the same call with a function that changes
 nothing. `test_match_payload_past_arm_matrix` checks all and runs one in
 four under valgrind. `tests/compile_fail/view_payload_past_arm_*` (also in
 `borrow_view_read_memcheck.sh`) and

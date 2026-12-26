@@ -195,6 +195,18 @@ def cells():
            program('', '', 'gm = Msg.Empty',
                    arm_of('gm', 'val b = keep[0].bytes()\n            f()\n            println("{b[0]}")'),
                    'go(wipe)'))
+    # A second match on the subject holds it again, one on another does not.
+    for other, want in (('gm', 'accept'), ('gb.state', 'reject')):
+        yield (f'second_match_on-{other}', want,
+               program('', '', 'gm = Msg.Empty',
+                       arm_of('gm') + f'match {other} {{\n        Msg.Items(r) -> {{\n            f()\n'
+                       '            println("{r.len()}")\n            println(keep[0])\n        }\n'
+                       '        else -> {}\n    }', 'go(wipe)'))
+    yield ('second_match_on-read_after', 'reject',
+           program('', '', 'gm = Msg.Empty',
+                   arm_of('gm') + 'match gm {\n        Msg.Items(r) -> {\n            f()\n'
+                   '            println("{r.len()}")\n        }\n        else -> {}\n    }\n'
+                   '    println(keep[0])', 'go(wipe)'))
     # A change of another variable of the type.
     yield ('other_variable', 'accept',
            program('', '', 'gobj = Msg.Empty', arm_of('gm') + 'f()\n    println(keep[0])', 'go(wipe)'))

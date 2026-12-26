@@ -2202,22 +2202,40 @@ static bool same_subject_again(const Iron_Node *subject) {
                  d->kind == IRON_NODE_PARAM);
 }
 
+/* Is `a`, the subject of one `match`, the place `b` that another one (or
+ * the same one in a later round) is on? */
+static bool same_subject(const Iron_Node *a, const Iron_Node *b) {
+    if (a == b) return true;
+    Iron_FlowPlace pa, pb;
+    return a && same_subject_again(a) && iron_flow_place_of((Iron_Node *)a, &pa) &&
+           iron_flow_place_of((Iron_Node *)b, &pb) && !pa.truncated && !pb.truncated &&
+           pa.depth == pb.depth && iron_flow_place_is_prefix(&pa, &pb);
+}
+
 /* For the other reader: an arm of the `match` on `subject` has ended
  * (`ended`), or starts. What was taken through its binding is `past` once
- * it has ended, whatever has reached it before. In a loop the arm that
- * starts holds the same value again when the subject is the same place and
- * nothing has reached the view since: it is held again. */
+ * it has ended, whatever has reached it before. An arm that starts, in a
+ * later round or of a later `match`, holds the same value again when the
+ * subject is the same place and nothing has reached the view since: the view
+ * is that arm's from there. */
+static bool arm_takes(const Fact *p, const Iron_Node *subject, bool ended) {
+    if (ended) return p->arm == subject && !p->past;
+    return p->past && !p->change && same_subject(p->arm, subject);
+}
+
 static void arm_turns(Iron_Flow *flow, Fact **state, const Iron_Node *subject, bool ended) {
     if (!subject || (!ended && !same_subject_again(subject))) return;
     for (size_t i = 0; i < slot_count(flow); i++) {
         bool any = false;
-        for (Fact *p = state[i]; p && !any; p = p->next)
-            any = p->arm == subject && p->past != ended && (ended || !p->change);
+        for (Fact *p = state[i]; p && !any; p = p->next) any = arm_takes(p, subject, ended);
         if (!any) continue;
         Fact *head = NULL, **tail = &head;
         for (Fact *p = state[i]; p; p = p->next) {
             Fact copy = *p;
-            if (copy.arm == subject && (ended || !copy.change)) copy.past = ended;
+            if (arm_takes(p, subject, ended)) {
+                copy.arm = subject;
+                copy.past = ended;
+            }
             bool have = false;
             for (Fact *q = head; q && !have; q = q->next) have = same_fact(q, &copy);
             if (have) continue;

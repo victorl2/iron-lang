@@ -123,8 +123,10 @@ typedef struct {
     /* The place is in the payload of the subject of a `match`, named through
      * the binding of an arm (payload_place): the arm holds its subject while
      * it runs, so only a view that is read after the arm is held to it
-     * (view_is_live, #3089). */
-    bool               in_arm;
+     * (view_is_live, #3089). The binding, and how many steps lead from the
+     * root to what it names; NULL for every other place. */
+    const Iron_Symbol *arm;
+    int                arm_depth;
 } Place;
 
 /* `out` gets a path of a callee appended from `depth` on, whose `lent` is
@@ -2201,7 +2203,8 @@ static bool payload_place(const Iron_Ident *id, Place *out) {
     /* What is stored in the payload itself ends with the subject, as what
      * is stored in an element ends with its list. */
     out->stored = out->depth;
-    out->in_arm = true;
+    out->arm = id->resolved_sym;
+    out->arm_depth = out->depth;
     return true;
 }
 
@@ -10021,6 +10024,21 @@ static const Hold *view_holds_of(Structural *c, const Iron_Node *origin, int *co
     return under;
 }
 
+/* The hold `h` of a view of a payload as it is while the arm runs, which
+ * holds the subject: on the binding, a name of its own (Place.arm). False
+ * when nothing a function can do ends such a view. */
+static bool hold_in_arm(const Hold *h, Hold *out) {
+    const Place *p = &h->place;
+    *out = *h;
+    memset(&out->place, 0, sizeof(out->place));
+    out->place.root = p->arm;
+    out->place.written = p->arm;
+    out->place.root_name = p->arm->name;
+    for (int i = p->arm_depth; i < p->depth; i++) out->place.path[out->place.depth++] = p->path[i];
+    if (p->stored > p->arm_depth) out->place.stored = p->stored - p->arm_depth;
+    return h->view_of != VIEW_OF_FIXED || h->owns || out->place.stored > 0;
+}
+
 typedef struct { Structural *c; const Hold *h; bool may; } MayAsk;
 
 static void may_change_site(void *ctx, Iron_Node *n) {
@@ -10048,6 +10066,13 @@ static bool view_may_change(void *ctx, Iron_Node *n, Iron_Node *origin, bool par
         MayAsk ask = { c, &h, false };
         read_site(c->decl, may_change_site, &ask, n, NULL);
         may = ask.may;
+        /* (Which of the two it is held on is known where it is read.) */
+        Hold in_arm;
+        if (!may && h.place.arm && hold_in_arm(&h, &in_arm)) {
+            ask.h = &in_arm;
+            read_site(c->decl, may_change_site, &ask, n, NULL);
+            may = ask.may;
+        }
     }
     if (made) arrfree(holds);
     if (hmlen(c->view_elements)) hmput(c->may_change, asked.key, may);
@@ -10184,8 +10209,9 @@ static uintptr_t told_as(bool part, bool past) { return (uintptr_t)part | (uintp
 
 /* The view taken at `origin` is read after `n`, which may change it. One
  * of the payload of a `match` that is read while the arm runs (`past` is
- * not set) reads what the arm keeps, whatever happens to the subject; what
- * a checked build says about that is the operand rule's (E0377). */
+ * not set) reads what the arm keeps, whatever happens to the subject: it is
+ * held on the binding alone (hold_in_arm), and what a checked build says
+ * about a change of the subject is the operand rule's (E0377). */
 static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin, bool part, bool lent,
                          bool under, bool past) {
     Structural *c = (Structural *)ctx;
@@ -10206,7 +10232,11 @@ static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin, bool part, 
         Hold as_part = may_be[b];
         if (part) hold_part(&as_part);
         const Hold *h = &as_part;
-        if (h->place.in_arm && !past) continue;
+        Hold in_arm;
+        if (h->place.arm && !past) {
+            if (!hold_in_arm(h, &in_arm)) continue;
+            h = &in_arm;
+        }
         ptrdiff_t at = hmgeti(c->views_live, (const Iron_Node *)n);
         Hold *held = at >= 0 ? c->views_live[at].value : NULL;
         bool known = false;
@@ -10279,7 +10309,11 @@ static void view_is_given(void *ctx, Iron_Node *n, Iron_Node *operand, Iron_Node
         Hold as_part = may_be[b];
         if (part) hold_part(&as_part);
         const Hold *h = &as_part;
-        if (h->place.in_arm && !past) continue;
+        Hold in_arm;
+        if (h->place.arm && !past) {
+            if (!hold_in_arm(h, &in_arm)) continue;
+            h = &in_arm;
+        }
         ptrdiff_t at = hmgeti(c->views_given, (const Iron_Node *)operand);
         Hold *held = at >= 0 ? c->views_given[at].value : NULL;
         bool known = false;
