@@ -78,15 +78,16 @@ typedef struct MethodEnt { char *key; Iron_MethodDecl *value; } MethodEnt;
 typedef struct SpanSet { char *key; int value; } SpanSet;
 
 /* An owned list or an object holding one by value. */
-static bool capture_holds_list(const Iron_Type *t, int depth) {
-    if (!t || depth > 16) return false;
-    if (t->kind == IRON_TYPE_NULLABLE) return capture_holds_list(t->nullable.inner, depth + 1);
+static bool capture_holds_list(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, capture_holds_list(t, &start));
+    if (!t || !iron_type_enter(seen, t)) return false;
+    if (t->kind == IRON_TYPE_NULLABLE) return capture_holds_list(t->nullable.inner, seen);
     if (t->kind == IRON_TYPE_ARRAY) return t->array.size < 0 && !t->array.is_bounded;
     if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
         Iron_ObjectDecl *od = t->object.decl;
         for (int i = 0; i < od->field_count; i++) {
             Iron_Field *f = (Iron_Field *)od->fields[i];
-            if (f && capture_holds_list(f->resolved_type, depth + 1)) return true;
+            if (f && capture_holds_list(f->resolved_type, seen)) return true;
         }
     }
     return false;

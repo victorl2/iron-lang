@@ -844,8 +844,8 @@ func main() {
     println("end")
 }
 """),
-    # A list below seventeen objects nested by value is not owned at all
-    # (#3034): no keep, no record.
+    # A list below seventeen objects nested by value was not owned at all
+    # before #3034: no keep, no record.
     "chain_of_17_objects": (3034, """object O17 {
     var k: Int
     var o: [Int]
@@ -1331,7 +1331,8 @@ CLOSED = ["plain_object", "handed_out_before", "readonly_receiver", "object_para
           "array_parameter", "stage_array_large", "narrowed_field", "narrowed_field_large",
           "narrowed_local_var_parameter", "for_array", "for_bounded_vector", "map_get",
           "closure_holds_box_pointer", "readonly_method_writes_box",
-          "lists_nested_15_var_parameter"]
+          "lists_nested_15_var_parameter",
+          "chain_of_17_objects"]
 
 
 def cells():

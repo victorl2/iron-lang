@@ -309,6 +309,48 @@ bool iron_type_is_numeric(const Iron_Type *t);
  * closure or thread holds its own reference to (manual 7.1). */
 bool iron_type_is_shared_handle(const Iron_Type *t);
 
+/* ── The types a walk has been in ────────────────────────────────────────────
+ * A walk over a type ends at a type it has been in before, never at a
+ * number of levels: a type may be nested as deep as the program says, and a
+ * walk that stopped at the seventeenth object answered "owns nothing" for
+ * the list below it (#3034). What a type adds to an answer is the same
+ * wherever it is met, so a second visit adds nothing: a walk that looks
+ * for a part answers "not here" there, and one that asks something of
+ * every part answers "yes". It also visits a type once however many ways
+ * lead to it.
+ *
+ * iron_type_enter() is false for an object, an interface or an enum the
+ * walk was in before, and true for any other type (a list, an optional or a
+ * tuple is as deep as it is written). iron_seen_enter() is the same for a
+ * declaration. A walk whose answer for a part depends on the way that led
+ * to it needs a set of its own for that part.
+ *
+ * A walk is started with no set (a null pointer), and makes the one it
+ * hands down: IRON_TYPE_WALK_START, first in the function, where `call` is
+ * the call of the function itself with `&start`. */
+typedef struct {
+    int          count;
+    const void  *few[24];
+    const void **more;      /* a hash set, once there are more */
+    int          cap;
+} Iron_TypeSeen;
+
+void iron_seen_init(Iron_TypeSeen *seen);
+void iron_seen_free(Iron_TypeSeen *seen);
+bool iron_seen_enter(Iron_TypeSeen *seen, const void *decl);
+bool iron_type_enter(Iron_TypeSeen *seen, const Iron_Type *t);
+
+#define IRON_TYPE_WALK_START(result, seen, call) \
+    do {                                         \
+        if (!(seen)) {                           \
+            Iron_TypeSeen start;                 \
+            iron_seen_init(&start);              \
+            result whole = (call);               \
+            iron_seen_free(&start);              \
+            return whole;                        \
+        }                                        \
+    } while (0)
+
 /* Is `t` an interface value, or does it hold one by value: in an object
  * field, a tuple part, an optional, an enum payload, or an element of a
  * fixed array or a bounded vector (#1376, #1566)? Such a value is never

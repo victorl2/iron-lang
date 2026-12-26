@@ -57,15 +57,18 @@ static bool is_dynamic_list(const Iron_Type *t) {
 /* An object that owns a list, directly or through object fields (rc, heap
  * and pointer fields are handles and do not count): copying it copies the
  * list, so it is never duplicated implicitly either. */
-static bool object_holds_list(const Iron_Type *t, int depth) {
-    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || depth > 16) return false;
+static bool object_holds_list(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, object_holds_list(t, &start));
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl ||
+        !iron_type_enter(seen, t))
+        return false;
     Iron_ObjectDecl *od = t->object.decl;
     for (int i = 0; i < od->field_count; i++) {
         Iron_Field *f = (Iron_Field *)od->fields[i];
         Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
         if (!ft) continue;
         if (is_dynamic_list(ft)) return true;
-        if (object_holds_list(ft, depth + 1)) return true;
+        if (object_holds_list(ft, seen)) return true;
     }
     return false;
 }
