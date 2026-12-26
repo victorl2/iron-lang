@@ -1376,6 +1376,18 @@ static IronLIR_ValueId lir_storage_chain_root(IronLIR_Func *fn, IronLIR_ValueId 
     return IRON_LIR_VALUE_INVALID;
 }
 
+/* `$lent_guard(place, key, round)`: the guard of a call that is lent the
+ * variable of a loop or a part of it, which moves to the element. */
+static bool lir_lent_guard_of_round(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 3 ||
+        in->call.func_ptr == IRON_LIR_VALUE_INVALID ||
+        (ptrdiff_t)in->call.func_ptr >= arrlen(fn->value_table))
+        return false;
+    IronLIR_Instr *ref = fn->value_table[in->call.func_ptr];
+    return ref && ref->kind == IRON_LIR_FUNC_REF && ref->func_ref.func_name &&
+           strcmp(ref->func_ref.func_name, "$lent_guard") == 0;
+}
+
 /* The set of LOAD ids that name storage being mutated in place: the root
  * load of a pointer-receiver chain (`&(slot.a.b)` renders through the
  * load's slot) or of a field write (`slot.a.b = v`). Forwarding such a load
@@ -1460,6 +1472,13 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
                 /* The view of a `for` variable is held at the element the
                  * variable copied (#2192), named by the second operand. */
                 chain = in->call.args[1];
+            else if (lir_lent_guard_of_round(fn, in))
+                /* What a call reads of the variable of a loop is recorded
+                 * out of the variable (`$lent_guard(place, key, round)`,
+                 * #3042): forwarded to the value stored in it, the read of
+                 * an element of a view, it was what lies in the view by
+                 * then, another element or none (#3105). */
+                chain = in->call.args[0];
             else if (in->kind == IRON_LIR_CALL && !in->call.func_decl && in->call.arg_count == 1 &&
                      in->call.func_ptr != IRON_LIR_VALUE_INVALID &&
                      (ptrdiff_t)in->call.func_ptr < arrlen(fn->value_table) &&
@@ -8142,10 +8161,12 @@ static const char *iter_pin_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
      * (#2088, iron_lir_hold_yields). */
     const char *n = call_callee_name(fn, in);
     /* The guard on the bytes a lent value lies in, `$lent_guard(place,
-     * key)`, and its end, `$lent_unguard(key)` (#2390): it takes and gives
+     * key[, round])`, and its end, `$lent_unguard(key)` (#2390): it takes and gives
      * back nothing, and is removed where nothing in between changes a
      * place that is not the function's own. */
-    if (n && in->call.arg_count == 2 && !in->type && strcmp(n, "$lent_guard") == 0) return n;
+    if (n && (in->call.arg_count == 2 || in->call.arg_count == 3) && !in->type &&
+        strcmp(n, "$lent_guard") == 0)
+        return n;
     if (n && in->call.arg_count == 1 && strcmp(n, "$lent_unguard") == 0) return n;
     /* The question asked before a place in an object declared `nocopy` is
      * handed out to be written (#2420): it takes, releases and writes
@@ -9477,7 +9498,75 @@ static bool round_made_function_changes_nothing(IronLIR_Module *module, IronLIR_
 static bool loop_guard_skip(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2) return false;
     const char *n = call_callee_name(fn, in);
-    return n && strcmp(n, "$loop_guard_skip") == 0;
+    return n && (strcmp(n, "$loop_guard_skip") == 0 || strcmp(n, "$loop_guard_track_next") == 0);
+}
+
+/* What names the element of a round for its keep, in the last operand, and
+ * goes with the keep (#3105): `$loop_guard_track_at(view, index, variable,
+ * round)` of a loop over a view, and `$loop_guard_track_var(array, round)`
+ * of a view made of an array in the variable, or of the variable itself when
+ * it is captured, with the read of an interface element before the round
+ * (#3107). */
+static bool loop_track_names(IronLIR_Func *fn, IronLIR_Instr *in, bool views_only) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2) return false;
+    const char *n = call_callee_name(fn, in);
+    return n && (strcmp(n, "$loop_guard_track_var") == 0 ||
+                 (!views_only && strcmp(n, "$loop_guard_track_at") == 0));
+}
+
+/* A call that reads where the element of a round is, the slot in its third
+ * operand, without being a part of that keep (hir_to_lir.c,
+ * loop_track_start, #3042): `$lent_guard(place, key, round)` of a call that
+ * is lent the variable, and `$loop_guard_track(array, span, round)` of a
+ * loop over an array in it. Without the keep the operand goes. */
+static bool loop_track_read(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 3) return false;
+    const char *n = call_callee_name(fn, in);
+    return n && (strcmp(n, "$lent_guard") == 0 || strcmp(n, "$loop_guard_track") == 0);
+}
+
+/* The keeps `$loop_guard_track` and `$loop_guard_track_take` start, by
+ * their number, with the slot each made: which of them are read by a call
+ * that is lent a variable, through any number of loops. The rest go into
+ * `dead` (stb_ds, by the number of the keep, and by its negative). */
+typedef struct { int key; bool value; } RoundDeadEntry;
+typedef struct { int key; IronLIR_ValueId value; } LoopTrackEntry;
+static void loop_tracks_unread(IronLIR_Func *fn, LoopTrackEntry *tracks, RoundDeadEntry **dead) {
+    struct { IronLIR_ValueId key; bool value; } *read = NULL;
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int bi = 0; bi < fn->block_count; bi++)
+            for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                IronLIR_ValueId of = IRON_LIR_VALUE_INVALID;
+                if (loop_track_read(fn, in)) {
+                    /* (of a loop that is itself read, for one in the variable) */
+                    if (strcmp(call_callee_name(fn, in), "$lent_guard") == 0 ||
+                        hmgeti(read, in->call.args[1]) >= 0)
+                        of = in->call.args[2];
+                } else if (loop_track_names(fn, in, true)) {
+                    /* (which loop reads the view is not known here) */
+                    of = in->call.args[in->call.arg_count - 1];
+                } else if (loop_guard_skip(fn, in) && in->call.arg_count == 3 &&
+                           hmgeti(read, in->call.args[2]) >= 0) {
+                    of = in->call.args[0];
+                }
+                if (of == IRON_LIR_VALUE_INVALID || hmgeti(read, of) >= 0) continue;
+                /* (not through a round whose keep goes) */
+                bool goes = false;
+                for (ptrdiff_t t = 0; t < hmlen(tracks); t++)
+                    if (tracks[t].value == of && hmgeti(*dead, tracks[t].key) >= 0) goes = true;
+                if (goes) continue;
+                hmput(read, of, true);
+                changed = true;
+            }
+    }
+    for (ptrdiff_t t = 0; t < hmlen(tracks); t++) {
+        if (hmgeti(read, tracks[t].value) >= 0) continue;
+        hmput(*dead, tracks[t].key, true);
+        hmput(*dead, -tracks[t].key, true);
+    }
+    hmfree(read);
 }
 
 /* `$loop_guard(array, span, held)`, the guard of such a loop that names
@@ -9514,6 +9603,7 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
     if (!module) return;
     IronLIR_SharedChangeEntry *shared = NULL;
     IronLIR_SharedChangeEntry *written = NULL;
+    IronLIR_SharedChangeEntry *writes = NULL;
     bool computed = false;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
@@ -9521,6 +9611,7 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
         /* The last instruction of the start of each keep. */
         typedef struct { IronLIR_Block *blk; int at; } RoundStart;
         struct { int key; RoundStart value; } *starts = NULL;
+        LoopTrackEntry *tracks = NULL;
         for (int bi = 0; bi < fn->block_count; bi++) {
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count; ii++) {
@@ -9534,12 +9625,19 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                 }
                 RoundStart st = { blk, ii };
                 hmput(starts, in->round_keep, st);
+                const char *sn = in->kind == IRON_LIR_CALL && !in->call.func_decl
+                                 ? call_callee_name(fn, in) : NULL;
+                if (sn && strcmp(sn, "$loop_guard_track") == 0)
+                    hmput(tracks, in->round_keep, in->call.args[1]);
+                else if (sn && strcmp(sn, "$loop_guard_track_take") == 0)
+                    hmput(tracks, in->round_keep, in->call.args[0]);
             }
         }
-        struct { int key; bool value; } *dead = NULL;
+        RoundDeadEntry *dead = NULL;
+        if (tracks) loop_tracks_unread(fn, tracks, &dead);
         for (ptrdiff_t si = 0; si < hmlen(starts); si++) {
             int id = starts[si].key;
-            if (!starts[si].value.blk) continue;
+            if (!starts[si].value.blk || hmgeti(dead, id) >= 0) continue;
             if (!computed) {
                 shared = iron_lir_shared_change_compute(module);
                 computed = true;
@@ -9551,6 +9649,11 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
              * keeps it as well (#2490). */
             bool ifaces = round_keep_holds_iface(fn, id);
             if (ifaces && !written) written = iron_lir_implementor_write_compute(module);
+            /* Where an element is, is asked for a call that records an
+             * object declared `nocopy` in it: any write to that object
+             * counts, of a number too (#3042). */
+            bool track = hmgeti(tracks, id) >= 0;
+            if (track && !writes) writes = iron_lir_shared_write_compute(module);
             bool may = false, ended_once = false;
             struct { IronLIR_BlockId key; bool value; } *seen = NULL;
             struct { IronLIR_Block *blk; int from; } *work = NULL,
@@ -9571,6 +9674,9 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                         (!round_quiet_call(fn, in) &&
                          !round_made_function_changes_nothing(module, fn, in, shared) &&
                          iron_lir_instr_changes_shared(module, fn, in, shared, true)) ||
+                        (track && !round_quiet_call(fn, in) &&
+                         !round_made_function_changes_nothing(module, fn, in, writes) &&
+                         iron_lir_instr_writes_shared(module, fn, in, writes, true)) ||
                         (ifaces && !round_quiet_call(fn, in) &&
                          !round_made_function_changes_nothing(module, fn, in, written) &&
                          iron_lir_instr_writes_implementor(module, fn, in, written))) {
@@ -9625,7 +9731,12 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                     IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
                     if (in->round_keep == id || in->round_keep == -id) continue;
                     /* (it goes, or loses its key, with the keep: below) */
-                    if (loop_guard_skip(fn, in)) continue;
+                    if (loop_guard_skip(fn, in) || loop_track_names(fn, in, false)) continue;
+                    if (loop_track_read(fn, in)) {
+                        if (hmgeti(made, in->call.args[0]) >= 0 || hmgeti(made, in->call.args[1]) >= 0)
+                            may = true;
+                        continue;
+                    }
                     /* (loses the slot with the keep: below) */
                     if (loop_guard_held(fn, in)) {
                         if (hmgeti(made, in->call.args[0]) >= 0 || hmgeti(made, in->call.args[1]) >= 0)
@@ -9644,6 +9755,9 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
             }
         }
         hmfree(starts);
+        /* (a loop none of whose rounds is left that a call reads) */
+        if (tracks) loop_tracks_unread(fn, tracks, &dead);
+        hmfree(tracks);
         if (hmlen(dead) > 0) {
             /* What the keeps that go made: the slot of a guard of a loop
              * over an array of fixed size or a bounded vector, or of the
@@ -9677,6 +9791,11 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                         if (in->call.arg_count == 3 && hmgeti(unmade, in->call.args[2]) >= 0)
                             in->call.arg_count = 2;
                     }
+                    if (loop_track_names(fn, in, false) &&
+                        hmgeti(unmade, in->call.args[in->call.arg_count - 1]) >= 0)
+                        continue;
+                    if (loop_track_read(fn, in) && hmgeti(unmade, in->call.args[2]) >= 0)
+                        in->call.arg_count = 2;
                     /* Without the copy its holds are gone, and the guard
                      * stops every release that runs a `drop` block. */
                     if (loop_guard_held(fn, in) && hmgeti(unmade, in->call.args[2]) >= 0)
@@ -9695,6 +9814,7 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
     }
     iron_lir_shared_change_free(shared);
     iron_lir_shared_change_free(written);
+    iron_lir_shared_change_free(writes);
 }
 
 /* ── Match subject holds (#1994) ──────────────────────────────────────────

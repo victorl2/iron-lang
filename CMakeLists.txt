@@ -5592,6 +5592,17 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_for_round_nocopy_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_nocopy_matrix (OK|SKIPPED)")
+        # A call lent such a variable by value, or lent the element by a
+        # stage, over an array of fixed size or a bounded vector: the
+        # object is recorded where the element lies by then (#3042), and the
+        # same through a view (#3105) and out of a lambda or a task that
+        # captured the variable (#3107). Every 113th of the 45441 programs.
+        add_test(NAME test_for_round_lent_nocopy_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_nocopy_matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 113 --valgrind)
+        set_tests_properties(test_for_round_lent_nocopy_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_round_lent_nocopy_matrix (OK|SKIPPED)")
     endif()
     # A part of a `for` variable that is never copied and is lent to a
     # callee is a part of the variable, whatever else the round does with

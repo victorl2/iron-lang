@@ -86,6 +86,7 @@ IronHIR_VarId iron_hir_alloc_var(IronHIR_Module *mod, const char *name,
     info.type       = type;
     info.is_mutable = is_mutable;
     info.is_boxed   = false;
+    info.is_captured = false;
     arrput(mod->name_table, info);
     return id;
 }

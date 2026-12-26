@@ -177,6 +177,7 @@ typedef struct {
     bool           is_mutable;
     bool           is_boxed;     /* a var a closure writes: lives in a counted cell (#210) */
     bool           needs_storage; /* Ptr.of addresses this binding or a place inside it */
+    bool           is_captured;  /* a lambda, a task or the body of a parallel `for` captures it (#3107) */
     bool           is_taken;     /* some `x.take()` moves this local binding out (#1473) */
     /* The binding of a value match (#2245). It holds nothing until an arm
      * stores its value, so its flag starts as moved. Without a take() it

@@ -1,0 +1,20 @@
+list 1 true
+list 2 true
+fixed 1 true
+fixed 2 true
+columns 1 true
+columns 2 true
+converted 1 true
+direct 1 true
+converted 2 true
+direct 2 true
+around 1 true
+around 2 true
+turned 1 true
+shifted 1 true
+inner 1 true
+inner 2 true
+inner 3 true
+own 5 true 1
+own 5 true 2
+end

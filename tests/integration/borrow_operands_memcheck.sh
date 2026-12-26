@@ -153,6 +153,30 @@
 #       implementor without such a part, a change after the call or of
 #       another value, the whole value assigned and then changed, the list
 #       growing).
+#       changed_array_loop_variable, changed_array_in_optional_loop_variable,
+#       changed_array_stage_element,
+#       changed_bounded_vector_loop_variable_moved,
+#       changed_optional_element_loop_variable (#3042): an object that
+#       holds one, lent as the variable of a loop over an array of fixed
+#       size, by a stage over one, as the variable of a loop over a bounded
+#       vector whose elements moved before the call, and as a narrowed
+#       variable of a loop over a list of optional elements.
+#       changed_view_loop_variable, changed_view_loop_variable_moved,
+#       changed_view_of_loop_variable, changed_view_element_of_loop_variable,
+#       changed_view_list_cleared (#3105):
+#       the same through a view: held in a `val`, given to a function (the
+#       element has moved), of an array in the variable of another loop, and
+#       of a list that is cleared under the call.
+#       changed_captured_* and changed_interface_list_captured_loop_variable
+#       (#3107): the same lent from a lambda, a lambda in a lambda or a
+#       task that captured the variable: of a loop over a list, an array
+#       whose elements moved, a view, a list kept in columns and a list of
+#       interface values (also in a round under a method of the element),
+#       and of a loop in the lambda over an array in the variable.
+#       changed_columns_loop_variable and
+#       changed_rows_loop_variable_beside_columns: the call in the loop
+#       itself, for a list kept in columns and for one in rows of a type
+#       another list keeps in columns.
 #       kept_interface_nocopy_match_subject: an arm of a type match
 #       that changes its subject where it is kept.
 #   operand_kept/stopped_lent_beside_receiver.iron,
@@ -579,6 +603,7 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
         run "${name}"
         case "${name}" in
         changed_interface_list_*) message="${LENT_LIST_MESSAGE}" ;;
+        changed_view_list_cleared) message='^iron: list changed while one of its elements is lent by value' ;;
         *) message='^iron: an object that is in use was changed' ;;
         esac
         { [ "${rc}" -eq 134 ] && grep -q "${message}" "${work}/${name}.vg" &&
@@ -590,7 +615,7 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
     done
     changed=$((changed + 1))
 done
-[ "${changed}" -ge 47 ] || fail "only ${changed} changed fixtures found"
+[ "${changed}" -ge 73 ] || fail "only ${changed} changed fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"

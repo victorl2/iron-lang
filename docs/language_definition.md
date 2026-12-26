@@ -7624,7 +7624,18 @@ keeps an operand that is in use by value, in every mode:
   `take` move them. When the value is an element of a list, the list may
   grow and its other elements may be inserted and removed; clearing,
   replacing or freeing the list stops the program with `list changed
-  while one of its elements is lent by value`. A `StringBuilder` is such an object: pushing to it, reserving,
+  while one of its elements is lent by value`. The variable of a `for`
+  loop over an array of fixed size or a bounded vector, and the element a
+  `forEach`, `map`, `filter` or `reduce` of one gives its function, stand
+  for the element where it lies when the call starts: the array may have
+  been reversed, or have gained and lost other elements, since the loop
+  began. Where the element was replaced before the call, the object that
+  was given is in the array no more, and changing the new one stops
+  nothing. The same holds for the variable of a loop over a view, which
+  stands for the element the view read when the round began, and for a view
+  of an array in the variable of another loop, which stands for the array
+  in the element of that loop. A lambda or a task that captured the variable
+  and lends it to a call lends the same element. A `StringBuilder` is such an object: pushing to it, reserving,
   clearing or finishing it is a change. Taking a pointer to a place in
   the object (`Ptr.of`) or a writable view of an array in it counts as
   the change, since what is written through them is written unasked. A

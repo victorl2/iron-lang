@@ -432,6 +432,13 @@ static bool global_decl_always_active(Iron_Node *decl) {
     return g_lower_archive && is_pub;
 }
 
+/* The variable `id` is captured: what reads it by its address in another
+ * function is not seen where it is declared (hir_to_lir.c, loop_track_captured). */
+static void note_captured_var(IronHIR_LowerCtx *ctx, IronHIR_VarId id) {
+    if (id != IRON_HIR_VAR_INVALID && (ptrdiff_t)id < arrlen(ctx->module->name_table))
+        ctx->module->name_table[id].is_captured = true;
+}
+
 /* Remove module-global names from a capture list (compacts in place; returns
  * the new count). The AST capture analyzer (capture.c) records ANY resolved
  * outer IRON_SYM_VARIABLE — including top-level bindings. With true module
@@ -1254,6 +1261,7 @@ static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
             IronHIR_VarId vid = lookup_var(ctx, ss->captures[c].name);
             capture_keeps_optional(ctx, &ss->captures[c], vid);
             arrput(cap_var_ids, vid);
+            note_captured_var(ctx, vid);
         }
         spawn_s->spawn.capture_var_ids = cap_var_ids;
         spawn_s->spawn.captures        = ss->captures;
@@ -1640,6 +1648,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                     IronHIR_VarId vid = lookup_var(ctx, fs->pfor_captures[c].name);
                     capture_keeps_optional(ctx, &fs->pfor_captures[c], vid);
                     arrput(cap_var_ids, vid);
+                    note_captured_var(ctx, vid);
                 }
                 pfor_expr->parallel_for.capture_var_ids = cap_var_ids;
                 pfor_expr->parallel_for.captures        = fs->pfor_captures;
@@ -2307,6 +2316,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 IronHIR_VarId vid = lookup_var(ctx, ss->captures[c].name);
                 capture_keeps_optional(ctx, &ss->captures[c], vid);
                 arrput(cap_var_ids, vid);
+                note_captured_var(ctx, vid);
             }
             s->spawn.capture_var_ids = cap_var_ids;
             s->spawn.captures        = ss->captures;
@@ -3292,6 +3302,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             for (int c = 0; c < le->capture_count; c++) {
                 IronHIR_VarId vid = lookup_var(ctx, le->captures[c].name);
                 arrput(cap_var_ids, vid);
+                note_captured_var(ctx, vid);
                 capture_keeps_optional(ctx, &le->captures[c], vid);
             }
             result->closure.capture_var_ids = cap_var_ids;

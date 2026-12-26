@@ -115,12 +115,17 @@ void  *iron_mem_alloc(size_t size)                        { return malloc(size ?
 void  *iron_mem_calloc(size_t count, size_t size)         { return calloc(count ? count : 1, size ? size : 1); }
 /* A list buffer an element pointer is borrowed from (iron_list_pin) must
  * not move or go away while the borrowing call runs (#543). */
+static inline void iron_mem_pin_check(void *ptr) {
+    if (!ptr || !atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed)) return;
+    if (iron_list_is_pinned(ptr)) iron_list_pinned_panic(ptr);
+    if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed)) iron_lent_block_gone(ptr);
+}
 void  *iron_mem_realloc(void *ptr, size_t size) {
-    IRON_LIST_PIN_CHECK(ptr);
+    iron_mem_pin_check(ptr);
     return realloc(ptr, size ? size : 1);
 }
 void   iron_mem_free(void *ptr) {
-    IRON_LIST_PIN_CHECK(ptr);
+    iron_mem_pin_check(ptr);
     free(ptr);
 }
 
@@ -1893,6 +1898,7 @@ void iron_mem_free_aligned(void *p) {
 #ifdef _WIN32
     _aligned_free(p);
 #else
+    if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed)) iron_lent_block_gone(p);
     free(p);
 #endif
 }

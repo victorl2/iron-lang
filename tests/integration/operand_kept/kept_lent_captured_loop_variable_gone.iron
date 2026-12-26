@@ -1,0 +1,46 @@
+-- The element of the round was replaced or taken out before a lambda lends the
+-- captured variable of the loop: the object the call reads is in the array no
+-- more, and changing the one that is there now stops nothing (#3107).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+var fixed: [Host; 2] = [Host(1), Host(2)]
+var some: [Host; <= 4] = [Host(1), Host(2)]
+func use(h: Host, f: func() -> Void) -> String {
+    f()
+    return "{h.n} {h.c.open} {h.c.name}"
+}
+func run(f: func() -> Void) { f() }
+func renew() { fixed[0] = Host(7) }
+func take_first() -> Int { return some.remove(0).n }
+func main() {
+    for h in fixed {
+        if h.n == 1 {
+            renew()
+            run(func() { println("renewed {use(h, func() { fixed[0].c.close() })}") })
+        }
+    }
+    println("now {fixed[0].n} {fixed[0].c.open}")
+    for h in some {
+        if h.n == 1 {
+            run(func() { println("taken {take_first()}") })
+            run(func() { println("gone {use(h, func() { some[0].c.close() })}") })
+        }
+        if h.n == 2 { println("closed {some[0].c.open}") }
+    }
+    println("end")
+}

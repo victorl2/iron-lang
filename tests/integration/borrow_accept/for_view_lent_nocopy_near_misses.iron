@@ -1,0 +1,82 @@
+-- What goes on running when a call is lent the variable of a loop over a
+-- view whose elements hold an object declared `nocopy` (#3105): the other
+-- element is changed, the object is changed after the call or in a round
+-- before, the loop is left from inside the call's statement, another list is
+-- cleared and freed under the call, the view is of a part of the array or of
+-- an array in the variable of a loop, read by a loop or by its index.
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+object Farm {
+    var hosts: [Host; 2]
+    init(i: Int) { self.hosts = [Host(i), Host(i + 1)] }
+}
+var fixed: [Host; 2] = [Host(1), Host(2)]
+var some: [Host] = [Host(1), Host(2)]
+var rows: [Farm] = [Farm(1), Farm(3)]
+var spare: [Host] = [Host(5)]
+func use(h: Host, f: func() -> Void) -> Bool {
+    f()
+    return h.c.open
+}
+func renew() {
+    spare.clear()
+    spare = [Host(6)]
+}
+func visit(view: View[Host]) {
+    for h in view {
+        println("given {h.n} {use(h, func() { println("nothing") })}")
+    }
+}
+func first(view: View[Host]) -> Bool {
+    for h in view {
+        return use(h, func() { println("left") })
+    }
+    return false
+}
+func row_first(n: Int) {
+    for i in range(rows.len()) {
+        if rows[i].hosts[0].n == n { rows[i].hosts[0].c.close() }
+    }
+}
+func main() {
+    for h in fixed.view() {
+        val n = h.n
+        println("other {n} {use(h, func() { spare[0].c.close() })}")
+    }
+    val held = some.view()
+    for h in held {
+        println("spare {h.n} {use(h, func() { renew() })}")
+    }
+    visit(fixed.view())
+    visit(some.view())
+    println("{first(some.view())}")
+    fixed[0].c.close()
+    some[0].c.close()
+    visit(fixed.view())
+    for row in rows {
+        for h in row.hosts.view() {
+            println("row {h.n} {use(h, func() { fixed[1].c.close() })}")
+        }
+        val view = row.hosts.view()
+        println("element {view[1].n} {use(view[1], func() { row_first(view[0].n) })}")
+    }
+    rows[0].hosts[0].c.close()
+    some.clear()
+    rows.clear()
+    println("end")
+}

@@ -133,8 +133,10 @@ void     iron_list_unpin(const void *buf, uint64_t gen);
 void     iron_list_iter_pin(const void *buf);     /* a for loop over the list (#734) */
 void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
+void     iron_list_lent_panic(void);              /* an element is lent by value (#2310) */
 void     iron_sb_pinned_panic(void);              /* a builder in the element of a for loop (#2539) */
 bool     iron_list_is_pinned(const void *buf);
+bool     iron_list_is_held(const void *buf);
 /* The keeps of the views a round of a `for` loop made of parts of its
  * variable (#2505). The variable of a loop over interface values is read
  * where its element lies once a method has changed the element (#2218,
@@ -314,6 +316,16 @@ void     iron_opt_pinned_panic(void);
             iron_list_is_pinned(_pc))                                               \
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
+/* The same for an operation on a list kept in columns (`layout: soa`) that
+ * moves elements in their columns: what notes where an element is goes on
+ * (iron_lent_track_moved, #3042), where the check above ends it. */
+#define IRON_LIST_COLUMNS_CHECK(p)                                                  \
+    do {                                                                            \
+        const void *_pc = (const void *)(p);                                        \
+        if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
+            iron_list_is_held(_pc))                                                 \
+            iron_list_pinned_panic(_pc);                                            \
+    } while (0)
 /* An operation that ends every element of a list, a map or a set (clear,
  * the free of the collection) runs the glue of each element, which may run
  * code of the program: a `drop` block, the drop of an interface value or
@@ -330,6 +342,7 @@ void     iron_opt_pinned_panic(void);
  * the list empty; the walk reads `_walk.items[0 .. _walk.count)`. */
 void     iron_glue_changed_panic(void);
 #define IRON_LIST_WALK_BEGIN(self)                                                  \
+    IRON_LENT_BYTES_GONE((self)->items, (size_t)(self)->count * sizeof(*(self)->items)); \
     __typeof__(*(self)) _walk = *(self);                                            \
     (self)->items = NULL; (self)->count = 0; (self)->capacity = 0
 #define IRON_LIST_WALK_END(self)                                                    \
@@ -791,6 +804,81 @@ void   iron_lent_guard_span_next(const void *span, size_t index, const void *key
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
             iron_lent_guard_span_next((const void *)(span), (size_t)(index),        \
                                       (const void *)(key));                         \
+    } while (0)
+/* Where the elements of such a loop are now (#3042). The variable of the
+ * loop is read out of the copy, so its own bytes say nothing about what
+ * happens to the element: a call that is lent the variable by value is
+ * guarded, and an object declared `nocopy` in it is recorded, where the
+ * array has the element at that moment. `iron_lent_track_span` notes the
+ * `count` elements of `size` bytes at `addr` under `span`, a slot of the
+ * loop; `home` is the block the array lies in (the buffer of a list, the
+ * object behind a handle, the cell of a `Box`), NULL for a variable. The
+ * note guards nothing and stops nothing: it follows an element that moves
+ * (`reverse`, `insert`, `remove`, a list that grows), and what is replaced,
+ * released or handed out is no longer in it. iron_lent_track_part is the
+ * same for an array in the variable at `base` of an outer loop with the
+ * round `round`. A round takes its element over with iron_lent_track_next,
+ * and iron_lent_guard_to_round moves what `key` guards and records on the
+ * variable (`size` bytes at `var`) to the element. Both keys end with
+ * IRON_LENT_UNGUARD. */
+void   iron_lent_track_span(const void *span, const void *addr, size_t size, size_t count,
+                            const void *home);
+void   iron_lent_track_part(const void *span, const void *addr, size_t size, size_t count,
+                            const void *base, const void *round);
+void   iron_lent_track_next(const void *span, size_t index, const void *key);
+void   iron_lent_guard_to_round(const void *key, const void *var, size_t size, const void *round);
+#define IRON_LENT_GUARD_OF_VIEW(key, element, size)                                 \
+    iron_lent_guard_to_round((const void *)(key), (const void *)(element), (size_t)(size), NULL)
+/* The same where the operand is a variable a lambda or a task has captured,
+ * or a part of one, of which only the address is known (#3107). What `key`
+ * guards and records in the variable of a loop goes to the element when the
+ * round has said what the variable stands for (iron_lent_track_var,
+ * iron_lent_track_object); the rest stays. */
+void   iron_lent_guard_to_element(const void *key);
+void   iron_lent_home_gone(const void *home, size_t size);
+/* The same for a loop over a view (#3105), which reads its elements where
+ * they are: each round notes its own, at `addr`. The list or the object
+ * the view was made of is not known, so the note ends by its bytes: when
+ * the list they lie in is emptied (IRON_LENT_BYTES_GONE), or the block is
+ * given back (iron_lent_block_gone). While a call reads a copy of what
+ * lies there, both stop the program. iron_lent_track_var says that a view
+ * is made of an array in the variable of a loop: the variable is a copy,
+ * and the element is meant. (So a loop over a list whose variable has such
+ * an array notes its elements too, a member at a time with
+ * iron_lent_track_member where the list is kept in columns.) */
+void   iron_lent_track_at(const void *key, const void *addr, size_t size);
+void   iron_lent_track_var(const void *round, const void *var);
+void   iron_lent_track_member(const void *key, const void *addr, size_t size, size_t off);
+/* The implementor of `size` bytes in the variable of a loop over interface
+ * values, at `var`, is a copy of the one at `addr`, in the list (#3107). */
+void   iron_lent_track_object(const void *round, const void *var, const void *addr, size_t size);
+void   iron_lent_bytes_gone(const void *from, size_t size);
+void   iron_lent_block_gone(void *block);
+#define IRON_LENT_BYTES_GONE(from, size)                                            \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_bytes_gone((const void *)(from), (size_t)(size));             \
+    } while (0)
+/* A list kept in columns moves the `size` bytes at `from` in one of them to
+ * `to`, or hands them out (`to` is NULL): the notes follow, or end. Its
+ * block at `from` is replaced by the one at `to` (iron_lent_track_home).
+ * Nothing else is in force there: such a list stops as under any pin. */
+void   iron_lent_track_moved(const void *from, const void *to, size_t size);
+void   iron_lent_track_home(const void *from, const void *to);
+#define IRON_LENT_TRACK_MOVED(from, to, size)                                       \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_track_moved((const void *)(from), (const void *)(to), (size_t)(size)); \
+    } while (0)
+#define IRON_LENT_TRACK_HOME(from, to)                                              \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_track_home((const void *)(from), (const void *)(to));         \
+    } while (0)
+#define IRON_LENT_HOME_GONE(home, size)                                             \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_home_gone((const void *)(home), (size_t)(size));              \
     } while (0)
 void   iron_lent_unguard(const void *key);
 bool   iron_lent_guarded_in(const void *place, size_t size);
@@ -3253,6 +3341,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
     } \
     void Iron_List_##suffix##_clear(Iron_List_##suffix *self) { \
         IRON_LIST_PIN_CHECK(self->items); \
+        IRON_LENT_BYTES_GONE(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LIST_CANCEL_SPARE(self); \
         self->count = 0; \
     } \
@@ -3376,6 +3465,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
     } \
     void Iron_List_##suffix##_clear(Iron_List_##suffix *self) { \
         IRON_LIST_PIN_CHECK(self->items); \
+        IRON_LENT_BYTES_GONE(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LIST_CANCEL_SPARE(self); \
         self->count = 0; \
     } \

@@ -1,0 +1,90 @@
+-- What goes on running when a lambda or a task lends the captured variable of a
+-- loop whose element holds an object declared nocopy (#3107): the operands that
+-- stop are operand_kept/changed_captured_*.
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+interface Named { readonly func tell() -> String }
+object Host impl Named {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+    readonly func tell() -> String { return "{self.n} {self.c.open}" }
+}
+object Farm {
+    var hosts: [Host; 2]
+    init(i: Int) { self.hosts = [Host(i), Host(i + 1)] }
+}
+var list: [Host] = [Host(1), Host(2)]
+var fixed: [Host; 2] = [Host(1), Host(2)]
+var some: [Host; <= 4] = [Host(1), Host(2)]
+var columns: [Host, layout: soa] = [Host(1), Host(2)]
+var farms: [Farm] = [Farm(1), Farm(3)]
+func use(h: Host, f: func() -> Void) -> String {
+    f()
+    return "{h.n} {h.c.open}"
+}
+func ask(h: Named, f: func() -> Void) -> String {
+    f()
+    return h.tell()
+}
+func run(f: func() -> Void) { f() }
+func turn() { fixed.reverse() }
+func main() {
+    -- another element, in each round
+    for h in list {
+        run(func() { println("list {use(h, func() { list[2 - h.n].c.open = true })}") })
+    }
+    for h in fixed {
+        run(func() { run(func() { println("fixed {use(h, func() { fixed[2 - h.n].c.open = true })}") }) })
+    }
+    for h in columns {
+        run(func() { println("columns {use(h, func() { columns[2 - h.n].c.open = true })}") })
+    }
+    for h in columns {
+        run(func() { println("converted {ask(h, func() { columns[2 - h.n].c.open = true })}") })
+        println("direct {use(h, func() { columns[2 - h.n].c.open = true })}")
+    }
+    -- before and after the call
+    for h in list {
+        list[h.n - 1].c.close()
+        run(func() { println("around {use(h, func() {})}") })
+        list[h.n - 1].c.close()
+    }
+    -- the elements changed places
+    for h in fixed {
+        turn()
+        run(func() { println("turned {use(h, func() { fixed[0].c.close() })}") })
+        break
+    }
+    -- the vector gains an element in front
+    for h in some {
+        some.insert(0, Host(9))
+        val t = spawn("look") { println("shifted {use(h, func() {})}") }
+        await t
+        break
+    }
+    -- an array in the variable, looped over in the lambda
+    for farm in farms {
+        run(func() {
+            for h in farm.hosts { println("inner {use(h, func() { farms[1].hosts[1].c.open = true })}")
+                if h.n == 3 { break }
+            }
+        })
+    }
+    -- the lambda captures a value that is no variable of a loop
+    val own = Host(5)
+    for h in list {
+        run(func() { println("own {use(own, func() { list[0].c.close() })} {h.n}") })
+    }
+    println("end")
+}
