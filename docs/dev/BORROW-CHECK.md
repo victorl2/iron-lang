@@ -12375,9 +12375,12 @@ function around the closure are out of sight in it as before (the
 barrier), so only what the closure itself holds while it itself changes
 counts.
 
-Not `self` and not a `var` parameter: a closure that outlives the call
-has a copy of `self` (and may not capture one that owns a list, E0328)
-and may not capture a `var` parameter (E0271). A clash that waits for a
+Not `self` and not a `var` parameter: a closure that outlives the call may
+capture neither (E0271 on every build, `check_reference_capture` in
+`capture.c`; E0328 for a `self` that owns a list). Both are the caller's
+storage, and the closure holds the address. A closure over `self` bound to a
+local that the body only calls stays in the call and is accepted
+(`lambda_stays`, #2594). A clash that waits for a
 function the function was given (`Clash.runs`) is still answered in the
 closure as a function value of an origin the code does not show
 (`later_runs_given`, #2376). A parameter of the lambda itself is no root

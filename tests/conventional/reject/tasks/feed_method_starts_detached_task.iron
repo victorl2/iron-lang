@@ -1,0 +1,28 @@
+// expect: E0271 every build
+// Mistake: a method starts a task that nobody awaits and that reads `self`.
+// The feed is a local of `start`, which may end while the task runs.
+object Feed {
+    var name: String
+    var ticks: Int
+    init(name: String) {
+        self.name = name
+        self.ticks = 0
+    }
+    func report(done: Channel[Int]) {
+        spawn("report") {
+            println("{self.name}: {self.ticks} ticks")
+            done.send(1)
+        }
+    }
+}
+
+func start(done: Channel[Int]) {
+    var feed = Feed("the feed of the primary exchange")
+    feed.report(done)
+}
+
+func main() {
+    val done = Channel[Int](1)
+    start(done)
+    println("{done.recv()} report")
+}

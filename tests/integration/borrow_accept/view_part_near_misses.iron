@@ -74,15 +74,16 @@ object Shelf {
         }
         k()
     }
-    -- A lambda the method returns takes the bytes of a String of `self` and changes
-    -- another object; one that a second lambda runs does the same.
+    -- A lambda the method binds to a `var` takes the bytes of a String of `self` and
+    -- changes another object; one that a second lambda runs does the same.
     //iron:borrow
-    func later() -> func() -> Void {
-        return func() {
+    func later() {
+        var k = func() {
             val b = self.tag.bytes()
             set_side()
             println("{b.len()}")
         }
+        k()
     }
     //iron:borrow
     func handed() {
@@ -181,9 +182,7 @@ func main() {
     -- A function value of an origin the code does not show is given a view of an
     -- array of fixed size of numbers: nothing an element owns can be given back.
     var total = func(q: View[Int]) { println("{q[0] + q[1]}") }
-    total(nums.view())
-    val late = shelf.later()
-    late()
+    shelf.later()
     shelf.handed()
     shelf.hold()
     shelf.hold_arr()
