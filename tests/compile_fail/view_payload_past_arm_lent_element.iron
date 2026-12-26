@@ -1,0 +1,17 @@
+-- A list given by value is pinned and its elements are not kept: the payload
+-- of one that is replaced under the call ends with it (#3089, #2966).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gms: [Msg] = [Msg.Items([name(1), name(2)])]
+func empty() { gms[0] = Msg.Empty }
+func go(p: [Msg]) {
+    var keep = ys.view()
+    match p[0] {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    empty()
+    println(keep[0])
+}
+func main() { go(gms) }
