@@ -475,9 +475,8 @@ func main() {
 }
 IRON
 
-    # Known over-rejection: the stub says which globals a function writes
-    # and not what it does to each, so a function that only writes an
-    # element counts as replacing the list. The source build accepts this.
+    # A function that only writes a number into an element does not replace
+    # the list: the stub lists what it does to each global (#1770).
     cat > loop_element.iron <<'IRON'
 func main() {
     for it in items {
@@ -490,10 +489,10 @@ IRON
     cat lib/src/lib.iron loop_element.iron > vendored.iron
     "${IRONC}" check --borrow-check=on vendored.iron > source.log 2>&1 ||
         { cat source.log; fail "${mode} loop_element: rejected with the source"; }
-    if "${IRONC}" check --borrow-check=on --packed-source loop_element.packed.iron > stub.log 2>&1; then
-        fail "${mode} loop_element: accepted against the stub; if the stub now says what the function does to the list, make this an \`ok\` verdict"
+    if ! "${IRONC}" check --borrow-check=on --packed-source loop_element.packed.iron > stub.log 2>&1; then
+        cat stub.log
+        fail "${mode} loop_element: rejected against the stub"
     fi
-    grep -q 'error\[E0377\]' stub.log || { cat stub.log; fail "${mode} loop_element: no E0377 against the stub"; }
     n=$((n + 1))
 
     # A second library with a private global named as a `pub` constant of

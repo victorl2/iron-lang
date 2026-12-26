@@ -598,23 +598,31 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                            "the compiler writes it in the `.iron-stub` of a library");
             continue;
         }
-        if (vl >= 7 && memcmp(v, "changes", 7) == 0 &&
+        bool changes = vl >= 7 && memcmp(v, "changes", 7) == 0;
+        if ((changes || (vl >= 7 && memcmp(v, "clashes", 7) == 0)) &&
             (vl == 7 || v[7] == ' ' || v[7] == '\t')) {
-            /* What a function of a library changes, written by the
-             * library's build in its stub (analyzer/borrow_stub.h); the
-             * operand rule reads it from the directives. */
+            /* What a function of a library changes, and what it holds
+             * meanwhile, written by the library's build in its stub
+             * (analyzer/borrow_stub.h); the borrow checker reads both from
+             * the directives. */
             if (!dirs[i].trailing && iron_origin_is_library_stub(sp.filename) &&
                 (n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL))
                 continue;
             if (p->quiet_hints) continue;
+            snprintf(msg, sizeof(msg),
+                     !iron_origin_is_library_stub(sp.filename)
+                         ? "`//iron:%s` outside a library stub"
+                         : dirs[i].trailing
+                               ? "`//iron:%s` must be above the function it describes"
+                               : "`//iron:%s` applies to a function or a method of a library stub",
+                     changes ? "changes" : "clashes");
             iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, sp,
-                           !iron_origin_is_library_stub(sp.filename)
-                               ? "`//iron:changes` outside a library stub"
-                               : dirs[i].trailing
-                                     ? "`//iron:changes` must be above the function it describes"
-                                     : "`//iron:changes` applies to a function or a method of a library stub",
-                           "the compiler writes it in the `.iron-stub` of a library; what a "
-                           "function changes is read from its body");
+                           iron_arena_strdup(p->arena, msg, strlen(msg)),
+                           changes
+                               ? "the compiler writes it in the `.iron-stub` of a library; what a "
+                                 "function changes is read from its body"
+                               : "the compiler writes it in the `.iron-stub` of a library; what a "
+                                 "function holds while it makes a change is read from its body");
             continue;
         }
         if (vl > 6 && memcmp(v, "align=", 6) == 0) {

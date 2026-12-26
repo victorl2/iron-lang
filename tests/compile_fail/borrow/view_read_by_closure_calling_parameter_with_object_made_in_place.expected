@@ -1,0 +1,1 @@
+error[E0377]: cannot give `hg` here: `top` gives it `growd`, which may add to or remove from `gs.items` through another `shared` handle, while `hg` holds a view of it

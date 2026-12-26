@@ -1,1 +1,1 @@
-error[E0377]: cannot call `grow`, which may add to or remove from `gs.items` through another `shared` handle, while a view of it is in use
+error[E0377]: cannot give `grow` here: `Shop.h0` calls it so that it adds to or removes from `gs.items` while `Shop.h0` holds a view of it

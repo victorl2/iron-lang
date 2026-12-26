@@ -97,7 +97,8 @@ static Iron_BorrowFunc *expect_b3(const char *body, const char *message) {
 }
 
 /* The same, where the report is an error of every build (#2840): the view
- * is of a global, of a part of one or of a local that a closure captured. */
+ * is of a global, of a part of one, of a local that a closure captured or
+ * of what lies behind a `shared` handle (#2963). */
 static Iron_BorrowFunc *expect_b3_always(const char *body, const char *message) {
     char src[8192];
     snprintf(src, sizeof(src), "%s%s", TYPES, body);
@@ -1306,6 +1307,33 @@ void test_change_under_a_pointer_through_a_view_of_a_local(void) {
 
 /* ── A view is held until it is last read (#2228) ────────────────────────── */
 
+/* The call that gives a method one place for two names is told of the view
+ * its loop is over as well as of the loop (#2996). */
+void test_loop_of_a_method_over_a_view_of_its_receiver(void) {
+#define LOOPED(change, loop)                                                  \
+    "object VStore {\n    var xs: [Int]\n    var ys: [Int]\n"                 \
+    "    init() {\n        self.xs = [1, 2]\n        self.ys = [1, 2]\n    }\n" \
+    "    func run() {\n" loop "    }\n}\n"                                    \
+    "var vs = VStore()\n"                                                     \
+    "func vmore() {\n    " change "\n}\n"                                     \
+    "func f() {\n    vs.run()\n}\n"
+#define OVER_VIEW                                                             \
+    "        val v = self.xs.view()\n        for x in v {\n"                  \
+    "            vmore()\n            println(\"{x}\")\n        }\n"
+#define OVER_LIST                                                             \
+    "        for x in self.xs {\n"                                            \
+    "            vmore()\n            println(\"{x}\")\n        }\n"
+    const char *msg = "cannot call `VStore.run` here: it changes list `vs.xs` while its own `for` "
+                      "loop over it is running";
+    expect_b3_always(LOOPED("vs.xs.push(4)", OVER_VIEW), msg);
+    /* The pin of a loop over the list stops the program. */
+    expect_b3(LOOPED("vs.xs.push(4)", OVER_LIST), msg);
+    expect_verified(LOOPED("vs.ys.push(4)", OVER_VIEW));
+#undef LOOPED
+#undef OVER_VIEW
+#undef OVER_LIST
+}
+
 void test_view_read_after_a_callee_changed_its_list(void) {
     const char *msg = "cannot call `vgrow`, which adds to or removes from `vg`, while a view "
                       "of it is in use";
@@ -1347,11 +1375,11 @@ void test_view_read_after_a_callee_changed_its_list(void) {
 
 void test_view_behind_a_handle_read_out_of_a_field(void) {
     /* A view behind the handle a global names (`vgb.items`) is under the
-     * global: an error of every build (#2840). One behind a handle read
-     * out of a field (`vlib.b.items`) is placed behind the handle and
-     * stays with the checker. */
+     * global, and one behind a handle read out of a field
+     * (`vlib.b.items`) is placed behind the handle: errors of every build
+     * (#2840, #2963). */
     /* Both behind the handle in the field: one object of the type. */
-    expect_b3(BEHIND "func f() -> Int {\n    return vlib.b.hold(vchg)\n}\n",
+    expect_b3_always(BEHIND "func f() -> Int {\n    return vlib.b.hold(vchg)\n}\n",
               "cannot call `vchg`, which may add to or remove from `vlib.b.items`, while a view "
               "of it is in use");
     /* The view behind the name, the change behind the field, and the
@@ -1359,7 +1387,7 @@ void test_view_behind_a_handle_read_out_of_a_field(void) {
     expect_b3_always(BEHIND "func f() -> Int {\n    return vgb.hold(vchg)\n}\n",
               "cannot call `vchg`, which may add to or remove from `vgb.items` through another "
               "`shared` handle, while a view of it is in use");
-    expect_b3(BEHIND "func f() -> Int {\n    return vlib.b.hold(vchg_named)\n}\n",
+    expect_b3_always(BEHIND "func f() -> Int {\n    return vlib.b.hold(vchg_named)\n}\n",
               "cannot call `vchg_named`, which may add to or remove from `vlib.b.items` through "
               "`vgb`, while a view of it is in use");
     /* A lambda that changes the list through a local that was bound to
@@ -1376,6 +1404,28 @@ void test_function_given_by_name_changes_behind_its_handle_parameter(void) {
                      "func f() -> Int {\n    return vhold(vtakes)\n}\n",
               "cannot give `vtakes` here: `vhold` calls it so that it adds to or removes from "
               "`vgb.items` while `vhold` holds a view of it");
+}
+
+/* What the holder runs changes behind a handle without a name (#2909): it
+ * may be another object, and the pin of the view stops the program where it
+ * is not, so the checker alone reports it. With one name for the two it is an
+ * error of every build. */
+void test_change_behind_a_handle_without_a_name_given_to_a_holder(void) {
+#define GIVES                                                                 \
+    BEHIND "object VDesk {\n    val b: shared VBook\n"                         \
+           "    init(b: shared VBook) { self.b = b }\n}\n"                      \
+           "func vholds(g: func() -> Void) { vgb.hold(g) }\n"                  \
+           "func vtop(r: func(func() -> Void) -> Void, d: VDesk) {\n"          \
+           "    r(func() { vtakes(d.b) })\n}\n"                               \
+           "func vsame(r: func(func() -> Void) -> Void, o: shared VBook) {\n"  \
+           "    r(func() { vtakes(o) })\n}\n"
+    expect_b3(GIVES "func f() { vtop(vholds, VDesk(vgb)) }\n",
+              "cannot give `vholds` here: `vtop` gives it this closure, which may add to or remove "
+              "from `vgb.items` through another `shared` handle, while `vholds` holds a view of it");
+    expect_b3_always(GIVES "func f() { vsame(vholds, vgb) }\n",
+                     "cannot give `vholds` here: `vsame` gives it this closure, which adds to or "
+                     "removes from `vgb.items`, while `vholds` holds a view of it");
+#undef GIVES
 }
 
 void test_view_behind_a_handle_near_misses(void) {
@@ -1395,11 +1445,11 @@ void test_view_behind_a_handle_near_misses(void) {
 void test_view_behind_a_handle_reached_by_a_loop_a_pattern_or_an_argument(void) {
     /* The function that changes reaches the object through the variable of
      * a loop over handles, and through the binding of a pattern. */
-    expect_b3(BEHIND "val vbs: [shared VBook] = [vgb]\n"
+    expect_b3_always(BEHIND "val vbs: [shared VBook] = [vgb]\n"
                      "func vloop() {\n    for b in vbs {\n        b.more()\n    }\n}\n"
                      "func f() -> Int {\n    return vlib.b.hold(vloop)\n}\n",
               "cannot call `vloop`, which may add to or remove from `vlib.b.items`, while a view of it is in use");
-    expect_b3(BEHIND "enum VSlot { Empty, Full(shared VBook) }\n"
+    expect_b3_always(BEHIND "enum VSlot { Empty, Full(shared VBook) }\n"
                      "var vslot: VSlot = VSlot.Full(vgb)\n"
                      "func varm() {\n    match vslot {\n        VSlot.Full(e) -> { e.more() }\n"
                      "        VSlot.Empty -> {}\n    }\n}\n"
@@ -1407,7 +1457,7 @@ void test_view_behind_a_handle_reached_by_a_loop_a_pattern_or_an_argument(void) 
               "cannot call `varm`, which may add to or remove from `vlib.b.items`, while a view of it is in use");
     /* The view is written as an argument, of a list behind a handle read
      * out of a field. */
-    expect_b3(BEHIND "func vshow(v: View[Int], g: func() -> Void) -> Int {\n    g()\n"
+    expect_b3_always(BEHIND "func vshow(v: View[Int], g: func() -> Void) -> Int {\n    g()\n"
                      "    return v[0]\n}\n"
                      "func f() -> Int {\n    val x: shared VBook = shared VBook()\n"
                      "    val l = VLib(x)\n"
@@ -1477,9 +1527,11 @@ int main(void) {
     RUN_TEST(test_callee_loops_over_the_view_it_is_given);
     RUN_TEST(test_view_near_misses);
     RUN_TEST(test_change_under_a_pointer_through_a_view_of_a_local);
+    RUN_TEST(test_loop_of_a_method_over_a_view_of_its_receiver);
     RUN_TEST(test_view_read_after_a_callee_changed_its_list);
     RUN_TEST(test_view_behind_a_handle_read_out_of_a_field);
     RUN_TEST(test_function_given_by_name_changes_behind_its_handle_parameter);
+    RUN_TEST(test_change_behind_a_handle_without_a_name_given_to_a_holder);
     RUN_TEST(test_view_behind_a_handle_near_misses);
     RUN_TEST(test_view_behind_a_handle_reached_by_a_loop_a_pattern_or_an_argument);
     return UNITY_END();

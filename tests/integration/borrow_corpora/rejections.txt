@@ -549,7 +549,9 @@ tests/integration/var_iface_ref/written/own_lend_method.iron | E0377 | correct-r
 tests/integration/var_iface_ref/written/own_lend_optional_released.iron | E0377 | correct-rejection
 tests/integration/var_iface_ref/written/own_lend_part_released.iron | E0377 | correct-rejection
 tests/integration/var_iface_ref/written/own_shared_lend_assigns.iron | E0377 | correct-rejection
+tests/integration/view_behind_handle_unknown.iron | E0377 | over-rejection
 tests/integration/view_element_held_near_misses.iron | E0377 | over-rejection
+tests/integration/view_given_may.iron | E0377 | over-rejection
 tests/integration/view_global_rounds.iron | E0377 | over-rejection
 tests/lsp/fixtures/complete_keyword_unchecked.iron | E0374 | raw-memory
 tests/perf/http_keep_alive_latency.iron | E0379 | correct-rejection

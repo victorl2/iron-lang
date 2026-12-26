@@ -1,0 +1,20 @@
+-- #2996: the loop is over the list itself, which is pinned; the bytes of an
+-- element are read after a called function replaced that element through the
+-- global. The loop is not the only thing the method holds.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Store {
+    var xs: [String]
+    init() { self.xs = [name(0), name(1)] }
+    func run() {
+        for s in self.xs {
+            val b = self.xs[0].bytes()
+            swap_first()
+            println("{b[0]} {s}")
+        }
+    }
+}
+var store = Store()
+func swap_first() { store.xs[0] = name(9) }
+func main() {
+    store.run()
+}

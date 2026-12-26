@@ -132,6 +132,7 @@ is language syntax instead. The hints are:
 | `//iron:caps LIST` | a function, a method or an object; above an `extern func` it is an error (`E0385`) | the capabilities (`io`, `net`, `spawn`, `time`, `random`, `ffi`, `panic`, or `none`) the function, or each method of the object, may use; checked against what it calls (section 5.11) |
 | `//iron:stamp STAMP` | a function, a method or an object of a library stub, written by the compiler | what the borrow check of the library found for it: `verified`, `vouched` or `unverified`, and ` full` after the first two when nothing the function can reach is unverified; above an object, the name of a block (`drop`, `copy`, `hash`, `equals`) comes first (section 6.9.11) |
 | `//iron:changes ITEMS` | a function or a method of a library stub, written by the compiler; anywhere else it is an error (`E0382`) | the places the function changes, for the rule on operands in use: `none`, `all`, or the items of section 6.9.11 |
+| <!-- unreleased -->`//iron:clashes ITEMS` | a function or a method of a library stub, written by the compiler; anywhere else it is an error (`E0382`) | what the function holds while it changes something or runs a function it is given, for the rule on lists and views (section 6.9.11)<!-- /unreleased --> |
 
 `//iron:borrow` and `//iron:noborrow` on an object are the default for the
 methods written in its body; a method's own hint comes first, and the
@@ -6454,20 +6455,39 @@ closure that changes the source to a function that runs it and reads the
 view afterwards<!-- unreleased -->, or that gives it beside the view to a function value<!-- /unreleased -->.
 
 <!-- unreleased -->
-Where the view is of a global, of something stored in one, or of a local
-that a closure shares, each of these is `E0377` on every build, whether
-or not borrow checking is on: the code that is called reaches the source
-without being given it, and nothing stops the read at run time. That
+Where the view is of a global, of something stored in one, of a local that
+a closure shares, or of something behind a `shared` handle, each of these
+is `E0377` on every build, whether or not borrow checking is on: the code
+that is called reaches the source without being given it, or through
+another handle to the object, and nothing stops the read at run time. That
 includes the call that makes two names one place, as when a method called
 on an element of a global list replaces a part of `self` while it reads a
-view of the same part taken through the global. A call whose function
-changes nothing the view reads is accepted, whatever else it does. A view
+view of the same part taken through the global, or loops over a view of its
+own list while a function it calls adds to that list through the global. A
+call whose function changes nothing the view reads is accepted, whatever else it does. A view
 of another local, of a parameter or of the receiver is held this way where
 borrow checking is on, and so are two views that a default build reads
 safely: a view of a part of the variable of a `for` loop, read in the
 round it was taken in (the round keeps the element, or the program stops
 at the change), and a view of a `val`, which nothing changes; on every build a change of it is followed where the
 call shows it (a `var` argument, a writable view that is given).
+
+A function value whose function the code does not show (one read from a
+`var`, a field, a list or a global, a parameter, the result of a call) may
+change anything it can reach, and a function that is called through one
+may be given a view of anything. Under a view of a global such a call is
+`E0377` on every build. Under any other view it is `E0377` where borrow
+checking is on, and a default build checks it while the program runs: what
+the view reads is pinned while the function value runs, and the program
+stops with `value changed while a view of it is in use` when the function
+moves or frees it (the list grows past its capacity or is replaced, the
+String or the `StringBuilder` is assigned) or takes an element the view
+reads out of its place (`pop`, `remove`, `insert`, `clear`). A function
+value that changes something else, or gives an element another value where
+it sits, runs. A call through an interface and a call into a library are
+checked in the same way, since they may run a function value. To keep such
+a program running, read what is needed before the call, take the view again
+after it, or take it of a `copy()`.
 <!-- /unreleased -->
 
 <!-- unreleased -->
@@ -9127,6 +9147,26 @@ call gives a view of:
 
 A stub of an older format states none of these: a function of it that has
 a view parameter holds any place while it makes any change.
+
+Above `//iron:changes` may stand `//iron:clashes` (borrow format 11), with
+what the rule on lists and views (section 6.9.7) reads from a body: the
+loops, elements and views the function holds while it makes a change under
+another name or runs a function it is given, and each place it changes.
+
+```text
+//iron:clashes for(owns,)param(0).pages%{String} while=global(book).pages:ro; does global(book).pages:ro; exact;
+//iron:changes global(book){Book}.pages
+pub func fwalk(var o: Book) {
+}
+```
+
+A call is then judged as with the source of the library: `fwalk(book)` is
+`E0377` with the checker on, since its loop runs over the list it changes,
+and a call that gives a function a view of what it frees is `E0377` on every
+build. The form of the items belongs to the compiler and changes with the
+format. A line that cannot be read is an error (`E0382`). A stub of an older
+format has no such line, and those calls are not reported: rebuild the
+library.
 <!-- /unreleased -->
 
 `PATH` is the steps from there to the place, each after the type of the
@@ -9259,7 +9299,8 @@ functions and types has them all.
 The compiler writes `//iron:stamp` and `//iron:changes`; `//iron:stamp`
 anywhere but above a function, a method or an object of a stub, or with
 another value, and `//iron:changes` anywhere but above a function or a
-method of a stub, is an error (`E0382`).
+method of a stub, is an error (`E0382`).<!-- unreleased --> So is
+`//iron:clashes` anywhere else.<!-- /unreleased -->
 
 A change to a public function's stamp, summary or list of changes changes
 the stub, so it is a change to the library's interface: code that the old
@@ -13581,7 +13622,7 @@ codes cited in this manual:
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function; a turn of a parallel `for` that runs a function which writes a global, or which reads a global list whose own element the turn writes, where no lock could order the turns (6.9.8), in every build |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
-| E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method |
+| E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method<!-- unreleased -->; `//iron:clashes` there, or one in a stub that cannot be read<!-- /unreleased --> |
 | E0383 | pointee access or arithmetic on an opaque unchecked pointer |
 | E0388 | `Void` outside a result type (of a function or of a task, `Task[Void]`), `*unchecked Void` and a type argument of an enum; a call or an `await` that gives nothing, used as a value (2.1.1) |
 | E0389 | an assignment whose target is not a variable, a field or an element, or is a field of a temporary (4.3) |

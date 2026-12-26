@@ -2412,6 +2412,26 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "view_outlives_block OK")
     endif()
+    # A view held across a call that runs a function value is pinned
+    # while it runs (#2963): what the view is of by what the function
+    # changes by how the holder comes to run it, each under valgrind.
+    # --all for the whole matrix, --release for a release build.
+    if(NOT WIN32)
+        add_test(NAME test_view_value_pins_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_value_pins/matrix.py
+                $<TARGET_FILE:ironc> --jobs 4)
+        set_tests_properties(test_view_value_pins_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1200
+            PASS_REGULAR_EXPRESSION "0 failed|SKIPPED")
+        # And across a library: it pins what its own functions read (13
+        # programs against its archive and stub).
+        add_test(NAME test_view_value_pins_library
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_value_pins/library.py
+                ${CMAKE_BINARY_DIR} -j 4)
+        set_tests_properties(test_view_value_pins_library PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "view_value_pins_library (OK|SKIPPED)")
+    endif()
     # A callee that assigns a place of interface type changes what lies in
     # the value it held (#2609): the matrix of what is under the narrowed
     # field (lists, arrays of fixed size, bounded vectors, a String) by how
@@ -5022,6 +5042,21 @@ if(Python3_EXECUTABLE)
             ENVIRONMENT "PF_BORROW_AREAS=viewclosure;PF_BORROW_MEMCHECK=1")
     endif()
 
+    # The routes by which a change reaches a view that a function holds
+    # while it runs a function it is given, without a place the caller can
+    # name (#2909, #2910, #2911): a handle read out of a field or returned
+    # by a call, a lambda given to a helper, a holder kept and called out
+    # of storage, a local a closure captured. Seeds of their own.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME prog_fuzz_borrow_viewunnamed
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewunnamed 1 300 -j4
+                --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_viewunnamed_runtime)
+        set_tests_properties(prog_fuzz_borrow_viewunnamed PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            ENVIRONMENT "PF_BORROW_AREAS=viewunnamed;PF_BORROW_MEMCHECK=1")
+    endif()
+
     # The same view read after a change made behind a second handle to the
     # object whose origin is not a `val` copy of the first: the result of a
     # call, a `var` that was assigned, a name bound by a tuple pattern, the
@@ -5795,6 +5830,16 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_in_lent_matrix PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_in_lent_matrix (OK|SKIPPED)")
+        # A function that loops while it holds a view of the global it was
+        # reached through, changed under its other name (#2996): the call is
+        # an error of every build for the view, whatever the loop is told as.
+        # The verdicts of all 356 programs, one in five run under valgrind.
+        add_test(NAME test_view_loop_of_callee_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_loop_of_callee/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_loop_of_callee_matrix -j 4 --stride 5)
+        set_tests_properties(test_view_loop_of_callee_matrix PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "view_loop_of_callee_matrix (OK|SKIPPED)")
         # A view read after a function of a library changed what it is of: the
         # verdict against the library's stub is that with its source (#2966).
         add_test(NAME test_view_in_lent_stub
@@ -5802,6 +5847,25 @@ if(Python3_EXECUTABLE)
                 ${CMAKE_BINARY_DIR} -j 4)
         set_tests_properties(test_view_in_lent_stub PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 600)
+        # What a library function holds while it changes something under
+        # another name or runs a function it is given, read through its stub
+        # (#1770, #1760): the verdict with the library's source, and what a
+        # rejected program does when it runs.
+        add_test(NAME test_stub_clashes
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/stub_clashes/cases.py
+                ${CMAKE_BINARY_DIR} -j 4)
+        set_tests_properties(test_stub_clashes PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "stub_clashes_cases OK")
+        # The fixtures of the same rule, each split into a library and a
+        # program: one in eight, and every known difference. The whole set
+        # without --stride when the stub format or the rule changes.
+        add_test(NAME test_stub_clashes_split
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/stub_clashes/split.py
+                ${CMAKE_BINARY_DIR} -j 4 --stride 8)
+        set_tests_properties(test_stub_clashes_split PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "stub_clashes_split OK")
         # A value lent beside the place it lies in, given by address (#2542).
         add_test(NAME test_operand_beside_address_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/operand_beside_address/matrix.py

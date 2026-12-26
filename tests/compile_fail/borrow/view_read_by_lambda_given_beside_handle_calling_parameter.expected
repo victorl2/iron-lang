@@ -1,0 +1,1 @@
+error[E0377]: cannot give `hcy` here: `top` gives it a closure that calls `grow`, which may add to or remove from `items` of a `shared Shop`, while `hcy` holds a view of it

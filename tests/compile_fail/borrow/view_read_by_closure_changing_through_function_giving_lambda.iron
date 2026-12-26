@@ -1,0 +1,32 @@
+-- B3 (#2909): the function named for the parameter the closure calls
+-- changes through a lambda it gives to a helper. What that lambda changes
+-- behind its parameter is behind some `Shop` for the callers of `w`.
+-- Without the hint the default mode accepts, and the view is read in the
+-- buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    -- Holds a view of `items` while it runs what it is given.
+    func h0(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+val gs: shared Shop = shared Shop()
+func grow(o: shared Shop) { o.more() }
+func hg(f: func() -> Void) { gs.h0(f) }
+func ap1(q: func(shared Shop) -> Void, o: shared Shop) { q(o) }
+func w(o: shared Shop) { ap1(func(k: shared Shop) { k.more() }, o) }
+func top(r: func(func() -> Void) -> Void, q: func(shared Shop) -> Void) {
+    r(func() { q(gs) })
+}
+//iron:borrow
+func main() {
+    top(hg, w)
+    println("done")
+}

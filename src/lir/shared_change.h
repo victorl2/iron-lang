@@ -46,6 +46,15 @@ void iron_lir_shared_change_free(IronLIR_SharedChangeEntry *map);
  * changed by the runtime, a function value, a function without a body) is
  * a change in the table above already. Look up and free as that one. */
 IronLIR_SharedChangeEntry *iron_lir_null_change_compute(IronLIR_Module *module);
+
+/* The table the pin of a view over a call asks (#2963): the memory a view
+ * may be of. The first table but for what releases none: a write through a
+ * view of values that own nothing (numbers), taking a view of a list or a
+ * bounded vector, and `index_of` on one. `iron_lir_instr_changes_viewed` asks
+ * it of one instruction, as `iron_lir_instr_changes_shared` does the first. */
+IronLIR_SharedChangeEntry *iron_lir_viewed_change_compute(IronLIR_Module *module);
+bool iron_lir_instr_changes_viewed(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                   IronLIR_SharedChangeEntry *map, bool own_locals);
 /* Whether `in` calls a method of a growable list that the runtime carries
  * out without running code of the program (#2483): the callee has no body,
  * and releasing or copying an element, or an argument, runs no `drop`

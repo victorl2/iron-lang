@@ -1,0 +1,22 @@
+-- #2996: the method loops over a view of a list of its receiver, which a
+-- function it calls grows through the global. The loop and the view are both
+-- held at the call in main; the view makes it an error of every build.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Store {
+    var xs: [String]
+    init() { self.xs = [name(0), name(1), name(2)] }
+    func run() {
+        val v = self.xs.view()
+        for s in v {
+            more()
+            println(s.upper())
+        }
+    }
+}
+var store = Store()
+func more() {
+    for k in range(40) { store.xs.push(name(k)) }
+}
+func main() {
+    store.run()
+}
