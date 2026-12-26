@@ -10164,7 +10164,7 @@ Fixtures: `operand_kept/changed_array_*`,
 `tests/integration/for_round/lent_nocopy_matrix.py` (3,264 programs: how
 the object lies in what is lent, by what is looped over and where that is,
 what the round did to the array before the call and what is changed under
-it; the suite runs every 41st).
+it; the suite runs every 17th).
 
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and
