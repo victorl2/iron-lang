@@ -1,0 +1,23 @@
+-- @expect-panic: view of a list kept in columns
+-- The list is lent to a view parameter by a function that takes `[P]`
+-- (#2368).
+object P {
+    var x: Int
+    var y: Float
+    init(x: Int) {
+        self.x = x
+        self.y = 0.5
+    }
+}
+func total(v: View[P]) -> Int {
+    var t = 0
+    for p in v { t += p.x }
+    return t
+}
+func both(xs: [P]) -> Int { return total(xs) }
+func main() {
+    var pts: [P, layout: soa] = []
+    for i in range(5) { pts.push(P(i)) }
+    println("{both(pts)}")
+    println("unreachable")
+}

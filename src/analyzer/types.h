@@ -385,6 +385,13 @@ const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t);
  * the whole value, made element by element and field by field, would copy
  * (the env of a closure or a task, #2400). */
 const Iron_Type *iron_type_kept_nocopy_part(const Iron_Type *t);
+/* The name of a library type whose C type the runtime declares. */
+bool iron_type_name_is_runtime_provided(const char *name);
+/* A growable list whose type says that it keeps its elements in columns:
+ * `layout: soa` on a list of objects. The attribute changes nothing for
+ * any other element type. A list written `[T]` may be in columns too: the
+ * two are one type, and the list value carries its layout. */
+bool iron_type_list_in_columns(const Iron_Type *t);
 /* An interface type is the nocopy part of a value when one of its declared
  * implementors is or holds a nocopy object (#1341): adding such an
  * implementor makes the interface's values move-only program-wide. The
