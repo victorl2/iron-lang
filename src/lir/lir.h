@@ -457,6 +457,10 @@ struct IronLIR_Instr {
              * owns a list, a table or a `Box`). False on every other
              * call. */
             bool            converted;
+            /* `$lent_pin` of a part of the variable of a round, taken when
+             * the call is made (#3027): the read its bytes come from was
+             * made for it alone and goes with it (prune_iter_pins). */
+            bool            own_read;
             /* The receiver is a `shared` handle to an interface value (an
              * Iron_I * in C) and the callee, the interface's dispatcher,
              * takes the value: the emitter passes `(*args[0])` (#1202). */

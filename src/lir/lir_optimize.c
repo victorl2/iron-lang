@@ -8738,6 +8738,41 @@ static void prune_iter_pins(IronLIR_Module *module) {
             }
             for (ptrdiff_t di = 0; di < hmlen(dead); di++)
                 iron_lir_hold_yield_place(fn, dead[di].key);
+            /* The keep of a part of the variable of a round (#3027): the
+             * value was read for the keep, and the read goes with it. */
+            for (ptrdiff_t di = 0, nd = hmlen(dead); di < nd; di++) {
+                IronLIR_Instr *pin = dead[di].key;
+                if (pin->kind != IRON_LIR_CALL || !pin->call.own_read) continue;
+                IronLIR_ValueId v = IRON_LIR_VALUE_INVALID;
+                for (int bi = 0; bi < fn->block_count; bi++)
+                    for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                        IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                        if (!in || in->kind != IRON_LIR_STORE || in->store.ptr != pin->call.args[0]) continue;
+                        v = in->store.value;
+                        hmput(dead, in, true);
+                    }
+                for (int guard = 0; guard < 64; guard++) {
+                    IronLIR_Instr *read = v != IRON_LIR_VALUE_INVALID &&
+                                          v < (IronLIR_ValueId)arrlen(fn->value_table)
+                                          ? fn->value_table[v] : NULL;
+                    if (!read) break;
+                    IronLIR_ValueId from;
+                    if (read->kind == IRON_LIR_LOAD) from = IRON_LIR_VALUE_INVALID;
+                    else if (read->kind == IRON_LIR_CAST) from = read->cast.value;
+                    else if (read->kind == IRON_LIR_GET_FIELD) from = read->field.object;
+                    else if (read->kind == IRON_LIR_GET_INDEX) from = read->index.array;
+                    else break;
+                    bool used = false;
+                    for (int bi = 0; bi < fn->block_count && !used; bi++)
+                        for (int ii = 0; ii < fn->blocks[bi]->instr_count && !used; ii++) {
+                            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                            used = in && in != read && hmgeti(dead, in) < 0 && instr_uses_value(in, v);
+                        }
+                    if (used) break;
+                    hmput(dead, read, true);
+                    v = from;
+                }
+            }
             for (int bi = 0; bi < fn->block_count; bi++) {
                 IronLIR_Block *blk = fn->blocks[bi];
                 int n = 0;
