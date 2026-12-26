@@ -1344,6 +1344,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/borrow_contracts.sh` (`test_borrow_contracts`) | `iron.borrow`: written sorted and deterministic, a widening is `E0390` at the function and not at the caller, the update moves it to the caller, narrowing, missing and extra contracts and another rules version make the file out of date (`E0391` under check, `W0625` under build), a vendored package's contract, a lower stamp, and the same stamps and summaries as the library's stub |
 | `tests/integration/stub_private_types.sh` | the private types a stub declares (#1430): which, without `pub`, deterministic, `E0320` and `E0201` in a consumer as with the library's source vendored, and the drop stamp above a private object read under strict |
 | `tests/integration/stub_changes.sh` | `//iron:changes` (#1635): what the stub states for each kind of change, and 31 consumers with the same verdict against the stub and against the library's source in default, `on` and `strict` mode; among them the instance of a generic library type that implements the library's interface or has a `drop` block, the copy of a default method, and the block of a private type behind an interface or a function value; a method only the library calls is read by `ironc check`; a stub without the lines, with one taken out, stated twice, unreadable or with an item cut short rejects; a verdict in the borrow cache does not outlive a block's line; `//iron:changes` in a program is `E0382` |
+| `tests/integration/stub_clashes/` (`test_stub_clashes`, `test_stub_clashes_split`) | `//iron:clashes` (#1770): what a library function holds, calls and changes, with one verdict against the stub and against the library's source |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
 | `tests/compile_fail/borrow/thread_promise_*` (19), `tests/integration/thread_promise/reject_*` (2), `tests/integration/thread_promise.sh` (`test_thread_promise`); `borrow_accept/thread_promise_near_misses`; `thread_fuzz.py --promised` | what a `threadsafe func` does (#2175): each place a named function or a lambda is made one, rejected with one `E0380` in the three modes (the two whose value is made in unmarked code: with the checker on), and the 17 of them that a second thread runs report a data race under the thread sanitizer when built with the rule off; the same places with functions that use an atomic, a `Mutex`, a channel or a global nobody writes, accepted and clean under the thread sanitizer; the generated programs against the model |
@@ -2573,14 +2574,9 @@ seeds 1 to 300: 160 programs built to stop at the run-time check and 140
 near misses; main accepts all 300 and the 160 stop, this change rejects
 the 160 and accepts the 140, which run to their end.
 
-Not closed (#1760): a function of a library stub has no body, so the
-loops it runs over the library's globals while it calls a function it is
-given are not known to a consumer, and a lambda that calls a function of
-the library which changes that global is accepted. The stub would have to
-state the loop (`calls(f)` and `globals(r: items)` are there, the fact
-that the one happens inside a loop over the other is not). A loop over a
-list the function is given needs no such fact: the list is lent to the
-call. Two older holes of B3 that a block reaches as any other change does,
+A function of a library stub has no body: the loops it runs while it calls
+a function it is given are stated in the stub (#1760; "What a library
+function holds, in its stub"). Two older holes of B3 that a block reaches as any other change does,
 found by probing this rule and not closed here: a function value held by
 a local, a list element or a call result (#1763; the local `val` is closed,
 see "A function value the code can see", the rest is open, in the thread
@@ -3924,7 +3920,7 @@ error[E0377]: cannot call `sweep` here: it replaces a part of an element of list
 Not handed on: a clash about a function the method is given
 (`Clash.runs`, `Clash.gives`); the parameter of a signature is not
 followed to what each implementor does with it. An implementor in a
-library is read from its stub, which has no clashes (#1770). What a call
+library is read from its stub, which states its clashes (#1770). What a call
 through an interface *changes* under a loop of the caller is still the
 B3 row of "Not followed": that is the list of changes of the signature,
 not its clashes.
@@ -3963,15 +3959,8 @@ comes after the loop).
 
 Not closed, each as before this change:
 
-- a callee without a body has no clashes. A function of a library stub
-  that loops over a list of its `var` parameter, or behind a handle it is
-  given, and changes it through a `pub` global of the library is accepted
-  when a consumer gives it that global, and rejected with the library's
-  source: the stub states what the function changes (`//iron:changes`) and
-  not what it holds meanwhile (#1770; the same kind of fact as
-  #1760). A method called on the global is rejected on both sides: through
-  the stub the operand rule takes the receiver of a bodiless method as
-  lent;
+- a callee without a body (a C function) has no clashes. One of a library
+  stub has those its stub states (#1770);
 - a second handle of unknown identity: two handles read out of fields
   (#1731 is the same fact for the thread rule). A `val` copy of a global
   handle is followed since #1769: see "A local copy of a global handle";
@@ -16123,8 +16112,8 @@ replaces `r[0].items[0]`, ended no view of `rows`, in every mode. The stub
 states both place by place in `//iron:changes`, and `stated_effects` reads
 it, for views alone (loops and pointers keep what the summary says). A
 stub that states `all` counts as changing anything under what the function
-writes. A function of the library that itself holds the view and makes the
-change is not told from its stub (#1770).
+writes. This is how a stub of format 10 or older is read; one of format 11
+lists the effects themselves (#1770, below).
 
 **Left open.** A function value of an origin the code does not show
 (`fs[0](rows[0])`, one kept in a `var`, in a global `val`, in a field, or
@@ -16140,8 +16129,92 @@ read, or the stop of #2876), each accepted one must run clean or stop.
 view_lent_*` and `borrow_accept/view_lent_near_misses.iron`, both also in
 `borrow_view_read_memcheck.sh`. `view_in_lent/stub.py`
 (`test_view_in_lent_stub`) checks 44 programs against the stub of a library
-and with its source: one verdict, but for five that the stub alone rejects
-(#2415).
+and with its source: one verdict.
+
+### What a library function holds, in its stub (#1770, #1760)
+
+B3 reads three things from the body of a callee: its clashes (`Clash`: a
+loop, an element or a view it holds while it makes a change under another
+name or runs a function it is given), the loops it runs around the calls of
+a function parameter (`Loops`), and its effects (`Effect`: what it changes,
+place by place). A stub has no body, so through one:
+
+- `fwalk(book)`, whose loop runs over its `var` parameter while it changes
+  the global `book`, was accepted in every mode; the loop stops at its pin;
+- `each(reset)`, whose loop over a global runs what it is given, was
+  accepted, the same;
+- `use(rows[0])`, which holds `e.items[0].bytes()` of a value given by value
+  while it replaces that item, was accepted, and **read freed memory in a
+  default build**: nothing pins a view.
+
+The library's build now writes the lists as it has them, in a line above
+the declaration (borrow format 11; `iron_borrow_structural_clashes_text`):
+
+```text
+//iron:clashes for(owns,)param(0).pages%{String} while=global(book).pages:ro; does global(book).pages:ro; exact;
+//iron:changes global(book){Book}.pages
+pub func fwalk(var o: Book) {
+```
+
+| Item | States |
+|---|---|
+| `for(..)PLACE while=PLACE`, `element(..)`, `view(..)` | a clash; after it, by name, the other fields of a `Clash` (`runs(N)`, `gives(N)`, `given(..)`, `from(N)`, `fn(F)`, `calls[..]`, `run_with[..]`, `given_with[..]`, `held[..]`) |
+| `loop(N..)PLACE` | a loop around a call of the function given for `params[N]` |
+| `does PLACE`, `may PLACE` | an effect (`effects_of`), one held to views alone (`routed_of`) |
+| `exact` | every effect is listed. Without it `//iron:changes` answers, as before |
+| `unlisted` | a clash or a loop could not be written: it is behind a handle to a type the stub cannot name (a generic instance, a type of the standard library). A consumer does not see it; no program of the corpus has one |
+| `fresh(NAME)` | above the function that lists the types, and nowhere else: the global is a `val` bound to a `shared T(..)`, so its handle is to an object of its own |
+
+The comment above the writer in `borrow_structural.c` has the grammar. The
+reader builds the same structures, and no rule is written twice: a clash
+is placed at a call as one that was read from a body. What it needs beside
+the line: a symbol for a global the consumer cannot name (`stub_symbol`: a
+private one, or one of a library whose stub is not there), and the types,
+which stand in the parameter list of `__iron_changes_types_<package>`. A
+line that cannot be read is `E0382` (`iron_borrow_structural_stub_check`),
+never "holds nothing": so is a parameter the function does not have.
+
+The lexer keeps 8 KB of a comment, so a long line is written in parts of
+about 7,000 bytes, each a line of its own (`//iron:clashes 1/3 for(..`), cut
+where no type is open (`clashes_write`); the reader joins them
+(`clashes_directive`), and one that is missing or there twice is `E0382`. A
+type of a package vendored in the library is stated as the library's own
+are: the stub declares it too (`type_in_stub`). A name inside `{..}` or
+`fn(..)` is one the stub must declare although it is private
+(`stub_private_scan`); the other words of the line are not names. A stub of format 10 or older has no line, and the
+answer is the old one.
+
+What else the comparison with the source showed, and what was changed:
+
+- An assignment was asked whether it ends a view only in a program that has
+  a `drop` or a `copy` block (`view_may_change`): the prelude has some, and
+  a library has no prelude. `func a(v: View[String]) { xs = []; read(v[0]) }`
+  called with a view of `xs` was accepted by the library's own build.
+- A function with a `var` view parameter was read from the empty block of
+  its declaration, which assigns nothing (`callee_outs`), so
+  `setview(r, xs.view())` left no view of `xs` in `r`. It now goes by the
+  types, as a function without a body does.
+- A function of a stub that is given a function which takes functions was
+  taken to run it with functions nothing shows, and its arguments were
+  taken to be copied. The stub says what it does with them
+  (`iron_borrow_stub_states_calls`).
+- An element that is written, or a list that is only added to, was a change
+  of the whole global through a stub. With the effects themselves the two
+  verdicts are one (#2415).
+
+**Tests.** `stub_clashes/cases.py` (`test_stub_clashes`): 32 programs, the
+three shapes above by the ways to reach them (a relay, an interface method,
+a named function, a lambda, a private global) and near misses, in three
+modes against the stub and with the source; each rejected one is built with
+`--no-borrow-check` against the archive and must stop or read freed memory
+under valgrind, each accepted one must run clean; four lines that cannot be
+read; a stub of format 10; a library with a vendored package; a line in
+several parts, whole and with each part missing. More lines that cannot be
+read are in `test_borrow_stub.c`. `stub_clashes/split.py`
+(`test_stub_clashes_split`, one fixture in eight): each fixture of B3 split
+into a library and its `main`, with one verdict through the stub and with
+the source. Its `KNOWN` list holds the differences left, all with the
+checker on alone.
 
 ### Globals of a library in its consumers (#1612)
 
@@ -16163,11 +16236,11 @@ declaration of `g` (`program_global`), and three rules read it:
   `globals(w)`, which names none, one for every global the function's stub
   declares. A global that is a number, a flag or a text gets none: no hold
   is under it. `globals(w: g)` is complete (the thread rule relies on it), so
-  no restructuring is missed; it also counts element and field writes, so a
-  function that only assigns `g[0].v` is rejected in a loop over `g` where
-  the source build accepts it. That over-rejection is pinned in
-  `tests/integration/stub_globals.sh` (`loop_element`); closing it needs
-  the stub to say what a function does to each global it writes. The mark
+  no restructuring is missed; it also counts element and field writes, so
+  through a stub of format 10 or older a function that only assigns
+  `g[0].v` is rejected in a loop over `g` where the source build accepts
+  it. A stub of format 11 lists the effects (#1770), and the verdicts are
+  one (`tests/integration/stub_globals.sh`, `loop_element`). The mark
   "may assign the global as a whole", which a stub does not carry, is set
   for a written global the stub declares (`read_named_globals`), so an
   interface variable of a library replaced by a library function during

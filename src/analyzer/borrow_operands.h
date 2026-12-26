@@ -6,6 +6,7 @@
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_summary.h"
 #include "parser/ast.h"
+#include "util/strbuf.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -62,6 +63,10 @@ typedef struct Iron_OperandWrite {
     Iron_OperandWriteKind kind;
     int                   index;
     const Iron_Node      *global;   /* its declaration */
+    /* IRON_OPW_GLOBAL read from a library stub, with no declaration: the
+     * name of the private global the line states (kept for the program).
+     * Read by the rule for a view alone (stated_effects, #1770). */
+    const char           *hidden;
     const struct Iron_Type *pointee;
     const char           *steps[IRON_OPERAND_STEPS];   /* a field; NULL: an element */
     /* The type of the value step i is taken from (types[0] with no step:
@@ -224,6 +229,31 @@ void iron_borrow_operand_implementations(const Iron_BorrowSummaries *table, cons
  * NULL for a declaration that is no function or method. */
 const char *iron_borrow_operand_changes_text(const Iron_Node *decl, Iron_Arena *arena,
                                              const char ***types);
+
+/* What the writer and the reader of a `//iron:clashes` line
+ * (borrow_structural.c, #1770) take from here: a type as `{T}` (false when a
+ * stub cannot name it), the same read back, a global a stub declares, the
+ * text of the line above `decl` (NULL when there is none, or the stub is of
+ * an older format), and the arena what is read is kept in for the program. */
+bool iron_borrow_stub_type_text(Iron_StrBuf *sb, const struct Iron_Type *t, Iron_Arena *arena,
+                                const char ***types);
+bool iron_borrow_stub_type_read(const char *file, const char **at, const struct Iron_Type **out);
+const Iron_Node *iron_borrow_stub_global(const char *file, const char *name, size_t len);
+const char *iron_borrow_stub_clashes_line(const Iron_Node *decl);
+/* Is it a function of a library, with a body there, whose stub says what it
+ * holds, calls and changes (format 11)? */
+bool iron_borrow_stub_states_calls(const Iron_Node *callee);
+Iron_Arena *iron_borrow_stub_arena(void);
+
+/* The `//iron:clashes` line of `decl` (borrow_structural.c), as
+ * iron_borrow_operand_changes_text() gives the other one. */
+const char *iron_borrow_structural_clashes_text(const Iron_Node *decl, Iron_Arena *arena,
+                                                const char ***types);
+/* The line for the library as a whole: its global handles to an object of
+ * their own; NULL when it has none. */
+const char *iron_borrow_structural_fresh_text(Iron_Arena *arena);
+/* Reads every such line of the program: E0382 for one that cannot be read. */
+void iron_borrow_structural_stub_check(Iron_Arena *arena, Iron_DiagList *diags);
 
 /* The same for what the `drop` and `copy` blocks of the program change
  * away from the value they are run for, all of them together: NULL when

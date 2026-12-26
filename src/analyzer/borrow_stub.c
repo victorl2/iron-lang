@@ -399,6 +399,45 @@ typedef struct {
     Iron_Arena               arena;
 } StubWriter;
 
+/* `//iron:clashes TEXT`, in parts of one line each when it is long: the
+ * lexer keeps 8 KB of a comment. `1/3 TEXT`: the first of three. Cut at a
+ * space that is in no type (`{shared Cell}`), so that each part names whole
+ * types (stub_private_scan). */
+#define CLASHES_PART 7000
+
+static size_t clashes_cut(const char *s) {
+    size_t cut = 0;
+    int braces = 0;
+    for (size_t i = 0; s[i]; i++) {
+        if (s[i] == '{') braces++;
+        else if (s[i] == '}') braces--;
+        else if (s[i] == ' ' && braces == 0) {
+            if (i > CLASHES_PART && cut) return cut;
+            cut = i;
+        }
+    }
+    return strlen(s) > CLASHES_PART && cut ? cut : strlen(s);
+}
+
+static void clashes_write(const char *text, const char *indent, FILE *out) {
+    int parts = 0;
+    for (const char *s = text; *s; parts++) {
+        s += clashes_cut(s);
+        while (*s == ' ') s++;
+    }
+    if (parts < 2) {
+        fprintf(out, "%s//iron:clashes %s\n", indent, text);
+        return;
+    }
+    int part = 0;
+    for (const char *s = text; *s;) {
+        size_t n = clashes_cut(s);
+        fprintf(out, "%s//iron:clashes %d/%d %.*s\n", indent, ++part, parts, (int)n, s);
+        s += n;
+        while (*s == ' ') s++;
+    }
+}
+
 /* `//iron:changes`: what the function changes, for the operand rule of a
  * consumer (borrow_operands.c). A generic template is not among the
  * declarations that were checked, and a consumer reads the body the stub
@@ -406,6 +445,8 @@ typedef struct {
 static void changes_write(StubWriter *w, const Iron_Node *decl, const char *indent, FILE *out) {
     if (hmgeti(w->decls, decl) < 0) return;
     const char *text = iron_borrow_operand_changes_text(decl, &w->arena, &w->types);
+    const char *held = iron_borrow_structural_clashes_text(decl, &w->arena, &w->types);
+    if (held) clashes_write(held, indent, out);
     if (text) fprintf(out, "%s//iron:changes %s\n", indent, text);
 }
 
@@ -478,7 +519,9 @@ static void writer_begin(void *ctx, FILE *out, const char *package) {
 static void writer_finish(void *ctx, FILE *out, const char *package) {
     StubWriter *w = (StubWriter *)ctx;
     if (!w) return;
-    if (out && arrlen(w->types) > 0) {
+    const char *fresh = iron_borrow_structural_fresh_text(&w->arena);
+    if (out && (fresh || arrlen(w->types) > 0)) {
+        if (fresh) clashes_write(fresh, "", out);
         /* One name for each library a program uses. */
         fprintf(out, "func %s", IRON_STUB_CHANGES_TYPES);
         package_word(out, package);
