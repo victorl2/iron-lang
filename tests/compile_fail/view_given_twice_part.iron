@@ -1,0 +1,23 @@
+-- #3001: a list is given beside the object it is a field of.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+object Crate {
+    var hs: [Holder]
+    init() { self.hs = [Holder(1), Holder(2)] }
+    func more() -> Int {
+        for i in range(40) { self.hs.push(Holder(i)) }
+        return 1
+    }
+}
+func stock(var a: Crate, var l: [Holder]) {
+    val v = a.hs.view()
+    for i in range(40) { l.push(Holder(i)) }
+    println(v[1].note.upper())
+}
+func main() {
+    var c = Crate()
+    stock(c, c.hs)
+}
