@@ -1,0 +1,13 @@
+ok 0
+-1 -1 true true
+true true -2 -1 true
+false 0
+1 1
+global 0 -1
+field 7 -1 0
+two, a string that is long enough for the heap
+strings 0
+zyx 3
+3 4
+others 0 0 0
+2 0 2
