@@ -153,6 +153,20 @@
 #       implementor without such a part, a change after the call or of
 #       another value, the whole value assigned and then changed, the list
 #       growing).
+#       changed_array_loop_variable, changed_array_in_optional_loop_variable,
+#       changed_array_stage_element,
+#       changed_bounded_vector_loop_variable_moved,
+#       changed_optional_element_loop_variable (#3042): an object that
+#       holds one, lent as the variable of a loop over an array of fixed
+#       size, by a stage over one, as the variable of a loop over a bounded
+#       vector whose elements moved before the call, and as a narrowed
+#       variable of a loop over a list of optional elements.
+#       changed_array_loop_variable_stored_again,
+#       changed_bounded_vector_loop_variable_stored_again,
+#       changed_optional_array_loop_variable_stored_again,
+#       changed_array_loop_variable_renamed_and_stored_again (#3104): the
+#       element, or what its array lies in, was taken out by value and
+#       stored again before the call.
 #       kept_interface_nocopy_match_subject: an arm of a type match
 #       that changes its subject where it is kept.
 #   operand_kept/stopped_lent_beside_receiver.iron,
@@ -590,7 +604,7 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
     done
     changed=$((changed + 1))
 done
-[ "${changed}" -ge 47 ] || fail "only ${changed} changed fixtures found"
+[ "${changed}" -ge 58 ] || fail "only ${changed} changed fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"

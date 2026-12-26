@@ -10099,6 +10099,128 @@ but an array taken by value; a part without a `drop` block replaced, a
 push, a finished element replaced run). What else an element of such an
 array owns is kept by the loop's copy and its holds (#2136).
 
+**Where the elements of such a loop are (#3042).** A call that is lent a
+value by value which holds an object declared `nocopy` records the object
+where the caller keeps it (#2420). For the variable of a loop over an array
+of fixed size or a bounded vector there was no such place: the loop reads a
+copy of the array, `for_element_note` names no element for it, and the
+record was taken on the variable, which nothing changes. The call read a
+connection as open after it was closed. The element is not simply at the
+index of the round either, since the array may be reversed, a bounded
+vector may insert and remove, the list or the object the array lies in may
+move or end, and the element may be replaced. So the loop notes where its
+elements are, and the note follows them:
+
+- `$loop_guard_track(array, span[, outer])` when the loop starts, with
+  `$loop_guard_track_take(key)` and `$loop_guard_track_next(span, index,
+  key)` in each round (`loop_track_start`, `loop_track_round`;
+  `iron_lent_track_span`, `iron_lent_track_next`). Entries with `track` in
+  the table of guards: they guard and record nothing, they stop nothing,
+  they move with the bytes wherever a guard does, are split where a part of
+  them moves or is replaced (`tracks_split`), and what is replaced, released
+  or handed out is cut from them.
+- `$lent_guard(place, slot, round)` for a call that is lent the variable or
+  a part of its bytes (`round_track_of`). The guard and the records are
+  taken on the variable, as before, and `iron_lent_guard_to_round` moves
+  them to the element, where it lies then. Nothing is left where the
+  element was replaced: the object the call reads is not the one in the
+  array.
+- An array in the variable of an outer loop over an array is found through
+  the round of that loop (`iron_lent_track_part`); in the variable of a loop
+  over a list it is read again in the element.
+- `home` is the block the array lies in (the buffer of a list, the object
+  behind a handle, the cell of a `Box`: `emit_track_home`). The note ends
+  with it, and follows a list that grows. While a call is guarded in it the
+  block is pinned as the lists of an operand are (`pin_grows`): it may grow,
+  and is not cleared or freed.
+- A list kept in columns moves each member of a row on its own, and frees
+  its block when it grows. Its operations carry the note along
+  (`iron_lent_track_moved`, `iron_lent_track_home`, `_left` in
+  `emit_object_soa_impl`) and ask `IRON_LIST_COLUMNS_CHECK`, which leaves
+  the note where `IRON_LIST_PIN_CHECK` ends it. Under a call that is lent
+  something in a row such a list stops as before.
+- A stage over an array (`lower_list_stage_loop`) loops over bytes of its
+  own, and had its record there. It notes the array itself and gives its
+  loop the note (`stage_track`).
+- The note is taken out where the round lends its variable to no call, and
+  where nothing in the round writes a place that is not the function's own
+  (`iron_lir_prune_round_keeps`, `loop_tracks_unread`).
+
+**An element that leaves its array by value (#3104).** `pop()`, `remove(i)`
+and `take()` give the element to a new owner. Its note ends there, and no
+store says where it lies next (`rs.push(rs.remove(0))`, `b.push(a.remove(0))`,
+`p.r = o.r.take()`), so a call lent the variable had no record. Telling the
+runtime at every such store would cost all of them, and stopping every later
+call of the round would stop programs that are right
+(`kept_lent_array_loop_variable_gone`). But whoever changes an object declared
+`nocopy` asks first (`IRON_LENT_CHANGE_CHECK`), and there is one of it:
+
+- When a note is cut because its bytes are handed out
+  (`iron_lent_guarded_out`, `_left` of a list in columns), the runtime copies
+  the bytes of each object declared `nocopy` in the element into `s_gone`
+  (`lent_handed_out`). `<T>_lent_objects` walks them, for the type of the
+  elements, and gives `<T>_lent_same` for each. The entry goes to the round
+  and to the call as the note does.
+- The question before a change compares the object with those entries
+  (`gone_changes`). Equal: it is the object, wherever it lies. The program
+  stops if the entry is that of a running call, and otherwise the entry is
+  marked `changed`. The first change is always asked while the bytes are still
+  those that left, so no change is missed. After it only the `val` fields of a
+  plain type are compared, and an object that differs in none stops.
+- An assignment to a field that owns something releases the old value before
+  the store, and the release changes the bytes: the question is asked before
+  both (`emit_store_after_release`), once.
+- Not taken for it: an element the same loop still knows the place of, and one
+  that left with it, owns something, is equal to its own entry and does not lie
+  where the first one was changed (`changed_at`). A changed object can have the
+  value its neighbour left with, so one that owns nothing is not excused.
+- `<T>_lent_same` compares part by part (a move does not keep padding) and
+  leaves out what can change without the object being asked: another object
+  declared `nocopy` in it, which has an entry of its own, a map, a set, a
+  `Box`, a lock, a channel, a file and the contents of an interface value.
+- A value released where a check asks (`iron_lent_guarded_part` and the
+  others) is searched for the objects that own memory (`gone_released`).
+
+An element that is itself declared `nocopy` is lent by address and has no
+record in the loop yet (#3106); with that record it is followed as well.
+
+Left: two objects that own no memory and are equal in every field are taken
+for one another, and a changed one without a `val` field for any other of its
+type; both stop, and neither shows a wrong value. An object that is replaced
+or released under the call, not changed, is not found when it owns no memory,
+was changed since it left, or lies in a variable of its own: the callee reads
+it as it ended.
+Fixtures: `operand_kept/changed_*_loop_variable_stored_again`,
+`kept_lent_array_loop_variable_stored_again`, `test_track_finds_*` and
+`test_track_hands_*` in `tests/unit/test_runtime_match_hold.c`, and
+`tests/integration/for_round/lent_stored_again_matrix.py` (201 programs, each
+run 15 times; the suite runs every 23rd).
+
+The guard of such a call is taken on a copy of the bytes the round read
+(`_rv`), not on the slot of the array the loop reads them from: the read of
+the variable may be written as that slot, which `take()` leaves empty, and an
+optional that is empty there has no record.
+
+A plain read of the variable in the round is not concerned: it reads the
+element as it was when the loop started, and that is the question of #3043.
+Not followed: an element handed out by value and stored again (#3104). Not
+noted: the variable of a loop over a view (#3105), and an object declared
+`nocopy` that is itself lent out of the variable (`use(x.c)`, #3106).
+The narrowed variable of a loop over a list of optional elements (`[H?]`,
+after `if h != null`) had the same fault for another reason, its place was
+the variable; `narrowed_element_place` names the element for the guard.
+Fixtures: `operand_kept/changed_array_*`,
+`kept_stage_array_nocopy_number`,
+`changed_bounded_vector_loop_variable_moved`,
+`changed_optional_element_loop_variable`,
+`kept_lent_array_loop_variable_gone`,
+`borrow_accept/for_array_lent_nocopy_near_misses.iron`, `test_track_*` in
+`tests/unit/test_runtime_match_hold.c`, and
+`tests/integration/for_round/lent_nocopy_matrix.py` (3,264 programs: how
+the object lies in what is lent, by what is looped over and where that is,
+what the round did to the array before the call and what is changed under
+it; the suite runs every 17th).
+
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and
 `wipe(P)` for a `func wipe(var p: T?)` the program declares. The three

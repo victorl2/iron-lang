@@ -1,0 +1,57 @@
+-- The variable of a loop over an array is lent to a call after its element
+-- was replaced, or has left the bounded vector (#3042): the object the call
+-- reads is not the one the array has now, and changing that one stops
+-- nothing. (The checked modes reject the change under the loop.)
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+object Farm {
+    var fixed: [Host; 2]
+    var some: [Host; <= 4]
+    init() {
+        self.fixed = [Host(1), Host(2)]
+        self.some = [Host(1), Host(2)]
+    }
+}
+var farm = Farm()
+func use(h: Host, f: func() -> Void) -> Bool {
+    f()
+    return h.c.open
+}
+func renew(i: Int, n: Int) { farm.fixed[i] = Host(n) }
+func replaced() {
+    farm = Farm()
+    for h in farm.fixed {
+        renew(h.n - 1, h.n + 10)
+        println("replaced {h.n} {use(h, func() { farm.fixed[h.n - 1].c.close() })} {farm.fixed[h.n - 1].c.open}")
+    }
+}
+func drop_first() { val out = farm.some.remove(0) }
+func gone() {
+    farm.some = [Host(1), Host(2)]
+    for h in farm.some {
+        if h.n == 1 {
+            drop_first()
+            println("gone {h.n} {use(h, func() { farm.some[0].c.close() })}")
+        }
+    }
+}
+func main() {
+    replaced()
+    gone()
+    println("end")
+}

@@ -3501,6 +3501,223 @@ static void ensure_iface_same_glue(EmitCtx *ctx, const Iron_Type *it) {
     iron_strbuf_free(&body);
 }
 
+/* ── An object declared `nocopy` known by its value (#3104) ───────────────
+ * An element of an array a `for` loop goes over may leave the array by
+ * value and be stored again anywhere (iron_heap_track.c, s_gone). The
+ * runtime keeps the bytes each object declared `nocopy` in it had, and asks
+ * `<T>_lent_same(kept, place, fixed)` whether the object at `place` is that
+ * one: 0 when a part tells the two apart, IRON_LENT_SAME_OWNS when they own
+ * the same memory, 1 when nothing tells them apart. A part that may change
+ * without the object being asked about is not compared: an object declared
+ * `nocopy` in it (which is asked about, and known, on its own), a map, a
+ * set, a `Box`, a lock, a channel, a file and what lies in an interface
+ * value. The padding of a value is not kept by a move, so the parts are
+ * compared one by one. With `fixed` only the `val` fields of a plain type
+ * are: the object was changed since. `place` is only ever read as bytes of
+ * the size of the object, and nothing behind it is. */
+static void emit_lent_same_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
+                                const char *a, const char *b, int depth) {
+    if (!t || depth > 24) return;
+    size_t cap = strlen(a) + strlen(b) + 352;
+    char *pa = (char *)malloc(cap), *pb = (char *)malloc(cap);
+    if (!pa || !pb) iron_oom_abort("emit_helpers.c:emit_lent_same_stmt");
+    if (t->kind == IRON_TYPE_STRING) {
+        iron_strbuf_appendf(sb, "        if (!(_r = iron_lent_same_string(&%s, &%s))) return 0;\n"
+                                "        if (_r > _same) _same = _r;\n", a, b);
+    } else if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC) {
+        iron_strbuf_appendf(sb, "        if ((const void *)%s != (const void *)%s) return 0;\n", a, b);
+    } else if (emit_field_is_owned_list(t)) {
+        bool split = t->array.elem && t->array.elem->kind == IRON_TYPE_INTERFACE &&
+                     t->array.elem->interface.decl;
+        const char *f = split ? "_tracked" : "items";
+        iron_strbuf_appendf(sb, "        if ((const void *)%s.%s != (const void *)%s.%s) return 0;\n"
+                                "        if (%s.%s) _same = IRON_LENT_SAME_OWNS;\n", a, f, b, f, a, f);
+    } else if (emit_type_is_bvec(t)) {
+        Iron_StrBuf body = iron_strbuf_create(64);
+        snprintf(pa, cap, "%s.data[_s%d]", a, depth);
+        snprintf(pb, cap, "%s.data[_s%d]", b, depth);
+        emit_lent_same_stmt(ctx, &body, t->array.elem, pa, pb, depth + 1);
+        iron_strbuf_appendf(sb, "        if (%s.len != %s.len) return 0;\n", a, b);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        for (int64_t _s%d = 0; _s%d < %s.len; _s%d++) {\n%s        }\n",
+                                depth, depth, a, depth, iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    } else if (t->kind == IRON_TYPE_NULLABLE) {
+        Iron_StrBuf body = iron_strbuf_create(64);
+        snprintf(pa, cap, "%s.value", a);
+        snprintf(pb, cap, "%s.value", b);
+        emit_lent_same_stmt(ctx, &body, t->nullable.inner, pa, pb, depth + 1);
+        iron_strbuf_appendf(sb, "        if (iron_mem_cmp(&%s.has_value, &%s.has_value, sizeof(%s.has_value)) != 0) return 0;\n", a, b, a);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        if (%s.has_value) {\n%s        }\n", a, iron_strbuf_get(&body));
+        iron_strbuf_free(&body);
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            snprintf(pa, cap, "%s.v%d", a, i);
+            snprintf(pb, cap, "%s.v%d", b, i);
+            emit_lent_same_stmt(ctx, sb, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, pa, pb,
+                                depth + 1);
+        }
+    } else if (t->kind == IRON_TYPE_INTERFACE ||
+               (t->kind == IRON_TYPE_ENUM && t->enu.decl && t->enu.decl->has_payloads)) {
+        iron_strbuf_appendf(sb, "        if (%s.tag != %s.tag) return 0;\n", a, b);
+    } else if (t->kind == IRON_TYPE_ENUM || t->kind == IRON_TYPE_BOOL || iron_type_is_numeric(t)) {
+        iron_strbuf_appendf(sb, "        if (iron_mem_cmp(&%s, &%s, sizeof(%s)) != 0) return 0;\n", a, b, a);
+    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl && !t->object.decl->is_nocopy &&
+               !t->object.elem && !t->object.elem2) {
+        struct Iron_ObjectDecl *od = t->object.decl;
+        for (int i = 0; i < od->field_count; i++) {
+            Iron_Field *f = (Iron_Field *)od->fields[i];
+            Iron_Type *ft = f ? emit_field_type(f) : NULL;
+            if (!ft || !f->name) continue;
+            const char *fc = emit_c_user_identifier(f->name, ctx->arena);
+            snprintf(pa, cap, "%s.%s", a, fc);
+            snprintf(pb, cap, "%s.%s", b, fc);
+            emit_lent_same_stmt(ctx, sb, ft, pa, pb, depth + 1);
+        }
+    }
+    free(pa);
+    free(pb);
+}
+
+/* `<T>_lent_same` for the object type `t`, declared `nocopy`, written on
+ * first use. */
+static const char *emit_lent_same_fn(EmitCtx *ctx, const Iron_Type *t) {
+    const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
+    size_t n = strlen(tc) + 32;
+    char *fn = (char *)iron_arena_alloc(ctx->arena, n, 1);
+    if (!fn) iron_oom_abort("emit_helpers.c:emit_lent_same_fn");
+    snprintf(fn, n, "%s_lent_same", tc);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
+        if (strcmp(ctx->emitted_lent[i], fn) == 0) return fn;
+    arrput(ctx->emitted_lent, fn);
+    struct Iron_ObjectDecl *od = t->object.decl;
+    Iron_StrBuf all = iron_strbuf_create(256), fixed = iron_strbuf_create(128);
+    if (od->name && strcmp(od->name, "StringBuilder") == 0) {
+        /* (the address of its buffer) */
+        iron_strbuf_appendf(&all, "        if (iron_mem_cmp(a, b, sizeof(*a)) != 0) return 0;\n"
+                                  "        _same = IRON_LENT_SAME_OWNS;\n");
+    } else {
+        for (int i = 0; i < od->field_count; i++) {
+            Iron_Field *f = (Iron_Field *)od->fields[i];
+            Iron_Type *ft = f ? emit_field_type(f) : NULL;
+            if (!ft || !f->name) continue;
+            const char *fc = emit_c_user_identifier(f->name, ctx->arena);
+            size_t cap = strlen(fc) + 8;
+            char *fa = (char *)malloc(cap), *fb = (char *)malloc(cap);
+            if (!fa || !fb) iron_oom_abort("emit_helpers.c:emit_lent_same_fn");
+            snprintf(fa, cap, "a->%s", fc);
+            snprintf(fb, cap, "b->%s", fc);
+            emit_lent_same_stmt(ctx, &all, ft, fa, fb, 0);
+            if (!f->is_var && (ft->kind == IRON_TYPE_STRING || ft->kind == IRON_TYPE_BOOL ||
+                               iron_type_is_numeric(ft) ||
+                               (ft->kind == IRON_TYPE_ENUM && ft->enu.decl && !ft->enu.decl->has_payloads)))
+                emit_lent_same_stmt(ctx, &fixed, ft, fa, fb, 0);
+            free(fa);
+            free(fb);
+        }
+    }
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static int %s(const void *pa, const void *pb, bool fixed) {\n"
+        "    const %s *a = (const %s *)pa; const %s *b = (const %s *)pb;\n"
+        "    int _r = 0, _same = 1;\n"
+        "    (void)a; (void)b; (void)_r;\n"
+        "    if (fixed) {\n%s    } else {\n%s    }\n    return _same;\n}\n\n",
+        fn, tc, tc, tc, tc, iron_strbuf_get(&fixed), iron_strbuf_get(&all));
+    iron_strbuf_free(&all);
+    iron_strbuf_free(&fixed);
+    return fn;
+}
+
+/* The statements that name each object declared `nocopy` in the bytes of
+ * `lv`, a value of type `t`: the walk of emit_copy_guard_stmt, which goes on
+ * into such an object, since one that lies in it is changed on its own. */
+static void emit_lent_objects_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
+                                   int depth) {
+    if (!t || depth > 24) return;
+    size_t cap = strlen(lv) + 352;
+    char *plv = (char *)malloc(cap);
+    if (!plv) iron_oom_abort("emit_helpers.c:emit_lent_objects_stmt");
+    Iron_StrBuf body = iron_strbuf_create(64);
+    if (emit_type_is_bvec(t)) {
+        snprintf(plv, cap, "%s.data[_g%d]", lv, depth);
+        emit_lent_objects_stmt(ctx, &body, t->array.elem, plv, depth + 1);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        for (int64_t _g%d = 0; _g%d < %s.len; _g%d++) {\n%s        }\n",
+                                depth, depth, lv, depth, iron_strbuf_get(&body));
+    } else if (t->kind == IRON_TYPE_NULLABLE) {
+        snprintf(plv, cap, "%s.value", lv);
+        emit_lent_objects_stmt(ctx, &body, t->nullable.inner, plv, depth + 1);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        if (%s.has_value) {\n%s        }\n", lv, iron_strbuf_get(&body));
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            snprintf(plv, cap, "%s.v%d", lv, i);
+            emit_lent_objects_stmt(ctx, sb, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, plv, depth + 1);
+        }
+    } else if (t->kind == IRON_TYPE_ENUM && t->enu.decl && t->enu.decl->has_payloads) {
+        Iron_EnumDecl *ed = t->enu.decl;
+        const char *mangled = emit_type_to_c((Iron_Type *)t, ctx);
+        for (int j = 0; j < ed->variant_count; j++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+            const char *variant_c = emit_c_user_identifier(ev->name, ctx->arena);
+            Iron_StrBuf arm = iron_strbuf_create(64);
+            for (int k = 0; k < ev->payload_count; k++) {
+                if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] && t->enu.payload_is_boxed[j][k])
+                    continue;
+                Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
+                                ? t->enu.variant_payload_types[j][k] : NULL;
+                if (!pt || pt->kind == IRON_TYPE_VOID) continue;
+                snprintf(plv, cap, "%s.data.%s._%d", lv, variant_c, k);
+                emit_lent_objects_stmt(ctx, &arm, pt, plv, depth + 1);
+            }
+            if (arm.len > 0)
+                iron_strbuf_appendf(&body, "        case %s_TAG_%s:\n%s            break;\n",
+                                    mangled, variant_c, iron_strbuf_get(&arm));
+            iron_strbuf_free(&arm);
+        }
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        switch (%s.tag) {\n%s        default: break;\n        }\n",
+                                lv, iron_strbuf_get(&body));
+    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
+        bool single = emit_type_declared_nocopy(t);
+        struct Iron_ObjectDecl *od = t->object.decl;
+        if (single)
+            iron_strbuf_appendf(sb, "        _part(_to, (size_t)((const char *)&%s - (const char *)_e), sizeof(%s), "
+                                    "_Alignof(%s), %s);\n",
+                                lv, lv, emit_type_to_c((Iron_Type *)t, ctx), emit_lent_same_fn(ctx, t));
+        /* (a `Box`, a lock, a map: what is in it lies elsewhere) */
+        for (int i = 0; (single || !od->is_nocopy) && !t->object.elem && !t->object.elem2 && i < od->field_count; i++) {
+            Iron_Field *f = (Iron_Field *)od->fields[i];
+            Iron_Type *ft = f ? emit_field_type(f) : NULL;
+            if (!ft || !f->name || (od->name && strcmp(od->name, "StringBuilder") == 0)) continue;
+            snprintf(plv, cap, "%s.%s", lv, emit_c_user_identifier(f->name, ctx->arena));
+            emit_lent_objects_stmt(ctx, sb, ft, plv, depth + 1);
+        }
+    }
+    iron_strbuf_free(&body);
+    free(plv);
+}
+
+const char *emit_lent_objects_fn(EmitCtx *ctx, const Iron_Type *t) {
+    const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
+    size_t n = strlen(tc) + 32;
+    char *fn = (char *)iron_arena_alloc(ctx->arena, n, 1);
+    if (!fn) iron_oom_abort("emit_helpers.c:emit_lent_objects_fn");
+    snprintf(fn, n, "%s_lent_objects", tc);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
+        if (strcmp(ctx->emitted_lent[i], fn) == 0) return fn;
+    arrput(ctx->emitted_lent, fn);
+    Iron_StrBuf body = iron_strbuf_create(256);
+    emit_lent_objects_stmt(ctx, &body, t, "(*_e)", 0);
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static void %s(const void *_p, IronLentPart _part, void *_to) {\n"
+        "    const %s *_e = (const %s *)_p;\n    (void)_e; (void)_part; (void)_to;\n%s}\n\n",
+        fn, tc, tc, iron_strbuf_get(&body));
+    iron_strbuf_free(&body);
+    return fn;
+}
+
 /* The name of `<T>_round_same` for a part a round holds by its place (an
  * interface value or an enum, emit_type_round_held), written on first use;
  * NULL for any other type. The function takes the two as untyped
