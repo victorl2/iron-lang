@@ -711,7 +711,10 @@ each element.<!-- /unreleased -->
 A list has exactly one owner. Assigning a list binding to another binding,
 storing it in a field or another list, or returning a parameter list is an
 error (`E0328`): write `xs.copy()` for an independent copy or `xs.take()`
-to move the contents out and leave `xs` empty. A list or a `nocopy` value passed to a
+to move the contents out and leave `xs` empty.<!-- unreleased --> `rows.get(i)`
+and `rows.get_unchecked(i)` on a list of lists are the element `rows[i]`
+where the list keeps it: read it, loop over it or pass it to a call as it
+is, and write `rows.get(i).copy()` to keep it.<!-- /unreleased --> A list or a `nocopy` value passed to a
 function is lent for the duration of the call (6.7).<!-- unreleased --> A list that a lambda or
 a spawn reads from the enclosing function still belongs to that function:
 `return xs` inside the lambda or the spawn is `E0328` as well, and

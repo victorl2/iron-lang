@@ -1,0 +1,101 @@
+// `rows.get(i)` and `rows.get_unchecked(i)` on a list of lists hand out the
+// element `rows[i]` where the list keeps it (#1982). A place that keeps it
+// owned the buffer a second time, and both owners freed it. One error on
+// each marked line, in every mode, whatever holds the list.
+object Holder {
+    val rows: [[Int]]
+}
+
+object Kept {
+    val row: [Int]
+}
+
+enum Slot {
+    Full([Int]),
+    Empty
+}
+
+val table = [[1, 2], [3]]
+val first_row = table.get(0) // E0328
+
+func make() -> [[Int]] {
+    return [[1, 2], [3]]
+}
+
+func from_parameter(rows: [[Int]]) -> [Int] {
+    return rows.get(0) // E0328
+}
+
+func from_temporary() -> [Int] {
+    return make().get(0) // E0328
+}
+
+func as_optional(rows: [[Int]]) -> [Int]? {
+    return rows.get(0) // E0328
+}
+
+func pick[T](items: [T]) -> T {
+    return items.get(0) // E0328
+}
+
+func lent(row: [Int]) -> Int {
+    return row.len()
+}
+
+func main() {
+    val xs = [[1, 2], [3, 4]]
+    val a = xs.get(0) // E0328
+    var b = xs.get_unchecked(1) // E0328
+    b = xs.get(1) // E0328
+    val o: [Int]? = xs.get(1) // E0328
+    var ys: [[Int]] = [[0], [0]]
+    ys.push(xs.get(1)) // E0328
+    ys.insert(0, xs.get(1)) // E0328
+    ys.set(0, xs.get(1)) // E0328
+    ys.set_unchecked(0, xs.get(1)) // E0328
+    ys[1] = xs.get(1) // E0328
+    val lit = [xs.get(1)] // E0328
+    val k = Kept(xs.get(1)) // E0328
+    val s = Slot.Full(xs.get(1)) // E0328
+    val pair = (1, xs.get(1)) // E0328
+    var m: Map[Int, [Int]] = Map()
+    m.put(1, xs.get(1)) // E0328
+    val sh = shared xs.get(1) // E0328
+    val hp = heap xs.get(1) // E0328
+    val bx = Box(xs.get(1)) // E0328
+    val mu = Mutex(xs.get(1)) // E0328
+    val ch = Channel[[Int]](2)
+    ch.send(xs.get(1)) // E0328
+    val arm = match m.len() {
+        1 -> xs.get(1) // E0328
+        else -> [0]
+    }
+    val given = lent(match m.len() {
+        1 -> [0]
+        else -> make().get(1) // E0328
+    })
+
+    // whatever holds the list
+    val h = Holder(make())
+    val fixed: [[Int]; 2] = [[1], [2]]
+    val bounded: [[Int]; <=4] = [[1], [2]]
+    val handle = shared make()
+    val deep = [make(), make()]
+    val c = h.rows.get(0) // E0328
+    val d = fixed.get(0) // E0328
+    val e = bounded.get(0) // E0328
+    val f = handle.get(0) // E0328
+    val g = make().get(0) // E0328
+    val i = make().get_unchecked(0) // E0328
+    val j = [[1], [2]].get(0) // E0328
+    val l = deep.get(0).get(1) // E0328
+    val n = deep.get(0)[1] // E0328
+    val fun = func(rows: [[Int]]) -> [Int] {
+        return rows.get(0) // E0328
+    }
+    val task = spawn("row") {
+        return make().get(0) // E0328
+    }
+    val got = await task
+    println("{pick(xs).len()} {pick([1, 2])}")
+}
