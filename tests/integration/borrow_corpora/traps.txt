@@ -229,3 +229,9 @@ tests/integration/v4/regressions/var_param_arena_field_reset.iron | in-use | E03
 tests/integration/v4/regressions/var_param_iface_concrete_element_grown.iron | list-changed | E0377
 tests/integration/v4/regressions/var_param_list_element_grown_by_callee.iron | list-changed | E0377
 tests/integration/v4/regressions/var_param_list_element_list_grown.iron | list-changed | E0377
+tests/integration/v4/regressions/view_element_pointer_into_replaced_value.iron | stale | E0376
+tests/integration/v4/regressions/view_element_pointer_kept_by_match.iron | stale | E0376
+tests/integration/v4/regressions/view_element_pointer_kept_by_receiver.iron | stale | E0376
+tests/integration/v4/regressions/view_element_pointer_kept_by_try.iron | stale | E0376
+tests/integration/v4/regressions/view_element_pointer_kept_in_binding.iron | stale | E0376
+tests/integration/v4/regressions/view_element_pointer_outlives_block.iron | stale | E0376

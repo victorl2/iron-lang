@@ -1,0 +1,20 @@
+-- @expect-panic: stale pointer dereference
+-- #2998: the array the view is of belongs to the round of a loop. A pointer
+-- to an element of it, kept past the round, ends with the array as it does
+-- by the name of the array; through the view it lasted as long as the
+-- function, and read the bytes of the array of a later round.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Cell {
+    var s: String
+    init(i: Int) { self.s = name(i) }
+}
+func same(p: *Cell) -> *Cell { return p }
+func main() {
+    var kept: [*Cell] = []
+    for i in range(3) {
+        val cells: [Cell; 2] = [Cell(i), Cell(i + 1)]
+        val v = cells.view()
+        kept.push(same(v[1]))
+    }
+    println(kept[0].s)
+}

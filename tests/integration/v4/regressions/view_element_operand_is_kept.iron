@@ -1,0 +1,99 @@
+-- #2998, #2999: what an element reached through a view may be used for
+-- while other code runs. An interface value a call is given is kept for
+-- the call when the element is replaced; an array in the element is read
+-- after an index that changes something else; a pointer is used while the
+-- call that has it runs; a pointer to an object behind a handle in the
+-- element is as good as the handle.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label(k: Int) -> String }
+object Circle impl Shape {
+    var tag: String
+    init(i: Int) { self.tag = name(i) }
+    readonly func label(k: Int) -> String { return "{self.tag} {k}" }
+}
+func setfa(var a: [Shape; 2]) -> Int {
+    a[1] = Circle(7)
+    return 1
+}
+object Rows impl Shape {
+    var words: [String]
+    init(i: Int) { self.words = [name(i), name(i + 1)] }
+    readonly func label(k: Int) -> String { return "{self.words[1]} {k}" }
+}
+object Grid {
+    var cells: [Cell; 3]
+    init() { self.cells = [Cell(1), Cell(2), Cell(3)] }
+    func at(i: Int) -> *Cell {
+        val v = self.cells.view_mut()
+        return same(v[i])
+    }
+}
+func same(p: *Cell) -> *Cell { return p }
+func show(s: Shape, n: Int) -> String { return s.label(n) }
+object Cell {
+    var n: Int
+    init(i: Int) { self.n = i }
+    func bump(k: Int) { self.n += k }
+    func me() -> *Cell { return self }
+}
+object Holder {
+    var cells: [Cell; 2]
+    var words: [String]
+    val hand: shared Cell
+    init(i: Int) {
+        self.cells = [Cell(i), Cell(i)]
+        self.words = [name(i)]
+        self.hand = shared Cell(i + 50)
+    }
+}
+func last(l: [Holder]) -> Int { return l.len() - 1 }
+func words(var l: [Holder]) -> Int {
+    for i in range(40) { l[1].words.push(name(i)) }
+    return 1
+}
+func nested(var l: [Holder]) {
+    val v = l.view()
+    println("{v[1].cells[words(l)].n}")
+}
+func grow(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func read(p: *Cell) -> Int { return p.n }
+func main() {
+    var fa: [Shape; 2] = [Circle(1), Circle(2)]
+    val f = fa.view()
+    println(f[1].label(setfa(fa)))
+    val g = fa.view()
+    println(show(g[1], setfa(fa)))
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    var zs: [Holder] = [Holder(3)]
+    var m = ys.view_mut()
+    m[1].cells[last(ys)].bump(10)
+    m[1].cells[grow(zs)].bump(30)
+    println("{m[1].cells[1].n} {m[1].cells[0].n}")
+    println("{read(m[1].hand.me())}")
+    nested(ys)
+    var cs: [Cell; 2] = [Cell(4), Cell(5)]
+    var c = cs.view_mut()
+    val q = c[1].me()
+    c[1].bump(1)
+    println("{q.n} {cs[1].n}")
+    -- the value a list of it is read from is let go after the call
+    var rs: [Shape; 2] = [Rows(10), Rows(20)]
+    val r = rs.view()
+    println(show(r[1], setfa(rs)))
+    -- a part of a view, a view for reading of a writable one, a view of
+    -- a field of the receiver: the array is there, so the pointer is good
+    var ds: [Cell; 3] = [Cell(7), Cell(8), Cell(9)]
+    val part = ds.view().slice(1, 3)
+    val a = same(part[1])
+    println("{a.n}")
+    val read = ds.view_mut().as_view()
+    val b = same(read[0])
+    println("{b.n}")
+    var g2 = Grid()
+    val c2 = g2.at(2)
+    println("{c2.n}")
+    println("end")
+}
