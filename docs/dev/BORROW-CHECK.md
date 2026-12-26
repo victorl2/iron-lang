@@ -9796,27 +9796,85 @@ What changed:
   under the copy, which shares what the object owns. The callee goes on
   reading the object it was given, which nothing changed.
 
-What has no record, and why (#2938): a `heap` or arena binding (the
-operand is a handle; #2580 gives such a binding its guard), an element of
-a list in columns (no address, and the pin that would let a record follow
-it stops the list where others come and go, #2917), an element of a
-bounded vector that owns a list and holds no object declared `nocopy`
-(the methods of a bounded vector take along the records of a part nothing
-keeps and of a held place only, so the record would answer for the
-element that moved in: a false stop found by probing the first version),
-a place behind the pointer `Box.unwrap()` hands out, an element behind an
-index that runs code. What `get` of a map lends, and a change that goes
-through `get`, are #1832 with or without the conversion. A field of an
-object that owns a list assigned by name and a by-value parameter of such
-a type handed on were the first and third way of #2876, and stop since
-its fix.
+**The places that had no record (#2938).** The first version left four
+places without one. They have one now, or are asked about another way:
+
+- **Behind a `heap` or arena binding.** The operand is the handle of the
+  binding, which the keep reads through (`ptr_load.lent_whole`, #2580);
+  the guard is taken on the cell the handle points at, and the converted
+  record is made there like anywhere else. `note_operand` no longer
+  leaves a handle out.
+- **An element of a list in columns** (`[T, layout: soa]`), when it is or
+  holds an object declared `nocopy`. Each member of the element lies in
+  its own column, so the record is made member by member
+  (`emit_converted_row_record` in emit_c.c): the objects declared
+  `nocopy` in a member where the column has them, and each member of an
+  element that is itself declared `nocopy`. The questions are asked the
+  same way, by functions written beside the list
+  (`Iron_List_<T>_lent_holds_at`, `_lent_holds`, `_lent_replaced_at`,
+  `_lent_released_at` in emit_structs.c): the head of a method whose
+  receiver may be a reference to a row, a store to a field of the
+  element, the assignment that replaces the element (which also asks,
+  before the guards follow the members to the copy that is released,
+  whether a part nothing keeps is guarded: that question was missing for
+  a list that may be kept in columns). An element lies inside recorded
+  bytes when every member does; bytes of a recorded object are replaced
+  when any member holds some. The columns stay where they are for the
+  call: the list is pinned as it is for the guard of such an element
+  (#2580), so growing it or moving its elements stops (#2917 is that
+  stop, not this record). A list in rows of a type the program also
+  keeps in columns shares these functions and takes the row branch of
+  each: before, the emitter dropped the record for every list of such a
+  type, in rows as well, and a `nocopy` object with a `String` in a plain
+  `[T]` was read after it was freed as soon as the program declared a
+  `[T, layout: soa]` anywhere.
+- **An element of a bounded vector that owns a list** and holds no object
+  declared `nocopy` still has no record of its bytes; a write into the
+  list it owns is asked about by the elements of that list (#2876).
+- **Behind the pointer `Box.unwrap()` hands out.** The place has an
+  address (the cell), and the record was already made there. Two ways of
+  changing it did not ask. An assignment whose target is read through a
+  pointer or a handle that a call returned (`b.unwrap().t = T(9)`,
+  `handle().t = T(9)`) was never asked about, since the target cannot be
+  named twice: the call is now evaluated once into a slot
+  (`place_temp_pointer`, beside `place_temp_handle`), the store goes
+  through the slot and the question names it. And `free()` of the `Box`
+  (also the drop of its owner) released the cell under the call:
+  `<Box>_free` asks first whether a part nothing keeps is guarded in the
+  cell and whether an object declared `nocopy` in it is recorded, as an
+  assignment that replaces the value does (#2320, #2420).
+
+- **Through a `var` parameter.** The object may be given to a parameter
+  of its own type or of the interface type, and changed there. For a row
+  of a list in columns the address such a parameter has only names the
+  row (#2924): a field assigned and the object replaced ask through
+  `_lent_holds` and `_lent_replaced`, which find the row, and
+  `_drop_ref` asks before the records follow the members to the value it
+  releases. A parameter of the interface type is bound to the object
+  where it lies (`IRON_IFACE_REF`), and the question of the assignment
+  named the parameter, not the object: `<I>_store_ref` asks for the
+  object. That one was missing for every place, also a plain variable.
+  A row given to such a parameter and lent on from there is recorded in
+  its columns as well as behind the address (`_lent_copy_guard_ref`,
+  `emit_converted_row_record` with a place): every other way to the
+  element asks there. An owner of a list lent on through a parameter of
+  the interface type is asked about by the address only (#3066).
+
+What still has no record: what `get` of a map lends and a change that
+goes through `get` (#1832, with or without the conversion), and an
+element behind an index that runs code.
 
 The gate: `tests/integration/converted_lent/matrix.py`
-(`test_converted_lent_matrix` runs one program in six and every cell held
-by an issue): kinds of object by places, ways of converting, routes of the
-change and changes, and the shapes probing found (the handle replaced, the
-object given twice or by `var` beside, the element or its neighbour moved
-in a list, a bounded vector and a list in columns), 1,425 programs.
+(`test_converted_lent_matrix` runs one program in six, every cell held
+by an issue and the cells that hold the places of #2938 closed): kinds of
+object by places (also a `heap` binding and its field, a list in columns
+and a field of its element, a list in rows beside one in columns, a
+bounded vector, a place behind `unwrap()` and behind a handle a call
+returns), ways of converting, routes of the change and changes, and the
+shapes probing found (the handle replaced, the object given twice or by
+`var` beside, the element or its neighbour moved in a list, a bounded
+vector and a list in columns, the `Box` freed) and the change made
+through a `var` parameter, 3,277 programs.
 
 **The element of a round (#2382).** The variable of a `for` loop is the
 bytes of the element, and the keep of the round (`keep_for_round`)

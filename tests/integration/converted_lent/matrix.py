@@ -10,7 +10,8 @@ type. This matrix is the kinds of object by the places it is read from, the
 ways the call converts it, the ways the change is reached and the changes.
 One program per cell, built in the default mode and run under valgrind.
 
-    matrix.py IRONC WORKDIR [-j N] [--only SUBSTRING] [--stride N] [--list]
+    matrix.py IRONC WORKDIR [-j N] [--only SUBSTRING] [--stride N] [--part K/N]
+              [--list]
 
 A cell marked `stop` must stop the program (exit 134 with one of the
 panics below, nothing read after a free). A cell marked `run` must end
@@ -103,6 +104,21 @@ KINDS = {
     'nocopy': ('''nocopy object T impl Link {
     var v: Int
     init(n: Int) { self.v = n }
+    readonly func state() -> Int { return self.v }
+    func change() { self.v += 100 }
+}
+''', 'single'),
+    # (a member without bytes: in columns it lies in no recorded bytes)
+    'nocopy_empty_member': ('''object Empty {
+    init() { }
+}
+nocopy object T impl Link {
+    var v: Int
+    var e: Empty
+    init(n: Int) {
+        self.v = n
+        self.e = Empty()
+    }
     readonly func state() -> Int { return self.v }
     func change() { self.v += 100 }
 }
@@ -379,6 +395,11 @@ OUTER = '''object Outer {
 # the lent operand, the object where it is kept as the change names it,
 # the body of main: @CALL@ is the call, or None for the plain one,
 # whether the place can be assigned whole)
+BAG = '''object Bag {
+    var ts: @LIST@
+    init() { self.ts = [] }
+}
+'''
 PLACES = {
     'local': ('', 'var t = T(3)', 't', 't', None, True),
     'global': ('var g = T(3)\n', '', 'g', 'g', None, True),
@@ -403,7 +424,49 @@ func outer(var t: T, f: func() -> Void) -> Int { return @CALLT@ }
 ''', '', 't', 'g', 'outer(g, @F@)', True),
     'for_variable': ('var gts: [T] = []\n', 'gts.push(T(3))\n    gts.push(T(4))', 'x', 'gts[0]',
                      '@FOR@', True),
+    # The places of #2938: the object has no one address there, or the
+    # operand is a handle.
+    'columns': ('', 'var ts: [T, layout: soa] = []\n    ts.push(T(3))\n    ts.push(T(4))', 'ts[0]',
+                'ts[0]', None, True),
+    'columns_global': ('var gcs: [T, layout: soa] = []\n', 'gcs.push(T(3))\n    gcs.push(T(4))',
+                       'gcs[0]', 'gcs[0]', None, True),
+    'columns_field': (OUTER, 'var os: [Outer, layout: soa] = []\n    os.push(Outer())\n'
+                      '    os.push(Outer())', 'os[0].t', 'os[0].t', None, True),
+    # (a list in rows of a type the program also keeps in columns: the two
+    # share their functions)
+    'rows_beside_columns': ('var gcs: [T, layout: soa] = []\n',
+                            'var ts: [T] = []\n    ts.push(T(3))\n    ts.push(T(4))', 'ts[0]',
+                            'ts[0]', None, True),
+    # (the element is given to a `var` parameter, which names the row, and
+    # the parameter is lent on)
+    'given_columns': ('''var gcs: [T, layout: soa] = []
+func outer(var t: T, f: func() -> Void) -> Int { return @CALLT@ }
+''', 'gcs.push(T(3))\n    gcs.push(T(4))', 't', 'gcs[0]', 'outer(gcs[0], @F@)', True),
+    'given_columns_interface': ('''var gcs: [T, layout: soa] = []
+func outer(var t: Link, f: func() -> Void) -> Int { return @CALLT@ }
+''', 'gcs.push(T(3))\n    gcs.push(T(4))', 't', 'gcs[0]', 'outer(gcs[0], @F@)', True),
+    'heap_binding': ('', 'var h = heap T(3)', 'h', 'h', None, False),
+    'heap_field': (OUTER, 'var ho = heap Outer()', 'ho.t', 'ho.t', None, True),
+    'bounded': ('', 'var bs: [T; <=4] = []\n    bs.push(T(3))\n    bs.push(T(4))', 'bs[0]', 'bs[0]',
+                None, True),
+    'unwrap_field': (OUTER, 'var b = Box[Outer](Outer())', 'b.unwrap().t', 'b.unwrap().t', None,
+                     True),
+    # (an element of a list in the cell: the list is reached behind the
+    # pointer, and is pinned as it was read)
+    'unwrap_element': (BAG.replace('@LIST@', '[T]'), 'var b = Box[Bag](Bag())\n'
+                       '    b.unwrap().ts.push(T(3))\n    b.unwrap().ts.push(T(4))',
+                       'b.unwrap().ts[0]', 'b.unwrap().ts[0]', None, True),
+    'unwrap_columns': (BAG.replace('@LIST@', '[T, layout: soa]'), 'var b = Box[Bag](Bag())\n'
+                       '    b.unwrap().ts.push(T(3))\n    b.unwrap().ts.push(T(4))',
+                       'b.unwrap().ts[0]', 'b.unwrap().ts[0]', None, True),
+    # (the change goes through a handle a call returns)
+    'handle_call_field': (OUTER + 'var gs = shared Outer()\nfunc handle() -> shared Outer { return gs }\n',
+                          '', 'gs.t', 'handle().t', None, True),
 }
+# What a place needs after the call (a `heap` binding and a `Box` are freed
+# by the program).
+AFTER = {'heap_binding': 'free h', 'heap_field': 'free ho', 'unwrap_field': 'b.free()',
+         'unwrap_element': 'b.free()', 'unwrap_columns': 'b.free()'}
 
 # A by-value parameter of an object type that owns a list is itself a copy
 # of where the value is kept, which shares the list: the callee of the
@@ -422,16 +485,41 @@ PARAMETER_STOPS = {
 # the test takes with --stride 6.)
 
 
-def program(kind, place, way, change, named=False):
+# The change made through a `var` parameter the place is given to: of the
+# object's own type, from a lambda that captured such a parameter, and of
+# the interface type, which is bound to the object where it lies. In
+# columns the address such a parameter has only names the row (#2938).
+VIAS = {
+    'own': 'func turn(var t: T) { @CHANGE@ }\n',
+    'captured': '''func now(f: func() -> Void) { f() }
+func turn(var t: T) { now(func() { @CHANGE@ }) }
+''',
+    'interface': 'func turn(var t: Link) { @CHANGE@ }\n',
+}
+VIA_PLACES = ('global', 'element_global', 'array', 'columns', 'rows_beside_columns', 'heap_binding',
+              'bounded')
+
+
+def program(kind, place, way, change, named=False, via=None):
     decl, family = KINDS[kind]
     text, want, whole = CHANGES[family][change]
     top, pre, lent, name, body, assignable = PLACES[place]
     if (kind, place, change) in PARAMETER_STOPS and way == 'function':
         want = 'stop'
+    if place == 'given_columns_interface' and change == 'replace' and 'string' not in kind:
+        # an interface value that is lent, not a conversion: replaced as a
+        # whole it is read as it was at the call (#2391), in rows as in
+        # columns, unless a part nothing keeps is released
+        want = 'run'
     wdecl, call = WAYS[way]
-    if whole and not assignable:
+    if whole and not assignable and not via:
         return None
+    if via == 'interface' and change not in ('method', 'replace'):
+        return None         # (what the interface declares)
     stmt = text.replace('@P@', name)
+    if via:
+        top += VIAS[via].replace('@CHANGE@', text.replace('@P@', 't'))
+        stmt = f'turn({name})'
     if named:
         # a function of the program given as the function value: a lambda
         # that captures an object which owns a list may not be given to a
@@ -461,7 +549,8 @@ def program(kind, place, way, change, named=False):
     val before = T(3).state()
     var made = Dot(1)
     made.change()
-{stmts}    if got == before {{ println("ok") }} else {{ println("WRONG {{got}} {{before}}") }}
+{stmts}    {AFTER.get(place, '')}
+    if got == before {{ println("ok") }} else {{ println("WRONG {{got}} {{before}}") }}
 }}
 '''), want
 
@@ -473,6 +562,8 @@ ROUTE_PLACES = {
     'field_global': (OUTER + 'var go = Outer()\n', '', 'go.t'),
     'element_global': ('var gts: [T] = []\n', 'gts.push(T(3))\n    gts.push(T(4))', 'gts[0]'),
     'array': ('var arr: [T; 2] = [T(3), T(4)]\n', '', 'arr[0]'),
+    'columns_global': ('var gcs: [T, layout: soa] = []\n', 'gcs.push(T(3))\n    gcs.push(T(4))',
+                       'gcs[0]'),
 }
 ROUTES = {
     'by_name': ('''func poke() { @CHANGE@ }
@@ -518,6 +609,11 @@ def route_program(kind, place, route, change):
 '''), want
 
 
+# A cell of a kind, a place and a change that an open issue holds: (issue,
+# what it prints).
+HELD = {(kind, 'given_columns_interface', 'method'): (3066, prints)
+        for kind, prints in (('list', 'WRONG 73 6'), ('list_large', 'WRONG 73 6'),
+                             ('box', 'WRONG 73 6'))}
 # Held by an open issue: (issue, kind, place, way, change, what it prints).
 GAPS = {
 }
@@ -639,7 +735,7 @@ SHAPES = {
     ts.push(T(3))
     ts.push(T(4))
     val got = use(ts[0], func() { ts[0].change() })
-''', {'single': 'stop', 'holder': 'stop', 'listed': 0, 'copied': 'run'}),
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
     'columns_others_moved': (SHAPE_USE, '''    var ts: [T, layout: soa] = []
     ts.push(T(4))
     ts.push(T(3))
@@ -652,35 +748,68 @@ SHAPES = {
     ts.push(T(3))
     ts.push(T(4))
     val got = use(ts[0], func() { ts[0].change() })
-''', {'single': 0, 'holder': 0, 'listed': 0, 'copied': 'run'}),
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
     'heap_binding_changed': (SHAPE_USE, '''    var h = heap T(3)
     val got = use(h, func() { h.change() })
     free h
-''', {'single': 0, 'holder': 0, 'listed': 0, 'copied': 0}),
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
+    # The `Box` is freed, by the function value the call is given, while
+    # the callee reads its copy of an object in the cell (#2938).
+    'box_freed': (SHAPE_USE + OUTER, '''    var b = Box[Outer](Outer())
+    val got = use(b.unwrap().t, func() { b.free() })
+''', {'single': 'stop', 'holder': 'stop', 'listed': 'stop', 'copied': 'run'}),
+    'box_beside_changed': (SHAPE_USE + OUTER, '''    var b = Box[Outer](Outer())
+    val got = use(b.unwrap().t, func() { b.unwrap().k = 5 })
+    b.free()
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'box_other_changed': (SHAPE_USE + OUTER, '''    var b = Box[Outer](Outer())
+    var c = Box[Outer](Outer())
+    val got = use(b.unwrap().t, func() { c.unwrap().t.change() })
+    b.free()
+    c.free()
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    # Nothing is left behind by a record in columns or behind a handle: the
+    # object is changed, and the list grows, once the call has returned.
+    'columns_changed_after': (SHAPE_USE, '''    var ts: [T, layout: soa] = []
+    ts.push(T(3))
+    ts.push(T(4))
+    var got = 0
+    for i in range(20) {
+        got = use(ts[0], func() { ts[1].change() })
+        ts.push(T(i))
+    }
+    ts[0] = T(3)
+    got = use(ts[0], func() { other.change() })
+    ts[0].change()
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'columns_other_changed': (SHAPE_USE, '''    var ts: [T, layout: soa] = []
+    ts.push(T(3))
+    ts.push(T(4))
+    val got = use(ts[0], func() {
+        ts[1].change()
+        ts[1] = T(9)
+    })
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'heap_binding_changed_after': (SHAPE_USE, '''    var h = heap T(3)
+    var k = heap T(3)
+    var got = 0
+    for i in range(20) { got = use(h, func() { k.change() }) }
+    h.change()
+    free h
+    free k
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
+    'heap_binding_nested': (SHAPE_USE, '''    var h = heap T(3)
+    val got = use(h, func() { val inner = use(h, func() { other.change() }) })
+    h.change()
+    free h
+''', {'single': 'run', 'holder': 'run', 'listed': 'run', 'copied': 'run'}),
 }
-# What a cell held by an issue prints today, by kind: `ok` where the callee
-# read an object declared `nocopy` as it was, the mix elsewhere. A kind
-# that is not here reads freed memory in that cell (on the issue, not in
-# the matrix), is copied whole, or is stopped by a pin.
-# (Behind a `heap` binding the guard of #2580 stops a holder and the pin
-# of a map stops a map; the other kinds are held.)
-# An owner of a list or of a `Box` in these places has no address to
-# record (#2938), but the elements of its list and the cell of its `Box`
-# have: the keep of the call records them and the method that writes
-# there stops the program (#2876, IRON_LENT_WRITE_CHECK).
-SHAPE_STOPPED = {('heap_binding_changed', 'holder'), ('heap_binding_changed', 'map')}
-SHAPE_STOPPED |= {(shape, kind)
-                  for shape in ('bounded_changed', 'columns_changed', 'heap_binding_changed')
-                  for kind in ('list', 'list_large', 'box', 'part')}
-SHAPE_HELD = {
-    ('columns_changed', 'nocopy'): (2938, 'ok'),
-    ('columns_changed', 'nocopy_large'): (2938, 'ok'),
-    ('columns_changed', 'nocopy_string'): (2938, 'ok'),
-    ('columns_changed', 'holder'): (2938, 'ok'),
-    ('columns_changed', 'holder_string'): (2938, 'ok'),
-    ('heap_binding_changed', 'nocopy'): (2938, 'ok'),
-    ('heap_binding_changed', 'nocopy_large'): (2938, 'ok'),
-}
+# The cells of these shapes that an open issue holds, by kind: (issue, what
+# the program prints today). None today: behind a `heap` binding the
+# object is recorded where the handle points, in columns it is recorded
+# member by member (#2938), and an owner of a list or of a `Box` is asked
+# about by the elements of the list and the cell of the `Box` (#2876).
+SHAPE_HELD = {}
 
 
 def shape_cells():
@@ -696,8 +825,6 @@ def shape_cells():
 {stmts}    if got == before {{ println("ok") }} else {{ println("WRONG {{got}} {{before}}") }}
 }}
 ''')
-            if (shape, kind) in SHAPE_STOPPED:
-                want = 'stop'
             if isinstance(want, int):
                 held = SHAPE_HELD.get((shape, kind))
                 if not held:
@@ -719,18 +846,31 @@ def cells():
         for place in PLACES:
             for change in CHANGES[KINDS[kind][1]]:
                 made = program(kind, place, 'function', change)
-                if made:
+                held = HELD.get((kind, place, change))
+                if held:
+                    yield f'gap_{kind}_{place}_{change}_issue_{held[0]}', made[0], 'gap:' + held[1]
+                elif made:
                     yield f'place_{kind}_{place}_{change}', made[0], made[1]
     # kinds by ways of converting, for three places
     for kind in KINDS:
         for way in WAYS:
             if way == 'function':
                 continue
-            for place in ('global', 'element_global', 'receiver_field'):
+            for place in ('global', 'element_global', 'receiver_field', 'columns_global'):
                 for change in ('method', 'nothing'):
                     made = program(kind, place, way, change, named=True)
                     if made:
                         yield f'way_{kind}_{way}_{place}_{change}', made[0], made[1]
+    # kinds by places by changes, through a `var` parameter
+    for kind in KINDS:
+        for via in VIAS:
+            for place in VIA_PLACES:
+                for change in CHANGES[KINDS[kind][1]]:
+                    if change == 'nothing':
+                        continue
+                    made = program(kind, place, 'function', change, via=via)
+                    if made:
+                        yield f'var_{kind}_{via}_{place}_{change}', made[0], made[1]
     # kinds by routes
     for kind in KINDS:
         for route in ROUTES:
@@ -738,6 +878,27 @@ def cells():
                 for change in ('method', 'nothing'):
                     src, want = route_program(kind, place, route, change)
                     yield f'route_{kind}_{route}_{place}_{change}', src, want
+
+
+# The cells a run with --stride never leaves out: the shapes and the
+# changes that each of the places of #2938 was open for, for the kinds
+# that are or hold an object declared `nocopy`.
+ALWAYS_SHAPES = ('shape_columns_changed_', 'shape_heap_binding_changed_', 'shape_box_freed_',
+                 'shape_bounded_changed_')
+ALWAYS_PLACES = ('columns', 'rows_beside_columns', 'unwrap_field', 'unwrap_element',
+                 'unwrap_columns', 'handle_call_field')
+ALWAYS_KINDS = [k for k in KINDS if KINDS[k][1] in ('single', 'holder')]
+
+
+def always(name):
+    if name.startswith(ALWAYS_SHAPES):
+        return True
+    return (any(name == f'place_{kind}_{place}_{change}'
+                for kind in ALWAYS_KINDS for place in ALWAYS_PLACES
+                for change in ('field', 'replace')) or
+            any(name == f'var_{kind}_{via}_{place}_replace'
+                for kind in ('nocopy_string', 'holder_string') for via in VIAS
+                for place in ('global', 'columns', 'rows_beside_columns')))
 
 
 def run_one(ironc, work, name, src, want):
@@ -785,7 +946,7 @@ def main():
         print(__doc__)
         return 2
     ironc, work = sys.argv[1], sys.argv[2]
-    jobs, only, stride, listing = 4, None, 1, False
+    jobs, only, stride, listing, part = 4, None, 1, False, None
     args = sys.argv[3:]
     while args:
         a = args.pop(0)
@@ -795,12 +956,19 @@ def main():
             only = args.pop(0)
         elif a == '--stride':
             stride = int(args.pop(0))
+        elif a == '--part':
+            # one of N parts of the programs, which can run side by side
+            part = [int(n) for n in args.pop(0).split('/')]
         elif a == '--list':
             listing = True
     todo = [c for c in cells() if not only or only in c[0]]
     if stride > 1:
-        # every gap cell and one program in `stride` of the rest
-        todo = [c for i, c in enumerate(todo) if c[0].startswith('gap_') or i % stride == 0]
+        # every gap cell, the cells that hold the places of #2938 closed,
+        # and one program in `stride` of the rest
+        todo = [c for i, c in enumerate(todo)
+                if c[0].startswith('gap_') or always(c[0]) or i % stride == 0]
+    if part:
+        todo = todo[part[0] - 1::part[1]]
     if listing:
         for name, _, want in todo:
             print(name, want)

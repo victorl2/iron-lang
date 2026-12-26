@@ -780,6 +780,53 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         m, ms[f].name, m, ms[f].name);
     SOA("}\n");
 
+    /* Does the element at index i lie inside bytes an operation reads a
+     * copy of (iron_lent_copy_holds, #2391)? An element kept in columns is
+     * its members, each in its own column: it lies inside such bytes when
+     * every member that has bytes does (#2938; an object without fields
+     * has none). `@_lent_holds` asks for the receiver of a
+     * method, which is the element where it lies or a reference to a row. */
+    SOA("static inline bool @_lent_holds_at(@ self, int64_t i) {\n"
+        "  if (!self.soa) return iron_lent_copy_holds((const void *)&self.items[i], sizeof($));\n");
+    EACH iron_strbuf_appendf(sb,
+        "  if (sizeof(((%s *)0)->%s) && !iron_lent_copy_holds((const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s))) return false;\n",
+        m, ms[f].name, m, ms[f].name, m, ms[f].name);
+    SOA("  return sizeof($) != 0;\n}\n");
+    SOA("static inline bool @_lent_holds(const $ *p) { IronRowRef r; "
+        "return iron_row_find(p, &r) ? @_lent_holds_at(*(const @ *)r.list, r.index) "
+        ": iron_lent_copy_holds((const void *)p, sizeof($)); }\n");
+    /* Are bytes of an object declared `nocopy` that an operation reads a
+     * copy of in the element at index i, which is about to be replaced
+     * (iron_lent_copy_replaced, #2420)? In any of its members. */
+    SOA("static inline bool @_lent_replaced_at(@ self, int64_t i) {\n"
+        "  if (!self.soa) return iron_lent_copy_replaced((const void *)&self.items[i], sizeof($));\n");
+    EACH iron_strbuf_appendf(sb,
+        "  if (iron_lent_copy_replaced((const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s))) return true;\n",
+        m, ms[f].name, m, ms[f].name);
+    SOA("  return false;\n}\n");
+    /* (The same through an address that may be a row lent to a `var`
+     * parameter.) */
+    SOA("static inline bool @_lent_replaced(const $ *p) { IronRowRef r; "
+        "return iron_row_find(p, &r) ? @_lent_replaced_at(*(const @ *)r.list, r.index) "
+        ": iron_lent_copy_replaced((const void *)p, sizeof($)); }\n");
+
+    /* The element at index i is about to be released from a copy (the
+     * element an assignment replaces): is it, or a part of it, guarded for
+     * an operation or a round (#2320, #2382)? Asked before the guards
+     * follow the members to the copy (@_moved). `how` names the question
+     * the type of the element asks where it lies at one address
+     * (IRON_LENT_PART_CHECK, _HELD_CHECK, _HELD_PARTS_CHECK,
+     * _GUARD_CHECK); in columns it is asked of each member (#2938). */
+    SOA("static inline bool @_lent_released_one(const void *p, size_t n, int how) {\n"
+        "  return how == 0 ? iron_lent_guarded_part(p, n) : how == 1 ? iron_lent_guarded_held(p, n)\n"
+        "       : how == 2 ? iron_lent_guarded_held_parts(p, n) : iron_lent_guarded_in(p, n);\n}\n"
+        "static inline bool @_lent_released_at(@ self, int64_t i, int how) {\n"
+        "  if (!self.soa) return @_lent_released_one((const void *)&self.items[i], sizeof($), how);\n");
+    EACH iron_strbuf_appendf(sb,
+        "  if (Iron_List_%s_lent_released_one((const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s), how)) return true;\n",
+        m, m, ms[f].name, m, ms[f].name);
+    SOA("  return false;\n}\n");
+
     /* Project a place lent as a whole row back into the physical columns. */
     SOA("static inline $ @_read_ref($ *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
@@ -814,16 +861,31 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
      * assignment of the element does (the holds on its members follow the
      * old value, @_moved, and so do those taken on the address of the
      * copy: the release of a part that is guarded there stops the program
-     * as it does for a list in rows); `_lent_guard_ref` guards the
+     * as it does for a list in rows; whether a call reads a copy of the
+     * element is asked first, while the records name the columns, #2938);
+     * `_lent_guard_ref` guards the
      * members where they lie. */
     SOA("static inline $ *@_fresh_ref($ *p) { IronRowRef r; "
         "if (iron_row_find(p, &r)) *p = @_read(*(const @ *)r.list, r.index); return p; }\n"
         "static inline void @_lent_guard_ref($ *p, const void *key) { IronRowRef r; "
         "if (iron_row_find(p, &r)) @_lent_guard(*(const @ *)r.list, r.index, key); "
         "else iron_lent_guard_object(key, (const void *)p, sizeof($)); }\n");
+    /* The bytes an operation reads a copy of, recorded through such an
+     * address (iron_lent_copy_guard, #2391): behind it, where a method
+     * asks by its receiver, and in the columns, where every other way to
+     * the element asks (#2938). */
+    SOA("static inline void @_lent_copy_guard_ref($ *p, const void *key) { IronRowRef r;\n"
+        "  iron_lent_copy_guard(key, (const void *)p, sizeof($));\n"
+        "  if (!iron_row_find(p, &r)) return;\n");
+    EACH iron_strbuf_appendf(sb,
+        "  if (sizeof(((%s *)0)->%s)) iron_lent_copy_guard(key, (const void *)Iron_List_%s_field_%s(*(const Iron_List_%s *)r.list, r.index), sizeof(((%s *)0)->%s));\n",
+        m, ms[f].name, m, ms[f].name, m, m, ms[f].name);
+    SOA("}\n");
     if (drop)
         SOA("static inline void @_drop_ref($ *p) { IronRowRef r; "
             "if (!iron_row_find(p, &r)) { $_drop(p); return; } "
+            "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+            "@_lent_replaced_at(*(const @ *)r.list, r.index)) iron_lent_changed_panic(); "
             "$ old = @_read(*(const @ *)r.list, r.index); "
             "@_moved(*(const @ *)r.list, r.index, &old); "
             "if (iron_match_held_any()) iron_match_moved_slow(p, &old, sizeof($)); $_drop(&old); }\n");
@@ -2399,8 +2461,9 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         if (cols)
             iron_strbuf_appendf(sb, "static inline %s Iron_List_%s_read_ref(%s *p);\n"
                 "static inline void Iron_List_%s_store_ref(%s *p, %s value);\n"
-                "static inline %s *Iron_List_%s_fresh_ref(%s *p);\n",
-                cols, cols, cols, cols, cols, cols, cols, cols, cols);
+                "static inline %s *Iron_List_%s_fresh_ref(%s *p);\n"
+                "static inline bool Iron_List_%s_lent_replaced(const %s *p);\n",
+                cols, cols, cols, cols, cols, cols, cols, cols, cols, cols, cols);
         /* An element lent by its position is read where its list keeps
          * it: the descriptor holds the list and the position, no payload. */
         iron_strbuf_appendf(sb, "static inline %s *%s_ref_%s(%s *p) {", type, iface_mangled, member, iface_mangled);
@@ -2474,6 +2537,19 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: "
             "if (value.tag != %s_TAG_%s) iron_panic_iface_rebound(IRON_SITE, \"%s\", \"%s\"); ",
             iface_mangled, member, iface_mangled, member, entry->iface_name, im->type_name);
+        /* The object of a concrete type the parameter was bound to is
+         * replaced where it lies: a running call may read a copy of it,
+         * or of an object declared `nocopy` in it, as for an assignment
+         * of the place by its name (`$lent_changed_whole`, #2938). */
+        if (emit_impl_lent_single(ctx, im)) {
+            if (cols)
+                iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                                        "Iron_List_%s_lent_replaced(%s_ref_%s(p))) iron_lent_changed_panic(); ",
+                                    cols, iface_mangled, member);
+            else
+                iron_strbuf_appendf(sb, "IRON_LENT_REPLACE_CHECK(%s_ref_%s(p), sizeof(*%s_ref_%s(p))); ",
+                                    iface_mangled, member, iface_mangled, member);
+        }
         if (cols)
             iron_strbuf_appendf(sb, "Iron_List_%s_store_ref(%s_ref_%s(p), *%s_ref_%s(&value)); return;\n",
                                 cols, iface_mangled, member, iface_mangled, member);
