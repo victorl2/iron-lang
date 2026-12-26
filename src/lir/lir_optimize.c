@@ -8369,11 +8369,28 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
     }
 }
 
+/* May `in` write into the bytes of an implementor (#2490)? A call of a
+ * function value this function made right here (a list stage) runs the body
+ * of that lambda and nothing else. */
+static bool lent_implementor_may_be_written(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                            IronLIR_SharedChangeEntry *written) {
+    if (in->kind == IRON_LIR_CALL && !in->call.func_decl && !call_callee_name(fn, in)) {
+        IronLIR_ValueId fp = in->call.func_ptr;
+        IronLIR_Instr *fd = fp != IRON_LIR_VALUE_INVALID && fp < (IronLIR_ValueId)arrlen(fn->value_table)
+                            ? fn->value_table[fp] : NULL;
+        const char *name = fd && fd->kind == IRON_LIR_MAKE_CLOSURE ? fd->make_closure.lifted_func_name : NULL;
+        IronLIR_Func *lf = name ? gencheck_find_func(module, name) : NULL;
+        if (lf && !lf->is_extern && lf->block_count > 0) return iron_lir_shared_change_lookup(written, name);
+    }
+    return iron_lir_instr_writes_implementor(module, fn, in, written);
+}
+
 static void prune_iter_pins(IronLIR_Module *module) {
     IronLIR_FuncSummaryEntry *summaries = NULL;
     IronLIR_SharedChangeEntry *shared = NULL;
     IronLIR_SharedChangeEntry *writes = NULL;   /* for the keep of a value that owns a Box */
     IronLIR_SharedChangeEntry *byte_writes = NULL;   /* for the keep of a value that shares elements */
+    IronLIR_SharedChangeEntry *written = NULL;  /* for the keep of a value that holds an interface value */
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -8441,6 +8458,22 @@ static void prune_iter_pins(IronLIR_Module *module) {
                         if (!byte_writes) byte_writes = iron_lir_shared_bytes_compute(module);
                     }
                 }
+                /* The keep of an object, a tuple or an optional that holds
+                 * an interface value yields a value whose large implementor
+                 * is a copy of its cell (#2088). Without it the operation
+                 * reads the cell, so a number written into an implementor
+                 * keeps it, as it keeps the hold of an interface value
+                 * (prune_match_holds, #2490). */
+                bool lent_iface = !map_pin && strcmp(g, "$lent_pin") == 0 && iron_lir_hold_yields(fn, pin) &&
+                                  iron_lir_type_holds_iface(pin->type, 0);
+                if (!map_pin && strcmp(g, "$lent_pin_round") == 0) {
+                    IronLIR_Instr *rs = list != IRON_LIR_VALUE_INVALID &&
+                                        list < (IronLIR_ValueId)arrlen(fn->value_table)
+                                        ? fn->value_table[list] : NULL;
+                    lent_iface = rs && iron_lir_type_holds_iface(rs->kind == IRON_LIR_ALLOCA
+                                                                 ? rs->alloca.alloc_type : rs->type, 0);
+                }
+                if (lent_iface && !written) written = iron_lir_implementor_write_compute(module);
                 /* The guard beside such a keep also records the objects
                  * declared `nocopy` in the bytes the copy was made from
                  * (#2420, #2391): a method or a store that changes one
@@ -8529,6 +8562,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
                             break;
                         }
                         if (iter_instr_may_change_list(module, fn, in, summaries, shared, held)) may = true;
+                        if (lent_iface && lent_implementor_may_be_written(module, fn, in, written)) may = true;
                         if (by_copy && in != pin &&
                             lent_copy_may_be_written(module, fn, in, writes, copy_root, false))
                             may = true;
@@ -8721,6 +8755,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
     }
     if (summaries) iron_lir_func_summaries_free(summaries);
     iron_lir_shared_change_free(shared);
+    iron_lir_shared_change_free(written);
     iron_lir_shared_change_free(writes);
     iron_lir_shared_change_free(byte_writes);
 }
@@ -9454,9 +9489,31 @@ static bool loop_guard_held(IronLIR_Func *fn, IronLIR_Instr *in) {
     return n && strcmp(n, "$loop_guard") == 0;
 }
 
+/* Whether the keep `id` of a round keeps an interface value: the type of
+ * a slot one of its instructions makes or is given. */
+static bool round_keep_holds_iface(IronLIR_Func *fn, int id) {
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            if (in->round_keep != id) continue;
+            if (iron_lir_type_holds_iface(in->kind == IRON_LIR_ALLOCA ? in->alloca.alloc_type : in->type, 0))
+                return true;
+            IronLIR_Operands operands = iron_lir_operands(in);
+            IronLIR_ValueId op;
+            while (iron_lir_next_operand(&operands, &op)) {
+                IronLIR_Instr *d = op != IRON_LIR_VALUE_INVALID && op < (IronLIR_ValueId)arrlen(fn->value_table)
+                                   ? fn->value_table[op] : NULL;
+                if (d && iron_lir_type_holds_iface(d->kind == IRON_LIR_ALLOCA ? d->alloca.alloc_type : d->type, 0))
+                    return true;
+            }
+        }
+    return false;
+}
+
 void iron_lir_prune_round_keeps(IronLIR_Module *module) {
     if (!module) return;
     IronLIR_SharedChangeEntry *shared = NULL;
+    IronLIR_SharedChangeEntry *written = NULL;
     bool computed = false;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
@@ -9487,6 +9544,13 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                 shared = iron_lir_shared_change_compute(module);
                 computed = true;
             }
+            /* The keep is also what gives the variable a copy of an
+             * implementor that lies in a cell. Without it such a one is
+             * read where it lies and one in the bytes of the value out of
+             * the variable, so a write of a number into an implementor
+             * keeps it as well (#2490). */
+            bool ifaces = round_keep_holds_iface(fn, id);
+            if (ifaces && !written) written = iron_lir_implementor_write_compute(module);
             bool may = false, ended_once = false;
             struct { IronLIR_BlockId key; bool value; } *seen = NULL;
             struct { IronLIR_Block *blk; int from; } *work = NULL,
@@ -9506,7 +9570,10 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                     if (in->round_keep == id ||
                         (!round_quiet_call(fn, in) &&
                          !round_made_function_changes_nothing(module, fn, in, shared) &&
-                         iron_lir_instr_changes_shared(module, fn, in, shared, true))) {
+                         iron_lir_instr_changes_shared(module, fn, in, shared, true)) ||
+                        (ifaces && !round_quiet_call(fn, in) &&
+                         !round_made_function_changes_nothing(module, fn, in, written) &&
+                         iron_lir_instr_writes_implementor(module, fn, in, written))) {
                         may = true;
                         break;
                     }
@@ -9627,6 +9694,7 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
         hmfree(dead);
     }
     iron_lir_shared_change_free(shared);
+    iron_lir_shared_change_free(written);
 }
 
 /* ── Match subject holds (#1994) ──────────────────────────────────────────
@@ -9716,6 +9784,7 @@ static bool match_hold_quiet_call(IronLIR_Module *module, IronLIR_Func *fn, Iron
 static void prune_match_holds(IronLIR_Module *module, bool views) {
     IronLIR_FuncSummaryEntry *summaries = NULL;
     IronLIR_SharedChangeEntry *shared = NULL;
+    IronLIR_SharedChangeEntry *written = NULL;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -9729,6 +9798,17 @@ static void prune_match_holds(IronLIR_Module *module, bool views) {
                 if (views && hold->call.arg_count != 2) continue;
                 if (!summaries) summaries = iron_lir_compute_func_summaries(module);
                 IronLIR_ValueId key = views ? hold->id : hold->call.args[1];
+                /* An interface value lent to an operation is read as it was
+                 * when the hold started, a large implementor out of a copy
+                 * of its cell (#2088). Without the hold the operation reads
+                 * that one where it lies, so a write of a number into an
+                 * implementor keeps the hold as well (#2490). */
+                IronLIR_Instr *ks = !views && key != IRON_LIR_VALUE_INVALID &&
+                                    key < (IronLIR_ValueId)arrlen(fn->value_table)
+                                    ? fn->value_table[key] : NULL;
+                bool lent_iface = ks && ks->kind == IRON_LIR_ALLOCA && !hold->call.subject_hold &&
+                                  iron_lir_type_holds_iface(ks->alloca.alloc_type, 0);
+                if (lent_iface && !written) written = iron_lir_implementor_write_compute(module);
                 /* The region: everything reachable from the hold up to an
                  * end of the same arm. A way out of the function that
                  * passes no end, or a branch that is not followed, keeps
@@ -9763,10 +9843,13 @@ static void prune_match_holds(IronLIR_Module *module, bool views) {
                             IronLIR_Func *cf = gencheck_find_func(module, cn);
                             if (cf && !cf->is_extern && cf->block_count > 0) {
                                 if (!shared) shared = iron_lir_shared_change_compute(module);
-                                if (!iron_lir_shared_change_lookup(shared, cn)) continue;
+                                if (!iron_lir_shared_change_lookup(shared, cn) &&
+                                    !(lent_iface && iron_lir_shared_change_lookup(written, cn)))
+                                    continue;
                             }
                         }
-                        if (ug || iter_instr_may_change_list(module, fn, in, summaries, NULL, false)) {
+                        if (ug || iter_instr_may_change_list(module, fn, in, summaries, NULL, false) ||
+                            (lent_iface && iron_lir_instr_writes_implementor(module, fn, in, written))) {
                             may = true;         /* another arm's hold or end counts as glue */
                             break;
                         }
@@ -9862,6 +9945,7 @@ static void prune_match_holds(IronLIR_Module *module, bool views) {
     }
     if (summaries) iron_lir_func_summaries_free(summaries);
     iron_lir_shared_change_free(shared);
+    iron_lir_shared_change_free(written);
 }
 
 /* ── Var parameter generations ────────────────────────────────────────────
@@ -10432,6 +10516,7 @@ void iron_lir_prune_round_holds(IronLIR_Module *module) {
     if (!module) return;
     RoundLentIface *lent = NULL;
     IronLIR_SharedChangeEntry *shared = NULL;
+    IronLIR_SharedChangeEntry *written = NULL;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -10444,6 +10529,25 @@ void iron_lir_prune_round_holds(IronLIR_Module *module) {
                 if (!g || g[7] != 'h') continue;
                 if (!shared) shared = iron_lir_shared_change_compute(module);
                 IronLIR_ValueId key = hold->call.args[1];
+                /* A round that starts under a method of its own element
+                 * reads the element where it lies (#2473), and only the
+                 * hold says so. Without it an implementor that lies in the
+                 * interface value was read out of the variable's copy and
+                 * one kept in its column where it lies, so a round that
+                 * changed no more than a number of the element read the old
+                 * one or the new one by the size of the object (#2490).
+                 * So where some code lends an element of such a list by its
+                 * address, a write that may reach an implementor keeps the
+                 * hold as well. */
+                IronLIR_Instr *hks = key != IRON_LIR_VALUE_INVALID &&
+                                     key < (IronLIR_ValueId)arrlen(fn->value_table)
+                                     ? fn->value_table[key] : NULL;
+                Iron_Type *hkt = hks && hks->kind == IRON_LIR_ALLOCA ? hks->alloca.alloc_type : NULL;
+                if (!lent) lent = round_lent_ifaces(module);
+                bool rows_lent = hkt && hkt->kind == IRON_TYPE_INTERFACE && hkt->interface.decl &&
+                                 (hmgeti(lent, (const void *)hkt->interface.decl) >= 0 ||
+                                  iron_lir_iface_crosses_library(hkt->interface.decl));
+                if (rows_lent && !written) written = iron_lir_implementor_write_compute(module);
                 /* The region: everything reachable from the hold up to an
                  * end of the same round. A way out of the function that
                  * passes no end, or a branch that is not followed, keeps
@@ -10469,7 +10573,8 @@ void iron_lir_prune_round_holds(IronLIR_Module *module) {
                         if (mg && ((strcmp(mg, "$match_view") == 0 && in->call.arg_count == 2) ||
                                    strcmp(mg, "$match_unview") == 0))
                             continue;
-                        if (iron_lir_instr_changes_shared(module, fn, in, shared, false)) {
+                        if (iron_lir_instr_changes_shared(module, fn, in, shared, false) ||
+                            (rows_lent && iron_lir_instr_writes_implementor(module, fn, in, written))) {
                             may = true;
                             break;
                         }
@@ -10538,7 +10643,6 @@ void iron_lir_prune_round_holds(IronLIR_Module *module) {
                                         key < (IronLIR_ValueId)arrlen(fn->value_table)
                                         ? fn->value_table[key] : NULL;
                     Iron_Type *kt = ks && ks->kind == IRON_LIR_ALLOCA ? ks->alloca.alloc_type : NULL;
-                    if (!lent) lent = round_lent_ifaces(module);
                     /* (A library, or the program that links it, may lend an
                      * element of a list both know: #2546.) */
                     if (kt && kt->kind == IRON_TYPE_INTERFACE && kt->interface.decl &&
@@ -10569,6 +10673,7 @@ void iron_lir_prune_round_holds(IronLIR_Module *module) {
     }
     hmfree(lent);
     iron_lir_shared_change_free(shared);
+    iron_lir_shared_change_free(written);
 }
 
 void iron_lir_prune_stack_scopes(IronLIR_Module *module) {

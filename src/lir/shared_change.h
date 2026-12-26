@@ -87,6 +87,17 @@ bool iron_lir_call_hands_shared_place(IronLIR_Module *module, IronLIR_Func *fn, 
 bool iron_lir_instr_writes_shared_bytes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                                         IronLIR_SharedChangeEntry *map, bool own_locals);
 
+/* The first table with one more write counted (#2490): one that may reach
+ * the bytes of an implementor of an interface, whatever it stores. `false`
+ * for a function then also means that an interface value reads the same
+ * where it lies and out of a copy of its bytes while the function runs.
+ * A write to a global, to an element of a list or to an object that is
+ * neither an implementor nor a part of one is not counted for that. The
+ * locals of the running function are its own. */
+IronLIR_SharedChangeEntry *iron_lir_implementor_write_compute(IronLIR_Module *module);
+bool iron_lir_instr_writes_implementor(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                       IronLIR_SharedChangeEntry *map);
+
 /* Whether the copy a `val` binding makes of a value of type `t` only
  * retains what the value shares (a String, a function value, a handle, and
  * an object, tuple, optional or enum made of these and of numbers, with no
@@ -155,5 +166,10 @@ bool iron_lir_lent_by_guarded_copy(IronLIR_Module *module, const Iron_Type *t);
  * place that is not its own: the slot then holds the bits of the value it
  * was read from and owns nothing. */
 int iron_lir_hold_lent_params(IronLIR_Module *module);
+
+/* Whether a value of type `t` is or holds in its own bytes an interface
+ * value: directly, in an optional, a tuple, an array of fixed size, a
+ * payload or a field. `depth` is 0 at the outermost call. */
+bool iron_lir_type_holds_iface(const Iron_Type *t, int depth);
 
 #endif /* IRON_LIR_SHARED_CHANGE_H */

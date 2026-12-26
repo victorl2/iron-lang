@@ -5530,6 +5530,41 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_cell_matrix (OK|SKIPPED)")
     endif()
+    # A round under a method of its own element, a loop over an array or a
+    # bounded vector and a by-value parameter read a number the method
+    # writes the same way whatever the layout of the implementor (#2490),
+    # under valgrind; and so does an arm of a type match, and whether a
+    # change under it stops (#2972).
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_iface_layout_round_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/iface_layout/round_matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/iface_layout_round_matrix -j 4)
+        set_tests_properties(test_iface_layout_round_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "iface_layout_round_matrix OK")
+        add_test(NAME test_iface_layout_match_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/iface_layout/match_matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/iface_layout_match_matrix -j 4 --vg
+                --kinds droppart,lock,nocopy,nocopyplain)
+        set_tests_properties(test_iface_layout_match_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "iface_layout_match_matrix OK")
+        # (also behind two interface values, one inside the other)
+        add_test(NAME test_iface_layout_nested_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/iface_layout/nested_matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/iface_layout_nested_matrix -j 4)
+        set_tests_properties(test_iface_layout_nested_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "iface_layout_nested_matrix OK")
+        # (a value that holds the interface value: an object, an array, an
+        # element of either)
+        add_test(NAME test_iface_layout_holder_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/iface_layout/holder_matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/iface_layout_holder_matrix -j 4 --vg)
+        set_tests_properties(test_iface_layout_holder_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "iface_layout_holder_matrix OK")
+    endif()
     # A `for` variable never shows an object declared `nocopy` behind an
     # interface value as it was before a change in place (#2925): the way
     # the value lies in the element by what is looped over (a list, an

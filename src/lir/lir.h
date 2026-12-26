@@ -1050,6 +1050,13 @@ struct IronLIR_Module {
      * for a module built by hand: every object is then taken to have both. */
     struct { char *key; uint8_t value; } *user_glue;
     bool               user_glue_known;
+    /* The objects that are an implementor of an interface or lie in the
+     * bytes of one, and the other objects the module declares, by
+     * declaration (stb_ds maps), for shared_change.c (#2490). Found when
+     * first asked for. */
+    struct { const void *key; bool value; } *implementor_parts;
+    struct { const void *key; bool value; } *declared_objects;
+    bool               implementor_parts_known;
     /* Some call carries IronLIR_Instr.call.hold_for. */
     bool               has_callee_holds;
 

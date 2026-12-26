@@ -1039,7 +1039,8 @@ void iron_lent_guard_object(const void *key, const void *addr, size_t size) {
 void iron_lent_guard_cell(const void *key, const void *addr, size_t size, int how,
                           const void *owner) {
     if (how == IRON_LENT_CELL_NONE || !addr || size == 0) return;
-    guard_add(key, addr, size, true, false, how != IRON_LENT_CELL_OPERATION, NULL, 0);
+    guard_add(key, addr, size, true, false,
+              how != IRON_LENT_CELL_OPERATION && how != IRON_LENT_CELL_SUBJECT, NULL, 0);
     if (how != IRON_LENT_CELL_LOOP || !owner) return;
     pin_lock();
     for (size_t g = s_nguards; g-- > 0;) {

@@ -3241,7 +3241,10 @@ static bool emit_load_only_names_held_ref(EmitCtx *ctx, IronLIR_Func *fn, IronLI
  *     same for an interface value on the path whose implementors with
  *     such a part all lie in its bytes;
  *   - a call that is given an object, an interface value or an array on
- *     the path that neither is nor holds a list, a map, a set or a `Box`.
+ *     the path that neither is nor holds a list, a map, a set or a `Box`;
+ *   - an object on the path given to a `var` parameter of a function of
+ *     the program that changes nothing of the kind either, looked at in
+ *     the same way with that parameter for the receiver.
  * A number, a Bool, a String and a function value name no place, but an
  * element of a list of the receiver, or a field of such an element, given
  * to a `var` parameter is a write inside the list.
@@ -3357,9 +3360,10 @@ static bool emit_type_plain_collection(const Iron_Type *t, int depth) {
 }
 
 /* May the function `callee` write inside a list, a map, a set or the cell
- * of a `Box` that it reaches through its parameter `k`, which it is given
- * by value? (It cannot assign the parameter, but `unwrap()` of a `Box` in
- * it hands out a pointer to the cell.) The answer is kept; a function
+ * of a `Box` that it reaches through its parameter `k`? (One it is given
+ * by value it cannot assign, but `unwrap()` of a `Box` in it hands out a
+ * pointer to the cell. A `var` parameter is the place it was given: the
+ * function may replace parts of it, as a method may of its receiver.) The answer is kept; a function
  * that is being looked at (it calls itself) is one that may. */
 static bool emit_param_writes(EmitCtx *ctx, IronLIR_Func *callee, int k) {
     if (!callee || k < 0 || k >= callee->param_count || callee->is_extern || callee->block_count == 0)
@@ -3463,6 +3467,31 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
         hmput(path, root, true);
     }
     hmput(derived, root, true);
+    /* The place a `var` parameter refers to, as the slot the body names it
+     * by. The body names a receiver by itself, and by the slot it was
+     * stored in where it is handed on; that slot is the receiver as long
+     * as nothing else is stored in it (`param_alias_ids`). */
+    if (collect || (fn->param_is_var && root >= 1 && root <= (IronLIR_ValueId)fn->param_count &&
+                    fn->param_is_var[root - 1])) {
+        IronLIR_ValueId slot = IRON_LIR_VALUE_INVALID;
+        bool other = false;
+        for (int bi = 0; bi < fn->block_count; bi++)
+            for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                if (in->kind == IRON_LIR_ALLOCA && in->alloca.reference_param == root) {
+                    hmput(derived, in->id, true);
+                    hmput(path, in->id, true);
+                } else if (collect && in->kind == IRON_LIR_STORE &&
+                           in->store.ptr == root + (IronLIR_ValueId)fn->param_count) {
+                    if (in->store.value == root) slot = in->store.ptr;
+                    else other = true;
+                }
+            }
+        if (slot != IRON_LIR_VALUE_INVALID && !other) {
+            hmput(derived, slot, true);
+            hmput(path, slot, true);
+        }
+    }
     for (bool grew = true; grew;) {
         grew = false;
         for (int bi = 0; bi < fn->block_count; bi++) {
@@ -3582,7 +3611,10 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
                 IronLIR_Instr *slot = emit_def_instr(fn, in->store.ptr);
                 may = ((!slot || slot->kind != IRON_LIR_ALLOCA) &&
                        (hmgeti(derived, in->store.ptr) >= 0 || LENT_SHARES(in->store.value))) ||
-                      (emit_vid_global_slot(fn, in->store.ptr) && LENT_SHARES(in->store.value));
+                      ((emit_vid_global_slot(fn, in->store.ptr) ||
+                        (slot && slot->kind == IRON_LIR_ALLOCA && slot->alloca.reference_param != 0 &&
+                         slot->alloca.reference_param != in->store.value)) &&
+                       LENT_SHARES(in->store.value));
                 break;
             }
             /* (Written through a place that is derived and not on the
@@ -3657,7 +3689,10 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
                      * one, and the function can write through that: the
                      * function is looked at. */
                     bool receiver = k == 0 && callee && callee->is_mut_receiver_method && !callee->is_readonly;
-                    if (callee && !var_param && !receiver) {
+                    /* An object on the path given to a `var` parameter: the
+                     * function is looked at as a method of it would be. */
+                    if (callee && !receiver &&
+                        (!var_param || (on_path && at && at->kind == IRON_TYPE_OBJECT))) {
                         if (!emit_param_writes(ctx, callee, k)) continue;
                         safe = false;
                         continue;
@@ -10697,8 +10732,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * copied (emit_iface_lent_takes) and is recorded the
                      * same way: a method that changes it there stops the
                      * program as for one that lies in the bytes (#2891,
-                     * IRON_LENT_CHANGE_CHECK). */
-                    if (hold && (take || emit_type_lent_single(ctx, kit)) && !instr->call.subject_hold &&
+                     * IRON_LENT_CHANGE_CHECK).
+                     * The subject of a type match is not recorded against
+                     * a change, but the cell of such an implementor is
+                     * guarded for the arms as the bytes of a small one are
+                     * below: a part of it with a `drop` block is not
+                     * released there while an arm, or a call the binding
+                     * is lent on to, reads it (#2972). */
+                    if (hold && (take || emit_type_lent_single(ctx, kit)) &&
+                        (!instr->call.subject_hold || emit_type_lent_single(ctx, kit)) &&
                         emit_ensure_iface_lent_cells(ctx, kit)) {
                         emit_indent(sb, ind);
                         if (kt != kit) {
@@ -10710,7 +10752,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                         iron_strbuf_appendf(sb, ", &(*(const %s *)", ktc);
                         emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
-                        iron_strbuf_appendf(sb, ")%s, IRON_LENT_CELL_OPERATION);\n", kt != kit ? ".value" : "");
+                        iron_strbuf_appendf(sb, ")%s, %s);\n", kt != kit ? ".value" : "",
+                                            instr->call.subject_hold ? "IRON_LENT_CELL_SUBJECT"
+                                                                     : "IRON_LENT_CELL_OPERATION");
                     }
                     emit_indent(sb, ind);
                     if (hold) {
