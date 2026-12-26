@@ -16709,7 +16709,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         /* What the thread that starts the loop has lent by value: its
          * turns ask about it too (#2876, iron_runtime.h). */
         bool pfor_lent = ctx->lent_ranges_all || shlen(ctx->lent_range_types) > 0;
-        if (pfor_lent) iron_strbuf_appendf(&pfor_wrap, "    const void *lent;\n");
+        if (pfor_lent) iron_strbuf_appendf(&pfor_wrap, "    void *lent;\n");
         if (pfor_cap_count > 0 && pfor_cap_meta) {
             for (int ci = 0; ci < pfor_cap_count; ci++) {
                 const char *field_type = pfor_cap_meta[ci].is_heap_handle
@@ -16743,7 +16743,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             "    int64_t _end   = _c->end;\n");
         if (pfor_lent)
             iron_strbuf_appendf(&pfor_wrap,
-                "    const void *_lent_was = iron_lent_ranges_take(_c->lent);\n");
+                "    void *_loop = _c->lent;\n"
+                "    IronLentTask _lent_was = iron_lent_turn_begin(_loop);\n");
         if (pfor_cap_count > 0 && pfor_cap_meta) {
             /* Build a local env struct to pass to the chunk function */
             Iron_StrBuf env_type_sb = iron_strbuf_create(64);
@@ -16801,7 +16802,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(&pfor_wrap,
                 "    }\n");
         }
-        if (pfor_lent) iron_strbuf_appendf(&pfor_wrap, "    iron_lent_ranges_take(_lent_was);\n");
+        if (pfor_lent) iron_strbuf_appendf(&pfor_wrap, "    iron_lent_turn_end(_lent_was, _loop);\n");
         iron_strbuf_appendf(&pfor_wrap, "}\n\n");
         if (shgeti(ctx->mono_registry, (char *)wrapper_name) < 0) {
             shput(ctx->mono_registry, (char *)wrapper_name, true);
@@ -16846,7 +16847,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         iron_strbuf_appendf(sb, "Iron_PoolGroup _pgrp = {0};\n");
         if (pfor_lent) {
             emit_indent(sb, inner);
-            iron_strbuf_appendf(sb, "const void *_plent = iron_lent_ranges_share();\n");
+            iron_strbuf_appendf(sb, "void *_plent = iron_lent_loop_start();\n");
         }
 
         /* Submission loop */
@@ -16902,7 +16903,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         iron_strbuf_appendf(sb, "Iron_pool_group_wait(%s, &_pgrp);\n", pool);
         if (pfor_lent) {
             emit_indent(sb, inner);
-            iron_strbuf_appendf(sb, "iron_lent_ranges_unshare(_plent);\n");
+            iron_strbuf_appendf(sb, "iron_lent_loop_done(_plent);\n");
         }
 
         /* Close scope */
