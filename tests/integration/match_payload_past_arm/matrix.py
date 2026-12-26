@@ -37,7 +37,7 @@ object Tag {
     val names: [String]
     val k: Int
 }
-enum Msg { Items([String]), Obj(Tag), Empty }
+enum Msg { Items([String]), Obj(Tag), Two(Int, [String]), Empty }
 object Holder {
     var state: Msg
     init(m: Msg) { self.state = m.copy() }
@@ -61,6 +61,7 @@ var gm: Msg = items()
 var gobj: Msg = Msg.Obj(Tag([name(6), name(66)], 1))
 var gms: [Msg] = [items()]
 var gb: Holder = Holder(items())
+var gtwo: Msg = Msg.Two(7, [name(8), name(88)])
 var gown: Own = Own(items())
 func quiet() { println("quiet") }
 func first(v: View[String]) -> View[String] { return v.slice(0, 1) }
@@ -207,6 +208,14 @@ def cells():
                    arm_of('gm') + 'match gm {\n        Msg.Items(r) -> {\n            f()\n'
                    '            println("{r.len()}")\n        }\n        else -> {}\n    }\n'
                    '    println(keep[0])', 'go(wipe)'))
+    # An arm that binds nothing it reads in place holds nothing.
+    for second, read, want in (('n, _', 'n', 'reject'), ('n, r', 'n} {r.len()', 'accept')):
+        yield (f'second_match_binds-{"list" if want == "accept" else "number"}', want,
+               program('', '', 'gtwo = Msg.Empty',
+                       'match gtwo {\n        Msg.Two(_, q) -> { keep = q.view() }\n        else -> {}\n    }\n'
+                       f'    match gtwo {{\n        Msg.Two({second}) -> {{\n            f()\n'
+                       f'            println("{{{read}}}")\n            println(keep[0])\n        }}\n'
+                       '        else -> {}\n    }', 'go(wipe)'))
     # A change of another variable of the type.
     yield ('other_variable', 'accept',
            program('', '', 'gobj = Msg.Empty', arm_of('gm') + 'f()\n    println(keep[0])', 'go(wipe)'))

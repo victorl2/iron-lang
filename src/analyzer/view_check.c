@@ -2487,6 +2487,31 @@ static Fact *name_value(Iron_Flow *flow, Fact **state, Iron_FlowBinding b, Iron_
     return set;
 }
 
+/* Does the binding `b` of an arm read the payload where the subject has it?
+ * Only an arm with such a binding holds its subject while it runs
+ * (match_arm_views_payload in hir_to_lir.c): one that binds a number, a
+ * String or nothing does not. */
+static bool binding_views_payload(FnCtx *f, Iron_FlowBinding b) {
+    const Iron_Pattern *p = (const Iron_Pattern *)b.decl;
+    const Iron_Type *t = expr_type(hmget(f->pattern_subjects, b.decl));
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t || t->kind != IRON_TYPE_ENUM || !t->enu.decl || !t->enu.variant_payload_types ||
+        !p->variant_name || !b.name || hmget(f->nested_patterns, b.decl))
+        return false;
+    for (int i = 0; i < t->enu.decl->variant_count; i++) {
+        const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
+        if (!ev || !ev->name || strcmp(ev->name, p->variant_name) != 0) continue;
+        for (int k = 0; k < ev->payload_count && k < p->binding_count; k++) {
+            if (!p->binding_names[k] || strcmp(p->binding_names[k], b.name) != 0) continue;
+            const Iron_Type *pt = t->enu.variant_payload_types[i]
+                                      ? t->enu.variant_payload_types[i][k] : NULL;
+            return pt && (iron_type_pattern_views_payload(pt) ||
+                          iron_type_enum_has_boxed_payload(pt));
+        }
+    }
+    return false;
+}
+
 static void view_declare(Iron_Flow *flow, void *s, Iron_FlowBinding b, const Iron_Node *init) {
     FnCtx *f = iron_flow_ctx(flow);
     if (b.decl->kind == IRON_NODE_FOR) {
@@ -2515,7 +2540,8 @@ static void view_declare(Iron_Flow *flow, void *s, Iron_FlowBinding b, const Iro
         if (name) *name = name_value(flow, s, b, ((Iron_ForStmt *)b.decl)->iterable, true);
     } else if (b.decl->kind == IRON_NODE_PATTERN) {
         Fact **name = slot(f, s, b.decl);
-        if (f->ctx->live) arm_turns(flow, s, hmget(f->pattern_subjects, b.decl), false);
+        if (f->ctx->live && binding_views_payload(f, b))
+            arm_turns(flow, s, hmget(f->pattern_subjects, b.decl), false);
         if (name) *name = name_value(flow, s, b, hmget(f->pattern_subjects, b.decl), false);
     } else if (b.decl->kind == IRON_NODE_PARAM) {
         ptrdiff_t i = hmgeti(f->slots, b.decl);

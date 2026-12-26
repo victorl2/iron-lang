@@ -16162,7 +16162,10 @@ view made of the kept view, or of the variable of a loop over it, takes over
 what that view carries. An arm that starts on the same variable or field, in
 a later round or of a later `match`, with nothing in between that may have
 changed it, holds the value the view is of (`arm_turns`), so the view is not
-past while that arm runs.
+past while that arm runs. Only an arm that binds something it reads in place
+holds its subject (`binding_views_payload`, the rule of
+`match_arm_views_payload` in `hir_to_lir.c`): one that binds a number, a
+String or nothing leaves the view past.
 
 **The change.** The assignment of an enum was an effect only inside an
 element or under a `var` parameter, as nothing that was held minded. It is
@@ -16177,7 +16180,7 @@ fixtures.
 **Tests.** `tests/integration/match_payload_past_arm/matrix.py`: the
 subject (14 kinds) by where the change and the read are (12 shapes), by how
 the view is made and read, and the ways a second name reaches the subject;
-384 programs, each break beside the same call with a function that changes
+386 programs, each break beside the same call with a function that changes
 nothing. `test_match_payload_past_arm_matrix` checks all and runs one in
 four under valgrind. `tests/compile_fail/view_payload_past_arm_*` (also in
 `borrow_view_read_memcheck.sh`) and

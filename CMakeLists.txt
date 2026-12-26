@@ -5799,7 +5799,7 @@ if(Python3_EXECUTABLE)
         # on every build when what is called after the arm changes the
         # subject (#3089): the subject by where the change and the read are,
         # by how the view is made and read, each beside the same call with a
-        # function that changes nothing. The verdicts of all 384 programs,
+        # function that changes nothing. The verdicts of all 386 programs,
         # and one in four built and run under valgrind.
         add_test(NAME test_match_payload_past_arm_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/match_payload_past_arm/matrix.py
