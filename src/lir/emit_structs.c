@@ -806,6 +806,27 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  IRON_LENT_RANGE_PIN(Iron_List_%s_field_%s(self, 0), (size_t)self.count * sizeof(((%s *)0)->%s));\n",
         m, ms[f].name, m, ms[f].name);
     SOA("}\n");
+    /* The same for what reaches the row as a whole through its address
+     * (#2924): the copy the caller gathered is only the name of the row,
+     * and it goes stale with the first write to a column. `_fresh_ref`
+     * gathers it again for a reader that is given the address; `_drop_ref`
+     * releases what the columns own before the row is assigned, as an
+     * assignment of the element does (the holds on its members follow the
+     * old value, @_moved, and so do those taken on the address of the
+     * copy: the release of a part that is guarded there stops the program
+     * as it does for a list in rows); `_lent_guard_ref` guards the
+     * members where they lie. */
+    SOA("static inline $ *@_fresh_ref($ *p) { IronRowRef r; "
+        "if (iron_row_find(p, &r)) *p = @_read(*(const @ *)r.list, r.index); return p; }\n"
+        "static inline void @_lent_guard_ref($ *p, const void *key) { IronRowRef r; "
+        "if (iron_row_find(p, &r)) @_lent_guard(*(const @ *)r.list, r.index, key); "
+        "else iron_lent_guard_object(key, (const void *)p, sizeof($)); }\n");
+    if (drop)
+        SOA("static inline void @_drop_ref($ *p) { IronRowRef r; "
+            "if (!iron_row_find(p, &r)) { $_drop(p); return; } "
+            "$ old = @_read(*(const @ *)r.list, r.index); "
+            "@_moved(*(const @ *)r.list, r.index, &old); "
+            "if (iron_match_held_any()) iron_match_moved_slow(p, &old, sizeof($)); $_drop(&old); }\n");
     EACH iron_strbuf_appendf(sb,
         "static inline __typeof__(((%s *)0)->%s) *Iron_List_%s_ref_%s(%s *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? Iron_List_%s_field_%s(*(const Iron_List_%s *)r.list, r.index) : &p->%s; }\n",
@@ -2370,6 +2391,16 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         char key[512];
         snprintf(key, sizeof(key), "%s:%s", iface_mangled, im->type_name);
         bool boxed = shgeti(ctx->indirect_variants, key) >= 0;
+        /* An implementor some list keeps in columns may be given as a
+         * row of such a list (#2924): the address `_ref_` yields is then
+         * the name of the row, and the value is read, assigned and
+         * released in the columns (declared here, defined with the list). */
+        const char *cols = emit_object_in_columns(ctx, im->type_name);
+        if (cols)
+            iron_strbuf_appendf(sb, "static inline %s Iron_List_%s_read_ref(%s *p);\n"
+                "static inline void Iron_List_%s_store_ref(%s *p, %s value);\n"
+                "static inline %s *Iron_List_%s_fresh_ref(%s *p);\n",
+                cols, cols, cols, cols, cols, cols, cols, cols, cols);
         /* An element lent by its position is read where its list keeps
          * it: the descriptor holds the list and the position, no payload. */
         iron_strbuf_appendf(sb, "static inline %s *%s_ref_%s(%s *p) {", type, iface_mangled, member, iface_mangled);
@@ -2389,8 +2420,13 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         Iron_IfaceImpl *im = &entry->impls[j];
         if (!im->is_alive) continue;
         const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
-        iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return %s_from_%s(*%s_ref_%s(p));\n",
-                            iface_mangled, member, iface_mangled, member, iface_mangled, member);
+        const char *cols = emit_object_in_columns(ctx, im->type_name);
+        if (cols)
+            iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return %s_from_%s(Iron_List_%s_read_ref(%s_ref_%s(p)));\n",
+                                iface_mangled, member, iface_mangled, member, cols, iface_mangled, member);
+        else
+            iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return %s_from_%s(*%s_ref_%s(p));\n",
+                                iface_mangled, member, iface_mangled, member, iface_mangled, member);
     }
     iron_strbuf_appendf(sb, "default: return *p; } }\n");
     /* The value behind a borrowed interface value, which may be a
@@ -2412,13 +2448,16 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
             const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
             char key[512];
             snprintf(key, sizeof(key), "%s:%s", iface_mangled, im->type_name);
+            const char *cols = emit_object_in_columns(ctx, im->type_name);
+            char at[700];
+            if (cols) snprintf(at, sizeof(at), "Iron_List_%s_fresh_ref(%s_ref_%s(p))", cols, iface_mangled, member);
+            else snprintf(at, sizeof(at), "%s_ref_%s(p)", iface_mangled, member);
             if (shgeti(ctx->indirect_variants, key) >= 0)
-                iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return (%s){ .tag = %s_TAG_%s, .data.%s = %s_ref_%s(p) };\n",
-                                    iface_mangled, member, iface_mangled, iface_mangled, member, member,
-                                    iface_mangled, member);
+                iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return (%s){ .tag = %s_TAG_%s, .data.%s = %s };\n",
+                                    iface_mangled, member, iface_mangled, iface_mangled, member, member, at);
             else
-                iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return %s_from_%s(*%s_ref_%s(p));\n",
-                                    iface_mangled, member, iface_mangled, member, iface_mangled, member);
+                iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return %s_from_%s(*%s);\n",
+                                    iface_mangled, member, iface_mangled, member, at);
         }
         iron_strbuf_appendf(sb, "default: return *p; } }\n");
     }
@@ -2431,11 +2470,16 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         Iron_IfaceImpl *im = &entry->impls[j];
         if (!im->is_alive) continue;
         const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
+        const char *cols = emit_object_in_columns(ctx, im->type_name);
         iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: "
-            "if (value.tag != %s_TAG_%s) iron_panic_iface_rebound(IRON_SITE, \"%s\", \"%s\"); "
-            "*%s_ref_%s(p) = *%s_ref_%s(&value); return;\n",
-            iface_mangled, member, iface_mangled, member, entry->iface_name, im->type_name,
-            iface_mangled, member, iface_mangled, member);
+            "if (value.tag != %s_TAG_%s) iron_panic_iface_rebound(IRON_SITE, \"%s\", \"%s\"); ",
+            iface_mangled, member, iface_mangled, member, entry->iface_name, im->type_name);
+        if (cols)
+            iron_strbuf_appendf(sb, "Iron_List_%s_store_ref(%s_ref_%s(p), *%s_ref_%s(&value)); return;\n",
+                                cols, iface_mangled, member, iface_mangled, member);
+        else
+            iron_strbuf_appendf(sb, "*%s_ref_%s(p) = *%s_ref_%s(&value); return;\n",
+                                iface_mangled, member, iface_mangled, member);
     }
     /* The value itself is replaced: the pointers made into its payload
      * end (#2105). A value that refers to a concrete object keeps its

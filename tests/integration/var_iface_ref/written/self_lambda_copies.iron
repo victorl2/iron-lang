@@ -1,0 +1,59 @@
+interface Link {
+    readonly func state() -> String
+    func close()
+}
+object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+    drop { println("drop <{self.name}>") }
+}
+object Tcp impl Link {
+    var c: Conn
+    var tag: String
+    init(i: Int) { self.c = Conn(i)
+        self.tag = "tag number {i} long enough for the heap ........" }
+    readonly func state() -> String { return "{self.c.name} / {self.tag}" }
+    func close() { self.c.name = "closed {self.c.name}"
+        self.tag = "x{self.tag}" }
+}
+object Udp impl Link {
+    var n: Int
+    var s: String
+    init(i: Int) { self.n = i
+        self.s = "udp string number {i} long enough for the heap" }
+    readonly func state() -> String { return "udp {self.n} {self.s}" }
+    func close() { self.n = self.n + 1
+        self.s = "closed {self.s}" }
+}
+func run(f: func() -> Void) { f() }
+func use(l: Link, f: func() -> Void) -> String {
+    f()
+    return l.state()
+}
+var keepn: [Node] = []
+func usn(n: Node, f: func() -> Void) -> String { f()
+ return n.state() }
+func usl(l: Link, f: func() -> Void) -> String { f()
+ return l.state() }
+func vn(var n: Node) { n = Node(4) }
+func vl(var l: Link) { l = Node(3) }
+object Node impl Link {
+ var s: String
+ var c: Conn
+ init(i: Int) { self.s = "node string number {i} long enough for the heap"
+ self.c = Conn(i) }
+ readonly func state() -> String { return "{self.s} {self.c.name}" }
+ func close() { self.s = "closed {self.s}" }
+ func m() -> String { var r = ""
+ self.close()
+ run(func() { val c = self
+ r = c.state() })
+ return r }
+}
+
+func main() {
+    var ns: [Node, layout: soa] = [Node(0), Node(1)]
+    println(ns[1].m())
+    println("after <{ns[0].state()}> <{ns[1].state()}>")
+    println("end")
+}

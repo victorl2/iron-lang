@@ -1,0 +1,5 @@
+4 <connection number 0 long enough for the heap tag number 0 long enough for the heap> <closed connection number 0 long enough for the heap tag number 0 long enough for the heap>
+end
+drop <closed connection number 0 long enough for the heap>
+drop <connection number 1 long enough for the heap>
+drop <connection number 2 long enough for the heap>

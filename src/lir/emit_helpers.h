@@ -819,5 +819,6 @@ static inline uint64_t emit_mono_key(int func_index, IronLIR_ValueId vid) {
 #endif /* IRON_EMIT_HELPERS_H */
 
 bool emit_list_has_columns(EmitCtx *ctx, const Iron_Type *t);
+const char *emit_object_in_columns(EmitCtx *ctx, const char *type_name);
 void emit_prescan_object_soa(EmitCtx *ctx);
 bool ir_is_runtime_provided_type(const char *name);

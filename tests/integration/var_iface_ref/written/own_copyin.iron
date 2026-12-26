@@ -1,0 +1,25 @@
+object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+    drop { println("drop <{self.name}>") }
+}
+object Tcp {
+    var c: Conn
+    var tag: String
+    init(i: Int) { self.c = Conn(i)
+        self.tag = "tag number {i} long enough for the heap" }
+    readonly func state() -> String { return "{self.c.name} {self.tag}" }
+    func close() { self.c.name = "closed {self.c.name}" }
+}
+func copyin(var l: Tcp, o: Tcp) {
+    l.close()
+    l = o
+    l.close()
+}
+func main() {
+    var ts: [Tcp, layout: soa] = [Tcp(0), Tcp(1), Tcp(2)]
+    val o = Tcp(3)
+    copyin(ts[1], o)
+    println("1 <{ts[1].state()}>")
+    println("end")
+}

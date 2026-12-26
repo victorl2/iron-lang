@@ -1,0 +1,26 @@
+// stops: a part of a value that is in use was released
+object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+    drop { println("drop <{self.name}>") }
+}
+object Tcp {
+    var c: Conn
+    var tag: String
+    init(i: Int) { self.c = Conn(i)
+        self.tag = "tag number {i} long enough for the heap" }
+    readonly func state() -> String { return "{self.c.name} {self.tag}" }
+    func close() { self.c.name = "closed {self.c.name}" }
+}
+func use(t: Tcp, f: func() -> Void) -> String {
+    f()
+    return t.state()
+}
+func lend(var l: Tcp) -> String {
+    return use(l, func() { l = Tcp(5) })
+}
+func main() {
+    var ts: [Tcp, layout: soa] = [Tcp(0), Tcp(1), Tcp(2)]
+    println("5 <{lend(ts[0])}> <{ts[0].state()}>")
+    println("end")
+}

@@ -1,0 +1,24 @@
+object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+    drop { println("drop <{self.name}>") }
+}
+object Tcp {
+    var c: Conn
+    var tag: String
+    init(i: Int) { self.c = Conn(i)
+        self.tag = "tag number {i} long enough for the heap" }
+    readonly func state() -> String { return "{self.c.name} {self.tag}" }
+    func close() { self.c.name = "closed {self.c.name}" }
+}
+func swap2(var a: Tcp, var b: Tcp) {
+    val t = a
+    a = b
+    b = t
+}
+func main() {
+    var ts: [Tcp, layout: soa] = [Tcp(0), Tcp(1), Tcp(2)]
+    swap2(ts[0], ts[2])
+    println("2 <{ts[0].state()}> <{ts[2].state()}>")
+    println("end")
+}

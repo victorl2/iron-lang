@@ -1,0 +1,42 @@
+interface Link {
+    readonly func state() -> String
+    func close()
+}
+func run(f: func() -> Void) { f() }
+func use(l: Link, f: func() -> Void) -> String {
+    f()
+    return l.state()
+}
+func uset(t: X, f: func() -> Void) -> String {
+    f()
+    return t.state()
+}
+object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+    drop { println("drop <{self.name}>") }
+}
+object Cell {
+ var s: String
+ init(i: Int) { self.s = "shared cell number {i} long enough for the heap ......" }
+ drop { println("drop cell <{self.s}>") }
+}
+object X impl Link {
+ var h: shared Cell
+ var n: Int
+ init(i: Int) { self.h = shared Cell(i)
+ self.n = i }
+ readonly func state() -> String { return "{self.n} {self.h.s}" }
+ func close() { self.h.s = "closed {self.h.s}"
+ self.n = self.n + 100 }
+}
+func way(var t: X) -> String {
+ val a = uset(t, func() { t = X(9) })
+ return "{a} | {t.state()}"
+}
+func main() {
+    var ts: [X, layout: soa] = [X(0), X(1), X(2)]
+    println(way(ts[1]))
+    println("after <{ts[0].state()}> <{ts[1].state()}> <{ts[2].state()}>")
+    println("end")
+}

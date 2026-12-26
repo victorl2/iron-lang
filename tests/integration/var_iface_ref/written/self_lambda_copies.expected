@@ -1,0 +1,6 @@
+drop <connection number 1 long enough for the heap>
+closed node string number 1 long enough for the heap connection number 1 long enough for the heap
+after <node string number 0 long enough for the heap connection number 0 long enough for the heap> <closed node string number 1 long enough for the heap connection number 1 long enough for the heap>
+end
+drop <connection number 0 long enough for the heap>
+drop <connection number 1 long enough for the heap>
