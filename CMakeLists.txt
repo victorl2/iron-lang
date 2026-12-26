@@ -2235,6 +2235,20 @@ if(NOT WIN32)
             LABELS "integration;codegen;memcheck" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "closure_handle_matrix (OK|SKIPPED)")
     endif()
+    # A heap or arena binding captured by a lambda, a task or a parallel for,
+    # and again by a body inside that one (#2660, #2794): the binding, the
+    # bodies, a read or a write. The computed output, no memory error and no
+    # leak under valgrind.
+    if(NOT WIN32)
+        add_test(
+            NAME test_heap_capture_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/heap_capture_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_heap_capture_matrix PROPERTIES
+            LABELS "integration;codegen;memcheck" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "heap_capture_matrix (OK|SKIPPED)")
+    endif()
     # A copy of a value that holds or keeps a nocopy part (#2612): kinds of
     # value by ways a second owner is asked for (get() of a lock guard,
     # copy(), a binding, an insertion, a shared allocation). Every cell is
