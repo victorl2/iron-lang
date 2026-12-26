@@ -10,7 +10,7 @@ IRONC="$1"
 TESTS="$2"
 fail() { echo "FAIL: $*"; exit 1; }
 
-# Stubs with a declared summary: 376 in all. all_modules.iron sees the 25
+# Stubs with a declared summary: 355 in all. all_modules.iron sees the 25
 # outside raylib; raylib.iron sees raylib's 330 (callbacks, resource consumption,
 # and main-thread calls) and those 25 less the 4 of json,
 # which it does not import (the two cannot share a file).
@@ -99,4 +99,4 @@ n="$(count_declared "${rows}")"
     fail "${n} standard library stubs declare a summary with raylib, expected ${DECLARED_RAYLIB}"
 }
 
-echo "borrow_stdlib_summaries OK (${DECLARED_ALL} + 329 declared)"
+echo "borrow_stdlib_summaries OK (${DECLARED_ALL} + 330 declared)"
