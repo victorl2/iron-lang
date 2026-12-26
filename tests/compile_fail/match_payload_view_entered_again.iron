@@ -1,0 +1,20 @@
+// The variable is a view of the payload an earlier round matched: entering
+// the match again does not make it one of the new payload (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func refill(i: Int) { gm = Msg.Items([name(i + 20)]) }
+func main() {
+    var keep = ys.view()
+    for i in range(2) {
+        match gm {
+            Msg.Items(q) -> {
+                if i == 1 { println(keep[0]) }
+                keep = q.view()
+            }
+            else -> {}
+        }
+        refill(i)
+    }
+}

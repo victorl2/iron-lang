@@ -1,0 +1,20 @@
+// The callee runs its parameter inside a lambda, after the other function
+// (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func wipe() { gm = Msg.Empty }
+func ba(a: func() -> Void, b: func() -> Void) {
+    b()
+    a()
+}
+func cc(a: func() -> Void, b: func() -> Void) { ba(func() { a() }, b) }
+func main() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    cc(func() { println(keep[0]) }, wipe)
+}

@@ -1,0 +1,23 @@
+// The function calls itself with the functions in other places (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+val ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func wipe() { gm = Msg.Empty }
+func nop() {}
+func turn(n: Int, a: func() -> Void, b: func() -> Void, f: func() -> Void) {
+    if n == 0 {
+        a()
+        f()
+        return
+    }
+    turn(n - 1, b, a, f)
+}
+func main() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    turn(1, nop, wipe, func() { println(keep[0]) })
+}

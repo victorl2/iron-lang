@@ -1,0 +1,20 @@
+// The list is pinned while the arm runs, and the task may change it later (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+var gms: [Msg] = [Msg.Items([name(1), name(2)])]
+func wipe() { gm = Msg.Empty }
+func wipes() { gms = [] }
+func run(f: func() -> Void) { f() }
+func main() {
+    var keep = ys.view()
+    match gms[0] {
+        Msg.Items(q) -> {
+            keep = q.view()
+            spawn("t") { wipes() }
+        }
+        else -> {}
+    }
+    println(keep[0])
+}

@@ -7846,6 +7846,79 @@ a valgrind error or the pin's panic, and runs the accepted near misses
 clean; the generated test's `matchview` area (`prog_fuzz_borrow_matchview`,
 seeds of its own).
 
+### A view of a payload by the route it is read (#3019)
+
+The rule above followed a view by the name of its variable and by a
+direct read, with one state for each match. Six routes left it, five of
+them accepted by a default build that read freed memory:
+
+| Route | What was missing | Now |
+|------|---------|-----|
+| A view made where it is used: `use(keep.slice(0, 1), wipe)`, `vv(x.w.nodes.view(), t)`, `for s in keep.slice(0, 2)`, a list payload given for a view parameter (#3019, #2988) | `view_root` stopped at the call that makes the view, and a value without a name was no view | `view_roots`: an operand, the iterable of a loop and the subject of a match that is made by a call and can carry a reference is a view of what each view named in it is one of. A number in it (the bound of a slice) refers to nothing |
+| A lambda that reads the view, given beside the function that changes the subject (#2602) | the body was read where it is written, before the call | the lambda is an operand that refers to the views it names, but for those it declares itself. A callee that runs it before it changes anything is accepted (`runs_late`: the parameter is only called, or handed to a function of which the same holds, itself with its own arguments included, and nothing on the way there may change the subject of a view of the function that makes the call, as that function sees it, `late_sink`; a function without a body, a method called through an interface, a parameter named in a lambda or a task: not known, so late; a later argument that changes something runs before the call, so late as well) |
+| A variable that becomes a view later in the text than it is copied, in a loop (`keep = keep2` above the match that assigns `keep2`) | the notes were made in one pass | `note_again`: until no binding is a view of a match it was not one of |
+| A variable read when the match is entered another time | entering an arm cleared the state of the match, of what earlier rounds kept as well | the state of a view that is not the arm's own binding is kept for the view: below |
+| A view kept past the arm of a match on an element of a list (#3013) | the change was left to the pin, which ends with the arm | an error of every build when no arm of the match runs and the change is more than an addition (a list that grows moves its elements, not the buffers they own: with the checker only, as before) |
+| The match in a `for` over the same list (#2652) | the error of the loop, which is the checker's only, stood at the statement first | it gives way to an error of every build (`iron_borrow_violation_yield`) |
+
+**The state.** An entry of `Operands.views` is a binding and a match it is
+a view of. The binding of an arm is read from the subject when the arm is
+entered, and the bits of the match answer for it. Every other entry has
+bits of its own: the binding is a view of the match now, and the
+subject was replaced, or may have been, since. A declaration, a round of a
+loop, an arm of a match on a view, an assignment and a call that assigns a
+`var` view parameter set them from the views the new value is made of
+(`view_becomes`); a change marks what is a view at that moment
+(`view_mark`). So a change before the view was made no longer counts
+(#2737), nor does one after the variable was given something else. A
+variable given for a `var` view parameter that the callee assigns on every
+way to its end, before anything reads it, is not read by the call
+(`Operands.replaced`, from `iron_view_var_param_from`).
+
+**Tasks.** What a task changes may be changed at any time until it is
+awaited. The flow keeps for each place that starts one whether that task
+may be running, and whether more than one of that place may be, which no
+`await` ends (`ViewFlow.sites`): a `spawn`, and a call of a function that
+leaves a task running (`tasks_left`: a `spawn` in what it reaches that is
+not awaited on every way out of the body it is written in). A handle that a
+call gives ends the task only when it is the handle of the one task the
+call leaves (`gives_its_task`). A view made while such a task runs, by a
+binding that outlives the arm, is held against what the task changes once
+the arm is over; until then it is read as the arm's own binding is. The list an arm pins is not pinned for a task that
+runs on after it, so the kept views are marked for its change too.
+
+**Functions given to a call.** A lambda or a function named at the call is
+taken to run in it, and so is the one a `val` names, a local or a global
+(`val_function`, `val_lambda`), and a function value of an origin the code
+does not show may change a global or a shared local, as under a plain
+view. In the arm generated code keeps the payload from what a function
+value changes, so there it is an error with the checker only, and the
+programs that read the payload in the arm run. Nothing keeps it once the
+arm is over: a view that outlives the arm has a fourth bit, "replaced for
+a reader that comes after the arm", which leaving the arm turns into
+"replaced" (`view_scope_exit`).
+
+What it leaves: a change that only may reach the subject, made after the
+arm has ended (a parameter that is a function and is run, a second `var`
+parameter given the same variable), is `E0377` with the checker only, and the hold
+of the default build ends with the arm. The same with a plain view is said
+to the callers of the function; that a kept view is one of the subject is
+not (#3089). The subject under a view parameter is #2989 and #2653.
+
+Evidence: `tests/integration/match_payload_route_matrix.py`
+(`test_match_payload_route_matrix`): five subjects by ten ways of making
+or carrying the view by five places it is read, each with a near miss
+(426 programs). Main at dfecd6d8 accepted 41 of the 178 breaks and read
+freed memory in them, accepted further breaks that a hold or a pin made
+harmless, and rejected 15 correct programs whose change comes before the
+match. Now every break is rejected (20 with the checker only: the pin
+stops them) and a default build accepts every near miss; eight of them,
+which change the list of a running loop or arm, are `E0377` with the
+checker.
+`compile_fail/match_payload_*` and
+`borrow_accept/match_payload_view_near_misses` hold the programs of the
+issues.
+
 ### The subject of a match held in generated code (#1994)
 
 The rule above rejects a change that only may reach the subject where the
@@ -15240,8 +15313,8 @@ function nothing is known of is rejected whatever it does. The list is
 #2992. Not followed, and holes that main has as well: the function that
 gives the views given as a value itself (`call(ap, f)` with `a(g)` in
 `call`), and a loop over the view parameter of a lambda with a function
-beside the view (#2991); a view of the binding of a match arm (#2988) and
-the payload of an arm on an element of a view parameter (#2989).
+beside the view (#2991); the payload of an arm on an element of a view
+parameter (#2989). (A view of the binding of a match arm: #3019.)
 
 **In a stub** (borrow format 10): `while=CHANGE held(o)PLACE`,
 `held(l)PLACE` for a later operand, `held_address`, `held(o)any`,

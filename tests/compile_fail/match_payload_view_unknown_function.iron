@@ -1,0 +1,18 @@
+// A function value whose origin the code does not show, and a view kept past the arm (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+val ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func wipe() { gm = Msg.Empty }
+func main() {
+    var keep = ys.view()
+    var f = wipe
+    match gm {
+        Msg.Items(q) -> {
+            keep = q.view()
+            f()
+        }
+        else -> {}
+    }
+    println(keep[0])
+}

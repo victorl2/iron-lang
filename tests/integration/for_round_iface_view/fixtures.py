@@ -306,6 +306,24 @@ write(K, 'runs_list_view_read_before_change', '''
         }
     }
     show()''')
+write(K, 'kept_element_of_view_made_beside_change', '''
+    An element of a view made in the call is lent to it, and a later
+    argument replaces the list: with the checker it is E0377, as the
+    element named through the variable and one of a view that is bound to
+    a `val` are (#3019). A default build keeps what the view reads.''', '''
+    for x in xs {
+        match x {
+            Dot(d) -> {
+                println("{two(d.names.view()[0], swellr(380))}")
+            }
+            Slab(s) -> {
+                println("{two(s.names.view()[0], swellr(390))}")
+            }
+        }
+    }
+    show()''', extra='''
+func swellr(n: Int) -> Int { swell(n)  return 1 }
+func two(s: String, k: Int) -> Int { return s.len() + k }''')
 write(K, 'runs_view_read_in_condition', '''
     A view of a list of the variable is read in a condition, in the
     subject of a match, in one operand of a statement or in an arm of a
@@ -357,16 +375,6 @@ write(K, 'runs_view_read_in_condition', '''
             }
             Slab(s) -> {
                 println("{s.names.view().len() + swellr(370)}")
-            }
-        }
-    }
-    for x in xs {
-        match x {
-            Dot(d) -> {
-                println("{two(d.names.view()[0], swellr(380))}")
-            }
-            Slab(s) -> {
-                println("{two(s.names.view()[0], swellr(390))}")
             }
         }
     }

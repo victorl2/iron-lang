@@ -168,6 +168,7 @@ tests/integration/for_round_iface_view/kept_bytes_by_function.iron | E0377 | cor
 tests/integration/for_round_iface_view/kept_bytes_by_function_value.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_bytes_under_method.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_element_assigned_under_view.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_view/kept_element_of_view_made_beside_change.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_fixed_array_of_interfaces.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_fixed_array_one_owner.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_view/kept_function_given_builder_and_string.iron | E0377 | correct-rejection
@@ -250,6 +251,8 @@ tests/integration/match_held/second_handle.iron | E0377 | correct-rejection
 tests/integration/match_held/under_guarded_round.iron | E0377 | correct-rejection
 tests/integration/match_held/var_parameter_twice.iron | E0377 | correct-rejection
 tests/integration/match_held_quiet.iron | E0377 | over-rejection
+tests/integration/match_payload_view_held_in_arm.iron | E0377 | over-rejection
+tests/integration/match_payload_view_tasks_over.iron | E0380 | correct-rejection
 tests/integration/narrowed_pin/stopped_bounded_element.iron | E0377 | correct-rejection
 tests/integration/narrowed_pin/stopped_function_value.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_large_variant_nocopy.iron | E0377 | correct-rejection

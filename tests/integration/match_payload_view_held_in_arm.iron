@@ -1,0 +1,69 @@
+// A default build keeps the payload an arm reads until the arm ends when a
+// function value may change the subject: a lambda that a `val` names is one,
+// and what is read of the payload in the arm is what was matched (#3019).
+// With the checker these are errors.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func wipe() { gm = Msg.Empty }
+func run(f: func() -> Void) { f() }
+func in_the_arm() {
+    val f = func() { wipe() }
+    match gm {
+        Msg.Items(q) -> {
+            run(f)
+            println(q[0])
+        }
+        else -> {}
+    }
+}
+func kept_in_the_arm() {
+    var keep = ys.view()
+    val f = func() { wipe() }
+    match gm {
+        Msg.Items(q) -> {
+            keep = q.view()
+            run(f)
+            println(keep[0])
+            keep = ys.view()
+        }
+        else -> {}
+    }
+    println(keep[0])
+}
+func matched_again() {
+    var keep = ys.view()
+    val f = func() { gm = Msg.Items([name(20), name(21)]) }
+    for i in range(3) {
+    match gm {
+        Msg.Items(q) -> {
+            run(f)
+            println(q[0])
+            keep = ys.view()
+        }
+        else -> {}
+    }
+    println(keep[0])
+    }
+}
+// A function that is stored is not run.
+var later: [func() -> Void] = []
+func stored() {
+    var keep = ys.view()
+    val f = wipe
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    later.push(f)
+    println(keep[0])
+}
+func main() {
+    in_the_arm()
+    gm = Msg.Items([name(7), name(8)])
+    kept_in_the_arm()
+    gm = Msg.Items([name(9), name(10)])
+    matched_again()
+    stored()
+}

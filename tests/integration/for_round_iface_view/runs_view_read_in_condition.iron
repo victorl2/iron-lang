@@ -137,16 +137,6 @@ func main() {
     for x in xs {
         match x {
             Dot(d) -> {
-                println("{two(d.names.view()[0], swellr(380))}")
-            }
-            Slab(s) -> {
-                println("{two(s.names.view()[0], swellr(390))}")
-            }
-        }
-    }
-    for x in xs {
-        match x {
-            Dot(d) -> {
                 val v = d.names.view()
                 println("{twoi(v[1].len(), swellr(400))}")
             }
