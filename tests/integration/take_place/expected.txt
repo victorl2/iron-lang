@@ -8,7 +8,7 @@ bag_plain | run | prints 1 true
 bag_plain | strict | ok
 bag_pointer_inside | default | ok
 bag_pointer_inside | on | ok
-bag_pointer_inside | run | prints 0 true
+bag_pointer_inside | run | stops: iron: stale pointer dereference
 bag_pointer_inside | strict | ok
 bag_view_live | default | E0370@63
 bag_view_live | on | E0370@63
