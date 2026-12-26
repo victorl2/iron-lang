@@ -15426,6 +15426,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             snprintf(pool_name, sizeof(pool_name), "iron__pool_%u", instr->id);
             pool = pool_name;
         }
+        /* A task its block always waits for: a write into bytes a running
+         * call was lent stops where it is made (#3029). Said right before
+         * the start: a `copy` block of a capture may start tasks too. */
+        const char *awaited = instr->spawn.surely_awaited &&
+                              (ctx->lent_ranges_all || shlen(ctx->lent_range_types) > 0)
+                              ? "iron_lent_task_awaited = true;\n" : NULL;
         const char *func_name   = instr->spawn.lifted_func_name;
         const char *c_func_name = emit_mangle_func_name(func_name, ctx->arena);
         int cap_count = instr->spawn.capture_count;
@@ -15602,6 +15608,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_spawn_env_cell_retains(sb, ctx, ind, instr->id, cap_meta, cap_count);
                 /* Result wrappers receive both env and handle so the value is
                  * visible to await before completion is signalled. */
+                if (awaited) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "%s", awaited);
+                }
                 emit_indent(sb, ind);
                 if (!is_hoisted) iron_strbuf_appendf(sb, "Iron_Handle *");
                 emit_val(sb, instr->id);
@@ -15620,6 +15630,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
             } else {
                 /* Non-capturing handled spawn: use iron_handle_create_self_ref */
+                if (awaited) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "%s", awaited);
+                }
                 emit_indent(sb, ind);
                 if (!is_hoisted) iron_strbuf_appendf(sb, "Iron_Handle *");
                 emit_val(sb, instr->id);

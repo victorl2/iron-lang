@@ -2613,8 +2613,8 @@ static void emit_lent_fields(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDe
  * value (with the cell of one that lies behind a pointer); a list of
  * interface values records the arrays of its implementors
  * (<SplitList>_lent_ranges) and a list kept in columns the rows of each
- * column (Iron_List_<T>_lent_block). It does not go into the values of a
- * map or a set. */
+ * column (Iron_List_<T>_lent_block). The values of a map are walked where
+ * the map lends them (emit_lent_deep_table, #3029). */
 static void emit_lent_deep(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, int depth);
 static bool emit_ensure_lent_deep_fn(EmitCtx *ctx, const Iron_Type *t, const char *tc);
 static void emit_lent_deep_rows(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
@@ -2659,6 +2659,38 @@ static void emit_lent_deep_rows(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *
         emit_lent_deep(ctx, sb, ft, flv, depth + 1);
     }
     free(flv);
+}
+
+/* The values of the map `lv`, or the items of a set: what each owns in
+ * blocks of its own (#3029). A map copies a value it is asked for in
+ * depth, so what most values own is reached by nobody else; one that is
+ * or holds a `Box`, an interface value or a `nocopy` part is lent instead
+ * (iron_type_map_value_lends), and what `m.get(k)` or a loop hands out
+ * names the blocks of the value in the table. Only those are walked. The
+ * table itself is not recorded: nothing writes a slot but `put`,
+ * `remove` and `clear`, which stop at its pin. A map without a table has
+ * no slot. */
+static void emit_lent_deep_table(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
+                                 int depth) {
+    bool is_map = strcmp(t->object.decl->name, "Map") == 0;
+    Iron_StrBuf body = iron_strbuf_create(64);
+    size_t cap = strlen(lv) + 96;
+    char *elv = (char *)malloc(cap);
+    if (!elv) iron_oom_abort("emit_helpers.c:emit_lent_deep_table");
+    if (t->object.elem && iron_type_map_value_lends(t->object.elem)) {
+        snprintf(elv, cap, "%s.%s[_r%d]", lv, is_map ? "keys" : "items", depth);
+        emit_lent_deep(ctx, &body, t->object.elem, elv, depth + 1);
+    }
+    if (is_map && t->object.elem2 && iron_type_map_value_lends(t->object.elem2)) {
+        snprintf(elv, cap, "%s.vals[_r%d]", lv, depth);
+        emit_lent_deep(ctx, &body, t->object.elem2, elv, depth + 1);
+    }
+    free(elv);
+    if (body.len > 0)
+        iron_strbuf_appendf(sb, "        if (iron_lent_walk_key) for (int64_t _r%d = 0; _r%d < %s.cap; _r%d++) {\n"
+                                "        if (%s.st[_r%d] != IRON_HSLOT_FULL) continue;\n%s        }\n",
+                            depth, depth, lv, depth, lv, depth, iron_strbuf_get(&body));
+    iron_strbuf_free(&body);
 }
 
 static void emit_lent_deep(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, int depth) {
@@ -2742,8 +2774,12 @@ static void emit_lent_deep(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, co
             iron_strbuf_free(&body);
             return;
         }
-        if (!od->name || strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0 ||
-            emit_resource_field_kind(t) || strcmp(od->name, "FileHandle") == 0 ||
+        if (!od->name) return;
+        if (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0) {
+            emit_lent_deep_table(ctx, sb, t, lv, depth);
+            return;
+        }
+        if (emit_resource_field_kind(t) || strcmp(od->name, "FileHandle") == 0 ||
             strcmp(od->name, "StringBuilder") == 0)
             return;
         /* One function for each type of object: a type may hold a list
@@ -3043,6 +3079,8 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
                 iron_strbuf_appendf(sb, "        %s((const void *)%s.%s);\n", pinf, lv,
                                     !ctx->lent_storage ? "st"
                                     : strcmp(od->name, "Map") == 0 ? "keys" : "items");
+            /* What the map lends of its values is read where it is too. */
+            if (pin && !ctx->lent_storage) emit_lent_deep_table(ctx, sb, t, lv, depth);
             return;
         }
         if (emit_field_is_box(t)) {
@@ -4353,7 +4391,20 @@ static void lent_note_fields(EmitCtx *ctx, struct Iron_ObjectDecl *od, bool insi
  * of a tuple, the payloads of an enum, the implementors of an interface.
  * The header of a list or a `Box` in it is such a place, and so are the
  * elements of the list and what the cell holds (emit_lent_deep records
- * them). What a map or a set in it names is not recorded. */
+ * them), and what a map lends of its values (lent_note_table). */
+static void lent_note_inside(EmitCtx *ctx, const Iron_Type *t, int depth);
+
+/* A map or a set in the value: the blocks its lent values own are
+ * recorded (emit_lent_deep_table). The types of the values are noted
+ * whole: a slot is not recorded, but the cell of an implementor or of a
+ * payload is, and it holds one. */
+static void lent_note_table(EmitCtx *ctx, const Iron_Type *t, int depth) {
+    if (t->object.elem && iron_type_map_value_lends(t->object.elem))
+        lent_note_inside(ctx, t->object.elem, depth + 1);
+    if (t->object.elem2 && iron_type_map_value_lends(t->object.elem2))
+        lent_note_inside(ctx, t->object.elem2, depth + 1);
+}
+
 static void lent_note_inside(EmitCtx *ctx, const Iron_Type *t, int depth) {
     if (!t || depth > 24) { if (depth > 24) ctx->lent_ranges_all = true; return; }
     if (!lent_type_put(ctx, t)) return;
@@ -4368,8 +4419,11 @@ static void lent_note_inside(EmitCtx *ctx, const Iron_Type *t, int depth) {
             else ctx->lent_ranges_all = true;
             return;
         }
-        if (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0 ||
-            emit_resource_field_kind(t) || strcmp(od->name, "FileHandle") == 0 ||
+        if (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0) {
+            lent_note_table(ctx, t, depth);
+            return;
+        }
+        if (emit_resource_field_kind(t) || strcmp(od->name, "FileHandle") == 0 ||
             strcmp(od->name, "StringBuilder") == 0)
             return;
         lent_note_fields(ctx, od, true, depth + 1);
@@ -4470,8 +4524,12 @@ static void lent_note_walk(EmitCtx *ctx, const Iron_Type *t, int depth) {
             else ctx->lent_ranges_all = true;
             return;
         }
-        if (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0 || emit_resource_field_kind(t) ||
-            strcmp(od->name, "FileHandle") == 0 || strcmp(od->name, "StringBuilder") == 0)
+        if (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0) {
+            lent_note_table(ctx, t, depth);
+            return;
+        }
+        if (emit_resource_field_kind(t) || strcmp(od->name, "FileHandle") == 0 ||
+            strcmp(od->name, "StringBuilder") == 0)
             return;
         lent_note_fields(ctx, od, false, depth + 1);
         return;

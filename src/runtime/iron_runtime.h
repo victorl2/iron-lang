@@ -714,7 +714,16 @@ IRON_NORETURN void iron_lent_list_changed_panic(void);
  * loop waits, so the loop hands each turn a copy of that thread's entries
  * made when it started (iron_lent_ranges_share, iron_lent_ranges_take),
  * which nobody changes while the loop runs. A task started with `spawn`
- * is given none: it may outlive the call.
+ * is given one too (iron_lent_ranges_share_task, #3029). Where the block
+ * that starts the task always waits for it (iron_lent_task_awaited, set
+ * just before the start by the generated code), every entry is still in
+ * force while the task runs, and the write stops the program. Any other
+ * task may outlive the call: its write is written down in its copy, and
+ * the thread that waits for the task (an `await`, the end of the pool it
+ * runs on) stops if it finds the entry still in force
+ * (iron_lent_ranges_joined), or hands it on if it was given the entry
+ * itself. So whether the program stops never depends on which of the two
+ * was faster.
  * The check is one comparison of the address with the bounds of the
  * thread's entries, which no address meets while nothing is lent that
  * way; an address inside the bounds asks the entries. */
@@ -725,9 +734,21 @@ extern _Thread_local uintptr_t iron_lent_range_span;
 void iron_lent_range_pin(const void *key, const void *addr, size_t size);
 void iron_lent_ranges_end(const void *key);
 bool iron_lent_range_hit(const void *addr);
+extern _Thread_local bool iron_lent_task_awaited;
+extern _Thread_local bool iron_lent_written_by_task;   /* for the text of the stop */
 const void *iron_lent_ranges_share(void);
+void *iron_lent_ranges_share_task(void);
+void iron_lent_ranges_joined(const void *share);
 void iron_lent_ranges_unshare(const void *share);
+void iron_lent_ranges_free(void *share);
+/* What was written in `share` is written in `to` as well, where `to` has
+ * the entry: a pool that was opened while it was in force. */
+void iron_lent_ranges_pass(const void *share, void *to);
 const void *iron_lent_ranges_take(const void *share);
+/* The body of a task runs between these two. */
+typedef struct { const void *from; uint32_t base; } IronLentTask;
+IronLentTask iron_lent_task_begin(void *share);
+void iron_lent_task_end(IronLentTask was);
 #define IRON_LENT_RANGE_PIN(addr, size)                                             \
     do {                                                                            \
         if (iron_lent_walk_key)                                                     \
@@ -2846,6 +2867,7 @@ typedef struct Iron_Handle {
     void          (*drop_result)(void *slot);
     bool            done;
     void           *result;
+    void           *lent;       /* the starter's lent bytes (#3029), or NULL */
     iron_mutex_t    lock;
     iron_cond_t     cond;
 } Iron_Handle;

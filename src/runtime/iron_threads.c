@@ -73,6 +73,7 @@ typedef struct {
     void           *arg;
     Iron_PoolWait  *wait;  /* optional — Iron_pool_submit_wait binds this */
     Iron_PoolGroup *group; /* optional — Iron_pool_submit_group binds this */
+    void           *lent;  /* a task without a handle: its starter's lent bytes (#3029) */
 } Iron_WorkItem;
 
 struct Iron_Pool {
@@ -105,6 +106,11 @@ struct Iron_Pool {
     int              idle_timeout_ms;
     int              thread_slots_cap;
     int              leaked_count;
+
+    /* What the thread that opened the pool was lent then (#3029), or NULL:
+     * a task of the pool that writes there says so here, for the thread
+     * that ends the pool and waits for it. */
+    void            *lent;
 };
 
 /* ── Iron_PoolWait internals (Phase 59 P01b) ─────────────────────────────── */
@@ -261,7 +267,13 @@ static void *pool_worker(void *arg) {
         IRON_MUTEX_UNLOCK(pool->lock);
 
         /* Execute the work item (a named task renames the thread) */
+        const void *lent_was = item.lent ? iron_lent_ranges_take(item.lent) : NULL;
         item.fn(item.arg);
+        if (item.lent) {
+            iron_lent_ranges_take(lent_was);
+            iron_lent_ranges_pass(item.lent, pool->lent);
+            iron_lent_ranges_free(item.lent);
+        }
         if (pool_item_counted(pool, item.fn)) task_end(pool_is_own(pool));
         iron_thread_set_name(pool->name);
         if (item.wait) {
@@ -310,6 +322,7 @@ Iron_Pool *Iron_pool_create(const char *name, int thread_count) {
     pool->idle_timeout_ms  = 0;
     pool->thread_slots_cap = thread_count;
     pool->leaked_count     = 0;
+    pool->lent             = NULL;
 
     pool->queue = (Iron_WorkItem *)malloc(
         (size_t)pool->queue_capacity * sizeof(Iron_WorkItem));
@@ -347,6 +360,9 @@ static void pool_start_locked(Iron_Pool *pool) {
 
 void Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
     if (!pool || !fn) return;
+    /* (a task with a handle carries its own; one nobody can wait for has
+     * nobody to tell) */
+    void *lent = pool->lent && fn != run_pool_handle ? iron_lent_ranges_share_task() : NULL;
 
     IRON_MUTEX_LOCK(pool->lock);
 
@@ -358,6 +374,7 @@ void Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
     pool->queue[pool->queue_tail].arg  = arg;
     pool->queue[pool->queue_tail].wait = NULL;
     pool->queue[pool->queue_tail].group = NULL;
+    pool->queue[pool->queue_tail].lent = lent;
     pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
     pool->queue_count++;
     pool->pending++;
@@ -393,6 +410,7 @@ void Iron_pool_submit_wait(Iron_Pool *pool,
     pool->queue[pool->queue_tail].arg  = arg;
     pool->queue[pool->queue_tail].wait = wait;
     pool->queue[pool->queue_tail].group = NULL;
+    pool->queue[pool->queue_tail].lent = NULL;
     pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
     pool->queue_count++;
     pool->pending++;
@@ -423,6 +441,7 @@ void Iron_pool_submit_group(Iron_Pool *pool, void (*fn)(void *), void *arg,
     pool->queue[pool->queue_tail].arg   = arg;
     pool->queue[pool->queue_tail].wait  = NULL;
     pool->queue[pool->queue_tail].group = group;
+    pool->queue[pool->queue_tail].lent  = NULL;
     pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
     pool->queue_count++;
     pool->pending++;
@@ -717,6 +736,7 @@ Iron_Pool *Iron_elastic_pool_create(const char *name,
     pool->idle_timeout_ms  = idle_timeout_ms;
     pool->thread_slots_cap = max_threads;
     pool->leaked_count     = 0;
+    pool->lent             = NULL;
 
     pool->queue = (Iron_WorkItem *)malloc(
         (size_t)pool->queue_capacity * sizeof(Iron_WorkItem));
@@ -841,6 +861,7 @@ typedef struct {
     void (*result_fn)(void *, Iron_Handle *);
     void *arg;
     bool own_pool;   /* runs on one of the program's own pools (#1929) */
+    void *pool_lent; /* Iron_Pool.lent of that pool */
 } HandleWrapper;
 
 static void destroy_abandoned_task(Iron_Handle *h) {
@@ -856,10 +877,16 @@ static void *handle_thread_fn(void *arg) {
     void (*result_fn)(void *, Iron_Handle *) = w->result_fn;
     void *fn_arg = w->arg;
     bool own_pool = w->own_pool;
+    void *pool_lent = w->pool_lent;
     free(w);
 
+    /* The task asks about the bytes the code that started it was lent
+     * (#3029). */
+    IronLentTask lent_was = iron_lent_task_begin(h->lent);
     if (result_fn) result_fn(fn_arg, h);
     else fn(fn_arg);
+    iron_lent_task_end(lent_was);
+    if (pool_lent) iron_lent_ranges_pass(h->lent, pool_lent);
 
     /* The task has ended once nothing of it can run any more (#1929):
      * before its `await` is woken, or, when nobody will await it, after
@@ -887,16 +914,20 @@ uint8_t *IronWorkerPoolOpen(const char *name, int64_t workers) {
     char *owned_name = malloc(bytes);
     if (!owned_name) iron_oom_abort("worker pool name");
     memcpy(owned_name, name, bytes);
-    return (uint8_t *)Iron_pool_create(owned_name, (int)workers);
+    Iron_Pool *pool = Iron_pool_create(owned_name, (int)workers);
+    if (pool) pool->lent = iron_lent_ranges_share_task();
+    return (uint8_t *)pool;
 }
 
 void IronWorkerPoolClose(uint8_t *handle) {
     if (!handle) return;
     Iron_Pool *pool = (Iron_Pool *)handle;
     const char *name = pool->name;
+    void *lent = pool->lent;
     Iron_pool_barrier(pool);
     Iron_pool_destroy(pool);
     free((void *)name);
+    iron_lent_ranges_unshare(lent);
 }
 
 static void run_pool_handle(void *work) {
@@ -915,7 +946,9 @@ static Iron_Handle *handle_start(Iron_Pool *pool, void (*fn)(void *),
     IRON_COND_INIT(h->cond);
     HandleWrapper *w = malloc(sizeof(*w));
     if (!w) iron_oom_abort("iron_handle_start wrapper");
-    *w = (HandleWrapper){h, fn, result_fn, pass_handle ? h : arg, pool_is_own(pool)};
+    h->lent = iron_lent_ranges_share_task();
+    *w = (HandleWrapper){h, fn, result_fn, pass_handle ? h : arg, pool_is_own(pool),
+                         pool ? pool->lent : NULL};
     task_begin(pool_is_own(pool));
     if (pool) {
         Iron_pool_submit(pool, run_pool_handle, w);
@@ -978,6 +1011,7 @@ void Iron_handle_destroy(Iron_Handle *handle) {
     if (!handle) return;
     IRON_MUTEX_DESTROY(handle->lock);
     IRON_COND_DESTROY(handle->cond);
+    iron_lent_ranges_free(handle->lent);
     free(handle);
 }
 
@@ -985,6 +1019,7 @@ void *iron_future_await(Iron_Handle *handle) {
     if (!handle) return NULL;
     Iron_handle_wait(handle);       /* blocks until done, joins thread */
     void *result = handle->result;  /* capture before destroy */
+    iron_lent_ranges_joined(handle->lent);
     Iron_handle_destroy(handle);    /* free mutex/cond/handle */
     return result;
 }

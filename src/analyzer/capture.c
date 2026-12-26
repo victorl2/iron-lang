@@ -1752,6 +1752,7 @@ static void walk_node_for_lambdas(CaptureCtx *ctx, Iron_Node *node) {
             Iron_SpawnStmt *ss = (Iron_SpawnStmt *)node;
             /* Whether this spawn is surely awaited describes it alone. */
             bool strict = ctx->spawn_strict_await, is_stmt = ctx->spawn_is_stmt;
+            ss->surely_awaited = strict;
             ctx->spawn_strict_await = false;
             ctx->spawn_is_stmt = false;
             walk_node_for_lambdas(ctx, ss->pool_expr);

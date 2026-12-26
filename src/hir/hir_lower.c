@@ -1241,6 +1241,7 @@ static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
     IronHIR_Stmt *spawn_s = iron_hir_stmt_spawn(mod, hname, spawn_body, name_copy, span);
     if (ss->pool_expr) spawn_s->spawn.pool = lower_expr_hir(ctx, ss->pool_expr);
     spawn_s->spawn.handle_var = raw_id;
+    spawn_s->spawn.surely_awaited = ss->surely_awaited;
 
     /* Module globals are NOT captures — the spawned body reads the
      * file-scope static directly (compact the AST list in place). */
@@ -2291,6 +2292,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 
         IronHIR_Stmt *s = iron_hir_stmt_spawn(mod, hname, spawn_body, name_copy, span);
         if (ss->pool_expr) s->spawn.pool = lower_expr_hir(ctx, ss->pool_expr);
+        s->spawn.surely_awaited = ss->surely_awaited;
 
         /* Module globals are NOT captures — the spawned body reads the
          * file-scope static directly (compact the AST list in place). */

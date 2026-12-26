@@ -372,6 +372,7 @@ struct IronHIR_Stmt {
             IronHIR_VarId     *capture_var_ids; /* stb_ds array: outer-scope VarIds for each capture */
             Iron_CaptureEntry *captures;        /* capture metadata (name, type, is_mutable) */
             int                capture_count;
+            bool               surely_awaited;  /* Iron_SpawnStmt.surely_awaited */
         } spawn;
 
         /* IRON_HIR_STMT_LEAK */
