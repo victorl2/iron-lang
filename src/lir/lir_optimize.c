@@ -10530,7 +10530,8 @@ void iron_lir_prune_view_keeps(IronLIR_Module *module) {
  *   - a call that is given a function value, and one of a function that
  *     makes such a call, itself or through what it calls;
  *   - a call of an interface method, of a function of a library or of a
- *     foreign function, whose body is not here;
+ *     foreign function, whose body is not here (a native of the standard
+ *     library runs only what it is given);
  *   - in a function that may be run by a function value (its name is used
  *     as a value, it is a lambda, or such a function calls it), every
  *     instruction that may change a place that is not its own: the caller
@@ -10572,7 +10573,9 @@ static const char *view_pin_callee(IronLIR_Func *fn, IronLIR_Instr *in, bool *la
 }
 
 /* May the call `in` run a function value (VP_RUNS)? */
-static bool view_pin_call_runs(ViewPinFuncs *funcs, IronLIR_Func *fn, IronLIR_Instr *in) {
+static bool view_pin_call_runs(IronLIR_Module *module, ViewPinFuncs *funcs,
+                               IronLIR_SharedChangeEntry *shared, IronLIR_Func *fn,
+                               IronLIR_Instr *in) {
     bool lambda;
     const char *name = view_pin_callee(fn, in, &lambda);
     if (!name) return true;
@@ -10581,8 +10584,10 @@ static bool view_pin_call_runs(ViewPinFuncs *funcs, IronLIR_Func *fn, IronLIR_In
         if (view_pin_type_is_func(view_pin_value_type(fn, in->call.args[i]))) return true;
     ptrdiff_t at = shgeti(funcs, name);
     if (at >= 0) return (funcs[at].value & VP_RUNS) != 0;
-    /* The runtime runs no code of the program but what it is given. */
-    return strncmp(name, "Iron_", 5) != 0 && strncmp(name, "iron_", 5) != 0;
+    /* The runtime runs no code of the program but what it is given, and a
+     * built-in that changes nothing (`range`) runs none. */
+    return strncmp(name, "Iron_", 5) != 0 && strncmp(name, "iron_", 5) != 0 &&
+           iron_lir_instr_changes_shared(module, fn, in, shared, false);
 }
 
 static bool view_pin_mark(ViewPinFuncs *funcs, const char *name, int what) {
@@ -10592,11 +10597,18 @@ static bool view_pin_mark(ViewPinFuncs *funcs, const char *name, int what) {
     return true;
 }
 
-static ViewPinFuncs *view_pin_functions(IronLIR_Module *module) {
+static ViewPinFuncs *view_pin_functions(IronLIR_Module *module, IronLIR_SharedChangeEntry *shared) {
     ViewPinFuncs *funcs = NULL;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
-        if (fn->name && !fn->is_extern && fn->block_count > 0) shput(funcs, (char *)fn->name, 0);
+        if (!fn->name) continue;
+        if (!fn->is_extern && fn->block_count > 0) shput(funcs, (char *)fn->name, 0);
+        /* A native of the library runs no function value but one it is
+         * given, except those of ml, which keep a function (the hook of a
+         * gradient) and run it in a later call. (An audio callback of
+         * raylib runs on a thread of its own and is `threadsafe`.) */
+        else if (fn->is_runtime_stub)
+            shput(funcs, (char *)fn->name, strncmp(fn->name, "mlnative_", 9) == 0 ? VP_RUNS : 0);
     }
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
@@ -10629,7 +10641,7 @@ static ViewPinFuncs *view_pin_functions(IronLIR_Module *module) {
                 for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
                     IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
                     if (in->kind != IRON_LIR_CALL) continue;
-                    if (!(mine & VP_RUNS) && view_pin_call_runs(funcs, fn, in)) {
+                    if (!(mine & VP_RUNS) && view_pin_call_runs(module, funcs, shared, fn, in)) {
                         mine |= VP_RUNS;
                         shput(funcs, fn->name, mine);
                         changed = true;
@@ -10648,7 +10660,7 @@ static ViewPinFuncs *view_pin_functions(IronLIR_Module *module) {
 static bool view_pin_wanted(IronLIR_Module *module, ViewPinFuncs *funcs,
                             IronLIR_SharedChangeEntry *shared, IronLIR_Func *fn, bool by_value,
                             IronLIR_Instr *in) {
-    if (in->kind == IRON_LIR_CALL && view_pin_call_runs(funcs, fn, in)) {
+    if (in->kind == IRON_LIR_CALL && view_pin_call_runs(module, funcs, shared, fn, in)) {
         bool lambda;
         const char *name = view_pin_callee(fn, in, &lambda);
         /* A body that is here says what it changes; that it runs a
@@ -10812,8 +10824,8 @@ void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
             view_reads_free(&r);
             continue;
         }
-        if (!funcs) funcs = view_pin_functions(module);
         if (!shared) shared = iron_lir_shared_change_compute(module);
+        if (!funcs) funcs = view_pin_functions(module, shared);
         bool by_value = (shget(funcs, fn->name) & VP_VALUE) != 0;
         /* The instructions a view is pinned over, each with the views that
          * are read after it. */

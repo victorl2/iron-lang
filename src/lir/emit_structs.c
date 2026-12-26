@@ -569,6 +569,7 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
             "}\n"
             "void Iron_List_%s_clear(Iron_List_%s *self) {\n"
             "    IRON_LIST_PIN_CHECK(self->items);\n"
+            "    IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof(*self->items));\n"
             "    IRON_LIST_CANCEL_SPARE(self);\n"
             "    self->count = 0;\n"
             "}\n\n",
@@ -956,6 +957,8 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
             /* (The rows are left owning nothing, IRON_SLOT_LEFT, #2772.
              * The count is the walk's: the list was left empty for it.) */
             "  if (!_walk.soa) IRON_SLOT_LEFT(self->items, (size_t)_walk.count * sizeof($));\n");
+    if (!drop)
+        SOA("  if (!self->soa) IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof($));\n");
     SOA("  self->count = 0;\n}\n"
         "void @_free(@ *self) {\n"
         "  @_clear(self);\n"

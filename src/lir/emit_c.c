@@ -10105,7 +10105,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "; iron_view_pin(");
                 }
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
-                iron_strbuf_appendf(sb, pin ? ", _vv.ptr, _vv.len); }\n" : ");\n");
+                iron_strbuf_appendf(sb, pin ? ", _vv.ptr, _vv.len, sizeof(*_vv.ptr)); }\n" : ");\n");
                 break;
             }
             if (gname && strcmp(gname, "$round_guard") == 0 &&

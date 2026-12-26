@@ -1,0 +1,11 @@
+-- #2963: the list itself is the `shared` object.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func more(xs: shared [String]) { for i in range(100) { xs.push(name(i)) } }
+func show(v: View[String], xs: shared [String]) {
+    more(xs)
+    println(v[0].upper())
+}
+func main() {
+    val xs: shared [String] = shared [name(1), name(2)]
+    show(xs.view(), xs)
+}

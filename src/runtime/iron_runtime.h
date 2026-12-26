@@ -154,15 +154,25 @@ void     iron_view_keeps_end(int64_t *head);
  * slice). So the pin is of the address the view starts at. While the call
  * runs, what releases or moves the block that address lies in stops the
  * program (IRON_VIEW_FREE_CHECK, asked where the runtime gives a block back
- * to the allocator), and so does what a pinned list may not do when the
- * view starts where the list does. `slot` holds the address until
- * iron_view_unpin, 0 for a view that reads nothing. */
+ * to the allocator), so does what a pinned list may not do when the view
+ * starts where the list does, and so does what takes an element the view
+ * reads out of its place or moves another there: a pop, a remove, an
+ * insert, a clear (IRON_VIEW_RANGE_CHECK). An element that is assigned
+ * where it is stops nothing: the view reads the new one. `slot` holds the
+ * address until iron_view_unpin, 0 for a view that reads nothing; `size`
+ * is the bytes of one element. */
 extern _Atomic uint64_t iron_view_pin_count;
-void     iron_view_pin(int64_t *slot, const void *ptr, int64_t len);
+void     iron_view_pin(int64_t *slot, const void *ptr, int64_t len, size_t size);
 void     iron_view_unpin(int64_t *slot);
 bool     iron_view_is_pinned(const void *buf);    /* a pinned view starts at `buf` */
 void     iron_view_free_check(const void *block); /* `block`: what malloc returned */
+void     iron_view_range_check(const void *from, size_t bytes);
 void     iron_view_pinned_panic(void);
+#define IRON_VIEW_RANGE_CHECK(from, bytes)                                          \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_range_check((const void *)(from), (size_t)(bytes));           \
+    } while (0)
 #define IRON_VIEW_FREE_CHECK(block)                                                 \
     do {                                                                            \
         if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
@@ -352,6 +362,7 @@ void     iron_opt_pinned_panic(void);
  * the list empty; the walk reads `_walk.items[0 .. _walk.count)`. */
 void     iron_glue_changed_panic(void);
 #define IRON_LIST_WALK_BEGIN(self)                                                  \
+    IRON_VIEW_RANGE_CHECK((self)->items, (size_t)(self)->count * sizeof(*(self)->items)); \
     __typeof__(*(self)) _walk = *(self);                                            \
     (self)->items = NULL; (self)->count = 0; (self)->capacity = 0
 #define IRON_LIST_WALK_END(self)                                                    \
@@ -368,6 +379,7 @@ void     iron_glue_changed_panic(void);
 #define IRON_SLOT_LEFT(place, bytes)                                                \
     do {                                                                            \
         size_t _left_n = (size_t)(bytes);                                           \
+        IRON_VIEW_RANGE_CHECK(place, _left_n);                                      \
         if (_left_n) __builtin_memset((void *)(place), 0, _left_n);                 \
     } while (0)
 /* The same check for an operation that takes the holds along (#2310): an
@@ -504,6 +516,7 @@ void   iron_match_shifted_slow(const void *from, const void *to, size_t size);
     do {                                                                            \
         if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
             iron_match_shifted_slow((const void *)(from), (const void *)(to), (size)); \
+        IRON_VIEW_RANGE_CHECK(to, size);                                            \
     } while (0)
 /* The `count` values of `size` bytes each at `base` are about to be put
  * in the reverse order where they are (`reverse()` of a list, of an array
@@ -3275,6 +3288,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
     } \
     void Iron_List_##suffix##_clear(Iron_List_##suffix *self) { \
         IRON_LIST_PIN_CHECK(self->items); \
+        IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LIST_CANCEL_SPARE(self); \
         self->count = 0; \
     } \
@@ -3398,6 +3412,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
     } \
     void Iron_List_##suffix##_clear(Iron_List_##suffix *self) { \
         IRON_LIST_PIN_CHECK(self->items); \
+        IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LIST_CANCEL_SPARE(self); \
         self->count = 0; \
     } \
