@@ -2131,6 +2131,37 @@ static const char *column_object(EmitCtx *ctx, Iron_Type *t) {
     return shgeti(ctx->soa_object_types, name) >= 0 ? name : NULL;
 }
 
+/* The question of #2384 (IRON_LENT_HIT) for the receiver `self_c` of the
+ * method that is being written, as an expression. A receiver that may name
+ * a row of a list kept in columns is asked about in the columns as well
+ * (#3066): its address is that of the copy gathered for this call, and the
+ * value an operation reads was recorded behind the address it was lent
+ * under and where the row lies (`Iron_List_<T>_lent_copy_guard_ref`). */
+static void emit_lent_list_hit(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn, const char *self_c) {
+    Iron_Type *self_t = fn->param_count > 0 ? fn->params[0].type : NULL;
+    if (self_t && self_t->kind == IRON_TYPE_PTR) self_t = self_t->ptr.pointee;
+    const char *row = column_object(ctx, self_t);
+    if (row)
+        iron_strbuf_appendf(sb, "(IRON_LENT_HIT(%s, sizeof(*%s)) || "
+                                "(atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) != 0 && "
+                                "Iron_List_%s_lent_holds(%s)))", self_c, self_c, row, self_c);
+    else
+        iron_strbuf_appendf(sb, "IRON_LENT_HIT(%s, sizeof(*%s))", self_c, self_c);
+}
+
+/* The same as a statement: the program stops when the answer is yes. */
+static void emit_lent_list_check(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn, const char *self_c) {
+    Iron_Type *self_t = fn->param_count > 0 ? fn->params[0].type : NULL;
+    if (self_t && self_t->kind == IRON_TYPE_PTR) self_t = self_t->ptr.pointee;
+    if (!column_object(ctx, self_t)) {
+        iron_strbuf_appendf(sb, "IRON_LENT_LIST_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+        return;
+    }
+    iron_strbuf_appendf(sb, "IRON_LENT_LIST_CHANGE_AT(");
+    emit_lent_list_hit(sb, ctx, fn, self_c);
+    iron_strbuf_appendf(sb, ");\n");
+}
+
 /* A lent SoA row is materialized from its columns at the point of a value read. */
 static void emit_read_place(Iron_StrBuf *sb, EmitCtx *ctx, Iron_Type *type,
                             IronLIR_ValueId pointer) {
@@ -7320,7 +7351,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (ctx->lent_change_cached)
                 iron_strbuf_appendf(sb, "IRON_LENT_LIST_CHANGE_AT(_iron_lent_hit);\n");
             else
-                iron_strbuf_appendf(sb, "IRON_LENT_LIST_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+                emit_lent_list_check(sb, ctx, fn, self_c);
         }
     }
 
@@ -10863,13 +10894,24 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                             iron_strbuf_appendf(sb, ");\n");
                             emit_indent(sb, ind + 1);
+                            /* (The lists the value owns are read where
+                             * the object keeps them, as those of a value
+                             * in its own place are below: recorded under
+                             * the key, #2876, #3066.) */
+                            bool ref_ranges = !instr->call.subject_hold;
+                            if (ref_ranges) {
+                                iron_strbuf_appendf(sb, "iron_lent_walk_key = (const void *)");
+                                emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                                iron_strbuf_appendf(sb, "; ");
+                            }
                             iron_strbuf_appendf(sb, "%s_lent_take%s((%s *)", kc, rsfx, kc);
                             emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                             /* (The implementor itself is guarded by
                              * `_lent_ref_guard` below as well; the guard
                              * of the take reaches a cell held inside it,
                              * #2891.) */
-                            iron_strbuf_appendf(sb, ", IRON_LENT_CELL_OPERATION);\n");
+                            iron_strbuf_appendf(sb, ", IRON_LENT_CELL_OPERATION);%s\n",
+                                                ref_ranges ? " iron_lent_walk_key = NULL;" : "");
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb, "iron_match_hold(%s_lent_ref_place((%s *)", kc, kc);
                             emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
@@ -10885,9 +10927,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_indent(sb, ind);
                             iron_strbuf_appendf(sb, "} else {\n");
                         } else {
-                            iron_strbuf_appendf(sb, "if (_hd%u) %s_lent_untake%s((%s *)", (unsigned)ka, kc, rsfx, kc);
+                            iron_strbuf_appendf(sb, "if (_hd%u) { %s_lent_untake%s((%s *)", (unsigned)ka, kc, rsfx, kc);
                             emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
-                            iron_strbuf_appendf(sb, ");\n");
+                            iron_strbuf_appendf(sb, "); IRON_LENT_RANGES_END(");
+                            emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                            iron_strbuf_appendf(sb, "); }\n");
                             emit_indent(sb, ind);
                             iron_strbuf_appendf(sb, "else\n");
                         }
@@ -18826,15 +18870,16 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
             ctx->lent_change_head_pos = sb->len;
             if (how == 1 || how == 3) {
                 emit_indent(sb, 1);
-                iron_strbuf_appendf(sb, "IRON_LENT_LIST_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+                emit_lent_list_check(sb, ctx, fn, self_c);
             } else if (how == 2 && ctx->lent_change_cached) {
                 /* What is lent while a statement of this method runs was
                  * lent when the method was entered: asked once, here, and
                  * each statement tests the answer (a loop that assigns
                  * elements tests a local). */
                 emit_indent(sb, 1);
-                iron_strbuf_appendf(sb, "const bool _iron_lent_hit = IRON_LENT_HIT(%s, sizeof(*%s)); (void)_iron_lent_hit;\n",
-                                    self_c, self_c);
+                iron_strbuf_appendf(sb, "const bool _iron_lent_hit = ");
+                emit_lent_list_hit(sb, ctx, fn, self_c);
+                iron_strbuf_appendf(sb, "; (void)_iron_lent_hit;\n");
             }
         }
     }
@@ -19786,7 +19831,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
             iron_strbuf_appendf(&tail, "%s", sb->data + ctx->lent_change_head_pos);
             sb->len = ctx->lent_change_head_pos;
             sb->data[sb->len] = '\0';
-            iron_strbuf_appendf(sb, "    IRON_LENT_LIST_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+            iron_strbuf_appendf(sb, "    ");
+            emit_lent_list_check(sb, ctx, fn, self_c);
             iron_strbuf_appendf(sb, "%s", iron_strbuf_get(&tail));
             iron_strbuf_free(&tail);
         }
