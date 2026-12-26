@@ -517,6 +517,10 @@ void iron_string_release(Iron_String *s) {
             IRON_HB_AFTER(&iron__str_hdr(s)->rc);
             iron__str_free(s);
         }
+    } else if (!(s->heap.flags & 0x01)) {
+        /* The text lies in the String itself: a view of it would go on with
+         * the bytes of the next value (#3004). */
+        IRON_VIEW_TEXT_CHECK(s, sizeof *s);
     }
     memset(s, 0, sizeof(*s));
 }
