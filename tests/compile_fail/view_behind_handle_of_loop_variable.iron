@@ -1,0 +1,18 @@
+-- #2963: the handle is the variable of a loop. The round keeps the object
+-- it names, and nothing keeps the buffer of the list in it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var label: String
+    init() { self.items = [name(30), name(31)]  self.label = name(32) }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func relabel() { self.label = name(99) }
+}
+func show(v: View[String], b: shared Book) {
+    b.more()
+    println(v[0].upper())
+}
+func main() {
+    val books: [shared Book] = [shared Book(), shared Book()]
+    for b in books { show(b.items.view(), b) }
+}

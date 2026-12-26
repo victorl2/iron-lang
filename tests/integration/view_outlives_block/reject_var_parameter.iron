@@ -464,7 +464,7 @@ func behind_a_shared_handle() {
     var keep = ys.view()
     val d = shared Shelf()
     put(d.items, keep) // E0370
-    d.grow() // E0377 checked
+    d.grow() // E0377
     println("{keep[0]}")
 }
 
