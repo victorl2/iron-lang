@@ -243,7 +243,7 @@ void test_t1_dominator_redundant(void) {
     IronLIR_Instr *a2 = iron_lir_addr_of(fn, entry, ha->id,
                                          IRON_LIR_GEN_HEAP, int_type, sp());
     iron_lir_ptr_load(fn, entry, a2->id, IRON_LIR_GEN_HEAP, int_type, sp());
-    iron_lir_return(fn, entry, ha->id, false, int_type, sp());
+    iron_lir_return(fn, entry, seed->id, false, int_type, sp());
 
     lower_genchecks(mod);
     IronLIR_GenCheckElisionStat stat;
@@ -286,7 +286,7 @@ void test_t1_non_dominated_preserved(void) {
     IronLIR_Instr *a2 = iron_lir_addr_of(fn, join_b, ha->id,
                                          IRON_LIR_GEN_HEAP, int_type, sp());
     iron_lir_ptr_load(fn, join_b, a2->id, IRON_LIR_GEN_HEAP, int_type, sp());
-    iron_lir_return(fn, join_b, ha->id, false, int_type, sp());
+    iron_lir_return(fn, join_b, seed->id, false, int_type, sp());
 
     lower_genchecks(mod);
     IronLIR_GenCheckElisionStat stat;
@@ -367,7 +367,7 @@ void test_t3_licm_hoist(void) {
     IronLIR_Instr *cond = iron_lir_const_bool(fn, latch, true, bool_type, sp());
     iron_lir_branch(fn, latch, cond->id, hdr->id, exit_b->id, sp());  /* back-edge */
 
-    iron_lir_return(fn, exit_b, ha->id, false, int_type, sp());
+    iron_lir_return(fn, exit_b, seed->id, false, int_type, sp());
 
     lower_genchecks(mod);
     IronLIR_GenCheckElisionStat stat;
@@ -423,7 +423,7 @@ void test_t3_zerotrip_not_hoisted(void) {
     IronLIR_Instr *cond = iron_lir_const_bool(fn, latch, true, bool_type, sp());
     iron_lir_branch(fn, latch, cond->id, hdr->id, exit_b->id, sp());
 
-    iron_lir_return(fn, exit_b, ha->id, false, int_type, sp());
+    iron_lir_return(fn, exit_b, seed->id, false, int_type, sp());
 
     lower_genchecks(mod);
     IronLIR_GenCheckElisionStat stat;
@@ -469,7 +469,7 @@ void test_t3_mayfree_body_not_hoisted(void) {
     IronLIR_Instr *cond = iron_lir_const_bool(fn, latch, true, bool_type, sp());
     iron_lir_branch(fn, latch, cond->id, hdr->id, exit_b->id, sp());
 
-    iron_lir_return(fn, exit_b, ha->id, false, int_type, sp());
+    iron_lir_return(fn, exit_b, seed->id, false, int_type, sp());
 
     lower_genchecks(mod);
     IronLIR_GenCheckElisionStat stat;
@@ -512,7 +512,7 @@ void test_t4_clean_call_not_barrier(void) {
     IronLIR_Instr *a2 = iron_lir_addr_of(fn, entry, ha->id,
                                          IRON_LIR_GEN_HEAP, int_type, sp());
     iron_lir_ptr_load(fn, entry, a2->id, IRON_LIR_GEN_HEAP, int_type, sp());
-    iron_lir_return(fn, entry, ha->id, false, int_type, sp());
+    iron_lir_return(fn, entry, seed->id, false, int_type, sp());
 
     lower_genchecks(mod);
     IronLIR_GenCheckElisionStat stat;
@@ -551,7 +551,7 @@ void test_t4_extern_call_is_barrier(void) {
     IronLIR_Instr *a2 = iron_lir_addr_of(fn, entry, ha->id,
                                          IRON_LIR_GEN_HEAP, int_type, sp());
     iron_lir_ptr_load(fn, entry, a2->id, IRON_LIR_GEN_HEAP, int_type, sp());
-    iron_lir_return(fn, entry, ha->id, false, int_type, sp());
+    iron_lir_return(fn, entry, seed->id, false, int_type, sp());
 
     lower_genchecks(mod);
     IronLIR_GenCheckElisionStat stat;
@@ -618,7 +618,7 @@ static void run_barrier_case(BarrierKind which) {
     IronLIR_Instr *a2 = iron_lir_addr_of(fn, entry, ha->id,
                                          IRON_LIR_GEN_HEAP, int_type, sp());
     iron_lir_ptr_load(fn, entry, a2->id, IRON_LIR_GEN_HEAP, int_type, sp());
-    iron_lir_return(fn, entry, ha->id, false, int_type, sp());
+    iron_lir_return(fn, entry, seed->id, false, int_type, sp());
 
     lower_genchecks(mod);
     IronLIR_GenCheckElisionStat stat;
@@ -672,7 +672,7 @@ void test_microbench_multi_field(void) {
                                              IRON_LIR_GEN_HEAP, int_type, sp());
         iron_lir_ptr_load(fn, entry, ad->id, IRON_LIR_GEN_HEAP, int_type, sp());
     }
-    iron_lir_return(fn, entry, ha->id, false, int_type, sp());
+    iron_lir_return(fn, entry, seed->id, false, int_type, sp());
 
     lower_genchecks(mod);
     IronLIR_GenCheckElisionStat stat;
@@ -714,7 +714,7 @@ void test_microbench_tight_loop(void) {
 
     IronLIR_Instr *cond = iron_lir_const_bool(fn, latch, true, bool_type, sp());
     iron_lir_branch(fn, latch, cond->id, hdr->id, exit_b->id, sp());
-    iron_lir_return(fn, exit_b, ha->id, false, int_type, sp());
+    iron_lir_return(fn, exit_b, seed->id, false, int_type, sp());
 
     lower_genchecks(mod);
     IronLIR_GenCheckElisionStat stat;
@@ -750,7 +750,7 @@ void test_microbench_elision_rate(void) {
                                              IRON_LIR_GEN_HEAP, int_type, sp());
         iron_lir_ptr_load(fn, entry, ad->id, IRON_LIR_GEN_HEAP, int_type, sp());
     }
-    iron_lir_return(fn, entry, ha->id, false, int_type, sp());
+    iron_lir_return(fn, entry, seed->id, false, int_type, sp());
 
     lower_genchecks(mod);
     IronLIR_GenCheckElisionStat stat;
@@ -782,7 +782,7 @@ void test_gate_off_preserves(void) {
     IronLIR_Instr *a1 = iron_lir_addr_of(fn, entry, ha->id,
                                          IRON_LIR_GEN_HEAP, int_type, sp());
     iron_lir_ptr_load(fn, entry, a1->id, IRON_LIR_GEN_HEAP, int_type, sp());
-    iron_lir_return(fn, entry, ha->id, false, int_type, sp());
+    iron_lir_return(fn, entry, seed->id, false, int_type, sp());
 
     lower_genchecks(mod);
     int before = count_kind_in_block(entry, IRON_LIR_GENCHECK);

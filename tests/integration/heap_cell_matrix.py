@@ -91,6 +91,11 @@ func by_pointer(p: *Num) -> Int { return p.x }
 func grow(var xs: [String]) { xs.push("b") }
 func put_one(var m: Map[String, String]) { m.put("b", "c") }
 func wipe(a: Arena) { a.reset() }
+func made_in(a: Arena, ends: Bool) -> Shape {
+    val k = heap(in: a) Num(5)
+    if ends { a.reset() }
+    return k
+}
 '''
 
 
@@ -169,6 +174,8 @@ FLOW = {
                '    println("{k.len()}")', STALE_ARENA, '1\n'),
     'argument': ('val a = Arena(4096)\n    var k = heap(in: a) [1]\n    val f = func() -> Int {\n        a.reset()\n'
                  '        return 7\n    }\n    k.push(f())', STALE_ARENA, ''),
+    'returned': ('val a = Arena(4096)\n    println("{made_in(a, false).area()}")\n    println("{made_in(a, true).area()}")',
+                 STALE_ARENA, '5\n'),
     'deferred': (f'val k = heap Tag([{LONG}], "one")\n    defer free k\n    free k\n    println("body")',
                  STALE, 'drop one 1\nbody\nend\n'),
     'deferred_arena': (f'val a = Arena(4096)\n    in a {{\n        val k = heap(allow_drop_skip: true) Tag([{LONG}], "one")\n'

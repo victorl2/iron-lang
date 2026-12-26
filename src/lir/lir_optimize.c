@@ -4582,6 +4582,18 @@ static IronLIR_ValueId canonicalize_root(IronLIR_Func *fn,
  * On a match, *out_ptr / *out_gen are filled with the checked fat-ptr value and
  * its gen_source (copied from the deref instr / its ADDR_OF object), so the
  * inserted GENCHECK and the late emit expansion are byte-identical. */
+/* Whether `slot` is the slot of a heap or arena binding: typed as a checked
+ * pointer, while its loads have the type of the value (`load_type`). It
+ * holds the handle (emit_slot_is_heap_handle). */
+static bool gencheck_slot_is_handle(IronLIR_Func *fn, IronLIR_ValueId slot, const Iron_Type *load_type) {
+    if (slot == IRON_LIR_VALUE_INVALID || (ptrdiff_t)slot >= arrlen(fn->value_table)) return false;
+    IronLIR_Instr *a = fn->value_table[slot];
+    if (!a || a->kind != IRON_LIR_ALLOCA) return false;
+    Iron_Type *at = a->alloca.alloc_type;
+    return at && at->kind == IRON_TYPE_PTR && !at->ptr.is_unchecked && at->ptr.pointee &&
+           load_type && load_type->kind != IRON_TYPE_PTR && iron_type_equals(at->ptr.pointee, load_type);
+}
+
 /* A `heap T(...)` handle: the HEAP_ALLOC value itself, or a load of a
  * binding slot (typed as a checked pointer, loaded as the value type) whose
  * every store is a HEAP_ALLOC. Field access through it reads the heap
@@ -4625,11 +4637,10 @@ static bool gencheck_is_arena_handle(IronLIR_Func *fn, IronLIR_ValueId v) {
     if (!d) return false;
     if (d->kind == IRON_LIR_ARENA_ALLOC) return true;
     if (d->kind != IRON_LIR_LOAD) return false;
-    if (d->type && d->type->kind == IRON_TYPE_PTR) return false;
     IronLIR_ValueId slot = d->load.ptr;
-    if (slot == IRON_LIR_VALUE_INVALID || (ptrdiff_t)slot >= arrlen(fn->value_table)) return false;
-    IronLIR_Instr *a = fn->value_table[slot];
-    if (!a || a->kind != IRON_LIR_ALLOCA) return false;
+    /* (A slot of the object's or an interface's type holds the value copied
+     * out of the cell, not the handle.) */
+    if (!gencheck_slot_is_handle(fn, slot, d->type)) return false;
     bool any = false;
     for (int bi = 0; bi < fn->block_count; bi++) {
         IronLIR_Block *blk = fn->blocks[bi];
@@ -4645,18 +4656,6 @@ static bool gencheck_is_arena_handle(IronLIR_Func *fn, IronLIR_ValueId v) {
         }
     }
     return any;
-}
-
-/* Whether `slot` is the slot of a heap or arena binding: typed as a checked
- * pointer, while its loads have the type of the value (`load_type`). It
- * holds the handle (emit_slot_is_heap_handle). */
-static bool gencheck_slot_is_handle(IronLIR_Func *fn, IronLIR_ValueId slot, const Iron_Type *load_type) {
-    if (slot == IRON_LIR_VALUE_INVALID || (ptrdiff_t)slot >= arrlen(fn->value_table)) return false;
-    IronLIR_Instr *a = fn->value_table[slot];
-    if (!a || a->kind != IRON_LIR_ALLOCA) return false;
-    Iron_Type *at = a->alloca.alloc_type;
-    return at && at->kind == IRON_TYPE_PTR && !at->ptr.is_unchecked && at->ptr.pointee &&
-           load_type && load_type->kind != IRON_TYPE_PTR && iron_type_equals(at->ptr.pointee, load_type);
 }
 
 /* Whether `v` is the handle of a heap or arena binding, and what its check
