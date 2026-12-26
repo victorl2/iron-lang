@@ -1,0 +1,50 @@
+-- #2966: a value given by value, and a view of a part of it while the
+-- function changes something else: accepted in the three modes. What a
+-- default build accepts beside this is in view_in_lent/matrix.py.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object El {
+    var label: String
+    var items: [String]
+    init(i: Int) {
+        self.label = name(i)
+        self.items = [name(i)]
+    }
+}
+var rows: [El] = [El(1), El(2)]
+func reitem() {
+    rows[0].items[0] = name(11)
+    rows[1].items[0] = name(12)
+}
+-- The values are of another list, or copies.
+func use(e: El) {
+    val b = e.items[0].bytes()
+    reitem()
+    println(b.to_string())
+}
+-- A `nocopy` object, and the change is of another one.
+nocopy object Desk {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+var desk: Desk = Desk(3)
+var other: Desk = Desk(4)
+func relabel() { other.label = name(14) }
+func label_of(d: Desk) {
+    val b = d.label.bytes()
+    relabel()
+    println(b.to_string())
+}
+-- The value changes between two calls, and in none of them.
+func show(items: [String]) {
+    val b = items[0].bytes()
+    println(b.to_string())
+}
+func main() {
+    for r in rows { use(r.copy()) }
+    val mine = [El(5), El(6)]
+    for r in mine { use(r) }
+    label_of(desk)
+    show(rows[0].items)
+    reitem()
+    show(rows[0].items)
+}

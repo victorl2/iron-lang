@@ -15964,6 +15964,108 @@ callee replaces the field is #2849, which pins the interface value for
 the call at run time; an enum is reached through a `match` binding, which
 has its own rule.
 
+### A view in a list of a value given by value (#2966)
+
+`func use(e: El) { val b = e.items[0].bytes(); reitem(); b }` with
+`for e in rows { use(e) }` and a `reitem` that replaces
+`rows[k].items[0]`: the bytes of a String the list had released, read in
+every mode in the loop, and by a default build where the call is written
+`use(rows[0])`. A parameter given by value has no place in the caller's
+terms (`place_effect` says no: it is the callee's own copy), so B3 kept
+the view to `use` and left nothing for its callers. The value is not a
+copy, though: the call retains what the value owns itself (`rec.id`) and
+pins the lists in it, and reaches no further. A list that grows or is
+replaced under the call stops at its pin; an element of it that is
+replaced, or a list inside such an element, is freed.
+
+**The rule.** A view of a place that lies in an element of a list of such
+a parameter, or of an unknown part of the parameter, is held for the
+callers (`held_effect`). The call that gives one place for the value and
+for what changes is E0377 on every build, wherever the value is rooted.
+`Place.lent` (`Effect.lent` in a summary) is where the lent value begins
+in the path, and `view_hit` compares it: a change counts when its own path
+goes through an element of a growable list inside the lent value
+(`stored >= lent`). A change of the value, of a plain part of it, of the
+list the call pins, or of a place the value lies in is not reported by
+this hold. 495 programs (what the view is of, what is changed, how the
+value is given) built with main at 07672cd3 and run under valgrind had an
+invalid read in exactly the cells the rule names.
+
+**Beside the stop of #2876.** Since #3028 a write into an element that a
+running call reads in an *object* it was given stops the program, so of
+those cells the ones with an object fail with a message now and read no
+freed memory. The rule keeps them: the report comes before the program
+runs, and no program of the repository is rejected for it. It alone answers
+for what that stop does not know: a list given by itself, an element
+reached through a view, and a `nocopy` object. Of 1,040 probe programs
+main at 05cdbe61 accepts 48 that read freed memory, all rejected now.
+
+What is a lent value: `lends_elements`, a type that owns a growable list
+of elements that own memory or are viewed in place, or that holds an
+interface value. A receiver of a `readonly` method reached through a
+parameter by value is lent again (`lent_receiver`). The binding of an arm
+of a `match` on an interface parameter is a name of the parameter
+(`matched_param`). The stages of the runtime (`map`, `filter`, `reduce`,
+`forEach`) give each element to their function without a call in the code,
+so the stage is recorded as that call (`stage_placed`), also where the
+function is one the caller was given (`v.forEach(f)`). A view of a
+parameter of a lambda that is held while a function the outer function was
+given runs is told to the caller that knows that function.
+
+**A `nocopy` object** is lent where it lies, with nothing of it kept and
+none of its lists pinned (`lent_mode`: `LENT_IN_PLACE`). So any view of
+something in it is held for the callers, a String of its own as well, and
+any change counts: `g.s = t`, `g.xs.push(t)` and `g = T()` under
+`use(g)` all freed what the view read. An object that only has a `nocopy`
+part, and an array of fixed size of `nocopy` objects, are guarded by the
+call and follow the rule of the elements. Where the argument is the
+variable of a `for` loop, the round keeps it as a call keeps a value it can
+copy (`lent_by_round`).
+
+What is not held for the callers (`Hold.kept`, `Clash.hold.kept`): a view
+of a part of the callee's own loop variable in the round it was taken in
+(the round keeps it), also in a `readonly` method whose receiver is lent;
+and a view in a lambda of the copy of an object it captured, when the
+capture is a copy (`Iron_CaptureEntry.is_borrowed` is not set: a lambda
+that is only run borrows an object with a `nocopy` part or an interface
+value) and the view starts from the name inside the lambda.
+
+**Rejected and right to run, or stopped anyway.** Elements are not told
+apart (`use(rows[1])` and a callee that changes `rows[0].items[0]`), as
+for the other views (#2965). A callee that loops over a view of an inner
+list which then grows would stop at the pin. A narrowed implementor of an
+interface parameter whose view is under a list, given a value whose
+implementor is replaced as a whole, may only stop.
+
+**Through a stub.** The effects B3 took from a library stub were its
+summary: a global that is written (as if it were replaced), and a parameter
+whose list may change. The first is a change of the global itself, which
+the rule above takes to stop at a pin; of the second an element replaced
+under a `var` parameter was missing, so `ch()` calling `relib(rows)`, which
+replaces `r[0].items[0]`, ended no view of `rows`, in every mode. The stub
+states both place by place in `//iron:changes`, and `stated_effects` reads
+it, for views alone (loops and pointers keep what the summary says). A
+stub that states `all` counts as changing anything under what the function
+writes. A function of the library that itself holds the view and makes the
+change is not told from its stub (#1770).
+
+**Left open.** A function value of an origin the code does not show
+(`fs[0](rows[0])`, one kept in a `var`, in a global `val`, in a field, or
+returned) shows no hold where the call is written: with the checker it is
+E0377, a default build accepts it (#2963).
+
+**Tests.** `tests/integration/view_in_lent/matrix.py`: 431 programs, 252
+of a view by a change by a way the value is given, 90 of a `nocopy`
+object and 89 routes; each
+rejected one is built with `--no-borrow-check` and must fail (an invalid
+read, or the stop of #2876), each accepted one must run clean or stop.
+`test_view_in_lent_matrix` runs one in four. `tests/compile_fail/
+view_lent_*` and `borrow_accept/view_lent_near_misses.iron`, both also in
+`borrow_view_read_memcheck.sh`. `view_in_lent/stub.py`
+(`test_view_in_lent_stub`) checks 44 programs against the stub of a library
+and with its source: one verdict, but for five that the stub alone rejects
+(#2415).
+
 ### Globals of a library in its consumers (#1612)
 
 A stub declares the `pub` globals of its library, so a consumer names

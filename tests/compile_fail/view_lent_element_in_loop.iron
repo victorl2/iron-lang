@@ -1,0 +1,25 @@
+-- #2966: the function is given an object by value and takes a view of a
+-- String in a list of it. The call pins the list and keeps no element of
+-- it, so the replacement of that element through the global frees what the
+-- view reads. The value is the variable of a loop here: accepted in every
+-- mode before.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object El {
+    var items: [String]
+    init(i: Int) { self.items = [name(i)] }
+}
+var rows: [El] = [El(1), El(2)]
+func reitem() {
+    rows[0].items[0] = name(11)
+    rows[1].items[0] = name(12)
+}
+func use(e: El) {
+    val b = e.items[0].bytes()
+    reitem()
+    println(b.to_string())
+}
+func main() {
+    for r in rows {
+        use(r)
+    }
+}

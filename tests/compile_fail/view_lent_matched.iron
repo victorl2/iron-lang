@@ -1,0 +1,28 @@
+-- #2966: an object converted to an interface value at the call, and the
+-- arm of a `match` that names it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func area() -> Int }
+object Poly impl Shape {
+    var xs: [String]
+    init(i: Int) { self.xs = [name(i)] }
+    readonly func area() -> Int { return 1 }
+}
+object Quad impl Shape {
+    var a: Int
+    init(i: Int) { self.a = i }
+    readonly func area() -> Int { return self.a }
+}
+var polys: [Poly] = [Poly(1)]
+func use(s: Shape) {
+    match s {
+        Poly(p) -> {
+            val b = p.xs[0].bytes()
+            polys[0].xs[0] = name(9)
+            println(b.to_string())
+        }
+        Quad(q) -> println("{q.a}")
+    }
+}
+func main() {
+    use(polys[0])
+}
