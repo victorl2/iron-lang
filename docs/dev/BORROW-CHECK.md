@@ -10099,6 +10099,62 @@ but an array taken by value; a part without a `drop` block replaced, a
 push, a finished element replaced run). What else an element of such an
 array owns is kept by the loop's copy and its holds (#2136).
 
+**Where the elements of such a loop are (#3042).** A call that is lent a
+value by value which holds an object declared `nocopy` records the object
+where the caller keeps it (#2420). For the variable of a loop over an array
+of fixed size or a bounded vector there was no such place: the loop reads a
+copy of the array, `for_element_note` names no element for it, and the
+record was taken on the variable, which nothing changes. The call read a
+connection as open after it was closed. The element is not simply at the
+index of the round either, since the array may be reversed, a bounded
+vector may insert and remove, the list or the object the array lies in may
+move or end, and the element may be replaced. So the loop notes where its
+elements are, and the note follows them:
+
+- `$loop_guard_track(array, span[, outer])` when the loop starts, with
+  `$loop_guard_track_take(key)` and `$loop_guard_track_next(span, index,
+  key)` in each round (`loop_track_start`, `loop_track_round`;
+  `iron_lent_track_span`, `iron_lent_track_next`). Entries with `track` in
+  the table of guards: they guard and record nothing, they stop nothing,
+  they move with the bytes wherever a guard does, are split where a part of
+  them moves or is replaced (`tracks_split`), and what is replaced, released
+  or handed out is cut from them.
+- `$lent_guard(place, slot, round)` for a call that is lent the variable or
+  a part of its bytes (`round_track_of`). The guard and the records are
+  taken on the variable, as before, and `iron_lent_guard_to_round` moves
+  them to the element, where it lies then. Nothing is left where the
+  element was replaced: the object the call reads is not the one in the
+  array.
+- An array in the variable of an outer loop over an array is found through
+  the round of that loop (`iron_lent_track_part`); in the variable of a loop
+  over a list it is read again in the element.
+- `home` is the block the array lies in (the buffer of a list, the object
+  behind a handle, the cell of a `Box`: `emit_track_home`). The note ends
+  with it, and follows a list that grows. While a call is guarded in it the
+  block is pinned as the lists of an operand are (`pin_grows`): it may grow,
+  and is not cleared or freed.
+- A stage over an array (`lower_list_stage_loop`) loops over bytes of its
+  own, and had its record there. It notes the array itself and gives its
+  loop the note (`stage_track`).
+- The note is taken out where the round lends its variable to no call, and
+  where nothing in the round writes a place that is not the function's own
+  (`iron_lir_prune_round_keeps`, `loop_tracks_unread`).
+
+A plain read of the variable in the round is not concerned: it reads the
+element as it was when the loop started, and that is the question of #3043.
+The narrowed variable of a loop over a list of optional elements (`[H?]`,
+after `if h != null`) had the same fault for another reason, its place was
+the variable; `narrowed_element_place` names the element for the guard.
+Fixtures: `operand_kept/changed_array_*`,
+`changed_bounded_vector_loop_variable_moved`,
+`changed_optional_element_loop_variable`,
+`borrow_accept/for_array_lent_nocopy_near_misses.iron`, `test_track_*` in
+`tests/unit/test_runtime_match_hold.c`, and
+`tests/integration/for_round/lent_nocopy_matrix.py` (2,940 programs: how
+the object lies in what is lent, by what is looped over and where that is,
+what the round did to the array before the call and what is changed under
+it; the suite runs every 41st).
+
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and
 `wipe(P)` for a `func wipe(var p: T?)` the program declares. The three

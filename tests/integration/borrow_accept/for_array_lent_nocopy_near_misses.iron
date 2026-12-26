@@ -1,0 +1,115 @@
+-- What goes on running when a call is lent the variable of a loop over an
+-- array of fixed size or a bounded vector whose elements hold an object
+-- declared `nocopy` (#3042): the other element is changed, the element the
+-- call was given was replaced before, or has left the vector, the object is
+-- changed after the call, and the array is the function's own.
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+object Farm {
+    var fixed: [Host; 2]
+    var some: [Host; <= 4]
+    init() {
+        self.fixed = [Host(1), Host(2)]
+        self.some = [Host(1), Host(2)]
+    }
+}
+var farm = Farm()
+var rows: [Farm] = [Farm()]
+func use(h: Host, f: func() -> Void) -> Bool {
+    f()
+    return h.c.open
+}
+func other() {
+    for h in farm.fixed {
+        println("other {h.n} {use(h, func() { farm.fixed[2 - h.n].c.close() })}")
+    }
+}
+func turn() {
+    farm.some.insert(0, Host(9))
+    farm.some.reverse()
+}
+func moved() {
+    for h in farm.some {
+        if h.n == 1 {
+            turn()
+            val open = use(h, func() {
+                farm.some[0].c.close()
+                farm.some[2].c.close()
+            })
+            println("moved {h.n} {open} {farm.some[1].n} {farm.some[1].c.open}")
+        }
+    }
+}
+func renew(i: Int, n: Int) { farm.fixed[i] = Host(n) }
+func replaced() {
+    farm = Farm()
+    for h in farm.fixed {
+        renew(h.n - 1, h.n + 10)
+        println("replaced {h.n} {use(h, func() { farm.fixed[h.n - 1].c.close() })} {farm.fixed[h.n - 1].c.open}")
+    }
+}
+func drop_first() { val out = farm.some.remove(0) }
+func gone() {
+    farm.some = [Host(1), Host(2)]
+    for h in farm.some {
+        if h.n == 1 {
+            drop_first()
+            println("gone {h.n} {use(h, func() { farm.some[0].c.close() })}")
+        }
+    }
+}
+func grown() {
+    for h in rows[0].fixed {
+        val open = use(h, func() {
+            for k in range(20) { rows.push(Farm()) }
+        })
+        println("grown {h.n} {open} {rows.len()}")
+    }
+}
+func after() {
+    for h in rows[0].some {
+        println("after {h.n} {use(h, func() { println("nothing") })}")
+        rows[0].some[h.n - 1].c.close()
+    }
+}
+func stage() {
+    rows[1].fixed.forEach(func(h: Host) {
+        rows[1].fixed[2 - h.n].c.close()
+        println("stage {h.n}")
+    })
+}
+func left() -> Bool {
+    for h in rows[2].fixed {
+        return use(h, func() { println("left") })
+    }
+    return false
+}
+func main() {
+    other()
+    moved()
+    replaced()
+    gone()
+    grown()
+    after()
+    stage()
+    println("{left()}")
+    rows[2].fixed[0].c.close()
+    rows[2] = Farm()
+    rows.clear()
+    println("end")
+}

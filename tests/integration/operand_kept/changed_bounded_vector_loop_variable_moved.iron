@@ -1,0 +1,37 @@
+-- The element is not at the index of the round any more when the call is
+-- lent the variable: it is recorded where it lies then (#3042).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+object Farm {
+    var hosts: [Host; <= 4]
+    init() { self.hosts = [Host(1), Host(2)] }
+}
+var farm = Farm()
+func use(h: Host, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {h.c.name}")
+    return h.c.open
+}
+func main() {
+    for h in farm.hosts {
+        farm.hosts.insert(0, Host(9))
+        farm.hosts.reverse()
+        println("open {use(h, func() { farm.hosts[1].c.close() })}")
+    }
+}
