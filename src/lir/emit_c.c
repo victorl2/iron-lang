@@ -6709,6 +6709,63 @@ static void emit_site(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Func *fn, E
     }
 }
 
+/* Whether the bytes of a value of type `t` may include a String. */
+static bool type_holds_text(const Iron_Type *t, int depth) {
+    if (!t || depth > 16) return true;
+    if (iron_type_is_numeric(t)) return false;
+    switch ((int)t->kind) {
+    case IRON_TYPE_BOOL: case IRON_TYPE_VOID: case IRON_TYPE_NULL: case IRON_TYPE_PTR:
+    case IRON_TYPE_RC: case IRON_TYPE_WEAK_RC: case IRON_TYPE_FUNC: case IRON_TYPE_VIEW:
+    case IRON_TYPE_SIMD:
+        return false;
+    case IRON_TYPE_NULLABLE:
+        return type_holds_text(t->nullable.inner, depth + 1);
+    case IRON_TYPE_ARRAY:
+        return (t->array.size >= 0 || t->array.is_bounded) && type_holds_text(t->array.elem, depth + 1);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!t->tuple.elem_types || type_holds_text(t->tuple.elem_types[i], depth + 1)) return true;
+        return false;
+    case IRON_TYPE_ENUM:
+        return !t->enu.decl || t->enu.decl->has_payloads;
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!od || od->extends_name || od->generic_param_count > 0) return true;
+        for (int i = 0; i < od->field_count; i++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[i];
+            if (type_holds_text(f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL,
+                                depth + 1))
+                return true;
+        }
+        return false;
+    }
+    default:
+        return true;
+    }
+}
+
+/* Whether `instr` writes over a place other code reaches in which a short
+ * text may lie that a pinned view reads. */
+static bool emit_writes_over_text(IronLIR_Func *fn, IronLIR_Instr *instr, EmitCtx *ctx) {
+    if (!ctx->module || !ctx->module->pins_views) return false;
+    IronLIR_ValueId value;
+    if (instr->kind == IRON_LIR_STORE) {
+        IronLIR_Instr *to = emit_def_instr(fn, instr->store.ptr);
+        if (to && to->kind == IRON_LIR_ALLOCA && !to->alloca.global_name && !to->alloca.is_boxed &&
+            to->alloca.reference_param == 0 &&
+            !(ctx->capture_alias_map && hmgeti(ctx->capture_alias_map, instr->store.ptr) >= 0))
+            return false;
+        value = instr->store.value;
+    } else if (instr->kind == IRON_LIR_SET_FIELD) {
+        value = instr->field.value;
+    } else if (instr->kind == IRON_LIR_SET_INDEX) {
+        value = instr->index.value;
+    } else {
+        return false;
+    }
+    return type_holds_text(emit_get_value_type(fn, value), 0);
+}
+
 void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx) {
     bool list_site = emit_call_is_checked_list_method(fn, ctx, instr);
@@ -6722,7 +6779,8 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     strcmp(store_to->alloca.name_hint, "__held_at") == 0;
     bool replaces_iface = pin_check || iron_lir_store_replaces_iface(fn, instr);
     bool replaces_bounded = iron_lir_store_replaces_bounded(fn, instr);
-    if (!hold_key && (replaces_iface || replaces_bounded)) {
+    bool over_text = emit_writes_over_text(fn, instr, ctx);
+    if (!hold_key && (replaces_iface || replaces_bounded || over_text)) {
         /* Replacing an interface value whose payload a running method is
          * using as its receiver panics (iron_recv_pin): check the address of
          * the assignment's target before the assignment. */
@@ -6754,6 +6812,11 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
             while (*t == ' ') t++;
             const char *eq = emit_top_level_assign(t, strchr(t, '\n'));
             iron_strbuf_appendf(sb, "%.*s", (int)(assign - text), text);
+            if (over_text) {
+                emit_indent(sb, ctx->indent);
+                iron_strbuf_appendf(sb, "IRON_VIEW_TEXT_CHECK(&(%.*s), sizeof(%.*s));\n",
+                                    (int)(eq - t), t, (int)(eq - t), t);
+            }
             if (replaces_iface) emit_indent(sb, ctx->indent);
             if (pin_check)
                 iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK(&(%.*s));\n", (int)(eq - t), t);
@@ -10273,7 +10336,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
                     iron_strbuf_appendf(sb, ") _vv = ");
                     emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, "; iron_view_pin(");
+                    /* (With a third operand the slot may hold a pin already,
+                     * which ends once the new one is taken, #3004.) */
+                    iron_strbuf_appendf(sb, "; %s(", instr->call.arg_count == 3 ? "iron_view_repin"
+                                                                                : "iron_view_pin");
                 }
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, pin ? ", _vv.ptr, _vv.len, sizeof(*_vv.ptr)); }\n" : ");\n");

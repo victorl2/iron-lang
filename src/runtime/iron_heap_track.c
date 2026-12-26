@@ -225,16 +225,27 @@ _Atomic uint64_t iron_list_pin_count;
 static atomic_flag s_pin_lock = ATOMIC_FLAG_INIT;
 /* kind 0 list, 1 receiver, 2 the row of a receiver, 3 an interface value
  * used as one of its implementors, 4 the start of a view, whose elements end
- * at `end` (NULL for the other kinds) */
-static struct { const void *buf; const void *end; uint64_t count; int kind; } *s_pins;
+ * at `end` (NULL for the other kinds), 5 the same for a view of bytes, which
+ * may be the text of a String */
+#define PIN_IS_VIEW(kind) ((kind) == 4 || (kind) == 5)
+static struct {
+    const void *buf;
+    const void *end;
+    uint64_t    count;
+    int64_t     id;     /* of the pin of a view, which is one entry each; 0 */
+    int         kind;
+} *s_pins;
 static size_t s_npins, s_pincap;
 
 static void pin_lock(void)   { while (atomic_flag_test_and_set_explicit(&s_pin_lock, memory_order_acquire)) { } }
 static void pin_unlock(void) { atomic_flag_clear_explicit(&s_pin_lock, memory_order_release); }
 
-static void addr_pin_to(const void *buf, const void *end, int kind) {
+static void addr_pin_to(const void *buf, const void *end, int kind, int64_t *id) {
+    static int64_t last_id;
     pin_lock();
     size_t i = 0;
+    /* (Two views that start at one place end where each ends.) */
+    if (id) i = s_npins;
     while (i < s_npins && !(s_pins[i].buf == buf && s_pins[i].kind == kind)) i++;
     if (i == s_npins) {
         if (s_npins == s_pincap) {
@@ -245,19 +256,19 @@ static void addr_pin_to(const void *buf, const void *end, int kind) {
             s_pincap = cap;
         }
         s_pins[s_npins].buf = buf;
-        s_pins[s_npins].end = NULL;
+        s_pins[s_npins].end = end;
+        s_pins[s_npins].id = 0;
+        if (id) *id = s_pins[s_npins].id = ++last_id;
         s_pins[s_npins].count = 0;
         s_pins[s_npins].kind = kind;
         s_npins++;
     }
     s_pins[i].count++;
-    /* (Two views that start at one place: the longer of them.) */
-    if ((uintptr_t)end > (uintptr_t)s_pins[i].end) s_pins[i].end = end;
     atomic_fetch_add_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
     pin_unlock();
 }
 
-static void addr_pin(const void *buf, int kind) { addr_pin_to(buf, NULL, kind); }
+static void addr_pin(const void *buf, int kind) { addr_pin_to(buf, NULL, kind, NULL); }
 
 static void addr_unpin(const void *buf, int kind) {
     pin_lock();
@@ -536,29 +547,52 @@ void iron_view_pin(int64_t *slot, const void *ptr, int64_t len, size_t size) {
         *slot = 0;
         return;
     }
-    *slot = (int64_t)(intptr_t)ptr;
-    addr_pin_to(ptr, (const char *)ptr + (size_t)len * size, 4);
+    addr_pin_to(ptr, (const char *)ptr + (size_t)len * size, size == 1 ? 5 : 4, slot);
     atomic_fetch_add_explicit(&iron_view_pin_count, 1, memory_order_relaxed);
 }
 
 void iron_view_unpin(int64_t *slot) {
-    const void *ptr = (const void *)(intptr_t)*slot;
-    if (!ptr) return;
+    int64_t id = *slot;
+    if (!id) return;
     *slot = 0;
     atomic_fetch_sub_explicit(&iron_view_pin_count, 1, memory_order_relaxed);
-    addr_unpin(ptr, 4);
+    pin_lock();
+    for (size_t i = s_npins; i-- > 0;) {
+        if (s_pins[i].id != id) continue;
+        s_pins[i] = s_pins[--s_npins];
+        atomic_fetch_sub_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
+        break;
+    }
+    pin_unlock();
+}
+
+void iron_view_repin(int64_t *slot, const void *ptr, int64_t len, size_t size) {
+    int64_t before = *slot;
+    iron_view_pin(slot, ptr, len, size);
+    iron_view_unpin(&before);
 }
 
 bool iron_view_is_pinned(const void *buf) {
-    return atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed) && addr_is_pinned(buf, 4);
+    return atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed) && 
+           (addr_is_pinned(buf, 4) || addr_is_pinned(buf, 5));
 }
 
 void iron_view_range_check(const void *from, size_t bytes) {
     bool pinned = false;
     pin_lock();
     for (size_t i = 0; i < s_npins && !pinned; i++)
-        pinned = s_pins[i].kind == 4 && (uintptr_t)s_pins[i].buf < (uintptr_t)from + bytes &&
+        pinned = PIN_IS_VIEW(s_pins[i].kind) && (uintptr_t)s_pins[i].buf < (uintptr_t)from + bytes &&
                  (uintptr_t)s_pins[i].end > (uintptr_t)from;
+    pin_unlock();
+    if (pinned) iron_view_pinned_panic();
+}
+
+/* A pinned view of bytes that starts in the `size` bytes at `place`. */
+void iron_view_text_check(const void *place, size_t size) {
+    bool pinned = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !pinned; i++)
+        pinned = s_pins[i].kind == 5 && (uintptr_t)s_pins[i].buf - (uintptr_t)place < size;
     pin_unlock();
     if (pinned) iron_view_pinned_panic();
 }
@@ -584,7 +618,7 @@ void iron_view_free_check(const void *block) {
     bool pinned = false;
     pin_lock();
     for (size_t i = 0; i < s_npins && !pinned; i++)
-        pinned = s_pins[i].kind == 4 && (uintptr_t)s_pins[i].buf - (uintptr_t)block < size;
+        pinned = PIN_IS_VIEW(s_pins[i].kind) && (uintptr_t)s_pins[i].buf - (uintptr_t)block < size;
     pin_unlock();
     if (pinned) iron_view_pinned_panic();
 }
@@ -669,8 +703,8 @@ void *iron_list_grow_slow(void *p, size_t old_bytes, size_t bytes, size_t align,
 
 /* IRON_LIST_HANDOUT_CHECK, when something is pinned. */
 void iron_list_handout_slow(const void *buf, const void *place, size_t size, const char *op) {
-    if (iron_list_is_pinned_hard(buf)) iron_list_pinned_panic(buf);
-    IRON_VIEW_RANGE_CHECK(place, size);
+    if (addr_is_pinned(buf, 0)) iron_list_pinned_panic(buf);
+    IRON_VIEW_RANGE_CHECK(place, size);     /* (a view of other elements is left alone) */
     if (iron_list_is_grow_pinned(buf) && iron_match_held_in(place, size))
         iron_element_held_panic(op);
 }

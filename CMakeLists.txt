@@ -2431,6 +2431,22 @@ if(NOT WIN32)
         set_tests_properties(test_view_value_pins_library PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
             PASS_REGULAR_EXPRESSION "view_value_pins_library (OK|SKIPPED)")
+        # A view of a place that a running task changes is pinned while it is
+        # read (#3004): what the view is of by where the handle of the task
+        # goes by what the task does, ordered by channels, under valgrind.
+        foreach(_part 1 2)
+            add_test(NAME test_view_task_pins_matrix_${_part}
+                COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_task_pins/matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4 --part ${_part}/2)
+            set_tests_properties(test_view_task_pins_matrix_${_part} PROPERTIES
+                LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1200
+                PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+        endforeach()
+        add_test(NAME test_view_task_pins_library
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_task_pins/library.py
+                ${CMAKE_BINARY_DIR})
+        set_tests_properties(test_view_task_pins_library PROPERTIES
+            LABELS "codegen;borrow" TIMEOUT 300)
     endif()
     # A callee that assigns a place of interface type changes what lies in
     # the value it held (#2609): the matrix of what is under the narrowed

@@ -158,16 +158,29 @@ void     iron_view_keeps_end(int64_t *head);
  * starts where the list does, and so does what takes an element the view
  * reads out of its place or moves another there: a pop, a remove, an
  * insert, a clear (IRON_VIEW_RANGE_CHECK). An element that is assigned
- * where it is stops nothing: the view reads the new one. `slot` holds the
- * address until iron_view_unpin, 0 for a view that reads nothing; `size`
+ * where it is stops nothing: the view reads the new one. `slot` names
+ * the pin until iron_view_unpin, 0 for a view that reads nothing; `size`
  * is the bytes of one element. */
 extern _Atomic uint64_t iron_view_pin_count;
 void     iron_view_pin(int64_t *slot, const void *ptr, int64_t len, size_t size);
 void     iron_view_unpin(int64_t *slot);
+/* The same for a slot that may hold the pin of an earlier view (#3004): that
+ * one ends after the new one was taken, so that a view made of the earlier
+ * one is under a pin throughout. */
+void     iron_view_repin(int64_t *slot, const void *ptr, int64_t len, size_t size);
 bool     iron_view_is_pinned(const void *buf);    /* a pinned view starts at `buf` */
 void     iron_view_free_check(const void *block); /* `block`: what malloc returned */
 void     iron_view_range_check(const void *from, size_t bytes);
 void     iron_view_pinned_panic(void);
+/* A short text lies in the bytes of the String itself, so replacing the
+ * String, or what holds it, frees nothing and a view of the text would read
+ * the bytes of the next value (#3004): asked of the place that is written. */
+void     iron_view_text_check(const void *place, size_t size);
+#define IRON_VIEW_TEXT_CHECK(place, size)                                           \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_text_check((const void *)(place), (size_t)(size));            \
+    } while (0)
 #define IRON_VIEW_RANGE_CHECK(from, bytes)                                          \
     do {                                                                            \
         if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \

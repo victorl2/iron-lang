@@ -1018,6 +1018,26 @@ the list a `for` loop of the function is running over, or the source of a
 view parameter that the caller named, is `E0377` as the same change
 written in the function is.
 
+The end of a task that is awaited any other way (its handle is in a list,
+a field or an optional, came out of a function, or was assigned to another
+variable), or that is never awaited and answers over a channel, is not
+known where the view is read. Where borrow checking is on, such a view is
+a read that races with the task (`E0379`, `E0380`). A default build checks
+it while the program runs: what a view reads is pinned from where the view
+is taken to where it is last read, and a task that moves or frees it (the
+list is replaced or grows past its capacity, the String is assigned), or
+takes an element the view reads out of its place, stops the program with
+`value changed while a view of it is in use`. This holds for a view in any
+function of a program that starts a task, for a view in the task itself,
+and for the block of a parallel loop. A task that has ended before the
+view is taken, that waits (for a message or a lock) until the view has
+been read, or that changes something else, runs. So does one that gives an
+element another value where it sits: the view reads the new one. The pin
+is not a lock: a view taken at the very moment the task makes the change
+is a data race, as any other read at that moment is, and taking the view
+under the lock or after the message that orders the two is what avoids
+it.
+
 A view lives no longer than what it is a view of. A `var` view may be
 assigned a view of a list or a String declared in a block inside its own,
 and may be read there. Reading it after that block has ended (after the

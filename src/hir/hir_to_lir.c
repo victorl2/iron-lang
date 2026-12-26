@@ -16415,6 +16415,8 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     iron_lir_prune_round_keeps(lir_module);
     /* The views that a function value may leave without what they read (#2963). */
     iron_lir_pin_views_over_calls(lir_module);
+    /* The views that a running task may leave without what they read (#3004). */
+    iron_lir_pin_views_of_tasks(lir_module);
 
     /* ── Pass 2: SSA construction for each function ── */
     for (int fi = 0; fi < lir_module->func_count; fi++) {
