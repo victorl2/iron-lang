@@ -601,6 +601,10 @@ static bool outside_visit(Iron_Visitor *v, Iron_Node *n) {
     Iron_Node *obj = ((Iron_MethodCallExpr *)n)->object;
     const Iron_Node *d = ident_decl(obj);
     if (!d || hmgeti(s->own, d) >= 0) return true;
+    /* The move the type checker wrote for the value of a match (#2964). A
+     * match in a deferred expression is refused where it stands (E0398):
+     * the program wrote no take() to be told about. */
+    if (((Iron_MethodCallExpr *)n)->moves_match_result && s->c->diags->error_count > 0) return true;
     char msg[320];
     snprintf(msg, sizeof(msg), "cannot take() '%s': it is declared outside %s", decl_name(d),
              s->what);

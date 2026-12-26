@@ -1,0 +1,98 @@
+-- tuple_literal
+copy res 1
+kept 7
+drop res 1
+drop res 1
+-- field
+kept 3
+copy res 1
+got 1 1
+drop res 1
+drop res 1
+-- field_two
+kept
+copy res 3
+got 3 3
+drop res 3
+drop res 3
+drop res 1
+-- field_nested
+kept 3
+copy res 1
+got 1 1
+drop res 1
+drop res 1
+-- payload
+kept
+copy res 1
+has
+drop res 1
+drop res 1
+-- result_ok
+kept true
+drop res 1
+-- reduce_start
+kept
+copy res 1
+got 1 1
+drop res 1
+drop res 1
+-- reduce_start_run
+copy res 1
+drop res 1
+copy res 1
+drop res 1
+kept
+copy res 1
+got 1 1
+drop res 1
+drop res 1
+-- reduce_start_fresh
+drop res 1
+drop res 8
+kept
+copy res 8
+got 8 8
+drop res 8
+drop res 8
+-- returned_field
+kept 1
+copy res 1
+got 1 1
+drop res 1
+drop res 1
+-- through_hidden
+kept
+copy res 1
+got 1 1
+drop res 1
+drop res 1
+-- optional_field
+kept 3 true
+drop res 1
+-- returned_tuple
+kept 1
+drop res 1
+-- shared_cell
+kept
+drop res 1
+-- heap_cell
+kept
+drop res 1
+-- box
+kept
+drop res 1
+-- mutex
+kept
+drop res 1
+-- channel_send
+kept
+drop res 1
+-- assign_var
+drop res 3
+kept
+copy res 1
+got 1 1
+drop res 1
+drop res 1
+end

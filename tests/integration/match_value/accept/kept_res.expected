@@ -1,0 +1,187 @@
+-- push
+kept 1
+copy res 1
+got 1
+drop res 1
+drop res 1
+-- push_twice
+kept 2
+drop res 1
+drop res 3
+-- insert
+kept 1
+copy res 1
+got 1
+drop res 1
+drop res 1
+-- list_literal
+kept 1
+copy res 1
+got 1
+drop res 1
+drop res 1
+-- list_literal_typed
+kept 2
+copy res 3
+got 3
+drop res 3
+drop res 1
+drop res 3
+-- tuple_literal
+copy res 1
+kept 7
+drop res 1
+drop res 1
+-- field
+kept 3
+copy res 1
+got 1
+drop res 1
+drop res 1
+-- field_two
+kept
+copy res 3
+got 3
+drop res 3
+drop res 3
+drop res 1
+-- field_nested
+kept 3
+copy res 1
+got 1
+drop res 1
+drop res 1
+-- payload
+kept
+copy res 1
+has
+drop res 1
+drop res 1
+-- result_ok
+kept true
+drop res 1
+-- map_put
+kept 1
+drop res 1
+-- reduce_start
+kept
+copy res 1
+got 1
+drop res 1
+drop res 1
+-- reduce_start_run
+copy res 1
+drop res 1
+copy res 1
+drop res 1
+kept
+copy res 1
+got 1
+drop res 1
+drop res 1
+-- reduce_start_fresh
+drop res 1
+drop res 8
+kept
+copy res 8
+got 8
+drop res 8
+drop res 8
+-- returned_field
+kept 1
+copy res 1
+got 1
+drop res 1
+drop res 1
+-- through_hidden
+kept
+got 1
+drop res 1
+-- loop_push
+round 0
+round 1
+round 2
+kept 3
+drop res 1
+drop res 1
+drop res 1
+-- arm_returns
+kept 1
+drop res 1
+first 1
+second 0
+-- lambda_body
+added 1 1
+drop res 1
+added 2 1
+drop res 1
+kept
+-- generic_body
+drop res 1
+drop res 3
+drop res 1
+drop res 3
+kept 2 2
+-- method_body
+kept 2
+drop res 1
+drop res 1
+-- nested_match
+kept 1
+copy res 1
+got 1
+drop res 1
+drop res 1
+-- block_arm
+arm
+kept 1
+copy res 1
+got 1
+drop res 1
+drop res 1
+-- optional_field
+kept 3 true
+drop res 1
+-- optional_push
+kept 1
+drop res 1
+-- returned_tuple
+kept 1
+drop res 1
+-- shared_cell
+kept
+drop res 1
+-- heap_cell
+kept
+drop res 1
+-- box
+kept
+drop res 1
+-- mutex
+kept
+drop res 1
+-- channel_send
+kept
+drop res 1
+-- set_method
+drop res 3
+kept 1
+copy res 1
+got 1
+drop res 1
+drop res 1
+-- assign_element
+drop res 3
+kept 1
+copy res 1
+got 1
+drop res 1
+drop res 1
+-- assign_var
+drop res 3
+kept
+copy res 1
+got 1
+drop res 1
+drop res 1
+end

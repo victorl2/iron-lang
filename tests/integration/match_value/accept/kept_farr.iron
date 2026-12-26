@@ -1,0 +1,545 @@
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    copy { println("copy res {self.n}") }
+    drop { println("drop res {self.n}") }
+}
+object Pair {
+    val r: Res
+    val label: String
+}
+object Named {
+    val label: String
+    val n: Int
+}
+enum Slot {
+    Full(Res),
+    Free,
+}
+nocopy object Tok {
+    val id: Int
+    drop { println("drop tok {self.id}") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int { return self.side * self.side }
+    drop { println("drop square {self.side}") }
+}
+object Bag {
+    val items: [String]
+    val n: Int
+}
+func counter(n: Int) -> func() -> Int {
+    val s = name(n)
+    return func() -> Int { return s.len() + n }
+}
+func slot_n(s: Slot) -> Int {
+    match s {
+        Slot.Full(r) -> { return r.n }
+        Slot.Free -> { return 0 }
+    }
+}
+func two_res(i: Int) -> [Res; 2] { return [Res(i), Res(i * 10)] }
+object Keep {
+    val v: [Res; 2]
+    val n: Int
+}
+object Keep2 {
+    val a: [Res; 2]
+    val b: [Res; 2]
+}
+object Outer {
+    val k: Keep
+}
+enum Carry {
+    Has([Res; 2]),
+    Nothing,
+}
+func give(k: Int) -> Result[[Res; 2], String] {
+    if k < 0 { return Result.Err("negative") }
+    return Result.Ok(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    })
+}
+func step(a: [Res; 2], i: Int) -> [Res; 2] { return a }
+func fresh(a: [Res; 2], i: Int) -> [Res; 2] { return two_res(8) }
+func build(k: Int) -> Keep {
+    return Keep(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }, k)
+}
+func pick(k: Int) -> Result[Int, String] {
+    if k < 0 { return Result.Err("negative") }
+    return Result.Ok(k)
+}
+func load(k: Int) -> Int {
+    var xs: [[Res; 2]] = []
+    xs.push(match k {
+        1 -> two_res(1)
+        else -> return 0
+    })
+    println("kept {xs.len()}")
+    return xs.len()
+}
+func twice[E](e: E, k: Int) -> Int {
+    var xs: [[Res; 2]] = []
+    xs.push(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    })
+    xs.push(match k {
+        2 -> two_res(4)
+        else -> two_res(3)
+    })
+    return xs.len()
+}
+object Store {
+    var xs: [[Res; 2]]
+    init() { self.xs = [] }
+    func add(k: Int) {
+        self.xs.push(match k {
+            1 -> two_res(1)
+            else -> two_res(2)
+        })
+    }
+}
+object MaybeKeep {
+    val v: [Res; 2]?
+    val n: Int
+}
+func both(k: Int) -> ([Res; 2], Int) {
+    return (match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }, k)
+}
+func at_push() {
+    val k = 1
+    var xs: [[Res; 2]] = []
+    xs.push(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    })
+    println("kept {xs.len()}")
+    val r = xs[0]
+    println("got {r[0].n}")
+}
+func at_push_twice() {
+    val k = 1
+    var xs: [[Res; 2]] = []
+    xs.push(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    })
+    xs.push(match k {
+        2 -> two_res(4)
+        else -> two_res(3)
+    })
+    println("kept {xs.len()}")
+}
+func at_insert() {
+    val k = 1
+    var xs: [[Res; 2]] = []
+    xs.insert(0, match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    })
+    println("kept {xs.len()}")
+    val r = xs[0]
+    println("got {r[0].n}")
+}
+func at_list_literal() {
+    val k = 1
+    val xs = [match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }]
+    println("kept {xs.len()}")
+    val r = xs[0]
+    println("got {r[0].n}")
+}
+func at_list_literal_typed() {
+    val k = 1
+    val xs: [[Res; 2]] = [match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }, match k {
+        2 -> two_res(4)
+        else -> two_res(3)
+    }]
+    println("kept {xs.len()}")
+    val r = xs[1]
+    println("got {r[0].n}")
+}
+func at_tuple_literal() {
+    val k = 1
+    val t = (match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }, 7)
+    val (ta, tb) = t
+    println("kept {tb}")
+}
+func at_field() {
+    val k = 1
+    val h = Keep(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }, 3)
+    println("kept {h.n}")
+    val r = h.v
+    println("got {r[0].n}")
+}
+func at_field_two() {
+    val k = 1
+    val h = Keep2(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }, match k {
+        2 -> two_res(4)
+        else -> two_res(3)
+    })
+    println("kept")
+    val r = h.b
+    println("got {r[0].n}")
+}
+func at_field_nested() {
+    val k = 1
+    val h = Outer(Keep(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }, 3))
+    println("kept {h.k.n}")
+    val r = h.k.v
+    println("got {r[0].n}")
+}
+func at_payload() {
+    val k = 1
+    val c = Carry.Has(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    })
+    println("kept")
+    match c {
+        Carry.Has(p) -> { println("has") }
+        Carry.Nothing -> { println("nothing") }
+    }
+}
+func at_result_ok() {
+    val k = 1
+    val c = give(k)
+    println("kept {c.is_ok()}")
+}
+func at_map_put() {
+    val k = 1
+    var m: Map[String, [Res; 2]] = Map()
+    m.put("a", match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    })
+    println("kept {m.len()}")
+}
+func at_reduce_start() {
+    val k = 1
+    val e: [Int] = []
+    val u = e.reduce(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }, step)
+    println("kept")
+    val r = u
+    println("got {r[0].n}")
+}
+func at_reduce_start_run() {
+    val k = 1
+    val e = [1, 2]
+    val u = e.reduce(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }, step)
+    println("kept")
+    val r = u
+    println("got {r[0].n}")
+}
+func at_reduce_start_fresh() {
+    val k = 1
+    val e = [1, 2]
+    val u = e.reduce(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }, fresh)
+    println("kept")
+    val r = u
+    println("got {r[0].n}")
+}
+func at_returned_field() {
+    val k = 1
+    val h = build(k)
+    println("kept {h.n}")
+    val r = h.v
+    println("got {r[0].n}")
+}
+func at_through_hidden() {
+    val k = 1
+    val r = match pick(k) {
+        Result.Ok(r) -> two_res(1)
+        Result.Err(r) -> two_res(2)
+    }
+    println("kept")
+    println("got {r[0].n}")
+}
+func at_loop_push() {
+    val k = 1
+    var xs: [[Res; 2]] = []
+    for j in range(3) {
+        xs.push(match k {
+            1 -> two_res(1)
+            else -> two_res(2)
+        })
+        println("round {j}")
+    }
+    println("kept {xs.len()}")
+}
+func at_arm_returns() {
+    val k = 1
+    println("first {load(1)}")
+    println("second {load(5)}")
+}
+func at_lambda_body() {
+    val k = 1
+    val add = func(j: Int) {
+        var ys: [[Res; 2]] = []
+        ys.push(match k {
+            1 -> two_res(1)
+            else -> two_res(2)
+        })
+        println("added {j} {ys.len()}")
+    }
+    add(1)
+    add(2)
+    println("kept")
+}
+func at_generic_body() {
+    val k = 1
+    println("kept {twice[Int](4, k)} {twice[String]("s", k)}")
+}
+func at_method_body() {
+    val k = 1
+    var s = Store()
+    s.add(k)
+    s.add(k)
+    println("kept {s.xs.len()}")
+}
+func at_nested_match() {
+    val k = 1
+    var xs: [[Res; 2]] = []
+    xs.push(match k {
+        1 -> match k + 1 {
+            2 -> two_res(1)
+            else -> two_res(5)
+        }
+        else -> two_res(2)
+    })
+    println("kept {xs.len()}")
+    val r = xs[0]
+    println("got {r[0].n}")
+}
+func at_block_arm() {
+    val k = 1
+    var xs: [[Res; 2]] = []
+    xs.push(match k {
+        1 -> {
+            println("arm")
+            two_res(1)
+        }
+        else -> two_res(2)
+    })
+    println("kept {xs.len()}")
+    val r = xs[0]
+    println("got {r[0].n}")
+}
+func at_optional_field() {
+    val k = 1
+    val h = MaybeKeep(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }, 3)
+    println("kept {h.n} {h.v != null}")
+}
+func at_optional_push() {
+    val k = 1
+    var xs: [[Res; 2]?] = []
+    xs.push(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    })
+    println("kept {xs.len()}")
+}
+func at_returned_tuple() {
+    val k = 1
+    val (ta, tb) = both(k)
+    println("kept {tb}")
+}
+func at_shared_cell() {
+    val k = 1
+    val h = shared match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }
+    println("kept")
+}
+func at_heap_cell() {
+    val k = 1
+    val h = heap match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }
+    println("kept")
+    free h
+}
+func at_box() {
+    val k = 1
+    val h = Box(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    })
+    println("kept")
+}
+func at_mutex() {
+    val k = 1
+    val h = Mutex(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    })
+    println("kept")
+}
+func at_channel_send() {
+    val k = 1
+    val ch = Channel[[Res; 2]](2)
+    ch.send(match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    })
+    println("kept")
+}
+func at_set_method() {
+    val k = 1
+    var xs: [[Res; 2]] = [match k {
+        2 -> two_res(4)
+        else -> two_res(3)
+    }]
+    xs.set(0, match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    })
+    println("kept {xs.len()}")
+    val r = xs[0]
+    println("got {r[0].n}")
+}
+func at_assign_element() {
+    val k = 1
+    var xs: [[Res; 2]] = [match k {
+        2 -> two_res(4)
+        else -> two_res(3)
+    }]
+    xs[0] = match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }
+    println("kept {xs.len()}")
+    val r = xs[0]
+    println("got {r[0].n}")
+}
+func at_assign_var() {
+    val k = 1
+    var v = match k {
+        2 -> two_res(4)
+        else -> two_res(3)
+    }
+    v = match k {
+        1 -> two_res(1)
+        else -> two_res(2)
+    }
+    println("kept")
+    val r = v
+    println("got {r[0].n}")
+}
+func main() {
+    println("-- push")
+    at_push()
+    println("-- push_twice")
+    at_push_twice()
+    println("-- insert")
+    at_insert()
+    println("-- list_literal")
+    at_list_literal()
+    println("-- list_literal_typed")
+    at_list_literal_typed()
+    println("-- tuple_literal")
+    at_tuple_literal()
+    println("-- field")
+    at_field()
+    println("-- field_two")
+    at_field_two()
+    println("-- field_nested")
+    at_field_nested()
+    println("-- payload")
+    at_payload()
+    println("-- result_ok")
+    at_result_ok()
+    println("-- map_put")
+    at_map_put()
+    println("-- reduce_start")
+    at_reduce_start()
+    println("-- reduce_start_run")
+    at_reduce_start_run()
+    println("-- reduce_start_fresh")
+    at_reduce_start_fresh()
+    println("-- returned_field")
+    at_returned_field()
+    println("-- through_hidden")
+    at_through_hidden()
+    println("-- loop_push")
+    at_loop_push()
+    println("-- arm_returns")
+    at_arm_returns()
+    println("-- lambda_body")
+    at_lambda_body()
+    println("-- generic_body")
+    at_generic_body()
+    println("-- method_body")
+    at_method_body()
+    println("-- nested_match")
+    at_nested_match()
+    println("-- block_arm")
+    at_block_arm()
+    println("-- optional_field")
+    at_optional_field()
+    println("-- optional_push")
+    at_optional_push()
+    println("-- returned_tuple")
+    at_returned_tuple()
+    println("-- shared_cell")
+    at_shared_cell()
+    println("-- heap_cell")
+    at_heap_cell()
+    println("-- box")
+    at_box()
+    println("-- mutex")
+    at_mutex()
+    println("-- channel_send")
+    at_channel_send()
+    println("-- set_method")
+    at_set_method()
+    println("-- assign_element")
+    at_assign_element()
+    println("-- assign_var")
+    at_assign_var()
+    println("end")
+}
