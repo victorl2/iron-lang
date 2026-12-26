@@ -11,6 +11,8 @@ call it is lent to; one with a part that is never copied (a
 the callee took a view of its parameter, something it called made the
 builder or the list grow, and a default build read freed memory. The call
 now keeps what the value owns, from when it is made to when it returns.
+A part that is an interface value had no keep either; it is kept from
+where it is written (`kid`, kid_program).
 
 This writes one program for every combination of
 
@@ -41,7 +43,7 @@ The fixtures beside this script are held to the same in four builds:
 the C of `quiet_*.iron` pins no builder.
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]
-            [--group sb|both|tok|fixtures]
+            [--group sb|both|tok|kid|fixtures]
 
 `--group` runs the programs of one part, or the fixtures alone: CTest
 registers each as a test of its own.
@@ -172,6 +174,84 @@ func useiface(s: Shape, a: Int) -> String {{
     return src + '    println("end")\n}\n'
 
 
+# implementor: owns a list (stops at the pin) or a String (its text is kept)
+KID_OWNS = {'list': True, 'text': False}
+
+
+def kid_cells():
+    for c in itertools.product(KID_OWNS, ['small', 'large'], ['grown', 'replaced'], ['plain', 'optional'],
+                               ['arm', 'is'], ['under', 'later', 'none']):
+        if c[2] == 'grown' and c[3] == 'optional':
+            continue
+        yield 'kid_' + '_'.join(c), ('kid', *c)
+
+
+def kid_program(owns, layout, change, optional, narrow, when):
+    """A part of the variable that is an interface value, lent to a function
+    that views what the value in it owns."""
+    lst = KID_OWNS[owns]
+    pad = ''.join(f'    var a{i}: Int\n' for i in range(8)) if layout == 'large' else ''
+    pad_init = ''.join(f'        self.a{i} = {i}\n' for i in range(8)) if layout == 'large' else ''
+    field, init, grow, view, read = (
+        ('var own: [Int]', '[s, s]', 'for k in range(60) { self.own.push(k) }', 'view()', '{b[0]}') if lst else
+        ('var own: String', 'name(s)', 'self.own = name(9)', 'bytes()', '{b.to_string()}'))
+    q = '?' if optional == 'optional' else ''
+    retag = {'grown': 'self.part.up()', 'replaced': 'self.part = ' + ('null' if q else 'Nut(5)')}[change]
+    var, last = ('d' if narrow == 'arm' else 'x'), ('grown(5)' if when == 'later' else '5')
+    call = f'println(use({var}.part, {last}))'
+    round_ = f'match x {{ Dot(d) -> {{ {call} }} Slab(s) -> {{}} }}' if narrow == 'arm' else f'if x is Dot {{ {call} }}'
+    return f'''func name(i: Int) -> String {{ return "name number {{i}} long enough for the heap" }}
+interface Kid {{ func up() }}
+object Leaf impl Kid {{
+{pad}    {field}
+    init(s: Int) {{
+{pad_init}        self.own = {init}
+    }}
+    func up() {{ {grow} }}
+}}
+object Nut impl Kid {{
+    var z: Int
+    init(s: Int) {{ self.z = s }}
+    func up() {{ self.z = 0 }}
+}}
+interface Shape {{ func retag() }}
+object Dot impl Shape {{
+    var part: Kid{q}
+    init(s: Int) {{ self.part = Leaf(s) }}
+    func retag() {{ {retag} }}
+}}
+object Slab impl Shape {{
+    var n: Int
+    init(s: Int) {{ self.n = s }}
+    func retag() {{ self.n = 0 }}
+}}
+var xs: [Shape] = [Dot(1), Slab(2)]
+func touch() {{ for i in range(xs.len()) {{ xs[i].retag() }} }}
+func grown(n: Int) -> Int {{
+    touch()
+    return n
+}}
+func read(k: Kid, a: Int) -> String {{
+    if k is Leaf {{
+        val b = k.own.{view}
+{"        touch()" if when == "under" else ""}
+        return "{{a}} {read}"
+    }}
+    return "none"
+}}
+func use(k: Kid{q}, a: Int) -> String {{
+    {"if k == null { return 'null' }".replace("'", '"') if q else ""}
+    return read(k, a)
+}}
+func main() {{
+    for x in xs {{
+        {round_}
+    }}
+    println("end")
+}}
+'''
+
+
 def sh(cmd, cwd=None, timeout=300):
     return subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                           errors='replace', timeout=timeout)
@@ -210,10 +290,23 @@ def ran(ironc, work, path, stem, flags, stop, expected):
     return None
 
 
+def kid_stops(c):
+    return KID_OWNS[c[1]] and c[6] != 'none'
+
+
 def run_cell(ironc, work, name, c):
     path = os.path.join(work, name + '.iron')
     with open(path, 'w') as f:
-        f.write(program(*c))
+        f.write(kid_program(*c[1:]) if c[0] == 'kid' else program(*c))
+    if c[0] == 'kid':
+        # An interface value is given as the bytes read where it is
+        # written: what it owns is kept from there on.
+        problem = checked(ironc, path)
+        if problem:
+            return name, problem
+        stop = [LIST_PIN] if kid_stops(c) else None
+        own = '1' if KID_OWNS[c[1]] else 'name number 1 long enough for the heap'
+        return name, ran(ironc, work, path, name, [], stop, None if stop else f'5 {own}\nend\n')
     part, _, loop, _, when = c
     problem = checked(ironc, path)
     if problem:
@@ -259,9 +352,9 @@ def main():
     ap.add_argument('-j', type=int, default=4)
     ap.add_argument('--list', action='store_true')
     ap.add_argument('--only')
-    ap.add_argument('--group', choices=[*PARTS, 'fixtures'])
+    ap.add_argument('--group', choices=[*PARTS, 'kid', 'fixtures'])
     args = ap.parse_args()
-    todo = [(n, c) for n, c in cells()
+    todo = [(n, c) for n, c in [*cells(), *kid_cells()]
             if (not args.only or args.only in n) and (not args.group or args.group == c[0])]
     here = os.path.dirname(os.path.abspath(__file__))
     fixtures = [(f, fl) for f in sorted(glob.glob(os.path.join(here, '*.iron')))
@@ -288,10 +381,10 @@ def main():
     if failed:
         print(f'for_round_iface_lent_matrix FAILED ({failed} of {len(jobs)})')
         return 1
-    if not args.only and args.group in (None, 'fixtures') and len(fixtures) < 6 * 4:
+    if not args.only and args.group in (None, 'fixtures') and len(fixtures) < 9 * 4:
         print(f'for_round_iface_lent_matrix FAILED (only {len(fixtures)} fixture runs)')
         return 1
-    stops = sum(1 for _, c in todo if c[4] == 'under')
+    stops = sum(1 for _, c in todo if (kid_stops(c) if c[0] == 'kid' else c[4] == 'under'))
     print(f'for_round_iface_lent_matrix OK ({len(todo)} programs: {stops} stop at the pin, {len(todo) - stops} '
           f'run to their end; {len(fixtures)} runs of the fixtures; none makes a memory error)')
     return 0

@@ -6282,7 +6282,9 @@ compiled code", below):
   way that would move or free its buffer while the call runs stops the
   program with the panic of its kind, also when the callee reads nothing
   of it after the change. An argument that changes the element before the
-  call is made does not.
+  call is made does not. A part that is an interface value is kept the
+  same way, from where it is written: an argument after it that changes a
+  list in it stops the program too.
 - A `Box` and a `nocopy` object are never copied either. An element that
   holds one, or an interface value one of whose implementors does, is
   kept by what it owns: a `nocopy` object like any other object, part by

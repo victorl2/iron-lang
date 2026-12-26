@@ -1,0 +1,42 @@
+// A part of the variable that is an interface value: the callee views a
+// list in it, and the function it calls grows that list.
+interface Kid { func up() }
+object Leaf impl Kid {
+    var ps: [Int]
+    init(s: Int) { self.ps = [s, s] }
+    func up() { for k in range(40) { self.ps.push(k) } }
+}
+object Nut impl Kid {
+    var z: Int
+    init(s: Int) { self.z = s }
+    func up() { self.z = 0 }
+}
+interface Shape { func retag() }
+object Dot impl Shape {
+    var kid: Kid
+    init(k: Kid) { self.kid = k.copy() }
+    func retag() { self.kid.up() }
+}
+object Slab impl Shape {
+    init(k: Int) { self.n = k }
+    var n: Int
+    func retag() { self.n = 0 }
+}
+var xs: [Shape] = [Dot(Leaf(1)), Slab(2), Dot(Nut(3))]
+func touch() { for i in range(xs.len()) { xs[i].retag() } }
+func uk(e: Kid) -> Int {
+    if e is Leaf {
+        val b = e.ps.view()
+        touch()
+        return b[0]
+    }
+    return 0
+}
+func main() {
+    for x in xs {
+        match x {
+            Dot(d) -> { println("{uk(d.kid)}") }
+            Slab(s) -> {}
+        }
+    }
+}

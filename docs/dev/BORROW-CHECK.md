@@ -11593,10 +11593,19 @@ after every argument has been evaluated, so the keep is made last, right
 before the call, from the bytes there are then (`round_operand_waits`,
 `keep_round_operands`). `d.show(grow())` runs: nothing holds a view when
 `grow` moves the buffer. An operand that is converted to an interface at
-the call is copied where it is written and is kept from there; so is an
-element at an index that is computed, whose place is not found twice. The
-receiver of a method that does not change it is kept the same way
+the call is copied where it is written and is kept from there. An index
+that is computed (`d.tails[j]`, `d.tails[next()]`) runs once: its value is
+noted where the operand is written, and names the same element for the
+keep (`round_read_begin`, `asked_indexes`). The receiver of a method that does not change it is kept the same way
 (`note_round_receiver`).
+
+**A part that is an interface value.** `uk(d.kid)` took nothing either,
+for the same want of an address: an interface value is held by its place
+(`HOLD_PLACE`), and `operand_hold_kind` answers `HOLD_NONE` where the
+place has none. It is kept by what it owns as well, its cell included. The
+callee is given its bytes, not an address, so the keep starts where the
+operand is written: a later argument that replaces or grows it left the
+callee with bytes that named freed memory.
 
 **What it costs.** The keep is taken out where the callee changes no place
 that is not its own (`prune_iter_pins`), and the read made for it goes
@@ -11604,11 +11613,12 @@ with it (`call.own_read`).
 
 **Not a change of what is accepted.** The analyzer is not touched.
 
-Evidence: `tests/integration/for_round_iface_lent/matrix.py`, 468 programs
+Evidence: `tests/integration/for_round_iface_lent/matrix.py`, 540 programs
 under valgrind (the kind of part, how it is lent, the loop, the layout of
 the implementor, and whether the change is made under the call, by a later
-argument or not at all), and six fixtures in four builds
-(`test_for_round_iface_lent_{sb,both,tok,fixtures}`).
+argument or not at all; and the same for a part that is an interface
+value), and nine fixtures in four builds
+(`test_for_round_iface_lent_{sb,both,tok,kid,fixtures}`).
 
 ### A loop over an array in the variable of a loop over interface values (#2857)
 

@@ -144,6 +144,13 @@ tests/integration/for_round_iface_inner_array/kept_ways_out_of_the_loop.iron | E
 tests/integration/for_round_iface_inner_array_stops/array_of_lists.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inner_array_stops/objects_that_own_lists.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_inner_array_stops/objects_that_own_lists_viewed.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_lent/runs_computed_index.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_lent/runs_interface_part_replaced.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_lent/runs_later_argument.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_lent/stops_interface_part.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_lent/stops_issue_as_filed.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_lent/stops_list_beside_builder.iron | E0377 | correct-rejection
+tests/integration/for_round_iface_lent/stops_narrowed_by_is.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_under_method/closure_hands_on.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_under_method/closure_reads_variable.iron | E0377 | correct-rejection
 tests/integration/for_round_iface_under_method/closure_type_match.iron | E0377 | correct-rejection

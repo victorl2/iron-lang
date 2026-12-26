@@ -2722,7 +2722,7 @@ if(NOT WIN32)
         # what it owns, so a builder or a list that grows under a view the
         # callee holds stops the program. 468 programs, 162 of which end in
         # that stop, in one test for each kind of part, and the fixtures.
-        foreach(_lent_group sb both tok fixtures)
+        foreach(_lent_group sb both tok kid fixtures)
             add_test(NAME test_for_round_iface_lent_${_lent_group}
                 COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/for_round_iface_lent/matrix.py
                     $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_iface_lent_${_lent_group}
