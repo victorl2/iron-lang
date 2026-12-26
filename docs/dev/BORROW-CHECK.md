@@ -12822,8 +12822,10 @@ source is captured: it also refuses a task that assigns a view of a global
 or of a list it borrows, which ran correctly when nothing read the variable
 before the `await` (with the checker each is `E0379`, a view cannot cross
 threads). The rewrite takes the view after the `await`. An assignment
-reported here leaves the variable as it was in the flow, so it is one
-error, whatever closures are around it. Tests:
+reported here leaves the variable as it was in the flow, and the thread
+rule adds no `E0379` for the capture at the same place (`already_e0369` in
+`borrow_threads.c`), so it is one error, whatever closures are around it.
+Tests:
 `view_outlives_block/{reject_task,accept_task}.iron`,
 `compile_fail/view_task_{assigns_outer,gives_outer_to_var_parameter}`.
 

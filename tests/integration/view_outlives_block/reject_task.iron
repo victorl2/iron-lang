@@ -21,7 +21,7 @@ func inner_block() {
     if xs.len() > 0 {
         val t = [name(1), name(2)]
         val h = spawn("x") {
-            keep = t.view() // E0369, E0379 checked
+            keep = t.view() // E0369
         }
         await h
     }
@@ -33,7 +33,7 @@ func inner_block_given() {
     if xs.len() > 0 {
         val t = [name(1), name(2)]
         val h = spawn("x") {
-            put(t, keep) // E0369, E0379 checked
+            put(t, keep) // E0369
         }
         await h
     }
@@ -45,7 +45,7 @@ func field_of_captured() {
     val t = row()
     var keep = ys.view()
     val h = spawn("x") {
-        keep = t.items.view() // E0369, E0379 checked
+        keep = t.items.view() // E0369
     }
     await h
     println("{keep[0]}")
@@ -55,7 +55,7 @@ func field_of_captured_given() {
     val t = row()
     var keep = ys.view()
     val h = spawn("x") {
-        put(t.items, keep) // E0369, E0379 checked
+        put(t.items, keep) // E0369
     }
     await h
     println("{keep[0]}")
@@ -64,7 +64,7 @@ func field_of_captured_given() {
 func field_of_parameter(t: Row) {
     var keep = ys.view()
     val h = spawn("x") {
-        keep = t.items.view() // E0369, E0379 checked
+        keep = t.items.view() // E0369
     }
     await h
     println("{keep[0]}")
@@ -75,7 +75,7 @@ func fixed_array() {
     val t: [Int; 3] = [1, 2, 3]
     var keep = z.view()
     val h = spawn("x") {
-        keep = t.view() // E0369, E0379 checked
+        keep = t.view() // E0369
     }
     await h
     println("{keep[0]}")
@@ -87,7 +87,7 @@ func payload_of_captured() {
     val h = spawn("x") {
         match m {
             Msg.Items(q) -> {
-                keep = q.view() // E0369, E0379 checked
+                keep = q.view() // E0369
             }
             Msg.Empty -> { }
         }
@@ -100,7 +100,7 @@ func bytes_of_captured() {
     val t = row()
     var keep = ys[0].bytes()
     val h = spawn("x") {
-        keep = t.tag.bytes() // E0369, E0379 checked
+        keep = t.tag.bytes() // E0369
     }
     await h
     println("{keep[0]}")
@@ -111,7 +111,7 @@ func local_of_task() {
     var keep = ys.view()
     val h = spawn("x") {
         val t = [name(1), name(2)]
-        keep = t.view() // E0369, E0379 checked
+        keep = t.view() // E0369
     }
     await h
     println("{keep[0]}")
@@ -120,7 +120,7 @@ func local_of_task() {
 func global_source() {
     var keep = ys.view()
     val h = spawn("x") {
-        keep = xs.view() // E0369, E0379 checked
+        keep = xs.view() // E0369
     }
     await h
     println("{keep[0]}")
@@ -128,7 +128,7 @@ func global_source() {
 
 func var_parameter(l: [String], var keep: View[String]) {
     val h = spawn("x") {
-        keep = l.view() // E0369, E0379 checked
+        keep = l.view() // E0369
     }
     await h
 }
@@ -139,7 +139,7 @@ func task_in_task() {
     var keep = ys.view()
     val h = spawn("x") {
         val g = spawn("y") {
-            keep = t.items.view() // E0369, E0379 checked, E0379 checked
+            keep = t.items.view() // E0369
         }
         await g
     }
@@ -152,7 +152,7 @@ func lambda_in_task() {
     var keep = ys.view()
     val h = spawn("x") {
         run(func() {
-            keep = t.items.view() // E0369, E0379 checked
+            keep = t.items.view() // E0369
         })
     }
     await h
@@ -164,7 +164,7 @@ func task_in_lambda() {
         val t = row()
         var keep = ys.view()
         val h = spawn("x") {
-            keep = t.items.view() // E0369, E0379 checked
+            keep = t.items.view() // E0369
         }
         await h
         println("{keep[0]}")
@@ -176,7 +176,7 @@ func task_in_task_own_variable() {
         val t = row()
         var keep = ys.view()
         val g = spawn("y") {
-            keep = t.items.view() // E0369, E0379 checked
+            keep = t.items.view() // E0369
         }
         await g
         println("{keep[0]}")

@@ -15,8 +15,7 @@ val view).
                   holds on every build. A line marked `// E0377 checked`
                   gets that error with the checker only (a change made
                   through a second handle, which no rule of every build
-                  follows). A line with several errors names each
-                  (`// E0369, E0379 checked`).
+                  follows).
   accept_*.iron   correct programs: accepted in the three modes, built,
                   run, the output compared with the .expected beside it,
                   and run under valgrind when it is installed.
@@ -48,9 +47,9 @@ def main():
         want = []
         with open(path) as f:
             for number, line in enumerate(f, 1):
-                m = re.search(r"// (E\d{4}(?: checked)?(?:, E\d{4}(?: checked)?)*)\s*$", line)
-                for mark in m.group(1).split(", ") if m else []:
-                    want.append((number, mark[:5], mark.endswith(" checked")))
+                m = re.search(r"// (E\d{4})( checked)?\s*$", line)
+                if m:
+                    want.append((number, m.group(1), bool(m.group(2))))
         # Nothing compared is no comparison.
         if not want:
             failures.append(f"{path}: no marked line")
