@@ -9857,8 +9857,21 @@ places without one. They have one now, or are asked about another way:
   A row given to such a parameter and lent on from there is recorded in
   its columns as well as behind the address (`_lent_copy_guard_ref`,
   `emit_converted_row_record` with a place): every other way to the
-  element asks there. An owner of a list lent on through a parameter of
-  the interface type is asked about by the address only (#3066).
+  element asks there.
+- **An owner of a list lent on through a `var` parameter of the interface
+  type (#3066).** Two questions missed it. The questions of #2384 (the
+  statements of a method that may write inside a list) asked by the
+  address of the receiver, and a method called as `g[0].change()` on a
+  list in columns has another gathered copy of the row for its receiver
+  than the parameter names: they ask in the columns as well
+  (`emit_lent_list_hit`, `emit_lent_list_check` in emit_c.c, through
+  `_lent_holds`). And the hold of a parameter that is bound to an object
+  (`IRON_IFACE_REF`, `IRON_IFACE_ROW`, #2585) kept what the value owns
+  without a key for the record of #2876, so a write by the names of the
+  fields (`g.xs[0] = 70`) was not stopped wherever the object lies, also
+  in a plain variable: the take is given the key
+  (`iron_lent_walk_key`) and the end of the hold ends the record, as for
+  a value in its own place.
 
 What still has no record: what `get` of a map lends and a change that
 goes through `get` (#1832, with or without the conversion), and an
@@ -9874,7 +9887,7 @@ returns), ways of converting, routes of the change and changes, and the
 shapes probing found (the handle replaced, the object given twice or by
 `var` beside, the element or its neighbour moved in a list, a bounded
 vector and a list in columns, the `Box` freed) and the change made
-through a `var` parameter, 3,277 programs.
+through a `var` parameter, 3,616 programs.
 
 **The element of a round (#2382).** The variable of a `for` loop is the
 bytes of the element, and the keep of the round (`keep_for_round`)
