@@ -1005,7 +1005,8 @@ function holds was in sight. Five parts:
   that is never awaited and tells its starter over a channel, name no
   block: a view taken while such a task may run is a read that races
   with the task, which the thread rule reports with the checker (E0379,
-  E0380) and a default build accepts (#3004, the `GAPS` of the matrix).
+  E0380) and a default build accepts and pins (#3004, "A view of a place
+  that a running task changes").
   So is a view that is read between the `spawn` and the `await` only.
 - *The Effects of the function that starts the task* (`effect_visit` in
   `borrow_structural.c`). The list of what a function changes left out
@@ -1066,7 +1067,8 @@ parameter by the three globals its caller gives a view of. In all 129
 breaks and 88 views taken between the `spawn` and the `await`, rejected
 in the three modes, 243 near misses (the view read before the `spawn`
 only, taken again after the `await`, a view of a twin given) that a
-default build accepts and that run clean, the five gaps of #3004, and
+default build accepts and that run clean, the five handles of #3004
+(pinned while the program runs, `view_task_pins/matrix.py`), and
 three nests and chains of 24 tasks that must be checked in time.
 Main at 1e152fc5 accepted every break in a default build.
 `prog_fuzz_borrow_viewtask` (`area_viewtask`, seeds 1 to 300) draws the
@@ -5266,8 +5268,8 @@ Not covered, and not the keep's to cover: a view of a buffer that is
 gone (a list that grew or was assigned under the loop, the list around an
 array the view is of). The loop itself reads the freed buffer there, as
 any read of that view does; that is the rule of the view, on every build
-for a view of a global (#2840) and with the checker for the others
-(#2963).
+for a view of a global (#2840) or of what lies behind a `shared` handle
+(#2963), and with the checker for the others.
 
 `tests/integration/for_view_route/matrix.py --default-build` is the
 matrix (kinds of element by container, place, form of the view, route,
@@ -15532,8 +15534,9 @@ change is named at an element of `g`, one level above where it is).
 
 A default build accepts every one of these where the view is of a local
 or of a parameter, as it accepts every program that only the hold of a
-view rejects; where it is of a global, of a part of one or of a local a
-closure captured, the report is an error of every build (#2840, below).
+view rejects; where it is of a global, of a part of one, of a local a
+closure captured or of what lies behind a `shared` handle, the report is an
+error of every build (#2840, #2963, below).
 
 ### A view a callee reaches without being given it (#2840)
 
@@ -15551,7 +15554,8 @@ without being given it.
 the door of every build (`iron_borrow_violation_always`) when the view is
 of a global, of a place under one (a field, an element, a part of an
 element, what a global `shared` handle names: `vgb.items`), of a global
-of a library, or of a local of the function that a closure captured
+of a library, of what lies behind a `shared` handle (#2963, the next
+section), or of a local of the function that a closure captured
 (`local_shared_how`, `SHARED_CAPTURED`; a local whose address was taken
 for a call keeps the door of the checker): `view_every_build` in
 `borrow_structural.c`. It holds for every report the hold makes, so for
@@ -15566,10 +15570,8 @@ given (`report_given_held`, #2570; `report_run_with`, #2677), a function
 given to a function parameter that changes the view's source with the
 places it is called with (`report_value_change`, `report_value_clash`,
 #2666), and a writable view given to a function value. A view of a
-parameter (`VIEW_OF_PARAM`), of the receiver, of another local, and of a
-place behind a `shared` handle read out of a field or an element (also of
-a global: `vlib.b.items`, which is placed behind the handle, `Place.behind`)
-keeps the door of the checker. A callee reaches the first three only
+parameter (`VIEW_OF_PARAM`), of the receiver and of another local keeps the door of
+the checker. A callee reaches those only
 through what it is given, which #2436 and the `var` parameter rule follow
 on every build.
 
@@ -15706,15 +15708,10 @@ build. The last 2 were rejected already and gain one E0377. Nothing is
 newly accepted. With the checker on and with strict only one file
 differs, the new fixture of the `drop` block, which main reports once.
 
-**Left with the checker, and read freed memory in a default build**
-(#2963): a view of what lies behind a `shared` handle (#2646: the view
-is of the receiver or of a parameter in the function that takes it, and
-the object is reached by another holder of the handle), and a view held
-by the function behind a function value that is given a function, a
-handle or places (#2570, #2645, #2666: no hold is in sight where the
-report is made). Both are "may" rules by type, and the second rejects
-`conventional/accept/generated/closures_func.iron`, which is right. A
-change made by the body of a task is #2843.
+**Left with the checker by #2840** and settled since: a view of what lies
+behind a `shared` handle, and a view held by the function behind a
+function value (#2963, the next section). A change made by the body of a
+task is #2843, and #3004 for one that is awaited out of a list or a field.
 
 **Tests.** `tests/compile_fail/view_global_*` and
 `view_shared_local_changed_by_stored_closure` (13, no hint: E0377 alone in
@@ -15742,6 +15739,269 @@ that a default build rejects without their hint. The generated areas
 (`pf_borrow.classify`) build a program that a default build rejects with
 E0377 on a view with the rule waived, and `settle_every_build` requires a
 break to fail at run time there and a near miss never to be rejected.
+
+### A view behind a `shared` handle, and one held across a function value (#2963)
+
+What #2840 left with the checker, and a default build accepted and read
+freed memory for. Two families, two answers (the decision of 2026-12-25 on
+the issue).
+
+**A view behind a handle is an error of every build.** A list behind a
+`shared` handle is reached by every holder of a handle to the object, as a
+global is by every function: `show(book.items.view(), book)` with a `show`
+that adds to the list under the view it was given. `view_behind_handle`
+says so of a place: the handle has no name in the function
+(`Place.behind`), is a binding (`Place.object`), or lies on the path to
+what the view reads (`Place.through_shared`). `view_reached_by_code` is
+true of a view of such a place, so every report B3 makes for it goes
+through the door of every build. The round of a loop keeps a handle that
+is its variable and not the list behind it, so `view_in_round` does not
+apply. (A view behind a handle that is bound to a name, `val v =
+b.items.view()`, is E0370 whatever follows: the views the rule is about
+are operands, view parameters and the views a method takes of its
+receiver.)
+
+*One report stays with the checker:* the one for a function value of an
+origin the code does not show (`report_unknown`, `Structural.
+unknown_event`), which is taken to change everything it can reach.
+`hub.after()` under a view of a list behind a handle is a common shape of a
+right program, and the pin below stops the wrong one. Under a view of a
+global the same report has been one of every build since #2840, and stays
+so. A handle that is pointed elsewhere while a view behind it is in use
+(`view_read_by_handle_repointed_*`) is not of this family: the change frees
+an object and not a list in it, and the answer there is to keep the object
+(#2982).
+
+**A view held across a function value is pinned.** No call names both the
+view and the change: `for f in fs { f(xs.view()) }` with an `f` that
+changes `xs`, or `v` held across `after()`. As an error of every build this
+would refuse `conventional/accept/generated/closures_func.iron`, which is
+right, until #2648 tells the two apart. So the compiled code checks it.
+
+`iron_lir_pin_views_over_calls` (`lir_optimize.c`, before SSA) finds the
+views that are read after an instruction (a backward flow over the blocks,
+`ViewReads`) and puts `$view_pin(slot, view)` before it and
+`$view_unpin(slot)` after it when the instruction is
+
+- a call that may run a function value: one of a value, one that is given
+  a function, one of a function that makes such a call, one through an
+  interface, one of a function of a library that has no body here, and a
+  foreign one. A native of the standard library runs only what it is given,
+  but for those of ml, which keep the hook of a gradient;
+- in a function that a function value may run (its name is used as a
+  value, it is a lambda, it is a method an interface may run, it is public
+  in a library, whose users may do any of that with it, or such a function
+  calls it): anything that may
+  change a place that is not its own. The caller that gives it a view, or
+  the value it takes a view in, does not name it, so no call was told of
+  the clash. `fs[0](rows[0])` with a view of `e.items[0]` in the function
+  behind `fs[0]` (what #2966 left) is one of these.
+
+Neither where the callee changes no place but its own (`shared_change.h`).
+Beside the views read after the call, a view that a lambda written as an
+argument captured is pinned over the call (`view_reads_in_call`): the
+callee may run the lambda again after the change
+(`two.forEach(func(i: Int) { println(v[i]) f() })`). A view of which only
+the length is read later is not pinned.
+A program with no view that lives across such a call has the C it had.
+
+*The pin* (`iron_heap_track.c`, kind 4, and 5 for a view of bytes) is of the
+address the view starts at and of where it ends. A view is a pointer and a length: which list,
+String or builder it reads is not known where it is used, and a slice
+starts in the middle of a buffer. So the check is made in two places, and
+costs one relaxed load where no view is pinned:
+
+- where the runtime gives a block back to the allocator, or lets it move:
+  the block is found by its size (`malloc_usable_size`, `_msize`,
+  `malloc_size`) and stops the program when a pinned view starts in it
+  (`IRON_VIEW_FREE_CHECK`). That is the growth and the release of a list,
+  a String, a `StringBuilder`, the object of a handle, a `Box`;
+- where an element leaves its place in a buffer that stays: `pop`,
+  `remove`, `insert`, `clear` (`IRON_VIEW_RANGE_CHECK`), when the view
+  reads that place.
+
+The message is `iron: value changed while a view of it is in use`
+(`{"panic":"view_source_changed"}`), before anything is freed.
+
+**What the pin does not stop,** and none of it reads freed memory: an
+element assigned where it sits (the view reads the new one, as the manual
+says), and what #3081 lists: a String of 23 bytes or less (its text lies in
+the String itself) that is moved in place under a view of its bytes, by
+`reverse()` or `sort`, and elements of a bounded vector that own nothing,
+whose slots keep their numbers after a `pop`. A short text that is
+assigned stops the program since #3004 (`IRON_VIEW_TEXT_CHECK`).
+Memory that comes from an allocator of its own (an aligned block on
+Windows) is matched by its start alone, so a slice of such a list is not
+found there.
+
+**Cost.** Callgrind, a release build of a loop that calls a function value
+and an interface method 20,000 times each under a live view, where the
+method adds to a list and reads its view again, so that 60,000 pins are
+taken: 6,315,518 instructions without them and 13,814,873 with them, 125
+for each. `tests/benchmarks/problems/
+json_vector_dom`, whose parser holds a view across natives, has the count
+it had: 517,033,405.
+
+**In the repository** (main at dfecd6d8, every `.iron` file under `tests/`
+and `examples/`, 7,664 of them, a default `build --emit-c` by both
+compilers). No program is newly accepted, and the only ones newly rejected
+are the seven new fixtures. Two files that were rejected already
+(`view_outlives_block/reject_*`) gain one E0377 each. The C of 79 programs
+gains the pin of a view; built by both compilers and run, each ends as it
+did. With `//iron:borrow` taken out of every file that has it, 145 more
+programs are rejected without the checker, each with E0377, and all 145
+read freed memory when main builds them. No right program is rejected.
+
+**Tests.** `tests/compile_fail/view_behind_handle_*` (7, no hint) and
+`tests/integration/view_behind_handle_unknown.iron` (E0377 with the
+checker, accepted by a plain check, clean in two builds), both in
+`borrow_view_read_memcheck.sh`, which now counts the `view_read_by_*`
+fixtures that stop at the pin apart from those that read freed memory with
+the rule waived. `tests/integration/view_value_pins/matrix.py`
+(`test_view_value_pins_matrix`): what the view is of, by what the function
+does, by how the holder comes to run it, for a view in a variable, in a
+parameter and in a lambda that is run twice; each program under valgrind, a
+change that ends what the view reads stops before the second read, and any
+other prints it twice.
+`view_value_pins/library.py` (`test_view_value_pins_library`): the same
+across a library, built as an archive and a stub.
+
+**Left open.** A value lent out of an element that is reached through a
+view (`use(v[0].shape, f)` with a `use` that runs `f`, `view_param_lent_*`)
+is not a view read after the call: the operand has none of the keep it has
+by the name of its list. That is #2998. The same for a pointer to such an
+element that is kept (`view_element_pointer_kept_*`).
+
+### A view of a place that a running task changes (#3004)
+
+`val v = gs.bytes()`, `val r = await hs.pop()`, `v[0]`, with a task in `hs`
+that assigns `gs`. #2843 ends the views a task changes at its `spawn` and
+at an `await` that names it. Where the handle is in a list, a field or an
+optional, came out of a function or was assigned, or where the task answers
+over a channel and nothing awaits it, the check has no block to read, and a
+default build read freed memory. The thread rule rejects each of these with
+the checker (E0379, E0380). The decision of 2026-12-25 on the issue: the
+program is stopped while it runs.
+
+**The view holds the pin, not the task.** The decision was written for a
+mark that the task holds from its `spawn` to its end, under which taking or
+reading the view stops the program. That stops programs that are right: a
+worker that lives as long as the program and changes the list under a lock
+or after a message has not ended when its starter takes the next view. So
+the pin of #2963 is put on what the view reads, from where the view is taken
+to where it is last read, and what stops the program is the change: a task
+that frees or moves the bytes, or takes an element out of its place, while
+a view of them is still to be read. Nobody has to know which task it is,
+who holds its handle or whether it has ended, and the view may as well be
+the task's and the change the starter's.
+
+**Which views** (`iron_lir_pin_views_of_tasks`, `lir_optimize.c`, after
+`iron_lir_pin_views_over_calls`): one whose source is a place other threads
+reach (a global, a local a task was given by address, what lies behind a
+handle, a parameter that may name one of these) and that code which may run
+beside the function changes. `ended` holds what the functions of the tasks
+change, and what all functions do, for a view that is taken in a task: the
+globals by name, and the types of what is freed or moved in a place that is
+not the function's own. A change made through a `ViewMut` or a pointer names
+no global, so it counts for every global by its type (`aside`). A program
+that starts no task has the C it had, unless it is linked with a library, or
+gives a function to foreign code or to a native that wants a `threadsafe`
+one (the audio of raylib): any of these may run a function value of the
+program on another thread. A module without `main` is taken for a library
+whose functions any task may run. To pin a view too many costs
+the pin and stops nothing, since the stop is at the release of the very
+bytes, so the answers of this pass are all on that side.
+
+*The payload of a `match` (#3109).* A match reads the bytes of its subject
+into a slot of its own (`__match_scrut`), and an arm views what those bytes
+own, which is the subject's. The source of a view was followed to that slot
+and taken for a local, so a view of a payload was pinned nowhere, and one
+kept past the arm read freed memory when a task replaced the subject. A slot
+that is given what was read out of a place and no copy of what it owns
+(`$copy`) now leads on to that place (`TaskSlots.lent`), as the slot of a
+parameter and of a `for` variable do, and so does the value a hold yields. A
+view that is read in the arm was not at risk: the arm holds its subject
+(#1994), for a change by another thread as well, and it reads the old value
+until the arm ends.
+
+**Where the pin is.** `ViewReads` with `whole` set: from the instruction
+that makes the view, or stores it in its variable, to the last read on every
+way there is, and over the plain steps that follow it, since a String read
+out of the view is the list's until it has been formatted or copied. A
+variable that is given another view takes the new pin before it lets go the
+old one (`iron_view_repin`). Not pinned: a view whose reads all follow in
+its block with no call, `await` or loop between, and the length of a view. A
+variable given to a `var` view parameter that the function only assigns is
+not read by the call (`ViewVarParams`, solved over the functions that call
+each other, from "reads nothing" up). A view that is given to a function is
+pinned until the call returns, as a list given by value is. (Not where only
+a library can start a task, since the program has no `spawn`: there each
+function pins the views it is given itself, up to its own last read, as with
+the pins of #2963, and the caller lets go of its pin at the call
+(`own_params`, `hands`). A function of a library is compiled to do so
+always, because it does not know which program calls it. A parameter that is
+read with no call, wait, release or loop up to its last read takes no pin
+(`task_brief_param`): that is a function that reads a number out of a packet
+or loads one vector. The kernels of the standard library take none at all
+(`IRON_LIR_SKIP=taskpins` in `scripts/regen_protocol_kernels.py`): they read
+a buffer of the runtime, or a view their Iron caller has pinned over the
+call.) A view that a task captured is read until the `await` of that task:
+E0369 lets a task capture one only where the handle is awaited by its name in
+the same block, so the starter holds the pin for it (`task_captured`).
+
+*A value given by value.* A call keeps the String or the buffer of the list
+it is given, not what the elements of the list own: `l[0].bytes()` under a
+by-value `l: [String]` reads a text the caller's list lets go when the
+element is assigned. So a parameter of any type that has parts may name a
+place other threads reach (`task_type_unkept`).
+
+**Short texts.** A String of 23 bytes or less keeps its text in itself, so
+assigning it, or an object it lies in, frees nothing, and the view read the
+bytes of the next value. In a program that pins views, a write of a place
+that may hold a String asks for a pinned view of bytes that starts in it
+(`IRON_VIEW_TEXT_CHECK`), and so does the release of a short String.
+
+**What it does not stop.** The pin is taken after the view is made, and the
+two are not one step: a task that frees the bytes between them, or while a
+view is read at once and not pinned, races with the read as it does with
+`val s = gs`. No program whose tasks are ordered by a message, a lock or an
+`await` has such a moment. The moves in place of #3081 are not checked.
+
+**Correct programs it stops.** Two shapes are known. A view that is given to
+a function counts as read for the whole call: a function that reads it and
+then waits for the task that changes the source stops, and so does one that
+is given a view of what is gone and does not read it. Take the view in the
+function. (In a program without a `spawn` the first of these runs.) A view
+of an inline `[UInt8; N]` in an object that also holds a
+String is taken for a view of a text when the object is assigned (#3081).
+
+**Cost.** Callgrind, release builds: 20,000 calls of a function that takes a
+view of a global list of 64 numbers and gives it to one that sums it,
+2,887,530 instructions before and 5,367,443 with the pin, 124 for each view.
+40,000 Strings and objects with a String assigned in a program that pins a
+view elsewhere: 77,738,203 and 77,898,215, 4 for each.
+
+**In the repository** (on 9198113a, 7,664 `.iron` files under `tests/` and
+`examples/`, a default `check` and `build --emit-c` by both compilers). No
+verdict and no message changes. The C of 65 programs differs: two that start
+a task gain the pin (`conventional/accept/tasks/
+window_taken_after_worker_refills`, `borrow_accept/thread_parallel_for_views`),
+and 63 that had a pin of #2963 gain the question for short texts. Built by
+both compilers and run, all 65 end as they did: no program of the repository
+is stopped.
+
+**Tests.** `tests/integration/view_task_pins/matrix.py`
+(`test_view_task_pins_matrix_1` to `_4`): 18 sources by eight ways the
+handle goes, by a change that ends what the view reads, a change of
+something else, the view read before the change and the view taken after it;
+eleven holders of the view; the ways a pin ends. The order is set by
+channels, never by time. 325 programs under valgrind, 157 of which must
+stop. 276 more view the payload of a `match`, by 19 subjects and four
+holders, read past the arm, in it, and past it after a change in it
+(#3109): 62 must stop. `library.py` beside it (`test_view_task_pins_library`): the task is
+started by a function of a library and runs a function of the program, by 25
+ways the view is held or given (to a function by name, as a value, through an
+interface, as a lambda, one of the library), 50 programs.
 
 ### A change under a pointer to an element reached through a view (#2821)
 
@@ -16110,7 +16370,8 @@ change is not told from its stub (#1770).
 **Left open.** A function value of an origin the code does not show
 (`fs[0](rows[0])`, one kept in a `var`, in a global `val`, in a field, or
 returned) shows no hold where the call is written: with the checker it is
-E0377, a default build accepts it (#2963).
+E0377; a default build accepts it and stops at the change, at the pin of
+the view (#2963).
 
 **Tests.** `tests/integration/view_in_lent/matrix.py`: 431 programs, 252
 of a view by a change by a way the value is given, 90 of a `nocopy`

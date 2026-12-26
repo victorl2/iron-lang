@@ -1070,6 +1070,9 @@ struct IronLIR_Module {
     /* Test build (`ironc build --test`): the test names and their functions,
      * in declaration order; the emitted main dispatches to them. */
     bool          test_mode;
+    /* Some function pins a view (`$view_pin`): a write over a short text a
+     * view may read is looked at (IRON_VIEW_TEXT_CHECK). */
+    bool          pins_views;
     const char  **test_names;
     const char  **test_funcs;
     int           test_count;

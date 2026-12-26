@@ -25,10 +25,11 @@ And the function that starts the task holding a view parameter
 task changes, and the clash is the caller's, E0377 on every build; its
 near miss gives a view of a twin.
 
-GAPS: what is left to the thread rule (#3004), a view taken while a task
-may run whose end the check cannot tie to its `spawn`. DEEP: nests and
-chains of tasks whose check must not read a block once for every way to
-reach it.
+UNTIED: a view taken while a task may run whose end the check cannot tie
+to its `spawn`. The thread rule rejects it with the checker, and a default
+build accepts it and pins the view while it is read (#3004): what the
+programs do is `view_task_pins/matrix.py`. DEEP: nests and chains of tasks
+whose check must not read a block once for every way to reach it.
 
 Each cell is a program of its own:
 
@@ -210,12 +211,13 @@ PARAM_ROWS = {
     "global_string": ("View[UInt8]", "gs.bytes()", "gtwin.bytes()", "var gtwin: String = name(7)"),
 }
 
-# What is left to the thread rule (#3004): the view is taken while the task
-# may run, and the task ends at an `await` (or a message) that the view
-# check cannot tie to the `spawn`. A default build accepts each, and the
-# checker rejects it by the thread rule alone. Not run: what the read
-# finds depends on which of the two threads is first.
-GAP_HEAD = """func start() -> Task[Int] {
+# The view is taken while the task may run, and the task ends at an `await`
+# (or a message) that the view check cannot tie to the `spawn`. A default
+# build accepts each and stops the task that changes what a view reads
+# (#3004); the checker rejects it by the thread rule alone. Not run here:
+# which of the two threads is first is not said. `view_task_pins/matrix.py`
+# runs the same handles with the order set by a channel.
+UNTIED_HEAD = """func start() -> Task[Int] {
     val t = spawn("a") { gs = name(6)  return 1 }
     return t.take()
 }
@@ -225,7 +227,7 @@ object Job {
     init() { self.t = start() }
 }
 """
-GAPS = {
+UNTIED = {
     "handle_in_list": ["var hs: [Task[Int]] = []",
                        'val t = spawn("a") { gs = name(6)  return 1 }', "hs.push(t.take())",
                        "val v = gs.bytes()", "val r = await hs.pop()", 'println("{v[0]} {r}")'],
@@ -285,10 +287,10 @@ def check_deep(ironc, work, kind):
 KINDS = ("break", "between", "before", "again")
 
 
-def check_gap(ironc, work, name):
-    path = os.path.join(work, f"gap__{name}.iron")
+def check_untied(ironc, work, name):
+    path = os.path.join(work, f"untied__{name}.iron")
     with open(path, "w") as f:
-        f.write(HEAD + GAP_HEAD + "func main() {\n" + "\n".join("    " + x for x in GAPS[name])
+        f.write(HEAD + UNTIED_HEAD + "func main() {\n" + "\n".join("    " + x for x in UNTIED[name])
                 + "\n}\n")
     failures = []
     for mode in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
@@ -296,10 +298,10 @@ def check_gap(ironc, work, name):
         codes = set(re.findall(r"error\[(E\d+)\]", out))
         shown = " ".join(mode) or "default"
         if not mode and rc != 0:
-            failures.append(f"gap__{name} ({shown}): a known gap (#3004) is closed or the program "
+            failures.append(f"untied__{name} ({shown}): the view check rejects it, or the program "
                             f"is wrong (exit {rc}, {sorted(codes)})\n{out[:1200]}")
         if mode and (rc != 1 or not codes or codes - THREAD_RULE):
-            failures.append(f"gap__{name} ({shown}): not rejected by the thread rule alone "
+            failures.append(f"untied__{name} ({shown}): not rejected by the thread rule alone "
                             f"(exit {rc}, {sorted(codes)})\n{out[:1200]}")
     return failures
 
@@ -454,8 +456,8 @@ def main():
                     continue
                 count[job[2]] += 1
                 failures += found
-        for name in GAPS:
-            failures += check_gap(ironc, work, name)
+        for name in UNTIED:
+            failures += check_untied(ironc, work, name)
         for kind in DEEP:
             failures += check_deep(ironc, work, kind)
     for f in failures:
@@ -465,7 +467,7 @@ def main():
     print(f"view_task_matrix OK ({count['break']} changes made by a task under a view and "
           f"{count['between']} views taken while the task may run rejected in the three modes, "
           f"{count['before'] + count['again']} near misses accepted by a default build and run "
-          f"clean, {len(GAPS)} known gaps, {len(DEEP)} deep nests of tasks checked in time)")
+          f"clean, {len(UNTIED)} awaits the check cannot tie, {len(DEEP)} deep nests of tasks checked in time)")
     return 0
 
 
