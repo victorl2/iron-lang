@@ -3818,7 +3818,8 @@ if(UNIX)
     # lies (a list, an array of fixed size, a bounded vector, a field,
     # self, a var parameter), how the view is reached (returned by a
     # function, a lambda, a method, a function value; taken by a callee or
-    # a lambda of its view parameter; looped over; given on) and how the
+    # a lambda of its view parameter; returned to a lambda that gave its
+    # own view parameter, #2898; looped over; given on) and how the
     # element is changed. A break is E0377 and reads freed memory without
     # the rule; a near miss is accepted and runs clean.
     add_test(NAME test_view_part_matrix

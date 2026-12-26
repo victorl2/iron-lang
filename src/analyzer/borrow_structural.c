@@ -194,7 +194,14 @@ typedef struct {
     struct { uint64_t key; int value; } *seen;    /* stb_ds map */
 } PlaceSet;
 typedef struct { const Iron_Node *key; PlaceSet value; } ElementPlaces;
-typedef struct { struct { const Iron_Node *event, *origin; } key; bool value; } MayChange;
+/* (`part`: asked or told of the view as one of a part of what was taken at
+ * `origin`, Fact.part. One origin is asked about both ways when a function
+ * that returns a view of a part is given the view: the two have different
+ * holds, #2898. A word, so that the key has no padding.) */
+typedef struct {
+    struct { const Iron_Node *event, *origin; uintptr_t part; } key;
+    bool value;
+} MayChange;
 
 static void callee_text(const Iron_Node *d, char *buf, size_t size);
 
@@ -272,7 +279,7 @@ typedef struct {
      * are views of a part (the result of a call): where the element lies
      * has no name (element_parts_add). */
     ViewsLive       *element_parts;
-    MayChange       *may_change;    /* an event and where a view was taken -> view_may_change() */
+    MayChange       *may_change;    /* an event, where a view was taken, of a part -> view_may_change() */
     MayChange       *told_live;     /* the pairs view_is_live() has held */
     MayChange       *told_given;    /* an operand and where a view was taken: view_is_given() */
     bool             elements_placed;  /* element_places holds every pair told so far */
@@ -9424,7 +9431,7 @@ static bool view_may_change(void *ctx, Iron_Node *n, Iron_Node *origin, bool par
      * value. The answer is the same until it names another view on the
      * way to an element (view_element), and a view of a part of such an
      * element may stand for many holds: kept. */
-    MayChange asked = { { n, origin }, false };
+    MayChange asked = { { n, origin, part }, false };
     ptrdiff_t at = hmlen(c->view_elements) ? hmgeti(c->may_change, asked.key) : -1;
     if (at >= 0) return c->may_change[at].value;
     int count;
@@ -9570,7 +9577,7 @@ static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin, bool part, 
     bool made;
     /* Told once for a pair, as long as the flow names no other view on
      * the way to an element (the holds of `origin` are then the same). */
-    MayChange told = { { n, origin }, under };
+    MayChange told = { { n, origin, part }, under };
     if (!part && hmlen(c->view_elements)) {
         /* (told again when it is under a pointer and was not before) */
         ptrdiff_t before = hmgeti(c->told_live, told.key);
@@ -9643,7 +9650,7 @@ static void view_is_given(void *ctx, Iron_Node *n, Iron_Node *operand, Iron_Node
                           bool part) {
     Structural *c = (Structural *)ctx;
     if (!is_call_node(n)) return;
-    MayChange told = { { operand, origin }, true };
+    MayChange told = { { operand, origin, part }, true };
     if (hmlen(c->view_elements)) {
         if (hmgeti(c->told_given, told.key) >= 0) return;
         hmput(c->told_given, told.key, true);

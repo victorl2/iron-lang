@@ -205,4 +205,24 @@ func main() {
     grow_spare()
     println("{mb.len()}")
     either(rows.view())
+    -- #2898: a lambda returns the bytes of an element of its view parameter to a second
+    -- lambda that gave it its own view parameter. Another array is changed under them.
+    val part3 = func(q: View[String]) -> Bytes { return q[0].bytes() }
+    val near3 = func(q2: View[String]) {
+        val b = part3(q2)
+        set_other()
+        println("{b.len()}")
+    }
+    near3(fx.view())
+    -- The bytes are read before the element is given another String and taken again
+    -- after it; the view of the array, which the change does not end, is read after it.
+    val again3 = func(q2: View[String]) {
+        val b = part3(q2)
+        println("{b.len()}")
+        set_fx()
+        println("{q2[1].len()}")
+        val b2 = part3(q2)
+        println("{b2.len()}")
+    }
+    again3(fx.view())
 }

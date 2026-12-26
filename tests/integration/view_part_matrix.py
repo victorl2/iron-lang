@@ -35,6 +35,19 @@ How the view of the part is reached (ROUTES):
     handed        the same function, given beside the view to a function that calls it
     lambdalambda  the same lambda, called by a second lambda that hands its own view
                   parameter on
+    retlambda     a lambda bound to a `val` returns the view of the part to a second
+                  lambda, which gives it its own view parameter, runs the change and
+                  reads the result (#2898: the parameter is then asked about twice at
+                  the change, as the view it is and as a view of a part of it)
+    retrebound    the same, the parameter bound to a `val` first
+    retslice      the same, a slice of the parameter given
+    retinner      the same, the first lambda written inside the second
+    retinplace    the same, the first lambda written and called in place
+    rethanded     the same, the second lambda given beside the view to a function that
+                  calls it
+    retnamed      the same with a function in place of the first lambda, and the second
+                  lambda reads an element of its parameter before the call
+    retfunction   the same with functions in place of both lambdas
     ownlambda     a lambda bound to a `val` that is given nothing takes the view of the
                   part by the name of an array of fixed size or of a bounded vector
                   (of a growable list: E0328, such a lambda may not name what owns
@@ -72,7 +85,7 @@ with the change made by a named function; every way to make the change for
 two elements in a list, an array of fixed size and a `var` parameter), and
 builds those of is_run() without the rule: a break must read freed memory
 under valgrind, a near miss must run clean. `--full` checks the whole
-product (13,440 programs, no runs). Beside the cells,
+product (17,760 programs, no runs). Beside the cells,
 borrow_accept/view_part_near_misses.iron holds near misses the cells do not
 draw (a bounded vector that is added to under a view of a part, a view read
 before the change and taken again after it, a lambda called in a lambda
@@ -205,7 +218,9 @@ var ob = Shelf(3)
 }
 
 ROUTES = ["listfn", "viewfn", "viewval", "lambda", "inplace", "fnparam", "method", "iface",
-          "skip", "callee", "calleelambda", "handed", "lambdalambda", "ownlambda", "loop", "given"]
+          "skip", "callee", "calleelambda", "handed", "lambdalambda", "retlambda", "retrebound", "retslice",
+          "retinner", "retinplace", "rethanded", "retnamed", "retfunction", "ownlambda", "loop",
+          "given"]
 # How the second view is taken through the first (the elements of THROUGH).
 ROUTES2 = ["thruval", "thrucallee", "thrucalleeval", "thrulambda", "thruhanded", "thrufn",
            "thruview", "thruvar", "thrumatch", "thruvarcallee"]
@@ -292,6 +307,37 @@ def program(elem, cont, route, how, what, kind, marker=True):
         body = (f"val f = func(q: View[{et}]) {{\n    val b = {part('q[0]')}\n    {call}\n"
                 f"    {read('b')}\n    }}\n    val k = func(q2: View[{et}]) {{ f(q2) }}\n"
                 f"    k({arg}.view())")
+    elif route in ("retlambda", "retrebound", "retslice", "retinner", "retinplace",
+                   "rethanded", "retnamed", "retfunction"):
+        # A view of a part comes back to a function or a lambda that gave
+        # its own view parameter: that parameter is the origin of two
+        # values, the view it is and a view of a part of it (#2898).
+        ret = f"func(q: View[{et}]) -> {vt} {{ return {part('q[0]')} }}"
+        first = f"val f = {ret}\n    "
+        inner, taken, given = "", "f(q2)", "q2"
+        if route == "retrebound":
+            inner, taken = "val r = q2\n        ", "f(r)"
+        elif route == "retslice":
+            taken = "f(q2.slice(0, 2))"
+        elif route == "retinner":
+            first, inner = "", f"val f = {ret}\n        "
+        elif route == "retinplace":
+            first, taken = "", f"{ret}(q2)"
+        elif route in ("retnamed", "retfunction"):
+            top += f"func part_of(q: View[{et}]) -> {vt} {{ return {part('q[0]')} }}\n"
+            first, taken = "", "part_of(q2)"
+            inner = f"val seen = {part('q2[1]')}\n        {read('seen')}\n        "
+        steps = f"{inner}val b = {taken}\n        {call}\n        {read('b')}"
+        if route == "retfunction":
+            top += f"func keeps(q2: View[{et}]) {{\n        {steps}\n}}\n"
+            body = f"keeps({arg}.view())"
+        else:
+            body = f"{first}val k = func(q2: View[{et}]) {{\n        {steps}\n    }}\n    "
+            if route == "rethanded":
+                top += f"func apply(v: View[{et}], f: func(View[{et}]) -> Void) {{ f(v) }}\n"
+                body += f"apply({arg}.view(), k)"
+            else:
+                body += f"k({arg}.view())"
     elif route == "ownlambda":
         # Nothing is held where the lambda is called: the view is taken in it.
         body = (f"val k = func() {{\n    val b = {part(arg + '[0]')}\n    {call}\n"
@@ -392,7 +438,8 @@ def checked(cell):
 def is_run(cell):
     elem, cont, route, how, what, kind = cell
     return (how == "named" and what == list(ELEMS[elem]["changes"])[0] and
-            (route in ("listfn", "calleelambda", "handed", "lambdalambda", "thruval",
+            (route in ("listfn", "calleelambda", "handed", "lambdalambda", "retlambda",
+                       "rethanded", "thruval",
                        "thrucallee", "thruvar", "thruvarcallee") or (route == "ownlambda" and cont == "fixed")))
 
 
