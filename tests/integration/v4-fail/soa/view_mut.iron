@@ -1,0 +1,18 @@
+-- @expected-error: E0220
+-- A writable view of a list kept in columns wrote into another element
+-- (#2368).
+object P {
+    var x: Int
+    var y: Float
+    init(x: Int) {
+        self.x = x
+        self.y = 0.5
+    }
+}
+func main() {
+    var pts: [P, layout: soa] = []
+    for i in range(5) { pts.push(P(i)) }
+    var v = pts.view_mut()
+    v[1].x = 9
+    println("{pts[1].x}")
+}

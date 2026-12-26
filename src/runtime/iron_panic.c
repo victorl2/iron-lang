@@ -776,6 +776,35 @@ void iron_panic_fill_count(const char *site_file, int site_line, int64_t count) 
     abort();
 }
 
+/* xs.view() or xs.view_mut() of a list made with `layout: soa`, reached
+ * through a place whose type is `[T]` (#2368).
+ * JSON channel:  {"panic":"view_of_columns","site":{...}}
+ * Text channel:  iron: view of a list kept in columns
+ *                  site: <file>:<line>
+ *                  <what to do instead> */
+void iron_panic_view_of_columns(const char *site_file, int site_line) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("view of a list kept in columns", site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"view_of_columns\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fputs("}\n", stderr);
+    } else {
+        fputs("iron: view of a list kept in columns\n", stderr);
+        fprintf(stderr, "  site: %s:%d\n", sf, site_line);
+        fputs("  the list was made with `layout: soa`, so its elements do not lie one after\n"
+              "  the other; loop over the list itself or index it, or make it without the\n"
+              "  attribute\n", stderr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* f.to_fixed(decimals) with a negative number of decimals: a number
  * cannot have fewer than zero digits after the point (#1820).
  * JSON channel:  {"panic":"to_fixed_negative_decimals","site":{...},"decimals":N}

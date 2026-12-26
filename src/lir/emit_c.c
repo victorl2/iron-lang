@@ -12935,6 +12935,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 const char *c_name = emit_resolve_func_c_name(
                     ctx, fn->value_table[fptr]->func_ref.func_name);
                 if (dbg_list.method) dbg_list.call_at = sb->len;
+                /* A list whose type may be kept in columns: a view of
+                 * its rows is checked, since the value knows its layout
+                 * and the type `[T]` does not (#2368). */
+                if (strcmp(c_name, "iron_t_list_view") == 0 && instr->call.arg_count == 1) {
+                    const Iron_Type *lt = emit_get_value_type(fn, instr->call.args[0]);
+                    while (lt && (lt->kind == IRON_TYPE_PTR || lt->kind == IRON_TYPE_RC))
+                        lt = lt->kind == IRON_TYPE_PTR ? lt->ptr.pointee : lt->rc.inner;
+                    if (emit_list_has_columns(ctx, lt)) c_name = "iron_t_list_rows_view";
+                }
                 iron_strbuf_appendf(sb, "%s(", c_name);
                 emitted_direct = true;
                 /* An intrinsic helper macro that builds a value of the

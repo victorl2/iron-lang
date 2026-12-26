@@ -544,6 +544,14 @@ void Iron_stringbuilder__release(int64_t data);
  * { T *ptr; int64_t len; }. The macros that check a range report the Iron
  * line through IRON_SITE, which generated code defines per statement. */
 #define iron_t_list_view(VT, lp) ((VT){ (lp)->items, (lp)->count })
+/* The same of a list whose element type some list of the program keeps in
+ * columns: a list in columns has no rows for the view to name (#2368). An
+ * empty one has nothing to read either way. */
+#define iron_t_list_rows_view(VT, lp)                                           \
+    __extension__ ({ __typeof__(lp) _l = (lp);                                  \
+       if (__builtin_expect(_l->soa && _l->count > 0, 0))                       \
+           iron_panic_view_of_columns(IRON_SITE);                               \
+       ((VT){ _l->items, _l->count }); })
 #define iron_t_bvec_view(VT, bp) ((VT){ (bp)->data, (int64_t)(bp)->len })
 #define iron_view_len(v)         ((v).len)
 #define iron_view_as_read(v)     (v)

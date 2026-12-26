@@ -1,0 +1,26 @@
+-- @expect-panic: view of a list kept in columns
+-- A writable view of a field declared `[P]` that was given a list in
+-- columns (#2368).
+object P {
+    var x: Int
+    var y: Float
+    init(x: Int) {
+        self.x = x
+        self.y = 0.5
+    }
+}
+object Holder {
+    var pts: [P]
+    init(var pts: [P]) { self.pts = pts.take() }
+    func mark() {
+        var v = self.pts.view_mut()
+        v[1].x = 9
+    }
+}
+func main() {
+    var pts: [P, layout: soa] = []
+    for i in range(5) { pts.push(P(i)) }
+    var h = Holder(pts)
+    h.mark()
+    println("unreachable")
+}

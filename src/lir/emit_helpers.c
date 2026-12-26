@@ -5869,10 +5869,7 @@ static void prescan_soa_type(EmitCtx *ctx, Iron_Type *t, int depth) {
     if (!t || depth > 32) return;
     if (t->kind == IRON_TYPE_ARRAY) {
         Iron_Type *e = t->array.elem;
-        if (t->array.layout_hint == 1 && t->array.size < 0 &&
-            !t->array.is_bounded && e && e->kind == IRON_TYPE_OBJECT &&
-            e->object.decl && !ir_is_runtime_provided_type(e->object.decl->name) &&
-            !emit_type_is_container_elem(e)) {
+        if (iron_type_list_in_columns(t)) {
             shput(ctx->soa_object_types,
                   emit_mangle_name(e->object.decl->name, ctx->arena), true);
         }
