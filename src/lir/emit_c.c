@@ -4586,8 +4586,10 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
             iron_strbuf_appendf(sb, "IRON_MATCH_REVERSED(_bv->data, (size_t)_bv->len, sizeof(%s));\n", elem_c);
             emit_indent(sb, ind + 1);
         }
+        /* `len` is unsigned: without the cast an empty vector had its last
+         * index at 4294967295 (#3016). */
         iron_strbuf_appendf(sb,
-            "for (int64_t _i = 0, _j = _bv->len - 1; _i < _j; _i++, _j--) { "
+            "for (int64_t _i = 0, _j = (int64_t)_bv->len - 1; _i < _j; _i++, _j--) { "
             "%s _t = _bv->data[_i]; _bv->data[_i] = _bv->data[_j]; _bv->data[_j] = _t; }\n",
             elem_c);
     } else if (strcmp(m, "sort") == 0) {
