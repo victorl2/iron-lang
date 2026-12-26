@@ -24,6 +24,7 @@
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_summary.h"
+#include "hir/stdlib_origin.h"
 #include "analyzer/intrinsics.h"
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
@@ -2843,8 +2844,8 @@ static bool read_outs(ViewCtx *ctx, const Iron_Node *decl) {
  * parameters, read from its body: the body is run as check_function()
  * runs it, and each assignment to such a parameter and each call that is
  * given one says what its value is rooted at. `*known` is false when the
- * body cannot be read this way: there is none (an extern function) or it
- * is a generic template; the call then goes by the types
+ * body cannot be read this way: there is none (an extern function, one of
+ * a library stub) or it is a generic template; the call then goes by the types
  * (var_arguments), as a call through an interface does. */
 static OutPair *callee_outs(ViewCtx *ctx, const Iron_Node *decl, bool *known) {
     *known = false;
@@ -2862,7 +2863,9 @@ static OutPair *callee_outs(ViewCtx *ctx, const Iron_Node *decl, bool *known) {
     } else {
         return NULL;
     }
-    if (!body) return NULL;
+    /* (The declaration of a library's function in its stub has a block with
+     * nothing in it, which is not its body.) */
+    if (!body || iron_origin_is_library_stub(decl->span.filename)) return NULL;
     for (int i = 0; i < pcount; i++) {
         const Iron_Param *p = (const Iron_Param *)params[i];
         if (!p || p->kind != IRON_NODE_PARAM || !p->resolved_type ||
