@@ -10133,6 +10133,12 @@ elements are, and the note follows them:
   with it, and follows a list that grows. While a call is guarded in it the
   block is pinned as the lists of an operand are (`pin_grows`): it may grow,
   and is not cleared or freed.
+- A list kept in columns moves each member of a row on its own, and frees
+  its block when it grows. Its operations carry the note along
+  (`iron_lent_track_moved`, `iron_lent_track_home`, `_left` in
+  `emit_object_soa_impl`) and ask `IRON_LIST_COLUMNS_CHECK`, which leaves
+  the note where `IRON_LIST_PIN_CHECK` ends it. Under a call that is lent
+  something in a row such a list stops as before.
 - A stage over an array (`lower_list_stage_loop`) loops over bytes of its
   own, and had its record there. It notes the array itself and gives its
   loop the note (`stage_track`).
@@ -10150,7 +10156,7 @@ Fixtures: `operand_kept/changed_array_*`,
 `changed_optional_element_loop_variable`,
 `borrow_accept/for_array_lent_nocopy_near_misses.iron`, `test_track_*` in
 `tests/unit/test_runtime_match_hold.c`, and
-`tests/integration/for_round/lent_nocopy_matrix.py` (2,940 programs: how
+`tests/integration/for_round/lent_nocopy_matrix.py` (3,048 programs: how
 the object lies in what is lent, by what is looped over and where that is,
 what the round did to the array before the call and what is changed under
 it; the suite runs every 41st).

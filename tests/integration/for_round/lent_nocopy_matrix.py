@@ -32,7 +32,8 @@ otherwise.
   cont    a growable list (as the measure: only with `none`), an array of
           fixed size, a bounded vector
   loc     where it is: a field of a global (`global`), of `self`, behind a
-          `shared` handle, in an element of a growable list (`elem`), a
+          `shared` handle, in an element of a growable list (`elem`) or of
+          one kept in columns (`column`, for three kinds), a
           `var` parameter, in the variable of a loop over a list
           (`inlist`) or over an array (`inarray`)
   before  what the round does before the call: nothing, `reverse()`, an
@@ -209,7 +210,7 @@ KINDS['eachpart'] = KINDS['part']
 OPTIONAL = ('optel', 'optpart')
 STAGES = ('each', 'eachpart')
 CONTS = ('list', 'array', 'bvec')
-LOCS = ('global', 'self', 'shared', 'elem', 'param', 'inlist', 'inarray')
+LOCS = ('global', 'self', 'shared', 'elem', 'column', 'param', 'inlist', 'inarray')
 BEFORES = ('none', 'reverse', 'insert', 'remove', 'grow', 'replace', 'object')
 TARGETS = ('own', 'other', 'new', 'release')
 
@@ -220,7 +221,7 @@ def program(kind, cont, loc, before, target):
     ty = ety + '?' if optel else ety
     cty = {'list': f'[{ty}]', 'array': f'[{ty}; 2]', 'bvec': f'[{ty}; <= 4]'}[cont]
     # where main finds the array, and where the loop does
-    there = {'shared': 'g.inner.xs', 'elem': 'gs[0].xs', 'inlist': 'gs[0].xs',
+    there = {'shared': 'g.inner.xs', 'elem': 'gs[0].xs', 'column': 'gs[0].xs', 'inlist': 'gs[0].xs',
              'inarray': 'g.boxes[0].xs'}.get(loc, 'g.xs')
     here = {'self': 'self.xs', 'param': 'xs', 'inlist': 'o.xs', 'inarray': 'o.xs'}.get(loc, there)
     conn = NUMBER if kind == 'number' else CONN + ('    drop { drops = drops + 1 }\n' if kind == 'drop' else '') + '}\n'
@@ -300,7 +301,7 @@ object G {{
 {loop if loc == 'self' else ''}    }}
 }}
 var g = G()
-var gs: [Holder] = [Holder(0), Holder(20)]
+var gs: [Holder{', layout: soa' if loc == 'column' else ''}] = [Holder(0), Holder(20)]
 {helpers}func use(p: {pty}, f: func() -> Void) -> String {{
     f()
     return {rd}
@@ -318,6 +319,8 @@ def expected(kind, cont, loc, before, target):
         return 'guarded'        # the round keeps an object with a `drop` block (#2398)
     if kind == 'drop' and before == 'remove' and loc in ('inlist', 'inarray'):
         return 'removed'        # and here it does not let it leave the vector
+    if kind in STAGES and loc == 'column' and before == 'grow':
+        return 'pin'            # nor does a list in columns grow while its row is lent
     if kind in STAGES and before == 'remove':
         return 'removed'        # nothing leaves the vector under a stage (#2390)
     if kind in STAGES and before in ('replace', 'object'):
@@ -336,7 +339,9 @@ def combos():
             continue        # the loop pins the list
         if before in ('insert', 'remove') and cont != 'bvec':
             continue
-        if before == 'grow' and loc != 'elem':
+        if loc == 'column' and kind not in ('direct', 'part', 'eachpart'):
+            continue
+        if before == 'grow' and loc not in ('elem', 'column'):
             continue
         if before == 'object' and (KINDS[kind][7] is None):
             continue

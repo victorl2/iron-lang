@@ -135,6 +135,7 @@ void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
 void     iron_sb_pinned_panic(void);              /* a builder in the element of a for loop (#2539) */
 bool     iron_list_is_pinned(const void *buf);
+bool     iron_list_is_held(const void *buf);
 /* The keeps of the views a round of a `for` loop made of parts of its
  * variable (#2505). The variable of a loop over interface values is read
  * where its element lies once a method has changed the element (#2218,
@@ -312,6 +313,16 @@ void     iron_opt_pinned_panic(void);
         const void *_pc = (const void *)(p);                                        \
         if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
             iron_list_is_pinned(_pc))                                               \
+            iron_list_pinned_panic(_pc);                                            \
+    } while (0)
+/* The same for an operation on a list kept in columns (`layout: soa`) that
+ * moves elements in their columns: what notes where an element is goes on
+ * (iron_lent_track_moved, #3042), where the check above ends it. */
+#define IRON_LIST_COLUMNS_CHECK(p)                                                  \
+    do {                                                                            \
+        const void *_pc = (const void *)(p);                                        \
+        if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
+            iron_list_is_held(_pc))                                                 \
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
 /* An operation that ends every element of a list, a map or a set (clear,
@@ -815,6 +826,22 @@ void   iron_lent_track_part(const void *span, const void *addr, size_t size, siz
 void   iron_lent_track_next(const void *span, size_t index, const void *key);
 void   iron_lent_guard_to_round(const void *key, const void *var, size_t size, const void *round);
 void   iron_lent_home_gone(const void *home);
+/* A list kept in columns moves the `size` bytes at `from` in one of them to
+ * `to`, or hands them out (`to` is NULL): the notes follow, or end. Its
+ * block at `from` is replaced by the one at `to` (iron_lent_track_home).
+ * Nothing else is in force there: such a list stops as under any pin. */
+void   iron_lent_track_moved(const void *from, const void *to, size_t size);
+void   iron_lent_track_home(const void *from, const void *to);
+#define IRON_LENT_TRACK_MOVED(from, to, size)                                       \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_track_moved((const void *)(from), (const void *)(to), (size_t)(size)); \
+    } while (0)
+#define IRON_LENT_TRACK_HOME(from, to)                                              \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_track_home((const void *)(from), (const void *)(to));         \
+    } while (0)
 #define IRON_LENT_HOME_GONE(home)                                                   \
     do {                                                                            \
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \

@@ -1269,6 +1269,35 @@ void test_track_ends_with_its_block(void) {
     free(buf);
 }
 
+/* A list kept in columns moves its members one by one into another block,
+ * and an element leaves it: the notes follow, and nothing stops. */
+void test_track_follows_the_columns_of_a_list(void) {
+    Val *a = malloc(3 * sizeof(Val)), *b = malloc(3 * sizeof(Val)), var = { 2, 2 };
+    memset(a, 0, 3 * sizeof(Val));
+    int span = 0, round = 0, call = 0;
+    iron_lent_track_span(&span, &a[1], sizeof(Val), 1, a);
+    iron_lent_track_next(&span, 0, &round);
+    TEST_ASSERT_FALSE(iron_list_is_held(a));
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+    IRON_LENT_TRACK_MOVED(a, b, 3 * sizeof(Val));
+    IRON_LENT_TRACK_HOME(a, b);
+    IRON_LENT_HOME_GONE(a);
+    free(a);
+    IRON_LENT_TRACK_MOVED(&b[0], NULL, sizeof(Val));            /* remove(0) */
+    IRON_LENT_TRACK_MOVED(&b[1], &b[0], 2 * sizeof(Val));
+    iron_lent_guard_object(&call, &var, sizeof var);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_TRUE(lent_at(&b[0]));
+    TEST_ASSERT_TRUE(iron_list_is_held(b));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_TRACK_MOVED(&b[0], NULL, sizeof(Val));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&span);
+    free(b);
+}
+
 void test_span_guard_out_of_order_and_empty(void) {
     Val buf[4] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 } };
     int span = 0, round = 0;
@@ -1393,6 +1422,7 @@ int main(void) {
     RUN_TEST(test_track_ends_with_what_is_replaced);
     RUN_TEST(test_track_of_an_array_in_an_outer_variable);
     RUN_TEST(test_track_ends_with_its_block);
+    RUN_TEST(test_track_follows_the_columns_of_a_list);
     RUN_TEST(test_span_guard_out_of_order_and_empty);
     RUN_TEST(test_span_guard_lets_go_what_the_loop_holds);
     RUN_TEST(test_many_holds);
