@@ -579,6 +579,50 @@ void emit_split_ensure_lent_ranges(EmitCtx *ctx, const Iron_Type *list_type) {
     iron_strbuf_free(&fn);
 }
 
+const char *emit_split_ensure_group_order(EmitCtx *ctx, const Iron_Type *list_type) {
+    if (!list_type || list_type->kind != IRON_TYPE_ARRAY || !list_type->array.elem ||
+        list_type->array.elem->kind != IRON_TYPE_INTERFACE || !list_type->array.elem->interface.decl)
+        return NULL;
+    Iron_IfaceEntry *entry = ctx->iface_reg
+        ? iron_iface_lookup(ctx->iface_reg, list_type->array.elem->interface.decl->name) : NULL;
+    if (!entry) return NULL;
+    const char *sl = emit_type_to_c((Iron_Type *)list_type, ctx);
+    Iron_StrBuf key = iron_strbuf_create(96);
+    iron_strbuf_appendf(&key, "%s_group_order", sl);
+    const char *name = iron_arena_strdup(ctx->arena, iron_strbuf_get(&key), key.len);
+    iron_strbuf_free(&key);
+    if (!name) iron_oom_abort("emit_split.c:emit_split_ensure_group_order");
+    if (shgeti(ctx->mono_registry, name) >= 0) return name;
+    shput(ctx->mono_registry, name, true);
+    emit_split_note_order_use(ctx, emit_mangle_name(entry->iface_decl->name, ctx->arena));
+    iron_strbuf_appendf(&ctx->prototypes, "static Iron_List_int64_t %s(%s _sl);\n", name, sl);
+    /* First how many elements each implementor has, by the entries of the
+     * order: the counts of a list value taken before an element was given
+     * another implementor do not show it (#2970). */
+    Iron_StrBuf at = iron_strbuf_create(128);
+    int slots = 1;
+    for (int j = 0; j < entry->impl_count; j++)
+        if (entry->impls[j].is_alive && entry->impls[j].tag >= slots) slots = entry->impls[j].tag + 1;
+    for (int j = 0; j < entry->impl_count; j++)
+        if (entry->impls[j].is_alive)
+            iron_strbuf_appendf(&at, "    _n = _at[%d]; _at[%d] = _next; _next += _n;\n",
+                                entry->impls[j].tag, entry->impls[j].tag);
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static Iron_List_int64_t %s(%s _sl) {\n"
+        "    int64_t _at[%d] = {0};\n"
+        "    int64_t _n, _next = 0;\n"
+        "    Iron_List_int64_t _l = Iron_List_int64_t_create_with_capacity(_sl._order_count);\n"
+        "    for (int64_t _e = 0; _e < _sl._order_count; _e++) _at[_sl._order[_e].tag]++;\n"
+        "%s"
+        "    for (int64_t _e = 0; _e < _sl._order_count; _e++) _l.items[_at[_sl._order[_e].tag]++] = _e;\n"
+        "    _l.count = _sl._order_count;\n"
+        "    return _l;\n"
+        "}\n",
+        name, sl, slots, iron_strbuf_get(&at));
+    iron_strbuf_free(&at);
+    return name;
+}
+
 /* The site an edit helper's bounds panic reports: the helper's name with
  * line 0, like the runtime's list bodies, so the panic names the Iron line
  * of the call (recorded by iron_list_call_site before every call, #418)
