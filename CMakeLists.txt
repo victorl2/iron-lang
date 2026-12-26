@@ -5816,6 +5816,17 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_value_pins_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1200
             PASS_REGULAR_EXPRESSION "0 failed|SKIPPED")
+        # The same pin in a function with two parameters that are one place
+        # only when the program runs (#3001): what the view is of and what
+        # changes it, by how the two become one place, by whether they are.
+        # One program in five here; the whole matrix, and --release, when
+        # the pin of a view changes.
+        add_test(NAME test_view_param_pins_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_param_pins/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_param_pins_matrix -j 4 --stride 5)
+        set_tests_properties(test_view_param_pins_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1200
+            PASS_REGULAR_EXPRESSION "view_param_pins_matrix (OK|SKIPPED)")
         # A view read after a function of a library changed what it is of: the
         # verdict against the library's stub is that with its source (#2966).
         add_test(NAME test_view_in_lent_stub

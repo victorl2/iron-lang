@@ -10537,7 +10537,9 @@ void iron_lir_prune_view_keeps(IronLIR_Module *module) {
  *     such a function calls it), every
  *     instruction that may change a place that is not its own: the caller
  *     that gives it a view, or the value it takes a view in, does not name
- *     it, so nobody was told of the clash.
+ *     it, so nobody was told of the clash;
+ *   - the same in a function with two parameters that may be one place
+ *     (view_pin_params_overlap, #3001).
  * None of them where the callee changes no place but its own
  * (shared_change.h). A view held across anything else is not pinned: its
  * change is shown to the checker. */
@@ -10672,6 +10674,116 @@ static ViewPinFuncs *view_pin_functions(IronLIR_Module *module, IronLIR_SharedCh
     return funcs;
 }
 
+/* ── Two parameters that may be one place (#3001) ──
+ * `func run(var a: Crate, var b: Crate)` takes a view of a part of `a` and
+ * changes the same part of `b`. The call that writes one place twice is an
+ * error of every build; one that gives two places which are one when the
+ * program runs (`run(cs[i], cs[j])`, two handles to one object) is not, and
+ * the function cannot tell. So it is treated as one that a function value
+ * may run: a view is pinned over whatever may change a place that is not
+ * the function's own. Only where a parameter that can be changed through
+ * may be, hold or lie in another one, by their types. */
+#define VP_TYPES 16   /* objects being looked at; past them the answer is yes */
+
+/* Is a value of type `part`, or for a view of one of its elements, stored
+ * in or reached from a value of type `t`? */
+static bool view_pin_type_has(const Iron_Type *t, const Iron_Type *part,
+                              const Iron_ObjectDecl **open, int depth) {
+    if (!t) return true;
+    if (iron_type_equals(t, part)) return true;
+    switch ((int)t->kind) {
+    case IRON_TYPE_NULLABLE:
+        return view_pin_type_has(t->nullable.inner, part, open, depth);
+    case IRON_TYPE_PTR:
+        return view_pin_type_has(t->ptr.pointee, part, open, depth);
+    case IRON_TYPE_RC:
+        return view_pin_type_has(t->rc.inner, part, open, depth);
+    case IRON_TYPE_VIEW:
+        return view_pin_type_has(t->view.elem, part, open, depth);
+    case IRON_TYPE_ARRAY:
+        return view_pin_type_has(t->array.elem, part, open, depth);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!t->tuple.elem_types || view_pin_type_has(t->tuple.elem_types[i], part, open, depth))
+                return true;
+        return false;
+    case IRON_TYPE_ENUM:
+        return !t->enu.decl || t->enu.decl->has_payloads;
+    case IRON_TYPE_INTERFACE:
+        return true;
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!od || od->extends_name || depth >= VP_TYPES) return true;
+        if ((t->object.elem && view_pin_type_has(t->object.elem, part, open, depth)) ||
+            (t->object.elem2 && view_pin_type_has(t->object.elem2, part, open, depth)))
+            return true;
+        for (int i = 0; i < depth; i++)
+            if (open[i] == od) return false;
+        open[depth] = od;
+        for (int i = 0; i < od->field_count; i++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[i];
+            const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached)
+                                    : NULL;
+            if (view_pin_type_has(ft, part, open, depth + 1)) return true;
+        }
+        return false;
+    }
+    default:
+        return false;
+    }
+}
+
+/* The type of what is at the place a parameter is given: behind the
+ * address, the handle, the optional. */
+static const Iron_Type *view_pin_place_type(const Iron_Type *t) {
+    for (int i = 0; t && i < 4; i++) {
+        if (t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+        else if (t->kind == IRON_TYPE_RC) t = t->rc.inner;
+        else if (t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        else break;
+    }
+    return t;
+}
+
+static bool view_pin_params_overlap(IronLIR_Func *fn) {
+    const Iron_ObjectDecl *open[VP_TYPES];
+    for (int i = 0; i < fn->param_count; i++) {
+        const Iron_Type *given = fn->params[i].type;
+        const Iron_Type *seen = given && given->kind == IRON_TYPE_NULLABLE ? given->nullable.inner
+                                                                           : given;
+        /* What the function may change its caller's places through. */
+        bool changes = (fn->param_is_var && fn->param_is_var[i]) ||
+                       (seen && (seen->kind == IRON_TYPE_RC ||
+                                 (seen->kind == IRON_TYPE_PTR && !(i == 0 && fn->is_readonly))));
+        const Iron_Type *b = view_pin_place_type(given);
+        if (!changes || (b && (iron_type_is_numeric(b) || b->kind == IRON_TYPE_BOOL))) continue;
+        for (int k = 0; k < fn->param_count; k++) {
+            if (k == i) continue;
+            const Iron_Type *a = view_pin_place_type(fn->params[k].type);
+            if (a && a->kind == IRON_TYPE_VIEW) {
+                /* (The bytes of a String, or numbers of a list: any place
+                 * that may hold one.) */
+                const Iron_Type *e = a->view.elem;
+                if (!e || iron_type_is_numeric(e) || view_pin_type_has(b, e, open, 0)) return true;
+                continue;
+            }
+            if (a && (iron_type_is_numeric(a) || a->kind == IRON_TYPE_BOOL)) continue;
+            if (!a || !b || view_pin_type_has(a, b, open, 0) || view_pin_type_has(b, a, open, 0))
+                return true;
+        }
+    }
+    return false;
+}
+
+/* The end of a value the function holds itself. It may have come out of the
+ * place the view is of: what an element had before `xs[i] = v` gave it
+ * another, what `pop()` or `take()` moved into a local. */
+static bool view_pin_drops(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL) return in->kind == IRON_LIR_RC_RELEASE;
+    const char *name = call_callee_name(fn, in);
+    return name && strcmp(name, "$drop") == 0;
+}
+
 /* Whether a view that is read after `in` is pinned while `in` runs. */
 static bool view_pin_wanted(IronLIR_Module *module, ViewPinFuncs *funcs,
                             IronLIR_SharedChangeEntry *shared, IronLIR_Func *fn, bool by_value,
@@ -10692,7 +10804,8 @@ static bool view_pin_wanted(IronLIR_Module *module, ViewPinFuncs *funcs,
     case IRON_LIR_SET_INDEX:
     case IRON_LIR_PTR_STORE:
     case IRON_LIR_RC_RELEASE:
-        return by_value && iron_lir_instr_changes_shared(module, fn, in, shared, true);
+        return by_value &&
+               (view_pin_drops(fn, in) || iron_lir_instr_changes_shared(module, fn, in, shared, true));
     default:
         return false;
     }
@@ -10876,7 +10989,7 @@ void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
         }
         if (!shared) shared = iron_lir_shared_change_compute(module);
         if (!funcs) funcs = view_pin_functions(module, shared);
-        bool by_value = (shget(funcs, fn->name) & VP_VALUE) != 0;
+        bool by_value = (shget(funcs, fn->name) & VP_VALUE) != 0 || view_pin_params_overlap(fn);
         /* The instructions a view is pinned over, each with the views that
          * are read after it. */
         struct { IronLIR_Instr *key; uint64_t *value; } *over = NULL;

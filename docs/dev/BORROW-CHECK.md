@@ -15866,6 +15866,39 @@ is not a view read after the call: the operand has none of the keep it has
 by the name of its list. That is #2998. The same for a pointer to such an
 element that is kept (`view_element_pointer_kept_*`).
 
+### Two parameters that are one place when the program runs (#3001)
+
+`func run(var a: Crate, var b: Crate) { val v = a.hs.view()  b.more()
+println(v[1].note) }`, called as `run(cs[i], cs[j])`. When `i == j` the view
+is read after its list has grown; when they differ the program is right, so
+an error of every build would refuse programs that run. A plain check
+accepted it and a default build read freed memory.
+
+The function cannot tell which call it runs for, as a function behind a
+function value cannot (above), and gets the same pin:
+`iron_lir_pin_views_over_calls` pins each view that is read later over every
+instruction that may change a place that is not the function's own, when
+`view_pin_params_overlap()` says two of its parameters may be one place. One
+of the two is a parameter the function changes its caller's place through (a
+`var` parameter, a receiver of a method that is not `readonly`, a handle),
+and by their types the place of one may be, hold or lie in that of the other
+(`view_pin_type_has`: fields, elements, optionals, handles, type arguments;
+an enum with payloads and an interface value may hold anything). A view
+parameter counts as what its elements lie in. Two numbers are no such pair:
+giving a number another value frees nothing.
+
+The end of a value the function holds itself is one of those instructions
+(`view_pin_drops`): the element that `xs[i] = v` replaced, and what `pop()`
+or `take()` moved into a local, came out of the place the view may be of and
+are freed as locals. That holds for the functions a function value may run
+as well.
+
+A stop is exact, as for any pin: it is made where what the view reads is
+freed, moves or leaves its place, so two places that differ never stop.
+
+`tests/integration/view_param_pins/matrix.py`: 24 changes by seven routes by
+whether the two are one place, 336 programs, each under valgrind.
+
 ### A change under a pointer to an element reached through a view (#2821)
 
 `two(v[0], grow(ys))` with `val v = ys.view()` and `func two(p: *Holder,
