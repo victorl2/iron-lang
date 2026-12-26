@@ -147,6 +147,27 @@ bool     iron_list_is_pinned(const void *buf);
 void     iron_view_keep_string(int64_t *head, const void *string);
 void     iron_view_keep_list(int64_t *head, const void *buf);
 void     iron_view_keeps_end(int64_t *head);
+/* The pin of a view that is read after a call which may run a function
+ * value (#2963, pin_views_over_calls in lir_optimize.c). A view is a
+ * pointer and a length: which list, String or builder it reads is not
+ * known where it is used, and it may start in the middle of the buffer (a
+ * slice). So the pin is of the address the view starts at. While the call
+ * runs, what releases or moves the block that address lies in stops the
+ * program (IRON_VIEW_FREE_CHECK, asked where the runtime gives a block back
+ * to the allocator), and so does what a pinned list may not do when the
+ * view starts where the list does. `slot` holds the address until
+ * iron_view_unpin, 0 for a view that reads nothing. */
+extern _Atomic uint64_t iron_view_pin_count;
+void     iron_view_pin(int64_t *slot, const void *ptr, int64_t len);
+void     iron_view_unpin(int64_t *slot);
+bool     iron_view_is_pinned(const void *buf);    /* a pinned view starts at `buf` */
+void     iron_view_free_check(const void *block); /* `block`: what malloc returned */
+void     iron_view_pinned_panic(void);
+#define IRON_VIEW_FREE_CHECK(block)                                                 \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_free_check(block);                                            \
+    } while (0)
 /* The pin of a list while one of its elements, or an interface value in
  * one, is lent by value to an operation (#2310, iron_heap_track.c): the
  * list may grow and other elements may be inserted and removed, and the
@@ -155,6 +176,7 @@ void     iron_list_grow_pin(const void *buf);
 void     iron_list_grow_unpin(const void *addr);
 bool     iron_list_is_grow_pinned(const void *buf);
 bool     iron_list_is_pinned_hard(const void *buf);
+bool     iron_builder_is_pinned(const void *buf);   /* by the round of a loop (#2539) */
 bool     iron_list_grow_begin(const void *p);
 void     iron_list_grow_end(const void *p, const void *q);
 void     iron_list_handout_slow(const void *buf, const void *place, size_t size, const char *op);
