@@ -4787,11 +4787,6 @@ static IronLIR_Instr *gencheck_new(IronLIR_Func *fn, IronLIR_Instr *at,
     gc->type                = NULL;
     gc->id                  = IRON_LIR_VALUE_INVALID;
     gc->span                = at->span;
-    /* The store of an inlined call's argument has no position of its own:
-     * the stop names the read of the handle, which is the call. */
-    if (!gc->span.filename && ptr != IRON_LIR_VALUE_INVALID &&
-        (ptrdiff_t)ptr < arrlen(fn->value_table) && fn->value_table[ptr])
-        gc->span = fn->value_table[ptr]->span;
     gc->gencheck.ptr        = ptr;
     gc->gencheck.root_alloc = canonicalize_root(fn, ptr);
     gc->gencheck.gen_source = gen;
@@ -6808,6 +6803,12 @@ static void inline_call_site(IronLIR_Func *fn,
             IronLIR_Instr *cloned = ARENA_ALLOC(fn->arena, IronLIR_Instr);
             if (!cloned) iron_oom_abort("lir_optimize.c:inline_call_site cloned_instr");
             memcpy(cloned, src, sizeof(*src));
+            /* The store of a parameter has no position of its own: here it is
+             * the argument of this call, and the check of a heap cell given
+             * to it names the call (#2978). */
+            if (src->kind == IRON_LIR_STORE && !src->span.filename &&
+                hmgeti(id_remap, src->store.value) >= 0)
+                cloned->span = call_instr->span;
 
             /* Deep-copy stb_ds arrays owned by the instruction */
             if (src->kind == IRON_LIR_CALL && src->call.arg_count > 0 && src->call.args) {

@@ -30,7 +30,7 @@ of a heap interface value do not build yet (#2393, #2939): the matrix has
 the rows that do.
 Usage: heap_cell_matrix.py IRONC [--jobs N]
 """
-import argparse, concurrent.futures, os, resource, shutil, subprocess, sys, tempfile
+import argparse, concurrent.futures, os, re, resource, shutil, subprocess, sys, tempfile
 
 LONG = '"a string long enough to live on the heap, certainly"'
 DECLS = '''interface Shape {
@@ -174,6 +174,7 @@ FLOW = {
                '    println("{k.len()}")', STALE_ARENA, '1\n'),
     'argument': ('val a = Arena(4096)\n    var k = heap(in: a) [1]\n    val f = func() -> Int {\n        a.reset()\n'
                  '        return 7\n    }\n    k.push(f())', STALE_ARENA, ''),
+    'inlined': ('val k = heap Num(1)\n    free k\n    println("{by_value(k)}")', STALE, ''),
     'returned': ('val a = Arena(4096)\n    println("{made_in(a, false).area()}")\n    println("{made_in(a, true).area()}")',
                  STALE_ARENA, '5\n'),
     'deferred': (f'val k = heap Tag([{LONG}], "one")\n    defer free k\n    free k\n    println("body")',
@@ -216,6 +217,14 @@ def cells():
     return out
 
 
+def names_line(work, err, text):
+    """Whether the site of the stop in `err` is a line that holds `text`."""
+    m = re.search(r'site: (.*):(\d+)$', err, re.M)
+    if not m: return False
+    with open(os.path.join(work, m.group(1))) as f:
+        return text in f.read().split('\n')[int(m.group(2)) - 1]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('ironc')
@@ -250,7 +259,7 @@ def main():
             return flavor, None if os.path.exists(out) else r.stdout + r.stderr
 
         def run(job):
-            flavor, p, (name, _, stop, printed) = job
+            flavor, p, (name, body, stop, printed) = job
             tool = ['valgrind', '-q'] if flavor == 'default' else []
             r = subprocess.run([*tool, os.path.join(work, f'{flavor}{p}'), name],
                                capture_output=True, text=True, errors='replace', timeout=300)
@@ -263,6 +272,8 @@ def main():
                 why = f'no stop "{stop.strip()}"'
             elif '<unknown>' in r.stderr:
                 why = 'the stop does not name its place'
+            elif 'by_value(k)' in body and stop is not None and not names_line(work, r.stderr, 'by_value(k)'):
+                why = 'the stop names another line than the call'
             elif printed is not None and r.stdout != printed:
                 why = f'printed {r.stdout!r}, expected {printed!r}'
             return why and f'{flavor} {name}: {why}\n{r.stderr[:600]}'
