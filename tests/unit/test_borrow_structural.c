@@ -1405,6 +1405,26 @@ void test_function_given_by_name_changes_behind_its_handle_parameter(void) {
               "`vgb.items` while `vhold` holds a view of it");
 }
 
+/* What the holder runs changes behind a handle without a name (#2909): some
+ * object of the type, which the view may be of. */
+void test_change_behind_a_handle_without_a_name_given_to_a_holder(void) {
+#define GIVES                                                                 \
+    BEHIND "object VDesk {\n    val b: shared VBook\n"                         \
+           "    init(b: shared VBook) { self.b = b }\n}\n"                      \
+           "func vholds(g: func() -> Void) { vgb.hold(g) }\n"                  \
+           "func vtop(r: func(func() -> Void) -> Void, d: VDesk) {\n"          \
+           "    r(func() { vtakes(d.b) })\n}\n"                               \
+           "func vsame(r: func(func() -> Void) -> Void, o: shared VBook) {\n"  \
+           "    r(func() { vtakes(o) })\n}\n"
+    expect_b3_always(GIVES "func f() { vtop(vholds, VDesk(vgb)) }\n",
+                     "cannot give `vholds` here: `vtop` gives it this closure, which may add to or remove "
+                     "from `vgb.items` through another `shared` handle, while `vholds` holds a view of it");
+    expect_b3_always(GIVES "func f() { vsame(vholds, vgb) }\n",
+                     "cannot give `vholds` here: `vsame` gives it this closure, which adds to or "
+                     "removes from `vgb.items`, while `vholds` holds a view of it");
+#undef GIVES
+}
+
 void test_view_behind_a_handle_near_misses(void) {
     /* A handle the function made and never gave away; an object that is
      * not `shared`; another list of the object; two handles each bound to
@@ -1508,6 +1528,7 @@ int main(void) {
     RUN_TEST(test_view_read_after_a_callee_changed_its_list);
     RUN_TEST(test_view_behind_a_handle_read_out_of_a_field);
     RUN_TEST(test_function_given_by_name_changes_behind_its_handle_parameter);
+    RUN_TEST(test_change_behind_a_handle_without_a_name_given_to_a_holder);
     RUN_TEST(test_view_behind_a_handle_near_misses);
     RUN_TEST(test_view_behind_a_handle_reached_by_a_loop_a_pattern_or_an_argument);
     return UNITY_END();
