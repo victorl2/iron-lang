@@ -161,6 +161,12 @@
 #       size, by a stage over one, as the variable of a loop over a bounded
 #       vector whose elements moved before the call, and as a narrowed
 #       variable of a loop over a list of optional elements.
+#       changed_array_loop_variable_stored_again,
+#       changed_bounded_vector_loop_variable_stored_again,
+#       changed_optional_array_loop_variable_stored_again,
+#       changed_array_loop_variable_renamed_and_stored_again (#3104): the
+#       element, or what its array lies in, was taken out by value and
+#       stored again before the call.
 #       kept_interface_nocopy_match_subject: an arm of a type match
 #       that changes its subject where it is kept.
 #   operand_kept/stopped_lent_beside_receiver.iron,

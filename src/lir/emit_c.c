@@ -2474,6 +2474,10 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
 
 static void emit_receiver_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                                IronLIR_ValueId vid, IronLIR_BlockId use_block_id) {
+    if (vid != IRON_LIR_VALUE_INVALID && vid == ctx->round_bytes_of) {
+        iron_strbuf_appendf(sb, "((const char *)&_rv + _ro)");   /* (`$lent_guard` of a round) */
+        return;
+    }
     emit_place_addr(sb, fn, ctx, vid, use_block_id, false);
 }
 
@@ -6461,7 +6465,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
  * `self_too` says that `v` itself may be the object (a store to a field
  * of `v`). The receiver of a method is left out: its head has asked, and
  * an init and a `drop` block write a value nothing reads. */
-static bool emit_type_declared_nocopy(const Iron_Type *t) {
+bool emit_type_declared_nocopy(const Iron_Type *t) {
     if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->is_nocopy) return false;
     const char *n = t->object.decl->name;
@@ -6564,6 +6568,27 @@ static bool emit_column_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *i
     return lt && lt->kind == IRON_TYPE_ARRAY && lt->array.size < 0 && !lt->array.is_bounded &&
            emit_list_has_columns(ctx, lt) &&
            get_stack_array_origin(ctx, in->index.array) == IRON_LIR_VALUE_INVALID;
+}
+
+/* The store to the field `old` reads, when `drop`, in the same block,
+ * releases what the store replaces; NULL when there is none. */
+static IronLIR_Instr *emit_store_after_release(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr *drop,
+                                               IronLIR_Instr *old) {
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *b = fn->blocks[bi];
+        if (b->id != ctx->current_block_id) continue;
+        int i = 0;
+        while (i < b->instr_count && b->instrs[i] != drop) i++;
+        for (i++; i < b->instr_count; i++) {
+            IronLIR_Instr *in = b->instrs[i];
+            if (in->kind == IRON_LIR_SET_FIELD)
+                return in->field.field && old->field.field &&
+                       strcmp(in->field.field, old->field.field) == 0 ? in : NULL;
+            if (in->kind == IRON_LIR_CALL) return NULL;
+        }
+        return NULL;
+    }
+    return NULL;
 }
 
 static void emit_nocopy_change_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
@@ -8789,7 +8814,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
 
     case IRON_LIR_SET_FIELD: {
         const char *field_c = emit_c_user_member_path(instr->field.field, ctx->arena);
-        emit_nocopy_change_check(sb, fn, ctx, instr->field.object, true, ind);
+        if (ctx->store_asked == instr) ctx->store_asked = NULL;   /* (asked before the release) */
+        else emit_nocopy_change_check(sb, fn, ctx, instr->field.object, true, ind);
         /* `ps[i].field = v` on a list that may hold columns writes the
          * field's column. */
         if (ctx->soa_object_types) {
@@ -9931,6 +9957,31 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 bool unkept = emit_type_lent_unkept(ctx, gt);
                 if (!unkept && !converted) break;
                 bool recorded = false;
+                /* The variable of a loop over an array of fixed size or a
+                 * bounded vector (#3042): the guard and the records are
+                 * taken on its bytes as the round read them, and go to the
+                 * element below. Not on the slot of the array the loop
+                 * read, which the read of the variable may be written as:
+                 * another element can lie there by now, or none (the
+                 * optional `take()` left, #3104). */
+                IronLIR_ValueId round_var = IRON_LIR_VALUE_INVALID;
+                if (instr->call.arg_count == 3) {
+                    round_var = emit_track_variable(fn, instr->call.args[0], instr->call.args[2]);
+                    emit_indent(sb, ind);
+                    if (round_var == IRON_LIR_VALUE_INVALID) {
+                        iron_strbuf_appendf(sb, "#error \"lent guard of a round without its variable\"\n");
+                        break;
+                    }
+                    const char *rvc = emit_type_to_c(emit_get_value_type(fn, round_var), ctx);
+                    iron_strbuf_appendf(sb, "{ %s _rv = ", rvc);
+                    emit_expr_to_buf(sb, round_var, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, "; const size_t _ro = (size_t)((const char *)");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, " - (const char *)");
+                    emit_receiver_addr(sb, fn, ctx, round_var, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
+                    ctx->round_bytes_of = instr->call.args[0];
+                }
                 /* A place in an element of a list that may be kept in
                  * columns (#2580): each member of the element has its own
                  * address there, in its column, and the columns move as
@@ -9968,6 +10019,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_converted_row_record(sb, fn, ctx, col_el, IRON_LIR_VALUE_INVALID, gt,
                                                   instr->call.args[1], emit_type_lent_single(ctx, gt),
                                                   emit_type_lent_listed(ctx, gt), ind);
+                    if (round_var != IRON_LIR_VALUE_INVALID) {
+                        ctx->round_bytes_of = IRON_LIR_VALUE_INVALID;
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "}\n");
+                    }
                     break;
                 }
                 /* An object of a type some list keeps in columns, reached
@@ -10099,21 +10155,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* The variable of a loop over an array of fixed size or a
                  * bounded vector (#3042): what was taken on its bytes goes
                  * to the element, where the array has it now. */
-                if (instr->call.arg_count == 3) {
-                    IronLIR_ValueId var = emit_track_variable(fn, instr->call.args[0], instr->call.args[2]);
+                if (round_var != IRON_LIR_VALUE_INVALID) {
+                    ctx->round_bytes_of = IRON_LIR_VALUE_INVALID;
                     emit_indent(sb, ind);
-                    if (var == IRON_LIR_VALUE_INVALID) {
-                        iron_strbuf_appendf(sb, "#error \"lent guard of a round without its variable\"\n");
-                        break;
-                    }
                     iron_strbuf_appendf(sb, "iron_lent_guard_to_round((const void *)");
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
-                    iron_strbuf_appendf(sb, ", (const void *)");
-                    emit_receiver_addr(sb, fn, ctx, var, ctx->current_block_id);
-                    iron_strbuf_appendf(sb, ", sizeof(%s), (const void *)",
-                                        emit_type_to_c(emit_get_value_type(fn, var), ctx));
+                    iron_strbuf_appendf(sb, ", (const void *)&_rv, sizeof _rv, (const void *)");
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
-                    iron_strbuf_appendf(sb, ");\n");
+                    iron_strbuf_appendf(sb, "); }\n");
                 }
                 break;
             }
@@ -10556,7 +10605,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 } else {
                     emit_track_home(sb, fn, ctx, av);
                 }
-                iron_strbuf_appendf(sb, "); }\n");
+                iron_strbuf_appendf(sb, ", %s); }\n", emit_lent_objects_fn(ctx, lt->array.elem));
                 break;
             }
             if (gname && strncmp(gname, "$loop_guard", 11) == 0) {
@@ -11463,6 +11512,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 Iron_Type *gt = (gin && gin->kind == IRON_LIR_ALLOCA)
                                 ? gin->alloca.alloc_type
                                 : emit_get_value_type(fn, ga);
+                /* The value an assignment to a field replaces is released
+                 * before the store. The store's question about the object
+                 * the field lies in is asked before both: an object that
+                 * left its array by value is known by its bytes (#3104),
+                 * which the release changes. */
+                if (is_drop && gin && gin->kind == IRON_LIR_GET_FIELD) {
+                    IronLIR_Instr *set = emit_store_after_release(fn, ctx, instr, gin);
+                    if (set) {
+                        emit_nocopy_change_check(sb, fn, ctx, gin->field.object, true, ind);
+                        ctx->store_asked = set;
+                    }
+                }
                 /* An owned list: free it through its runtime _free, which
                  * drops each element. A list the optimizer kept as a C stack
                  * array owns no heap buffer and is skipped. */

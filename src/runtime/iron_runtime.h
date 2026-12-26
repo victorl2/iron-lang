@@ -819,10 +819,25 @@ void   iron_lent_guard_span_next(const void *span, size_t index, const void *key
  * and iron_lent_guard_to_round moves what `key` guards and records on the
  * variable (`size` bytes at `var`) to the element. Both keys end with
  * IRON_LENT_UNGUARD. */
+/* An element may also leave its array by value (`pop`, `remove`, `take`) and
+ * be stored again anywhere (#3104). The objects declared `nocopy` in it are
+ * then known by their value: `parts`, written for the type of the elements,
+ * walks those of the element at `el` and names each by its offset, its size
+ * and alignment and the comparison of its type. IronLentSame is 0 for two
+ * different objects, IRON_LENT_SAME_OWNS where they own the same memory, and
+ * 1 where nothing tells them apart; `fixed` compares only the fields that
+ * no change can have reached. */
+#define IRON_LENT_SAME_OWNS 2
+typedef int  (*IronLentSame)(const void *a, const void *b, bool fixed);
+typedef void (*IronLentPart)(void *to, size_t off, size_t size, size_t align, IronLentSame same);
+typedef void (*IronLentParts)(const void *el, IronLentPart part, void *to);
+/* An object kept in columns is about to be changed; `object` is a copy of
+ * its bytes: iron_lent_copy_holds for an object that left its array. */
+bool   iron_lent_gone_changes(const void *object, size_t size);
 void   iron_lent_track_span(const void *span, const void *addr, size_t size, size_t count,
-                            const void *home);
+                            const void *home, IronLentParts parts);
 void   iron_lent_track_part(const void *span, const void *addr, size_t size, size_t count,
-                            const void *base, const void *round);
+                            const void *base, const void *round, IronLentParts parts);
 void   iron_lent_track_next(const void *span, size_t index, const void *key);
 void   iron_lent_guard_to_round(const void *key, const void *var, size_t size, const void *round);
 void   iron_lent_home_gone(const void *home);
@@ -850,6 +865,9 @@ void   iron_lent_track_home(const void *from, const void *to);
 void   iron_lent_unguard(const void *key);
 bool   iron_lent_guarded_in(const void *place, size_t size);
 bool   iron_lent_guarded_part(const void *place, size_t size);
+/* The same two questions (`drops`: the first) for a value that is about to be
+ * handed to a new owner, which may store it again (#3104). */
+bool   iron_lent_guarded_out(const void *place, size_t size, bool drops);
 /* iron_lent_guarded_in for an enum or an interface value released at
  * `place`: such a value is parked for the holds of its place, and the
  * guard of a round that holds the place itself (iron_match_hold_round,
@@ -881,7 +899,7 @@ void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size)
 #define IRON_LENT_TAKE_CHECK(place, size)                                           \
     do {                                                                            \
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
-            iron_lent_guarded_in((const void *)(place), (size)))                    \
+            iron_lent_guarded_out((const void *)(place), (size), true))             \
             iron_take_held_panic();                                                 \
     } while (0)
 /* `pop()` and `remove(i)` of a list or a bounded vector hand the element
@@ -893,7 +911,7 @@ void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size)
 #define IRON_LENT_HANDOUT_CHECK(place, size, op)                                    \
     do {                                                                            \
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
-            iron_lent_guarded_in((const void *)(place), (size)))                    \
+            iron_lent_guarded_out((const void *)(place), (size), true))             \
             iron_element_held_panic(op);                                            \
     } while (0)
 /* An enum or an interface value that holds an object with a `drop` block
@@ -932,13 +950,13 @@ void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size)
 #define IRON_LENT_PART_TAKE_CHECK(place, size)                                      \
     do {                                                                            \
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
-            iron_lent_guarded_part((const void *)(place), (size)))                  \
+            iron_lent_guarded_out((const void *)(place), (size), false))            \
             iron_take_held_panic();                                                 \
     } while (0)
 #define IRON_LENT_PART_HANDOUT_CHECK(place, size, op)                               \
     do {                                                                            \
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
-            iron_lent_guarded_part((const void *)(place), (size)))                  \
+            iron_lent_guarded_out((const void *)(place), (size), false))            \
             iron_element_held_panic(op);                                            \
     } while (0)
 #define IRON_LENT_UNGUARD(key)                                                      \
@@ -2463,6 +2481,8 @@ typedef struct {
         struct iron_string_sso_storage sso;
     };
 } Iron_String;
+/* IronLentSame for two strings (#3104). */
+int    iron_lent_same_string(const Iron_String *a, const Iron_String *b);
 
 /* Only the parser records these immutable character properties. PLAIN
  * additionally means that no byte needs a JSON escape. A fully occupied

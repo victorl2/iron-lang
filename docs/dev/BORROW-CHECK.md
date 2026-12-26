@@ -10146,6 +10146,61 @@ elements are, and the note follows them:
   where nothing in the round writes a place that is not the function's own
   (`iron_lir_prune_round_keeps`, `loop_tracks_unread`).
 
+**An element that leaves its array by value (#3104).** `pop()`, `remove(i)`
+and `take()` give the element to a new owner. Its note ends there, and no
+store says where it lies next (`rs.push(rs.remove(0))`, `b.push(a.remove(0))`,
+`p.r = o.r.take()`), so a call lent the variable had no record. Telling the
+runtime at every such store would cost all of them, and stopping every later
+call of the round would stop programs that are right
+(`kept_lent_array_loop_variable_gone`). But whoever changes an object declared
+`nocopy` asks first (`IRON_LENT_CHANGE_CHECK`), and there is one of it:
+
+- When a note is cut because its bytes are handed out
+  (`iron_lent_guarded_out`, `_left` of a list in columns), the runtime copies
+  the bytes of each object declared `nocopy` in the element into `s_gone`
+  (`lent_handed_out`). `<T>_lent_objects` walks them, for the type of the
+  elements, and gives `<T>_lent_same` for each. The entry goes to the round
+  and to the call as the note does.
+- The question before a change compares the object with those entries
+  (`gone_changes`). Equal: it is the object, wherever it lies. The program
+  stops if the entry is that of a running call, and otherwise the entry is
+  marked `changed`. The first change is always asked while the bytes are still
+  those that left, so no change is missed. After it only the `val` fields of a
+  plain type are compared, and an object that differs in none stops.
+- An assignment to a field that owns something releases the old value before
+  the store, and the release changes the bytes: the question is asked before
+  both (`emit_store_after_release`), once.
+- Not taken for it: an element the same loop still knows the place of, and one
+  that left with it, owns something, is equal to its own entry and does not lie
+  where the first one was changed (`changed_at`). A changed object can have the
+  value its neighbour left with, so one that owns nothing is not excused.
+- `<T>_lent_same` compares part by part (a move does not keep padding) and
+  leaves out what can change without the object being asked: another object
+  declared `nocopy` in it, which has an entry of its own, a map, a set, a
+  `Box`, a lock, a channel, a file and the contents of an interface value.
+- A value released where a check asks (`iron_lent_guarded_part` and the
+  others) is searched for the objects that own memory (`gone_released`).
+
+An element that is itself declared `nocopy` is lent by address and has no
+record in the loop yet (#3106); with that record it is followed as well.
+
+Left: two objects that own no memory and are equal in every field are taken
+for one another, and a changed one without a `val` field for any other of its
+type; both stop, and neither shows a wrong value. An object that is replaced
+or released under the call, not changed, is not found when it owns no memory,
+was changed since it left, or lies in a variable of its own: the callee reads
+it as it ended.
+Fixtures: `operand_kept/changed_*_loop_variable_stored_again`,
+`kept_lent_array_loop_variable_stored_again`, `test_track_finds_*` and
+`test_track_hands_*` in `tests/unit/test_runtime_match_hold.c`, and
+`tests/integration/for_round/lent_stored_again_matrix.py` (201 programs, each
+run 15 times; the suite runs every 23rd).
+
+The guard of such a call is taken on a copy of the bytes the round read
+(`_rv`), not on the slot of the array the loop reads them from: the read of
+the variable may be written as that slot, which `take()` leaves empty, and an
+optional that is empty there has no record.
+
 A plain read of the variable in the round is not concerned: it reads the
 element as it was when the loop started, and that is the question of #3043.
 Not followed: an element handed out by value and stored again (#3104). Not

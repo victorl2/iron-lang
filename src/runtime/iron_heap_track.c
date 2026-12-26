@@ -810,6 +810,10 @@ static struct {
      * is not cleared or freed under it. Each entry with a `home` counts
      * in iron_list_pin_count, so that what ends a block asks. */
     bool track; size_t off; uintptr_t home;
+    /* Of a track: the walk over the objects declared `nocopy` in one
+     * element, the size of an element, and the loop the entry is of, a
+     * number no other loop has (lent_handed_out, #3104). */
+    IronLentParts parts; size_t whole_size; uint64_t loop;
 } *s_guards;
 static size_t s_nguards, s_guardcap;
 
@@ -874,6 +878,189 @@ static void tracks_split(uintptr_t lo, size_t size, bool cut) {
     }
 }
 
+/* ── An element that was handed out by value (#3104) ─────────────────────
+ * `pop()`, `remove(i)` and `take()` give the bytes of an element to a new
+ * owner, which may store them anywhere: the track of the element ends, and
+ * no store says where they lie next. But there is one of each object
+ * declared `nocopy`, and whoever changes one where it is kept asks first
+ * whether a call reads a copy of it (iron_lent_copy_holds). So the bytes of
+ * each such object in the element are kept here as they were when they
+ * left, and the question is answered by comparing: an object with the same
+ * value is the one that left, wherever it is. The first change of it is
+ * asked while it still has that value, and marks the entry (`changed`):
+ * from then on an object is taken for it unless a `val` field of a plain
+ * type tells them apart. An element the same loop still knows the place
+ * of is another one.
+ * An entry goes by the key of the loop and the index of the element, by
+ * that of the round once the round has begun, and `lent` by that of a call
+ * that was lent the variable: only those stop the program. */
+static struct {
+    const void *key;
+    size_t first, off, size, align;
+    IronLentSame same;
+    unsigned char *bytes;
+    uint64_t loop;
+    bool changed, lent;
+    uintptr_t changed_at;       /* where it lay when it was changed */
+} *s_gone;
+static size_t s_ngone, s_gonecap;
+
+/* One more entry, a copy of `e` with bytes of its own. Called with the pin
+ * lock held. */
+static void gone_put(const __typeof__(*s_gone) *e) {
+    __typeof__(*s_gone) entry = *e;         /* (`e` may lie in the table) */
+    if (s_ngone == s_gonecap) {
+        size_t cap = s_gonecap ? s_gonecap * 2 : 8;
+        void *n = realloc(s_gone, cap * sizeof(*s_gone));
+        if (!n) { pin_unlock(); iron_oom_abort("lent objects"); }
+        s_gone = n;
+        s_gonecap = cap;
+    }
+    unsigned char *bytes = malloc(entry.size);
+    if (!bytes) { pin_unlock(); iron_oom_abort("lent objects"); }
+    memcpy(bytes, entry.bytes, entry.size);
+    entry.bytes = bytes;
+    s_gone[s_ngone++] = entry;
+    atomic_fetch_add_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
+}
+
+static void gone_del(size_t i) {
+    free(s_gone[i].bytes);
+    s_gone[i] = s_gone[--s_ngone];
+    atomic_fetch_sub_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
+}
+
+/* One object declared `nocopy` in the element `lent_handed_out` looks at. */
+typedef struct { size_t g; uintptr_t lo, hi; size_t first; } LentLeaving;
+static void lent_object_leaves(void *leaving, size_t off, size_t size, size_t align, IronLentSame same) {
+    const LentLeaving *l = leaving;
+    const void *key = s_guards[l->g].key;
+    if (size == 0) return;
+    /* The object lies where the first part of it does that is not another
+     * value by now (as in iron_lent_guard_to_round). */
+    size_t best = (size_t)-1, best_off = 0;
+    uintptr_t at = 0;
+    for (size_t t = 0; t < s_nguards; t++) {
+        if (!s_guards[t].track || s_guards[t].key != key || l->first < s_guards[t].first ||
+            l->first - s_guards[t].first >= s_guards[t].count)
+            continue;
+        size_t a = s_guards[t].off, b = a + s_guards[t].size;
+        if (a >= off + size || b <= off || (best != (size_t)-1 && a > best_off)) continue;
+        best = t;
+        best_off = a;
+        at = s_guards[t].at + (l->first - s_guards[t].first) * s_guards[t].size + off - a;
+    }
+    /* (only a part of the object leaves: the object stays) */
+    if (best == (size_t)-1 || at < l->lo || at > l->hi || size > l->hi - at) return;
+    __typeof__(*s_gone) e;
+    memset(&e, 0, sizeof e);
+    e.key = key;
+    e.first = l->first;
+    e.off = off;
+    e.size = size;
+    e.align = align;
+    e.same = same;
+    e.bytes = (unsigned char *)at;
+    e.loop = s_guards[best].loop;
+    gone_put(&e);
+}
+
+/* The `size` bytes at `lo` are about to be handed out by value: what the
+ * tracks in them stand for is noted by its bytes. Called with the pin lock
+ * held, before the tracks are cut. */
+static void lent_handed_out(uintptr_t lo, size_t size) {
+    uintptr_t hi = lo + size;
+    tracks_split(lo, size, false);
+    for (size_t g = 0; g < s_nguards; g++) {
+        if (!s_guards[g].track || !s_guards[g].parts || s_guards[g].at < lo || s_guards[g].at >= hi) continue;
+        for (size_t k = 0; k < s_guards[g].count; k++) {
+            /* Each element once, by the first of its entries in there; the
+             * walk is given the element with nothing where it has lost a
+             * part. */
+            size_t first = s_guards[g].first + k, whole = s_guards[g].whole_size;
+            bool again = false;
+            for (size_t t = 0; t < g && !again; t++)
+                again = s_guards[t].track && s_guards[t].key == s_guards[g].key && s_guards[t].at >= lo &&
+                        s_guards[t].at < hi && first >= s_guards[t].first &&
+                        first - s_guards[t].first < s_guards[t].count;
+            if (again) continue;
+            unsigned char *el = calloc(1, whole);
+            if (!el) { pin_unlock(); iron_oom_abort("lent objects"); }
+            for (size_t t = g; t < s_nguards; t++)
+                if (s_guards[t].track && s_guards[t].key == s_guards[g].key && s_guards[t].at >= lo &&
+                    s_guards[t].at < hi && first >= s_guards[t].first &&
+                    first - s_guards[t].first < s_guards[t].count &&
+                    s_guards[t].off + s_guards[t].size <= whole)
+                    memcpy(el + s_guards[t].off,
+                           (const void *)(s_guards[t].at + (first - s_guards[t].first) * s_guards[t].size),
+                           s_guards[t].size);
+            LentLeaving l = { g, lo, hi, first };
+            s_guards[g].parts(el, lent_object_leaves, &l);
+            free(el);
+        }
+    }
+}
+
+static bool key_armed(const void *key);
+
+/* The object of `size` bytes at `place` is about to be changed: is it one
+ * that left its element and that a call reads a copy of? One that no call
+ * reads yet is marked. Called with the pin lock held. */
+static bool gone_changes(const void *place, size_t size) {
+    for (int pass = 0; pass < 2; pass++)
+        for (size_t i = 0; i < s_ngone; i++) {
+            if (s_gone[i].size != size || (uintptr_t)place % s_gone[i].align) continue;
+            bool same = s_gone[i].same(s_gone[i].bytes, place, false) != 0;
+            if (!same && !(s_gone[i].changed && s_gone[i].same(s_gone[i].bytes, place, true))) continue;
+            bool other = false;
+            /* An element that left with this one, and was not changed. This
+             * one may have been given the same value since: it is told by
+             * the place it was changed at, and where the value owns nothing
+             * by nothing. */
+            for (size_t k = 0; k < s_ngone && !same && !other && (uintptr_t)place != s_gone[i].changed_at; k++)
+                other = s_gone[k].loop == s_gone[i].loop && !s_gone[k].changed && s_gone[k].size == size &&
+                        (s_gone[k].first != s_gone[i].first || s_gone[k].off != s_gone[i].off) &&
+                        s_gone[k].same == s_gone[i].same &&
+                        s_gone[k].same(s_gone[k].bytes, place, false) == IRON_LENT_SAME_OWNS;
+            for (size_t g = 0; g < s_nguards && !other; g++)
+                other = s_guards[g].track && s_guards[g].loop == s_gone[i].loop &&
+                        (uintptr_t)place - s_guards[g].at < s_guards[g].size * s_guards[g].count;
+            if (other) continue;
+            if (pass == 0 && s_gone[i].lent && key_armed(s_gone[i].key)) return true;
+            if (pass == 1 && same) {
+                s_gone[i].changed = true;
+                s_gone[i].changed_at = (uintptr_t)place;
+            }
+        }
+    return false;
+}
+
+/* The `size` bytes at `lo` are about to be released, or replaced: does an
+ * object lie in them that left its element and that a call reads a copy of?
+ * One that no call reads ends. Only an object that owns memory is found
+ * this way: the type of what lies there is not known, and the value of a
+ * few numbers can be anything's. Called with the pin lock held. */
+static bool gone_released(uintptr_t lo, size_t size) {
+    bool hit = false;
+    for (size_t i = 0; i < s_ngone;) {
+        bool found = false;
+        size_t step = s_gone[i].align, n = s_gone[i].size;
+        for (uintptr_t at = (lo + step - 1) / step * step; !found && at - lo <= size && size - (at - lo) >= n; at += step)
+            found = s_gone[i].same(s_gone[i].bytes, (const void *)at, false) == IRON_LENT_SAME_OWNS;
+        if (found && s_gone[i].lent) hit = hit || key_armed(s_gone[i].key);
+        if (found && !s_gone[i].lent) { gone_del(i); continue; }
+        i++;
+    }
+    return hit;
+}
+
+int iron_lent_same_string(const Iron_String *a, const Iron_String *b) {
+    if ((a->heap.flags & 1) != (b->heap.flags & 1)) return 0;
+    if (a->heap.flags & 1) return a->heap.data == b->heap.data ? IRON_LENT_SAME_OWNS : 0;
+    return a->sso.len == b->sso.len && a->sso.len <= IRON_STRING_SSO_MAX &&
+           memcmp(a->sso.data, b->sso.data, a->sso.len) == 0;
+}
+
 /* The block at `home` ends or loses what is in it (a list that is cleared
  * or freed, the last handle of an object released): what goes by the
  * address of something in it ends. Called with the pin lock held. */
@@ -899,11 +1086,12 @@ static bool guards_lent_from(const void *home) {
 }
 
 /* Is the guard at `g` in force? Called with the pin lock held. */
-static bool guard_armed(size_t g) {
+static bool key_armed(const void *key) {
     for (size_t i = s_nholds; i-- > 0;)
-        if (s_holds[i].key == s_guards[g].key) return !s_holds[i].parked;
+        if (s_holds[i].key == key) return !s_holds[i].parked;
     return true;
 }
+static bool guard_armed(size_t g) { return key_armed(s_guards[g].key); }
 
 /* Are the `size` bytes at `lo` a part of the bytes of a guard in force?
  * For the guard of a place (an interface value where it lies): they share
@@ -1183,8 +1371,9 @@ void iron_lent_guard_cells_next(const void *element, size_t size, const void *ke
  * entries: one for the `count` elements of `size` bytes at `addr` under
  * the key of the loop (`span`), which each round takes its element out of
  * (iron_lent_track_next). `home` is the block the array lies in. */
+static uint64_t s_track_loops;          /* under the pin lock */
 void iron_lent_track_span(const void *span, const void *addr, size_t size, size_t count,
-                          const void *home) {
+                          const void *home, IronLentParts parts) {
     if (!addr || size == 0 || count == 0) return;
     __typeof__(*s_guards) e;
     memset(&e, 0, sizeof e);
@@ -1194,7 +1383,10 @@ void iron_lent_track_span(const void *span, const void *addr, size_t size, size_
     e.count = count;
     e.track = true;
     e.home = (uintptr_t)home;
+    e.parts = parts;
+    e.whole_size = size;
     pin_lock();
+    e.loop = ++s_track_loops;
     guard_put(&e);
     pin_unlock();
 }
@@ -1203,10 +1395,11 @@ void iron_lent_track_span(const void *span, const void *addr, size_t size, size_
  * around this one, whose round is `round`: `addr` is in that variable, and
  * its elements are where the element of the outer loop is. */
 void iron_lent_track_part(const void *span, const void *addr, size_t size, size_t count,
-                          const void *base, const void *round) {
+                          const void *base, const void *round, IronLentParts parts) {
     if (!addr || !base || size == 0) return;
     size_t in = (size_t)((uintptr_t)addr - (uintptr_t)base);
     pin_lock();
+    uint64_t loop = ++s_track_loops;
     size_t n = s_nguards;
     for (size_t g = 0; g < n; g++) {
         if (!s_guards[g].track || s_guards[g].key != round) continue;
@@ -1222,8 +1415,24 @@ void iron_lent_track_part(const void *span, const void *addr, size_t size, size_
             e.size = b - a;
             e.count = 1;
             e.first = k;
+            e.parts = parts;
+            e.whole_size = size;
+            e.loop = loop;
             guard_put(&e);
         }
+    }
+    /* What left the element of the outer loop is no less gone here. */
+    n = s_ngone;
+    for (size_t i = 0; i < n; i++) {
+        if (s_gone[i].key != round || s_gone[i].lent || s_gone[i].off < in ||
+            s_gone[i].off - in >= size * count)
+            continue;
+        __typeof__(*s_gone) e = s_gone[i];
+        e.key = span;
+        e.first = (e.off - in) / size;
+        e.off = (e.off - in) % size;
+        e.loop = loop;
+        gone_put(&e);
     }
     pin_unlock();
 }
@@ -1252,6 +1461,11 @@ void iron_lent_track_next(const void *span, size_t index, const void *key) {
         else guard_del(g);              /* (another entry is at `g` now) */
         if (after.count) guard_put(&after);
         if (key) guard_put(&one);
+    }
+    for (size_t i = 0; i < s_ngone;) {
+        if (s_gone[i].key != span || s_gone[i].first != index) { i++; continue; }
+        if (key) s_gone[i++].key = key;
+        else gone_del(i);               /* (another entry is at `i` now) */
     }
     pin_unlock();
 }
@@ -1292,6 +1506,18 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
             e.home = s_guards[best].home;
             guard_put(&e);
         }
+        /* An object that left the element by value is found by its bytes
+         * (gone_changes). */
+        size_t ngone = s_ngone;
+        for (size_t i = 0; e.copy && e.whole && !e.place && i < ngone; i++) {
+            if (s_gone[i].key != round || s_gone[i].lent || s_gone[i].off < from ||
+                s_gone[i].off + s_gone[i].size > to)
+                continue;
+            __typeof__(*s_gone) l = s_gone[i];
+            l.key = key;
+            l.lent = true;
+            gone_put(&l);
+        }
         /* The entry on the variable goes at the end: it is emptied here,
          * so that the entries before `n` stay where they are. */
         s_guards[g].size = 0;
@@ -1309,6 +1535,7 @@ void iron_lent_track_moved(const void *from, const void *to, size_t size) {
     uintptr_t lo = (uintptr_t)from;
     if (!from || size == 0) return;
     pin_lock();
+    if (!to) lent_handed_out(lo, size);
     tracks_split(lo, size, !to);
     for (size_t g = 0; to && g < s_nguards; g++)
         if (s_guards[g].track && s_guards[g].at - lo < size) s_guards[g].at += (uintptr_t)to - lo;
@@ -1326,6 +1553,13 @@ void iron_lent_home_gone(const void *home) {
     pin_lock();
     guards_home_ends(home);
     pin_unlock();
+}
+
+bool iron_lent_gone_changes(const void *object, size_t size) {
+    pin_lock();
+    bool hit = s_ngone && gone_changes(object, size);
+    pin_unlock();
+    return hit;
 }
 
 void iron_lent_copy_guard(const void *key, const void *addr, size_t size) {
@@ -1394,6 +1628,7 @@ bool iron_lent_copy_holds(const void *place, size_t size) {
         if (lo < at || lo - at >= s_guards[g].size || size > s_guards[g].size - (lo - at)) continue;
         hit = guard_armed(g);
     }
+    if (!hit && s_ngone) hit = gone_changes(place, size);
     pin_unlock();
     return hit;
 }
@@ -1538,6 +1773,8 @@ static void guards_end(const void *key) {
         if (s_guards[g].key != key) continue;
         guard_del(g);
     }
+    for (size_t i = s_ngone; i-- > 0;)
+        if (s_gone[i].key == key) gone_del(i);
 }
 
 void iron_lent_unguard(const void *key) {
@@ -1550,6 +1787,7 @@ bool iron_lent_guarded_in(const void *place, size_t size) {
     if (!place || size == 0) return false;
     pin_lock();
     bool hit = guards_hit((uintptr_t)place, size, true, false, false, false);
+    if (!hit && s_ngone) hit = gone_released((uintptr_t)place, size);
     if (!hit) tracks_split((uintptr_t)place, size, true);
     pin_unlock();
     return hit;
@@ -1559,7 +1797,22 @@ bool iron_lent_guarded_part(const void *place, size_t size) {
     if (!place || size == 0) return false;
     pin_lock();
     bool hit = guards_hit((uintptr_t)place, size, false, false, false, false);
+    if (!hit && s_ngone) hit = gone_released((uintptr_t)place, size);
     if (!hit) tracks_split((uintptr_t)place, size, true);
+    pin_unlock();
+    return hit;
+}
+
+/* The two above for a value that is handed out by value (`drops`: the
+ * first): it goes on somewhere else. */
+bool iron_lent_guarded_out(const void *place, size_t size, bool drops) {
+    if (!place || size == 0) return false;
+    pin_lock();
+    bool hit = guards_hit((uintptr_t)place, size, drops, false, false, false);
+    if (!hit) {
+        lent_handed_out((uintptr_t)place, size);
+        tracks_split((uintptr_t)place, size, true);
+    }
     pin_unlock();
     return hit;
 }
@@ -1568,6 +1821,7 @@ bool iron_lent_guarded_held(const void *place, size_t size) {
     if (!place || size == 0) return false;
     pin_lock();
     bool hit = guards_hit((uintptr_t)place, size, true, false, true, false);
+    if (!hit && s_ngone) hit = gone_released((uintptr_t)place, size);
     if (!hit) tracks_split((uintptr_t)place, size, true);
     pin_unlock();
     return hit;
@@ -1577,6 +1831,7 @@ bool iron_lent_guarded_held_parts(const void *place, size_t size) {
     if (!place || size == 0) return false;
     pin_lock();
     bool hit = guards_hit((uintptr_t)place, size, true, false, false, true);
+    if (!hit && s_ngone) hit = gone_released((uintptr_t)place, size);
     if (!hit) tracks_split((uintptr_t)place, size, true);
     pin_unlock();
     return hit;
