@@ -325,12 +325,12 @@ bool iron_type_stores_interface(const Iron_Type *t);
  * field, a tuple part or an element of a fixed array. Unknown types say
  * yes. */
 bool iron_type_stores_optional(const Iron_Type *t);
-/* Whether the bytes of a value of type `t` may include a bounded vector
- * (itself, or in a field, a tuple part, an optional, a fixed array, an
- * enum payload or an interface value): a write of such a value ends the
- * pointers to the elements of the vectors it replaces (#2848). Unknown
- * types say yes. */
-bool iron_type_stores_bounded(const Iron_Type *t);
+/* Whether the bytes of a value of type `t` may include a bounded vector or
+ * an optional (itself, or in a field, a tuple part, a fixed array, an enum
+ * payload or an interface value): a write of such a value ends the
+ * pointers to the elements the vector no longer has (#2848) and into the
+ * value the optional no longer holds (#2995). Unknown types say yes. */
+bool iron_type_stores_emptied(const Iron_Type *t);
 /* Whether the bytes of a value of type `t` include a place that generated
  * code may hold by its address (iron_match_hold): an interface value or
  * an enum with payloads, kept as above. An operation that moves such

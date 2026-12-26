@@ -2317,6 +2317,19 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 3000
             PASS_REGULAR_EXPRESSION "bounded_ptr_matrix (OK|SKIPPED)")
     endif()
+    # A pointer into the value of a null-checked or `is`-tested place that
+    # is kept and read after the place was left null or was given another
+    # value (#2995), under valgrind where it is installed.
+    if(NOT WIN32)
+        add_test(
+            NAME test_narrowed_ptr_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/narrowed_ptr_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_narrowed_ptr_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1200
+            PASS_REGULAR_EXPRESSION "narrowed_ptr_matrix (OK|SKIPPED)")
+    endif()
     # `set` and `set_unchecked` replace an element as `xs[i] = v` does on
     # an array of fixed size, a bounded vector and a list (#2373): every
     # kind of element, the replaced one released once and at the same

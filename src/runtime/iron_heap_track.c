@@ -1625,7 +1625,7 @@ void iron_list_reversing_slow(const void *base, size_t count, size_t size) {
     if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) &&
         iron_recv_pinned_reversed(base, count, size))
         iron_recv_pinned_panic();
-    iron_payload_replaced(base, count * size);
+    iron_payload_reversed(base, count, size);
     if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))
         iron_match_reversed_slow(base, count, size);
 }
@@ -1915,8 +1915,9 @@ typedef struct IronPayloadGen {
     uint64_t gen, owner;
     bool row;                       /* the place is a slot of a row (#2316) */
     const void *len;                /* the place is the slot of an element of a bounded
-                                     * vector: the address of the vector's length (#2848) */
-    uint32_t need;                  /* and the length with which the slot holds an element */
+                                     * vector: the address of the vector's length (#2848);
+                                     * or it is the value of an optional: that of its flag (#2995) */
+    uint32_t need;                  /* the length with which the slot holds an element, 0 for a flag */
     struct IronPayloadGen *pnext;   /* same block of places */
     struct IronPayloadGen *onext;   /* same owner bucket */
 } IronPayloadGen;
@@ -2030,6 +2031,21 @@ uint64_t iron_bvec_elem_gen(const void *len, const void *slot, int64_t index, ui
     return payload_gen(slot, owner, 0, len, (uint32_t)index + 1);
 }
 
+/* The generation of a pointer into the value of the optional whose flag is
+ * at `flag` (#2995): the same one for every pointer made while the place
+ * holds a value. Kept as an entry whose length is the flag and that needs
+ * none (`need` 0). */
+uint64_t iron_opt_value_gen(const void *flag, uint64_t owner) {
+    if (!flag || !*(const bool *)flag) return 0;
+    return payload_gen(flag, owner, 0, flag, 0);
+}
+
+/* Under the lock: whether the element or the value the entry stands for is
+ * still in its slot. */
+static bool pl_still_held(const IronPayloadGen *e) {
+    return e->need ? *(const uint32_t *)e->len >= e->need : *(const bool *)e->len;
+}
+
 static uint64_t payload_gen(const void *place, uint64_t owner, int row, const void *len, uint32_t need) {
     if (!place) return owner;
     bool stack = (owner & IRON_STACK_TAG) != 0;
@@ -2064,12 +2080,12 @@ static uint64_t payload_gen(const void *place, uint64_t owner, int row, const vo
     return g;
 }
 
-enum { PL_REPLACED, PL_ROW_REPLACED, PL_ELEMS_LEFT, PL_VECTORS_WRITTEN };
+enum { PL_REPLACED, PL_ROW_REPLACED, PL_ELEMS_LEFT, PL_WRITTEN };
 static void payload_replaced(const void *place, size_t size, int what);
 void iron_payload_replaced_slow(const void *place, size_t size) { payload_replaced(place, size, PL_REPLACED); }
 void iron_payload_row_replaced_slow(const void *slot, size_t size) { payload_replaced(slot, size, PL_ROW_REPLACED); }
 void iron_bvec_elems_left_slow(const void *slot, size_t size) { payload_replaced(slot, size, PL_ELEMS_LEFT); }
-void iron_bvec_written_slow(const void *place, size_t size) { payload_replaced(place, size, PL_VECTORS_WRITTEN); }
+void iron_place_written_slow(const void *place, size_t size) { payload_replaced(place, size, PL_WRITTEN); }
 
 /* PL_REPLACED, PL_ROW_REPLACED: the generations of the places in the
  * `size` bytes at `place` end, and, when the bytes are a row that is
@@ -2079,9 +2095,10 @@ void iron_bvec_written_slow(const void *place, size_t size) { payload_replaced(p
  * PL_ELEMS_LEFT: the bytes are slots of a bounded vector that hold no
  * element any more. The generations of those elements end, and those of
  * the elements of the vectors kept in them.
- * PL_VECTORS_WRITTEN: the bytes were written or moved. The generation of
+ * PL_WRITTEN: the bytes were written or moved. The generation of
  * an element of a bounded vector whose length lies in them ends when the
- * vector now there has no element in the slot. */
+ * vector now there has no element in the slot, and that of the value of an
+ * optional whose flag lies in them when the optional holds none. */
 static void payload_replaced(const void *place, size_t size, int what) {
     bool row = what == PL_ROW_REPLACED;
     if (!place || size == 0) return;
@@ -2101,12 +2118,12 @@ static void payload_replaced(const void *place, size_t size, int what) {
                 bool stays;
                 if (e->len)
                     stays = what == PL_ELEMS_LEFT ? false
-                          : what == PL_VECTORS_WRITTEN
+                          : what == PL_WRITTEN
                             ? (uintptr_t)e->len < lo || (uintptr_t)e->len > hi ||
-                              *(const uint32_t *)e->len >= e->need
+                              pl_still_held(e)
                             : true;
                 else
-                    stays = what == PL_ELEMS_LEFT || what == PL_VECTORS_WRITTEN ||
+                    stays = what == PL_ELEMS_LEFT || what == PL_WRITTEN ||
                             (e->row && !(row && a == lo));
                 if (a < lo || a > hi || stays) { at = &e->pnext; continue; }
                 *at = e->pnext;

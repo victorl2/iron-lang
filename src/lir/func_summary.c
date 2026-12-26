@@ -239,7 +239,7 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                     /* The store ends the payload generations of an interface
                      * value it replaces (#2105); no release shows it when
                      * the old value owned nothing. */
-                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_bounded(fn, in))
+                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_emptied(fn, in))
                         out->ends_payload = true;
                     break;
                 case IRON_LIR_SET_FIELD:
@@ -248,7 +248,7 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                     /* The store ends the payload generations of an interface
                      * value it replaces (#2105); no release shows it when
                      * the old value owned nothing. */
-                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_bounded(fn, in))
+                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_emptied(fn, in))
                         out->ends_payload = true;
                     break;
                 case IRON_LIR_SET_INDEX:
@@ -257,7 +257,7 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                     /* The store ends the payload generations of an interface
                      * value it replaces (#2105); no release shows it when
                      * the old value owned nothing. */
-                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_bounded(fn, in))
+                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_emptied(fn, in))
                         out->ends_payload = true;
                     /* An element of a list of interface values is replaced
                      * by the list's own set (emit_c.c, Iron_SplitList_<I>_set),
@@ -275,7 +275,7 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                 case IRON_LIR_PTR_STORE:
                     /* A bounded vector written through a pointer ends the
                      * pointers made to its elements (#2848). */
-                    if (iron_lir_store_replaces_bounded(fn, in)) out->ends_payload = true;
+                    if (iron_lir_store_replaces_emptied(fn, in)) out->ends_payload = true;
                     if (value_holds_pointer(fn, in->ptr_store.value)) out->keeps_pointer = true;
                     break;
 

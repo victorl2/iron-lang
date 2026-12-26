@@ -4816,6 +4816,12 @@ the check of the dereference (`stale pointer dereference`), in every
 build. That the checker does not report the read where it can see the
 element leave is #3015.
 
+A pointer into the value of a null-checked field, or into the implementor
+an `is` test found in one, that is kept past the test (#2995) is treated
+the same way: the generation of the value ends when the field is left null
+or is given another value (POINTER-SAFETY.md I3, "The value of a narrowed
+place"), and no rule of the checker changed.
+
 Tests: `tests/integration/bounded_ptr_matrix.py`
 (`test_bounded_ptr_matrix`): where the vector is (a global, a field of a
 global object, of a local object, of an object behind a `heap` handle, of
