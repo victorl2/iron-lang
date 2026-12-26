@@ -185,6 +185,15 @@ typedef struct {
      * for certain and the list is one the element is reached in through a
      * view (element_lists); for the clash placed at a caller. */
     bool      under;
+    /* HOLD_VIEW: nothing reads the view after the event but the return of a
+     * call that borrows an element through it and may have read that out of
+     * a copy before the event (`v[1].peek(b.more())`). */
+    bool      copied;
+    /* HOLD_VIEW, of a clash placed at a caller: the call gives the callee
+     * one place for the two names, as it is written (given_twice, #3001).
+     * Nothing is pinned for a view, and the place is no mere "may be": an
+     * error of every build. */
+    bool      twice;
     /* HOLD_FOR: the loop, when it is over a view parameter or over a list
      * or an array in an element of one (#2726): see round_held(). */
     const Iron_Node *view_loop;
@@ -221,8 +230,9 @@ typedef struct { const Iron_Node *key; PlaceSet value; } ElementPlaces;
  * holds, #2898. A word, so that the key has no padding.) */
 typedef struct {
     struct { const Iron_Node *event, *origin; uintptr_t part; } key;
-    bool value;
+    unsigned char value;   /* the answer, or TOLD_* (told_live) */
 } MayChange;
+enum { TOLD = 1, TOLD_UNDER = 2, TOLD_READ = 4 };   /* Hold.under, not Hold.copied */
 
 static void callee_text(const Iron_Node *d, char *buf, size_t size);
 
@@ -2271,8 +2281,8 @@ static bool names_may_change(void *ctx, Iron_Node *event, Iron_Node *origin, boo
 }
 
 static void names_live(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, bool held,
-                       bool under) {
-    (void)under;
+                       bool under, bool copied) {
+    (void)under; (void)copied;
     (void)ctx; (void)event; (void)origin; (void)part; (void)held;
 }
 
@@ -5342,6 +5352,9 @@ typedef struct {
      * holds a pointer to an element reached through a view (#2821): the
      * caller that gives one place for both is in error on every build. */
     bool             under;
+    /* Hold.copied: a default build reads what it needs before the change,
+     * so the report at the caller stays with the checker (#3001). */
+    bool             copied;
     /* HOLD_VIEW, not 0: the view is read after the function ran the
      * function it was given for params[runs - 1] (the receiver counted).
      * What is changed is what that function changes: `change` says
@@ -5947,7 +5960,7 @@ static ptrdiff_t clash_scan(const Iron_Node *decl) {
 
 static bool same_clash(const Clash *a, const Clash *b) {
     return a->kind == b->kind && a->view_of == b->view_of && a->owns == b->owns &&
-           a->under == b->under && a->runs == b->runs && a->gives == b->gives && a->given == b->given &&
+           a->under == b->under && a->copied == b->copied && a->runs == b->runs && a->gives == b->gives && a->given == b->given &&
            a->given_at == b->given_at && a->given_param == b->given_param &&
            a->given_fn == b->given_fn && a->given_lambda == b->given_lambda &&
            a->beside == b->beside && a->beside_named == b->beside_named &&
@@ -6214,6 +6227,7 @@ static void clash_add(Structural *c, const Effect *hold, const Hold *held, Iron_
     k.view_of = held->view_of;
     k.owns = held->owns;
     k.under = held->under;
+    k.copied = held->copied;
     k.later = c->later > 0 || c->clash_later;
     clash_put(c->collect, &k);
 }
@@ -6336,6 +6350,7 @@ static void clash_hold_as(const Clash *k, Hold *h) {
     h->is_table = k->hold.is_table;
     h->iterator = k->holder;
     h->under = k->under;
+    h->copied = k->copied;
 }
 
 static const Iron_Node *clash_root_argument(const Clash *k, const Iron_Node *call,
@@ -6676,7 +6691,11 @@ static bool view_reached_unseen(Structural *c, const Hold *h) {
      * the event runs (#2821): with the list by its name the pin of that
      * call stops the program, and a view has no list to pin, whatever it
      * is a view of. */
-    return h->under || view_reached_by_code(c, h);
+    if (h->under) return true;
+    /* The call gives one place for the name the callee has the view under
+     * and for the one it makes the change under (#3001). */
+    if (h->twice) return true;
+    return view_reached_by_code(c, h);
 }
 
 /* A view of what code that is called reaches without being given it
@@ -7379,6 +7398,171 @@ static bool unknown_behind_handle(Structural *c, const Iron_Node *call, const Ir
     return unknown_held(c, call, callee, &h, k->span, k->holder, true);
 }
 
+/* ── One place given for two names, as it is written (#3001) ─────────────── */
+
+/* Places are compared without their subscripts (I4): `cs[0]` and `cs[1]`
+ * are one place for the rule, and only the checker says so. Two arguments
+ * that are written as one place are that place for certain, as one name
+ * given twice is (E0328, list_ownership.c). */
+
+/* `xs.len()` of a list, an array or a String, which runs no code: `xs`. */
+static const Iron_Node *length_of(const Iron_Node *n) {
+    if (n->kind != IRON_NODE_METHOD_CALL) return NULL;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    const Iron_Type *t = mc->object ? expr_type(mc->object) : NULL;
+    if (!t || (t->kind != IRON_TYPE_ARRAY && t->kind != IRON_TYPE_STRING)) return NULL;
+    return mc->method && strcmp(mc->method, "len") == 0 && mc->arg_count == 0 ? mc->object : NULL;
+}
+
+/* Does a call, or a lambda, stand in `e`? A binding may then change
+ * between the reading of one argument and the next. */
+static bool finds_call(Iron_Visitor *v, Iron_Node *n) {
+    bool *found = (bool *)v->ctx;
+    if ((is_call_node(n) && !length_of(n)) || n->kind == IRON_NODE_LAMBDA) *found = true;
+    return !*found;
+}
+
+static bool runs_code(const Iron_Node *e) {
+    bool found = false;
+    Iron_Visitor v = { &found, finds_call, NULL };
+    if (e) iron_ast_walk((Iron_Node *)e, &v);
+    return found;
+}
+
+static const Iron_Node *plain_place(const Iron_Node *e) {
+    if (e && e->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
+        return ((const Iron_UnaryExpr *)e)->operand;
+    return e;
+}
+
+/* One value whenever the two are read: the same literal, the same binding,
+ * a field of one, the length of one, arithmetic over those. `still`: no code runs between the
+ * two readings, so a binding that can be assigned has one value too. */
+static bool same_value(const Iron_Node *a, const Iron_Node *b, bool still) {
+    if (!a || !b || a->kind != b->kind) return false;
+    switch ((int)a->kind) {
+    case IRON_NODE_INT_LIT: {
+        const char *x = ((const Iron_IntLit *)a)->value, *y = ((const Iron_IntLit *)b)->value;
+        return x && y && strcmp(x, y) == 0;
+    }
+    case IRON_NODE_IDENT: {
+        const Iron_Ident *x = (const Iron_Ident *)a, *y = (const Iron_Ident *)b;
+        if (x->resolved_sym != y->resolved_sym || !x->name || !y->name ||
+            strcmp(x->name, y->name) != 0)
+            return false;
+        if (!x->resolved_sym) return strcmp(x->name, "self") == 0;
+        return still || !x->resolved_sym->is_mutable;
+    }
+    case IRON_NODE_FIELD_ACCESS: {
+        const Iron_FieldAccess *x = (const Iron_FieldAccess *)a, *y = (const Iron_FieldAccess *)b;
+        return still && x->field && y->field && strcmp(x->field, y->field) == 0 &&
+               same_value(x->object, y->object, still);
+    }
+    case IRON_NODE_METHOD_CALL: {
+        const Iron_Node *x = length_of(a), *y = length_of(b);
+        return still && x && y && same_value(x, y, still);
+    }
+    case IRON_NODE_BINARY: {
+        const Iron_BinaryExpr *x = (const Iron_BinaryExpr *)a, *y = (const Iron_BinaryExpr *)b;
+        return x->op == y->op && same_value(x->left, y->left, still) &&
+               same_value(x->right, y->right, still);
+    }
+    default:
+        return false;
+    }
+}
+
+/* The place `e` is a step of, and for an element its subscript (`xs[i]`,
+ * and `xs.get(i)`, which place_of() reads as the same); NULL at the root. */
+static const Iron_Node *written_step(const Iron_Node *e, const Iron_Node **index) {
+    *index = NULL;
+    if (!e) return NULL;
+    if (e->kind == IRON_NODE_FIELD_ACCESS) return ((const Iron_FieldAccess *)e)->object;
+    if (e->kind == IRON_NODE_INDEX) {
+        *index = ((const Iron_IndexExpr *)e)->index;
+        return ((const Iron_IndexExpr *)e)->object;
+    }
+    if (e->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+        if (mc->method && strcmp(mc->method, "get") == 0 && mc->arg_count == 1) {
+            *index = mc->args[0];
+            return mc->object;
+        }
+    }
+    return NULL;
+}
+
+static int place_steps(const Iron_Node *e) {
+    const Iron_Node *index;
+    int n = 0;
+    while ((e = written_step(e, &index)) != NULL) n++;
+    return n;
+}
+
+/* Are `a` and `b`, of as many steps, one place as they are written? */
+static bool written_alike(const Iron_Node *a, const Iron_Node *b, bool still) {
+    for (;;) {
+        const Iron_Node *i, *j;
+        const Iron_Node *p = written_step(a, &i), *q = written_step(b, &j);
+        if (!p || !q) return p == q && a && b && a->kind == IRON_NODE_IDENT && same_value(a, b, still);
+        if ((i != NULL) != (j != NULL)) return false;
+        if (i) {
+            if (!same_value(i, j, still)) return false;
+        } else {
+            const char *f = ((const Iron_FieldAccess *)a)->field;
+            const char *g = ((const Iron_FieldAccess *)b)->field;
+            if (!f || !g || strcmp(f, g) != 0) return false;
+        }
+        a = p;
+        b = q;
+    }
+}
+
+/* What the call gives for the root of an effect of its callee. */
+static const Iron_Node *given_for_root(const Effect *e, const Iron_Node *call,
+                                       const Iron_Node *callee) {
+    Iron_Node **params, *body, **args;
+    int count, recv, arg_count;
+    const Iron_Node *receiver;
+    decl_params(callee, &params, &count, &recv, &body);
+    call_args(call, &receiver, &args, &arg_count);
+    if (e->root == ROOT_SELF) return plain_place(receiver);
+    if (e->root < recv || e->root >= count || count - recv != arg_count) return NULL;
+    return plain_place(args[e->root - recv]);
+}
+
+/* Does `call` give one place for the name its callee has the view of the
+ * clash `k` under and for the one it makes the change under? The two
+ * arguments are written alike (`run(w.c, w.c)`, `run(cs[i], cs[i])`,
+ * `self.c.run(self.c)`), or one lies in the other (`run(c, c.hs)`). In the
+ * second case the callee names the rest of the way itself, and an element
+ * it names there may be another one (`run(cs[0], cs)` with a change of
+ * `l[1]`): then it is not said. An element that both names of the callee
+ * step into below one argument is, as it is for one name given twice. */
+static bool given_twice(const Clash *k, const Iron_Node *call, const Iron_Node *callee) {
+    const Iron_Node *held = given_for_root(&k->hold, call, callee);
+    const Iron_Node *changed = given_for_root(&k->change, call, callee);
+    if (!held || !changed || held == changed) return false;
+    Iron_Node **args;
+    int arg_count;
+    const Iron_Node *receiver;
+    call_args(call, &receiver, &args, &arg_count);
+    bool still = !runs_code(receiver);
+    for (int i = 0; still && i < arg_count; i++) still = !runs_code(args[i]);
+    int n = place_steps(held), m = place_steps(changed);
+    /* The longer of the two, and what the callee adds to the shorter. */
+    const Iron_Node *in = n >= m ? held : changed;
+    int below = n >= m ? k->change.depth : k->hold.depth;
+    for (int over = n >= m ? n - m : m - n; over > 0; over--) {
+        const Iron_Node *index;
+        in = written_step(in, &index);
+        /* (`over` - 1 steps of the way lie before this one.) */
+        if (index && below > over - 1) return false;
+    }
+    return n >= m ? written_alike(in, changed, still) : written_alike(held, in, still);
+}
+
 /* One clash of the callee of `call` whose hold is `h` here. True when a
  * report was made. */
 static bool clash_placed(Structural *c, const Iron_Node *call, const Iron_Node *callee,
@@ -7404,6 +7588,11 @@ static bool clash_placed(Structural *c, const Iron_Node *call, const Iron_Node *
         /* One root: the callee's two names are told apart, or not, here. */
         if (!effect_hits(&k->change, &changed_place, table, h)) return false;
         if (c->collect) return false;
+        /* (What the call keeps, a value given to a parameter that is no
+         * `var` or the variable of a round, frees nothing under the view,
+         * and what a call inside the callee is lent may be a copy.) */
+        h->twice = h->kind == HOLD_VIEW && !h->kept && !h->copied && h->place.lent == 0 &&
+                   given_twice(k, call, callee);
         report_clash(c, call, callee, k, h);
         return true;
     }
@@ -7502,7 +7691,7 @@ static bool stage_placed(Structural *c, const Iron_Node *call, const Iron_Node *
     return false;
 }
 
-static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *callee) {
+static bool first_clash(Structural *c, const Iron_Node *call, const Iron_Node *callee) {
     bool handed = c->collect;
     bool any = true;
     if (c->view_pass) {
@@ -7575,6 +7764,26 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
                 return true;
     }
     return false;
+}
+
+/* True when a report was made. One is made for a call, for the first clash
+ * it meets, and with the checker alone when that one is no certain one
+ * (`three(cs[0], cs[1], cs[0])`, whose callee changes the second and then
+ * the third): the others are asked whether the call gives one place twice,
+ * which makes the report one of every build (view_reported, #3001). */
+static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *callee) {
+    if (!first_clash(c, call, callee)) return false;
+    if (c->collect || c->view_pass) return true;
+    const Clash *theirs = clashes_of(callee);
+    for (int i = 0; i < (int)arrlen(theirs); i++) {
+        const Clash *k = &theirs[i];
+        Hold h;
+        if (k->kind != HOLD_VIEW || k->runs || k->given || k->calls || k->changed ||
+            !given_twice(k, call, callee))
+            continue;
+        if (clash_hold(k, call, callee, &h)) clash_placed(c, call, callee, k, &h);
+    }
+    return true;
 }
 
 /* ── A function given to a function value (#2570) ────────────────────────── */
@@ -10075,18 +10284,20 @@ static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h) {
 
 /* The view taken at `origin` is read after `n`, which may change it. */
 static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin, bool part, bool lent,
-                         bool under) {
+                         bool under, bool copied) {
     Structural *c = (Structural *)ctx;
     int count;
     bool made;
     /* Told once for a pair, as long as the flow names no other view on
      * the way to an element (the holds of `origin` are then the same). */
-    MayChange told = { { n, origin, part }, under };
+    MayChange told = { { n, origin, part },
+                       (unsigned char)(TOLD | (under ? TOLD_UNDER : 0) | (copied ? 0 : TOLD_READ)) };
     if (!part && hmlen(c->view_elements)) {
-        /* (told again when it is under a pointer and was not before) */
-        ptrdiff_t before = hmgeti(c->told_live, told.key);
-        if (before >= 0 && (c->told_live[before].value || !under)) return;
-        hmput(c->told_live, told.key, under);
+        /* (told again when it is under a pointer, or read where it lies,
+         * and was not before) */
+        unsigned char before = hmget(c->told_live, told.key);
+        if ((before | told.value) == before) return;
+        hmput(c->told_live, told.key, (unsigned char)(before | told.value));
     }
     const Hold *may_be = view_holds_of(c, origin, &count, &made);
     for (int b = 0; b < count; b++) {
@@ -10103,11 +10314,13 @@ static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin, bool part, 
             /* Read after the call as well: that is what is said. */
             if (known && !lent) held[i].lent = false;
             if (known && under) held[i].under = true;
+            if (known && !copied) held[i].copied = false;
         }
         if (known) continue;
         arrput(held, *h);
         arrlast(held).lent = lent;
         arrlast(held).under = under;
+        arrlast(held).copied = copied;
         arrlast(held).kept = view_in_round(h, n) || captured_copy(c->decl, h->origin);
         hmput(c->views_live, (const Iron_Node *)n, held);
     }
@@ -14623,7 +14836,8 @@ static uint64_t clashes_hash(const Iron_Node *decl) {
         const Clash *k = &clashes[i];
         h = (h ^ 0x636c6173u ^ (uint64_t)k->kind ^ ((uint64_t)k->view_of << 8) ^
              (k->owns ? 1ull << 16 : 0) ^ (k->later ? 1ull << 17 : 0) ^
-             (k->hold.kept ? 1ull << 18 : 0) ^
+             (k->hold.kept ? 1ull << 18 : 0) ^ (k->under ? 1ull << 19 : 0) ^
+             (k->copied ? 1ull << 61 : 0) ^
              ((uint64_t)k->runs << 20) ^
              ((uint64_t)k->gives << 28) ^ ((uint64_t)k->given << 36) ^
              ((uint64_t)k->given_at << 40) ^ ((uint64_t)k->given_param << 48) ^

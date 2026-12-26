@@ -1,0 +1,25 @@
+-- #3001: one element of a list is given for two `var` parameters. The
+-- function takes a view of a list of one and grows the list of the other.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+object Crate {
+    var hs: [Holder]
+    init() { self.hs = [Holder(1), Holder(2)] }
+    func more() -> Int {
+        for i in range(40) { self.hs.push(Holder(i)) }
+        return 1
+    }
+}
+func run(var a: Crate, var b: Crate) {
+    val v = a.hs.view()
+    b.more()
+    println(v[1].note.upper())
+}
+func main() {
+    var cs: [Crate] = [Crate(), Crate()]
+    val i = 1
+    run(cs[i], cs[i])
+}
