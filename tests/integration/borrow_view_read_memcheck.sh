@@ -122,10 +122,10 @@ trap 'rm -rf "${work}"' EXIT
 
 called=0
 every=0
+stopped_kept=0
 kept_round=0
 stopped_builder=0
 left_slot=0
-stopped_kept=0
 for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
@@ -148,6 +148,15 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
     case "${name}" in
+        # What is read is a pointer to an element that a function gave
+        # back: it ended with the call that was lent it (#2998), so the
+        # read stops the program.
+        view_read_by_call_element_result_lambda)
+            [ "${rc}" -eq 134 ] && grep -q 'stale pointer dereference' "${work}/${name}.vg" &&
+                ! grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+                { cat "${work}/${name}.vg"; fail "a pointer kept past its call did not stop (exit ${rc}): ${f}"; }
+            stopped_kept=$((stopped_kept + 1))
+            continue ;;
         # The view is read by a loop, and the function value replaces the
         # elements and leaves the list where it is: the round of a loop
         # over a view keeps an element that holds an interface value
@@ -170,15 +179,6 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
                 { cat "${work}/${name}.vg"; fail "the slot of an element that left owns nothing, and a failure at run time (exit ${rc}): ${f}"; }
             left_slot=$((left_slot + 1))
             continue ;;
-        # What is read is a pointer to an element that a function gave
-        # back: it ended with the call that was lent it (#2998), so the
-        # read stops the program.
-        view_read_by_call_element_result_lambda)
-            [ "${rc}" -eq 134 ] && grep -q 'stale pointer dereference' "${work}/${name}.vg" &&
-                ! grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
-                { cat "${work}/${name}.vg"; fail "a pointer kept past its call did not stop (exit ${rc}): ${f}"; }
-            stopped_kept=$((stopped_kept + 1))
-            continue ;;
         view_read_by_builder_*)
             if [ "${rc}" -eq 134 ] && grep -q 'an object that is in use was changed' "${work}/${name}.vg"; then
                 grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
@@ -191,9 +191,9 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
     called=$((called + 1))
 done
+[ "${stopped_kept}" -eq 1 ] || fail "${stopped_kept} fixtures stopped at a pointer kept past its call, expected 1"
 [ "${kept_round}" -eq 1 ] || fail "${kept_round} fixtures kept by the round of a loop over a view, expected 1"
 [ "${left_slot}" -eq 1 ] || fail "${left_slot} fixtures that read the slot of an element that left, expected 1"
-[ "${stopped_kept}" -eq 1 ] || fail "${stopped_kept} fixtures stopped at a pointer kept past its call, expected 1"
 [ "${stopped_builder}" -eq 5 ] || fail "${stopped_builder} fixtures stopped at the push to a lent builder, expected 5"
 [ "${called}" -ge 490 ] || fail "only ${called} fixtures of a view read after a call"
 [ "${every}" -ge 1 ] || fail "no fixture of a view read after a call is an error of every build (#2840)"
