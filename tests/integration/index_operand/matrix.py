@@ -28,7 +28,12 @@ This writes one program for every combination of
           past its capacity, or clears the outer list. One way has a
           computed index below the list, which runs once and first; two
           free nothing (an index that only computes, an element replaced
-          where it is)
+          where it is). The ways named `null_` and `is_` reach the list
+          through a `var` of the function that a null check or a type
+          test narrowed (#2997): the list itself, an element of it, a
+          field of the object in it, behind a `shared` handle in it; the
+          index replaces the list, grows it, or replaces the object, the
+          element or the handle
 
 and holds each to this:
 
@@ -118,7 +123,8 @@ RUN = 'func run(f: func() -> Void) -> Int { f()\n    return 1 }\n'
 
 def ways(kind):
     """way -> (declarations, statements of main before the operation, the
-    list, the index, whether the index frees nothing)"""
+    list, the index, whether the index frees nothing[, the test the
+    operation stands under])"""
     t, mk, _, _ = KINDS[kind]
     three = '[%s, %s, %s]' % (mk(9), mk(10), mk(11))
     changes = {
@@ -170,6 +176,48 @@ def ways(kind):
         'var g: [%s] = [%s, %s, %s]\nfunc at() -> Int {\n    g[2] = %s\n    return 1\n}\n' % (
             t, mk(1), mk(2), mk(3), mk(8)),
         '', 'g', 'at()', True)
+    # A `var` of the function that a test narrowed (#2997).
+    grow = 'var j = 0\n    while j < 40 {\n        {L}.push(%s)\n        j += 1\n    }' % mk(9)
+    box = ('interface Hold { func size() -> Int }\n'
+           'object Bag impl Hold {\n    var items: [%s]\n    var other: Int\n'
+           '    init(i: Int) { self.items = [%s, %s, %s]\n        self.other = i }\n'
+           '    func size() -> Int { return self.items.len() }\n'
+           '    func swap() -> Int {\n        self.items = %s\n        return 1\n    }\n'
+           '    func grow() -> Int {\n        %s\n        return 1\n    }\n'
+           '    func count() -> Int {\n        self.other += 1\n        return 1\n    }\n}\n'
+           'object Nil impl Hold { val z: Int\n    func size() -> Int { return 0 } }\n' % (
+               t, mk('i'), mk('i + 1'), mk('i + 2'), three,
+               grow.replace('{L}', 'self.items').replace('\n    ', '\n        ')))
+    first = '[%s, %s, %s]' % (mk(1), mk(2), mk(3))
+    for what, stmt in (('list', 'xs = ' + three), ('grow', grow.replace('{L}', 'xs'))):
+        at = 'func at(var xs: [%s]) -> Int {\n    %s\n    return 1\n}\n' % (t, stmt)
+        w['null_whole_' + what] = (at, 'var s: [%s]? = %s' % (t, first), 's', 'at(s)', False,
+                                   's != null')
+        w['null_field_' + what] = (at, 'var s: In? = In(1)', 's.items', 'at(s.items)', False,
+                                   's != null')
+        w['is_field_' + what] = (box + at, 'var s: Hold = Bag(1)', 's.items', 'at(s.items)', False,
+                                 's is Bag')
+    for test, decl in (('null', 'var s: Bag? = Bag(1)'), ('is', 'var s: Hold = Bag(1)')):
+        cond = 's != null' if test == 'null' else 's is Bag'
+        for m in ('swap', 'grow'):
+            w['%s_method_%s' % (test, m)] = (box, decl, 's.items', 's.%s()' % m, False, cond)
+        w[test + '_method_quiet'] = (box, decl, 's.items', 's.count()', True, cond)
+    w['null_object'] = ('func at(var h: In) -> Int {\n    h = In(9)\n    return 1\n}\n',
+                        'var s: In? = In(1)', 's.items', 'at(s)', False, 's != null')
+    w['is_object'] = (box + 'func at(var h: Hold) -> Int {\n    h = Bag(9)\n    return 1\n}\n',
+                      'var s: Hold = Bag(1)', 's.items', 'at(s)', False, 's is Bag')
+    w['null_nested'] = (
+        'func at(var xs: [In]) -> Int {\n    xs[0] = In(9)\n    return 1\n}\n',
+        'var s: [In]? = [In(1), In(2)]', 's[0].items', 'at(s)', False, 's != null')
+    w['null_outer_index'] = (
+        'var calls: [Int] = []\nfunc k() -> Int { calls.push(1)\n    return 0 }\n'
+        'func at(var xs: [In]) -> Int {\n    calls.push(2)\n    xs[0] = In(9)\n    return 1\n}\n',
+        'var s: [In]? = [In(1), In(2)]', 's[k()].items', 'at(s)', False, 's != null')
+    w['null_handle_list'] = (
+        'func at(h: shared In) -> Int {\n    h.items = %s\n    return 1\n}\n' % three,
+        'var s: shared In? = shared In(1)', 's.items', 'at(s)', False, 's != null')
+    w['null_pure'] = ('func at() -> Int { return 1 }\n', 'var s: [%s]? = %s' % (t, first),
+                      's', 'at()', True, 's != null')
     w['pure_index'] = (
         'var gg: [In] = [In(1), In(2)]\nfunc at() -> Int { return 1 }\n', '', 'gg[0].items', 'at()', True)
     return w
@@ -189,12 +237,15 @@ def programs():
     out = []
     for kind in KINDS:
         O, W = ops(kind), ways(kind)
-        for wn, (pre, setup, B, I, harmless) in W.items():
+        for wn, (pre, setup, B, I, harmless, *test) in W.items():
             for on, (f, stored) in O.items():
                 src = decls(kind) + pre + 'func main() {\n'
                 if setup:
                     src += '    ' + setup + '\n'
-                src += '    ' + f(B, I) + '\n'
+                body = f(B, I)
+                if test:
+                    body = 'if %s {\n        %s\n    }' % (test[0], body.replace('\n    ', '\n        '))
+                src += '    ' + body + '\n'
                 if 'calls' in pre:
                     src += '    println("{calls[0]} {calls[1]}")\n'
                 src += '}\n'

@@ -4372,6 +4372,21 @@ more programs of `fixed_array_index_after_call_memcheck.sh`, and
 `tests/conventional/accept/closures/lambda_in_assignment_target.iron`
 holds the captures.
 
+A binding or a field that a test narrowed is read through a cast that the
+lowering of the name writes around the place (`s` after `if s != null` is
+`CAST(s)`, a field of the implementor after `if s is Bag` is a field of
+one). The two questions above stopped at that cast, so an array or a
+store target in a narrowed `var` was still found before the index (#2997).
+The value lies in the place, so the path now goes through the cast
+(`cast_reads_narrowed_place`) and the place read after the index is the
+cast of the same place. That the place still holds what the test found
+after the index has run is not decided here: an operand that may end the
+test is E0377 in every build (`check_operands_keep_narrowing`), a `var`
+argument whose callee stores another implementor stops the program, and
+the binding of a type match reads the value the arm matched once the
+subject is replaced. Tests: the `null_` and `is_` ways of the matrix, and
+the `narrowed_` programs of `fixed_array_index_after_call`.
+
 **An operand given by address (#2008).** A `var` argument, the receiver of
 a method that changes it, the receiver of a built-in method of a list, a
 map, a set, a lock or a channel, and an argument lent to a parameter that

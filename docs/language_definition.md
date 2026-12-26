@@ -7242,6 +7242,9 @@ keeps an operand that is in use by value, in every mode:
   list `pick` left in `gs[0]`, as `gs[0].items[pick()] += v` and
   `gs[0].items.push(f())` do. Indexes on the way to the list still run
   first, in the order they are written.
+  A variable or a field that a null check or a type test narrowed is such
+  a place too, here and in the item above: under `if s != null`,
+  `s[pick(s)] = v` stores into the list `pick` left in `s`.
 <!-- /unreleased -->
 - An interface value, and an optional one, is never copied implicitly
   either. The place it was read from is held for the operation instead:

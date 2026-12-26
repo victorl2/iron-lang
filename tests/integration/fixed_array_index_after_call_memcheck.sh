@@ -23,6 +23,8 @@
 #   The element assignment of such an array (`g[bump()] = x`) and its `get`
 #   and `get_unchecked` are the same (#2892): the target of a store is found
 #   after its index, and the two methods are the subscript.
+#   narrowed_*.iron   the array in a `var` that a null check or a type test
+#       narrowed (#2997).
 # Usage: fixed_array_index_after_call_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -51,6 +53,6 @@ for f in "${dir}"/*.iron; do
     done
     count=$((count + 1))
 done
-[ "${count}" -ge 16 ] || fail "only ${count} fixtures found"
+[ "${count}" -ge 18 ] || fail "only ${count} fixtures found"
 
 echo "fixed_array_index_after_call_memcheck OK (${count} programs, default, release and unoptimized, under valgrind)"
