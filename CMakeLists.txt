@@ -5795,6 +5795,18 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_in_lent_matrix PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_in_lent_matrix (OK|SKIPPED)")
+        # A view of the payload of a match that is kept past the arm is E0377
+        # on every build when what is called after the arm changes the
+        # subject (#3089): the subject by where the change and the read are,
+        # by how the view is made and read, each beside the same call with a
+        # function that changes nothing. The verdicts of all 381 programs,
+        # and one in four built and run under valgrind.
+        add_test(NAME test_match_payload_past_arm_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/match_payload_past_arm/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/match_payload_past_arm_matrix -j 4 --stride 4)
+        set_tests_properties(test_match_payload_past_arm_matrix PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "match_payload_past_arm (OK|SKIPPED)")
         # A view read after a function of a library changed what it is of: the
         # verdict against the library's stub is that with its source (#2966).
         add_test(NAME test_view_in_lent_stub

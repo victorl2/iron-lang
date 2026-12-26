@@ -1,0 +1,16 @@
+-- Two `var` parameters are one variable where `go` is called: the second one
+-- replaces the subject the view of its payload was taken of (#3089).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func go(var a: Msg, var b: Msg) {
+    var keep = ys.view()
+    match a {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    b = Msg.Empty
+    println(keep[0])
+}
+func main() { go(gm, gm) }

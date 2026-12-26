@@ -120,6 +120,11 @@ typedef struct {
      * such parameter on the way. LENT_IN_PLACE: through one the call keeps
      * nothing of (a `nocopy` object), so any change counts. */
     int                lent;
+    /* The place is in the payload of the subject of a `match`, named through
+     * the binding of an arm (payload_place): the arm holds its subject while
+     * it runs, so only a view that is read after the arm is held to it
+     * (view_is_live, #3089). */
+    bool               in_arm;
 } Place;
 
 /* `out` gets a path of a callee appended from `depth` on, whose `lent` is
@@ -1114,6 +1119,7 @@ static void subst_note(Iron_BorrowFunc *fn) {
 static _Thread_local bool g_through_shared;
 
 static const Iron_Node *matched_param(const Iron_Ident *id);
+static bool payload_place(const Iron_Ident *id, Place *out);
 
 static bool place_of(const Iron_Node *e, Place *out) {
     const char *rev[PLACE_MAX];
@@ -1190,7 +1196,7 @@ static bool place_of(const Iron_Node *e, Place *out) {
         }
         return true;
     }
-    if (loop_variable_place(id, out)) {
+    if ((!subject && payload_place(id, out)) || loop_variable_place(id, out)) {
         if (crossed >= 0) return false;
         if (out->depth + depth > PLACE_MAX) return false;
         for (int i = depth - 1; i >= 0; i--) {
@@ -1967,8 +1973,8 @@ typedef struct {
      * an interface value, an enum or a `shared` handle is replaced, a map
      * or a set is added to. Read by element_change() alone (#1538). */
     bool               inside;
-    /* inside: the place is a String. A view of its bytes ends with the
-     * text (view_hit), so the assignment of a global String is kept where
+    /* inside: the place is a String, or an enum with a payload. A view of
+     * its bytes, or of its payload, ends with it (view_hit), so the assignment of a global String is kept where
      * no loop over a list would ask for it (#2228). */
     bool               text;
     /* inside: the place is a StringBuilder that is added to, emptied or
@@ -2117,6 +2123,88 @@ static const Iron_Node *matched_param(const Iron_Ident *id) {
     return at >= 0 ? g_matched_params[at].value : NULL;
 }
 
+/* The binding of an arm that reads the payload of the subject where the
+ * subject has it (`match gm { Msg.Items(q) -> ... }`, #3089): the `match`
+ * and, for a pattern written inside another one, that one. */
+typedef struct { const Iron_MatchStmt *match; const Iron_Node *around; } PatternAt;
+static _Thread_local struct { const Iron_Node *key; PatternAt value; } *g_patterns;   /* stb_ds map */
+static _Thread_local bool g_patterns_built;
+/* Set while the hold of a view is made (view_hold): the only
+ * reader that knows whether the arm has ended. Everywhere else such a
+ * binding is a name of its own, since the arm holds the subject. */
+static _Thread_local bool g_name_payload;
+
+static void patterns_forget(void) {
+    hmfree(g_patterns);
+    g_patterns = NULL;
+    g_patterns_built = false;
+}
+
+static void pattern_note(const Iron_Node *pattern, const Iron_MatchStmt *ms, const Iron_Node *around) {
+    if (!pattern || pattern->kind != IRON_NODE_PATTERN) return;
+    PatternAt at = { ms, around };
+    hmput(g_patterns, pattern, at);
+    const Iron_Pattern *p = (const Iron_Pattern *)pattern;
+    for (int i = 0; i < (int)arrlen(p->nested_patterns); i++)
+        pattern_note(p->nested_patterns[i], ms, pattern);
+}
+
+static bool patterns_visit(Iron_Visitor *v, Iron_Node *n) {
+    (void)v;
+    if (n->kind != IRON_NODE_MATCH || ((const Iron_MatchStmt *)n)->is_comptime) return true;
+    const Iron_MatchStmt *ms = (const Iron_MatchStmt *)n;
+    for (int i = 0; i < ms->case_count; i++) {
+        const Iron_MatchCase *mc = (const Iron_MatchCase *)ms->cases[i];
+        if (mc && mc->kind == IRON_NODE_MATCH_CASE) pattern_note(mc->pattern, ms, NULL);
+    }
+    return true;
+}
+
+/* The value the pattern `d` matches, with the step to its payload. */
+static bool pattern_place(const Iron_Node *d, Place *out, int guard) {
+    ptrdiff_t at = guard > 0 ? hmgeti(g_patterns, d) : -1;
+    if (at < 0) return false;
+    PatternAt p = g_patterns[at].value;
+    if (p.around) {
+        if (!pattern_place(p.around, out, guard - 1)) return false;
+    } else {
+        const Iron_Node *subject = p.match->subject;
+        if (!subject || (!place_of(subject, out) && !behind_of(subject, out))) return false;
+        const Iron_Type *t = expr_type(subject);
+        while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        /* The binding of a type match is the object the interface value
+         * holds: it goes by the name of the value, as after `is`. */
+        if (t && t->kind == IRON_TYPE_INTERFACE) return true;
+        if (!t || t->kind != IRON_TYPE_ENUM) return false;
+    }
+    const char *variant = ((const Iron_Pattern *)d)->variant_name;
+    if (!variant || out->depth >= PLACE_MAX) return false;
+    out->path[out->depth++] = variant;
+    return true;
+}
+
+static bool payload_place(const Iron_Ident *id, Place *out) {
+    const Iron_Node *d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
+    if (!g_name_payload || !d || d->kind != IRON_NODE_PATTERN || !g_effect_program) return false;
+    const Iron_Type *t = id->resolved_type ? id->resolved_type : id->resolved_sym->type;
+    /* A handle is counted by the arm: what is behind it is not in the
+     * subject. */
+    if (!t || is_handle(t)) return false;
+    if (!g_patterns_built) {
+        g_patterns_built = true;
+        Iron_Visitor v = { NULL, patterns_visit, NULL };
+        int count = g_effect_program->decl_count + g_effect_program->prelude_decl_count;
+        for (int i = 0; i < count; i++)
+            if (g_effect_program->decls[i]) iron_ast_walk(g_effect_program->decls[i], &v);
+    }
+    if (!pattern_place(d, out, 16)) return false;
+    /* What is stored in the payload itself ends with the subject, as what
+     * is stored in an element ends with its list. */
+    out->stored = out->depth;
+    out->in_arm = true;
+    return true;
+}
+
 /* The `var` bindings of a view type that the program gives another view:
  * the target of an assignment, or the operand of an address (an argument
  * for a `var` parameter). Built on the first `var` view met. */
@@ -2125,6 +2213,7 @@ static _Thread_local bool     g_view_vars_built;
 
 static void view_vars_forget(void) {
     matched_params_forget();
+    patterns_forget();
     hmfree(g_view_vars_assigned);
     g_view_vars_assigned = NULL;
     g_view_vars_built = false;
@@ -2271,14 +2360,14 @@ static bool names_may_change(void *ctx, Iron_Node *event, Iron_Node *origin, boo
 }
 
 static void names_live(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, bool held,
-                       bool under) {
-    (void)under;
+                       bool under, bool past) {
+    (void)under; (void)past;
     (void)ctx; (void)event; (void)origin; (void)part; (void)held;
 }
 
 static void names_given(void *ctx, Iron_Node *event, Iron_Node *operand, Iron_Node *origin,
-                        bool part) {
-    (void)ctx; (void)event; (void)operand; (void)origin; (void)part;
+                        bool part, bool past) {
+    (void)ctx; (void)event; (void)operand; (void)origin; (void)part; (void)past;
 }
 
 static void names_put(NameOrigins **names, const Iron_Node *at, const Iron_Node *origin) {
@@ -3459,12 +3548,21 @@ static void builder_effect(EffectWalk *w, const Place *place, Iron_Span at) {
     add_effect(e.root == ROOT_BEHIND ? &w->routed : &w->found, &e);
 }
 
+/* A value whose replacement ends a view and nothing else that is held: a
+ * String, whose bytes the view reads, and an enum, whose payload it may
+ * read (payload_place, #3089). Kept for a global wherever it is
+ * (Effect.text). */
+static bool view_alone_minds(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && (t->kind == IRON_TYPE_STRING || t->kind == IRON_TYPE_ENUM);
+}
+
 /* The place `place`, of type `t`, is given another value. */
 static void assign_effect(EffectWalk *w, const Place *place, const Iron_Type *t, Iron_Span at) {
     if (!may_hold_list(t)) {
         /* Only what may hold a list is of interest to a hold; what owns
          * memory is to a copy of the element it is in. */
-        if (gives_back(t, 0)) inside_effect(w, place, false, t && t->kind == IRON_TYPE_STRING, at);
+        if (gives_back(t, 0)) inside_effect(w, place, false, view_alone_minds(t), at);
         return;
     }
     Effect e;
@@ -9415,7 +9513,10 @@ static const Hold *view_hold(Structural *c, const Iron_Node *origin) {
             h.place.root_name = p->name;
         }
     } else {
+        bool named = g_name_payload;
+        g_name_payload = true;
         held = view_argument_hold(origin, &h);
+        g_name_payload = named;
     }
     picks_on(scope);
     if (!held) h.origin = NULL;
@@ -9765,7 +9866,11 @@ static void view_hold_read(void *ctx, Iron_Node *origin) {
     ReadHolds *r = (ReadHolds *)ctx;
     Hold h;
     /* (The first reading, with no name read as a view, lists the names.) */
-    if (!view_argument_hold(origin, &h) || (int)arrlen(g_picks) <= g_pick_base) return;
+    bool named = g_name_payload;
+    g_name_payload = true;
+    bool held = view_argument_hold(origin, &h);
+    g_name_payload = named;
+    if (!held || (int)arrlen(g_picks) <= g_pick_base) return;
     for (int i = 0; i < (int)arrlen(r->holds); i++)
         if (r->holds[i].view_of == h.view_of && same_place(&r->holds[i].place, &h.place)) return;
     arrput(r->holds, h);
@@ -10073,15 +10178,22 @@ static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h) {
     return false;
 }
 
-/* The view taken at `origin` is read after `n`, which may change it. */
+/* MayChange.part of what the flow tells: a view of the payload of a `match`
+ * is told of twice when it is read in its arm and after it. */
+static uintptr_t told_as(bool part, bool past) { return (uintptr_t)part | (uintptr_t)past << 1; }
+
+/* The view taken at `origin` is read after `n`, which may change it. One
+ * of the payload of a `match` that is read while the arm runs (`past` is
+ * not set) reads what the arm keeps, whatever happens to the subject; what
+ * a checked build says about that is the operand rule's (E0377). */
 static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin, bool part, bool lent,
-                         bool under) {
+                         bool under, bool past) {
     Structural *c = (Structural *)ctx;
     int count;
     bool made;
     /* Told once for a pair, as long as the flow names no other view on
      * the way to an element (the holds of `origin` are then the same). */
-    MayChange told = { { n, origin, part }, under };
+    MayChange told = { { n, origin, told_as(part, past) }, under };
     if (!part && hmlen(c->view_elements)) {
         /* (told again when it is under a pointer and was not before) */
         ptrdiff_t before = hmgeti(c->told_live, told.key);
@@ -10094,6 +10206,7 @@ static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin, bool part, 
         Hold as_part = may_be[b];
         if (part) hold_part(&as_part);
         const Hold *h = &as_part;
+        if (h->place.in_arm && !past) continue;
         ptrdiff_t at = hmgeti(c->views_live, (const Iron_Node *)n);
         Hold *held = at >= 0 ? c->views_live[at].value : NULL;
         bool known = false;
@@ -10144,10 +10257,10 @@ static bool is_stage_given_view(Structural *c, const Iron_Node *call) {
  * the first walk could not place for the clashes of the callee, and for
  * a view this function gives to a function it was given (Clash.gives). */
 static void view_is_given(void *ctx, Iron_Node *n, Iron_Node *operand, Iron_Node *origin,
-                          bool part) {
+                          bool part, bool past) {
     Structural *c = (Structural *)ctx;
     if (!is_call_node(n)) return;
-    MayChange told = { { operand, origin, part }, true };
+    MayChange told = { { operand, origin, told_as(part, past) }, true };
     if (hmlen(c->view_elements)) {
         if (hmgeti(c->told_given, told.key) >= 0) return;
         hmput(c->told_given, told.key, true);
@@ -10166,6 +10279,7 @@ static void view_is_given(void *ctx, Iron_Node *n, Iron_Node *operand, Iron_Node
         Hold as_part = may_be[b];
         if (part) hold_part(&as_part);
         const Hold *h = &as_part;
+        if (h->place.in_arm && !past) continue;
         ptrdiff_t at = hmgeti(c->views_given, (const Iron_Node *)operand);
         Hold *held = at >= 0 ? c->views_given[at].value : NULL;
         bool known = false;

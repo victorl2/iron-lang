@@ -7813,6 +7813,18 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   is read afterwards. The index is not compared, so `xs[j] = v` counts
   as the element that was matched. A `match` on what `m.get(k)` lends
   keeps the table pinned in the same way (section 6.7).
+<!-- unreleased -->
+- *A view of the payload that is kept past the arm* (`keep = steps.view()`
+  with `keep` declared around the `match`) is a view of the subject like
+  one taken of a list by its name. The arm holds the subject only while it
+  runs, so what a function changes after that is not held off, nor is what
+  it changed during the arm once the arm has ended. A function that reads
+  such a view after it ran a function it was given, or after it changed the
+  subject under a second name, is not rejected where it is written: the
+  call that gives a function which replaces the subject, or one variable
+  for both names, is `E0377` on every build. Reading the view in the arm,
+  or giving the variable another view first, is accepted by a plain check.
+<!-- /unreleased -->
 - *A change that only may reach the subject*: through another handle or
   pointer to the object that holds it, through a `var` parameter that
   may be given the same variable, or by a function value whose body is
