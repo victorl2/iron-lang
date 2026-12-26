@@ -7353,6 +7353,7 @@ static PlaceHandle place_root_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, bo
     PlaceHandle ph = { NULL, NULL, IRON_LIR_VALUE_INVALID, NULL };
     if (!place || !ctx->current_block || block_is_terminated(ctx->current_block)) return ph;
     IronHIR_Expr **at = handles ? place_temp_handle(place) : NULL;
+    if (at && place_part_waits(ctx, place, *at)) return ph;
     bool in_temp = false;
     if (!at && temporaries != PLACE_TEMP_NONE) {
         at = place_temp_root(ctx, place);
@@ -7375,6 +7376,15 @@ static PlaceHandle place_root_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, bo
         owner.object_type = he->type;
         owner.is_direct_value = !in_temp;
         arrput(ctx->drop_stacks[ctx->defer_depth - 1], owner);
+    } else if (!in_temp && temporaries == PLACE_TEMP_READ &&
+               !iron_type_lent_part(he->type->rc.inner) &&
+               !iron_type_kept_nocopy_part(he->type->rc.inner)) {
+        /* A handle a value was read through is released when the read is
+         * done, as a temporary a value was read out of is dropped. One to
+         * an object that cannot be copied lasts through the statement, as
+         * a temporary that is lent by address does (below). */
+        ph.owed = hv;
+        ph.owed_type = he->type;
     } else if (!in_temp) {
         register_statement_temp(ctx, he->type, hv, span);
     } else if (temporaries == PLACE_TEMP_STATEMENT || type_is_never_copied(he->type)) {
@@ -7411,7 +7421,9 @@ static void place_handle_end(PlaceHandle ph) {
 /* The operation that used a place in a temporary is done: the temporary
  * is dropped unless it lasts through the statement. */
 static void place_temp_done(HIR_to_LIR_Ctx *ctx, PlaceHandle ph, Iron_Span span) {
-    if (ph.owed != IRON_LIR_VALUE_INVALID) emit_drop_glue_call(ctx, ph.owed, span);
+    if (ph.owed == IRON_LIR_VALUE_INVALID) return;
+    if (type_is_rc_like(ph.owed_type)) emit_rc_release_for_type(ctx, ph.owed_type, ph.owed, span);
+    else emit_drop_glue_call(ctx, ph.owed, span);
 }
 
 
@@ -7420,15 +7432,27 @@ static void place_temp_done(HIR_to_LIR_Ctx *ctx, PlaceHandle ph, Iron_Span span)
  * statement ends and the argument is the place in it, lent as a part of a
  * local is. Read out of the temporary, the part was copied for the call
  * and the copy dropped after it, which for a part that holds a `nocopy`
- * object ran its `drop` block twice (#2655). */
+ * object ran its `drop` block twice (#2655).
+ *
+ * The same for a part of the object behind a `shared` handle a call made
+ * (`show(get().one)`, #2579): the handle is kept, and the part is lent
+ * where the object has it, as `show(h.one)` lends it. A number or a Bool
+ * is its own copy, and the handle is released once it is read. */
+static bool type_is_plain_number(const Iron_Type *t) {
+    return t && (t->kind == IRON_TYPE_BOOL || iron_type_is_numeric(t));
+}
+
 static PlaceHandle temp_place_lend(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, Iron_Span span) {
-    return place_root_begin(ctx, place, false, false, PLACE_TEMP_STATEMENT, span);
+    bool lent = place && !type_is_plain_number(place->type);
+    return place_root_begin(ctx, place, false, lent, PLACE_TEMP_STATEMENT, span);
 }
 
 /* A value read out of a part of a temporary: the temporary is kept in a
- * slot for the read. */
-static PlaceHandle temp_place_read(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, Iron_Span span) {
-    return place_root_begin(ctx, place, false, false, PLACE_TEMP_READ, span);
+ * slot for the read. With `handles`, also a value read out of the object
+ * behind a handle a call made (`get().one.name`, #2579). */
+static PlaceHandle temp_place_read(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, bool handles,
+                                   Iron_Span span) {
+    return place_root_begin(ctx, place, false, handles, PLACE_TEMP_READ, span);
 }
 
 /* A value nobody keeps: one that is only tested (`make().spare != null`,
@@ -7436,10 +7460,11 @@ static PlaceHandle temp_place_read(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, Iro
  * (`make().one`). A part of a temporary is looked at where it lies. Read
  * out of the temporary, it was copied for the test and the copy dropped
  * beside the temporary, which ran the `drop` block of a `nocopy` object in
- * it twice (#2819). Between this and tested_place_end the expression is a
- * place, which owns nothing. */
+ * it twice (#2819). So is a part of the object behind a handle a call made
+ * (`get().shape is Square`, #2579). Between this and tested_place_end the
+ * expression is a place, which owns nothing. */
 static PlaceHandle tested_place_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *value, Iron_Span span) {
-    return temp_place_read(ctx, value, span);
+    return temp_place_read(ctx, value, true, span);
 }
 
 static void tested_place_end(HIR_to_LIR_Ctx *ctx, PlaceHandle ph, Iron_Span span) {
@@ -10898,9 +10923,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * was never dropped (#2913), as a null test's was not. A part of a
          * temporary is tested where it lies (tested_place_begin). One that
          * is still read out (an element of a list that is the temporary,
-         * #2550; a part behind a handle a call made, #2579) and holds a
-         * `nocopy` object shares it with its owner, which drops it: that
-         * copy is left alone. */
+         * #2550) and holds a `nocopy` object shares it with its owner,
+         * which drops it: that copy is left alone. */
         IronHIR_Expr *v = expr->is_check.value;
         if (v && v->type &&
             (type_is_rc_like(v->type) ? rc_expr_transfers_ownership(v)
@@ -11485,6 +11509,13 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, b
      * `drop` block ran twice (#2819). */
     bool in_temp = !place && (as_place || type_is_never_copied(e->type)) &&
                    place_temp_root(ctx, e) != NULL;
+    /* A part of the object behind a handle a call made is a place once the
+     * handle waits (#2579): where a place is read when the operation runs
+     * (a receiver, an indexed list), only the handle is evaluated now.
+     * Anywhere else the value read now is a copy that waits, and one that
+     * cannot be copied is refused as the same part of a named handle is:
+     * the tried expression may change the object. */
+    bool behind = !place && !in_temp && place_temp_handle(e) != NULL;
     if (!has) {
         OperandScan scan = { IRON_HIR_VAR_INVALID, false, false, ctx, false, false };
         operand_scan(e, &scan, 0);
@@ -11506,7 +11537,11 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, b
             }
             return;
         }
-        if (!place && !in_temp) {
+        if (behind && !as_place && type_is_never_copied(e->type)) {
+            try_order_error(ctx, e->span);
+            return;
+        }
+        if (!place && !in_temp && !(behind && as_place)) {
             try_hoist_value(ctx, e);
             return;
         }
@@ -11528,8 +11563,11 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, b
                            (e->kind == IRON_HIR_EXPR_CALL && e->call.callee == ops[0]));
             try_walk_operand(ctx, ops[i], whole || i < last, object);
         }
-        if (whole && has && !place && !in_temp && ctx->current_block && !block_is_terminated(ctx->current_block))
-            try_hoist_value(ctx, e);
+        if (whole && has && !place && !in_temp && !(behind && as_place) && ctx->current_block &&
+            !block_is_terminated(ctx->current_block)) {
+            if (behind && type_is_never_copied(e->type)) try_order_error(ctx, e->span);
+            else try_hoist_value(ctx, e);
+        }
     }
     arrfree(ops);
 }
@@ -12160,7 +12198,7 @@ static IronLIR_ValueId lower_expr_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) 
     if (expr && !recv_handle.at &&
         (expr->kind == IRON_HIR_EXPR_FIELD_ACCESS || expr->kind == IRON_HIR_EXPR_INDEX) &&
         expr->type && !type_is_owned_list(expr->type) && place_has_two_steps(expr)) {
-        recv_handle = temp_place_read(ctx, expr, expr->span);
+        recv_handle = temp_place_read(ctx, expr, true, expr->span);
         part_read = recv_handle.at != NULL;
     }
     /* A list read through several steps off a temporary
@@ -12176,7 +12214,7 @@ static IronLIR_ValueId lower_expr_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) 
         bool in_bytes = field ? bk == IRON_TYPE_OBJECT
                               : bk == IRON_TYPE_ARRAY && !type_is_owned_list(base->type);
         PlaceHandle from = { NULL, NULL, IRON_LIR_VALUE_INVALID, NULL };
-        if (in_bytes) from = temp_place_read(ctx, base, expr->span);
+        if (in_bytes) from = temp_place_read(ctx, base, false, expr->span);
         if (from.at) {
             IronLIR_ValueId bv = lower_expr(ctx, base);
             IronLIR_ValueId lv = IRON_LIR_VALUE_INVALID;
@@ -12203,6 +12241,23 @@ static IronLIR_ValueId lower_expr_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) 
                                            empty, expr->span);
                 }
             }
+            place_handle_end(from);
+            place_temp_done(ctx, from, expr->span);
+            return lv;
+        }
+    }
+    /* A list of the object behind a handle a call made (`get().items`,
+     * `get().one.items`) stays where the object has it: the reader gets
+     * the list `copy()` makes of it, and nothing else on the way is
+     * copied (#2579). */
+    if (expr && !recv_handle.at && expr->type && type_is_owned_list(expr->type) &&
+        (expr->kind == IRON_HIR_EXPR_FIELD_ACCESS || expr->kind == IRON_HIR_EXPR_INDEX) &&
+        place_temp_handle(expr)) {
+        PlaceHandle from = temp_place_read(ctx, expr, true, expr->span);
+        if (from.at) {
+            IronHIR_Expr *copy = iron_hir_expr_method_call(ctx->hir, expr, "copy", NULL, 0,
+                                                           expr->type, expr->span);
+            IronLIR_ValueId lv = lower_expr(ctx, copy);
             place_handle_end(from);
             place_temp_done(ctx, from, expr->span);
             return lv;

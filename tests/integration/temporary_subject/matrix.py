@@ -300,10 +300,6 @@ NOCOPY_KINDS = ('enum_nocopy', 'interface_nocopy', 'object_nocopy')
 
 def held(kind, way, consumer):
     """(issue, how the program ends) for a cell an open issue holds."""
-    # A list behind a `shared` handle an expression made, read with `get`
-    # ahead of a `try`: the handle is never released.
-    if consumer == 'argument_try' and way == 'shared_list_get':
-        return ('#2579', ('leak',))
     if consumer == 'statement' and way in GET_WAYS:
         return None     # the element is lent, and nothing reads it
     if way in GET_WAYS:
@@ -314,52 +310,20 @@ def held(kind, way, consumer):
         if consumer in ('for_field', 'for'):
             return ('#2550', ('invalid',))
         # A `match` on a value that holds a `nocopy` object keeps the
-        # temporary the list is in (#2819), except behind a handle.
-        if kind == 'interface_nocopy' and consumer == 'type_match' and way == 'shared_list_get':
-            # "list changed while one of its elements is lent by value"
-            return ('#2550', ('rc=-6',))
-        if kind == 'enum_nocopy' and way == 'shared_list_get':
-            return ('#2550', ('drops',))
+        # temporary the list is in (#2819).
         return None
-    if kind not in NOCOPY_KINDS or way in ('made', 'local_index', 'map_get'):
-        pass
-    else:
-        # A `match` keeps the temporary its subject is a part of, and a part
-        # of a temporary object that is tested, read or is a statement is
-        # used where it lies (#2819). What is left: an element of a list
-        # that is itself the temporary, read by anything but a `match`, is
-        # copied out of the list, and the copy and the list both drop the
-        # object (#2550); so is a part of the object behind a `shared`
-        # handle an expression made (#2579). A part only tested with `is`
-        # keeps the copy undropped instead (a leak).
-        whole = way in ('literal_index', 'call_index')
-        shared = way.startswith('shared')
-        if not whole and not shared:
-            return None
-        issue = '#2550' if whole else '#2579'
-        if kind == 'enum_nocopy':
-            return (issue, ('drops',)) if shared or consumer == 'statement' else None
-        if kind == 'interface_nocopy':
-            if consumer == 'is':
-                return (issue, ('leak',))
-            if consumer == 'type_match':
-                if whole:
-                    return None
-                return (issue, ('leak',) if way == 'shared_list_index' else ('drops',))
-            if consumer in ('argument', 'argument_try') and way == 'shared_list_index':
-                return (issue, ('leak',))
-            if whole or (consumer in ('argument', 'argument_try') and way == 'shared_field'):
-                return (issue, ('drops',))
-            return None
-        if whole or consumer not in ('method', 'method_try'):
-            return (issue, ('drops',))
+    # A `match` keeps the temporary its subject is a part of, and a part of
+    # a temporary object that is tested, read or is a statement is used where
+    # it lies (#2819), as a part of the object behind a `shared` handle an
+    # expression made is (#2579). What is left: an element of a list that is
+    # itself the temporary, read by anything but a `match`, is copied out of
+    # the list, and the copy and the list both drop the object (#2550). A
+    # part only tested with `is` keeps the copy undropped instead (a leak).
+    if kind not in NOCOPY_KINDS or way not in ('literal_index', 'call_index'):
         return None
-    # A list of interface values read out of an object behind a `shared`
-    # handle that an expression made is handed out, and the handle is
-    # never released (#2579: the row of interface values that leaks).
-    if kind == 'interface' and way == 'shared_list_index' and consumer != 'iface_method':
-        return ('#2579', ('leak',))
-    return None
+    if consumer in ('match', 'match_value', 'type_match'):
+        return None
+    return ('#2550', ('leak',) if consumer == 'is' else ('drops',))
 
 
 def program(kind, way, consumer):
@@ -426,6 +390,11 @@ def matrix():
                 # A part of a binding to the left of a `try` is refused at
                 # build time (E0347): the tried expression may change it.
                 if consumer.endswith('_try') and way == 'local_index':
+                    continue
+                # So is one that cannot be copied behind a `shared` handle
+                # (#2579).
+                if (consumer == 'argument_try' and kind in NOCOPY_KINDS and
+                        way in ('shared_field', 'shared_list_index')):
                     continue
                 cells.append(('%s-%s-%s' % (kind, way, consumer), kind, way, consumer))
     return cells
