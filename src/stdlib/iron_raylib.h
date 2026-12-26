@@ -348,7 +348,8 @@ struct Iron_Music {
     void                   *_ctxData;
 };
 
-/* FilePathList — `_paths` mirrors raylib's `char **paths`. */
+/* FilePathList — `_paths` has the place of raylib's `char **paths` and is
+ * the number of the list in the table of iron_raylib.c, not an address. */
 struct Iron_FilePathList {
     unsigned int count;
     void        *_paths;
@@ -524,7 +525,7 @@ float                Iron_gestures_get_pinch_angle(void);
 /* File drop (INPUT-13) */
 bool                 Iron_files_is_dropped(void);
 struct Iron_FilePathList Iron_files_load_dropped(void);
-void                 Iron_files_unload_dropped(struct Iron_FilePathList files);
+void                 Iron_files_unload_dropped(const struct Iron_FilePathList *list);
 
 /* FilePathList accessors (INPUT-13 iteration clause) */
 int32_t              Iron_filepathlist_count(struct Iron_FilePathList list);
@@ -1993,13 +1994,12 @@ bool        Iron_files_is_valid_name(Iron_String path);
 int64_t     Iron_files_mod_time(Iron_String path);
 int32_t     Iron_files_make_directory(Iron_String path);
 
-/* FILE-04: Directory listing (3) — FilePathList struct-by-value RETURN.
- * Extends Phase 62 Iron_files_load_dropped precedent (iron_raylib.c:534-548). */
+/* FILE-04: Directory listing (3) — FilePathList struct-by-value RETURN. */
 struct Iron_FilePathList Iron_files_list(Iron_String path);
 struct Iron_FilePathList Iron_files_list_ex(Iron_String path,
                                             Iron_String filter,
                                             bool scan_subdirs);
-void                     Iron_files_unload_list(struct Iron_FilePathList list);
+void                     Iron_files_unload_list(const struct Iron_FilePathList *list);
 
 /* FILE-05: Data utilities (7).
  * Pitfall 3 (heap + MemFree): compress / decompress / encode_base64 / decode_base64.

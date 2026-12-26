@@ -3620,6 +3620,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # What a program can hand a shim: formats, indexes, a material without maps (#1923).
     add_executable(test_raylib_shims tests/unit/test_raylib_shims.c)
     target_link_libraries(test_raylib_shims PRIVATE raylib_headless)
+    # A drop needs a window: the test stands in for raylib's own list (#1945).
+    target_link_options(test_raylib_shims PRIVATE
+        -Wl,--wrap=LoadDroppedFiles -Wl,--wrap=UnloadDroppedFiles)
     add_test(NAME test_stdlib_raylib_shims COMMAND test_raylib_shims
         ${CMAKE_SOURCE_DIR}/tests/assets/bounce.wav ${CMAKE_BINARY_DIR})
     set_tests_properties(test_stdlib_raylib_audio_threads test_stdlib_raylib_audio_threads_wav PROPERTIES TIMEOUT 30)

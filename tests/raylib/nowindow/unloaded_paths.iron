@@ -1,0 +1,91 @@
+-- A list of paths used after its unload, one use per run (#1945). The list
+-- keeps its count and raylib has freed its paths: without the borrow checker
+-- the program stops with a message (exit 134 is abort). Before that, each of
+-- these but `loaded` and `dropped_twice` (no drop, so no paths) read freed
+-- memory or freed it twice.
+-- cases: loaded get_after get_after_another unload_twice unload_as_dropped dropped_twice in_a_field through_a_handle in_a_list by_a_callee in_a_task
+
+import raylib
+import os
+
+object Browser {
+    val files: FilePathList
+}
+
+func close(files: FilePathList) {
+    Files.unload_list(files)
+}
+
+func main() -> Int32 {
+    val c = OS.env_or("IRON_RAYLIB_CASE", "")
+    val dir = "tests/raylib/nowindow"
+    if c == "loaded" {
+        val list = Files.list_ex(dir, ".iron", false)
+        val other = Files.list(dir)
+        val first = list.get(Int32(0))
+        val count = list.count()
+        Files.unload_list(list)
+        println("{count > Int32(0)} {first.ends_with(".iron")} {other.get(Int32(0)).len() > 0}")
+        Files.unload_list(other)
+        val dropped = Files.load_dropped()
+        println("{dropped.count()} [{dropped.get(Int32(0))}]")
+        Files.unload_dropped(dropped)
+    }
+    if c == "get_after" {
+        val list = Files.list(dir)
+        Files.unload_list(list)
+        println("[{list.get(Int32(0))}]")
+    }
+    if c == "get_after_another" {
+        -- The second list may lie where the first one was.
+        val list = Files.list(dir)
+        Files.unload_list(list)
+        val next = Files.list(dir)
+        println("{next.get(Int32(0)).len() > 0}")
+        println("[{list.get(Int32(0))}]")
+    }
+    if c == "unload_twice" {
+        val list = Files.list(dir)
+        Files.unload_list(list)
+        Files.unload_list(list)
+    }
+    if c == "unload_as_dropped" {
+        val list = Files.list(dir)
+        Files.unload_list(list)
+        Files.unload_dropped(list)
+    }
+    if c == "dropped_twice" {
+        val list = Files.load_dropped()
+        Files.unload_dropped(list)
+        Files.unload_dropped(list)
+    }
+    if c == "in_a_field" {
+        val b = Browser(Files.list(dir))
+        Files.unload_list(b.files)
+        println("[{b.files.get(Int32(0))}]")
+    }
+    if c == "through_a_handle" {
+        val b = shared Browser(Files.list(dir))
+        val same = b
+        Files.unload_list(b.files)
+        println("[{same.files.get(Int32(0))}]")
+    }
+    if c == "in_a_list" {
+        val lists = [Files.list(dir)]
+        Files.unload_list(lists[0])
+        println("[{lists[0].get(Int32(0))}]")
+    }
+    if c == "by_a_callee" {
+        val list = Files.list(dir)
+        close(list)
+        println("[{list.get(Int32(0))}]")
+    }
+    if c == "in_a_task" {
+        val list = Files.list(dir)
+        val t = spawn("unload") { Files.unload_list(list) }
+        await t
+        println("[{list.get(Int32(0))}]")
+    }
+    println("returned")
+    return Int32(0)
+}

@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -139,22 +140,133 @@ static void strings(void) {
      * returns how many it registered. */
     assert(Iron_gamepad_set_mappings(mapping) >= 0);
     iron_string_release(&mapping);
-
-    char first[] = "dir/one.txt", second[] = "two";
-    char *paths[] = {first, second, NULL};
-    struct Iron_FilePathList list = {.count = 3, ._paths = paths};
-    Iron_String one = Iron_filepathlist_get(list, 0);
-    first[0] = 'D';  /* the result is a copy: the list's text can change or go */
-    expect(one, "dir/one.txt");
-    expect(Iron_filepathlist_get(list, 1), "two");
-    expect(Iron_filepathlist_get(list, 2), "");
-    expect(Iron_filepathlist_get(list, 3), "");
-    expect(Iron_filepathlist_get(list, -1), "");
-    expect(Iron_filepathlist_get(list, INT32_MAX), "");
-    expect(Iron_filepathlist_get((struct Iron_FilePathList){.count = 4}, 0), "");
-    assert(Iron_filepathlist_count(list) == 3);
 }
 
+/* What raylib holds of a drop, in place of a window (the linker sends the
+ * shims here with --wrap). As in raylib, the paths of the list it returns
+ * are its own. */
+static FilePathList dropped;
+
+FilePathList __wrap_LoadDroppedFiles(void) { return dropped; }
+
+void __wrap_UnloadDroppedFiles(FilePathList files) {
+    for (unsigned int i = 0; i < files.count; i++) free(files.paths[i]);
+    free(files.paths);
+    dropped = (FilePathList){0};
+}
+
+static void drop(const char *one, const char *two) {
+    if (dropped.count > 0) __wrap_UnloadDroppedFiles(dropped);  /* as the GLFW callback does */
+    dropped.count = 2;
+    dropped.paths = calloc(2, sizeof(char *));
+    dropped.paths[0] = strdup(one);
+    dropped.paths[1] = strdup(two);
+}
+
+typedef void (*list_use)(const struct Iron_FilePathList *);
+static void use_get(const struct Iron_FilePathList *list) { Iron_filepathlist_get(*list, 0); }
+
+/* `use` ends the program with a panic that names `call`. */
+static void stops_unloaded(list_use use, const struct Iron_FilePathList *list, const char *call) {
+    int fds[2];
+    assert(pipe(fds) == 0);
+    fflush(NULL);
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        dup2(fds[1], STDERR_FILENO);
+        close(fds[0]);
+        close(fds[1]);
+        use(list);
+        _exit(0);
+    }
+    close(fds[1]);
+    char text[4096];
+    size_t len = 0;
+    ssize_t n;
+    while (len < sizeof(text) - 1 && (n = read(fds[0], text + len, sizeof(text) - 1 - len)) > 0) len += (size_t)n;
+    text[len] = '\0';
+    close(fds[0]);
+    int status;
+    assert(waitpid(child, &status, 0) == child);
+    char want[128];
+    snprintf(want, sizeof(want), "iron: %s on a list of paths that was unloaded", call);
+    if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGABRT || !strstr(text, want)) {
+        fprintf(stderr, "expected a stop with [%s], got status %d and [%s]\n", want, status, text);
+        abort();
+    }
+}
+
+static void unloaded(const struct Iron_FilePathList *list) {
+    stops_unloaded(use_get, list, "FilePathList.get");
+    stops_unloaded(Iron_files_unload_list, list, "Files.unload_list");
+    stops_unloaded(Iron_files_unload_dropped, list, "Files.unload_dropped");
+}
+
+/* A list of paths until its unload and after it (#1945). */
+static void path_lists(const char *dir) {
+    Iron_String path = str(dir), nowhere = str("/no/such/directory");
+    struct Iron_FilePathList list = Iron_files_list(path);
+    int32_t count = Iron_filepathlist_count(list);
+    assert(count > 0);
+    Iron_String kept = Iron_filepathlist_get(list, 0);
+    assert(iron_string_byte_len(&kept) > strlen(dir));
+    expect(Iron_filepathlist_get(list, count), "");
+    expect(Iron_filepathlist_get(list, -1), "");
+    expect(Iron_filepathlist_get(list, INT32_MAX), "");
+    Iron_files_unload_list(&list);
+    assert(strncmp(iron_string_cstr(&kept), dir, strlen(dir)) == 0);  /* a copy */
+    iron_string_release(&kept);
+    unloaded(&list);
+
+    /* A list loaded since is another list, wherever its paths lie; many at
+     * once, unloaded from both ends. */
+    struct Iron_FilePathList many[20];
+    for (size_t i = 0; i < 20; i++) many[i] = Iron_files_list(path);
+    unloaded(&list);
+    for (size_t i = 0; i < 10; i++) {
+        Iron_files_unload_list(&many[i]);
+        Iron_String s = Iron_filepathlist_get(many[19 - i], count - 1);
+        assert(iron_string_byte_len(&s) > 0);
+        iron_string_release(&s);
+        Iron_files_unload_list(&many[19 - i]);
+        unloaded(&many[i]);
+    }
+
+    /* No paths: still one unload. */
+    struct Iron_FilePathList none = Iron_files_list_ex(nowhere, nowhere, true);
+    assert(Iron_filepathlist_count(none) == 0);
+    expect(Iron_filepathlist_get(none, 0), "");
+    Iron_files_unload_list(&none);
+    unloaded(&none);
+
+    /* A dropped list is the program's: the next drop leaves it alone, and its
+     * unload ends the drop it came from and no other. */
+    drop("a", "b");
+    struct Iron_FilePathList first = Iron_files_load_dropped();
+    struct Iron_FilePathList again = Iron_files_load_dropped();
+    drop("c", "d");
+    expect(Iron_filepathlist_get(first, 0), "a");
+    expect(Iron_filepathlist_get(again, 1), "b");
+    Iron_files_unload_dropped(&first);
+    assert(dropped.count == 2);
+    unloaded(&first);
+    expect(Iron_filepathlist_get(again, 0), "a");
+    Iron_files_unload_list(&again);  /* the other unload frees it as well */
+    struct Iron_FilePathList second = Iron_files_load_dropped();
+    struct Iron_FilePathList twin = Iron_files_load_dropped();
+    expect(Iron_filepathlist_get(second, 1), "d");
+    Iron_files_unload_dropped(&second);
+    assert(dropped.count == 0);
+    expect(Iron_filepathlist_get(twin, 0), "c");
+    Iron_files_unload_dropped(&twin);
+    struct Iron_FilePathList empty = Iron_files_load_dropped();
+    assert(Iron_filepathlist_count(empty) == 0);
+    Iron_files_unload_dropped(&empty);
+    unloaded(&empty);
+    iron_string_release(&path);
+    iron_string_release(&nowhere);
+}
 
 /* Numbers a program can give where a small index is expected. */
 static const int32_t far_out[] = {
@@ -1137,6 +1249,7 @@ int main(int argc, char **argv) {
     iron_runtime_init(0, NULL);  /* the table of interned strings */
     GROUP("formats", formats());
     GROUP("strings", strings());
+    GROUP("path_lists", path_lists(argv[2]));
     GROUP("materials", materials());
     GROUP("gamepads", gamepads());
     GROUP("touches", touches());

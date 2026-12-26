@@ -1,0 +1,33 @@
+import raylib
+
+object Browser {
+    val files: FilePathList
+}
+
+//iron:borrow
+func main() {
+    val list = Files.list(".")
+    Files.unload_list(list)
+    println("{list.get(Int32(0))}")
+}
+
+//iron:borrow
+func after_dropped() {
+    val dropped = Files.load_dropped()
+    Files.unload_dropped(dropped)
+    println("{dropped.count()}")
+}
+
+//iron:borrow
+func unloaded_twice() {
+    val again = Files.list_ex(".", ".png", false)
+    Files.unload_list(again)
+    Files.unload_list(again)
+}
+
+//iron:borrow
+func in_a_field() {
+    val b = Browser(Files.list("."))
+    Files.unload_list(b.files)
+    println("{b.files.get(Int32(0))}")
+}
