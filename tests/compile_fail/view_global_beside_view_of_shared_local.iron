@@ -1,0 +1,23 @@
+-- #2996: a function value nothing shows runs while two views are read after
+-- it, one of a local whose address was taken and one of a global. The view
+-- of the local is told first and is one for the checker; the view of the
+-- global makes the call an error of every build all the same.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Runner {
+    val f: func() -> Void
+    init(f: func() -> Void) { self.f = f }
+}
+var gs: [String] = [name(1)]
+func grow() {
+    for k in range(40) { gs.push(name(k)) }
+}
+func look(p: *[String]) -> Int { return 1 }
+func main() {
+    var ys = [name(5)]
+    val r = Runner(grow)
+    val n = look(ys)
+    val a = ys.view()
+    val b = gs.view()
+    r.f()
+    println("{n} {b[0]} {a[0]}")
+}
