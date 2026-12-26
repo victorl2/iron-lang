@@ -26,7 +26,9 @@ otherwise.
           one (`optpart`), an object
           whose class has a `drop` block (`drop`), one that owns nothing
           (`number`), an object given to a parameter of interface type
-          (`conv`), the object itself given to one (`self`)
+          (`conv`), the object itself given to one (`self`); `each` and
+          `eachpart` are `direct` and `part` in the function of a
+          `forEach`, whose call is itself lent the element
   cont    a growable list (as the measure: only with `none`), an array of
           fixed size, a bounded vector
   loc     where it is: a field of a global (`global`), of `self`, behind a
@@ -202,7 +204,10 @@ func ost(e: H?) -> String {
     return "none"
 }
 ''', 'H', 'I', 'x.h', 'p.c.text()', 'oclose({at})', 'ost({at})', None)
+KINDS['each'] = KINDS['direct']
+KINDS['eachpart'] = KINDS['part']
 OPTIONAL = ('optel', 'optpart')
+STAGES = ('each', 'eachpart')
 CONTS = ('list', 'array', 'bvec')
 LOCS = ('global', 'self', 'shared', 'elem', 'param', 'inlist', 'inarray')
 BEFORES = ('none', 'reverse', 'insert', 'remove', 'grow', 'replace', 'object')
@@ -263,9 +268,10 @@ def program(kind, cont, loc, before, target):
         inner = inner.replace(f'                {first}', f'                val truth0 = truth(x.n)\n                {first}', 1)
     if optel:
         inner = 'if x != null { ' + inner + ' }'
-    loop = f'''        for x in {here} {{
+    head, tail = (f'{here}.forEach(func(x: {ty})', '})') if kind in STAGES else (f'for x in {here}', '}')
+    loop = f'''        {head} {{
             {inner}
-        }}
+        {tail}
 '''
     if loc == 'inlist':
         loop = f'        for o in gs {{\n{loop}        }}\n'
@@ -312,6 +318,10 @@ def expected(kind, cont, loc, before, target):
         return 'guarded'        # the round keeps an object with a `drop` block (#2398)
     if kind == 'drop' and before == 'remove' and loc in ('inlist', 'inarray'):
         return 'removed'        # and here it does not let it leave the vector
+    if kind in STAGES and before == 'remove':
+        return 'removed'        # nothing leaves the vector under a stage (#2390)
+    if kind in STAGES and before in ('replace', 'object'):
+        return 'stop'           # the function of the stage is lent the element
     if target == 'release':
         return 'stop'
     if target == 'own':
