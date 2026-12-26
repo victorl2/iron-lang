@@ -225,7 +225,8 @@
 #   borrow_accept/for_array_lent_nocopy_near_misses.iron   what goes on
 #       running when a call is lent the variable of a loop over an array
 #       whose elements hold a `nocopy` object (#3042; the changes that stop
-#       are operand_kept/changed_*)
+#       are operand_kept/changed_*, an element that is gone is in
+#       operand_kept/kept_lent_array_loop_variable_gone)
 #   borrow_accept/for_round_nocopy_parts.iron   the same for an element
 #       with a part that is never copied (#2360): a `nocopy` object, also
 #       one with a `drop` block, a box beside the part that is replaced,

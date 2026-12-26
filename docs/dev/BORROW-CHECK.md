@@ -10154,6 +10154,7 @@ the variable; `narrowed_element_place` names the element for the guard.
 Fixtures: `operand_kept/changed_array_*`,
 `changed_bounded_vector_loop_variable_moved`,
 `changed_optional_element_loop_variable`,
+`kept_lent_array_loop_variable_gone`,
 `borrow_accept/for_array_lent_nocopy_near_misses.iron`, `test_track_*` in
 `tests/unit/test_runtime_match_hold.c`, and
 `tests/integration/for_round/lent_nocopy_matrix.py` (3,048 programs: how

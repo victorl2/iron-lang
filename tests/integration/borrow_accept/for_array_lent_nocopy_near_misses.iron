@@ -1,8 +1,9 @@
 -- What goes on running when a call is lent the variable of a loop over an
 -- array of fixed size or a bounded vector whose elements hold an object
--- declared `nocopy` (#3042): the other element is changed, the element the
--- call was given was replaced before, or has left the vector, the object is
--- changed after the call, and the array is the function's own.
+-- declared `nocopy` (#3042): the other element is changed, the elements were
+-- moved before, the object is changed after the call, the list the array
+-- lies in grows. An element that was replaced or has left the vector is in
+-- operand_kept/kept_lent_array_loop_variable_gone.iron.
 nocopy object Conn {
     var name: String
     var open: Bool
@@ -55,24 +56,6 @@ func moved() {
         }
     }
 }
-func renew(i: Int, n: Int) { farm.fixed[i] = Host(n) }
-func replaced() {
-    farm = Farm()
-    for h in farm.fixed {
-        renew(h.n - 1, h.n + 10)
-        println("replaced {h.n} {use(h, func() { farm.fixed[h.n - 1].c.close() })} {farm.fixed[h.n - 1].c.open}")
-    }
-}
-func drop_first() { val out = farm.some.remove(0) }
-func gone() {
-    farm.some = [Host(1), Host(2)]
-    for h in farm.some {
-        if h.n == 1 {
-            drop_first()
-            println("gone {h.n} {use(h, func() { farm.some[0].c.close() })}")
-        }
-    }
-}
 func grown() {
     for h in rows[0].fixed {
         val open = use(h, func() {
@@ -102,8 +85,6 @@ func left() -> Bool {
 func main() {
     other()
     moved()
-    replaced()
-    gone()
     grown()
     after()
     stage()
