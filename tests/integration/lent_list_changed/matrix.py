@@ -1671,7 +1671,7 @@ func go(v: Wide) -> Int { return v.total() }
 """),
     "pool_of_reads": ("run", """func job() {
     val p = Pool("p", 2)
-    for i in range(20) { spawn("a", p) { other() } }
+    for i in range(20) { spawn("a", p) { sink(o.total()) } }
 }
 func go(v: Wide) -> Int { return v.total() }
 """, """func main() {
