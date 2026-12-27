@@ -2819,7 +2819,11 @@ body assigns every field through `self` exactly once for `val` fields
 (`E0248`) and at least once for `var` fields on every path (`E0247`); it
 may not read a field before assigning it (`E0246`), call a method on the
 partially built `self` (`E0249`), return early (`E0250`), delegate to
-another `init` (`E0251`) or return a value (`E0252`). An object has at
+another `init` (`E0251`) or return a value (`E0252`).<!-- unreleased --> The first
+store of a field of `self` ends nothing. Every other assignment in an `init`,
+to a field that holds a value already or to a field of another object, ends
+the old value as an assignment anywhere else does: its `drop` block runs and
+what it owns is released.<!-- /unreleased --> An object has at
 most one anonymous `init` (`E0201`). `Name.init(args)` is an explicit
 spelling of `Name(args)`. An `init` makes a new object and is called
 only through the name of its type: on a value that exists (`x.init(args)`,
