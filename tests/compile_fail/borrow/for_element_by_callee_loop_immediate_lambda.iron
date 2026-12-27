@@ -1,7 +1,7 @@
 -- B3 (#2582, #2658): a lambda that calls the function it was given, called where it is
 -- written, in a loop over a view. The lambda runs there, so what it runs the function
 -- around it runs: the loop of `relay` is held against `pop`. Built without the rule the
--- loop reads an element the function took off the list.
+-- program stops when the function takes an element off the list (#2963).
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object P {
     var name: String

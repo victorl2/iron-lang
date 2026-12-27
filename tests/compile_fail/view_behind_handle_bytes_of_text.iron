@@ -1,0 +1,19 @@
+-- #2963: the bytes of a String behind a handle, which a method called
+-- through a second handle replaces.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var label: String
+    init() { self.items = [name(30), name(31)]  self.label = name(32) }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func relabel() { self.label = name(99) }
+}
+func first(b: Bytes, other: shared Book) {
+    other.relabel()
+    println("{b[0]}")
+}
+func main() {
+    val book = shared Book()
+    val same = book
+    first(book.label.bytes(), same)
+}

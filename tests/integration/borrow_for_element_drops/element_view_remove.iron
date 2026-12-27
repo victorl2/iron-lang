@@ -1,10 +1,11 @@
--- Panic: remove() of an element that is in use
+-- Panic: value changed while a view of it is in use
 -- Default build only
--- #2382: the loop is over a view of the list, which pins nothing, and a
+-- #2382: the loop is over a view of the list, and a
 -- function value the round runs takes the element the round reads out of
 -- the list with `remove()`. The new owner drops it at once: its `drop` block
 -- would run under the round, which goes on to read it. The pin of a loop
--- over the list itself stops this; here the guard of the round does.
+-- over the list itself stops this; here the pin of the view does (#2963),
+-- before the guard of the round is asked.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Token {
     var label: String

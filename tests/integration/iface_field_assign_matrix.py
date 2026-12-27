@@ -40,8 +40,10 @@ reference). For every program:
     iface_field_assign_matrix.expected;
   - a program that is accepted with the checker on runs clean and prints
     what its reference prints, unless KNOWN names why it stops;
-  - a program whose view is accepted by the default mode does the same:
-    nothing stops a view at run time;
+  - a program whose view is accepted by the default mode does the same;
+    the ones it rejects stop at the pin of the view when a function value, a
+    lambda or a method called through an interface makes the change, and most
+    others read freed memory or a wrong value;
   - the reference is accepted in the three modes.
 
 The programs in iface_field_assign/ are those of the issues, and two where

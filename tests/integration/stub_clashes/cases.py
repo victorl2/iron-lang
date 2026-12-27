@@ -228,7 +228,8 @@ CASES = {
         'keep(shelves[0].spare.view())', OK, OK),
     # A change behind a handle without a name (#2909), under a view behind a
     # global handle: every build. Where the holder is given its handle beside
-    # the function the view is behind a parameter, and the checker says it.
+    # the function the change may be of another object: the checker says it,
+    # and a default build stops at the pin of the view (#2963).
     'given_field': ('', 'top_field(hg, Desk(hbook))', NO, NO),
     'given_param': ('', 'top_param(hg, turn, Desk(hbook))', NO, NO),
     'given_call': ('', 'top_call(hg)', NO, NO),
