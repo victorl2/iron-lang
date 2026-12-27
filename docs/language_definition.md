@@ -2766,7 +2766,10 @@ A top-level function name is a function value: `val f = twice`,
 name of an `extern func` (section 5.8) is a function value in the same
 way. A function with a `var` parameter, generic or `extern` included, is
 not (`E0395`). Compiler built-ins such as `print`, `println`, `len`, `range` and `fill`
-are calls, not values: naming one without calling it is `E0202`.
+are calls, not values: naming one without calling it is `E0202`.<!-- unreleased --> So is
+the name of a generic function that is not called: nothing chooses its type
+arguments (`via_any(count, ys)`, `val f = count`). Call it in a lambda,
+`via_any(func(xs: [String]) -> Int { return count(xs) }, ys)`.<!-- /unreleased -->
 
 Compiler hints on the line directly above a function are
 `//iron:fusible`, `//iron:inline`, `//iron:noinline` and `//iron:cold`.

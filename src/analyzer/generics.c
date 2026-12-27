@@ -644,3 +644,75 @@ void iron_generics_drop_templates(Iron_Program *program, Iron_Scope *scope, Iron
     program->decl_count = w;
     if (program->decls) arrsetlen(program->decls, w);
 }
+
+/* ── The name of a generic function used as a value (#1936) ───────────────
+ *
+ * A function value is one function, and nothing instantiates a generic one
+ * from the place its name is used in: where the type is written out
+ * (`val f: func([String]) -> Int = count`) the type checker refuses it.
+ * Where the place takes its type from the value (`val f = count`, `[count]`)
+ * or from other arguments (`via_any(count, ys)`, `xs.map(id)`) the name was
+ * accepted and the C named a function that was never made. */
+typedef struct {
+    Iron_Arena    *arena;
+    Iron_DiagList *diags;
+    const Iron_Node *callee;   /* the name the last call visited calls */
+} GenericValueWalk;
+
+static bool error_reported_at(const Iron_DiagList *diags, Iron_Span at) {
+    for (int i = 0; i < diags->count; i++) {
+        const Iron_Diagnostic *d = &diags->items[i];
+        if (d->level == IRON_DIAG_ERROR && d->span.line == at.line && d->span.col == at.col &&
+            d->span.filename && at.filename && strcmp(d->span.filename, at.filename) == 0)
+            return true;
+    }
+    return false;
+}
+
+static bool generic_value_visit(Iron_Visitor *v, Iron_Node *n) {
+    GenericValueWalk *w = (GenericValueWalk *)v->ctx;
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_Node *callee = ((Iron_CallExpr *)n)->callee;
+        while (callee && callee->kind == IRON_NODE_INDEX)   /* f[Int](x) */
+            callee = ((const Iron_IndexExpr *)callee)->object;
+        w->callee = callee;
+        return true;
+    }
+    if (n->kind != IRON_NODE_IDENT || n == w->callee) return true;
+    const Iron_Ident *id = (const Iron_Ident *)n;
+    const Iron_Symbol *sym = id->resolved_sym;
+    if (!id->name || !sym || sym->sym_kind != IRON_SYM_FUNCTION || !sym->decl_node ||
+        sym->decl_node->kind != IRON_NODE_FUNC_DECL)
+        return true;
+    const Iron_FuncDecl *fd = (const Iron_FuncDecl *)sym->decl_node;
+    if (fd->generic_param_count <= 0 || error_reported_at(w->diags, n->span)) return true;
+    Iron_StrBuf msg = iron_strbuf_create(128), help = iron_strbuf_create(160);
+    Iron_StrBuf typed = iron_strbuf_create(32), names = iron_strbuf_create(32);
+    for (int i = 0; i < fd->param_count; i++) {
+        const Iron_Param *p = (const Iron_Param *)fd->params[i];
+        const char *pn = p && p->name ? p->name : "x";
+        iron_strbuf_appendf(&typed, "%s%s: ...", i ? ", " : "", pn);
+        iron_strbuf_appendf(&names, "%s%s", i ? ", " : "", pn);
+    }
+    iron_strbuf_appendf(&msg, "'%s' is a generic function and has no value: a function value has one type, "
+                              "and nothing chooses the type arguments here", id->name);
+    iron_strbuf_appendf(&help, "call it in a lambda whose parameters have written types: "
+                               "`func(%s) -> ... { return %s(%s) }`",
+                        iron_strbuf_get(&typed), id->name,
+                        iron_strbuf_get(&names));
+    iron_diag_emit(w->diags, w->arena, IRON_DIAG_ERROR, IRON_ERR_TYPE_MISMATCH, n->span,
+                   iron_arena_strdup(w->arena, iron_strbuf_get(&msg), msg.len),
+                   iron_arena_strdup(w->arena, iron_strbuf_get(&help), help.len));
+    iron_strbuf_free(&msg);
+    iron_strbuf_free(&help);
+    iron_strbuf_free(&typed);
+    iron_strbuf_free(&names);
+    return true;
+}
+
+void iron_generics_check_values(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags) {
+    if (!program || !diags) return;
+    GenericValueWalk w = { arena, diags, NULL };
+    Iron_Visitor v = { .ctx = &w, .visit_node = generic_value_visit, .post_visit = NULL };
+    for (int i = 0; i < program->decl_count; i++) iron_ast_walk(program->decls[i], &v);
+}

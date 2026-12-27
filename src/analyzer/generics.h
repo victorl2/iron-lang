@@ -60,6 +60,10 @@ const char *iron_generics_prettify(const char *text, Iron_Arena *arena);
 int iron_generics_materialize(Iron_Program *program, Iron_Arena *arena,
                               Iron_DiagList *diags);
 
+/* Report the name of a generic function used as a value (E0202, #1936). Run
+ * on the instances, after the templates are dropped. */
+void iron_generics_check_values(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags);
+
 /* Remove templates from the program (after the last type-check round). */
 void iron_generics_drop_templates(Iron_Program *program, struct Iron_Scope *scope, Iron_Arena *arena);
 
