@@ -2773,6 +2773,18 @@ static bool pick_named_visit(Iron_Visitor *v, Iron_Node *n) {
     return !p->found;
 }
 
+/* Is the pick a name of a view parameter that is read as the parameter
+ * itself, the view the caller gave? The name it is read as is any name of
+ * the parameter, and can be the very name that is read (#3198). Such a
+ * reading ends there (view_origin_of), so it leads to no other name. */
+static bool pick_is_parameter(const ViewPick *p) {
+    if (!p->as || p->as->kind != IRON_NODE_IDENT || p->at->kind != IRON_NODE_IDENT) return false;
+    const Iron_Symbol *at = ((const Iron_Ident *)p->at)->resolved_sym;
+    const Iron_Symbol *as = ((const Iron_Ident *)p->as)->resolved_sym;
+    return at && as && at->decl_node && at->decl_node == as->decl_node &&
+           at->decl_node->kind == IRON_NODE_PARAM;
+}
+
 static bool picks_circular(int base) {
     int count = (int)arrlen(g_picks) - base;
     if (count <= 0 || count > SITE_NAMES) return count > SITE_NAMES;
@@ -2782,7 +2794,7 @@ static bool picks_circular(int base) {
     for (int i = 0; i < count; i++) {
         reach[i] = 0;
         const Iron_Node *as = g_picks[base + i].as;
-        if (!as) continue;
+        if (!as || pick_is_parameter(&g_picks[base + i])) continue;
         for (int k = 0; k < count; k++) {
             PickNamed named = { g_picks[base + k].at, false };
             Iron_Visitor v = { &named, pick_named_visit, NULL };
