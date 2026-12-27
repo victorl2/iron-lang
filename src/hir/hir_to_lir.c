@@ -6765,6 +6765,21 @@ static IronLIR_ValueId lower_expr_as(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     return coerce_to_optional(ctx, v, target, expr ? expr->span : (Iron_Span){0});
 }
 
+/* The value a binding of type `type` starts with. An object read from a
+ * place into a binding of interface type (`val s: Shape = obj`, `Shape?` as
+ * well) is copied here, before it is converted, and `*copied` is set: a
+ * large implementor lies in a cell the conversion makes, and copying the
+ * interface value afterwards made a second cell and lost the first (#2046). */
+static IronLIR_ValueId lower_binding_init(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *init,
+                                          Iron_Type *type, bool *copied) {
+    const Iron_Type *slot = type && type->kind == IRON_TYPE_NULLABLE ? type->nullable.inner : type;
+    *copied = slot && slot->kind == IRON_TYPE_INTERFACE && init && init->type &&
+              init->type->kind == IRON_TYPE_OBJECT && iron_hir_expr_is_place(init);
+    if (!*copied) return lower_expr_as(ctx, init, type);
+    IronLIR_ValueId v = copy_for_new_owner(ctx, init, lower_expr(ctx, init), type, init->span);
+    return coerce_to_optional(ctx, v, type, init->span);
+}
+
 
 /* The run-time value of variant `vi` of a plain (payload-free) enum: its
  * explicit value, or one more than the previous variant's, as in the C
@@ -13995,7 +14010,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 }
             }
             if (stmt->let.init) {
-                IronLIR_ValueId init_val = lower_expr_as(ctx, stmt->let.init, type);
+                bool copied;
+                IronLIR_ValueId init_val = lower_binding_init(ctx, stmt->let.init, type, &copied);
                 tag_arena_ctor_binding(ctx, init_val, vid);
                 /* Phase 37 rc-balance (M4): a mutable rc/weak-rc/nullable-rc
                  * var that ALIASES an existing reference needs its own +1
@@ -14009,7 +14025,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     iron_lir_store(ctx->current_func, ctx->current_block,
                                    alloca_id, init_val, span);
                 }
-                emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
+                if (!copied) emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
                 /* Phase 37 rc-balance (M4): register the slot for scope-exit
                  * release. type_has_drop_block only covers IRON_TYPE_OBJECT,
                  * so `var r = rc T(...)` / `var w: weak rc T = ...` were
@@ -14043,7 +14059,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             hmput(ctx->var_alloca_map, vid, alloca_id);
 
             if (stmt->let.init) {
-                IronLIR_ValueId init_val = lower_expr_as(ctx, stmt->let.init, type);
+                bool copied = false;
+                IronLIR_ValueId init_val = stmt->let.borrows
+                    ? lower_expr_as(ctx, stmt->let.init, type)
+                    : lower_binding_init(ctx, stmt->let.init, type, &copied);
                 if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
                     iron_lir_store(ctx->current_func, ctx->current_block,
                                    alloca_id, init_val, span);
@@ -14056,7 +14075,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                  * list payload is viewed: an interface value is never
                  * copied implicitly (#1376), so it is neither fixed up nor
                  * dropped. */
-                if (!stmt->let.borrows)
+                if (!stmt->let.borrows && !copied)
                     emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
             }
             /* Phase 24 DROP-01 (Plan 24-02): push drop entry for interface-alloca binding */
@@ -14117,13 +14136,14 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 const char *vname = iron_hir_var_name(ctx->hir, vid);
                 IronLIR_ValueId alloca_id = emit_alloca_in_entry(ctx, type, vname, span);
                 hmput(ctx->var_alloca_map, vid, alloca_id);
-                IronLIR_ValueId init_val = lower_expr_as(ctx, stmt->let.init, type);
+                bool copied;
+                IronLIR_ValueId init_val = lower_binding_init(ctx, stmt->let.init, type, &copied);
                 tag_arena_ctor_binding(ctx, init_val, vid);
                 if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
                     iron_lir_store(ctx->current_func, ctx->current_block,
                                    alloca_id, init_val, span);
                 }
-                emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
+                if (!copied) emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
                 /* Push drop entry using alloca_id (is_direct_value=false → &alloca) */
                 IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0, NULL, 0, 0, 0 };
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
