@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ startsWith(matrix.os, 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || matrix.os }}
+    runs-on: ${{ matrix.os }}
     # 9h hard cap -- 8h workload + 30min setup + 30min analyze + buffer.
     timeout-minutes: 540
 
