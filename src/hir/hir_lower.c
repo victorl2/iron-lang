@@ -216,9 +216,10 @@ static void declare_var(IronHIR_LowerCtx *ctx, const char *name,
 
 /* The HIR name of a binding declared in the body being lowered. Inside a
  * lifted lambda, a local that shadows one of the lambda's captures
- * (`val v = v + 1`) gets a name of its own: the later passes find a
- * capture's slot and env field by name, and would take the local for the
- * capture. Lookups still use the source name (declare_var). */
+ * (`val v = v + 1`) gets a name of its own, so that dumps and the names
+ * --debug gives the C variables tell the two apart. What makes a variable
+ * a capture is IronHIR_VarInfo.capture, not its name. Lookups still use
+ * the source name (declare_var). */
 static const char *hir_local_name(IronHIR_LowerCtx *ctx, const char *name) {
     IronHIR_Func *fn = ctx->current_func;
     if (!name || !fn || fn->capture_count <= 0 || !fn->captures) return name;
@@ -957,6 +958,72 @@ static const char *for_temp_name(IronHIR_Module *mod, const char *prefix, int n)
     return nm;
 }
 
+/* The subject of a `match` that is a part of a temporary and cannot be
+ * copied, because it is or holds a `nocopy` object, a lock or a `Box`
+ * (`match make().shape { ... }`, `match pair()[1] { ... }`,
+ * `match make().shapes.get(0) { ... }`): the match keeps the temporary in
+ * a binding of `blk`, a block of its own, and its subject is the part of
+ * that binding, as in `val t = make(); match t.shape { ... }`. Read out of
+ * the temporary, the subject was a second owner of the object: the
+ * temporary was dropped before an arm ran, and the object again when the
+ * match was left (#2819).
+ *
+ * Returns false, with nothing done, for a subject that starts at a
+ * binding, one that is the temporary itself (the match owns that), one
+ * behind a handle, a pointer or a view, and one a table lends, which its
+ * loan keeps. */
+static bool match_keeps_temporary(IronHIR_LowerCtx *ctx, IronHIR_Expr **subject,
+                                  IronHIR_Block **blk, Iron_Span span) {
+    IronHIR_Expr **at = subject;
+    IronHIR_Expr ***indexes = NULL;
+    bool part = false;
+    if (!*at || !(iron_type_kept_nocopy_part((*at)->type) || iron_type_lent_part((*at)->type)))
+        return false;
+    for (;;) {
+        IronHIR_Expr *e = *at;
+        IronHIR_Expr **next = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? &e->field_access.object
+                            : e->kind == IRON_HIR_EXPR_INDEX        ? &e->index.array
+                            : e->kind == IRON_HIR_EXPR_CAST         ? &e->cast.value : NULL;
+        if (e->kind == IRON_HIR_EXPR_INDEX) arrput(indexes, &e->index.index);
+        if (!next && iron_hir_expr_is_borrowed_elem(e) && !iron_hir_map_get_lends(e)) {
+            next = &e->method_call.object;
+            if (e->method_call.arg_count == 1) arrput(indexes, &e->method_call.args[0]);
+        }
+        if (!next) {
+            part = at != subject && iron_hir_expr_is_owned_temporary(e) &&
+                   !(e->type->kind == IRON_TYPE_TUPLE && iron_hir_tuple_temp_moves(e));
+            break;
+        }
+        const Iron_Type *t = *next ? (*next)->type : NULL;
+        if (!t || t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_VIEW ||
+            t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC)
+            break;
+        at = next;
+    }
+    if (!part) {
+        arrfree(indexes);
+        return false;
+    }
+    IronHIR_Module *mod = ctx->module;
+    Iron_Type *t = (*at)->type;
+    IronHIR_VarId v = iron_hir_alloc_var(mod, "__match_subj", t, false);
+    *blk = iron_hir_block_create(mod);
+    iron_hir_block_add_stmt(*blk, iron_hir_stmt_let(mod, v, t, *at, false, span));
+    *at = iron_hir_expr_ident(mod, v, "__match_subj", t, span);
+    /* A match names its subject more than once: an index that is computed
+     * (`match pair()[try pick()] { ... }`) is evaluated once, after the
+     * temporary and in the order it is written in. */
+    for (ptrdiff_t i = arrlen(indexes); i-- > 0;) {
+        IronHIR_Expr *ix = *indexes[i];
+        if (!ix || !ix->type || ix->kind == IRON_HIR_EXPR_INT_LIT) continue;
+        IronHIR_VarId iv = iron_hir_alloc_var(mod, "__match_index", ix->type, false);
+        iron_hir_block_add_stmt(*blk, iron_hir_stmt_let(mod, iv, ix->type, ix, false, span));
+        *indexes[i] = iron_hir_expr_ident(mod, iv, "__match_index", ix->type, span);
+    }
+    arrfree(indexes);
+    return true;
+}
+
 /* ── Compound-assign target single-evaluation ─────────────────────────────── */
 
 /* Conservative purity check on AST expressions: true only when re-evaluating
@@ -994,6 +1061,28 @@ static bool ast_expr_is_pure(Iron_Node *n) {
     default:
         return false;
     }
+}
+
+/* Is `mc` a `get` or a `get_unchecked` of a list, a bounded vector or an
+ * array of fixed size whose elements are counted handles (`shared T`,
+ * `shared T?`, `weak T`)? It is lowered as the subscript. As a call it
+ * handed over the handle the list holds, and lowering takes what a call
+ * gives for a count of its own: whoever used the handle released the
+ * list's, and the object was freed while the list still referred to it
+ * (#2549). The subscript is a place, so who keeps the handle counts it, who
+ * reads through it does not, and a list that is a temporary is held or its
+ * element counted before it is released. */
+static bool list_get_reads_handle(const Iron_MethodCallExpr *mc, const IronHIR_Expr *list,
+                                  int arg_count) {
+    if (!mc->method || mc->intrinsic || arg_count != 1 || !list ||
+        (strcmp(mc->method, "get") != 0 && strcmp(mc->method, "get_unchecked") != 0))
+        return false;
+    const Iron_Type *lt = list->type;
+    if (lt && lt->kind == IRON_TYPE_RC) lt = lt->rc.inner;
+    if (!lt || lt->kind != IRON_TYPE_ARRAY) return false;
+    const Iron_Type *t = lt->array.elem;
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC);
 }
 
 /* Lower `node` once, bind the result to a synthetic immutable temp (LET is
@@ -2002,6 +2091,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 subj_name = "__type_match";
                 subj = iron_hir_alloc_var(mod, subj_name, scrut_ty, false);
                 IronHIR_Expr *sv = lower_expr_hir(ctx, ms->subject);
+                match_keeps_temporary(ctx, &sv, &subject_block, span);
                 IronHIR_Stmt *let = iron_hir_stmt_let(mod, subj, scrut_ty, sv, false, span);
                 if (iron_hir_expr_is_place(sv) && iron_type_kept_nocopy_part(scrut_ty) &&
                     !iron_hir_map_get_lends(sv)) {
@@ -2012,7 +2102,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                      * viewed with nothing to keep it (#2397). The match is
                      * lent the value instead, for a block of its own; a
                      * table on the way to it stays pinned for that block. */
-                    subject_block = iron_hir_block_create(mod);
+                    if (subject_block == blk) subject_block = iron_hir_block_create(mod);
                     let->let.subject_lent = true;
                     iron_hir_scope_map_loans(sv);
                 } else if (iron_type_holds_interface(sv->type) &&
@@ -2109,7 +2199,11 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         IronHIR_Block *match_blk = blk;
         IronHIR_VarId subj_var = IRON_HIR_VAR_INVALID;
         if (scrut_ty && scrut_ty->kind == IRON_TYPE_ENUM && scrut_ty->enu.decl &&
-            scrut_ty->enu.decl->has_payloads && iron_hir_expr_is_owned_temporary(scrut)) {
+            scrut_ty->enu.decl->has_payloads &&
+            match_keeps_temporary(ctx, &scrut, &match_blk, span)) {
+            /* The arms view the payload in the temporary. */
+        } else if (scrut_ty && scrut_ty->kind == IRON_TYPE_ENUM && scrut_ty->enu.decl &&
+                   scrut_ty->enu.decl->has_payloads && iron_hir_expr_is_owned_temporary(scrut)) {
             match_blk = iron_hir_block_create(mod);
             IronHIR_VarId sv = iron_hir_alloc_var(mod, "__match_subj", scrut_ty, false);
             subj_var = sv;
@@ -3091,6 +3185,14 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
              obj->type->ptr.pointee->kind == IRON_TYPE_FLOAT)) {
             obj = iron_hir_expr_deref(mod, obj, ptr_gen_source(mc->object),
                                       obj->type->ptr.pointee, span);
+        }
+        /* `hs.get(i)` of a list of handles reads the element `hs[i]` is
+         * (#2549). */
+        if (list_get_reads_handle(mc, obj, arg_count)) {
+            IronHIR_Expr *elem = iron_hir_expr_index(mod, obj, args[0], mc->resolved_type, span);
+            elem->index.unchecked = strcmp(mc->method, "get_unchecked") == 0;
+            arrfree(args);
+            return elem;
         }
         /* NOTE: args stb_ds array ownership transfers to the HIR expr — do NOT arrfree */
         IronHIR_Expr *mce = iron_hir_expr_method_call(mod, obj, mc->method,
@@ -4326,10 +4428,7 @@ static void lower_lift_pending_hir(IronHIR_LowerCtx *ctx) {
 
             if (le->capture_count > 0) {
                 for (int c = 0; c < le->capture_count; c++) {
-                    IronHIR_VarId cvid = iron_hir_alloc_var(mod,
-                                                              le->captures[c].name,
-                                                              le->captures[c].type,
-                                                              le->captures[c].is_mutable);
+                    IronHIR_VarId cvid = iron_hir_alloc_capture(mod, &le->captures[c], c);
                     declare_var(ctx, le->captures[c].name, cvid);
                     /* Emit a mutable var LET (no initializer) so hir_to_lir creates an
                      * ALLOCA with the captured variable's name_hint. The ALLOCA will be
@@ -4432,10 +4531,7 @@ static void lower_lift_pending_hir(IronHIR_LowerCtx *ctx) {
              * like LIFT_LAMBDA. emit_c redirects accesses to env field reads. */
             if (cap_count > 0 && cap_meta) {
                 for (int c = 0; c < cap_count; c++) {
-                    IronHIR_VarId cvid = iron_hir_alloc_var(mod,
-                                                              cap_meta[c].name,
-                                                              cap_meta[c].type,
-                                                              cap_meta[c].is_mutable);
+                    IronHIR_VarId cvid = iron_hir_alloc_capture(mod, &cap_meta[c], c);
                     declare_var(ctx, cap_meta[c].name, cvid);
                     Iron_Span zero_span = {0};
                     IronHIR_Stmt *cap_let = iron_hir_stmt_let(mod, cvid,
@@ -4514,10 +4610,7 @@ static void lower_lift_pending_hir(IronHIR_LowerCtx *ctx) {
             /* Declare captured variables in scope and emit LET stmts */
             if (pfor_cap_count > 0 && pfor_cap_meta) {
                 for (int c = 0; c < pfor_cap_count; c++) {
-                    IronHIR_VarId cvid = iron_hir_alloc_var(mod,
-                                                              pfor_cap_meta[c].name,
-                                                              pfor_cap_meta[c].type,
-                                                              pfor_cap_meta[c].is_mutable);
+                    IronHIR_VarId cvid = iron_hir_alloc_capture(mod, &pfor_cap_meta[c], c);
                     declare_var(ctx, pfor_cap_meta[c].name, cvid);
                     Iron_Span zero_span = {0};
                     IronHIR_Stmt *cap_let = iron_hir_stmt_let(mod, cvid,

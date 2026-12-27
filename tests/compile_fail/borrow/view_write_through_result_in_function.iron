@@ -1,0 +1,22 @@
+-- B3 (#2906): one function takes both views of its own list: an error of every build.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    var nums: [Int]
+    init(i: Int) {
+        self.label = name(i)
+        self.nums = [i, 2, 3]
+    }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i)] }
+}
+func kids_mut(var p: [Row]) -> ViewMut[Kid] { return p[0].kids.view_mut() }
+func main() {
+    var l = [Row(1)]
+    val m = kids_mut(l)
+    val b = l[0].kids[0].label.bytes()
+    m[0].label = name(77)
+    println("{b[0]}")
+}

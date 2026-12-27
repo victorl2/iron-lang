@@ -1752,6 +1752,7 @@ static void replace_in_node(Iron_Node **slot, ReplaceCtx *rctx) {
         }
         case IRON_NODE_HEAP: {
             Iron_HeapExpr *he = (Iron_HeapExpr *)node;
+            replace_in_node(&he->arena_expr, rctx);
             replace_in_node(&he->inner, rctx);
             break;
         }

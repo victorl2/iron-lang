@@ -148,15 +148,6 @@ static const char *fs_call_name(IronLIR_Func *fn, IronLIR_Instr *call) {
     return NULL;
 }
 
-static bool fs_is_capture(IronLIR_Func *fn, const char *name) {
-    if (!name) return false;
-    for (int i = 0; i < fn->capture_count; i++)
-        if (fn->capture_metadata && fn->capture_metadata[i].name &&
-            strcmp(fn->capture_metadata[i].name, name) == 0)
-            return true;
-    return false;
-}
-
 static const char *fs_instr_reason(IronLIR_FusionSafety *s, IronLIR_Func *fn,
                                    IronLIR_Instr *in, char *buf, size_t n);
 
@@ -239,7 +230,7 @@ static const char *fs_instr_reason(IronLIR_FusionSafety *s, IronLIR_Func *fn,
             snprintf(buf, n, "writes the global '%s'", slot->alloca.global_name);
             return buf;
         }
-        if (slot->alloca.is_boxed || fs_is_capture(fn, slot->alloca.name_hint)) {
+        if (slot->alloca.is_boxed || iron_lir_slot_capture(fn, slot)) {
             snprintf(buf, n, "writes the captured variable '%s'",
                      slot->alloca.name_hint ? slot->alloca.name_hint : "?");
             return buf;

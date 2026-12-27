@@ -1,0 +1,41 @@
+// The array is a field of the implementor that a type test found in a
+// `var` of the function (#2997): the read and the store are after the
+// index, which replaces an element or gives the variable another value of
+// the same type.
+interface Store { func size() -> Int }
+
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+object Rack impl Store {
+    var slots: [String; 2]
+    init(i: Int) { self.slots = [name(i), name(i + 1)] }
+    func size() -> Int { return 2 }
+    func swap(i: Int) -> Int {
+        self.slots[0] = name(i)
+        return 0
+    }
+}
+
+object Empty impl Store {
+    val n: Int
+    func size() -> Int { return self.n }
+}
+
+func fresh(var s: Store) -> Int {
+    s = Rack(50)
+    return 0
+}
+
+func main() {
+    var s: Store = Rack(1)
+    if s is Rack {
+        println(s.slots[s.swap(10)])
+        println(s.slots[fresh(s)])
+        s.slots[s.swap(11)] = name(12)
+        println("{s.slots[0]}, {s.slots[1]}")
+        s.slots[fresh(s)] = name(13)
+        println("{s.slots[0]}, {s.slots[1]}")
+    }
+    s = Empty(0)
+    println("{s.size()}")
+}

@@ -120,6 +120,7 @@ void iron_lir_module_destroy(IronLIR_Module *mod) {
     shfree(mod->mono_registry);
     shfree(mod->user_glue);
     hmfree(mod->implementor_parts);
+    hmfree(mod->position_ifaces);
     hmfree(mod->declared_objects);
     /* Caller is responsible for iron_arena_free() on the arena */
 }
@@ -222,6 +223,12 @@ IronLIR_Instr *iron_lir_unop(IronLIR_Func *fn, IronLIR_Block *block,
     IronLIR_Instr *i = alloc_instr(fn, block, kind, type, span, true);
     i->unop.operand = operand;
     return i;
+}
+
+const Iron_CaptureEntry *iron_lir_slot_capture(const IronLIR_Func *fn, const IronLIR_Instr *slot) {
+    if (!fn || !slot || slot->kind != IRON_LIR_ALLOCA || !fn->capture_metadata) return NULL;
+    int cap = slot->alloca.capture;
+    return cap > 0 && cap <= fn->capture_count ? &fn->capture_metadata[cap - 1] : NULL;
 }
 
 IronLIR_Instr *iron_lir_alloca(IronLIR_Func *fn, IronLIR_Block *block,
@@ -1086,6 +1093,11 @@ bool iron_lir_store_replaces_iface(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (!known || !vt || iron_type_stores_interface(vt)) return true;
     Iron_Type *pt = replaced_through(replaced_value_type(fn, place, &known));
     if (!known || !pt) return true;
+    /* So is an element written through a view (`v[1] = Circle(9)`, where
+     * `v` is a view of interface values): the value it replaces ends
+     * whatever names its place. */
+    if (in->kind == IRON_LIR_SET_INDEX && pt->kind == IRON_TYPE_VIEW)
+        return iron_type_stores_interface(pt->view.elem);
     /* An element of a list is in the list's own storage. */
     if (in->kind == IRON_LIR_SET_INDEX && pt->kind == IRON_TYPE_ARRAY)
         return iron_type_stores_interface(pt->array.elem);
@@ -1103,7 +1115,7 @@ bool iron_lir_addr_made_for_call(const IronLIR_Instr *addr, const IronLIR_Instr 
     return true;
 }
 
-bool iron_lir_store_replaces_bounded(IronLIR_Func *fn, IronLIR_Instr *in) {
+bool iron_lir_store_replaces_emptied(IronLIR_Func *fn, IronLIR_Instr *in) {
     IronLIR_ValueId value;
     if (in->kind == IRON_LIR_STORE) value = in->store.value;
     else if (in->kind == IRON_LIR_SET_FIELD) value = in->field.value;
@@ -1112,7 +1124,16 @@ bool iron_lir_store_replaces_bounded(IronLIR_Func *fn, IronLIR_Instr *in) {
     else return false;
     bool known = false;
     Iron_Type *vt = replaced_value_type(fn, value, &known);
-    return !known || !vt || iron_type_stores_bounded(vt);
+    /* A value that becomes an optional in the write (`self.last = i` for a
+     * field of type `Int?`) leaves the place with a value. */
+    IronLIR_Instr *d = value != IRON_LIR_VALUE_INVALID && value < (IronLIR_ValueId)arrlen(fn->value_table)
+                       ? fn->value_table[value] : NULL;
+    if (known && vt && vt->kind == IRON_TYPE_NULLABLE && d && d->kind == IRON_LIR_CAST) {
+        Iron_Type *from = replaced_value_type(fn, d->cast.value, &known);
+        if (known && from && from->kind != IRON_TYPE_NULLABLE && from->kind != IRON_TYPE_NULL) vt = from;
+        known = true;
+    }
+    return !known || !vt || iron_type_stores_emptied(vt);
 }
 
 /* ── Optional places a call is given the value of by address (#2336), and

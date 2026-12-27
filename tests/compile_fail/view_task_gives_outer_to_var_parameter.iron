@@ -1,0 +1,13 @@
+-- #3014: as view_task_assigns_outer, the variable is assigned by a function the
+-- task gives it to (E0369).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row { val tags: [String] }
+var ys: [String] = [name(1), name(2)]
+func put(l: [String], var out: View[String]) { out = l.view() }
+func main() {
+    val row = Row([name(3), name(4)])
+    var keep = ys.view()
+    val h = spawn("x") { put(row.tags, keep) }
+    await h
+    println("{keep.len()} {keep[0]}")
+}

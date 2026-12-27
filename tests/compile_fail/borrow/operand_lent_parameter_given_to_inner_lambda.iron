@@ -1,0 +1,21 @@
+-- `run` lends `b.items` to `after` while the parameter `k` of a lambda kept
+-- in a `val` runs, and gives that lambda its own parameter `f` (#2991; a known
+-- gap of #1534 until then). The caller's function changes the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+object Bag {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+}
+//iron:borrow
+func main() {
+    val h = shared Bag()
+    println("{run(h, func() { h.items = [name(7)] })}")
+}
+func run(b: shared Bag, f: func() -> Void) -> Int {
+    val g = func(k: func() -> Void) -> Int { return after(b.items, k) }
+    return g(f)
+}

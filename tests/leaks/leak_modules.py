@@ -1587,7 +1587,7 @@ crypto.add('hasher_dropped_unfinished', '''
     var g = Hasher.hmac(hash_alg(i % 5), text(i))
     g.update(text(i))
     val never_used = Hasher.new(HashAlgorithm.Sha1)
-    return never_used.handle % 2
+    return i % 2
 ''')
 crypto.add('hkdf', '''
     return cr(Crypto.hkdf(HashAlgorithm.Sha256, text(i), "salt", "info {i}", 42)) + cr(Crypto.hkdf(HashAlgorithm.Sha512, text(i), "", "", 64))

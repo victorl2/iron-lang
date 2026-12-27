@@ -1,0 +1,1 @@
+error[E0377]: cannot give `hcyl` here: `top` gives it this closure, which may add to or remove from `items` of a `shared Shop`, while `hcyl` holds a view of it

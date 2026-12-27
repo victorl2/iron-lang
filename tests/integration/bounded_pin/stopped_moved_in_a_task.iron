@@ -1,0 +1,18 @@
+-- #3000: the callee starts a task that removes the element before, and
+-- waits for it. The pins of a call are those of its thread; the task is
+-- told of them when it starts.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i) }
+}
+var bv: [Holder; <=4] = [Holder(1), Holder(2), Holder(3)]
+func show(p: *Holder) -> String {
+    val t = spawn("cut") { bv.remove(0) }
+    await t
+    return p.note.upper()
+}
+func main() {
+    println("before")
+    println(show(bv[1]))
+}

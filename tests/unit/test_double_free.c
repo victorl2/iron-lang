@@ -114,9 +114,48 @@ void test_double_free_reports_both_sites(void) {
         "double-free report must name the SECOND free-site");
 }
 
+/* The check `free` makes before the drop of the value (#2978) says the same. */
+static void child_check_after_free(void *unused) {
+    (void)unused;
+    iron_runtime_init(0, NULL);
+    Iron_FatPtr fp = iron_heap_alloc(__FILE__, __LINE__, 32);
+    iron_heap_free_check(fp, "first_free_site.iron", 1111);
+    iron_heap_free_dbg(fp, "first_free_site.iron", 1111);
+    iron_heap_free_check(fp, "second_free_site.iron", 2222);
+}
+
+void test_free_check_reports_both_sites(void) {
+    char buf[4096];
+    run_panic_case(child_check_after_free, NULL, buf, sizeof(buf));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "double free detected"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "first_free_site.iron:1111"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "second_free_site.iron:2222"));
+}
+
+/* A cell of an arena (its generation has the arena bit) is refused before
+ * its header is looked at (#2980). */
+static void child_free_in_arena(void *check) {
+    iron_runtime_init(0, NULL);
+    Iron_FatPtr fp = iron_heap_alloc(__FILE__, __LINE__, 32);
+    fp.gen = iron_gen_new(true);
+    if (check) iron_heap_free_check(fp, "arena_free_site.iron", 3333);
+    else iron_heap_free_dbg(fp, "arena_free_site.iron", 3333);
+}
+
+void test_free_in_arena_is_refused(void) {
+    for (int check = 0; check < 2; check++) {
+        char buf[4096];
+        run_panic_case(child_free_in_arena, check ? buf : NULL, buf, sizeof(buf));
+        TEST_ASSERT_NOT_NULL(strstr(buf, "free of a value allocated in an arena"));
+        TEST_ASSERT_NOT_NULL(strstr(buf, "arena_free_site.iron:3333"));
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_double_free_reports_both_sites);
+    RUN_TEST(test_free_check_reports_both_sites);
+    RUN_TEST(test_free_in_arena_is_refused);
     return UNITY_END();
 }
 

@@ -1045,36 +1045,22 @@ func encode(x: Tensor, padding: Tensor) -> MlResult[Tensor] {
     }
 }
 
-func head() -> MlResult[MlSequential] {
-    var seq = MlSequential.new()
+// The caller makes the MlSequential and keeps it: it owns the list of its
+// layers, so a function fills one rather than returning it in a result.
+func head(var seq: MlSequential) -> MlError? {
     match MlSiLU.new() {
         MlResult.Ok(act) -> {
             val failed = seq.push(act.layer())
             if failed != null {
-                val err: MlResult[MlSequential] = MlResult.Err(failed)
-                return err
+                return failed
             }
         }
-        MlResult.Err(e) -> {
-            val err: MlResult[MlSequential] = MlResult.Err(e)
-            return err
-        }
+        MlResult.Err(e) -> return e
     }
     match MlLinear.new(16, 2) {
-        MlResult.Ok(fc) -> {
-            val failed = seq.push(fc)
-            if failed != null {
-                val err: MlResult[MlSequential] = MlResult.Err(failed)
-                return err
-            }
-        }
-        MlResult.Err(e) -> {
-            val err: MlResult[MlSequential] = MlResult.Err(e)
-            return err
-        }
+        MlResult.Ok(fc) -> return seq.push(fc)
+        MlResult.Err(e) -> return e
     }
-    val ok: MlResult[MlSequential] = MlResult.Ok(seq)
-    return ok
 }
 ```
 <!-- /unreleased -->

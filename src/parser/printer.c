@@ -2057,10 +2057,22 @@ static void stub_private_scan(StubPrivates *ps, const char *text, size_t len) {
                    /* `//iron:changes` names the types of the places a
                     * function changes: a consumer resolves them (#1635). */
                    ((t->comment & IRON_COMMENT_DIRECTIVE) &&
-                    strncmp(t->value, "iron:changes ", 13) == 0)) {
+                    (strncmp(t->value, "iron:changes ", 13) == 0 ||
+                     strncmp(t->value, "iron:clashes ", 13) == 0))) {
             size_t n = t->value_len ? t->value_len : strlen(t->value);
+            /* `//iron:clashes` names types in braces, and functions it
+             * gives to another as `fn(NAME)`; what else it has are words
+             * of its own, locals and globals (#1770). */
+            bool clashes = t->kind != IRON_TOK_STRING && t->kind != IRON_TOK_INTERP_STRING &&
+                           strncmp(t->value, "iron:clashes ", 13) == 0;
+            int braces = 0;
             for (size_t k = 0; k < n;) {
-                if (!stub_word_start(t->value[k]) || (k > 0 && stub_word_char(t->value[k - 1]))) {
+                if (t->value[k] == '{') braces++;
+                else if (t->value[k] == '}') braces--;
+                if (!stub_word_start(t->value[k]) || (k > 0 && stub_word_char(t->value[k - 1])) ||
+                    (clashes && braces <= 0 &&
+                     !(k > 3 && strncmp(t->value + k - 3, "fn(", 3) == 0 &&
+                       !stub_word_char(t->value[k - 4])))) {
                     k++;
                     continue;
                 }

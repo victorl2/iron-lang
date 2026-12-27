@@ -1,0 +1,29 @@
+-- B3 (#2906): the same in a method, over a list of `self`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    var nums: [Int]
+    init(i: Int) {
+        self.label = name(i)
+        self.nums = [i, 2, 3]
+    }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i)] }
+}
+func kids_mut(var p: [Row]) -> ViewMut[Kid] { return p[0].kids.view_mut() }
+object Shelf {
+    var rows: [Row]
+    init() { self.rows = [Row(1)] }
+    func fix() {
+        val m = kids_mut(self.rows)
+        val b = self.rows[0].kids[0].label.bytes()
+        m[0].label = name(77)
+        println("{b[0]}")
+    }
+}
+func main() {
+    var s = Shelf()
+    s.fix()
+}

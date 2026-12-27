@@ -1,0 +1,35 @@
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    func retag(n: Int)
+}
+object Dot impl Shape {
+    var sb: StringBuilder
+    var pts: [Int]
+    init(s: Int) { self.sb = StringBuilder()  self.sb.push_str(name(s))  self.pts = [s] }
+    func retag(n: Int) { for k in range(20) { self.sb.push_str(name(n))  self.pts.push(k) } }
+}
+object Slab impl Shape {
+    var n: Int
+    init(s: Int) { self.n = s }
+    func retag(n: Int) { self.n = n }
+}
+var xs: [Shape] = [Dot(1), Slab(2)]
+func touch(n: Int) { for i in range(xs.len()) { xs[i].retag(n) } }
+// The later argument changes the element before the call is made: the
+// callee reads the builder where it lies, as the change left it.
+func grown(n: Int) -> Int {
+    touch(n)
+    return n
+}
+func ofimpl(d: Dot, n: Int) {
+    val b = d.sb.bytes()
+    println("{n} {b.to_string().len()}")
+}
+func main() {
+    for x in xs {
+        match x {
+            Dot(d) -> { ofimpl(d, grown(100)) }
+            Slab(s) -> {}
+        }
+    }
+}

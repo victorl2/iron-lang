@@ -42,10 +42,11 @@ instrumented. For a longer run by hand, with any seed:
 build/tests/unit/test_compress_fuzz zstd 2000000 7 tests/integration/compress/fixtures
 ```
 
-## Nightly CI
+## The fuzz workflow
 
-`.github/workflows/fuzz.yml` runs every target for 10 minutes each night
-(06:00 UTC) and on demand:
+Fuzzing is not part of the CI path: `.github/workflows/fuzz.yml` has no
+schedule and Full CI does not start it. It runs every target for 10 minutes
+when it is started by hand:
 
 ```sh
 gh workflow run fuzz.yml --ref <branch>

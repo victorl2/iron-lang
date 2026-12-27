@@ -109,7 +109,6 @@ typedef struct {
      * long as the functions that were being looked at write nothing". */
     struct { uintptr_t key; int value; } *lent_param_scans;
     char        **emitted_adopt;        /* <T>_adopt already emitted (#2315) */
-    bool          lent_storage;         /* emit_lent_value pins a map or a set by its storage alone (#2287) */
     /* The types a place of which can lie in bytes an operation reads
      * through a copy of their owner (#2876, emit_lent_ranges_note): the
      * statements that write a place of another type ask nothing. With
@@ -481,10 +480,6 @@ void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take);
  * pointer, itself or in an interface value it holds by value: the callee
  * of a held call is then given the key of the hold, not the place. */
 bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it);
-/* The glue of the take of the value behind a descriptor (#2585), which
- * copies every implementor: the suffix of its names (`_lent_take<sfx>`,
- * `_lent_untake<sfx>`). */
-const char *emit_ensure_iface_lent_ref_glue(EmitCtx *ctx, const Iron_Type *it);
 /* Is `place` a pointer to an interface value that may be a descriptor of
  * the place instead (#2585): the slot of a parameter given by reference
  * (also the view of a type match arm, whose subject may be one), or a

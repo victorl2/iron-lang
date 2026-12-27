@@ -1,0 +1,44 @@
+== live
+true false
+10
+27x8 true
+16
+returned
+exit 0
+== drawn_in_place
+41 41
+false
+returned
+exit 0
+== copy_after
+iron: Wave.copy uses a Wave that was freed
+exit 134
+== unload_twice
+iron: Wave.unload uses a Wave that was freed
+exit 134
+== after_another
+true
+iron: Wave.load_samples uses a Wave that was freed
+exit 134
+== replaced
+4
+iron: Image.load_colors uses an Image that was freed
+exit 134
+== in_a_field
+iron: Wave.copy uses a Wave that was freed
+exit 134
+== through_a_handle
+iron: Wave.copy uses a Wave that was freed
+exit 134
+== in_a_list
+iron: Wave.copy uses a Wave that was freed
+exit 134
+== by_a_callee
+iron: Wave.copy uses a Wave that was freed
+exit 134
+== in_a_task
+iron: Wave.copy uses a Wave that was freed
+exit 134
+== a_stored_function
+iron: Wave.copy uses a Wave that was freed
+exit 134

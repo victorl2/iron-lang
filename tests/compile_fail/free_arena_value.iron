@@ -1,0 +1,19 @@
+// `free` of a `val` made with `heap(in: a)` (#2980): an arena releases its
+// values together (manual 6.6), so the binding never owns a cell to free.
+object P {
+    val x: Int
+}
+
+func main() {
+    val a = Arena(4096)
+    val k = heap(in: a) P(1)
+    println("{k.x}")
+    free k                                           // E0212
+    val d = heap(in: a) [1, 2]
+    defer free d                                     // E0212
+    if a.used() > 0 {
+        // (another `k`, with a cell of its own)
+        val k = heap P(2)
+        free k
+    }
+}

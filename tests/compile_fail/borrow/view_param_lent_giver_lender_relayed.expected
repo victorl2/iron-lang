@@ -1,0 +1,1 @@
+error[E0377]: `xs[..].shape` is lent by `lender` to a call of its own

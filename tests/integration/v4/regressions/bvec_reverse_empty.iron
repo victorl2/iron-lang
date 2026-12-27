@@ -1,0 +1,116 @@
+-- #3016: reverse() on an empty bounded vector. The length is unsigned in C
+-- and `len - 1` of an empty vector was 4294967295: the loop swapped memory
+-- far outside the vector until it faulted. Every kind of place and element,
+-- empty, emptied again, and with one, two and three elements; the other
+-- methods and the arithmetic on the length of an empty vector as well.
+interface Shape {
+    readonly func area() -> Int
+}
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int { return self.side }
+}
+object Label impl Shape {
+    val text: String
+    readonly func area() -> Int { return self.text.len() }
+}
+object Tag {
+    val name: String
+    val n: Int
+}
+object Hold {
+    var v: [Int; <=4]
+    val after: Int
+    init(n: Int) {
+        self.v = []
+        self.after = n
+    }
+    readonly func last() -> Int { return self.v.len() - 1 }
+    func turn() { self.v.reverse() }
+}
+
+var g: [Int; <=4] = []
+
+func last_of(v: [Int; <=4]) -> Int { return len(v) - 1 }
+func past_end(v: [Int; <=4], i: Int) -> Bool { return i > v.len() - 1 }
+func turn(var v: [String; <=3]) { v.reverse() }
+
+func lengths(w: [Int; <=4]) {
+    println("{w.len() - 1} {len(w) - 1} {w.len() - 1 < 0} {len(w) - 3 < w.len()}")
+    println("{-1 < w.len()} {len(w) > -1} {-len(w) - 2} {last_of(w)} {past_end(w, 0)}")
+    var i = w.len() - 1
+    while i >= 0 {
+        println("no element {i}")
+        i -= 1
+    }
+    for k in range(w.len() - 1) {
+        println("no round {k}")
+    }
+}
+
+func main() {
+    var w: [Int; <=4] = []
+    w.reverse()
+    println("ok {w.len()}")
+    lengths(w)
+    w.sort()
+    w.clear()
+    w.reverse()
+    println("{w.contains(3)} {w.len()}")
+    w.push(1)
+    w.reverse()
+    println("{w[0]} {w.len()}")
+
+    g.reverse()
+    println("global {g.len()} {last_of(g)}")
+
+    var b = Hold(7)
+    b.turn()
+    b.v.reverse()
+    println("field {b.after} {b.last()} {b.v.len()}")
+
+    var s: [String; <=3] = []
+    turn(s)
+    s.reverse()
+    s.push("a string that is long enough for the heap")
+    turn(s)
+    s.push("two")
+    s.reverse()
+    println("{s[0]}, {s[1]}")
+    s.pop()
+    s.pop()
+    s.reverse()
+    println("strings {s.len()}")
+
+    var t: [Tag; <=3] = []
+    t.reverse()
+    t.push(Tag("x", 1))
+    t.push(Tag("y", 2))
+    t.push(Tag("z", 3))
+    t.reverse()
+    println("{t[0].name}{t[1].name}{t[2].name} {t[0].n}")
+
+    var h: [Shape; <=3] = []
+    h.reverse()
+    h.push(Square(4))
+    h.push(Label("abc"))
+    h.reverse()
+    println("{h[0].area()} {h[1].area()}")
+    h.clear()
+    h.reverse()
+
+    var o: [Int?; <=3] = []
+    o.reverse()
+    var bs: [Bool; <=3] = []
+    bs.reverse()
+    println("others {h.len()} {o.len()} {bs.len()}")
+
+    var n: [[Int; <=2]; <=3] = []
+    n.reverse()
+    n.push([])
+    n[0].reverse()
+    n.push([1, 2])
+    n[1].reverse()
+    n.reverse()
+    println("{n[0][0]} {n[1].len()} {n.len()}")
+}

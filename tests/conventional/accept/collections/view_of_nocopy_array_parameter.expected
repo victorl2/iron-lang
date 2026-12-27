@@ -1,0 +1,7 @@
+rack before true
+rack false
+last false
+row false
+column false
+spare false
+mine connection number 51 long enough for the heap 51

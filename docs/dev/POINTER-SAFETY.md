@@ -79,6 +79,7 @@ pointer was taken from has not ended".
 | a field of a shared object | the object's (`iron_rc_ptr_gen`) |
 | `self` or a field of it in a pointer-receiver method | the receiver's, handed over by the caller in `iron_self_gen` (the method's own scope when no caller handed one over, which only ends the pointer early) |
 | a growable list element (call argument only, E0330) | a generation made for the call and ended when it returns; the list is pinned meanwhile |
+| an element reached through a view, or a place inside one (call argument only, E0330; #2998) | where the function shows that the view is one of a fixed array or a bounded vector in a variable of its own, in `self` or in a field of one (`iron_lir_view_inline_source`): that of the element by the name of the array. For any other view (of a list, a parameter): a generation made for the call and ended when it returns, when the callee may keep the pointer. Nothing is pinned: a view has no list to pin, and a change under the call is E0377 on every build (#2821) |
 
 | the payload of a narrowed `T?` or interface `var` that is assigned again, closure-shared or global (call argument only, E0270) | a generation made for the call and ended when it returns |
 | the binding of a type match arm that reads its subject through a view (a `var` parameter, a variable a closure writes, a capture; #2019) | while the view is at the subject: a generation of the view's own, made for the first pointer, ended when the subject is replaced (the value is parked) and when the arm ends (#2024). Once the value was parked: the scope of the arm |
@@ -104,10 +105,10 @@ pin of a call (I7). It ends:
   `emit_bvec_method`. The generations of the elements of the vectors kept
   in those slots end too.
 - where the vector is written and the vector now there is too short for
-  the slot: `IRON_BVEC_WRITTEN(&target, sizeof target)` follows every
+  the slot: `IRON_PLACE_WRITTEN(&target, sizeof target)` follows every
   `STORE`, `SET_FIELD`, `SET_INDEX` and `PTR_STORE` of a value whose bytes
-  may include a bounded vector (`iron_lir_store_replaces_bounded`,
-  `iron_type_stores_bounded`: the vector itself, an object, a tuple, an
+  may include a bounded vector (`iron_lir_store_replaces_emptied`,
+  `iron_type_stores_emptied`: the vector itself, an object, a tuple, an
   optional or a fixed array that keeps one, an enum one of whose
   payloads does, an interface value, a type that is not known or not
   looked into: a type parameter, a field of that type), and `remove`, `insert`,
@@ -149,9 +150,10 @@ call (#2483) keeps the element for as long as the call runs. Measured on
 A pointer argument made for the call of a callee that may keep it takes
 its generation again where the call is written out, after every operand
 has run (`_bpg<call>_<argument>`), beside the second check of its index:
-a later operand that popped the element and pushed another leaves the
-callee with the element now in the slot (#2483, `later` with `poppush`),
-and with that element's generation.
+a later operand that assigned another vector leaves the callee with the
+element now in the slot (#2483), and with that element's generation. (One
+that popped the element and pushed another stops the program since #3000:
+the element is pinned while the later operands run.)
 
 A pointer made before a call and kept (`val q: *T = v[i]`, then
 `show(q)`) is not a place of that call (`iron_lir_addr_made_for_call`:
@@ -180,6 +182,46 @@ element, which is not C when the element is an object (`no member named
 
 Tests: `tests/integration/bounded_ptr_matrix.py`
 (`test_bounded_ptr_matrix`).
+
+**The value of a narrowed place (#2995).** A place of type `T?` that a null
+check narrowed, and a place of interface type that an `is` test narrowed,
+outlive the value in them. With the generation of the place, a kept
+pointer (`val p: *Holder = b.opt`, `val q: *El = self.shape.e`, the result
+of a call given one, a pointer kept in an object) read the bytes of no
+value after `b.opt = null`, and the bytes of another implementor, or a
+freed block, after `self.shape = Other()`. `emit_narrowed_value_gen`
+(emit_c.c) gives the pointer a generation of the table:
+
+- an optional: `iron_opt_value_gen(address of its flag, generation of the
+  place)`. Live while the storage is and the place has held a value all
+  along: an entry like the one of an element of a bounded vector, with the
+  flag where that one has the length. It ends after a write that leaves
+  the flag clear (`IRON_PLACE_WRITTEN`, which now follows every store of a
+  value whose bytes may include an optional as well; `take()` is such a
+  store), and with the slot of a bounded vector the place lies in
+  (`IRON_BVEC_ELEMS_LEFT`). Another value assigned leaves it, and the
+  pointer reads that value.
+- an interface value: the payload generation of the place (#2105, below),
+  which ends when the place is assigned, whatever the new value is.
+
+The generation of the place is kept where it is right: a slot that is
+written once; the binding of a match arm and the variable of a `for`
+loop, which keep the value; a place in an element of a growable list,
+whose address is lent to one call; a pointer made for a call whose callee
+keeps none (`addr_of.for_call_arg`). For an optional the last needs a
+callee that also leaves nothing null (`addr_of.value_stays`, from the
+summary bits `ends_payload`, `may_free` and `may_spawn`): a call pins the
+optional of a receiver and of a `var` argument (#2336) and not that of a
+pointer argument, so `peek(self.opt)` whose callee sets the field to null
+and then reads its parameter stops at the read. A pointer into a narrowed
+local `var` made for a call has the generation of that call, as before.
+
+A store to a local slot no address is taken in is followed by no look at
+the table (`alloca.never_addressed`, `emit_mark_addressed_slots`).
+
+The checker does not report the read (#3015 has the same for a bounded
+vector). Tests: `tests/integration/narrowed_ptr_matrix.py`
+(`test_narrowed_ptr_matrix`).
 
 **The payload of an interface value (#2105).** A place of interface type
 outlives the value in it: after `sh = Square(..)` the bytes that were a
@@ -344,10 +386,15 @@ that proof does. The pointer layout does not change either way.
   address (the same operands, and an argument of a `*T` or `?*T`
   parameter; #2483), is pinned in the same table by the address of the
   vector's length and its index (`iron_bvec_pin`), unless the callee
-  shortens no vector. The same check follows `pop()`, `remove(i)` and
+  shortens no vector, and while the later operands of the call run
+  (`$hold_elem`, #3000). The same check follows `pop()`, `remove(i)` and
   `clear()` of a bounded vector and every store of a value that holds
   one: a length at or below a pinned index stops the program; an element
-  given another value goes on. The index of a pointer argument is checked
+  given another value goes on. `pop()`, `remove(j)`, `clear()` and
+  `insert(j, v)` ask before they move anything whether an element from `j`
+  on is pinned, and stop the program if one is (`IRON_BVEC_SHIFT_CHECK`,
+  #3000), also when a task that was started under the pin makes the
+  change. The index of a pointer argument is checked
   again when the call is made, and such a call is not inlined. A pointer
   made before the call and kept is not pinned: it has the generation of
   its element (I3, #2848).
@@ -455,9 +502,28 @@ the order index as it was when the copy began and asks
 if not, the program stops at the pin, whether the list or a second value of
 it is copied. `Iron_SplitList_<I>_lent_ranges`, which records for a call
 what it reads of the elements (#2876), walks the order index for the same
-reason. A `for` loop over an `[I, unordered]` list still walks the
-arrays by count (#2286). `tests/integration/iface_list_copy/matrix.py`
-compares copies with a model.
+reason. `tests/integration/iface_list_copy/matrix.py` compares copies with
+a model.
+
+A `for` loop over an `[I, unordered]` list walks the arrays by count, one
+implementor after another, only where no code of the program assigns, takes
+out or lends by address an element of a list of the interface
+(`iron_lir_ifaces_changed_by_position`). An unordered list has no positions
+under its own name (`E0329`) but may have an `[I]` name too, in either
+direction: it is given to an `[I]` parameter, or an `[I]` list is given to
+an `[I, unordered]` one. Where some code does change elements by position
+(#2286) `hir_to_lir` lowers the module a second time with every such loop
+written by position: `$group_order` (`Iron_SplitList_<I>_group_order`) makes
+a list of the positions, grouped by implementor as they are when the loop
+starts, the loop visits each of them once, and the element at a position is
+read, kept in the variable and held for the round as in a loop over an
+`[I]` list. The order the loop visits is therefore the same in both forms,
+and an element assigned ahead of the loop is visited at its position as the
+value it is by then. The cost is one list of `Int` for each such loop; a
+program that changes nothing by position has the C it had. An interface
+whose lists cross a library boundary counts as changed.
+`tests/integration/unordered_loop_by_position/matrix.py` compares each
+program with its twin over an `[I]` list.
 
 A method that changes its receiver, called on an element of a list of
 interface values (`xs[i].m()`), is given the element in place, as an

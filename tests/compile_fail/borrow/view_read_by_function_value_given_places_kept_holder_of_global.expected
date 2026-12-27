@@ -1,0 +1,1 @@
+error[E0377]: cannot use `hcg` as a value that is kept: it holds a view while it calls a function it is given, and where a function value read out of storage is called nothing says what that function changes under the arguments it is called with

@@ -1,0 +1,38 @@
+== live
+true false true
+false
+true
+false
+true
+true
+returned
+exit 0
+== shader_after
+iron: Shader.get_location uses a Shader that was freed
+exit 134
+== shader_mode
+drawn
+iron: Draw.begin_shader_mode uses a Shader that was freed
+exit 134
+== texture_after
+true
+iron: Texture.draw uses a Texture that was freed
+exit 134
+== render_texture_part
+iron: Texture.draw uses a Texture that was freed
+exit 134
+== material_shader
+true
+true false
+iron: Mesh.draw uses a Material that was freed
+exit 134
+== material_texture
+iron: Mesh.draw uses a Texture that was freed
+exit 134
+== model_after
+true
+iron: Model.draw uses a Model that was freed
+exit 134
+== mesh_of_a_model
+iron: Model.unload uses a Model that was freed
+exit 134

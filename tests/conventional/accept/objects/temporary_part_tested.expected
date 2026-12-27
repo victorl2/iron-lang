@@ -1,0 +1,96 @@
+null test
+  drop 104
+  drop 103
+  drop 102
+  drop 101
+  drop 100
+  some
+is
+  at 0
+  drop 114
+  drop 113
+  drop 112
+  drop 111
+  drop 110
+  holder
+  drop 124
+  drop 123
+  drop 122
+  drop 121
+  drop 120
+  no dot
+match on the type
+  holder 201 with a name long enough for the heap
+  drop 204
+  drop 203
+  drop 202
+  drop 201
+  drop 200
+match on what get lends
+  holder 213 with a name long enough for the heap
+  drop 214
+  drop 213
+  drop 212
+  drop 211
+  drop 210
+match on an enum
+  at 0
+  holder 224 with a name long enough for the heap
+  drop 224
+  drop 223
+  drop 222
+  drop 221
+  drop 220
+match left with break
+  holder 234 with a name long enough for the heap
+  drop 234
+  drop 233
+  drop 232
+  drop 231
+  drop 230
+value of a match
+  drop 244
+  drop 243
+  drop 242
+  drop 241
+  drop 240
+  244
+statement
+  drop 300
+  drop 301
+  drop 314
+  drop 313
+  drop 312
+  drop 311
+  drop 310
+  drop 324
+  drop 323
+  drop 322
+  drop 321
+  drop 320
+  done
+ahead of a try: 1
+  drop 401
+  drop 400
+  drop 1
+  at 1
+  sum 412
+  drop 410
+  drop 411
+  id 422
+  drop 424
+  drop 423
+  drop 422
+  drop 421
+  drop 420
+  drop 434
+  drop 433
+  drop 432
+  drop 431
+  drop 430
+  ok 434
+ahead of a try: -1
+  drop 500
+  drop 501
+  err negative
+end

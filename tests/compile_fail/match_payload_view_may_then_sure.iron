@@ -1,0 +1,20 @@
+// A change that only may reach the subject is an error of the checker; it
+// does not hide the later one that is an error of every build (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func wipe() { gm = Msg.Empty }
+func nop() { println("n") }
+func go(f: func() -> Void) {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    f()
+    println(keep[0])
+    wipe()
+    println(keep[1])
+}
+func main() { go(nop) }

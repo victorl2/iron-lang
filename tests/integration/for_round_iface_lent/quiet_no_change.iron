@@ -1,0 +1,28 @@
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    func retag(n: Int)
+}
+object Dot impl Shape {
+    var sb: StringBuilder
+    init(s: Int) { self.sb = StringBuilder()  self.sb.push_str(name(s)) }
+    func retag(n: Int) { self.sb.push_str(name(n)) }
+    readonly func size() -> Int { return self.sb.len() }
+    readonly func full() -> Bool { return self.sb.len() > 10 }
+}
+object Slab impl Shape {
+    var n: Int
+    init(s: Int) { self.n = s }
+    func retag(n: Int) { self.n = n }
+}
+var xs: [Shape] = [Dot(1), Slab(2)]
+
+func main() {
+    xs[0].retag(3)
+    xs[1] = Slab(4)
+    for x in xs {
+        match x {
+            Dot(d) -> { println("{d.size()} {d.full()}") }
+            Slab(s) -> {}
+        }
+    }
+}

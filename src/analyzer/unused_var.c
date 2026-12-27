@@ -371,7 +371,10 @@ static void walk_node(UnusedVarCtx *ctx, Iron_Node *node, bool in_lambda) {
             walk_node(ctx, sl->end, in_lambda);
             break;
         }
-        case IRON_NODE_HEAP: walk_node(ctx, ((Iron_HeapExpr *)node)->inner, in_lambda); break;
+        case IRON_NODE_HEAP:
+            walk_node(ctx, ((Iron_HeapExpr *)node)->arena_expr, in_lambda);
+            walk_node(ctx, ((Iron_HeapExpr *)node)->inner, in_lambda);
+            break;
         case IRON_NODE_RC: walk_node(ctx, ((Iron_RcExpr *)node)->inner, in_lambda); break;
         case IRON_NODE_COMPTIME: walk_node(ctx, ((Iron_ComptimeExpr *)node)->inner, in_lambda); break;
         case IRON_NODE_IS: walk_node(ctx, ((Iron_IsExpr *)node)->expr, in_lambda); break;

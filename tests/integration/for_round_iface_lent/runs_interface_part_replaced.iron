@@ -1,0 +1,67 @@
+// A part of the variable that is an interface value whose implementor is
+// large, so that it lies behind a pointer, and owns a String: the callee
+// reads the value it was lent after a function replaced it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Kid { readonly func size() -> Int }
+object Big impl Kid {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var t: String
+    init(s: Int) {
+        self.a = s
+        self.b = s
+        self.c = s
+        self.d = s
+        self.e = s
+        self.f = s
+        self.g = s
+        self.h = s + 7
+        self.t = name(s)
+    }
+    readonly func size() -> Int { return self.h }
+}
+object Nut impl Kid {
+    var z: Int
+    init(s: Int) { self.z = s }
+    readonly func size() -> Int { return self.z }
+}
+interface Shape { func retag() }
+object Dot impl Shape {
+    var kid: Kid
+    var may: Kid?
+    init(s: Int) { self.kid = Big(s)  self.may = Big(s + 1) }
+    func retag() { self.kid = Nut(5)  self.may = null }
+}
+object Slab impl Shape {
+    var n: Int
+    init(k: Int) { self.n = k }
+    func retag() { self.n = 0 }
+}
+var xs: [Shape] = [Dot(1), Slab(2), Dot(3)]
+func touch() { for i in range(xs.len()) { xs[i].retag() } }
+func read(k: Kid) {
+    if k is Big {
+        val b = k.t.bytes()
+        touch()
+        println("{b.to_string()} {k.h} {k.size()}")
+    }
+}
+func maybe(k: Kid?) {
+    if k != null { read(k) }
+}
+func main() {
+    for x in xs {
+        match x {
+            Dot(d) -> { read(d.kid) }
+            Slab(s) -> {}
+        }
+    }
+    xs = [Dot(3)]
+    for x in xs { if x is Dot { maybe(x.may) } }
+}

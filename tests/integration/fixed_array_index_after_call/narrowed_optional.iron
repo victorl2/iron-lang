@@ -1,0 +1,55 @@
+// The array is a `var` of the function that a null check narrowed, or a
+// field of the object in it (#2997): the read, the slice and the store are
+// after the index, as for a variable that holds the array itself.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+object Rack {
+    var slots: [String; 2]
+    init(i: Int) { self.slots = [name(i), name(i + 1)] }
+    func swap(i: Int) -> Int {
+        self.slots[0] = name(i)
+        return 0
+    }
+}
+
+func bump(var xs: [String; 2], i: Int) -> Int {
+    xs[0] = name(i)
+    return 0
+}
+
+func fresh(var r: Rack) -> Int {
+    r = Rack(50)
+    return 0
+}
+
+func grow(var xs: [String; <=4], i: Int) -> Int {
+    xs[0] = name(i)
+    xs.push(name(i + 1))
+    return 0
+}
+
+func main() {
+    var a: [String; 2]? = [name(1), name(2)]
+    if a != null {
+        println(a[bump(a, 10)])
+        println(a.get(bump(a, 11)))
+        println(a[0..bump(a, 12) + 1][0])
+        a[bump(a, 13)] = name(14)
+        println("{a[0]}, {a[1]}")
+    }
+    var r: Rack? = Rack(20)
+    if r != null {
+        println(r.slots[r.swap(30)])
+        println(r.slots[fresh(r)])
+        r.slots[r.swap(31)] = name(32)
+        println("{r.slots[0]}, {r.slots[1]}")
+        r.slots[fresh(r)] = name(33)
+        println("{r.slots[0]}, {r.slots[1]}")
+    }
+    var b: [String; <=4]? = [name(40)]
+    if b != null {
+        println(b[grow(b, 41)])
+        b[grow(b, 43)] = name(45)
+        println("{b[0]}, {b[2]}, {b.len()}")
+    }
+}

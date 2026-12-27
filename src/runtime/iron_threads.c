@@ -359,6 +359,7 @@ static void pool_start_locked(Iron_Pool *pool) {
 }
 
 void Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
+    iron_elem_pins_share();
     if (!pool || !fn) return;
     /* (a task with a handle carries its own; one nobody can wait for has
      * nobody to tell) */
@@ -398,6 +399,7 @@ void Iron_pool_submit_wait(Iron_Pool *pool,
                            void (*fn)(void *),
                            void *arg,
                            Iron_PoolWait *wait) {
+    iron_elem_pins_share();
     if (!pool || !fn) return;
 
     IRON_MUTEX_LOCK(pool->lock);
@@ -429,6 +431,7 @@ void Iron_pool_submit_wait(Iron_Pool *pool,
 
 void Iron_pool_submit_group(Iron_Pool *pool, void (*fn)(void *), void *arg,
                             Iron_PoolGroup *group) {
+    iron_elem_pins_share();
     if (!pool || !fn) return;
 
     IRON_MUTEX_LOCK(pool->lock);
@@ -939,6 +942,7 @@ static void run_pool_handle(void *work) {
 static Iron_Handle *handle_start(Iron_Pool *pool, void (*fn)(void *),
                                  void (*result_fn)(void *, Iron_Handle *),
                                  void *arg, bool pass_handle, const char *name) {
+    iron_elem_pins_share();
     Iron_Handle *h = calloc(1, sizeof(*h));
     if (!h) iron_oom_abort("iron_handle_start handle");
     h->pooled = pool != NULL;

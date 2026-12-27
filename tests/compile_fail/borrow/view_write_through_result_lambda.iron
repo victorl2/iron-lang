@@ -1,0 +1,25 @@
+-- B3 (#2906): a lambda that is given the returned view writes through it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    var nums: [Int]
+    init(i: Int) {
+        self.label = name(i)
+        self.nums = [i, 2, 3]
+    }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i)] }
+}
+var g: [Row; 2] = [Row(1), Row(2)]
+func kids_mut(var p: [Row; 2]) -> ViewMut[Kid] { return p[0].kids.view_mut() }
+//iron:borrow
+func main() {
+    val put = func(m: ViewMut[Kid]) {
+        val b = g[0].kids[0].label.bytes()
+        m[0].label = name(77)
+        println("{b[0]}")
+    }
+    put(kids_mut(g))
+}

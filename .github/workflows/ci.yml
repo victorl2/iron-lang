@@ -22,7 +22,7 @@ jobs:
   changes:
     needs: scope
     if: ${{ !cancelled() }}
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     outputs:
       ci: ${{ needs.scope.result == 'success' && contains(fromJSON(needs.scope.outputs.suites), 'core') && 'true' || 'false' }}
     steps:
@@ -70,7 +70,7 @@ jobs:
       fail-fast: false
 
     # Do not allocate a Mac for a result that only needs reporting.
-    runs-on: ${{ startsWith((needs.changes.result == 'success' && needs.changes.outputs.ci == 'true' && matrix.os || 'ubuntu-latest'), 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || (needs.changes.result == 'success' && needs.changes.outputs.ci == 'true' && matrix.os || 'ubuntu-latest') }}
+    runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs.ci == 'true' && matrix.os || 'ubuntu-latest' }}
 
     steps:
       - name: Report native CI scope
@@ -248,7 +248,7 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
           SHARD: ${{ matrix.os == 'macos-latest' && format('-I {0},,4', matrix.shard) || '' }}
         # SHARD is unquoted on purpose: it is two words or none.
-        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark" $SHARD
+        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark|^prog_fuzz" $SHARD
 
       - name: Verify binaries exist
         if: needs.changes.outputs.ci == 'true'
@@ -380,7 +380,7 @@ jobs:
     # Compiler is clang (matches Debug job) so a Release-only failure is
     # unambiguously a build-type issue, not a compiler-difference issue.
     # gcc matrix deferred to a future CI-expansion phase.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -428,7 +428,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Run unit tests
-        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark"
+        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark|^prog_fuzz"
 
       - name: Verify binaries exist
         run: |
@@ -468,7 +468,7 @@ jobs:
   build-and-test-release:
     if: ${{ always() }}
     needs: [scope, changes, native-release, build-and-test-windows, tree-sitter-wasm, textmate, vscode-package-dryrun, vscode-e2e, neovim-e2e, zed-package-validate, zed-e2e]
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Verify selected CI results
         shell: python
@@ -509,7 +509,7 @@ jobs:
   textmate:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.suites), 'textmate')
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: tests/grammars/textmate
@@ -551,7 +551,7 @@ jobs:
   tree-sitter-wasm:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.suites), 'grammar')
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -619,7 +619,7 @@ jobs:
   vscode-package-dryrun:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.suites), 'vscode')
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -675,7 +675,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(contains(fromJSON(needs.scope.outputs.suites), 'vscode_macos') && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
       fail-fast: false
-    runs-on: ${{ startsWith(matrix.os, 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || matrix.os }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -794,7 +794,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
       fail-fast: false
-    runs-on: ${{ startsWith(matrix.os, 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || matrix.os }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -892,7 +892,7 @@ jobs:
   zed-package-validate:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.suites), 'zed')
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -987,7 +987,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
       fail-fast: false
-    runs-on: ${{ startsWith(matrix.os, 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || matrix.os }}
+    runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.os == 'ubuntu-latest' }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

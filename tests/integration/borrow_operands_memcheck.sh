@@ -69,6 +69,8 @@
 #       stops after printing "before", without a memory error. The
 #       elements that only shift keep their holds and the program runs
 #       (kept_interface_bounded_moved, match_held/bounded_vector_moved).
+#       (An element given by address stops when it shifts, #3000:
+#       bounded_moved_sweep.py, the reader `view`.)
 #       An arm on the variable of a `for` loop over the vector reads the
 #       copy the loop owns (#2136) and runs on (kept_for_remove).
 #   operand_kept/released_*.iron        a part of an interface value lent
@@ -153,6 +155,14 @@
 #       implementor without such a part, a change after the call or of
 #       another value, the whole value assigned and then changed, the list
 #       growing).
+#       changed_array_loop_variable, changed_array_in_optional_loop_variable,
+#       changed_array_stage_element,
+#       changed_bounded_vector_loop_variable_moved,
+#       changed_optional_element_loop_variable (#3042): an object that
+#       holds one, lent as the variable of a loop over an array of fixed
+#       size, by a stage over one, as the variable of a loop over a bounded
+#       vector whose elements moved before the call, and as a narrowed
+#       variable of a loop over a list of optional elements.
 #       kept_interface_nocopy_match_subject: an arm of a type match
 #       that changes its subject where it is kept.
 #   operand_kept/stopped_lent_beside_receiver.iron,
@@ -590,7 +600,7 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
     done
     changed=$((changed + 1))
 done
-[ "${changed}" -ge 47 ] || fail "only ${changed} changed fixtures found"
+[ "${changed}" -ge 58 ] || fail "only ${changed} changed fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"

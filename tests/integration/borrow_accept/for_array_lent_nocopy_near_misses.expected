@@ -1,0 +1,14 @@
+other 1 true
+other 2 true
+moved 1 true 1 true
+grown 1 true 21
+grown 2 true 41
+nothing
+after 1 true
+nothing
+after 2 true
+stage 1
+stage 2
+left
+true
+end

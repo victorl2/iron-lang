@@ -1,0 +1,50 @@
+-- The function that gives the views reaches `run` under eight levels of
+-- function types (#2991): each `e` runs what it is given with the one two
+-- before it, and the last runs `ap` with `inner`. `ap2` gives
+-- views of two lists: accepted.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    var note: String
+    init(i: Int) {
+        self.shape = Circle(name(i))
+        self.note = name(i)
+    }
+}
+func um(s: Shape, m: ViewMut[Holder]) {
+    m[0] = Holder(7)
+    println(s.label().upper())
+}
+func inner(v: View[Holder], m: ViewMut[Holder]) { um(v[0].shape, m) }
+func safe(v: View[Holder], m: ViewMut[Holder]) {
+    println(v[0].note)
+    m[0] = Holder(5)
+}
+func ap(g: func(View[Holder], ViewMut[Holder]) -> Void) {
+    var l = [Holder(1), Holder(2)]
+    g(l.view(), l.view_mut())
+}
+func ap2(g: func(View[Holder], ViewMut[Holder]) -> Void) {
+    val l = [Holder(1), Holder(2)]
+    var k = [Holder(1), Holder(2)]
+    g(l.view(), k.view_mut())
+}
+func call(a: func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void, g: func(View[Holder], ViewMut[Holder]) -> Void) { a(g) }
+func e1(a: func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void) { a(inner) }
+func e2(f: func(func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void) -> Void) { f(ap2) }
+func e3(f: func(func(func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void) -> Void) -> Void) { f(e1) }
+func e4(f: func(func(func(func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void) -> Void) -> Void) -> Void) { f(e2) }
+func e5(f: func(func(func(func(func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) { f(e3) }
+func e6(f: func(func(func(func(func(func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) { f(e4) }
+func e7(f: func(func(func(func(func(func(func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) { f(e5) }
+func e8(f: func(func(func(func(func(func(func(func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) { f(e6) }
+func run(f: func(func(func(func(func(func(func(func(func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void, x: func(func(func(func(func(func(func(func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) -> Void) { f(x) }
+//iron:borrow
+func main() {
+    run(e8, e7)
+}

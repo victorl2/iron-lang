@@ -1,0 +1,50 @@
+// A part of the variable at an index that is computed, given beside an
+// argument that grows that part, and moves the index: the callee is given
+// the element the index named where it was written, and reads it as the
+// change left it. Each index runs once.
+object Tail {
+    var ps: [Int]
+    var sb: StringBuilder
+    init(s: Int) { self.ps = [s, s]  self.sb = StringBuilder() }
+    readonly func at(i: Int, a: Int) -> Int { return self.ps[i] + a }
+}
+interface Shape { func retag() }
+object Dot impl Shape {
+    var tails: [Tail]
+    init(s: Int) { self.tails = [Tail(s), Tail(s + 1)] }
+    func retag() { for k in range(40) { self.tails[1].ps.push(k) } }
+}
+object Slab impl Shape {
+    var n: Int
+    init(k: Int) { self.n = k }
+    func retag() { self.n = 0 }
+}
+var xs: [Shape] = [Dot(1), Slab(2)]
+var at: Int = 0
+var asked: Int = 0
+func grown() -> Int {
+    for i in range(xs.len()) { xs[i].retag() }
+    at = 0
+    return 0
+}
+func next() -> Int {
+    asked += 1
+    return 1
+}
+func first(p: Tail, a: Int) -> Int { return p.ps[0] + a }
+func main() {
+    for x in xs {
+        match x {
+            Dot(d) -> {
+                for j in range(2) { println("{first(d.tails[j], grown())}") }
+                at = 1
+                println("{first(d.tails[at], grown())} {at}")
+                println("{first(d.tails[next()], grown())} {asked}")
+                at = 1
+                println("{d.tails[at].at(0, grown())} {at}")
+                println("{d.tails[d.tails.len() - 1].at(1, grown())}")
+            }
+            Slab(s) -> {}
+        }
+    }
+}

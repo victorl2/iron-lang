@@ -1,0 +1,31 @@
+-- A stage over an array of objects that hold a `nocopy` object and own no
+-- memory, while its function changes another array: nothing is kept of such
+-- an element, and the stage runs (#3042).
+nocopy object Conn {
+    var k: Int
+    init(i: Int) { self.k = i }
+    func shut() { self.k = 0 }
+}
+object Host {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+}
+var hosts: [Host; 2] = [Host(1), Host(2)]
+var some: [Host; <= 4] = [Host(5), Host(6)]
+var seen: [Host; 2] = [Host(3), Host(4)]
+func main() {
+    val t = hosts.reduce(0, func(p: Int, x: Host) -> Int {
+        seen[0].c.shut()
+        return p + x.c.k
+    })
+    println("{t}")
+    val ks = some.map(func(x: Host) -> Int {
+        seen[1].c.shut()
+        return x.c.k
+    })
+    println("{ks[0]} {ks[1]} {seen[0].c.k} {seen[1].c.k}")
+    hosts.forEach(func(x: Host) {
+        some[0].c.shut()
+        println("{x.c.k}")
+    })
+}

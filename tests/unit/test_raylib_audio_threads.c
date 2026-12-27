@@ -127,7 +127,7 @@ int main(int argc, char **argv) {
     assert(argc == 2);
     Iron_String music_path = iron_string_from_cstr(argv[1], strlen(argv[1]));
     unsigned char samples[128] = {0};
-    struct Iron_Wave wave = {128, 8000, 8, 1, samples};
+    struct Iron_Wave wave = {.frameCount = 128, .sampleRate = 8000, .sampleSize = 8, .channels = 1, ._data = samples};
     Worker w[workers] = {0};
     pthread_t threads[workers];
     Iron_audio_init();

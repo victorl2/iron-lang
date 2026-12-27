@@ -65,6 +65,15 @@ void test_val_05_used_var_no_warn(void) {
     analyze_src("func main() {\n    var x = 5\n    x = 10\n    println(\"{x}\")\n}\n");
     TEST_ASSERT_EQUAL_INT(0, count_with_code(IRON_WARN_UNUSED_VAR));
 }
+void test_val_05_changed_by_lambda_in_arena_expression_no_warn(void) {
+    /* `heap(in: EXPR) T()`: what a lambda in EXPR captures counts (#3131). */
+    analyze_src("object Node {\n    var size: Int\n    init(size: Int) { self.size = size }\n}\n"
+                "func pick(a: Arena, f: func() -> Void) -> Arena {\n    f()\n    return a\n}\n"
+                "func main() {\n    val a = Arena(64)\n    var n = 5\n"
+                "    val node = heap(in: pick(a, func() -> Void { n += 1 })) Node(3)\n"
+                "    println(\"{node.size} {n}\")\n}\n");
+    TEST_ASSERT_EQUAL_INT(0, count_with_code(IRON_WARN_UNUSED_VAR));
+}
 void test_val_05_conditional_write_no_warn(void) {
     /* Any-write-anywhere semantics per RESEARCH Pitfall 2.
      * Conditional reassignment counts as "used" — no warning. */
@@ -274,6 +283,7 @@ int main(void) {
     RUN_TEST(test_val_05_unused_var_warn);
     RUN_TEST(test_val_05_warn_message);
     RUN_TEST(test_val_05_used_var_no_warn);
+    RUN_TEST(test_val_05_changed_by_lambda_in_arena_expression_no_warn);
     RUN_TEST(test_val_05_conditional_write_no_warn);
     RUN_TEST(test_val_05_compound_assign_counts);
     RUN_TEST(test_val_05_field_write_keeps_var);

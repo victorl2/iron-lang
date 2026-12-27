@@ -1,0 +1,24 @@
+-- B3 (#2906): a function gives its `var` view parameter a view of a part of itself: the
+-- caller's variable is then a view of something under what it was a view of.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Node {
+    var label: String
+    var subs: [Node]
+    init(i: Int, s: [Node]) {
+        self.label = name(i)
+        self.subs = s.copy()
+    }
+}
+var tree: [Node] = [Node(1, [Node(2, [])])]
+func down(var m: ViewMut[Node]) { m = m[0].subs.view_mut() }
+func uses(m: ViewMut[Node]) {
+    val b = tree[0].subs[0].label.bytes()
+    m[0].label = name(77)
+    println("{b[0]}")
+}
+//iron:borrow
+func main() {
+    var v = tree.view_mut()
+    down(v)
+    uses(v)
+}

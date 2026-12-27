@@ -95,6 +95,12 @@ void iron_lir_set_archive_abi(bool on);
 bool iron_lir_archive_abi(void);
 bool iron_lir_iface_crosses_library(const Iron_InterfaceDecl *decl);
 
+/* The interfaces an element of whose lists some code of the module assigns,
+ * takes out or lends by address, whatever name it reaches the list by
+ * (#2286). Asked of the functions as hir_to_lir flattened them. The caller
+ * frees the map (hmfree). */
+IronLIR_IfaceSet *iron_lir_ifaces_changed_by_position(IronLIR_Module *module);
+
 void iron_lir_optimize_info_free(IronLIR_OptimizeInfo *info);
 
 /* Compute module-wide function purity analysis and store on info->func_purity.
@@ -169,6 +175,16 @@ void lower_genchecks(IronLIR_Module *module);
  * taken (#537). Runs first in iron_lir_optimize. */
 void iron_lir_prune_stack_scopes(IronLIR_Module *module);
 
+/* The array of fixed size or bounded vector the view value `view` was made
+ * of, or a part of (`*sliced`; may be NULL), when this function made the
+ * view out of a variable, `self`, a field of one or an element of an array
+ * in one at a constant index, and nothing on the way is a list, a handle,
+ * a pointer or an optional: storage that is named the same way
+ * for as long as the view can be read, so an element of the view has what
+ * the element has by the name of the array (#2998). INVALID for every other
+ * view (one of a list, a parameter, a view assigned more than once). */
+IronLIR_ValueId iron_lir_view_inline_source(IronLIR_Func *fn, IronLIR_ValueId view, bool *sliced);
+
 /* Removes the hold a `for` loop over a list of interface values has on its
  * element for the round, and the copy of a large implementor that goes
  * with it (IronLIR_Instr.index.for_element_copy), where nothing the round
@@ -190,6 +206,12 @@ void iron_lir_settle_round_ends(IronLIR_Module *module);
  * keep_for_round) where nothing the round runs may change a place that is
  * not a local of the function. Run once, before SSA construction. */
 void iron_lir_prune_round_keeps(IronLIR_Module *module);
+
+/* Take out the keeps of handles that view operands were read through
+ * (IronLIR_Instr.view_handle, #2982) where nothing between the start of a
+ * keep and its ends may change a place that holds the handle. Before the
+ * other passes that ask what a function changes. */
+void iron_lir_prune_view_handles(IronLIR_Module *module);
 
 /* Look up the array parameter mode. Non-static so emit_c.c can call it.
  * Note: stb_ds shgeti modifies the map header internally, so info cannot be const. */

@@ -1,0 +1,118 @@
+-- #2653: the subject is a part of the variable of a `for` loop that lies in
+-- a list of the element (`x.items[0]`), and code the arm runs replaces it
+-- through a second handle. A loop over a view, a slice of one, an array of
+-- fixed size or a bounded vector has no element to name for its variable;
+-- the part lies in the buffer of the list all the same and is held there.
+-- The payload is released when the arm ends, on every way out. The same
+-- part given by value to a function that replaces it is held for the call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+nocopy object Res {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+    drop { println("  drop {self.label}") }
+}
+enum Item { Empty, One(Res) }
+enum Names { Nobody, Some([String]) }
+object Team {
+    var names: [Names]
+    init(i: Int) { self.names = [Names.Some([name(i)])] }
+}
+object League {
+    var teams: [Team]
+    init() { self.teams = [Team(20), Team(21)] }
+}
+object Cell {
+    var item: Item
+    init(i: Int) { self.item = Item.One(Res(i)) }
+}
+object Nest {
+    var items: [Item]
+    var cells: [Cell]
+    init(i: Int) {
+        self.items = [Item.One(Res(i))]
+        self.cells = [Cell(i + 100)]
+    }
+}
+object Store {
+    var xs: [Nest]
+    var fixed: [Nest; 2]
+    var bounded: [Nest; <=3]
+    init() {
+        self.xs = [Nest(0), Nest(1)]
+        self.fixed = [Nest(2), Nest(3)]
+        self.bounded = [Nest(4), Nest(5)]
+    }
+}
+func change(store: shared Store, i: Int) { store.xs[i].items[0] = Item.One(Res(i + 10)) }
+func over_view(v: View[Nest], store: shared Store) {
+    var i = 0
+    for x in v {
+        match x.items[0] {
+            Item.One(r) -> {
+                change(store, i)
+                println("view {r.label.upper()}")
+            }
+            Item.Empty -> { println("empty") }
+        }
+        i = i + 1
+    }
+}
+func over_slice(v: View[Nest], store: shared Store) -> Int {
+    var i = 0
+    for x in v.slice(0, 2) {
+        match x.cells[0].item {
+            Item.One(r) -> {
+                store.xs[i].cells[0] = Cell(i + 110)
+                println("slice {r.label.upper()}")
+                i = i + 1
+                if i == 1 { continue }
+                return i
+            }
+            Item.Empty -> { println("empty") }
+        }
+    }
+    return 0
+}
+func over_arrays(store: shared Store) {
+    for x in store.fixed {
+        match x.items[0] {
+            Item.One(r) -> {
+                store.fixed[0].items[0] = Item.Empty
+                println("fixed {r.label.upper()}")
+            }
+            Item.Empty -> { println("empty") }
+        }
+    }
+    for x in store.bounded {
+        match x.items.get(0) {
+            Item.One(r) -> {
+                store.bounded[0].items[0] = Item.Empty
+                println("bounded {r.label.upper()}")
+            }
+            Item.Empty -> { println("empty") }
+        }
+    }
+}
+func use(names: Names, league: shared League, i: Int) {
+    league.teams[i].names[0] = Names.Nobody
+    match names {
+        Names.Some(all) -> { println("given {all[0].upper()}") }
+        Names.Nobody -> { println("nobody") }
+    }
+}
+func given(v: View[Team], league: shared League) {
+    var i = 0
+    for t in v {
+        use(t.names[0], league, i)
+        i = i + 1
+    }
+}
+func main() {
+    val store = shared Store()
+    over_view(store.xs.view(), store)
+    println("returned {over_slice(store.xs.view(), store)}")
+    over_arrays(store)
+    val league = shared League()
+    given(league.teams.view(), league)
+    println("end")
+}

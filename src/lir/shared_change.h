@@ -169,7 +169,7 @@ int iron_lir_hold_lent_params(IronLIR_Module *module);
 
 /* Whether a value of type `t` is or holds in its own bytes an interface
  * value: directly, in an optional, a tuple, an array of fixed size, a
- * payload or a field. `depth` is 0 at the outermost call. */
-bool iron_lir_type_holds_iface(const Iron_Type *t, int depth);
+ * payload or a field. `seen` is NULL at the outermost call. */
+bool iron_lir_type_holds_iface(const Iron_Type *t, Iron_TypeSeen *seen);
 
 #endif /* IRON_LIR_SHARED_CHANGE_H */

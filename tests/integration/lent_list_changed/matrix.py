@@ -853,8 +853,8 @@ func main() {
     println("end")
 }
 """),
-    # A list below seventeen objects nested by value is not owned at all
-    # (#3034): no keep, no record.
+    # A list below seventeen objects nested by value was not owned at all
+    # before #3034: no keep, no record.
     "chain_of_17_objects": (3034, """object O17 {
     var k: Int
     var o: [Int]
@@ -1051,6 +1051,67 @@ func main() {
 }
 """),
 }
+
+
+# A map that lends its values below twenty objects nested by value, and one
+# whose value is as deep: the walks of the keep go through a map (#3029)
+# and to the end of a type (#3034). And a map in the variable of a loop over
+# an array, which is recorded where the element lies (#3042).
+def map_program(decls, wide_part, init, read, write, loop=False):
+    return """object Pt {
+    var a: Int
+    init(a: Int) { self.a = a }
+}
+%sobject Wide {
+    var r: Int
+    %s
+    init(r: Int) {
+        self.r = r
+        %s
+    }
+}
+func read(v: Wide, f: func() -> Void) -> Int {
+    f()
+    return v.%s * 10 + v.r
+}
+var ws: [Wide; 2] = [Wide(3), Wide(4)]
+var w = Wide(3)
+func main() {
+    println("direct {read(w, func() {})}")
+%s    println("end")
+}
+""" % (decls, wide_part, init, read, ("""    for x in ws {
+        val got = read(x, func() {
+            ws[0].r += 100
+            ws[0].%s
+        })
+        println("callee {got}")
+        break
+    }
+""" if loop else """    val got = read(w, func() {
+        w.r += 100
+        w.%s
+    })
+    println("callee {got}")
+""") % write)
+
+
+def nested_objects(first):
+    return first + "".join("object C%d {\n    var c: C%d\n    init(r: Int) { self.c = C%d(r) }\n}\n" % (i, i - 1, i - 1)
+                           for i in range(1, 21))
+
+
+_MAP_INIT = "self.m = Map[Int, Box[Pt]]()\n        self.m.put(0, Box[Pt](Pt(r)))"
+GAP_PROGRAMS["map_below_20_objects"] = (3029, map_program(
+    nested_objects("object C0 {\n    var m: Map[Int, Box[Pt]]\n    init(r: Int) {\n        %s\n    }\n}\n" % _MAP_INIT),
+    "var c: C20", "self.c = C20(r)", "c" + ".c" * 20 + ".m.get(0).unwrap().a",
+    "c" + ".c" * 20 + ".m.get(0).unwrap().a = 70"))
+GAP_PROGRAMS["map_value_of_20_objects"] = (3029, map_program(
+    nested_objects("object C0 {\n    var b: Box[Pt]\n    init(r: Int) { self.b = Box[Pt](Pt(r)) }\n}\n"),
+    "var m: Map[Int, C20]", "self.m = Map[Int, C20]()\n        self.m.put(0, C20(r))",
+    "m.get(0)" + ".c" * 20 + ".b.unwrap().a", "m.get(0)" + ".c" * 20 + ".b.unwrap().a = 70"))
+GAP_PROGRAMS["map_in_array_loop_variable"] = (3029, map_program(
+    "", "var m: Map[Int, Box[Pt]]", _MAP_INIT, "m.get(0).unwrap().a", "m.get(0).unwrap().a = 70", loop=True))
 
 
 def gap_program(name):
@@ -1409,7 +1470,9 @@ CLOSED = ["plain_object", "handed_out_before", "readonly_receiver", "object_para
           "array_parameter", "stage_array_large", "narrowed_field", "narrowed_field_large",
           "narrowed_local_var_parameter", "for_array", "for_bounded_vector", "map_get",
           "closure_holds_box_pointer", "readonly_method_writes_box",
-          "lists_nested_15_var_parameter", "map_box_cell", "map_box_cell_in_element"]
+          "lists_nested_15_var_parameter", "chain_of_17_objects",
+          "map_box_cell", "map_box_cell_in_element", "map_below_20_objects",
+          "map_value_of_20_objects", "map_in_array_loop_variable"]
 
 
 # ── A task started under the call (#3029) ───────────────────────────────────

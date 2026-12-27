@@ -1,0 +1,1 @@
+error[E0377]: cannot give `two` here: `apply2` calls it so that it replaces `o[..].kids[..].label` while a view of it that it holds is in use

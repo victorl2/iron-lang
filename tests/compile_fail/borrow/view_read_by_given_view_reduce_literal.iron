@@ -1,0 +1,20 @@
+-- B3 (#3185): the same on a list that is written there.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i)] }
+}
+var g: [Row] = [Row(1)]
+func step(m: ViewMut[Kid], i: Int) -> ViewMut[Kid] {
+    val b = g[0].kids[0].label.bytes()
+    m[0].label = name(i)
+    println("{b[0]}")
+    return m
+}
+//iron:borrow
+func main() { val r = [1].reduce(g[0].kids.view_mut(), step)
+    println("{r.len()}") }

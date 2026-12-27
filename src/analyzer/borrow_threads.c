@@ -4769,12 +4769,30 @@ static bool check_turns(Ctx *c, Iron_Node *loop) {
     return true;
 }
 
+/* A task that assigns a view variable of the function around it, or gives it
+ * to a `var` parameter, is E0369 on every build (view_check.c, which runs
+ * first), at the variable: the capture gets no second error there (#3014). */
+static bool already_e0369(const Ctx *c, const Iron_CaptureEntry *cap) {
+    if (!c->diags || !cap->type || cap->type->kind != IRON_TYPE_VIEW) return false;
+    for (int i = 0; i < c->diags->count; i++) {
+        const Iron_Diagnostic *d = &c->diags->items[i];
+        if (d->code == IRON_ERR_VIEW_ESCAPE && d->span.line == cap->span.line &&
+            d->span.col == cap->span.col &&
+            (d->span.filename == cap->span.filename ||
+             (d->span.filename && cap->span.filename &&
+              strcmp(d->span.filename, cap->span.filename) == 0)))
+            return true;
+    }
+    return false;
+}
+
 static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *caps, int count) {
     char who[160], why[320], msg[640];
     bool waited = task->kind != IRON_NODE_SPAWN ||
                   !window(c, NULL, task, NULL, false, false).outstanding;
     for (int i = 0; i < count; i++) {
         const Iron_CaptureEntry *cap = &caps[i];
+        if (already_e0369(c, cap)) continue;
         Iron_ThreadPart part;
         /* A pointer is let through for a spawn that is surely awaited. Not
          * for a parallel `for`: its turns run beside each other, a turn may

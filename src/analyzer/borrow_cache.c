@@ -1126,6 +1126,17 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
         for (int i = 0; i < (int)arrlen(blocks); i++)
             if (blocks[i] != k->funcs[k->cur].decl) k->h = mix(k->h, callee_sig(k, blocks[i]));
     }
+    /* Those of the value an assignment ends: for an interface value the
+     * blocks of its implementors, which another object may join without a
+     * change of anything named here (#2614). */
+    if (node->kind == IRON_NODE_ASSIGN) {
+        const Iron_Node **ends = NULL;
+        iron_borrow_blocks_replaced(k->funcs[k->cur].decl, node, &ends);
+        k->h = mix(k->h, (uint64_t)arrlen(ends));
+        for (int i = 0; i < (int)arrlen(ends); i++)
+            if (ends[i] != k->funcs[k->cur].decl) k->h = mix(k->h, callee_sig(k, ends[i]));
+        arrfree(ends);
+    }
 
     /* A value made a `threadsafe func` is checked as a task that calls it
      * is: against the globals any function writes. One that is a global

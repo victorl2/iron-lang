@@ -386,7 +386,7 @@ def classify(out, err, rc):
     return 'other', f'exit {rc}: {(err or out)[-200:]}'
 
 
-def run_one(ironc, work, name, source, want, valgrind):
+def run_one(ironc, work, name, source, want, valgrind, classify=classify):
     src = os.path.join(work, name + '.iron')
     exe = os.path.join(work, name + '.bin')
     with open(src, 'w') as f:

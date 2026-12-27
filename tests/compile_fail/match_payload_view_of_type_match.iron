@@ -1,0 +1,32 @@
+// A view made in the call out of the binding of a type match, beside the
+// subject the callee assigns (#2988).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i) }
+}
+object Wrapper {
+    var nodes: [Holder]
+    init() { self.nodes = [Holder(1), Holder(2)] }
+}
+interface Thing { func id() -> Int }
+object TI impl Thing {
+    var w: Wrapper
+    init() { self.w = Wrapper() }
+    func id() -> Int { return 1 }
+}
+object TJ impl Thing {
+    val k: Int
+    func id() -> Int { return 2 }
+}
+func vv(v: View[Holder], var t: Thing) {
+    t = TJ(1)
+    println(v[0].note)
+}
+func main() {
+    var t: Thing = TI()
+    match t {
+        TI(x) -> vv(x.w.nodes.view(), t)
+        else -> {}
+    }
+}

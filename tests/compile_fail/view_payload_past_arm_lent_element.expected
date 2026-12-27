@@ -1,0 +1,1 @@
+error[E0377]: cannot call `go` here: it replaces `gms[..]` while a view of `gms[..].Items` that it holds is in use

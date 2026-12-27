@@ -241,6 +241,12 @@ struct IronLIR_Instr {
      * hir_to_lir.c, loop_copy_kind) and goes with the keep when
      * iron_lir_prune_round_keeps takes the keep out. */
     bool               round_aux;
+    /* The `shared` handle a view operand was read through, kept until the
+     * operation on the view is done (hir_to_lir.c, view_handle_keep,
+     * #2982): the number of the keep in the module, positive on the
+     * IRON_LIR_RC_RETAIN that starts it and negative on every
+     * IRON_LIR_RC_RELEASE that ends it. 0 on every other instruction. */
+    int                view_handle;
 
     union {
         /* IRON_LIR_CONST_INT */
@@ -311,6 +317,10 @@ struct IronLIR_Instr {
              * needs no look at the pins (#2336, set by
              * iron_lir_prune_stack_scopes). */
             bool        opt_private;
+            /* No instruction of the function as it is emitted takes an
+             * address in the slot or shares it: no pointer is made into
+             * it, so a store to it ends none (#2995, emit_c.c). */
+            bool        never_addressed;
             /* A var a closure writes (#210): the slot is a counted cell
              * shared with every env that captured it. emit_c renders the
              * alloca as `T *_vN_box = iron_cell_alloc(...)` with `_vN`
@@ -324,6 +334,13 @@ struct IronLIR_Instr {
             /* `//iron:align=N` on the binding (IRON_ALIGN_CACHELINE =
              * cacheline); emitted as _Alignas. 0 = natural alignment. */
             uint16_t    align;
+            /* The slot of the variable of a lifted body that stands for
+             * entry `capture - 1` of the function's capture_metadata: its
+             * loads and stores are those of the environment's field. 0 for
+             * every other slot. Ask iron_lir_slot_capture. A slot is a
+             * capture of the function it was made in only, so inlining
+             * clears it (#3149). */
+            int         capture;
         } alloca;
 
         /* IRON_LIR_LOAD */
@@ -457,6 +474,10 @@ struct IronLIR_Instr {
              * owns a list, a table or a `Box`). False on every other
              * call. */
             bool            converted;
+            /* `$lent_pin` of a part of the variable of a round, taken when
+             * the call is made (#3027): the read its bytes come from was
+             * made for it alone and goes with it (prune_iter_pins). */
+            bool            own_read;
             /* The receiver is a `shared` handle to an interface value (an
              * Iron_I * in C) and the callee, the interface's dispatcher,
              * takes the value: the emitter passes `(*args[0])` (#1202). */
@@ -507,6 +528,12 @@ struct IronLIR_Instr {
              * that may shorten a vector (#2483). An argument past the 64th
              * is not marked and is pinned always. */
             uint64_t        pin_opt_mask;
+            /* Bit i: argument i is given by the address of the value a
+             * null check found in an optional the caller keeps, and a
+             * call between the read of it and this one may have left the
+             * place null: the call asks again (IRON_LENT_VALUE_CHECK,
+             * #3068). */
+            uint64_t        check_opt_mask;
             /* Narrowed pins (#2849). Bit i: argument i is given by address,
              * or is a pointer made from a place where the argument is
              * written, the address lies in the implementor of an interface
@@ -569,7 +596,11 @@ struct IronLIR_Instr {
         struct { IronLIR_ValueId value; bool is_void; } ret;
 
         /* IRON_LIR_CAST */
-        struct { IronLIR_ValueId value; Iron_Type *target_type; } cast;
+        /* `lent_value`: the value of a narrowed optional is read where the
+         * caller keeps it, in a function that may leave a place null: the
+         * read asks whether the value is still there (mark_optional_pins,
+         * IRON_LENT_VALUE_CHECK, #3068). */
+        struct { IronLIR_ValueId value; Iron_Type *target_type; bool lent_value; } cast;
 
         /* IRON_LIR_HEAP_ALLOC */
         struct {
@@ -719,6 +750,16 @@ struct IronLIR_Instr {
              * the call. An element of a bounded vector then takes the
              * generation of its storage, without a lookup (#2848). */
             bool              for_call_arg;
+            /* The same call, and its callee leaves no optional null: the
+             * value of a narrowed optional stays while the call runs, and
+             * a pointer into it takes the generation of the storage as
+             * well (#2995). */
+            bool              value_stays;
+            /* Every use of the pointer follows it, with nothing in
+             * between that could end the value of a narrowed
+             * place it is made into: it takes the generation of the
+             * storage (#2995). */
+            bool              short_lived;
         } addr_of;
 
         /* IRON_LIR_PTR_LOAD — Phase 20 PTR-06 read half.
@@ -742,6 +783,9 @@ struct IronLIR_Instr {
              * given `fp` again and reads the object where it is made. */
             bool               lent_value;
             bool               read_at_call;
+            /* The value `free` drops: the cell is checked as `free` checks
+             * it (iron_heap_free_check), not as a read (#2978). */
+            bool               for_free;
         } ptr_load;
 
         /* IRON_LIR_PTR_STORE — Phase 20 PTR-06 OQ-A write half.
@@ -948,6 +992,7 @@ struct IronLIR_Func {
     /* The var parameter flags select the C by-reference ABI and exclude caller-owned storage from value optimizations. */
     Iron_CaptureEntry *web_frame_captures;
     int                web_frame_capture_count;
+    IronLIR_ValueId   *web_frame_slots;  /* the ALLOCA of each web_frame_captures entry */
 
     /* Phase 20 PTR-10 (Plan 20-02b): propagated from
      * IronHIR_Func.takes_local_addr (which mirrors Iron_FuncDecl /
@@ -1025,6 +1070,9 @@ typedef struct {
 
 /* ── Module ───────────────────────────────────────────────────────────────── */
 
+/* A set of interfaces, by declaration (stb_ds map). */
+typedef struct { const void *key; bool value; } IronLIR_IfaceSet;
+
 struct IronLIR_Module {
     const char        *name;
 
@@ -1060,6 +1108,11 @@ struct IronLIR_Module {
     bool               implementor_parts_known;
     /* Some call carries IronLIR_Instr.call.hold_for. */
     bool               has_callee_holds;
+    /* The interfaces whose `[I, unordered]` loops hir_to_lir wrote by
+     * position (#2286, iron_lir_ifaces_changed_by_position): such a loop
+     * reads each element through the order of the list, and the emitter
+     * writes none of them one implementor after another. stb_ds map. */
+    IronLIR_IfaceSet  *position_ifaces;
 
     /* Monomorphization registry: maps mangled name -> seen */
     struct { char *key; bool value; } *mono_registry; /* stb_ds string map */
@@ -1109,6 +1162,11 @@ IronLIR_Instr *iron_lir_binop(IronLIR_Func *fn, IronLIR_Block *block,
 IronLIR_Instr *iron_lir_unop(IronLIR_Func *fn, IronLIR_Block *block,
                             IronLIR_InstrKind kind, IronLIR_ValueId operand,
                             Iron_Type *type, Iron_Span span);
+/* The capture of `fn` that `slot` stands for, or NULL. The name_hint of a
+ * slot does not tell: a parameter of an inlined callee may have the name of
+ * a capture. */
+const Iron_CaptureEntry *iron_lir_slot_capture(const IronLIR_Func *fn, const IronLIR_Instr *slot);
+
 IronLIR_Instr *iron_lir_alloca(IronLIR_Func *fn, IronLIR_Block *block,
                               Iron_Type *alloc_type, const char *name_hint,
                               Iron_Span span);
@@ -1354,10 +1412,11 @@ bool iron_lir_store_replaces_iface(IronLIR_Func *fn, IronLIR_Instr *in);
  * storage (#2848), and what holds for it is its generation. An
  * instruction without a position counts as made for the call. */
 bool iron_lir_addr_made_for_call(const IronLIR_Instr *addr, const IronLIR_Instr *call);
-/* Whether `in` (a STORE, SET_FIELD, SET_INDEX or PTR_STORE) may replace a
- * bounded vector where it is: the value written is of a type whose bytes may
- * include one (iron_type_stores_bounded). Such a write ends the pointers
- * made to the elements of the vector it replaces (#2848). */
-bool iron_lir_store_replaces_bounded(IronLIR_Func *fn, IronLIR_Instr *in);
+/* Whether `in` (a STORE, SET_FIELD, SET_INDEX or PTR_STORE) may leave a
+ * bounded vector with fewer elements or an optional with no value where it
+ * is: the value written is of a type whose bytes may include one
+ * (iron_type_stores_emptied). Such a write ends the pointers made to the
+ * elements that are gone (#2848) and into the value that is (#2995). */
+bool iron_lir_store_replaces_emptied(IronLIR_Func *fn, IronLIR_Instr *in);
 
 #endif /* IRON_LIR_H */

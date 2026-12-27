@@ -37,6 +37,7 @@
 #include "diagnostics/diagnostics.h"   /* iron_oom_abort */
 
 #include <stdlib.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -71,12 +72,139 @@ static void arena_seg_end_from(Iron_Arena_RT *a, uint64_t from) {
     while (a->nsegs > from) (void)iron_gen_end(a->segs[--a->nsegs]);
 }
 
+/* ── Blocks ────────────────────────────────────────────────────────────────
+ * The blocks of every arena, in a list under a spin lock, so that a keep
+ * finds the one an address lies in: a pointer may point into the middle of a
+ * cell, where no header is. Making and ending an arena, a keep, and a reset
+ * or restore of an arena that is kept take the lock; an allocation does not. */
+static atomic_flag      s_blocks_lock = ATOMIC_FLAG_INIT;
+static _Atomic(Iron_ArenaBlock *) s_blocks;    /* written under the lock */
+
+static void blocks_lock(void) {
+    while (atomic_flag_test_and_set_explicit(&s_blocks_lock, memory_order_acquire)) { }
+}
+static void blocks_unlock(void) {
+    atomic_flag_clear_explicit(&s_blocks_lock, memory_order_release);
+}
+
+/* A block of its own list, not in use, or NULL. */
+static Iron_ArenaBlock *block_new(uint64_t capacity) {
+    Iron_ArenaBlock *b = (Iron_ArenaBlock *)calloc(1, sizeof *b);
+    if (!b) return NULL;
+    b->base = (char *)malloc(capacity ? capacity : 1);
+    if (!b->base) { free(b); return NULL; }
+    b->capacity = capacity;
+    IRON_ATOMIC_U64_INIT(b->keeps, 0);
+    blocks_lock();
+    b->reg_next = atomic_load_explicit(&s_blocks, memory_order_relaxed);
+    if (b->reg_next) b->reg_next->reg_prev = b;
+    atomic_store_explicit(&s_blocks, b, memory_order_relaxed);
+    blocks_unlock();
+    return b;
+}
+
+/* Take `b` off the list of all blocks (locked). */
+static void block_unlist(Iron_ArenaBlock *b) {
+    if (b->reg_prev) b->reg_prev->reg_next = b->reg_next;
+    else atomic_store_explicit(&s_blocks, b->reg_next, memory_order_relaxed);
+    if (b->reg_next) b->reg_next->reg_prev = b->reg_prev;
+}
+
+static void block_free(Iron_ArenaBlock *b) {
+    free(b->base);
+    free(b);
+}
+
+Iron_ArenaBlock *iron_arena_keep_slow(const void *addr) {
+    uintptr_t at = (uintptr_t)addr;
+    /* (No arena in the program: a pointer without a generation comes here
+     * whatever it points into.) */
+    if (!atomic_load_explicit(&s_blocks, memory_order_relaxed)) return NULL;
+    blocks_lock();
+    Iron_ArenaBlock *b = atomic_load_explicit(&s_blocks, memory_order_relaxed);
+    while (b && at - (uintptr_t)b->base >= b->capacity) b = b->reg_next;
+    if (b) (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(b->keeps, 1);
+    blocks_unlock();
+    return b;
+}
+
+void iron_arena_unkeep_slow(Iron_ArenaBlock *b) {
+    blocks_lock();
+    bool gone = IRON_ATOMIC_U64_FETCH_SUB_RELEASE(b->keeps, 1) == 1 && b->left;
+    if (gone) block_unlist(b);
+    blocks_unlock();
+    if (gone) block_free(b);
+}
+
+static bool block_is_kept(Iron_ArenaBlock *b) {
+    return IRON_ATOMIC_U64_LOAD_ACQUIRE(b->keeps) != 0;
+}
+
+/* The allocations from here on go to offset `from` and up, and every cell at
+ * or above it has ended. The block in use goes on when nothing keeps it. When
+ * something does, an idle block takes its place, or a new one; the block
+ * stays where it is as long as it holds valid cells below `from`. */
+static void arena_blocks_rewind(Iron_Arena_RT *a, uint64_t from) {
+    Iron_ArenaBlock *b = a->blocks;
+    if (!block_is_kept(b) && (!b->older || b->from <= from)) return;
+    blocks_lock();
+    while ((b = a->blocks) != NULL && b->from >= from && (b->older || block_is_kept(b))) {
+        a->blocks = b->older;
+        b->older = a->idle;
+        a->idle = b;
+    }
+    if (!b || block_is_kept(b)) {
+        Iron_ArenaBlock **at = &a->idle;
+        while (*at && block_is_kept(*at)) at = &(*at)->older;
+        Iron_ArenaBlock *next = *at;
+        if (next) {
+            *at = next->older;
+        } else {
+            blocks_unlock();
+            next = block_new(a->capacity);
+            if (!next) iron_panic_arena_oom(a->name, a->capacity, a->capacity);
+            blocks_lock();
+        }
+        next->from = from;
+        next->older = a->blocks;
+        a->blocks = b = next;
+    }
+    /* (Before the offset goes back: iron_arena_rt_alloc_aligned looks at it
+     * again when it has its offset.) */
+    atomic_store_explicit(&a->base, b->base, memory_order_release);
+    blocks_unlock();
+}
+
+/* The arena has ended: its blocks go, one that is kept with its last keep. */
+static void arena_blocks_end(Iron_Arena_RT *a) {
+    Iron_ArenaBlock *lists[2] = { a->blocks, a->idle }, *gone = NULL;
+    blocks_lock();
+    for (int i = 0; i < 2; i++) {
+        for (Iron_ArenaBlock *b = lists[i], *older; b; b = older) {
+            older = b->older;
+            b->left = true;
+            if (block_is_kept(b)) continue;
+            block_unlist(b);
+            b->older = gone;
+            gone = b;
+        }
+    }
+    blocks_unlock();
+    while (gone) {
+        Iron_ArenaBlock *b = gone;
+        gone = b->older;
+        block_free(b);
+    }
+}
+
 Iron_Arena_RT *iron_arena_rt_new(uint64_t capacity, bool threadsafe,
                               const char *name) {
     Iron_Arena_RT *a = (Iron_Arena_RT *)iron_mem_alloc_aligned(sizeof *a, _Alignof(Iron_Arena_RT));
     if (!a) iron_oom_abort("iron_arena_rt_new");
-    a->base = (char *)malloc(capacity ? capacity : 1);
-    if (!a->base) iron_panic_arena_oom(name, capacity, 0);  /* ARENA-10 */
+    a->blocks = block_new(capacity);
+    if (!a->blocks) iron_panic_arena_oom(name, capacity, 0);  /* ARENA-10 */
+    a->idle       = NULL;
+    atomic_init(&a->base, a->blocks->base);
     a->offset     = 0;
     a->capacity   = capacity;
     a->threadsafe = threadsafe;
@@ -114,8 +242,10 @@ Iron_FatPtr iron_arena_rt_alloc_aligned(Iron_Arena_RT *a, uint64_t size, size_t 
 
     uint64_t off = a->threadsafe ? IRON_ATOMIC_U64_LOAD_ACQUIRE(a->atomic_offset) : a->offset;
     uint64_t pad;
+    char *base;
     for (;;) {
-        uintptr_t payload = (uintptr_t)a->base + off + sizeof(IronArenaAllocHdr);
+        base = atomic_load_explicit(&a->base, memory_order_acquire);
+        uintptr_t payload = (uintptr_t)base + off + sizeof(IronArenaAllocHdr);
         pad = (-payload) & (align - 1);
         if (off > a->capacity || pad > a->capacity - off ||
             need > a->capacity - off - pad)
@@ -125,10 +255,15 @@ Iron_FatPtr iron_arena_rt_alloc_aligned(Iron_Arena_RT *a, uint64_t size, size_t 
             a->offset = next;
             break;
         }
-        if (IRON_ATOMIC_U64_CAS_WEAK_RELAXED(a->atomic_offset, &off, next)) break;
+        if (!IRON_ATOMIC_U64_CAS_WEAK_RELAXED(a->atomic_offset, &off, next)) continue;
+        /* An offset of the block a reset went on in, taken with the base of
+         * the block before (#3157): what was taken is left unused. */
+        atomic_thread_fence(memory_order_acquire);
+        if (atomic_load_explicit(&a->base, memory_order_acquire) == base) break;
+        off = IRON_ATOMIC_U64_LOAD_ACQUIRE(a->atomic_offset);
     }
 
-    IronArenaAllocHdr *hdr = (IronArenaAllocHdr *)(a->base + off + pad);
+    IronArenaAllocHdr *hdr = (IronArenaAllocHdr *)(base + off + pad);
     hdr->arena_gen = &a->gen;   /* the arena's current segment generation */
     hdr->size      = size;
 
@@ -144,6 +279,7 @@ Iron_FatPtr iron_arena_rt_alloc_aligned(Iron_Arena_RT *a, uint64_t size, size_t 
 }
 
 void iron_arena_rt_reset(Iron_Arena_RT *a) {                  /* ARENA-06 */
+    arena_blocks_rewind(a, 0);
     if (a->threadsafe) {
         IRON_ATOMIC_U64_STORE_RELEASE(a->atomic_offset, 0);
     } else {
@@ -175,13 +311,15 @@ void iron_arena_rt_restore(Iron_Arena_RT *a, Iron_ArenaSave s) {  /* ARENA-07 */
         (s.seg > 0 ? a->segs[s.seg - 1] : a->epoch) != s.gen_snapshot) {
         iron_panic_arena_stale_save(a->name);
     }
+    /* Nothing allocated since the save point: nothing to end. */
+    bool ends = s.seg != a->nsegs - 1 || IRON_ATOMIC_U64_LOAD_ACQUIRE(a->used);
+    if (ends) arena_blocks_rewind(a, s.offset);
     if (a->threadsafe) {
         IRON_ATOMIC_U64_STORE_RELEASE(a->atomic_offset, s.offset);
     } else {
         a->offset = s.offset;
     }
-    /* Nothing allocated since the save point: nothing to end. */
-    if (s.seg == a->nsegs - 1 && !IRON_ATOMIC_U64_LOAD_ACQUIRE(a->used)) return;
+    if (!ends) return;
     arena_seg_end_from(a, s.seg);
     arena_seg_open(a);
 }
@@ -211,7 +349,7 @@ void iron_arena_rt_destroy(Iron_Arena_RT *a) {
     /* The arena's end: pointers into it go stale before its memory goes. */
     arena_seg_end_from(a, 0);
     free(a->segs);
-    free(a->base);
+    arena_blocks_end(a);
     iron_mem_free_aligned(a);
 }
 

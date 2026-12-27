@@ -48,8 +48,8 @@ this: no program makes a memory error or loses memory, and
     at the pin of the loop ("list changed while a pointer to one of its
     elements is in use");
   - elements with a `drop` block: the program stops at a guard of the
-    block (#2382, #2398) or runs to its end and prints the same (#3018:
-    which of the two goes by the layout of the implementor).
+    block (#2382, #2398), in every layout of the implementor (#3018),
+    before any of the replaced blocks has run.
 
 With the compiler before the change 784 of the 4320 programs read freed
 memory: every program with `list` or `field`, `is` and a route other
@@ -87,8 +87,8 @@ GUARDS = ['a part of a value that is in use was released',
 
 
 def outcome(outer, impl, inner, elem, route, reach, change):
-    """What a cell does: 'runs', 'pin' or 'drop' (runs, or stops at a guard
-    of the `drop` block)."""
+    """What a cell does: 'runs', 'pin' or 'drop' (stops at a guard of the
+    `drop` block)."""
     if route == 'whole':
         # The element is replaced as a whole: the round holds the value
         # it started with until it ends (#2218).
@@ -98,11 +98,9 @@ def outcome(outer, impl, inner, elem, route, reach, change):
         # own, and the change that frees a buffer stops the program.
         return 'pin'
     if elem == 'drop':
-        # Guarded where the element lies, by the layout of the
-        # implementor and by what the outer loop runs over: the guard
-        # stops the program, or the loop reads memory it still owns
-        # (an implementor kept in its column has no guard: #3018; make
-        # these cells exact when that is closed).
+        # Guarded where the element lies: the round of the outer loop, or
+        # the copy it reads, guards the bytes of a small implementor and
+        # the cell of a large one.
         return 'drop'
     return 'runs'
 
@@ -290,6 +288,8 @@ def run(ironc, work, cell_name, cell, build_flag):
         return cell_name, f'stopped (exit {v.returncode}):\n' + v.stderr[:2000], 'other stop'
     if want == 'pin':
         return cell_name, 'not stopped by the pin:\n' + v.stdout, 'runs'
+    if want == 'drop':
+        return cell_name, 'not stopped by the guard of the drop block:\n' + v.stdout, 'runs'
     if v.stdout != expected:
         return cell_name, 'printed\n' + v.stdout + 'expected\n' + expected, 'wrong'
     return cell_name, None, 'runs'

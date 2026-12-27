@@ -1,0 +1,22 @@
+-- B3 (#3185): `reduce` hands its start value, a writable view, to a function that holds a
+-- view of the global that view is of.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i)] }
+}
+var g: [Row] = [Row(1)]
+func step(m: ViewMut[Kid], i: Int) -> ViewMut[Kid] {
+    val b = g[0].kids[0].label.bytes()
+    m[0].label = name(i)
+    println("{b[0]}")
+    return m
+}
+//iron:borrow
+func main() { val ints = [1]
+    val r = ints.reduce(g[0].kids.view_mut(), step)
+    println("{r.len()}") }

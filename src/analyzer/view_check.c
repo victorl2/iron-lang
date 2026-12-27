@@ -24,6 +24,7 @@
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_summary.h"
+#include "hir/stdlib_origin.h"
 #include "analyzer/intrinsics.h"
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
@@ -48,6 +49,7 @@ typedef struct {
      * body the first time a call asks (callee_outs). While a body is read
      * for this, nothing is reported (quiet). */
     struct { const Iron_Node *key; struct OutPair *value; } *outs;
+    void       **memo;           /* set: where `outs` is kept between questions */
     /* The bodies asked for since the first request that is still open,
      * with what the readings so far found for each (a function that calls
      * itself, functions that call each other). `outs_cycle`: one of them
@@ -61,7 +63,8 @@ typedef struct {
 /* A function may leave in its `var` view parameter `dst` a view of its
  * parameter `src`; `part`: of something stored under it. `src` is `dst`
  * itself: the function may read the view the caller's variable holds, or
- * leave it there (#2823). Without that pair the function assigns `dst` on
+ * leave it there (#2823), with `part` also one of something under it (`m =
+ * m[0].subs.view_mut()`, #2906). Without that pair the function assigns `dst` on
  * every way to its end before anything reads it, so the call replaces
  * what the variable holds and does not read it. */
 #define OUT_SITES_EXACT 32
@@ -321,6 +324,13 @@ typedef struct Fact {
     /* The value came out of a call that was given this one: a view of the
      * source or of something stored under it (Iron_ViewLive). */
     bool part;
+    /* Set, with `part`, when the value was taken through such a view
+     * (`m[0].kids.view_mut()` with `m = rows_mut(l)`): source.path[0..gap - 1)
+     * is what the call was given, steps nobody here knows follow, and then
+     * the rest of the path, from the element of that view on, whose type is
+     * `gap_elem` (#2906). */
+    int gap;
+    const Iron_Type *gap_elem;
     struct Fact *next;
     /* A view taken through a name binding (collect_name_take): the place
      * as the code wrote it, rooted at the binding. A change that names
@@ -335,9 +345,16 @@ typedef struct Fact {
      * returned (lend_view, #2821). An event that reaches the value now
      * runs under a pointer into what the view reads, which nothing pins. */
     const Iron_Node *lent_to;
+    /* For the other reader: the value was taken through the binding of an
+     * arm of the `match` on `arm` (its subject; of the outermost one, when
+     * what is matched is itself such a binding), and `past`: that arm has
+     * ended since (#3089). */
+    const Iron_Node *arm;
+    bool past;
 } Fact;
 
 typedef struct { const Iron_Node *origin, *call; Iron_Span at; } ThroughTold;
+typedef struct { const Iron_Node *arm; bool past; } ArmOf;
 
 typedef struct {
     ViewCtx *ctx;
@@ -390,6 +407,10 @@ typedef struct {
     struct { Iron_Node *key; Change *value; } *ends;
     /* The subject of the `match` each pattern is an arm of. */
     struct { const Iron_Node *key; Iron_Node *value; } *pattern_subjects;
+    /* For the other reader: what the view a `for` loop is over may be a
+     * view of, by the arms it was taken in (Fact.arm): the loop variable is
+     * an element of it. (stb_ds arrays) */
+    struct { const Iron_Node *key; ArmOf *value; } *loop_arms;
     /* The patterns that are inside another pattern. */
     struct { const Iron_Node *key; bool value; } *nested_patterns;
     /* A view taken of a name binding or of a part of one
@@ -554,13 +575,15 @@ static void var_arguments(FnCtx *f, Iron_Node *call, const Iron_Node *decl, Iron
         for (int j = 0; j < count && first + j < param_count; j++) {
             Iron_Param *q = (Iron_Param *)params[first + j];
             Iron_Type *at = expr_type(args[j]);
-            if (j == i || !q || q->kind != IRON_NODE_PARAM || !view_source_type(at)) continue;
+            if (!q || q->kind != IRON_NODE_PARAM || !view_source_type(at)) continue;
             OutArg out = { .dst = args[i], .src = args[j] };
             if (known) {
                 bool found = false;
                 for (ptrdiff_t k = 0; k < arrlen(pairs); k++) {
                     if (pairs[k].dst != (const Iron_Node *)p || pairs[k].src != (const Iron_Node *)q)
                         continue;
+                    /* (What the variable held it may hold anyway.) */
+                    if (j == i && !pairs[k].part) continue;
                     found = true;
                     out.part = out.part || pairs[k].part;
                 }
@@ -570,6 +593,7 @@ static void var_arguments(FnCtx *f, Iron_Node *call, const Iron_Node *decl, Iron
                 if (qt && qt->kind != IRON_TYPE_GENERIC_PARAM && !view_source_type(qt)) continue;
                 if (!iron_borrow_view_source_in(at, dt)) continue;
                 out.part = iron_borrow_part_yields(at, dt);
+                if (j == i && !out.part) continue;
             }
             OutArg *outs = hmget(f->view_outs, call);
             bool have = false;
@@ -1354,8 +1378,72 @@ static void pattern_subjects(FnCtx *f, Iron_Node *pattern, Iron_Node *subject, b
         pattern_subjects(f, p->nested_patterns[i], subject, true);
 }
 
+/* Whether evaluating the index `e` may run code of the program: anything
+ * but names, literals, fields and arithmetic of these. */
+static bool index_runs(const Iron_Node *e, int depth) {
+    if (!e) return false;
+    if (depth > 32) return true;
+    switch ((int)e->kind) {
+        case IRON_NODE_IDENT:
+        case IRON_NODE_INT_LIT:
+            return false;
+        case IRON_NODE_FIELD_ACCESS:
+            return index_runs(((const Iron_FieldAccess *)e)->object, depth + 1);
+        case IRON_NODE_INDEX:
+            return index_runs(((const Iron_IndexExpr *)e)->object, depth + 1) ||
+                   index_runs(((const Iron_IndexExpr *)e)->index, depth + 1);
+        case IRON_NODE_UNARY:
+            return index_runs(((const Iron_UnaryExpr *)e)->operand, depth + 1);
+        case IRON_NODE_BINARY:
+            return index_runs(((const Iron_BinaryExpr *)e)->left, depth + 1) ||
+                   index_runs(((const Iron_BinaryExpr *)e)->right, depth + 1);
+        default:
+            return true;
+    }
+}
+
+/* The array the subscript or the slice `n` works in, when it is an array of
+ * fixed size or a bounded vector in an element reached through a view and
+ * the index or a bound may run code (#2999). Such an array keeps its
+ * elements in itself and is read, or its element is given by address, where
+ * it lies once the index has run (hir_to_lir.c, inline_array_read_after):
+ * the subscript holds the address of the array while the index runs, as a
+ * call holds the address of an element while its later operands run
+ * (#2821). A list keeps its elements elsewhere and its buffer is pinned.
+ * NULL for any other expression. `*view` is the view. */
+static Iron_Node *subscript_holds(Iron_Node *n, Iron_Node **view) {
+    Iron_Node *array;
+    if (n->kind == IRON_NODE_INDEX) {
+        Iron_IndexExpr *ix = (Iron_IndexExpr *)n;
+        if (!index_runs(ix->index, 0)) return NULL;
+        array = ix->object;
+    } else if (n->kind == IRON_NODE_SLICE) {
+        Iron_SliceExpr *sl = (Iron_SliceExpr *)n;
+        if (!index_runs(sl->start, 0) && !index_runs(sl->end, 0)) return NULL;
+        array = sl->object;
+    } else {
+        return NULL;
+    }
+    const Iron_Type *t = array ? expr_type(array) : NULL;
+    if (!t || t->kind != IRON_TYPE_ARRAY || (t->array.size < 0 && !t->array.is_bounded)) return NULL;
+    Change steps = { 0 };
+    *view = place_through_view(array, &steps);
+    return *view ? array : NULL;
+}
+
 static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
     FnCtx *f = v->ctx;
+    if (f->ctx->live && f->ctx->live->holds) {
+        Iron_Node *view = NULL, *array = subscript_holds(n, &view);
+        if (array) {
+            /* (A call around it that holds a larger part is asked for its
+             * own place; this one is the subscript's.) */
+            ptrdiff_t at = hmgeti(f->lent_places, (const Iron_Node *)array);
+            if (at < 0 || span_within(f->lent_places[at].value->span, n->span))
+                hmput(f->lent_places, (const Iron_Node *)array, n);
+            if (view->kind != IRON_NODE_IDENT) hmput(f->kept, view, true);
+        }
+    }
     if (view_slot(n)) {
         Fact origin = { .origin = n };
         if (n->kind == IRON_NODE_PARAM) {
@@ -1443,9 +1531,33 @@ static Fact **slot(FnCtx *f, Fact **state, const Iron_Node *n) {
 
 static bool same_fact(const Fact *p, const Fact *fact) {
     return p->origin == fact->origin && p->change == fact->change && p->part == fact->part &&
-           p->lent_to == fact->lent_to &&
-           p->source.depth == fact->source.depth &&
+           p->lent_to == fact->lent_to && p->arm == fact->arm && p->past == fact->past &&
+           p->source.depth == fact->source.depth && p->gap == fact->gap &&
+           p->gap_elem == fact->gap_elem &&
            iron_flow_place_is_prefix(&p->source, &fact->source);
+}
+
+/* The value `p` is now of a part of what it was of: one step further.
+ * `through`: the type of the view that is indexed, if it is one. */
+static void fact_step(Fact *p, const char *step, const Iron_Type *through) {
+    if (p->part && !p->gap) {
+        p->gap = p->source.depth + 1;
+        p->gap_elem = is_view(through) ? through->view.elem : NULL;
+    }
+    if (p->source.depth == IRON_FLOW_PLACE_MAX) p->source.truncated = true;
+    else p->source.path[p->source.depth++] = step;
+}
+
+/* The value `p` came out of a call that was given it: with `part` it may be
+ * one of anything under it, so of anything under what is known of it. */
+static void fact_part(Fact *p, bool part) {
+    if (!part) return;
+    p->part = true;
+    if (!p->gap) return;
+    p->source.depth = p->gap - 1;
+    p->source.truncated = false;
+    p->gap = 0;
+    p->gap_elem = NULL;
 }
 
 /* A copy of `from` in the arena of the flow. */
@@ -1654,7 +1766,7 @@ static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
         if (!c || c->reported) continue;
         if (f->ctx->live) {
             f->ctx->live->live(f->ctx->live->ctx, c->site, p->origin, p->part,
-                               c->site == f->holder, p->lent_to != NULL);
+                               c->site == f->holder, p->lent_to != NULL, p->past);
             continue;
         }
         char msg[320];
@@ -1781,24 +1893,62 @@ static void ask_source(Iron_Flow *flow, Fact **state, Iron_Node *n) {
     }
 }
 
+/* What a view that a change goes through may be a view of. `known` is -1
+ * when that is `place`. A view that came out of a call that was given
+ * place.path[0..known) (Fact.part) may be one of something stored anywhere
+ * under that: the steps from `past` on follow some place under it (#2906).
+ * `elem`: the type of the elements of that view. */
+typedef struct {
+    Iron_FlowPlace   place;
+    int              known, past;
+    const Iron_Type *elem;
+} ThroughSource;
+
+static void through_part(ThroughSource *t, const Iron_Type *view) {
+    if (t->known < 0) t->known = t->place.depth;
+    t->past = t->place.depth;
+    t->elem = is_view(view) ? view->view.elem : NULL;
+}
+
+static void through_step(ThroughSource *t, const char *const *steps, int count, bool truncated) {
+    for (int d = 0; d < count; d++) {
+        if (t->place.depth == IRON_FLOW_PLACE_MAX) { t->place.truncated = true; break; }
+        t->place.path[t->place.depth++] = steps[d];
+    }
+    if (truncated) t->place.truncated = true;
+}
+
 /* What a view expression is a view of here: the sources of the values its
  * binding may hold, or the place it is taken of. Appended to `out`
  * (stb_ds). */
-static Iron_FlowPlace *through_sources(FnCtx *f, Fact **state, Iron_Node *view, Iron_FlowPlace *out) {
+static ThroughSource *through_sources(FnCtx *f, Fact **state, Iron_Node *view, ThroughSource *out) {
+    ptrdiff_t from = arrlen(out);
+    const Iron_Type *vt = expr_type(view);
+    /* The view came out of a call that may have returned one of a part. */
+    bool part = false;
     for (int guard = 0; view && guard < 64; guard++) {
         if (view->kind == IRON_NODE_IDENT) {
             Fact **value = slot(f, state, iron_flow_ident_binding(view).decl);
             for (Fact *p = value ? *value : NULL; p; p = p->next) {
+                ThroughSource t = { p->source, -1, 0, NULL };
+                if (p->gap) {
+                    t.known = t.past = p->gap - 1;
+                    t.elem = p->gap_elem;
+                } else if (p->part) {
+                    through_part(&t, vt);
+                }
                 bool seen = false;
-                for (ptrdiff_t k = 0; k < arrlen(out) && !seen; k++)
-                    seen = out[k].depth == p->source.depth && out[k].truncated == p->source.truncated &&
-                           iron_flow_place_is_prefix(&out[k], &p->source);
-                if (!seen) arrput(out, p->source);
+                for (ptrdiff_t k = from; k < arrlen(out) && !seen; k++)
+                    seen = out[k].known == t.known && out[k].past == t.past && out[k].place.depth == t.place.depth &&
+                           out[k].place.truncated == t.place.truncated &&
+                           iron_flow_place_is_prefix(&out[k].place, &t.place);
+                if (!seen) arrput(out, t);
             }
-            return out;
+            break;
         }
         Iron_Node *src = view_source(f->ctx, view);
-        if (!src) return out;
+        if (!src) break;
+        if (user_call(view) && iron_borrow_part_yields(expr_type(src), expr_type(view))) part = true;
         if (!is_view(expr_type(src))) {
             /* `m[0].items.view_mut()` with `m` a view: a place under what
              * `m` is a view of here, and no place of the binding `m`
@@ -1806,25 +1956,122 @@ static Iron_FlowPlace *through_sources(FnCtx *f, Fact **state, Iron_Node *view, 
             Change steps = { 0 };
             Iron_Node *inner = place_through_view(src, &steps);
             if (inner) {
-                Iron_FlowPlace *under = through_sources(f, state, inner, NULL);
-                for (ptrdiff_t k = 0; k < arrlen(under); k++) {
-                    for (int d = 0; d < steps.under_depth; d++) {
-                        if (under[k].depth == IRON_FLOW_PLACE_MAX) { under[k].truncated = true; break; }
-                        under[k].path[under[k].depth++] = steps.under[d];
-                    }
-                    if (steps.under_truncated) under[k].truncated = true;
-                    arrput(out, under[k]);
-                }
-                arrfree(under);
-                return out;
+                out = through_sources(f, state, inner, out);
+                for (ptrdiff_t k = from; k < arrlen(out); k++)
+                    through_step(&out[k], steps.under, steps.under_depth, steps.under_truncated);
+                break;
             }
-            Iron_FlowPlace place;
-            if (iron_flow_place_of(src, &place)) arrput(out, place);
-            return out;
+            ThroughSource t = { .known = -1 };
+            if (iron_flow_place_of(src, &t.place)) arrput(out, t);
+            break;
         }
         view = src;
     }
+    for (ptrdiff_t k = from; part && k < arrlen(out); k++) through_part(&out[k], vt);
     return out;
+}
+
+/* The type the root of a place was declared with, or the type of what it
+ * was bound to; NULL when neither says it. */
+static const Iron_Type *root_type(FnCtx *f, Iron_FlowBinding b) {
+    const Iron_Type *t = binding_declared(f, b, 0);
+    if (t || !b.decl) return t;
+    if (b.decl->kind == IRON_NODE_VAL_DECL && ((Iron_ValDecl *)b.decl)->binding_count == 0)
+        return ((Iron_ValDecl *)b.decl)->init ? expr_type(((Iron_ValDecl *)b.decl)->init) : NULL;
+    if (b.decl->kind == IRON_NODE_VAR_DECL)
+        return ((Iron_VarDecl *)b.decl)->init ? expr_type(((Iron_VarDecl *)b.decl)->init) : NULL;
+    return NULL;
+}
+
+/* Is `source`, what a view is of, the place that is changed through `t`, or a
+ * part of it (`part`: the view may be one of anything under `source`)? With
+ * a view that came out of a call the place is any that starts with what the
+ * call was given and goes on, after steps nobody here knows, with the ones
+ * from the element of the view on: not one in a list whose elements are of
+ * another type than the view's. */
+static bool through_hits(FnCtx *f, const ThroughSource *t, const Iron_FlowPlace *source,
+                         bool part) {
+    if (iron_flow_place_is_prefix(&t->place, source)) return true;
+    if (t->known < 0) return false;
+    Iron_FlowPlace may = t->place;
+    may.depth = t->known;
+    if (!iron_flow_place_is_prefix(&may, source)) return false;
+    /* (Everything under a path that is too long to say.) */
+    if (source->truncated) return true;
+    int steps = t->place.depth - t->past;
+    const Iron_Type *root = root_type(f, source->root);
+    /* The list of the view the change goes through is under what the other
+     * view may be of anything in. */
+    if (part && iron_borrow_may_hold_elements(root, source->path, source->depth,
+                                              IRON_FLOW_ELEMENTS, t->elem))
+        return true;
+    for (int cut = t->known; cut < source->depth && (part || cut + steps <= source->depth); cut++) {
+        if (steps > 0 && iron_borrow_other_elements(root, source->path, cut, IRON_FLOW_ELEMENTS,
+                                                    t->elem))
+            continue;
+        may = *source;
+        may.depth = cut;
+        for (int i = 0; i < steps && may.depth < IRON_FLOW_PLACE_MAX; i++)
+            may.path[may.depth++] = t->place.path[t->past + i];
+        if (iron_flow_place_is_prefix(&may, source) ||
+            (part && iron_flow_place_is_prefix(source, &may)))
+            return true;
+    }
+    return false;
+}
+
+static bool same_steps(const char *const *a, const char *const *b, int n) {
+    for (int i = 0; i < n; i++)
+        if (a[i] != b[i] && (a[i] == IRON_FLOW_ELEMENTS || b[i] == IRON_FLOW_ELEMENTS ||
+                             strcmp(a[i], b[i]) != 0))
+            return false;
+    return true;
+}
+
+/* The same for a value that was taken through a view that came out of a call
+ * (Fact.gap): what it is of has steps nobody here knows, too. `under`: a
+ * change of something under what the value is of counts as well. */
+static bool gap_hits(FnCtx *f, const ThroughSource *t, bool under, const Fact *p) {
+    const Iron_FlowPlace *at = &t->place;
+    Iron_FlowPlace base = p->source, given = *at;
+    base.depth = p->gap - 1;
+    base.truncated = false;
+    if (t->known >= 0) {
+        given.depth = t->known;
+        given.truncated = false;
+    }
+    if (iron_flow_place_is_prefix(&given, &base)) {
+        if (t->known < 0) return true;
+    } else if (!iron_flow_place_is_prefix(&base, &given)) {
+        return false;
+    }
+    if (at->truncated || p->source.truncated) return true;
+    const char *const *rest = p->source.path + base.depth;
+    int r = p->source.depth - base.depth;
+    if (t->known < 0) {
+        const Iron_Type *root = root_type(f, at->root);
+        for (int cut = base.depth; cut < at->depth; cut++) {
+            int n = at->depth - cut;
+            if (iron_borrow_other_elements(root, at->path, cut, IRON_FLOW_ELEMENTS, p->gap_elem))
+                continue;
+            if ((n <= r || under) && same_steps(at->path + cut, rest, n < r ? n : r)) return true;
+        }
+        return iron_borrow_may_hold_elements(root, at->path, at->depth, IRON_FLOW_ELEMENTS,
+                                             p->gap_elem);
+    }
+    /* Both: one list, or either one somewhere in the elements of the other. */
+    const char *const *steps = at->path + t->past;
+    int n = at->depth - t->past;
+    if (n == 0) return true;
+    if (!iron_borrow_elements_differ(t->elem, p->gap_elem) && n <= r && same_steps(steps, rest, n))
+        return true;
+    if (iron_borrow_may_hold_elements(t->elem, steps + 1, n - 1, IRON_FLOW_ELEMENTS, p->gap_elem))
+        return true;
+    for (int j = 1; j + n <= r; j++)
+        if (same_steps(steps, rest + j, n) &&
+            !iron_borrow_other_elements(p->gap_elem, rest + 1, j - 1, IRON_FLOW_ELEMENTS, t->elem))
+            return true;
+    return false;
 }
 
 /* A change made through a view replaces a value where it sits: the views
@@ -1833,14 +2080,9 @@ static Iron_FlowPlace *through_sources(FnCtx *f, Fact **state, Iron_Node *view, 
  * of it) is not affected. */
 static void change_through_view(Iron_Flow *flow, Fact **state, Change *c) {
     FnCtx *f = iron_flow_ctx(flow);
-    Iron_FlowPlace *changed = through_sources(f, state, c->through, NULL);
-    for (ptrdiff_t k = 0; k < arrlen(changed); k++) {
-        for (int d = 0; d < c->under_depth; d++) {
-            if (changed[k].depth == IRON_FLOW_PLACE_MAX) { changed[k].truncated = true; break; }
-            changed[k].path[changed[k].depth++] = c->under[d];
-        }
-        if (c->under_truncated) changed[k].truncated = true;
-    }
+    ThroughSource *changed = through_sources(f, state, c->through, NULL);
+    for (ptrdiff_t k = 0; k < arrlen(changed); k++)
+        through_step(&changed[k], c->under, c->under_depth, c->under_truncated);
     /* The values of the view the change goes through: that view stays
      * good, also when it came out of a call (`set(back(m))`). */
     const Iron_Node *own_at = c->through->kind == IRON_NODE_IDENT
@@ -1854,8 +2096,10 @@ static void change_through_view(Iron_Flow *flow, Fact **state, Change *c) {
              * a view of it) may be a view of something stored under any
              * element: `first_items(gs)` (#2436; Fact.part). */
             for (ptrdiff_t k = 0; k < arrlen(changed) && !hit; k++)
-                hit = iron_flow_place_is_prefix(&changed[k], &p->source) ||
-                      (p->part && iron_flow_place_is_prefix(&p->source, &changed[k]));
+                hit = p->gap ? gap_hits(f, &changed[k], false, p)
+                             : through_hits(f, &changed[k], &p->source, p->part) ||
+                                   (p->part &&
+                                    iron_flow_place_is_prefix(&p->source, &changed[k].place));
             if (!hit) continue;
             bool is_own = false;
             for (Fact *o = p->part && own ? *own : NULL; o && !is_own; o = o->next)
@@ -1880,8 +2124,10 @@ static void change_source(Iron_Flow *flow, Fact **state, Iron_Node *n) {
         }
         for (size_t i = 0; i < slot_count(flow); i++) {
             for (Fact *p = state[i]; p; p = p->next) {
+                ThroughSource named = { changes[j].place, -1, 0, NULL };
                 if (p->change ||
-                    (!iron_flow_place_overlaps(&changes[j].place, &p->source) &&
+                    (!(p->gap ? gap_hits(f, &named, true, p)
+                              : iron_flow_place_overlaps(&changes[j].place, &p->source)) &&
                      !(p->written && iron_flow_place_overlaps(&changes[j].place, p->written))))
                     continue;
                 if (changes[j].writable_only) {
@@ -1906,7 +2152,8 @@ static void consume(Iron_Flow *flow, Fact **state, Iron_Node *event, Iron_Node *
          * many events have marked it since (insert_fact). */
         if (f->ctx->live && iron_flow_final(flow))
             for (Fact *p = *value; p && !p->change; p = p->next)
-                f->ctx->live->given(f->ctx->live->ctx, event, operand, p->origin, p->part);
+                f->ctx->live->given(f->ctx->live->ctx, event, operand, p->origin, p->part,
+                                    p->past);
         if (hmgeti(f->name_nodes, (const Iron_Node *)operand) < 0) read_view(flow, value, event);
         *value = NULL;
     }
@@ -1926,8 +2173,11 @@ static bool out_from_parameter(FnCtx *f, const Fact *p) {
  * is left a view of the parameter this value is rooted at. */
 static void collect_out(FnCtx *f, const Iron_Node *dst, const Fact *p) {
     const Iron_Node *root = p->source.root.decl;
-    if (!root || root->kind != IRON_NODE_PARAM || root == dst) return;
-    OutPair pair = { dst, root, p->part || p->source.depth > 0 || p->source.truncated };
+    if (!root || root->kind != IRON_NODE_PARAM) return;
+    bool part = p->part || p->source.depth > 0 || p->source.truncated;
+    /* (`dst = dst.slice(..)`: what it was a view of.) */
+    if (root == dst && !part) return;
+    OutPair pair = { dst, root, part };
     arrput(*f->collect, pair);
 }
 
@@ -1970,7 +2220,7 @@ static Fact **view_outs_given(Iron_Flow *flow, Fact **state, Iron_Node *n) {
                 if (p->change) continue;
                 Fact taken = *p;
                 taken.origin = outs[k].src;
-                taken.part = taken.part || outs[k].part;
+                fact_part(&taken, outs[k].part);
                 taken.written = outs[k].written;
                 arrput(given, taken);
             }
@@ -1982,7 +2232,7 @@ static Fact **view_outs_given(Iron_Flow *flow, Fact **state, Iron_Node *n) {
         } else if (is_view(expr_type(outs[k].src)) || value) {
             for (Fact *p = value ? *value : NULL; p; p = p->next) {
                 Fact through = *p;
-                through.part = through.part || outs[k].part;
+                fact_part(&through, outs[k].part);
                 arrput(given, through);
             }
         } else {
@@ -2020,8 +2270,8 @@ static void view_outs(Iron_Flow *flow, Fact **state, Iron_Node *n, Fact **all) {
         bool var_param = decl && decl->kind == IRON_NODE_PARAM && ((const Iron_Param *)decl)->is_var;
         bool bad = false;
         arrsetlen(f->batch, 0);
-        /* (A lambda that gives a view variable of the function around it
-         * is an error already, check_outer_assigns: one error.) */
+        /* (A lambda or a task that gives a view variable of the function
+         * around it is an error already, check_outer_assigns: one error.) */
         if (hmlen(f->bad_returns) && hmget(f->bad_returns, outs[k].dst)) dst = NULL;
         for (ptrdiff_t g = 0; dst && g < arrlen(given); g++) {
             const Fact *p = &given[g];
@@ -2121,6 +2371,121 @@ static void await_runs(Iron_Flow *flow, void *s, Iron_Node *await) {
     task_block_runs(flow, s, (Iron_Node *)decl);
 }
 
+/* The subject of the outermost `match` a view of `place` is read through:
+ * `place` is rooted at the binding of an arm, or at the variable of a loop
+ * over (a part of) one. NULL when it is not. `*root` is where the way up
+ * ends. */
+static const Iron_Node *arm_of_place(FnCtx *f, Iron_FlowPlace place, const Iron_Node **root) {
+    const Iron_Node *arm = NULL;
+    *root = place.root.decl;
+    for (int guard = 0; *root && guard < 64; guard++) {
+        Iron_Node *of = NULL;
+        if ((*root)->kind == IRON_NODE_PATTERN) {
+            of = hmget(f->pattern_subjects, *root);
+            if (of) arm = of;
+        } else if ((*root)->kind == IRON_NODE_FOR) {
+            of = ((Iron_ForStmt *)*root)->iterable;
+            if (of && is_view(expr_type(of))) return arm;
+        }
+        Iron_FlowPlace up;
+        if (!of || !iron_flow_place_of(of, &up)) return arm;
+        *root = up.root.decl;
+    }
+    return arm;
+}
+
+/* For the other reader: the value a view is where it is taken (`made`), once
+ * for each arm the view it is taken through may come from. */
+static Fact *taken_in_arm(Iron_Flow *flow, Fact **state, Fact *made) {
+    FnCtx *f = iron_flow_ctx(flow);
+    const Iron_Node *root;
+    Fact one = *made;
+    one.arm = arm_of_place(f, made->source, &root);
+    if (one.arm || !root) {
+        if (!one.arm) return made;
+        one.next = NULL;
+        return fact_new(flow, &one);
+    }
+    /* A part of an element of a view (`keep[0].names.view()`), or of the
+     * variable of a loop over one: what that view is. */
+    Fact *set = NULL;
+    if (root->kind == IRON_NODE_FOR) {
+        ArmOf *arms = hmget(f->loop_arms, root);
+        for (ptrdiff_t i = 0; i < arrlen(arms); i++) {
+            one.arm = arms[i].arm;
+            one.past = arms[i].past;
+            insert_fact(flow, &set, &one);
+        }
+    } else {
+        Fact **value = slot(f, state, root);
+        for (Fact *p = value ? *value : NULL; p; p = p->next) {
+            one.arm = p->arm;
+            one.past = p->past;
+            insert_fact(flow, &set, &one);
+        }
+    }
+    return set ? set : made;
+}
+
+/* Is the subject the same place each time the `match` runs: a binding, or
+ * a field in it, with no element and no handle on the way? (The variable
+ * of a loop and the binding of an arm are another value each time.) */
+static bool same_subject_again(const Iron_Node *subject) {
+    Iron_Node *e = (Iron_Node *)subject;
+    if (!e || place_root(e) == ROOT_HANDLE) return false;
+    for (; e && e->kind == IRON_NODE_FIELD_ACCESS; e = ((Iron_FieldAccess *)e)->object) {}
+    if (!e || e->kind != IRON_NODE_IDENT) return false;
+    const Iron_Node *d = iron_flow_ident_binding(e).decl;
+    return d && (d->kind == IRON_NODE_VAR_DECL || d->kind == IRON_NODE_VAL_DECL ||
+                 d->kind == IRON_NODE_PARAM);
+}
+
+/* Is `a`, the subject of one `match`, the place `b` that another one (or
+ * the same one in a later round) is on? */
+static bool same_subject(const Iron_Node *a, const Iron_Node *b) {
+    if (a == b) return true;
+    Iron_FlowPlace pa, pb;
+    return a && same_subject_again(a) && iron_flow_place_of((Iron_Node *)a, &pa) &&
+           iron_flow_place_of((Iron_Node *)b, &pb) && !pa.truncated && !pb.truncated &&
+           pa.depth == pb.depth && iron_flow_place_is_prefix(&pa, &pb);
+}
+
+/* For the other reader: an arm of the `match` on `subject` has ended
+ * (`ended`), or starts. What was taken through its binding is `past` once
+ * it has ended, whatever has reached it before. An arm that starts, in a
+ * later round or of a later `match`, holds the same value again when the
+ * subject is the same place and nothing has reached the view since: the view
+ * is that arm's from there. */
+static bool arm_takes(const Fact *p, const Iron_Node *subject, bool ended) {
+    if (ended) return p->arm == subject && !p->past;
+    return p->past && !p->change && same_subject(p->arm, subject);
+}
+
+static void arm_turns(Iron_Flow *flow, Fact **state, const Iron_Node *subject, bool ended) {
+    if (!subject || (!ended && !same_subject_again(subject))) return;
+    for (size_t i = 0; i < slot_count(flow); i++) {
+        bool any = false;
+        for (Fact *p = state[i]; p && !any; p = p->next) any = arm_takes(p, subject, ended);
+        if (!any) continue;
+        Fact *head = NULL, **tail = &head;
+        for (Fact *p = state[i]; p; p = p->next) {
+            Fact copy = *p;
+            if (arm_takes(p, subject, ended)) {
+                copy.arm = subject;
+                copy.past = ended;
+            }
+            bool have = false;
+            for (Fact *q = head; q && !have; q = q->next) have = same_fact(q, &copy);
+            if (have) continue;
+            Fact *q = fact_new(flow, &copy);
+            q->next = NULL;
+            *tail = q;
+            tail = &q->next;
+        }
+        state[i] = head;
+    }
+}
+
 static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
     FnCtx *f = iron_flow_ctx(flow);
     if (n->kind == IRON_NODE_AWAIT) await_runs(flow, s, n);
@@ -2165,16 +2530,16 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
                 for (Fact *p = *value; p; p = p->next) {
                     Fact projected = *p;
                     projected.origin = n;
-                    if (projected.source.depth == IRON_FLOW_PLACE_MAX) projected.source.truncated = true;
-                    else projected.source.path[projected.source.depth++] = n->kind == IRON_NODE_INDEX
-                        ? IRON_FLOW_ELEMENTS : ((Iron_FieldAccess *)n)->field;
+                    fact_step(&projected, n->kind == IRON_NODE_INDEX
+                                              ? IRON_FLOW_ELEMENTS : ((Iron_FieldAccess *)n)->field,
+                              expr_type(parent));
                     insert_fact(flow, &result, &projected);
                 }
             } else if (user_call(n) && !hmget(f->name_takes, n)) {
                 bool part = !src || iron_borrow_part_yields(expr_type(src), expr_type(n));
                 for (Fact *p = *value; p; p = p->next) {
                     Fact through = *p;
-                    through.part = through.part || part;
+                    fact_part(&through, part);
                     insert_fact(flow, &result, &through);
                 }
             } else {
@@ -2191,7 +2556,7 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
                         taken.origin = n;
                         /* (The result of a call that was given the list:
                          * a view of it or of something under it.) */
-                        taken.part = taken.part || f->slots[out - state].value.part;
+                        fact_part(&taken, f->slots[out - state].value.part);
                         taken.written = &f->slots[out - state].value.source;
                         insert_fact(flow, &result, &taken);
                     }
@@ -2207,6 +2572,7 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
             }
         } else {
             result = &f->slots[out - state].value;
+            if (f->ctx->live) result = taken_in_arm(flow, state, result);
         }
     }
     Iron_Node **bodies = hmget(f->invocations, n);
@@ -2238,7 +2604,8 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
         for (int i = 0; i < c->arg_count; i++) {
             Fact **value = slot(f, state, c->args[i]);
             for (Fact *p = value ? *value : NULL; p && !p->change; p = p->next)
-                f->ctx->live->given(f->ctx->live->ctx, n, c->args[i], p->origin, p->part);
+                f->ctx->live->given(f->ctx->live->ctx, n, c->args[i], p->origin, p->part,
+                                        p->past);
         }
     } else if (place_parent(n)) {
         /* A view a call borrows an element through is read here and stays
@@ -2272,6 +2639,20 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
             else lend_view(flow, value, n, NULL);
         }
         arrfree(views);
+    }
+    if (f->ctx->live && f->ctx->live->holds) {
+        /* The array of a subscript is read where it lies when the index
+         * has run (#2999). A view with no name may be held by a call
+         * around the subscript as well, which ends it. */
+        Iron_Node *view = NULL;
+        if (subscript_holds(n, &view)) {
+            Fact **value = slot(f, state, view->kind == IRON_NODE_IDENT
+                                              ? iron_flow_ident_binding(view).decl : view);
+            if (value) {
+                read_view(flow, value, n);
+                lend_view(flow, value, n, NULL);
+            }
+        }
     }
     /* What the call leaves in the variables given for its `var` view
      * parameters, after what it was given was read and after what it
@@ -2342,10 +2723,7 @@ static Fact *name_value(Iron_Flow *flow, Fact **state, Iron_FlowBinding b, Iron_
          * view is read, in the loop header) */
         if (p->change) continue;
         Fact one = *p;
-        for (int i = 0; i < n && !one.source.truncated; i++) {
-            if (one.source.depth == IRON_FLOW_PLACE_MAX) one.source.truncated = true;
-            else one.source.path[one.source.depth++] = steps[i];
-        }
+        for (int i = 0; i < n && !one.source.truncated; i++) fact_step(&one, steps[i], t);
         if (whole) one.source.truncated = true;
         insert_fact(flow, &set, &one);
     }
@@ -2356,6 +2734,31 @@ static Fact *name_value(Iron_Flow *flow, Fact **state, Iron_FlowBinding b, Iron_
         insert_fact(flow, &set, &one);
     }
     return set;
+}
+
+/* Does the binding `b` of an arm read the payload where the subject has it?
+ * Only an arm with such a binding holds its subject while it runs
+ * (match_arm_views_payload in hir_to_lir.c): one that binds a number, a
+ * String or nothing does not. */
+static bool binding_views_payload(FnCtx *f, Iron_FlowBinding b) {
+    const Iron_Pattern *p = (const Iron_Pattern *)b.decl;
+    const Iron_Type *t = expr_type(hmget(f->pattern_subjects, b.decl));
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t || t->kind != IRON_TYPE_ENUM || !t->enu.decl || !t->enu.variant_payload_types ||
+        !p->variant_name || !b.name || hmget(f->nested_patterns, b.decl))
+        return false;
+    for (int i = 0; i < t->enu.decl->variant_count; i++) {
+        const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
+        if (!ev || !ev->name || strcmp(ev->name, p->variant_name) != 0) continue;
+        for (int k = 0; k < ev->payload_count && k < p->binding_count; k++) {
+            if (!p->binding_names[k] || strcmp(p->binding_names[k], b.name) != 0) continue;
+            const Iron_Type *pt = t->enu.variant_payload_types[i]
+                                      ? t->enu.variant_payload_types[i][k] : NULL;
+            return pt && (iron_type_pattern_views_payload(pt) ||
+                          iron_type_enum_has_boxed_payload(pt));
+        }
+    }
+    return false;
 }
 
 static void view_declare(Iron_Flow *flow, void *s, Iron_FlowBinding b, const Iron_Node *init) {
@@ -2370,11 +2773,24 @@ static void view_declare(Iron_Flow *flow, void *s, Iron_FlowBinding b, const Iro
                 if (!p->change)
                     f->ctx->live->element(f->ctx->live->ctx, (Iron_Node *)b.decl, p->origin,
                                           p->part);
+        if (value && f->ctx->live && *value) {
+            ArmOf *arms = hmget(f->loop_arms, (const Iron_Node *)b.decl);
+            for (Fact *p = *value; p; p = p->next) {
+                bool known = false;
+                for (ptrdiff_t i = 0; i < arrlen(arms) && !known; i++)
+                    known = arms[i].arm == p->arm && arms[i].past == p->past;
+                ArmOf one = { p->arm, p->past };
+                if (!known) arrput(arms, one);
+            }
+            hmput(f->loop_arms, (const Iron_Node *)b.decl, arms);
+        }
         read_view(flow, value, b.decl);
         Fact **name = slot(f, s, b.decl);
         if (name) *name = name_value(flow, s, b, ((Iron_ForStmt *)b.decl)->iterable, true);
     } else if (b.decl->kind == IRON_NODE_PATTERN) {
         Fact **name = slot(f, s, b.decl);
+        if (f->ctx->live && binding_views_payload(f, b))
+            arm_turns(flow, s, hmget(f->pattern_subjects, b.decl), false);
         if (name) *name = name_value(flow, s, b, hmget(f->pattern_subjects, b.decl), false);
     } else if (b.decl->kind == IRON_NODE_PARAM) {
         ptrdiff_t i = hmgeti(f->slots, b.decl);
@@ -2468,8 +2884,13 @@ static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
     change_source(flow, s, n);
     if (((FnCtx *)iron_flow_ctx(flow))->ctx->live) ask_source(flow, s, n);
     if (a->target && a->target->kind == IRON_NODE_IDENT && is_view(expr_type(a->target))) {
-        var_param_assign(flow, s, a);
-        bind_view(flow, s, iron_flow_ident_binding(a->target).decl, a->value);
+        /* (A lambda or a task that assigns a view variable of the function
+         * around it is an error already, check_outer_assigns: one error.) */
+        FnCtx *f = iron_flow_ctx(flow);
+        if (!hmlen(f->bad_returns) || !hmget(f->bad_returns, n)) {
+            var_param_assign(flow, s, a);
+            bind_view(flow, s, iron_flow_ident_binding(a->target).decl, a->value);
+        }
     }
     if (a->target && a->target->kind == IRON_NODE_INDEX) {
         tell_named(iron_flow_ctx(flow), s, ((Iron_IndexExpr *)a->target)->object);
@@ -2537,7 +2958,13 @@ static void view_scope_exit(Iron_Flow *flow, void *s, const Iron_Node *scope,
                             const Iron_FlowBinding *locals, int count, Iron_FlowExitKind kind) {
     (void)scope; (void)kind;
     FnCtx *f = iron_flow_ctx(flow);
-    if (f->ctx->live || (!f->assigns_view && !hmlen(f->view_outs))) return;
+    if (!f->assigns_view && !hmlen(f->view_outs)) return;
+    if (f->ctx->live) {
+        for (int k = 0; k < count; k++)
+            if (locals[k].decl && locals[k].decl->kind == IRON_NODE_PATTERN)
+                arm_turns(flow, s, hmget(f->pattern_subjects, locals[k].decl), true);
+        return;
+    }
     bool any = false;
     for (int k = 0; k < count && !any; k++) any = hmgeti(f->source_roots, locals[k].decl) >= 0;
     if (!any) return;
@@ -2626,9 +3053,17 @@ static bool subjects_visit(Iron_Visitor *v, Iron_Node *n) {
  * the view it was given as its parameter, would be read after the lambda
  * returned (#2680). A lambda bound to a name may not capture a view at
  * all (capture.c); one written as an argument may read it, and may not
- * assign it. */
+ * assign it.
+ *
+ * Nor may the block of a task (#3014). What it captures by value (an object,
+ * an array of fixed size, the subject of a `match`) is a copy the task owns:
+ * a view of a part of it, `keep = row.tags.view()`, is a view of that copy,
+ * which goes with the task, while the code reads as a view of the starter's
+ * `row`, declared where `keep` is. */
 typedef struct {
     FnCtx *f;
+    const char *who;    /* "a lambda", "a task" */
+    const char *assign_help, *give_help;
     struct { const Iron_Node *key; bool value; } *own;
     bool collecting;
 } OuterAssign;
@@ -2658,13 +3093,10 @@ static bool outer_assign_visit(Iron_Visitor *v, Iron_Node *n) {
                 hmput(o->f->bad_returns, args[i], true);
                 char msg[320];
                 snprintf(msg, sizeof(msg),
-                         "a lambda cannot give '%s', a view variable of the function around it, "
+                         "%s cannot give '%s', a view variable of the function around it, "
                          "to a `var` parameter",
-                         ((Iron_Ident *)args[i])->name ? ((Iron_Ident *)args[i])->name : "?");
-                report(o->f->ctx, IRON_ERR_VIEW_ESCAPE, args[i]->span, msg,
-                       "the callee assigns the variable, and a view only borrows its source for "
-                       "the block it lives in: keep positions or a copy (to_list(), to_string()) "
-                       "in the variable instead");
+                         o->who, ((Iron_Ident *)args[i])->name ? ((Iron_Ident *)args[i])->name : "?");
+                report(o->f->ctx, IRON_ERR_VIEW_ESCAPE, args[i]->span, msg, o->give_help);
             }
         }
         return true;
@@ -2675,22 +3107,39 @@ static bool outer_assign_visit(Iron_Visitor *v, Iron_Node *n) {
         return true;
     const Iron_Node *decl = iron_flow_ident_binding(a->target).decl;
     if (!decl || hmgeti(o->own, decl) >= 0) return true;
+    /* One error: a closure around this one has reported it, and the flow
+     * leaves the variable as it was (view_stmt). */
+    if (hmgeti(o->f->bad_returns, n) >= 0) return true;
+    hmput(o->f->bad_returns, n, true);
     char msg[320];
-    snprintf(msg, sizeof(msg), "a lambda cannot assign a view to '%s', a variable of the function around it",
-             ((Iron_Ident *)a->target)->name ? ((Iron_Ident *)a->target)->name : "?");
-    report(o->f->ctx, IRON_ERR_VIEW_ESCAPE, n->span, msg,
-           "a view only borrows its source for the block it lives in: keep positions or a "
-           "copy (to_list(), to_string()) in the variable instead");
+    snprintf(msg, sizeof(msg), "%s cannot assign a view to '%s', a variable of the function around it",
+             o->who, ((Iron_Ident *)a->target)->name ? ((Iron_Ident *)a->target)->name : "?");
+    report(o->f->ctx, IRON_ERR_VIEW_ESCAPE, n->span, msg, o->assign_help);
     return true;
 }
 
-static void check_outer_assigns(FnCtx *f, Iron_Node *lambda) {
-    if (lambda->kind != IRON_NODE_LAMBDA) return;
-    OuterAssign o = { f, NULL, true };
+static void check_outer_assigns(FnCtx *f, Iron_Node *closure) {
+    OuterAssign o = { .f = f, .collecting = true };
+    if (closure->kind == IRON_NODE_SPAWN) {
+        o.who = "a task";
+        o.assign_help = "what the task captured may be a copy that goes with it: take the view "
+                        "after the `await`, or keep positions or a copy (to_list(), to_string()) "
+                        "in the variable instead";
+        o.give_help = "the callee assigns the variable, and what the task captured may be a copy "
+                      "that goes with it: make the call after the `await`, or keep positions or a "
+                      "copy (to_list(), to_string()) in the variable instead";
+    } else {
+        o.who = "a lambda";
+        o.assign_help = "a view only borrows its source for the block it lives in: keep positions "
+                        "or a copy (to_list(), to_string()) in the variable instead";
+        o.give_help = "the callee assigns the variable, and a view only borrows its source for "
+                      "the block it lives in: keep positions or a copy (to_list(), to_string()) "
+                      "in the variable instead";
+    }
     Iron_Visitor v = { .ctx = &o, .visit_node = outer_assign_visit, .post_visit = NULL };
-    iron_ast_walk(lambda, &v);
+    iron_ast_walk(closure, &v);
     o.collecting = false;
-    iron_ast_walk(lambda, &v);
+    iron_ast_walk(closure, &v);
     hmfree(o.own);
 }
 
@@ -2704,10 +3153,8 @@ static bool closure_names_visit(Iron_Visitor *v, Iron_Node *n) {
 }
 
 static void check_flow(FnCtx *f, Iron_Node *root) {
-    if (!f->ctx->live) {
-        Iron_Visitor subjects = { f, subjects_visit, NULL };
-        iron_ast_walk(root, &subjects);
-    }
+    Iron_Visitor subjects = { f, subjects_visit, NULL };
+    iron_ast_walk(root, &subjects);
     Iron_Visitor views = { f, collect_views, NULL };
     iron_ast_walk(root, &views);
     if (hmlen(f->slots)) {
@@ -2765,6 +3212,8 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
     hmfree(f->bad_returns);
     hmfree(f->source_roots);
     hmfree(f->pattern_subjects);
+    for (ptrdiff_t i = 0; i < hmlen(f->loop_arms); i++) arrfree(f->loop_arms[i].value);
+    hmfree(f->loop_arms);
     hmfree(f->nested_patterns);
     hmfree(f->name_takes);
     hmfree(f->name_nodes);
@@ -2843,9 +3292,21 @@ static bool read_outs(ViewCtx *ctx, const Iron_Node *decl) {
  * parameters, read from its body: the body is run as check_function()
  * runs it, and each assignment to such a parameter and each call that is
  * given one says what its value is rooted at. `*known` is false when the
- * body cannot be read this way: there is none (an extern function) or it
- * is a generic template; the call then goes by the types
+ * body cannot be read this way: there is none (an extern function, one of
+ * a library stub) or it is a generic template; the call then goes by the types
  * (var_arguments), as a call through an interface does. */
+/* The answers the caller keeps (Iron_ViewLive.memo) are one table for
+ * every question in progress: the flow of a view asks its client, which asks
+ * again (iron_view_var_param_keeps) and may add to the table, and so move
+ * it. It is taken from the memo before each use and put back after it. */
+static void memo_take(ViewCtx *ctx) {
+    if (ctx->memo) ctx->outs = *ctx->memo;
+}
+
+static void memo_put(ViewCtx *ctx) {
+    if (ctx->memo) *ctx->memo = ctx->outs;
+}
+
 static OutPair *callee_outs(ViewCtx *ctx, const Iron_Node *decl, bool *known) {
     *known = false;
     if (!decl) return NULL;
@@ -2862,14 +3323,18 @@ static OutPair *callee_outs(ViewCtx *ctx, const Iron_Node *decl, bool *known) {
     } else {
         return NULL;
     }
-    if (!body) return NULL;
+    /* (The declaration of a library's function in its stub has a block with
+     * nothing in it, which is not its body.) */
+    if (!body || iron_origin_is_library_stub(decl->span.filename)) return NULL;
     for (int i = 0; i < pcount; i++) {
         const Iron_Param *p = (const Iron_Param *)params[i];
         if (!p || p->kind != IRON_NODE_PARAM || !p->resolved_type ||
             has_type_param(p->resolved_type, 0))
             return NULL;
     }
+    memo_take(ctx);
     ptrdiff_t at = hmgeti(ctx->outs, decl);
+    memo_put(ctx);
     if (at >= 0) {
         OutPair *kept = ctx->outs[at].value;
         *known = !(arrlen(kept) == 1 && !kept[0].dst);
@@ -2909,7 +3374,9 @@ static OutPair *callee_outs(ViewCtx *ctx, const Iron_Node *decl, bool *known) {
             if (read_outs(ctx, ctx->outs_work[i].key)) settled = false;
         if (hmlen(ctx->outs_work) != count) settled = false;
     }
-    /* Not settled: every body of the group goes by the types. */
+    /* Not settled: every body of the group goes by the types. What a
+     * question in between answered already stays as it is. */
+    memo_take(ctx);
     for (ptrdiff_t i = 0; i < hmlen(ctx->outs_work); i++) {
         OutPair *pairs = ctx->outs_work[i].value;
         if (!settled) {
@@ -2918,8 +3385,10 @@ static OutPair *callee_outs(ViewCtx *ctx, const Iron_Node *decl, bool *known) {
             OutPair none = { 0 };   /* no parameter: not known */
             arrput(pairs, none);
         }
-        hmput(ctx->outs, ctx->outs_work[i].key, pairs);
+        if (hmgeti(ctx->outs, ctx->outs_work[i].key) >= 0) arrfree(pairs);
+        else hmput(ctx->outs, ctx->outs_work[i].key, pairs);
     }
+    memo_put(ctx);
     hmfree(ctx->outs_work);
     return callee_outs(ctx, decl, known);
 }
@@ -3092,13 +3561,12 @@ void iron_view_live(Iron_Program *program, Iron_Node *root, Iron_Arena *arena,
     ctx.live = client;
     /* What the callees leave in their `var` view parameters is the same
      * for every function of the program: the caller keeps it. */
-    if (client->memo) ctx.outs = *client->memo;
+    ctx.memo = client->memo;
     FnCtx f = { 0 };
     f.ctx = &ctx;
     check_flow(&f, root);
     if (client->memo) {
         free_unkept_outs(&ctx);
-        *client->memo = ctx.outs;
     } else {
         free_outs(&ctx);
     }
@@ -3113,7 +3581,7 @@ bool iron_view_var_param_keeps(Iron_Program *program, void **memo, const Iron_No
     ctx.program = program;
     ctx.arena = &scratch;
     ctx.quiet = 1;
-    if (memo) ctx.outs = *memo;
+    ctx.memo = memo;
     bool known = false;
     OutPair *pairs = callee_outs(&ctx, callee, &known);
     bool keeps = known;
@@ -3121,7 +3589,6 @@ bool iron_view_var_param_keeps(Iron_Program *program, void **memo, const Iron_No
         if (pairs[i].dst == param && (pairs[i].src != param || pairs[i].part)) keeps = false;
     if (memo) {
         free_unkept_outs(&ctx);
-        *memo = ctx.outs;
     } else {
         free_outs(&ctx);
     }
@@ -3301,17 +3768,17 @@ static unsigned stated_align(uint16_t a) {
     return a == IRON_ALIGN_CACHELINE ? 128u : (unsigned)a;   /* the larger cacheline */
 }
 
-static unsigned type_align(const Iron_Type *t, int depth);
+static unsigned type_align(const Iron_Type *t, Iron_TypeSeen *seen);
 
-static unsigned object_align(const Iron_ObjectDecl *od, int depth) {
-    if (!od || depth > 16) return 8;
+static unsigned object_align(const Iron_ObjectDecl *od, Iron_TypeSeen *seen) {
+    if (!od) return 8;
     unsigned a = stated_align(od->align);
     if (a < 1) a = 1;
     for (int i = 0; i < od->field_count; i++) {
         Iron_Field *f = (Iron_Field *)od->fields[i];
         if (!f) continue;
         Iron_Type *ft = f->resolved_type ? f->resolved_type : f->field_type_cached;
-        unsigned fa = type_align(ft, depth + 1);
+        unsigned fa = type_align(ft, seen);
         if (stated_align(f->align) > fa) fa = stated_align(f->align);
         if (fa > a) a = fa;
     }
@@ -3320,22 +3787,25 @@ static unsigned object_align(const Iron_ObjectDecl *od, int depth) {
 
 /* Alignment of a value of type t as Iron lays it out (an estimate that is
  * exact for the cases the checks need: scalars and over-aligned objects). */
-static unsigned type_align(const Iron_Type *t, int depth) {
-    if (!t || depth > 16) return 1;
+static unsigned type_align(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(unsigned, seen, type_align(t, &start));
+    if (!t) return 1;
     switch ((int)t->kind) {
         case IRON_TYPE_BOOL: case IRON_TYPE_INT8: case IRON_TYPE_UINT8: return 1;
         case IRON_TYPE_INT16: case IRON_TYPE_UINT16: return 2;
         case IRON_TYPE_INT32: case IRON_TYPE_UINT32: case IRON_TYPE_FLOAT32: return 4;
         case IRON_TYPE_OBJECT:
             if (t->object.elem) return 8;   /* runtime containers: handles */
-            return object_align(t->object.decl, depth);
+            /* (what it asks for was counted where it was met first) */
+            if (!iron_type_enter(seen, t)) return 1;
+            return object_align(t->object.decl, seen);
         case IRON_TYPE_ARRAY:
-            return t->array.size >= 0 ? type_align(t->array.elem, depth + 1) : 8;
-        case IRON_TYPE_NULLABLE: return type_align(t->nullable.inner, depth + 1);
+            return t->array.size >= 0 ? type_align(t->array.elem, seen) : 8;
+        case IRON_TYPE_NULLABLE: return type_align(t->nullable.inner, seen);
         case IRON_TYPE_TUPLE: {
             unsigned a = 1;
             for (int i = 0; i < t->tuple.elem_count; i++) {
-                unsigned e = type_align(t->tuple.elem_types[i], depth + 1);
+                unsigned e = type_align(t->tuple.elem_types[i], seen);
                 if (e > a) a = e;
             }
             return a;

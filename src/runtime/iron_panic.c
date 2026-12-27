@@ -503,6 +503,36 @@ void iron_panic_div_by_zero(const char *site_file, int site_line) {
     abort();
 }
 
+/* A raylib resource used after the call that freed it (#3118): an unload, or
+ * one that gave it back changed.
+ * JSON channel:  {"panic":"unloaded_resource","call":"Wave.copy","type":"Wave"}
+ * Text channel:  iron: Wave.copy uses a Wave that was freed
+ *                  hint: ... */
+void iron_panic_unloaded_resource(const char *type, const char *call) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("a use of a raylib resource that was freed", call, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"unloaded_resource\",\"call\":", stderr);
+        write_json_string(call);
+        fputs(",\"type\":", stderr);
+        write_json_string(type);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: %s uses %s %s that was freed\n", call,
+                strchr("AEIOU", type[0]) ? "an" : "a", type);
+        fputs("  hint: unload() frees the value it is called on, and so does a method that "
+              "gives back a changed one: go on with the value it returned, and unload "
+              "once, after the last use\n", stderr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A raylib call that needs the window, made when no window is open: before
  * Window.init(), after Window.close(), or after a Window.init() that could
  * not open one (no display). raylib keeps its OpenGL state, its window
@@ -527,6 +557,33 @@ void iron_panic_no_window(const char *call) {
         fprintf(stderr, "iron: %s needs a window, and none is open\n", name);
         fputs("  hint: call it after Window.init() and before Window.close(); "
               "Window.is_ready() is false when the window could not be opened\n", stderr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+/* A FilePathList read or unloaded after Files.unload_list or
+ * Files.unload_dropped freed its paths (#1945).
+ * JSON channel:  {"panic":"unloaded_list","call":"FilePathList.get"}
+ * Text channel:  iron: FilePathList.get on a list of paths that was unloaded
+ *                  hint: ... */
+void iron_panic_unloaded_list(const char *call) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *name = call ? call : "<unknown>";
+    if (iron_in_destructor) {
+        iron_destructor_panic("a use of a list of paths that was unloaded", name, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"unloaded_list\",\"call\":", stderr);
+        write_json_string(name);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: %s on a list of paths that was unloaded\n", name);
+        fputs("  hint: unload the list once, after its last use; "
+              "a path that get() returned stays valid\n", stderr);
     }
     fflush(stdout);
     fflush(stderr);
@@ -770,6 +827,35 @@ void iron_panic_fill_count(const char *site_file, int site_line, int64_t count) 
     } else {
         fputs("iron: fill with a negative count\n", stderr);
         fprintf(stderr, "  site: %s:%d\n  count: %lld\n", sf, site_line, (long long)count);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+/* xs.view() or xs.view_mut() of a list made with `layout: soa`, reached
+ * through a place whose type is `[T]` (#2368).
+ * JSON channel:  {"panic":"view_of_columns","site":{...}}
+ * Text channel:  iron: view of a list kept in columns
+ *                  site: <file>:<line>
+ *                  <what to do instead> */
+void iron_panic_view_of_columns(const char *site_file, int site_line) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("view of a list kept in columns", site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"view_of_columns\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fputs("}\n", stderr);
+    } else {
+        fputs("iron: view of a list kept in columns\n", stderr);
+        fprintf(stderr, "  site: %s:%d\n", sf, site_line);
+        fputs("  the list was made with `layout: soa`, so its elements do not lie one after\n"
+              "  the other; loop over the list itself or index it, or make it without the\n"
+              "  attribute\n", stderr);
     }
     fflush(stdout);
     fflush(stderr);
@@ -1174,6 +1260,29 @@ void iron_panic_arena_stale(const char *deref_file,
     abort();
 }
 
+/* `free` of a value that lives in an arena (#2980): the arena gives back
+ * its cells together, one alone cannot be given back. */
+void iron_panic_free_in_arena(const char *free_file, int free_line) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor)
+        iron_destructor_panic_rule("free of a value allocated in an arena", free_file, free_line, "B2");
+    const char *ff = free_file ? free_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"free_in_arena\",\"free_site\":", stderr);
+        write_json_site(ff, free_line);
+        fputs("}\n", stderr);
+    } else {
+        fputs("iron: free of a value allocated in an arena\n", stderr);
+        fprintf(stderr, "  free site: %s:%d\n", ff, free_line);
+        fputs("  an arena releases its values together: `reset()`, `restore(point)`, or the end of the arena\n", stderr);
+    }
+    iron_borrow_audit_note(ff, free_line, "B2");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A value a method is running on was freed, or its arena reset or restored
  * past it, or its last rc handle released, before the method returned. */
 void iron_panic_receiver_pinned(uint64_t gen) {
@@ -1236,6 +1345,30 @@ void iron_recv_pinned_panic(void) {
     abort();
 }
 
+/* A call reads a value it was given by value, where the caller keeps it,
+ * and the place was set to null since the call tested it (#3068,
+ * IRON_LENT_VALUE_CHECK). */
+void iron_lent_value_null_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("a value was set to null while a call that reads it is running", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"value_set_null\"}\n", stderr);
+    } else {
+        fputs("iron: a value was set to null while a call that reads it is running\n", stderr);
+        fputs("  a value that is never copied (an object declared nocopy, a lock, a channel,\n"
+              "  a file) is read where the caller keeps it; the place must hold a value\n"
+              "  until the call has read it (read what is needed first, or set the place\n"
+              "  to null afterwards)\n", stderr);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* An optional place was left null while a call given the address of the
  * value in it was running (#2336): a method that changes its receiver, or
  * a `var` parameter. */
@@ -1245,6 +1378,26 @@ void iron_opt_pinned_panic(void) {
     /* An element left its bounded vector while a call given its address
      * was running (#2483): `pop()`, `remove(i)`, `clear()`, or a shorter
      * vector written over the vector or over what it lies in. */
+    if (iron_opt_pinned_was_moved()) {
+        /* The element is still there, in another slot (#3000):
+         * `remove(j)` or `insert(j, v)` before it. */
+        if (iron_in_destructor) {
+            iron_destructor_panic_rule("an element moved in its bounded vector while a call that uses it is running", NULL, 0, "B3");
+        }
+        if (s_iron_panic_format == 1) {
+            fputs("{\"panic\":\"element_moved_in_vector\"}\n", stderr);
+        } else {
+            fputs("iron: an element moved in its bounded vector while a call that uses it is running\n", stderr);
+            fputs("  a method called on the element, or a call given it as a `var` or a pointer\n"
+                  "  argument, is still running; an element before it cannot be removed or\n"
+                  "  inserted until the call returns (bind the value first: `val v = vector[i]`,\n"
+                  "  or change the vector afterwards)\n", stderr);
+        }
+        iron_borrow_audit_note(NULL, 0, "B3");
+        fflush(stdout);
+        fflush(stderr);
+        abort();
+    }
     if (iron_opt_pinned_was_element()) {
         if (iron_in_destructor) {
             iron_destructor_panic_rule("an element left its bounded vector while a call that uses it is running", NULL, 0, "B3");

@@ -27,7 +27,8 @@ Quoting CONTEXT §D-11 verbatim:
 | Push to `main` | Delivery only: the development build of `release.yml` and its publication, the site (`pages.yml`), and what follows a Release run (`recover-development-release.yml`, `publish-extension.yml`) |
 | By hand | Any test workflow, with its whole suite; Full CI (`full-ci.yml`) starts all of them |
 | Release | Full CI on the commit to release, then the published release runs `release.yml` with its own `test` job and package checks ([release-runbook.md](release-runbook.md)) |
-| Nightly | `soak`, `fuzz` and `leaks` |
+| Nightly | `leaks` |
+| By hand only | `soak` and `fuzz`: runs of hours do not belong on the hosted runners, and the `prog_fuzz_*` tests are left out of the `CI` suite for the same reason |
 
 A pull request or a push uses no self-hosted runner (silvaserver). Before
 pushing, run the tests of what you changed on your own machine:
@@ -39,11 +40,27 @@ branch or tag:
 ```sh
 gh workflow run ci.yml --ref <branch>                  # one workflow
 gh workflow run full-ci.yml -f ref=<branch>            # every test workflow
-gh workflow run full-ci.yml -f ref=<branch> -f long=true   # and soak, fuzz and leaks
+gh workflow run full-ci.yml -f ref=<branch> -f long=true   # and leaks
 ```
 
-Full CI lists the workflows it started in its run summary, with the
-command that shows their results for the commit.
+**`Full CI: success` says that the workflows were started, not that they
+passed.** Its only job starts them and ends; the result of each is its own
+run, hours later for `CI`. From 2026-12-23 to 2026-12-25 every nightly Full
+CI was a success while the `CI` run it had started failed, among other
+things because main did not build on Windows (#3054). Read the runs of the
+commit, which the run summary of Full CI names, and wait until none is
+still going:
+
+```sh
+gh run list --commit <full sha> --event workflow_dispatch   # one line per workflow
+gh run view <run id>                                        # the jobs of one that failed
+```
+
+The one to read first is `CI`: it holds the suite on Linux and macOS, the
+Windows build and corpus, and the editor tests. A push to main has a second
+place where a platform that no longer builds shows: the `Release` run of the
+commit, which builds the development release on every platform. When it is
+red the development channel stands still.
 
 ## Which build of main becomes the development release
 

@@ -279,6 +279,16 @@ Raylib resources have one owner. Calls borrow them, and `unload()` ends
 their lifetime. Draw with a render target’s texture in place, then unload
 the render target after its last use.
 
+<!-- unreleased -->
+A list of paths (`Files.list`, `Files.list_ex`, `Files.load_dropped`) is
+such a resource: `Files.unload_list(list)` or `Files.unload_dropped(list)`
+ends it. It is not copied (`val b = a` is `E0286`), and a `get` or a second
+unload after that stops the program with a message; the borrow checker
+rejects it before the program runs (`E0375`). A path that `get` returned is
+a `String` of its own and stays valid. A dropped list keeps its paths when
+another drop arrives.
+<!-- /unreleased -->
+
 Two `Shader` resources are loaded at startup; each frame renders the scene
 into the `RenderTexture`, then draws that texture full screen with the
 active shader:
@@ -337,6 +347,25 @@ fx_grayscale.unload()
 rt.unload()
 Window.close()
 ```
+
+<!-- unreleased -->
+A resource used after it was freed stops the program, in a build without the
+borrow checker as well: `iron: Texture.draw uses a Texture that was freed`.
+`is_valid()` answers `false` for it. What frees a resource:
+
+- its `unload()`. The parts go with it: the texture of a font or of a render
+  texture, the stream of a sound, the mesh a model was made from
+  (`Model.from_mesh`), the textures a material was given
+  (`Material.set_texture`).
+- a method that gives back a changed `Image` or `Wave`, such as `resize` or
+  `format`: raylib frees the old pixels or samples, so go on with the result.
+  The drawing methods (`draw_pixel`, `clear_background`) and `alpha_clear`
+  write into the pixels the image has, and the image they were called on stays
+  good.
+
+raylib's default font and default shader are its own: `unload()` leaves them
+alone, and the font ends when the window closes.
+<!-- /unreleased -->
 
 Shader uniforms are resolved by name once at load time and written per
 frame with `Shader.set_value`. The invert shader takes a `u_intensity`

@@ -183,6 +183,11 @@ typedef struct {
      * has a flag only where its destruction can run a drop block (the
      * zero value of every other type drops as nothing). */
     bool           starts_unset;
+    /* The variable a lifted body (lambda, spawned task, turn of a parallel
+     * `for`) declares for entry `capture - 1` of its environment; 0 for
+     * every other variable. A name does not tell: a local, or a parameter
+     * of a function that is inlined, may have the same one (#3149). */
+    int            capture;
 } IronHIR_VarInfo;
 
 /* ── Module-level global binding (2026-07 remediation: true globals) ───────
@@ -756,6 +761,11 @@ void            iron_hir_module_destroy(IronHIR_Module *mod);
 /* Variable allocation */
 IronHIR_VarId   iron_hir_alloc_var(IronHIR_Module *mod, const char *name,
                                     Iron_Type *type, bool is_mutable);
+/* The variable of a lifted body for entry `index` of its captures. */
+IronHIR_VarId   iron_hir_alloc_capture(IronHIR_Module *mod, const Iron_CaptureEntry *cap,
+                                       int index);
+/* 1 + the entry of the captures `id` stands for, or 0. */
+int             iron_hir_var_capture(IronHIR_Module *mod, IronHIR_VarId id);
 const char     *iron_hir_var_name(IronHIR_Module *mod, IronHIR_VarId id);
 void            iron_hir_var_set_boxed(IronHIR_Module *mod, IronHIR_VarId id);
 bool            iron_hir_var_is_boxed(IronHIR_Module *mod, IronHIR_VarId id);

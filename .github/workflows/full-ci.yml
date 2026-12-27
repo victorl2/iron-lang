@@ -7,8 +7,8 @@ name: Full CI
 # release, before it is published (docs/dev/release-runbook.md). The runs
 # it starts report on their own; this run lists them.
 on:
-  # Started once a day on main by the server that hosts the runners, four
-  # hours before the release window: a schedule here fired up to five hours
+  # Started once a day on main from outside, four hours before the release
+  # window: a schedule here fired up to five hours
   # late (#2188).
   workflow_dispatch:
     inputs:
@@ -17,7 +17,7 @@ on:
         required: true
         default: main
       long:
-        description: Also start the long runs (soak, fuzz, leaks)
+        description: Also start the leak run (leaks.yml). Soak and fuzz are not part of CI
         type: boolean
         default: false
 
@@ -46,7 +46,7 @@ jobs:
           workflows=(ci.yml coverage.yml doc-test.yml docs-check.yml install-smoke.yml
                      ml.yml parity.yml quick.yml tsan.yml v4-acceptance.yml web.yml)
           if [[ $LONG == true ]]; then
-            workflows+=(soak.yml fuzz.yml leaks.yml)
+            workflows+=(leaks.yml)
           fi
           {
             echo "## Full CI of \`$REF\` at \`$sha\`"

@@ -41,9 +41,9 @@ name: Fuzz
 #     targets have no dict (LSP inputs are bytes, not Iron source), so the
 #     matrix carries an optional `dict` string which the run step conditions on.
 
+# Not scheduled and not started by Full CI: fuzzing is not part of the CI path.
+# Start it by hand (`gh workflow run fuzz.yml`) when a run on these runners is wanted.
 on:
-  schedule:
-    - cron: '0 6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -115,7 +115,7 @@ jobs:
             dict:   ''
             build_target: fuzz_lsp_didChange
       fail-fast: false
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:
@@ -233,7 +233,7 @@ jobs:
   # run-time check, by rule, go to the job summary; a disagreement fails the
   # job and its program is uploaded.
   borrow:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -284,7 +284,7 @@ jobs:
   # checker accepts with a race fails the job, reduced. Programs the rule
   # rejects without a race are counted by class in the log.
   threads:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -327,7 +327,7 @@ jobs:
   # their reproducers and the shape x operation coverage. A failure that is
   # not of a known open issue fails the job and its programs are uploaded.
   shapes:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4

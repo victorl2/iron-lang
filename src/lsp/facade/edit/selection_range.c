@@ -331,7 +331,8 @@ static IronLsp_SelectionRange *descend_chain(const RungCtx          *rc,
         }
         case IRON_NODE_HEAP: {
             Iron_HeapExpr *he = (Iron_HeapExpr *)node;
-            if (he->inner && span_covers_1b(&he->inner->span, line, col)) child = he->inner;
+            if (he->arena_expr && span_covers_1b(&he->arena_expr->span, line, col)) child = he->arena_expr;
+            else if (he->inner && span_covers_1b(&he->inner->span, line, col)) child = he->inner;
             break;
         }
         case IRON_NODE_RC: {

@@ -31,6 +31,12 @@ func quiet_var_argument(k: Int) { scale(gb.levels[0], k) }
 func pinned_var_argument(t: String) { rename(gb.levels[0], t) }
 func quiet_pointer() -> Int { return weigh(gb.levels[1]) }
 func pinned_pointer(t: String) -> Int { return relabel(gb.levels[1], t) }
+func plus(k: Int) -> Int { return k * 3 + 1 }
+func weigh_with(l: *Level, k: Int) -> Int { return l.qty + k }
+func retag(t: String) -> Int { gb.levels[0].tags = [t]  return 1 }
+-- a later argument runs: one that shortens no vector, one that may
+func quiet_later_argument(k: Int) -> Int { return weigh_with(gb.levels[1], plus(k)) }
+func pinned_later_argument(t: String) -> Int { return weigh_with(gb.levels[1], retag(t)) }
 func quiet_local(n: Int) -> Int {
     var ls: [Level; <=4] = [Level(1.0)]
     ls[0].tag("local")
@@ -42,5 +48,5 @@ func main() {
     gb.pinned_tag(1, "a")
     quiet_var_argument(3)
     pinned_var_argument("b")
-    println("{gb.quiet_len(0)} {quiet_pointer()} {pinned_pointer("c")} {quiet_local(1)}")
+    println("{gb.quiet_len(0)} {quiet_pointer()} {pinned_pointer("c")} {quiet_local(1)} {quiet_later_argument(2)} {pinned_later_argument("d")}")
 }

@@ -51,7 +51,10 @@ print the same (`<name>.expected`), or stop with the message their first
 line names (`// stops: ...`), and neither makes a memory error or loses
 memory. They hold what the generated programs do not write: a `var`
 parameter of the object's own type given a row and assigned, and the
-programs of the issue.
+programs of the issue. The programs `captured_assign_*` hold #3030: a
+whole value assigned to the captured parameter of the object's own type,
+for four kinds of object, by every way a function value or a task reaches
+the parameter and for every place the list can have.
 
 It builds each in the default mode and runs it under valgrind. A program
 

@@ -639,6 +639,10 @@ enum AudioError {
 -- explicitly. Opaque pointers (raylib's `void *` / `Type *`) are stored
 -- as `Int` because pointers are 8 bytes on every 64-bit target Iron
 -- supports, matching `int64_t`.
+--
+-- A resource the program unloads ends with `_held`, the number the binding
+-- gave it (0 for a value that owns nothing). Every method checks it, so a
+-- use after raylib freed the resource stops the program (#3118).
 
 -- CPU-side image pixel data — `_data` is raylib's `void *data` pointer,
 -- hidden behind the underscore convention. `format` carries a
@@ -650,6 +654,7 @@ nocopy object Image {
     val height: Int32
     val mipmaps: Int32
     val format: Int32
+    val _held: Int
 }
 
 -- GPU texture — `id` is the OpenGL texture name (a plain GPU handle,
@@ -664,6 +669,16 @@ nocopy object Texture {
     val height: Int32
     val mipmaps: Int32
     val format: Int32
+    val _held: Int
+
+    init(id: UInt32, width: Int32, height: Int32, mipmaps: Int32, format: Int32) {
+        self.id = id
+        self.width = width
+        self.height = height
+        self.mipmaps = mipmaps
+        self.format = format
+        self._held = 0
+    }
 }
 
 -- Framebuffer object wrapping a color and depth texture. Embedded
@@ -814,12 +829,14 @@ nocopy object Mesh {
     val _animNormals: Int
     val vaoId: UInt32
     val _vboId: Int
+    val _held: Int
 }
 
 -- GPU shader. `_locs` is `int *` (opaque). (TYPE-16)
 nocopy object Shader {
     val id: UInt32
     val _locs: Int
+    val _held: Int
 }
 
 -- Material map. (TYPE-17)
@@ -838,6 +855,7 @@ nocopy object Material {
     val _params_1: Float32
     val _params_2: Float32
     val _params_3: Float32
+    val _held: Int
 }
 
 -- 3D model — raylib 6 embeds a `ModelSkeleton` plus runtime pose / bone
@@ -852,6 +870,7 @@ nocopy object Model {
     val skeleton: ModelSkeleton
     val _currentPose: Int
     val _boneMatrices: Int
+    val _held: Int
 }
 
 -- Skeletal animation — raylib 6 stores the name first and keeps only the
@@ -892,6 +911,7 @@ nocopy object ModelAnimation {
     val boneCount: Int32
     val keyframeCount: Int32
     val _keyframePoses: Int
+    val _held: Int
 }
 
 -- ══════════════════════════════════════════════════════════════════════
@@ -926,6 +946,7 @@ nocopy object Wave {
     val sampleSize: UInt32
     val channels: UInt32
     val _data: Int
+    val _held: Int
 }
 
 -- Audio stream — both `_buffer` and `_processor` are raylib-internal
@@ -937,6 +958,7 @@ nocopy object AudioStream {
     val sampleRate: UInt32
     val sampleSize: UInt32
     val channels: UInt32
+    val _held: Int
 }
 
 -- Sound effect — embeds AudioStream by value. (TYPE-28)
@@ -955,9 +977,9 @@ nocopy object Music {
     val _ctxData: Int
 }
 
--- File path list — raylib 6 drops the old `capacity` field. `_paths` stays
--- an opaque `char **`. (TYPE-30)
-object FilePathList {
+-- File path list — raylib 6 drops the old `capacity` field. `_paths` is
+-- the number the binding gave the list, not an address. (TYPE-30)
+nocopy object FilePathList {
     val count: UInt32
     val _paths: Int
 }
@@ -2341,15 +2363,15 @@ patch object Gestures {
 -- Dropped files land in an internal raylib queue. `is_dropped` is
 -- true once after any drop event and stays true until the next
 -- load/unload cycle. `load_dropped` returns a FilePathList the user
--- must pass to `unload_dropped` when done (Iron-side value-type,
--- but the backing paths array is owned by raylib's internal heap).
+-- must pass to `unload_dropped` when done. The list has its own copy of
+-- the paths: a later drop does not change it.
 //iron:caps io
 patch object Files {
     //iron:summary main-thread
     readonly func is_dropped() -> Bool {}
     //iron:summary main-thread
     readonly func load_dropped() -> FilePathList {}
-    //iron:summary main-thread
+    //iron:summary main-thread, consumes(list)
     readonly func unload_dropped(list: FilePathList) {}
     readonly func load_data(path: String) -> [UInt8] {}
     readonly func save_data(path: String, data: [UInt8]) -> Bool {}
@@ -2381,6 +2403,7 @@ patch object Files {
     readonly func make_directory(path: String) -> Int32 {}
     readonly func list(path: String) -> FilePathList {}
     readonly func list_ex(path: String, filter: String, scan_subdirs: Bool) -> FilePathList {}
+    //iron:summary consumes(list)
     readonly func unload_list(list: FilePathList) {}
     //iron:caps none
     readonly func compress(data: [UInt8]) -> [UInt8] {}
@@ -2415,11 +2438,8 @@ patch object Files {
 -- `get(i)` bounds-checks against `count` on the C side and returns
 -- an empty string for out-of-range indices.
 --
--- Receiver is declared as an explicit first parameter (the same pattern
--- used by Timer.done / Timer.update / Timer.reset in stdlib/time.iron).
--- Without the explicit receiver, the Iron stub would have zero params
--- while the C shim takes `struct Iron_FilePathList list` — a hard clang
--- error at any call site. Phase 72-03 residual D7.
+-- After `unload_list` or `unload_dropped` the paths are freed: `get` and a
+-- second unload stop the program, and the borrow checker rejects them.
 //iron:caps none
 patch object FilePathList {
     readonly func count() -> Int32 {}
@@ -3544,7 +3564,7 @@ patch object Shader {
 
 -- FILE-04: Directory listing (3 entries — extends Phase 62 FilePathList type)
 -- list / list_ex return FilePathList by value (struct-by-value RETURN, Phase 62 precedent).
--- unload_list is EXPLICIT — FilePathList has interior pointers; no auto-free.
+-- unload_list is EXPLICIT and consumes the list; no auto-free.
 -- Iterate via existing Phase 62 accessors: FilePathList.count(list), FilePathList.get(list, i).
 -- Pitfall 7: list_ex filter must be dot-prefixed (e.g. ".png"); empty string matches all.
 

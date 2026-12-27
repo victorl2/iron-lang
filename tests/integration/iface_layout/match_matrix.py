@@ -3,9 +3,9 @@
 
 An implementor lies in the interface value when it is small or the only
 one the program constructs, and behind a pointer when it is large and
-another one is constructed. A match on a value whose implementor cannot be
-copied (it holds an object declared `nocopy`) is lent the value where it is
-kept. Releasing a part of it with a `drop` block under the arm, or under a
+another one is constructed. A binding whose implementor holds an object
+declared `nocopy` read the bytes in the first layout and the value where it
+is kept in the second: it showed a change or not by the layout (#2971). Releasing a part of it with a `drop` block under the arm, or under a
 call the binding is lent on to, stopped the program in the first layout and
 ran the block under the reader in the second.
 
@@ -25,8 +25,7 @@ One program, in both layouts, for every combination of
 
 The two layouts print the same and end the same way. A part with a `drop`
 block of a `nocopy` object that is released under the reader stops the
-program before the block runs. The cells of OPEN differ until they are
-decided or fixed, and the test fails when they start to agree.
+program before the block runs.
 
   match_matrix.py IRONC WORK [--only A,B] [--flags F] [-j N] [--vg]
                   [--kinds A,B] [--all]
@@ -94,34 +93,22 @@ READERS = {
 }
 
 
-def possible(subject, change):
-    """A method of an optional element is called through a narrowing, which
-    an element does not have (E0204)."""
-    return subject != 'opt' or change in ('none', 'replace')
-
-
-def open_cell(subject, reader, kind, change):
-    """The issue that holds a cell whose layouts still differ, or None."""
-    if subject == 'opt' and reader == 'object' and kind == 'lock' and change == 'replace':
-        return '#3051'
-    # The binding reads the value as it was in the first layout and as it is
-    # in the second (the question on #2971).
-    # (An element of a `[Shape]` is read as it was in both.)
-    if subject == 'elem' or kind not in ('nocopy', 'nocopyplain') or reader not in ('arm', 'armfield', 'object', 'ifacearm'):
-        return None
-    if change in ('rename', 'bump'):
-        return '#2971'
-    if change == 'swap' and kind == 'nocopyplain' and reader != 'armfield':
-        return '#2971'
-    return None
-
-
 def program(subject, reader, kind, change, layout):
     decls, fld, ini, rd, sw = KINDS[kind]
     sdecl, place = SUBJECTS[subject]
     dropblk = '    drop { println("drop wide {self.tag.len()}") }\n' if kind == 'drop' else ''
     act = CHANGES[change]
     act = act.replace('@', place)
+    optdecl = ''
+    if subject == 'opt' and change in ('rename', 'bump', 'swap'):
+        # A method of an optional is called through a narrowing, which an
+        # element does not have (E0204): the function it is lent to has one.
+        # (The name is made before the test: an operand of the call may not
+        # change what the test found, E0377.)
+        call = CHANGES[change].replace('@', 's').replace('name(10 + i)', 'to')
+        optdecl = (f'func put(var s: Shape?, i: Int) {{\n    val to = name(10 + i)\n    if s != null {{ {call} }}\n'
+                   '    if to.len() == 0 { println("no name") }\n}\n')
+        act = f'put({place}, i)'
     spare = 'var spare: Shape = Circle(name(0))\n' if layout == 'spare' else ''
     peekt = ('func peekt(s: Shape?, i: Int) -> Int {\n    change(i)\n    if s == null { return 0 }\n    return s.size()\n}\n'
              if reader == 'opt' else '')
@@ -152,7 +139,7 @@ object Wide impl Shape {{
     func swap(i: Int) {{
 {sw}    }}
 {dropblk}}}
-{spare}{sdecl}func change(i: Int) {{ {act} }}
+{spare}{sdecl}{optdecl}func change(i: Int) {{ {act} }}
 func peek(s: Shape, i: Int) -> Int {{
     change(i)
     return s.size()
@@ -207,20 +194,16 @@ def main():
         else: raise SystemExit('bad arg ' + a[i])
     os.makedirs(work, exist_ok=True)
     bases = [(s, r, k, c) for s in SUBJECTS for r in READERS for k in kinds for c in CHANGES
-             if possible(s, c) and all(o in (s, r, k, c) for o in only)]
+             if all(o in (s, r, k, c) for o in only)]
     cases = [b + (l,) for b in bases for l in ('only', 'spare')]
     with ThreadPoolExecutor(max_workers=jobs) as ex:
         res = dict(ex.map(lambda c: run_one(ironc, work, c, flags, vg), cases))
-    bad = stopped = left = 0
+    bad = stopped = 0
     for b in bases:
         o, p = (res['_'.join(b + (l,))] for l in ('only', 'spare'))
         why = None
         if 'does not build' in o + p or 'MEMERR' in o + p:
             why = 'does not build, or a memory error'
-        elif open_cell(*b):
-            left += 1
-            if o == p:
-                why = f'agrees now: take it out of OPEN ({open_cell(*b)})'
         elif o != p:
             why = 'the layouts differ'
         if b[2] == 'nocopy' and b[3] == 'swap' and not why:
@@ -234,7 +217,7 @@ def main():
         print(f'iface_layout_match_matrix FAILED ({bad} of {len(bases)})')
         return 1
     print(f'iface_layout_match_matrix OK ({len(bases)} combinations in two layouts, {stopped} stop before a '
-          f'drop block runs, {left} left open)')
+          f'drop block runs)')
     return 0
 
 
