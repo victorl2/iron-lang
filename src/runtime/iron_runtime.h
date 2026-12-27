@@ -148,21 +148,31 @@ static inline bool iron_row_find(const void *place, IronRowRef *out) {
 extern _Atomic uint64_t iron_list_pin_count;
 uint64_t iron_list_pin(const void *buf);
 void     iron_list_unpin(const void *buf, uint64_t gen);
-/* The same pin for an element of a list of interface values that a call is
- * given by its position (IronIfaceRow), as a `var` argument or as the
- * receiver of a method that changes it. The list keeps its elements by
- * implementor and an index of their order, and the position names whatever
- * the order has there: a reverse() moves no element and frees nothing, but
- * it gives the position to another element. So it stops under this pin
+/* The same pin for an element that a call is given where it is, as a `var`
+ * argument, a pointer argument or the receiver of a method that changes it.
+ * A reverse() or a sort() of the list frees nothing and leaves the buffer
+ * where it is, but it puts another element at the address, and the call
+ * would go on with that one. So both stop under this pin
  * (IRON_LIST_ROW_CHECK), and under no other: a `for` loop over the list
- * goes on with the order as it is (#2884). `buf` is the registry of the
- * list's buffers, the same in a library and in the program that links it,
- * so either sees what the other lends. */
-uint64_t iron_list_row_pin(const void *buf);
-void     iron_list_row_unpin(const void *buf, uint64_t gen);
-void     iron_list_row_hold(const void *buf);      /* while the later operands of the call run */
-void     iron_list_row_unhold(const void *buf);
-bool     iron_list_row_is_lent(const void *buf);
+ * goes on with the order as it is (#3153).
+ *
+ * An element of a list of interface values is given by its position
+ * (IronIfaceRow): the list keeps its elements by implementor and an index
+ * of their order, and the position names whatever the order has there
+ * (#2884). `buf` is then the registry of the list's buffers, the same in a
+ * library and in the program that links it, so either sees what the other
+ * lends. A part of such an element is given by its address in the array of
+ * its implementor, which a reverse leaves alone, and has the plain pin.
+ *
+ * `index` is that of the element: a reverse leaves the middle one of an
+ * odd number where it is, and the call that has it goes on. */
+uint64_t iron_list_row_pin(const void *buf, int64_t index);
+void     iron_list_row_unpin(const void *buf, uint64_t gen, int64_t index);
+void     iron_list_row_hold(const void *buf, int64_t index);    /* while the later operands of the call run */
+void     iron_list_row_unhold(const void *buf, int64_t index);
+/* Whether a reverse (else a sort) of the `count` elements puts another one
+ * where a call has an element. */
+bool     iron_list_row_moves(const void *buf, int64_t count, bool reversed);
 void     iron_list_iter_pin(const void *buf);     /* a for loop over the list (#734) */
 void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
@@ -457,6 +467,21 @@ bool     iron_bvec_shift_hits(const void *len, const void *data, size_t elem_siz
                                  (int64_t)(index), (int64_t)(gone)))                \
             iron_opt_pinned_panic();                                                \
     } while (0)
+/* The reverse() and the sort() of an array of fixed size of two elements or
+ * more (#3153). Its elements are pinned as those of a bounded vector are,
+ * and an operation that puts another element at the address a call was
+ * given stops the program: `reversed` leaves the middle one of an odd
+ * number where it is, a sort may move every one. */
+bool     iron_elems_reordered_hit(const void *len, const void *data, size_t elem_size, bool reversed);
+void     iron_elem_moved_panic(void);
+#define IRON_ARRAY_REORDER_CHECK(bv, reversed)                                      \
+    do {                                                                            \
+        if ((iron_opt_pin_count ||                                                  \
+             atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
+            iron_elems_reordered_hit(&(bv)->len, (bv)->data,                        \
+                                     sizeof((bv)->data[0]), (reversed)))            \
+            iron_elem_moved_panic();                                                \
+    } while (0)
 void     iron_opt_pinned_panic(void);
 /* The value of an optional that a call was given by value and reads where
  * the caller keeps it (#3068): a `T?` parameter whose value is never
@@ -591,13 +616,14 @@ void     iron_closure_ended(void *env);
             iron_list_is_pinned_hard(_pc))                                          \
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
-/* For the reverse() of a list of interface values: stopped only while an
- * element is lent by its position (iron_list_row_pin). */
-#define IRON_LIST_ROW_CHECK(p)                                                      \
+/* For the reverse() and the sort() of a list of `count` elements: stopped
+ * only while a call has an element of it where it is, and that element goes
+ * elsewhere (iron_list_row_pin). */
+#define IRON_LIST_ROW_CHECK(p, count, reversed)                                     \
     do {                                                                            \
         const void *_pc = (const void *)(p);                                        \
         if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
-            iron_list_row_is_lent(_pc))                                             \
+            iron_list_row_moves(_pc, (int64_t)(count), (reversed)))                 \
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
 /* And for `pop()` and `remove(i)`, which hand the `size` bytes at `place`
@@ -762,7 +788,10 @@ void   iron_match_reversed_slow(const void *base, size_t count, size_t size);
 /* What a reverse in place of `count` (more than one) values owes before it
  * moves them: an interface value among them, or inside one, may not be the
  * receiver of a running method, which would go on with the bytes of
- * another value (the stop of IRON_RECV_PIN_CHECK_IN); the pointers made
+ * another value (the stop of IRON_RECV_PIN_CHECK_IN); nor may a call have
+ * one of them, or a part of one, where it is (the stop of
+ * IRON_LIST_ROW_CHECK, `base` being the buffer of the list; a list kept in
+ * columns asks for itself); the pointers made
  * into the payloads of those values end, as they do when a value is
  * replaced; and the holds follow. Three relaxed loads and one branch when
  * nothing is pinned, pointed into or held; the rest is out of line. */

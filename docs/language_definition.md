@@ -4388,6 +4388,21 @@ aborts with `list changed while a pointer to one of its elements is in
 use`. A `for` loop over a list pins it in the same way (section 4.6). A method called on a list element (`xs[i].m()`) pins the list in
 the same way when it might change a list.
 <!-- unreleased -->
+A `reverse()` or a `sort()` of a list frees and moves no buffer, but it
+puts another element at the address the call was given. So it stops the
+program with the same message while a call has an element of the list, or a
+place in one, through a `var` parameter, a pointer parameter or as the
+receiver of a method that changes it, from the moment the operand is
+evaluated until the call returns. A built-in method of a list, a map or a
+set that is an element counts too, also one that only reads it
+(`xs[0].contains(f())`). A `reverse()` goes on when the element is
+the middle one of an odd number, which stays where it is. A `for` loop over
+the list does not stop either, and neither does a call that was given the
+element by value, or a `shared` handle that is an element (the call has the
+object behind it). An array of fixed size, whose elements lie in the array
+itself, stops both in the same cases, with `array
+reversed or sorted while a call that uses one of its elements is running`.
+
 An element reached through a view (`v[i]`, `v[i].field`, section 6.9.7) is
 the same element by its other name, and what the view is a view of may be
 such a list: its address is allowed only directly as a call argument too
