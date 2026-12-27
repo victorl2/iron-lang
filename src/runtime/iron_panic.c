@@ -1466,8 +1466,8 @@ void iron_ending_leave(size_t at) {
     s_ending_len = at - 1;
 }
 
-void iron_ended_global(void *place, size_t size) {
-    memset(place, 0, size);
+/* A global was released, and what it left was written (emit_value_left). */
+void iron_ended_global(const void *place, size_t size) {
     ending_push(place, size, NULL, true);
 }
 
@@ -1513,7 +1513,8 @@ void iron_ending_kept_panic(void) {
 void iron_closure_ended(void *env) {
     (void)env;
     ending_panic("function value called while it was ending", "called_while_ending",
-        "  a `drop` block of a value the function captured called the function\n");
+        "  at the end of the program a `drop` block called a function value while\n"
+        "  what it captured was being released, or after that\n");
 }
 
 /* A list, a map or a set was given elements by the glue of its own

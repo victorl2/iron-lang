@@ -12061,9 +12061,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (gname && strcmp(gname, "$ended") == 0 && instr->call.arg_count == 1) {
                 IronLIR_ValueId ev = instr->call.args[0];
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "iron_ended_global(");
-                emit_receiver_addr(sb, fn, ctx, ev, ctx->current_block_id);
-                iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(emit_get_value_type(fn, ev), ctx));
+                Iron_StrBuf at = iron_strbuf_create(64);
+                iron_strbuf_appendf(&at, "(*");
+                emit_receiver_addr(&at, fn, ctx, ev, ctx->current_block_id);
+                iron_strbuf_appendf(&at, ")");
+                emit_value_left(ctx, sb, emit_get_value_type(fn, ev), iron_strbuf_get(&at));
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_ended_global(&%s, sizeof(%s));\n", iron_strbuf_get(&at),
+                                    emit_type_to_c(emit_get_value_type(fn, ev), ctx));
+                iron_strbuf_free(&at);
                 break;
             }
             if (gname && gname[0] == '$' && instr->call.arg_count == 1) {

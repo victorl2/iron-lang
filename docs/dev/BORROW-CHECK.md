@@ -6086,8 +6086,13 @@ element, the stored value) was used after it.
   is each global (`iron_ended_global`). The drop glue notes the values it is
   ending (`IRON_ENDING_ENTER`, only once the globals are being released),
   and an assignment or a `take()` of one of them, or of a part that has
-  ended, stops the program (`IRON_ENDING_CHECK`). A function value that is
-  ending is replaced by one that stops the program.
+  ended, stops the program (`IRON_ENDING_CHECK`). A function value that
+  captured something is replaced by one that stops the program when it ends
+  (`iron_closure_end`); one that captured nothing stays as it is. Both are
+  left out of what is zeroed (`emit_value_left`), with the length of an
+  array of fixed size, the variant of an enum and the tag of an interface
+  value: zero bytes there are a call of address 0, an array of another
+  length, and the first variant or implementor in place of the one it was.
 
 `tests/integration/ending_place/matrix.py` (`test_ending_place_matrix_*`)
 writes one program for each kind of value (13), each place (a global, a
