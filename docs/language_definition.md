@@ -6848,6 +6848,45 @@ other, each given the handles of the one around it) is not accepted:
 A method called through an interface counts for what any type that
 implements it changes.
 
+The `drop` block of a value counts where the value ends, also where no
+expression says so: a local at the end of its block, a payload that a
+match arm copied (or the value a round of a loop over a map copied) at
+the end of the arm or the round, what a `for` or a `match` was entered
+with when it is left, and a value that is made in an expression and not
+kept when the call it was made for returns, or at the end of the
+statement. A view that was taken before that end and is read after it is
+`E0377` when the block changes what the view is of:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+var orders: [String] = ["carry the overnight position"]
+var archive: [String] = ["yesterday"]
+
+object Session {
+    val name: String
+    init(name: String) { self.name = name }
+    drop { orders.push("close every position of {self.name}") }
+}
+
+func main() {
+    var shown = archive.view()
+    if archive.len() < 10 {
+        val morning = Session("the morning")
+        shown = orders.view()
+    }
+    println(shown[0])
+}
+```
+
+Take the view after the block, or declare the value around everything
+that reads the view. A local that was moved out by `take()`, that was
+returned or that is `null` on every path runs nothing at its end. A
+second name of a `shared` value (`val d = h`) counts once a call or an
+assignment may have ended the other holder. The type of the value says
+which blocks may run: an interface value may be any object that
+implements the interface, but for a `val` that is bound to a value of an
+object type.
+
 A function value whose function the code cannot see where it runs (one
 read from a field, a list element, a `var` or a global, the result of a
 call, a parameter of a lambda, or a parameter that a closure kept for
