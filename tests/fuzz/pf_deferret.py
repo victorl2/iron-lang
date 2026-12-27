@@ -453,14 +453,19 @@ NEGATIVE = {
     defer { v[0] = name(9) }
     return out
 }'''),
-    'view_list': ('E0370', '''func bad() -> [String] {
-    var out: [String] = [name(1), name(2)]
+    'view_list': ('E0370', '''func bad() -> [Int] {
+    var out: [Int] = [1, 2]
     val v = out.view_mut()
-    defer v.fill(name(9))
+    defer v.fill(9)
     return out
 }'''),
-    'view_field': ('E0370', '''func bad() -> Row {
-    var out = Row([name(1), name(2)], 2)
+    'view_field': ('E0370', '''object Page {
+    var names: [String]
+    init(n: Int) { self.names = [name(n), name(n + 1)] }
+}
+
+func bad() -> Page {
+    var out = Page(1)
     val v = out.names.view_mut()
     defer { v[0] = name(9) }
     return out

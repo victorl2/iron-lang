@@ -6989,6 +6989,34 @@ where their twin stops at the pin; the suite runs every 13th), `operand_kept/kep
 `kept_lent_value_receiver_handle_replaced_by_callee` (the programs of the
 issue's comment) and three `stopped_lent_value_receiver_*`.
 
+**A readonly implementor of a method that changes its receiver (#2986).**
+An interface may declare a method without `readonly` and an implementor
+write it `readonly`. The call through the interface is one that works on
+the place, so the caller keeps nothing; the dispatcher then handed the
+method a plain copy of the object (or, for a receiver that owns a `Box`,
+the address of the place), which nothing held either.
+
+- For each such implementor `hir_lower.c` writes a function that takes the
+  receiver by address and calls the method on it, `return self.m(..)`
+  (`synthesize_dispatch_calls_hir`, `dispatch_of`, named
+  `Dispatch__<type>_<method>`), and the dispatcher calls that. The call in
+  it is lowered like any other, so the receiver is copied, pinned or
+  guarded by the kind of what it owns; there is no second set of rules.
+- Where nothing is left of the keep after the passes, the function is
+  removed and the dispatcher calls the method itself
+  (`drop_plain_dispatch_calls`): the generated code of a method that
+  changes nothing is the one of before.
+- A library and the program that links it each have their own copy
+  (`IRON_ARCHIVE_LOCAL`), as they have their own dispatchers.
+
+The checker does not see the change under the receiver: it takes the
+receiver of such a call as given by address, whatever the implementor
+says. Such a program is accepted with `--borrow-check=on` and stops.
+
+Evidence: `tests/integration/iface_readonly_implementor/matrix.py` (what
+the implementor owns by what is changed by where the value lies, under
+valgrind) and `library.sh`.
+
 **A value that holds a part nothing keeps (#2420, operator decisions of
 2026-12-18 and 2026-12-22).** The same parameter, a pointer, for a value
 that holds in its own bytes a lock, a channel, a file, an object declared
@@ -17130,6 +17158,53 @@ Not covered here: an address inside the narrowed value given to a call
 callee replaces the field is #2849, which pins the interface value for
 the call at run time; an enum is reached through a `match` binding, which
 has its own rule.
+
+### What lies in an optional value (#3021)
+
+An array of fixed size, and a bounded vector of elements that own nothing,
+lie where they sit, and nothing that replaces them ends a view of them: the
+view reads the elements that are there. In an optional value there may be
+none. `gd.e = null` in a function that is called releases the value and
+leaves its bytes empty, and a view of `gd.e.arr` printed empty Strings, in
+every build and every mode. So did `gd.e = pick()` with a `pick` that gives
+null, a `take()`, two optionals that change places, and `gd = Desk()` with
+a new `gd.e` that is null.
+
+1. **Where the place lies.** `Place.within` counts the steps to the optional
+   or interface value nearest the place, as `Place.stored` counts those to
+   the element of a list: `path[0..within - 1)` is that value. `place_of()`,
+   `behind_of()` and `named_places()` set it from the declared type of each
+   step (`holds_one_of()`, `declared_type_of()`), since the expression has
+   the type the check found. It goes with the hold through a clash
+   (`Effect.within`, `?N` in a stub), so a callee that is given the value
+   found (`go(self.e)`, `self.e.out()`) holds what its caller knows to be
+   in an optional. #2609 counted the interface value in `stored`, which lost
+   the list around it: a list that grew under such a view was accepted by a
+   default build and stopped at run time.
+2. **What the change leaves.** `Effect.filled` says that the place holds a
+   value of its type after an assignment (`fills()`): the value assigned has
+   the type of an object, a tuple or an array, not an optional one, and the
+   place is not of interface type. When that is not known it is not set.
+3. **The rule** (`view_hit()`): a view of an array that sits where it is
+   ends when a place above the value of `within` is replaced, and when that
+   value itself is, unless the change is `filled`. Below it nothing changes.
+
+An array of numbers under `self` or a `var` parameter is held for the
+callers although nothing the function can see ends a view of it: what the
+caller gives may be the value of an optional. The String in a `String?` is
+the text of an `inside` effect as the String in a `String` is
+(`assign_effect()`); before, a function two calls away that set it to null
+was no change at all, and the view read freed memory.
+
+`gd = Desk(7)` is E0377 although `init` may always fill the optional: what
+an `init` leaves in a field is not followed. The view has to be taken again
+after such a call.
+
+`tests/integration/optional_view_matrix.py` (`test_optional_view_matrix`)
+crosses the ways to reach the array with the ways to change the optional,
+and records the verdicts and what each program does without the rule. A
+view behind a `shared` handle that has no name is left to the checker by a
+default build whatever it is of (#2963).
 
 ### The value an assignment ends (#2614)
 

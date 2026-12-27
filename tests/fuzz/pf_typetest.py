@@ -349,7 +349,9 @@ class TypeTestGen:
 
     def model(self):
         if any(s.bad() for s in self.scenarios):
-            return Expected([], errors={'E0348'})
+            # (the other rule may be broken in another scenario)
+            also = {'E0377'} if any(s.arm_replaces for s in self.scenarios) else None
+            return Expected([], errors={'E0348'}, also=also)
         if any(s.arm_replaces for s in self.scenarios):
             return Expected([], errors={'E0377'})
         lines = []

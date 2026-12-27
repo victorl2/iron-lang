@@ -14371,9 +14371,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * *((T *)_vN.addr) instead of *_vN for deref. */
                 bool needs_deref = false;
                 bool arg_is_fat_ptr = emit_val_is_any_fat_ptr(fn, arg_id);
-                if ((arg_is_fat_ptr || emit_val_is_heap_ptr(fn, arg_id)) && callee_ir_name) {
-                    IronLIR_Func *callee_fn = emit_find_ir_func(ctx, callee_ir_name);
-                    if (callee_fn && i < callee_fn->param_count) {
+                /* (A method of a library has no body here and takes its
+                 * parameters as a function of the program does.) */
+                if ((arg_is_fat_ptr || emit_val_is_heap_ptr(fn, arg_id)) && (callee_ir_name || callee_any_name)) {
+                    IronLIR_Func *callee_fn = emit_find_ir_func(ctx, callee_ir_name ? callee_ir_name
+                                                                                    : callee_any_name);
+                    if (callee_fn && (callee_ir_name || callee_fn->is_library_decl) && i < callee_fn->param_count) {
                         Iron_Type *param_t = callee_fn->params[i].type;
                         if (param_t && param_t->kind == IRON_TYPE_OBJECT) {
                             needs_deref = true;
@@ -17435,8 +17438,9 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
                             simd_targets[i].arch, simd_targets[i].attr);
     }
     /* Each archive and its consumer synthesize independent closure/worker
-     * entries and Pool lifecycle bodies. Keep those copies TU-local. */
-    if (!fn->is_extern && !fn->public_api && (is_lifted_func(fn->name) ||
+     * entries, calls of their dispatchers (#2986) and Pool lifecycle bodies.
+     * Keep those copies TU-local. */
+    if (!fn->is_extern && !fn->public_api && (is_lifted_func(fn->name) || fn->dispatch_of ||
         strcmp(c_name, "Iron_pool_init") == 0 || strcmp(c_name, "Iron_pool_drop") == 0))
         iron_strbuf_appendf(sb, "IRON_ARCHIVE_LOCAL ");
     /* (A function of a library stub is declared as its library defined it.) */
@@ -20973,6 +20977,20 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                                 callee_sret = emit_func_use_sret(f);
                                 break;
                             }
+                        }
+                        /* A readonly implementor of a method the interface
+                         * declares as changing its receiver: the function
+                         * that keeps what the receiver owns and calls it
+                         * (#2986). Without one nothing has to be kept. */
+                        for (int fi = 0; sig_is_mut && callee_ir && fi < ctx->module->func_count; fi++) {
+                            IronLIR_Func *f = ctx->module->funcs[fi];
+                            if (!f || !f->dispatch_of || strcmp(f->dispatch_of, callee_ir) != 0) continue;
+                            callee = emit_mangle_func_name(f->name, ctx->arena);
+                            callee_ir = f->name;
+                            recv_is_ptr = true;
+                            wants_self_gen = f->needs_self_gen;
+                            callee_sret = emit_func_use_sret(f);
+                            break;
                         }
                     }
                     /* Forward the extra parameters. The dispatcher takes a

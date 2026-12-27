@@ -1,0 +1,54 @@
+// The feed hands a window of the last quotes to the printer, which first
+// lets the feed take a new snapshot. The snapshot is given another value
+// where it lies, so the window reads the new quotes (#3021).
+object Quote {
+    var venue: String
+    init(venue: String) { self.venue = venue }
+}
+object Snapshot {
+    var best: [Quote; 2]
+    var sizes: [Int; 2]
+    init(at: String) {
+        self.best = [Quote("Chicago Mercantile Exchange, {at}"), Quote("New York Mercantile Exchange, {at}")]
+        self.sizes = [at.len(), 2]
+    }
+}
+object Feed {
+    var last: Snapshot?
+    var closing: [Int; 2]?
+    init() {
+        self.last = Snapshot("open")
+        self.closing = [1, 2]
+    }
+    func report() {
+        if self.last != null { print_quotes(self.last.best.view()) }
+        if self.last != null { print_sizes(self.last.sizes.view()) }
+        if self.closing != null { print_sizes(self.closing.view()) }
+    }
+}
+var feed = Feed()
+func renew(var slot: Snapshot?) { slot = Snapshot("renewed") }
+func refresh() {
+    feed.last = Snapshot("noon")
+    feed.closing = [30, 40]
+}
+func print_quotes(window: View[Quote]) {
+    refresh()
+    for q in window { println(q.venue) }
+    renew(feed.last)
+    println(window[0].venue)
+}
+func print_sizes(window: View[Int]) {
+    refresh()
+    for n in window { println("{n}") }
+}
+func main() {
+    feed.report()
+    // A change of another snapshot ends nothing.
+    val other = Feed()
+    if other.last != null {
+        val window = other.last.best.view()
+        feed.last = null
+        println(window[1].venue)
+    }
+}

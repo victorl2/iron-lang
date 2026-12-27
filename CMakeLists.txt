@@ -2511,6 +2511,20 @@ if(NOT WIN32)
             LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 3600
             PASS_REGULAR_EXPRESSION "iface_field_assign_matrix OK")
     endif()
+    # A view of an array stored in an optional value, and code the function
+    # calls that ends that value (#3021): ways of reaching the array by ways
+    # of changing the optional, each with its verdict in the three modes and
+    # what it does without the rule in optional_view_matrix.expected.
+    if(NOT WIN32)
+        add_test(
+            NAME test_optional_view_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/optional_view_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_optional_view_matrix PROPERTIES
+            LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "optional_view_matrix OK")
+    endif()
     # An assignment whose old value runs a `drop` block that changes the
     # list a view is of (#2614): kinds of value by places by views. Each is
     # E0377 in the three modes and reads freed memory without the rule; the
@@ -4328,6 +4342,14 @@ if(Python3_EXECUTABLE)
             stmt coll obj closure)
     set_tests_properties(prog_fuzz PROPERTIES
         LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+    # The first program of every area gets the verdict its generator computed,
+    # and a program that must not build passes for no other reason (#3209).
+    # ci.yml leaves out ^prog_fuzz, so the name does not start with it.
+    add_test(NAME test_prog_fuzz_verdict
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz_verdict.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_verdict)
+    set_tests_properties(test_prog_fuzz_verdict PROPERTIES
+        LABELS "codegen" PROCESSORS 4 TIMEOUT 600)
     # Data shapes combined with operations (#1194, tests/fuzz/shape_fuzz.py):
     # fixed seeds, each built with every pipeline and run under valgrind
     # where it is installed (output, drop counts, leaks, parity,
@@ -5832,6 +5854,24 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_cell_matrix (OK|SKIPPED)")
     endif()
+    # A readonly implementor of a method the interface declares as changing
+    # its receiver (#2986): what the implementor owns by what is changed
+    # while the method runs by where the interface value lies. Under
+    # valgrind each program prints the receiver as it was or stops. And the
+    # same with the interface and its implementors in a library.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_iface_readonly_implementor_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/iface_readonly_implementor/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/iface_readonly_implementor_matrix -j 4)
+        set_tests_properties(test_iface_readonly_implementor_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "iface_readonly_implementor OK")
+    endif()
+    add_test(NAME test_iface_readonly_implementor_library
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/iface_readonly_implementor/library.sh $<TARGET_FILE:iron>)
+    set_tests_properties(test_iface_readonly_implementor_library PROPERTIES
+        LABELS "codegen;borrow" TIMEOUT 300
+        PASS_REGULAR_EXPRESSION "iface_readonly_implementor_library OK")
     # A round under a method of its own element, a loop over an array or a
     # bounded vector and a by-value parameter read a number the method
     # writes the same way whatever the layout of the implementor (#2490),

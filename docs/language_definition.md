@@ -6590,6 +6590,12 @@ closure or a function a callee is given and runs, by an `init`, or by a
   in, is given another value. The implementor is released then, and where
   it lay are the bytes of the other one. A part of the implementor that is
   replaced where it lies is the element given another value below.
+- a view of anything that lies in an optional value (reached after a null
+  check, as in `self.last.best.view()`, and the optional array or String
+  itself): the optional is set to null, is given a value that may be null
+  (one whose type is optional), or loses its value to a `take()`, or what it
+  is stored in is replaced: there may be no value to read then. An optional that is given a value that is not null
+  (`self.last = Snapshot()`) is again the element given another value below.
 <!-- /unreleased -->
 
 An element that is given another value where it sits is accepted: the view
@@ -7648,7 +7654,9 @@ keeps an operand that is in use by value, in every mode:
   by value, and for every statement that writes there, not only for a
   method of an interface value. An object of a concrete type, an enum, a
   tuple, an optional or an array of fixed size of them that is given to a
-  parameter that is not `var`, or is the receiver of a `readonly` method,
+  parameter that is not `var`, or is the receiver of a `readonly` method
+  (also one called through an interface that declares the method without
+  `readonly`),
   is read from a copy of its bytes that shares the elements of each list
   and what each `Box` holds with the place the caller keeps the value in.
   While the operation runs, a statement that writes one of those elements
