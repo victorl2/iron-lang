@@ -3935,7 +3935,10 @@ does a part of a list literal or of an object built where the match is
 written (`match [a, b][1] { ... }`, `match Pair(1).b { ... }`). A subject
 that is a part of a temporary and cannot be copied (it is or holds a
 `nocopy` object) is viewed where it lies: the whole temporary lives until
-the match is done. A value made only to be tested with `is`
+the match is done. So does the temporary a subject is read out of through a
+view (`match make().orders.view()[0] { ... }`) or through the pointer of a
+`Box` (`match load().unwrap().state { ... }`), whatever the subject is. A
+value made only to be tested with `is`
 (`if shape(1) is Square`) is dropped after the test. A part of a temporary
 that is only tested (`make().spare != null`, `make().shape is Square`) or
 is a statement of its own is not copied either. A part that cannot be
