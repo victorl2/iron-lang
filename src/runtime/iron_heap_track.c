@@ -1223,7 +1223,7 @@ static bool all_zero(const unsigned char *p, size_t size) {
 /* The object of `size` bytes at `place` is about to be changed: is it one
  * that left its element and that a call reads a copy of? One that no call
  * reads yet is marked. With `ends` the object is about to be replaced by
- * another one instead (gone_object_ends): nothing is marked, only an object
+ * another one instead (iron_lent_ends_object): nothing is marked, only an object
  * of the type named `ends` counts (by its name: a library and the program
  * may each have a comparison of their own for it), and with `unset` the place may hold
  * no object, only zeroes. Called with the pin lock held. */
@@ -1280,32 +1280,98 @@ static bool gone_released(uintptr_t lo, size_t size) {
     return hit;
 }
 
-/* An object declared `nocopy` in the value at `at`, which an assignment is
- * about to replace (`<T>_lent_objects`): unlike a release, it knows what
+/* What ends with a value that is about to be replaced: the blocks that are
+ * still to be walked, the last one first, and the counted blocks some share
+ * of which ends with the value (iron_lent_ends_last). */
+typedef struct { const void *at; int64_t count; size_t stride; IronLentEndsFn ends; } LentEndsBlock;
+typedef struct { const void *block; uint64_t ended; } LentEndsShares;
+struct IronLentEnds {
+    bool unset, hit;
+    LentEndsBlock *blocks;
+    size_t count, cap;
+    LentEndsShares *seen;           /* a hash table */
+    size_t nseen, seencap;
+};
+
+/* An object declared `nocopy` that ends with the value an assignment is
+ * about to replace (`<T>_lent_ends`): unlike a release, it knows what
  * lies there, so an object that owns nothing is found, and so is one that
  * was changed since it left (#3233). One that owns memory and that no call
  * reads ends here, as in gone_released. */
-typedef struct { const char *at; bool unset, hit; } LentEnding;
-static void gone_object_ends(void *ending, size_t off, size_t size, size_t align, IronLentSame same,
-                             const char *type) {
-    LentEnding *l = ending;
-    (void)align;
-    if (l->hit || size == 0) return;
-    const void *place = l->at + off;
-    l->hit = gone_changes(place, size, type, l->unset);
-    for (size_t i = s_ngone; !l->hit && i-- > 0;)
+void iron_lent_ends_object(IronLentEnds *to, const void *object, size_t size, IronLentSame same,
+                           const char *type) {
+    if (to->hit || size == 0) return;
+    pin_lock();
+    to->hit = gone_changes(object, size, type, to->unset);
+    for (size_t i = s_ngone; !to->hit && i-- > 0;)
         if ((!s_gone[i].lent || s_gone[i].ends) && !s_gone[i].changed && s_gone[i].size == size &&
-            strcmp(s_gone[i].type, type) == 0 && same(s_gone[i].bytes, place, false) == IRON_LENT_SAME_OWNS)
+            strcmp(s_gone[i].type, type) == 0 && same(s_gone[i].bytes, object, false) == IRON_LENT_SAME_OWNS)
             gone_del(i);
+    pin_unlock();
 }
 
-bool iron_lent_gone_replaced(const void *place, IronLentParts parts, bool unset) {
+void iron_lent_ends_behind(IronLentEnds *to, const void *at, int64_t count, size_t stride,
+                           IronLentEndsFn ends) {
+    if (to->hit || !at || count <= 0) return;
+    if (to->count == to->cap) {
+        size_t cap = to->cap ? to->cap * 2 : 16;
+        void *n = realloc(to->blocks, cap * sizeof(*to->blocks));
+        if (!n) iron_oom_abort("lent objects");
+        to->blocks = n;
+        to->cap = cap;
+    }
+    to->blocks[to->count++] = (LentEndsBlock){ at, count, stride, ends };
+}
+
+/* Most blocks have one share, which needs no table. */
+bool iron_lent_ends_last(IronLentEnds *to, const void *block, uint64_t shares) {
+    if (to->hit || !block) return false;
+    if (shares <= 1) return true;
+    if ((to->nseen + 1) * 2 > to->seencap) {
+        size_t cap = to->seencap ? to->seencap * 2 : 16;
+        LentEndsShares *n = calloc(cap, sizeof(*n));
+        if (!n) iron_oom_abort("lent objects");
+        for (size_t i = 0; i < to->seencap; i++) {
+            if (!to->seen[i].block) continue;
+            size_t at = (size_t)iron_hash_u64((uintptr_t)to->seen[i].block) & (cap - 1);
+            while (n[at].block) at = (at + 1) & (cap - 1);
+            n[at] = to->seen[i];
+        }
+        free(to->seen);
+        to->seen = n;
+        to->seencap = cap;
+    }
+    size_t at = (size_t)iron_hash_u64((uintptr_t)block) & (to->seencap - 1);
+    while (to->seen[at].block && to->seen[at].block != block) at = (at + 1) & (to->seencap - 1);
+    if (!to->seen[at].block) {
+        to->seen[at].block = block;
+        to->nseen++;
+    }
+    return ++to->seen[at].ended == shares;
+}
+
+bool iron_lent_gone_replaced(const void *place, IronLentEndsFn ends, bool unset) {
     if (!place) return false;
-    LentEnding l = { place, unset, false };
     pin_lock();
-    if (s_ngone) parts(place, gone_object_ends, &l);
+    bool any = s_ngone != 0;
     pin_unlock();
-    return l.hit;
+    if (!any) return false;
+    IronLentEnds to;
+    memset(&to, 0, sizeof to);
+    to.unset = unset;
+    ends(place, &to);
+    to.unset = false;               /* (what lies behind a variable was set) */
+    while (to.count && !to.hit) {
+        LentEndsBlock *b = &to.blocks[to.count - 1];
+        const void *at = b->at;
+        IronLentEndsFn fn = b->ends;
+        b->at = (const char *)b->at + b->stride;
+        if (--b->count == 0) to.count--;
+        fn(at, &to);                /* (`b` may have moved) */
+    }
+    free(to.blocks);
+    free(to.seen);
+    return to.hit;
 }
 
 int iron_lent_same_string(const Iron_String *a, const Iron_String *b) {

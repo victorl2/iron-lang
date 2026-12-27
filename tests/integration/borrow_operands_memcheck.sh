@@ -174,6 +174,9 @@
 #       changed_array_loop_variable_replaced_all_zero (#3233): and is
 #       replaced there under the call, without memory of its own or after
 #       it was changed.
+#       changed_array_loop_variable_replaced_in_an_interface_value,
+#       changed_array_loop_variable_replaced_behind_its_owner (#3234): and
+#       what is replaced under the call only owns the element.
 #       kept_lent_array_loop_variable_own_type_replaced: a call lent the
 #       object in its own type goes on with the copy of the loop when it is
 #       replaced there.
