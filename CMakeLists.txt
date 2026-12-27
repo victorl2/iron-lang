@@ -6024,7 +6024,7 @@ if(Python3_EXECUTABLE)
             PASS_REGULAR_EXPRESSION "for_round_lent_nocopy_matrix (OK|SKIPPED)")
         # The same where the element left its array by value and was stored
         # again before the call (#3104): every 23rd of the 201 programs,
-        # each run 15 times (what was done between and what is changed).
+        # each run 18 times (what was done between and what is changed).
         add_test(NAME test_for_round_lent_stored_again_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_stored_again_matrix.py
                 $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_stored_again_matrix -j 4 --stride 23 --valgrind)

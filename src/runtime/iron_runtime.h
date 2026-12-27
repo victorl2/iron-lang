@@ -992,17 +992,31 @@ void   iron_lent_guard_span_next(const void *span, size_t index, const void *key
  * be stored again anywhere (#3104). The objects declared `nocopy` in it are
  * then known by their value: `parts`, written for the type of the elements,
  * walks those of the element at `el` and names each by its offset, its size
- * and alignment and the comparison of its type. IronLentSame is 0 for two
+ * and alignment, the comparison of its type and the name of the type. IronLentSame is 0 for two
  * different objects, IRON_LENT_SAME_OWNS where they own the same memory, and
  * 1 where nothing tells them apart; `fixed` compares only the fields that
  * no change can have reached. */
 #define IRON_LENT_SAME_OWNS 2
 typedef int  (*IronLentSame)(const void *a, const void *b, bool fixed);
-typedef void (*IronLentPart)(void *to, size_t off, size_t size, size_t align, IronLentSame same);
+typedef void (*IronLentPart)(void *to, size_t off, size_t size, size_t align, IronLentSame same,
+                             const char *type);
 typedef void (*IronLentParts)(const void *el, IronLentPart part, void *to);
 /* An object kept in columns is about to be changed; `object` is a copy of
  * its bytes: iron_lent_copy_holds for an object that left its array. */
 bool   iron_lent_gone_changes(const void *object, size_t size);
+/* The value at `place`, of the type `parts` is written for, is about to be
+ * replaced by an assignment, and nothing of it is released yet: does an
+ * object lie in it that left its array by value and that a call reads a copy
+ * of (#3233)? IRON_LENT_REPLACE_CHECK goes by the address and is asked when
+ * the store is done. With `unset` the place is a variable, which holds
+ * zeroes before its first value and after take(). */
+bool   iron_lent_gone_replaced(const void *place, IronLentParts parts, bool unset);
+#define IRON_LENT_ENDS_CHECK(place, parts, unset)                                   \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+            iron_lent_gone_replaced((const void *)(place), (parts), (unset)))       \
+            iron_lent_changed_panic();                                              \
+    } while (0)
 void   iron_lent_track_span(const void *span, const void *addr, size_t size, size_t count,
                             const void *home, IronLentParts parts);
 void   iron_lent_track_part(const void *span, const void *addr, size_t size, size_t count,

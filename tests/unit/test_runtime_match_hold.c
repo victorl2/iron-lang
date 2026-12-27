@@ -1278,7 +1278,7 @@ static int same_val(const void *a, const void *b, bool fixed) {
 }
 static void parts_val(const void *el, IronLentPart part, void *to) {
     (void)el;
-    part(to, 0, sizeof(Val), _Alignof(Val), same_val);
+    part(to, 0, sizeof(Val), _Alignof(Val), same_val, "Val");
 }
 static void lend(int *call, const Val *var, int *round) {
     iron_lent_copy_guard_object(call, var, sizeof *var);
@@ -1323,7 +1323,7 @@ static int same_owner(const void *a, const void *b, bool fixed) {
 static IronLentSame s_same;
 static void parts_any(const void *el, IronLentPart part, void *to) {
     (void)el;
-    part(to, 0, sizeof(Val), _Alignof(Val), s_same);
+    part(to, 0, sizeof(Val), _Alignof(Val), s_same, "Any");
 }
 static void changed_into_the_other(IronLentSame same, bool other_stops) {
     s_same = same;
@@ -1346,6 +1346,62 @@ static void changed_into_the_other(IronLentSame same, bool other_stops) {
 void test_track_tells_a_changed_object_from_its_neighbour(void) {
     changed_into_the_other(same_owner, false);
     changed_into_the_other(same_loose, true);
+}
+
+/* An assignment that replaces the object where it was stored knows its type,
+ * so it is found when it owns nothing and when it was changed (#3233). A
+ * variable that holds no object, only zeroes, is not taken for a changed
+ * one. */
+void test_track_finds_a_replaced_object_that_was_handed_out(void) {
+    s_same = same_loose;
+    Val buf[2] = { { 0, 1 }, { 0, 2 } }, var = buf[0];
+    int span = 0, round = 0, call = 0;
+    iron_lent_track_span(&span, buf, sizeof(Val), 2, NULL, parts_any);
+    iron_lent_track_next(&span, 0, &round);
+    TEST_ASSERT_FALSE(iron_lent_guarded_out(&buf[0], sizeof(Val), true));
+    Val there = buf[0], other = { 0, 9 }, empty = { 0, 0 };
+    /* no call reads it yet */
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&there, parts_any, false));
+    lend(&call, &var, &round);
+    TEST_ASSERT_TRUE(iron_lent_gone_replaced(&there, parts_any, false));
+    TEST_ASSERT_TRUE(iron_lent_gone_replaced(&there, parts_any, true));
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&other, parts_any, false));
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&empty, parts_any, true));
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&buf[1], parts_any, false));   /* the loop finds it */
+    /* another type with the same bytes */
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&there, parts_val, false));
+    /* the question marks nothing: the others are still told from it */
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&other, parts_any, false));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&there, sizeof there));           /* changed before the call */
+    there.payload = 5;
+    lend(&call, &var, &round);
+    TEST_ASSERT_TRUE(iron_lent_gone_replaced(&there, parts_any, true));
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&empty, parts_any, true));
+    TEST_ASSERT_TRUE(iron_lent_gone_replaced(&other, parts_any, true));      /* nothing tells them apart */
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* An owner that is replaced before the call has ended: a later object at
+ * the same address is not taken for it. */
+void test_track_ends_a_replaced_owner(void) {
+    s_same = same_owner;
+    Val buf[2] = { { 0, 1 }, { 0, 2 } }, var = buf[0];
+    int span = 0, round = 0, call = 0;
+    iron_lent_track_span(&span, buf, sizeof(Val), 2, NULL, parts_any);
+    iron_lent_track_next(&span, 0, &round);
+    TEST_ASSERT_FALSE(iron_lent_guarded_out(&buf[0], sizeof(Val), true));
+    Val there = buf[0];
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&there, parts_any, false));
+    lend(&call, &var, &round);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&there, sizeof there));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
 }
 
 /* An element handed out before its round keeps its place in the order of
@@ -1525,6 +1581,8 @@ int main(void) {
     RUN_TEST(test_track_finds_an_object_that_was_handed_out);
     RUN_TEST(test_track_hands_what_left_to_its_round);
     RUN_TEST(test_track_tells_a_changed_object_from_its_neighbour);
+    RUN_TEST(test_track_finds_a_replaced_object_that_was_handed_out);
+    RUN_TEST(test_track_ends_a_replaced_owner);
     RUN_TEST(test_span_guard_out_of_order_and_empty);
     RUN_TEST(test_span_guard_lets_go_what_the_loop_holds);
     RUN_TEST(test_many_holds);

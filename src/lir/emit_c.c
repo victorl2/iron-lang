@@ -10804,6 +10804,44 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 break;
             }
+            if (gname && strncmp(gname, "$lent_changed_ends", 18) == 0 && instr->call.arg_count == 1) {
+                /* The value an assignment is about to replace, before
+                 * anything of it is released (#3233). An array kept as a
+                 * C array of the function is seen by nothing else. */
+                IronLIR_ValueId ev = instr->call.args[0];
+                Iron_Type *et = instr->type;
+                IronLIR_Instr *ein = emit_def_instr(fn, ev);
+                if (!et || get_stack_array_origin(ctx, ev) != IRON_LIR_VALUE_INVALID) break;
+                const char *parts = emit_lent_objects_fn(ctx, et), *etc = emit_type_to_c(et, ctx);
+                bool in_columns = emit_column_element(ctx, fn, ein, et);
+                emit_indent(sb, ind);
+                /* (the store has not checked the index yet) */
+                ctx->place_addr_checked++;
+                if (in_columns || column_object(ctx, et)) {
+                    /* (a row, or a place whose address may be one: its
+                     * bytes are gathered for the question) */
+                    iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed)) "
+                                            "{ %s _ended = ", etc);
+                    if (in_columns) {
+                        iron_strbuf_appendf(sb, "%s_read(",
+                            emit_type_to_c(emit_get_value_type(fn, ein->index.array), ctx));
+                        emit_expr_to_buf(sb, ein->index.array, fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, ", ");
+                        emit_column_index(sb, fn, ctx, ein, ctx->current_block_id, NULL);
+                    } else {
+                        iron_strbuf_appendf(sb, "Iron_List_%s_read_ref(", column_object(ctx, et));
+                        emit_receiver_addr(sb, fn, ctx, ev, ctx->current_block_id);
+                    }
+                    iron_strbuf_appendf(sb, "); IRON_LENT_ENDS_CHECK(&_ended, %s, %s); }\n", parts,
+                                        gname[18] ? "true" : "false");
+                } else {
+                    iron_strbuf_appendf(sb, "IRON_LENT_ENDS_CHECK(");
+                    emit_receiver_addr(sb, fn, ctx, ev, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", %s, %s);\n", parts, gname[18] ? "true" : "false");
+                }
+                ctx->place_addr_checked--;
+                break;
+            }
             if (gname && strcmp(gname, "$lent_changed_order") == 0 && instr->call.arg_count == 1) {
                 /* An array of fixed size or a bounded vector whose
                  * elements are about to change places (#2420): asked
