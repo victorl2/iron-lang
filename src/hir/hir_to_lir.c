@@ -7049,11 +7049,16 @@ static bool captured_heap_handle(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
  * representation. A heap or arena binding carries the checked handle even
  * though its surface type is T. */
 static IronLIR_ValueId *lower_capture_values(HIR_to_LIR_Ctx *ctx, IronHIR_VarId *ids,
+                                              IronHIR_CaptureReads reads,
                                               Iron_CaptureEntry *entries, int count,
                                               Iron_Span span) {
     IronLIR_ValueId *values = NULL;
     for (int i = 0; ids && i < count; i++) {
         Iron_CaptureEntry *cap = entries ? &entries[i] : NULL;
+        if (reads && reads[i]) {
+            arrput(values, lower_expr(ctx, reads[i]));
+            continue;
+        }
         bool mut = cap && cap->is_mutable;
         ptrdiff_t vi = hmgeti(ctx->val_binding_map, ids[i]);
         ptrdiff_t ai = hmgeti(ctx->var_alloca_map, ids[i]);
@@ -10690,6 +10695,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * capture one, so the borrow never outlives the list. */
         int cap_count = expr->closure.capture_count;
         IronLIR_ValueId *cap_vals = lower_capture_values(ctx, expr->closure.capture_var_ids,
+                                                        expr->closure.capture_reads,
                                                         expr->closure.captures, cap_count, span);
 
         /* Phase 26 OQ-03 + Phase 27 OQ-04: closure capture retain emission.
@@ -10762,7 +10768,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         int pfor_cap_count = expr->parallel_for.capture_count;
         Iron_CaptureEntry *pfor_cap_meta = expr->parallel_for.captures;
         IronLIR_ValueId *pfor_cap_vals = lower_capture_values(
-            ctx, expr->parallel_for.capture_var_ids, pfor_cap_meta, pfor_cap_count, span);
+            ctx, expr->parallel_for.capture_var_ids, expr->parallel_for.capture_reads,
+            pfor_cap_meta, pfor_cap_count, span);
 
         IronLIR_ValueId pool = expr->parallel_for.pool ? lower_expr(ctx, expr->parallel_for.pool)
                                                        : IRON_LIR_VALUE_INVALID;
@@ -16183,6 +16190,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             int cap_count = stmt->spawn.capture_count;
             Iron_CaptureEntry *cap_meta = stmt->spawn.captures;
             IronLIR_ValueId *cap_vals = lower_capture_values(ctx, stmt->spawn.capture_var_ids,
+                                                            stmt->spawn.capture_reads,
                                                             cap_meta, cap_count, span);
 
             IronLIR_ValueId pool = stmt->spawn.pool ? lower_expr(ctx, stmt->spawn.pool)
