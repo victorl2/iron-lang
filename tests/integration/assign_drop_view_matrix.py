@@ -225,7 +225,10 @@ def run_cell(job):
                        capture_output=True, timeout=300)
     os.remove(binary)
     text = (r.stdout + r.stderr).decode(errors='replace')
-    if wrong and 'Invalid read' not in text:
+    # A view a function was given, or a function an implementor may run takes,
+    # is pinned while the block runs (#2963): the program stops at the change.
+    pinned = r.returncode != 0 and 'value changed while a view of it is in use' in text
+    if wrong and not pinned and 'Invalid read' not in text:
         return name, f'rejected, and it reads no freed memory without the rule (exit {r.returncode})\n{text[-1200:]}'
     if not wrong and r.returncode != 0:
         return name, f'accepted, and it is not clean (exit {r.returncode})\n{text[-1200:]}'
