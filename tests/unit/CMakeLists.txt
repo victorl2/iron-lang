@@ -1679,6 +1679,13 @@ target_link_libraries(test_runtime_grow_pin iron_runtime unity)
 add_test(NAME test_runtime_grow_pin COMMAND test_runtime_grow_pin)
 set_tests_properties(test_runtime_grow_pin PROPERTIES LABELS "unit" TIMEOUT 60)
 
+# The lock of the runtime's own tables: it excludes, and a thread that waits
+# for it sleeps (#2713).
+add_executable(test_runtime_spin test_runtime_spin.c)
+target_link_libraries(test_runtime_spin iron_runtime unity)
+add_test(NAME test_runtime_spin COMMAND test_runtime_spin)
+set_tests_properties(test_runtime_spin PROPERTIES LABELS "unit" TIMEOUT 120)
+
 # The pins of a thread on the flag of an optional (#2336) and on an element
 # of a bounded vector (#2483): when an entry is gone, which one the check
 # names, the order pins are let go in, a nest deeper than the entries kept

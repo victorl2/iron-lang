@@ -3074,6 +3074,15 @@ if(NOT WIN32)
             LABELS "integration" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "narrowed_operand_matrix OK")
     endif()
+    # No spin lock written by hand in the runtime or the library (#2713).
+    add_test(
+        NAME test_runtime_spin_locks
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/runtime_spin_locks.py
+            ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_runtime_spin_locks PROPERTIES
+        LABELS "integration" TIMEOUT 60
+        PASS_REGULAR_EXPRESSION "runtime_spin_locks OK")
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

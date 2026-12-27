@@ -21,6 +21,7 @@
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_heap_track.h"
 #include "runtime/iron_payload_alloc.h"
+#include "runtime/iron_spin.h"
 #include "diagnostics/diagnostics.h"  /* iron_oom_abort */
 
 #include <stdint.h>
@@ -54,13 +55,13 @@ _Atomic(iron_atomic_u64 *) iron_gen_chunks[IRON_GEN_CHUNKS];
 #define IRON_GEN_TCACHE 64
 static _Thread_local uint32_t t_gen_free[IRON_GEN_TCACHE];
 static _Thread_local int      t_gen_nfree;
-static atomic_flag            s_gen_lock = ATOMIC_FLAG_INIT;
+static iron_spin_t            s_gen_lock = IRON_SPIN_INIT;
 static uint32_t              *s_gen_free;        /* global free stack */
 static size_t                 s_gen_nfree, s_gen_cap;
 static _Atomic uint32_t       s_gen_fresh = 1;   /* slot 0 is reserved */
 
-static void gen_lock(void)   { while (atomic_flag_test_and_set_explicit(&s_gen_lock, memory_order_acquire)) { } }
-static void gen_unlock(void) { atomic_flag_clear_explicit(&s_gen_lock, memory_order_release); }
+static void gen_lock(void)   { iron_spin_lock(&s_gen_lock); }
+static void gen_unlock(void) { iron_spin_unlock(&s_gen_lock); }
 
 static iron_atomic_u64 *gen_entry(uint32_t slot) {
     _Atomic(iron_atomic_u64 *) *cp = &iron_gen_chunks[slot >> IRON_GEN_CHUNK_BITS];
@@ -132,43 +133,43 @@ uint64_t iron_gen_new(bool arena) {
 /* Receiver pins (iron_runtime.h): few at a time, in an array under a
  * spin lock; iron_gen_pin_count is read without it on every end. */
 _Atomic uint64_t iron_gen_pin_count;
-static atomic_flag s_gpin_lock = ATOMIC_FLAG_INIT;
+static iron_spin_t s_gpin_lock = IRON_SPIN_INIT;
 static uint64_t *s_gpins;
 static size_t    s_ngpins, s_gpincap;
 
 void iron_gen_pin(uint64_t gen) {
     if (!(gen & IRON_GEN_SLOT_TAG) || (gen & IRON_STACK_TAG)) return;
-    while (atomic_flag_test_and_set_explicit(&s_gpin_lock, memory_order_acquire)) { }
+    iron_spin_lock(&s_gpin_lock);
     if (s_ngpins == s_gpincap) {
         size_t cap = s_gpincap ? s_gpincap * 2 : 16;
         uint64_t *n = (uint64_t *)realloc(s_gpins, cap * sizeof(uint64_t));
-        if (!n) { atomic_flag_clear_explicit(&s_gpin_lock, memory_order_release);
+        if (!n) { iron_spin_unlock(&s_gpin_lock);
                   iron_oom_abort("receiver pins"); }
         s_gpins = n;
         s_gpincap = cap;
     }
     s_gpins[s_ngpins++] = gen;
     atomic_fetch_add_explicit(&iron_gen_pin_count, 1, memory_order_relaxed);
-    atomic_flag_clear_explicit(&s_gpin_lock, memory_order_release);
+    iron_spin_unlock(&s_gpin_lock);
 }
 
 void iron_gen_unpin(uint64_t gen) {
     if (!(gen & IRON_GEN_SLOT_TAG) || (gen & IRON_STACK_TAG)) return;
-    while (atomic_flag_test_and_set_explicit(&s_gpin_lock, memory_order_acquire)) { }
+    iron_spin_lock(&s_gpin_lock);
     for (size_t i = s_ngpins; i > 0; i--) {
         if (s_gpins[i - 1] != gen) continue;
         s_gpins[i - 1] = s_gpins[--s_ngpins];
         atomic_fetch_sub_explicit(&iron_gen_pin_count, 1, memory_order_relaxed);
         break;
     }
-    atomic_flag_clear_explicit(&s_gpin_lock, memory_order_release);
+    iron_spin_unlock(&s_gpin_lock);
 }
 
 static bool gen_is_pinned(uint64_t gen) {
     bool p = false;
-    while (atomic_flag_test_and_set_explicit(&s_gpin_lock, memory_order_acquire)) { }
+    iron_spin_lock(&s_gpin_lock);
     for (size_t i = 0; i < s_ngpins && !p; i++) p = s_gpins[i] == gen;
-    atomic_flag_clear_explicit(&s_gpin_lock, memory_order_release);
+    iron_spin_unlock(&s_gpin_lock);
     return p;
 }
 
@@ -222,7 +223,7 @@ uint64_t iron_heap_next_gen(void) {
  * an element). iron_list_pin_count is their total, read without the lock
  * by the fast path of IRON_LIST_PIN_CHECK. */
 _Atomic uint64_t iron_list_pin_count;
-static atomic_flag s_pin_lock = ATOMIC_FLAG_INIT;
+static iron_spin_t s_pin_lock = IRON_SPIN_INIT;
 /* kind 0 list, 1 receiver, 2 the row of a receiver, 3 an interface value
  * used as one of its implementors, 4 the start of a view, whose elements end
  * at `end` (NULL for the other kinds) */
@@ -231,8 +232,8 @@ static atomic_flag s_pin_lock = ATOMIC_FLAG_INIT;
 static struct { const void *buf; const void *end; uint64_t count, rows; int kind; } *s_pins;
 static size_t s_npins, s_pincap;
 
-static void pin_lock(void)   { while (atomic_flag_test_and_set_explicit(&s_pin_lock, memory_order_acquire)) { } }
-static void pin_unlock(void) { atomic_flag_clear_explicit(&s_pin_lock, memory_order_release); }
+static void pin_lock(void)   { iron_spin_lock(&s_pin_lock); }
+static void pin_unlock(void) { iron_spin_unlock(&s_pin_lock); }
 
 static void addr_pin_entry(const void *buf, const void *end, int kind, uint64_t rows) {
     pin_lock();
@@ -2619,7 +2620,7 @@ bool iron_match_park_value_slow(void *place, const void *value, size_t size, siz
  * threads read a registered block only under the registry lock, which the
  * exit takes before the block disappears with its thread. */
 _Thread_local IronStackTLS iron_stk = { .gen = IRON_STACK_GEN_INIT };
-static atomic_flag s_stack_lock = ATOMIC_FLAG_INIT;
+static iron_spin_t s_stack_lock = IRON_SPIN_INIT;
 static struct {
     IronStackTLS *tls;        /* NULL when the number is free or retired */
     uint64_t      next_id;    /* the id sequence, kept across owners */
@@ -2628,8 +2629,8 @@ static uint32_t s_stack_free[IRON_STACK_THREADS];
 static uint32_t s_stack_nfree;
 static uint32_t s_stack_next = 1;
 
-static void stack_lock(void)   { while (atomic_flag_test_and_set_explicit(&s_stack_lock, memory_order_acquire)) { } }
-static void stack_unlock(void) { atomic_flag_clear_explicit(&s_stack_lock, memory_order_release); }
+static void stack_lock(void)   { iron_spin_lock(&s_stack_lock); }
+static void stack_unlock(void) { iron_spin_unlock(&s_stack_lock); }
 
 /* A number with ids left, registered to this thread. Under the lock. */
 static uint32_t stack_take_number(void) {
@@ -2787,12 +2788,12 @@ typedef struct IronPayloadGen {
     struct IronPayloadGen *onext;   /* same owner bucket */
 } IronPayloadGen;
 _Atomic uint64_t iron_payload_gen_count;
-static atomic_flag s_pl_lock = ATOMIC_FLAG_INIT;
+static iron_spin_t s_pl_lock = IRON_SPIN_INIT;
 static IronPayloadGen **s_pl_places, **s_pl_owners;
 static size_t s_pl_buckets, s_pl_count;
 
-static void pl_lock(void)   { while (atomic_flag_test_and_set_explicit(&s_pl_lock, memory_order_acquire)) { } }
-static void pl_unlock(void) { atomic_flag_clear_explicit(&s_pl_lock, memory_order_release); }
+static void pl_lock(void)   { iron_spin_lock(&s_pl_lock); }
+static void pl_unlock(void) { iron_spin_unlock(&s_pl_lock); }
 
 #define IRON_PAYLOAD_BLOCK_SHIFT 6
 static size_t pl_mix(uint64_t x) {
