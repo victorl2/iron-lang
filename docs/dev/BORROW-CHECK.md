@@ -11553,8 +11553,9 @@ callers can name.
 | a growable list | the list added to, removed from or replaced; what it is stored in replaced; a list it is inside of losing an element. As a pointer to an element (`HOLD_ELEMENT`) |
 | the bytes of a String | the String, or what it is stored in, assigned (`s = t`, `s += t`): the text is given back. An element it lies in changing places (#3081, below) |
 | an array of fixed size, a bounded vector or a String stored in an element of a growable list (`Place.stored`) | that list added to, removed from or replaced, as a pointer to an element of it: the view points into its buffer. A String of 23 bytes or less is stored where it sits |
-| a bounded vector whose elements own memory | the vector losing elements (`pop`, `remove`, `clear`) or replaced: the view is longer than the vector |
-| any of them whose elements own memory, or a String | a list or a bounded vector on the way losing the element it is in |
+| a bounded vector, whatever its elements are (#3167, below) | the vector losing elements (`pop`, `remove`, `clear`), or it or what it is stored in replaced: the view may be longer than the vector |
+| an array of fixed size in an element of a bounded vector (#3167) | that vector losing elements or replaced |
+| any of them | a list or a bounded vector on the way losing the element it is in |
 
 Not ended: an element given another value where it sits (the view reads
 the element that is there; the variable of a `for` loop over the view is
@@ -16892,8 +16893,8 @@ The message is `iron: value changed while a view of it is in use`
 
 **What the pin does not stop,** and none of it reads freed memory: an
 element assigned where it sits (the view reads the new one, as the manual
-says), and elements of a bounded vector that own nothing, whose slots keep
-their numbers after a `pop` (#3167). A short text that is assigned stops the
+says). Elements that own nothing and that a bounded vector no longer has stop
+the program since #3167. A short text that is assigned stops the
 program since #3004, and one that is moved in place since #3081.
 Memory that comes from an allocator of its own (an aligned block on
 Windows) is matched by its start alone, so a slice of such a list is not
@@ -17501,9 +17502,9 @@ change when the function that makes the call is itself run as a function value
 apart (the middle of an odd number, an `insert` behind the element), and a
 text of more than 23 bytes is in a buffer of its own, which is not known.
 
-*Accepted, by the manual:* a bounded vector of values that own nothing, whose
-view reads the elements that are there; and a view of an array of fixed size
-in an element, which reads what its slots hold, as after an assignment.
+*Accepted, by the manual:* a view of an array of fixed size in an element,
+which reads what its slots hold, as after an assignment. A bounded vector of
+values that own nothing was accepted here too until #3167.
 
 **At run time.** A view under a function value or a task is pinned (#2963,
 #3004), and the operation asks for the pin before it moves anything:
@@ -17546,6 +17547,70 @@ an element of its view is given to a call),
 (`tests/integration/view_reorder/matrix.py`): what the view is of by what is
 done to it, by a function that is called, a function value and a task, under
 valgrind; `library.py` beside it makes the change in a library.
+
+### A bounded vector that gets shorter under a view (#3167)
+
+`val v = g.view()`, `change()`, a read of `v[2]`, with `g` a `[Int; <=4]` of
+three numbers and a `change` that runs `g = [9]` or `g.pop()`: accepted in
+every mode, and the view read elements the vector no longer had. Nothing is
+freed, so no tool saw it. The rule asked whether the elements own memory.
+The owner decided that a bounded vector that gets shorter ends a view of it,
+whatever its elements are: `pop`, `remove`, `clear` and an assignment. A
+`push`, an `insert`, a `reverse()`, a `sort()` and the assignment of an
+element leave every index of the view with an element and stay accepted.
+
+**In the rule.** `loses_elements` gives the effect of the three methods for
+every bounded vector. When its elements own nothing the effect is marked
+`counted` (`Effect.counted`, the mark `c` in a stub), and only a view minds a
+counted effect: a loop over the vector reads a copy, and a pointer to an
+element or an element that is lent reads bytes that stay, or stops by the
+note of #3000. `view_hit_at` no longer asks what the elements own for a view
+of a bounded vector: replaced, shorter, or in a row that changes places
+(`holds_viewed_bytes` counts every bounded vector). `Hold.owns` is
+`parts_end`: a view of a part of an element may end when the element owns
+memory or has a bounded vector in it, which covers the view a call returned.
+
+*An array of fixed size* has all its elements as long as it is there. One in
+an element of a bounded vector is not when that element is taken out, or the
+vector around it is replaced (`in_bounded_under`). This was missed for
+Strings as well: `g[1].two.view()` and `g.pop()`.
+
+**At run time.** What a pinned view reads is asked for:
+
+- `pop`, `remove` and `clear` ask for the range that leaves or shifts, for
+  every type of element (`IRON_VIEW_RANGE_CHECK`);
+- `IRON_VIEW_LEFT_CHECK(bv)` is asked after a write, of each bounded vector in
+  what was written: it stops the program when a pinned view starts in the
+  data of the vector and ends past its length. After the write, since the
+  length of the new vector is known then, and nothing that lies there has been
+  read yet. It stands at an assignment, at the `reverse()` of a list and the
+  `insert()` and `reverse()` of a bounded vector whose elements have a bounded
+  vector in them, at a column of a list kept in columns, and at the row of a
+  list of interface values that gets a value of the same type;
+- `iron_view_inside_check` is asked instead for a value whose bounded vectors
+  are not known by its type (an enum, an interface value): a view that starts
+  in it stops the program. The value an interface value held is released by
+  the assignment, so such a view has ended in any case.
+
+So an assignment of as many elements as the view reads, or more, is E0377
+where the function that makes it has a name and runs under a function value.
+The length is not known to the rule.
+
+Each check is one relaxed load where nothing is pinned, and none is written in
+a program that takes no pin.
+
+*Rejected and right to run,* as before for elements that own memory: a vector
+that is given a value as long as the old one, an element taken out behind what
+the view reads (`g.view().slice(0, 1)` and `g.pop()`), a vector that is filled
+again before the view is read.
+
+Tests: `compile_fail/borrow/view_bounded_numbers_*` (four) and
+`view_fixed_in_bounded_popped`,
+`borrow_accept/view_bounded_shorter_near_misses`, and
+`test_bounded_shorter_matrix_*` (`tests/integration/bounded_shorter/matrix.py`):
+where the vector is kept by what is done to it, by a function that is called,
+in a loop over the view, by a function value and by a task, under valgrind.
+`library.py` in `tests/integration/view_reorder` makes the change in a library.
 
 ### A view in a list of a value given by value (#2966)
 

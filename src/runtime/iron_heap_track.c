@@ -725,7 +725,17 @@ void iron_view_range_check(const void *from, size_t bytes) {
     if (pinned) iron_view_pinned_panic();
 }
 
-/* A pinned view of bytes that starts in the `size` bytes at `place`. */
+/* A pinned view that starts in the `size` bytes at `place`. */
+static void iron_view_range_starts(const void *place, size_t size) {
+    bool pinned = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !pinned; i++)
+        pinned = PIN_IS_VIEW(s_pins[i].kind) && (uintptr_t)s_pins[i].buf - (uintptr_t)place < size;
+    pin_unlock();
+    if (pinned) iron_view_pinned_panic();
+}
+
+/* The same of a view of bytes. */
 void iron_view_text_check(const void *place, size_t size) {
     bool pinned = false;
     pin_lock();
@@ -751,6 +761,21 @@ void iron_view_rows_check(const void *base, int64_t count, size_t stride, size_t
     }
     pin_unlock();
     if (pinned) iron_view_pinned_panic();
+}
+
+void iron_view_left_check(const void *data, int64_t len, int64_t cap, size_t size) {
+    uintptr_t from = (uintptr_t)data, end = from + (size_t)len * size, limit = from + (size_t)cap * size;
+    bool pinned = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !pinned; i++)
+        pinned = PIN_IS_VIEW(s_pins[i].kind) && (uintptr_t)s_pins[i].buf >= from &&
+                 (uintptr_t)s_pins[i].buf < limit && (uintptr_t)s_pins[i].end > end;
+    pin_unlock();
+    if (pinned) iron_view_pinned_panic();
+}
+
+void iron_view_inside_check(const void *place, size_t size) {
+    if (size > 1) iron_view_range_starts((const char *)place + 1, size - 1);
 }
 
 /* IRON_VIEW_SORT_CHECK. */
