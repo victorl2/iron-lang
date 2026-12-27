@@ -13931,6 +13931,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (cf) callee_any_name = rn2;
             }
         }
+        /* The callee when its body is Iron code, here or in a library: it
+         * takes its parameters as a function of the program does. */
+        const char *callee_code_name = callee_ir_name;
+        if (!callee_code_name && callee_any_name) {
+            IronLIR_Func *lf = emit_find_ir_func(ctx, callee_any_name);
+            if (lf && lf->is_library_decl) callee_code_name = callee_any_name;
+        }
 
         /* Receiver ABI: the HIR→LIR lowering layer sets `self_by_addr` on
          * calls whose target C function takes its first argument by pointer
@@ -14301,12 +14308,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * *((T *)_vN.addr) instead of *_vN for deref. */
                 bool needs_deref = false;
                 bool arg_is_fat_ptr = emit_val_is_any_fat_ptr(fn, arg_id);
-                /* (A method of a library has no body here and takes its
-                 * parameters as a function of the program does.) */
-                if ((arg_is_fat_ptr || emit_val_is_heap_ptr(fn, arg_id)) && (callee_ir_name || callee_any_name)) {
-                    IronLIR_Func *callee_fn = emit_find_ir_func(ctx, callee_ir_name ? callee_ir_name
-                                                                                    : callee_any_name);
-                    if (callee_fn && (callee_ir_name || callee_fn->is_library_decl) && i < callee_fn->param_count) {
+                if ((arg_is_fat_ptr || emit_val_is_heap_ptr(fn, arg_id)) && callee_code_name) {
+                    IronLIR_Func *callee_fn = emit_find_ir_func(ctx, callee_code_name);
+                    if (callee_fn && i < callee_fn->param_count) {
                         Iron_Type *param_t = callee_fn->params[i].type;
                         if (param_t && param_t->kind == IRON_TYPE_OBJECT) {
                             needs_deref = true;
@@ -14342,8 +14346,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                          * converted to the first of them in the registry
                          * whatever the parameter's type was. */
                         const char *param_iface_name = NULL;
-                        if (callee_ir_name) {
-                            IronLIR_Func *callee_fn2 = emit_find_ir_func(ctx, callee_ir_name);
+                        if (callee_code_name) {
+                            IronLIR_Func *callee_fn2 = emit_find_ir_func(ctx, callee_code_name);
                             if (callee_fn2 && i < callee_fn2->param_count) {
                                 Iron_Type *pt2 = callee_fn2->params[i].type;
                                 if (pt2 && pt2->kind == IRON_TYPE_INTERFACE &&
@@ -14356,7 +14360,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         /* A function value: its type gives the parameter's.
                          * The object was passed as it is, and the C did not
                          * compile. */
-                        if (!param_iface_t && !callee_ir_name && has_env_arg) {
+                        if (!param_iface_t && !callee_code_name && has_env_arg) {
                             Iron_Type *fvt = emit_get_value_type(fn, instr->call.func_ptr);
                             if (fvt && fvt->kind == IRON_TYPE_FUNC && i < fvt->func.param_count) {
                                 Iron_Type *pt3 = fvt->func.param_types[i];
@@ -14372,7 +14376,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                          * `shape_twice(x: Sq)` next to `interface Shape`
                          * had its argument wrapped, #672). */
                         if (!param_iface_t &&
-                            !(callee_ir_name && emit_find_ir_func(ctx, callee_ir_name))) {
+                            !(callee_code_name && emit_find_ir_func(ctx, callee_code_name))) {
                             const char *callee_resolved = NULL;
                             IronLIR_ValueId fp = instr->call.func_ptr;
                             if (fp != IRON_LIR_VALUE_INVALID &&
@@ -14454,7 +14458,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     }
                     if (!wrapped) {
                         const char *lt = NULL, *lcell = NULL;
-                        bool lends = callee_ir_name || has_env_arg;
+                        bool lends = callee_code_name || has_env_arg;
                         if (!lends && !instr->call.func_decl) {
                             /* A lookup in a table, or the dispatcher of an
                              * interface method, which hands its parameters

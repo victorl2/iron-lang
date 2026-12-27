@@ -495,6 +495,45 @@ static Iron_Node *template_of(Iron_Program *program, GenInst *gi, Iron_Node *d) 
     return NULL;
 }
 
+/* Is `name` an interface that the stub of a library declares? */
+static bool names_library_interface(const Iron_Program *program, const char *name) {
+    for (int i = 0; name && i < program->decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (d && d->kind == IRON_NODE_INTERFACE_DECL && ((const Iron_InterfaceDecl *)d)->name &&
+            strcmp(((const Iron_InterfaceDecl *)d)->name, name) == 0)
+            return iron_origin_is_library_stub(d->span.filename);
+    }
+    return false;
+}
+
+/* An instance the program makes of a generic object of a library is a type
+ * the library's archive was built without, as a type the program declares
+ * is (E0339, #1625): it does not implement the library's interfaces. It
+ * keeps the methods. */
+static void drop_library_interfaces(const Iron_Program *program, Iron_ObjectDecl *od) {
+    int own = od->own_implements_count, w = 0;
+    for (int i = 0; i < od->implements_count; i++) {
+        if (names_library_interface(program, od->implements_names[i])) {
+            if (i < own) od->own_implements_count--;
+            continue;
+        }
+        od->implements_names[w] = od->implements_names[i];
+        if (od->implements_spans && i < own) od->implements_spans[w] = od->implements_spans[i];
+        w++;
+    }
+    od->implements_count = w;
+}
+
+bool iron_generics_library_implementor(const Iron_ObjectDecl *od, const char *iface) {
+    if (!od || !iface || !iron_origin_is_library_stub(od->span.filename)) return false;
+    const Iron_Node *t = iron_generics_instance_of(od->name, NULL, NULL);
+    if (!t || t->kind != IRON_NODE_OBJECT_DECL) return false;
+    const Iron_ObjectDecl *tod = (const Iron_ObjectDecl *)t;
+    for (int i = 0; i < tod->implements_count; i++)
+        if (tod->implements_names[i] && strcmp(tod->implements_names[i], iface) == 0) return true;
+    return false;
+}
+
 static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena,
                            Iron_DiagList *diags) {
     /* Print the template (for an object, together with its methods and
@@ -584,6 +623,9 @@ static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena
         Iron_Node *t = template_of(program, gi, d);
         if (t) copy_spans(d, t);
         else set_spans(d, gi->decl->span);
+        if (d->kind == IRON_NODE_OBJECT_DECL && !((Iron_ObjectDecl *)d)->is_patch &&
+            iron_origin_is_library_stub(d->span.filename))
+            drop_library_interfaces(program, (Iron_ObjectDecl *)d);
         /* An instance of a template whose body was set aside has an empty
          * body too: it is elided as well (stdlib_reach.h). */
         if (iron_decl_body_elided(t ? t : gi->decl)) iron_decl_set_body_elided(d);

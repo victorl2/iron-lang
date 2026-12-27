@@ -9450,7 +9450,7 @@ The line is `none`, `all`, or items separated by spaces:
 | `handle{T} PATH` | a place under some value of type `T` that a pointer or a handle refers to |
 | `globals` | a global that has no name there |
 | `runs(N)`, `runs` | whatever the function given for parameter `N`, or a function it keeps, changes |
-| `calls(I.m)` | whatever the method `m` of the library's interface `I` changes in the types of the program that implement it |
+| `calls(I.m)` | whatever the method `m` of the library's interface `I` changes in the types of the program that implement it<!-- unreleased -->; a program has none (`E0339`, below)<!-- /unreleased --> |
 | `blocks` | whatever a `drop` or `copy` block of the program changes: the function copies or ends a value of an interface, a function type or a type parameter |
 
 After the changes, and after `all` too, come the places the function lends
@@ -9610,7 +9610,13 @@ ones included, whether or not anything constructs it. That is why the
 private implementors are declared. A list of an interface of a library
 therefore always keeps whole objects and the position of each element; a
 `layout:` hint on such a list has no effect, in the library or in the
-program.
+program.<!-- unreleased --> The library was built with the implementors it declares, so a
+type of the program cannot be another one: `impl I`, on an object or in a
+patch, is `E0339` where `I` is an interface of the stub. Implement it in the
+library, or give the library a function that calls the method. An instance
+the program makes of a generic object of the library (`Wrap[String]`) is such
+a type too: it has the methods and satisfies a bound `[T: I]`, and it does
+not convert to `I`.<!-- /unreleased -->
 
 A program that uses the stub checks its calls into the library against
 those summaries, as it does calls into its own code, and reports each
@@ -13987,6 +13993,7 @@ codes cited in this manual:
 | E0336 | `return` inside a `defer` body |
 | E0337 | a local binding used after `take()` moved its value out, on every path or on some (6.8.1) |
 | E0338 | `take()` of a value that cannot be moved from where it is: a parameter, a view, a binding a closure or a pointer shares, a field, an element or a global that is not optional or cannot be assigned there (6.8.1) |
+| <!-- unreleased -->E0339<!-- /unreleased --> |<!-- unreleased --> `impl I` on a type of the program where a library used through its stub declares `I` (6.9.11)<!-- /unreleased --> |
 | E0340, E0341 | `try` on a value that is not a `Result`; `try` on an optional (9.1.2) |
 | E0342 | `try` where the error has nowhere to go: the function (the innermost lambda) does not return a `Result`, or it is `main`, an `init`, `drop` or `copy` body, a `spawn` or `parallel for` body, or a global's initializer (9.1.2) |
 | E0343, E0344 | `try` on a `Result` whose error type is not the one the function returns; `try` in a `defer` body (9.1.2) |
