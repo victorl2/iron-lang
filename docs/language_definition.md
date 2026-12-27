@@ -3709,7 +3709,7 @@ declarations are used by their own names.
 
 The modules that require an import are `math`, `io`, `time`, `log`,
 `hint`, `os`, `atomic`, `net`, `http`, `websocket`, `url`, `json`, `crypto`,
-`encoding`, `mysql`, `ml`, `raylib` and `decimal`<!-- unreleased -->, and `compress`<!-- /unreleased -->; their functions are
+`encoding`, `mysql`, `ml`, `raylib` and `decimal`<!-- unreleased -->, `compress` and `testing`<!-- /unreleased -->; their functions are
 called on the capitalized module object (`import math`, then
 `Math.sqrt(x)`).
 Everything else in section 9 (strings, lists, `Result`, `ParseError`,
@@ -13554,6 +13554,79 @@ through it moves the position under the reader.
 program that imports `compress`, on Linux, macOS and Windows. The module
 is not available for the web target: `import compress` is an error there.
 <!-- /unreleased -->
+<!-- unreleased -->
+
+### 9.16 `testing` (import)
+
+`import testing` gives `Gen`, a source of generated values for the `test`
+blocks of section 10.2.1. A test makes one with `Gen()` and draws the values
+it needs; `iron test` runs it on many inputs, and makes a failing input
+smaller. Every method draws the next value of the case the test is run on:
+
+| Method | Value | Simplest |
+|--------|-------|----------|
+| `int(min: Int, max: Int)` | an `Int` from `min` to `max`, both included | 0, or the end of the range nearest to it |
+| `bool()` | a `Bool` | `false` |
+| `float(min: Float, max: Float)` | a finite `Float` from `min` to `max`, both included, a whole number in about one of four | a whole number near 0 |
+| `string(min_len: Int, max_len: Int)` | a `String` of that many characters: printable ASCII, tab, newline and some characters outside ASCII (accents, CJK, an emoji, combining and zero-width ones) | the shortest, made of `a` |
+| `bytes(min_len: Int, max_len: Int)` | a `String` of that many bytes of any value | the shortest, made of zero bytes |
+| `pick[T](items: [T])` | a copy of one of the items | the first |
+| `list[T](min_len: Int, max_len: Int, item: func(Gen) -> T)` | a list of that many items, each made by `item` | the shortest, of the simplest items |
+
+"Simplest" is what a failing input is made smaller towards. Values are not
+drawn evenly: small numbers, the ends of a range and short lists come more
+often than chance gives them, since that is where programs fail.
+
+The values of an object are drawn one by one, in `item` or in a function of
+the test's own that takes a `Gen`:
+
+<!-- doctest-test -->
+```iron
+import testing
+
+object Order {
+    val id: Int
+    val side: String
+    val quantity: Int
+}
+
+func any_order(g: Gen) -> Order {
+    return Order(g.int(1, 1000000), g.pick(["buy", "sell"]), g.int(1, 500))
+}
+
+func net(orders: [Order]) -> Int {
+    var total = 0
+    for o in orders {
+        if o.side == "buy" {
+            total += o.quantity
+        } else {
+            total -= o.quantity
+        }
+    }
+    return total
+}
+
+test "the net position is within what was traded" {
+    val g = Gen()
+    val orders = g.list(0, 30, any_order)
+    var traded = 0
+    for o in orders {
+        traded += o.quantity
+    }
+    val n = net(orders)
+    assert(n <= traded and n >= -traded)
+}
+```
+
+A wrong range (`max` below `min`, a negative length, an end of a `float`
+that is not finite) and a `pick` from an empty list are mistakes of the test
+and panic. So does a draw outside a `test` block, where there is no case to
+take values from: `Gen` is not a source of random numbers for a program
+(`Math.random_int` is, section 9.4). The values are drawn by the test's own
+thread, before it hands them to tasks; a draw in a task panics, since the
+order of the draws is what makes a case the same each time. One case draws at
+most 1048576 values, each character and each item of a list counted.
+<!-- /unreleased -->
 
 ---
 
@@ -13589,7 +13662,7 @@ lists the files it would change. In a package, `iron build`, `iron run` and `iro
 check` take no file argument (a `.iron` file given to them is compiled on
 its own, as a single file of section 10.1, without the package; program
 arguments follow `--` in `iron run`), and `iron test` takes one, a name filter (`iron test -- -name` for
-a filter that starts with `-`); any other argument is an error, as is a
+a filter that starts with `-`)<!-- unreleased -->, `--fuzz` and `--replay` (section 10.2.1)<!-- /unreleased -->; any other argument is an error, as is a
 second file given to `ironc`. Builds and checks of the same package may run
 at the same time. All files of a package share one namespace: a
 `pub` declaration in one file is visible in every other file, and a
@@ -13688,6 +13761,72 @@ test "digits parse" {
     assert_eq(parse_digit("x"), -1)
 }
 ```
+<!-- unreleased -->
+
+**Generated input.** A test that draws values from a `Gen` (`import
+testing`, section 9.16) is run on many cases, each in a process of its own.
+There is nothing to declare: the first run of a test shows whether it draws.
+
+<!-- doctest-test -->
+```iron
+import testing
+
+func reversed(s: String) -> String {
+    var out = ""
+    for i in range(s.len()) {
+        out = s.char_at(i) + out
+    }
+    return out
+}
+
+test "reversing twice gives the text back" {
+    val g = Gen()
+    val s = g.string(0, 40)
+    assert_eq(reversed(reversed(s)), s)
+}
+```
+
+- `iron test` runs such a test on 16 fixed seeds, 0 to 15, and prints
+  `test <name> ... ok (16 cases)`. Seed 0 is the simplest input: the shortest
+  lists, zeros. The run is the same every time.
+- `iron test --fuzz <count>` (`5000`) or `--fuzz <time>` (`30s`, `10m`,
+  `2h`) makes the same run and then goes on with new cases, others each time.
+  A count is for each test that takes generated input, a time is shared by
+  all of them, and a filter chooses among them as usual. A test stops at its
+  first failure, which is printed at once; Ctrl-C ends the run with its
+  report.
+- `iron test --replay <token>` runs one case and nothing else. It takes no
+  filter and no `--fuzz`.
+
+A failing case is made smaller: the test is run again on simpler inputs, and
+one is kept when the test still fails at the same source line (for a stop
+without a line, with the same message). The report shows the values the
+smallest one drew, at most 40 lines of them, then the output, then the token
+of exactly that case:
+
+```text
+test parse keeps the sign ... FAILED
+    input (seed 5, made smaller in 10 runs):
+      int(-100, 100): -10
+    assertion failed: assert_eq at src/parse.iron:28: expected -10, got 10
+    replay: iron test --replay iron1.18c617c5.0.t.iQE.9337ed47
+```
+
+A token holds the name of the test (as a hash) and the choices behind the
+values, so it stays valid as long as the test keeps its name and draws its
+values the same way, whatever else changes: it can be kept in a bug report,
+and run again after the fix. When the test draws differently, `--replay` says
+that this is not the same case. A case whose choices are too many for a
+command line (more than about 2000 characters) gets a token of its seed, and
+the report shows it as it was before it was made smaller. A test that fails
+and then passes on the same input depends on something else (a file, the
+clock, the order of its tasks); the report says so.
+
+Making a case smaller stops after 2000 runs or 30 seconds. With `--fuzz`, a
+case that runs longer than 60 seconds fails; it is printed with its token
+and is not made smaller. The tests of a standalone program with its own
+`main` take no generated input.
+<!-- /unreleased -->
 
 ### 10.3 Third-party code
 

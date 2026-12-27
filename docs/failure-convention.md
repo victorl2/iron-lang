@@ -108,6 +108,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
+| Testing | 0 | 0 | 0 | 0 | nothing to convert (#3262) |
 | Total (TLS not added) | 3992 | 396 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
@@ -889,3 +890,8 @@ The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `C
 
 `Zstd.reader(file)`, `Gzip.reader(file)` and `Lz4.reader(file)` cannot fail and are not counted: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
 
+### Testing (`src/stdlib/testing.iron`, `src/stdlib/iron_testing.c`)
+
+Fallible operations: 0. Follow the rule: 0. Do not: 0.
+
+The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails.

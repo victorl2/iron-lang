@@ -1970,6 +1970,12 @@ __attribute__((noreturn))
 #endif
 void iron_panic_compress_argument(const char *type, const char *operation, const char *what,
                                   int64_t value, int64_t low, int64_t high);
+/* A wrong use of the generated input of a test (#3262): `what` says which.
+ * Called by src/stdlib/iron_testing.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_test_input(const char *what);
 
 /* A list of pixels shorter than the texture it updates, and a rectangle
  * that is not inside the texture (#1942). Called by the shims of

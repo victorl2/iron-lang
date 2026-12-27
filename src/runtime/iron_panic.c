@@ -654,6 +654,25 @@ void iron_panic_compress_argument(const char *type, const char *operation, const
     abort();
 }
 
+/* Generated input of a test (iron_runtime.h). */
+void iron_panic_test_input(const char *what) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic(what, NULL, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"test_input\",\"message\":", stderr);
+        write_json_string(what);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: %s\n", what);
+    }
+    fflush(stderr);
+    abort();
+}
+
 /* write_at on a handle opened with OpenMode.Append: every write of such a
  * handle goes to the end of the file, so a write at an offset is a
  * contradiction in the program's own text.

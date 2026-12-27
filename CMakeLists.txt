@@ -406,6 +406,7 @@ add_library(iron_stdlib STATIC
     src/stdlib/iron_websocket.c
     src/stdlib/iron_json.c
     src/stdlib/iron_encoding.c
+    src/stdlib/iron_testing.c
     src/stdlib/iron_crypto.c
     src/stdlib/iron_mysql.c
 )
@@ -3609,6 +3610,14 @@ if(Python3_FOUND)
         add_test(NAME test_git_version COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_SOURCE_DIR}/tests/ci/test_git_version.py)
     endif()
+    # Generated input of `test` blocks, --fuzz and --replay (#3262).
+    add_test(NAME test_blocks_generated
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/test_blocks/generated_test.py
+                     $<TARGET_FILE:ironc> $<TARGET_FILE:iron>)
+    set_tests_properties(test_blocks_generated PROPERTIES
+        LABELS "integration;test-blocks" TIMEOUT 3600
+        PASS_REGULAR_EXPRESSION "generated_test OK")
     # The C of a program is .iron-build/<name>.c, also where the program
     # is <name>.exe (#2025).
     add_test(NAME test_emit_c_name
