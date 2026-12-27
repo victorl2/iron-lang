@@ -44,6 +44,10 @@ object Keeper {
     val f: func() -> Int
 }
 
+func idle(h: Hasher) -> Int {
+    return 0
+}
+
 func twice(f: func() -> Int) -> Int {
     return f() + f()
 }
@@ -110,7 +114,7 @@ class Val:
         return {
             'res': f'{n}.id', 'var': f'{n}.id', 'rc': f'{n}.id',
             'holder': f'{n}.r.id + {n}.tag.len() * 0',
-            'hasher': f'{n}.handle * 0',
+            'hasher': f'idle({n})',
         }[self.kind]
 
     def body(self, k):

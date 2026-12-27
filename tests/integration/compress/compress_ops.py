@@ -126,6 +126,15 @@ def find_tool(env_name, name):
     return path if path and os.path.exists(path) else None
 
 
+def gnu_gzip(path):
+    """Is the tool GNU gzip? Apple's does not read a member with zero bytes
+    after it as GNU gzip does (#3059)."""
+    done = subprocess.run([path, "--version"], stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, timeout=60)
+    first = done.stdout.decode("utf-8", "replace").splitlines()[:1]
+    return done.returncode == 0 and bool(first) and first[0].startswith("gzip ")
+
+
 def reference_decode(tools, fmt, path):
     """The bytes the reference tool reads from the archive, or None when it
     refuses it; False when there is no tool for the format."""
@@ -405,7 +414,9 @@ def failures_are_values(tool, tools, work, sets, paths):
                     want = results[1] if n == len(padded) - 1 else results[0]
                     check(a.startswith("ok ") and (a, b) == want,
                           "gzip with zero padding (%d): %s / %s" % (n, a, b))
-            if tools["gzip"]:
+            if tools["gzip"] and not gnu_gzip(tools["gzip"]):
+                print("the gzip tool is not GNU gzip: not asked how it reads zero padding", flush=True)
+            elif tools["gzip"]:
                 path = os.path.join(work, "padded.gz")
                 write(path, whole + b"\0" * 512)
                 check(reference_decode(tools, "gzip", path) == text, "the gzip tool reads past zero padding")

@@ -49,6 +49,7 @@ typedef struct {
      * body the first time a call asks (callee_outs). While a body is read
      * for this, nothing is reported (quiet). */
     struct { const Iron_Node *key; struct OutPair *value; } *outs;
+    void       **memo;           /* set: where `outs` is kept between questions */
     /* The bodies asked for since the first request that is still open,
      * with what the readings so far found for each (a function that calls
      * itself, functions that call each other). `outs_cycle`: one of them
@@ -3020,6 +3021,18 @@ static bool read_outs(ViewCtx *ctx, const Iron_Node *decl) {
  * body cannot be read this way: there is none (an extern function, one of
  * a library stub) or it is a generic template; the call then goes by the types
  * (var_arguments), as a call through an interface does. */
+/* The answers the caller keeps (Iron_ViewLive.memo) are one table for
+ * every question in progress: the flow of a view asks its client, which asks
+ * again (iron_view_var_param_keeps) and may add to the table, and so move
+ * it. It is taken from the memo before each use and put back after it. */
+static void memo_take(ViewCtx *ctx) {
+    if (ctx->memo) ctx->outs = *ctx->memo;
+}
+
+static void memo_put(ViewCtx *ctx) {
+    if (ctx->memo) *ctx->memo = ctx->outs;
+}
+
 static OutPair *callee_outs(ViewCtx *ctx, const Iron_Node *decl, bool *known) {
     *known = false;
     if (!decl) return NULL;
@@ -3045,7 +3058,9 @@ static OutPair *callee_outs(ViewCtx *ctx, const Iron_Node *decl, bool *known) {
             has_type_param(p->resolved_type, 0))
             return NULL;
     }
+    memo_take(ctx);
     ptrdiff_t at = hmgeti(ctx->outs, decl);
+    memo_put(ctx);
     if (at >= 0) {
         OutPair *kept = ctx->outs[at].value;
         *known = !(arrlen(kept) == 1 && !kept[0].dst);
@@ -3085,7 +3100,9 @@ static OutPair *callee_outs(ViewCtx *ctx, const Iron_Node *decl, bool *known) {
             if (read_outs(ctx, ctx->outs_work[i].key)) settled = false;
         if (hmlen(ctx->outs_work) != count) settled = false;
     }
-    /* Not settled: every body of the group goes by the types. */
+    /* Not settled: every body of the group goes by the types. What a
+     * question in between answered already stays as it is. */
+    memo_take(ctx);
     for (ptrdiff_t i = 0; i < hmlen(ctx->outs_work); i++) {
         OutPair *pairs = ctx->outs_work[i].value;
         if (!settled) {
@@ -3094,8 +3111,10 @@ static OutPair *callee_outs(ViewCtx *ctx, const Iron_Node *decl, bool *known) {
             OutPair none = { 0 };   /* no parameter: not known */
             arrput(pairs, none);
         }
-        hmput(ctx->outs, ctx->outs_work[i].key, pairs);
+        if (hmgeti(ctx->outs, ctx->outs_work[i].key) >= 0) arrfree(pairs);
+        else hmput(ctx->outs, ctx->outs_work[i].key, pairs);
     }
+    memo_put(ctx);
     hmfree(ctx->outs_work);
     return callee_outs(ctx, decl, known);
 }
@@ -3268,13 +3287,12 @@ void iron_view_live(Iron_Program *program, Iron_Node *root, Iron_Arena *arena,
     ctx.live = client;
     /* What the callees leave in their `var` view parameters is the same
      * for every function of the program: the caller keeps it. */
-    if (client->memo) ctx.outs = *client->memo;
+    ctx.memo = client->memo;
     FnCtx f = { 0 };
     f.ctx = &ctx;
     check_flow(&f, root);
     if (client->memo) {
         free_unkept_outs(&ctx);
-        *client->memo = ctx.outs;
     } else {
         free_outs(&ctx);
     }
@@ -3289,7 +3307,7 @@ bool iron_view_var_param_keeps(Iron_Program *program, void **memo, const Iron_No
     ctx.program = program;
     ctx.arena = &scratch;
     ctx.quiet = 1;
-    if (memo) ctx.outs = *memo;
+    ctx.memo = memo;
     bool known = false;
     OutPair *pairs = callee_outs(&ctx, callee, &known);
     bool keeps = known;
@@ -3297,7 +3315,6 @@ bool iron_view_var_param_keeps(Iron_Program *program, void **memo, const Iron_No
         if (pairs[i].dst == param && (pairs[i].src != param || pairs[i].part)) keeps = false;
     if (memo) {
         free_unkept_outs(&ctx);
-        *memo = ctx.outs;
     } else {
         free_outs(&ctx);
     }
