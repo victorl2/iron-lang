@@ -6189,6 +6189,7 @@ static void collect_mono_enums_node(HIR_to_LIR_Ctx *ctx, MonoEnumSeen **seen,
         case IRON_NODE_HEAP: {
             Iron_HeapExpr *he = (Iron_HeapExpr *)node;
             register_mono_enum(ctx, seen, he->resolved_type);
+            collect_mono_enums_node(ctx, seen, he->arena_expr);
             collect_mono_enums_node(ctx, seen, he->inner);
             break;
         }
