@@ -6131,19 +6131,25 @@ element, the stored value) was used after it.
   array of fixed size, the variant of an enum and the tag of an interface
   value: zero bytes there are a call of address 0, an array of another
   length, and the first variant or implementor in place of the one it was.
+  An element of an array of fixed size is asked where `$match_moved` stands,
+  a list or a function value too, which nothing else follows there (#2832).
+  A store of a handle, and of a list or a map that ended inside a value that
+  is still ending, is not asked: the new value is lost (#3213).
 
-`tests/integration/ending_place/matrix.py` (`test_ending_place_matrix_*`)
-writes one program for each kind of value (13), each place (a global, a
-field of one, behind one handle and two, in a field of a list element, a
+`tests/integration/ending_place/matrix.py`
+(`test_ending_place_matrix_*`) writes one program for each kind of value
+(13), each place (a global, a field of one, behind one handle and two,
+in a field of a list element, an element of an array of fixed size, a
 global given to a `var` parameter), an assignment and the end of the
-program, and what the block does (assigns the same place, replaces what it
-is reached through, uses it, a near miss): 533 programs. With main at
-4c87fc1f 46 of them make a memory error, 108 run a `drop` block twice or
-never and 56 crash. Now every assignment runs, 133 programs that change or
-call what is ending at the end of the program stop, and none that ran
-stops. `programs/` beside it holds the programs of the issues and the
-places the matrix lacks. One of them ended without an error before and
-stops now: a block that stores another handle to the object that is ending
+program, and what the block does (assigns the same place, replaces what
+it is reached through, uses it, a near miss): 629 programs. Of the 533
+that are not of the fixed array, with main at 4c87fc1f 46 make a memory
+error, 108 run a `drop` block twice or never and 56 crash. Now every
+assignment runs, 159 programs that change or call what is ending at the
+end of the program stop, and none of the 533 that ran on main stops.
+`programs/` beside it holds the programs of the issues and the places
+the matrix lacks. One of them ended without an error before and stops
+now: a block that stores another handle to the object that is ending
 (`stops_handle_kept_at_end`). The handle outlived the object, and only
 because nothing read it was no freed memory read.
 

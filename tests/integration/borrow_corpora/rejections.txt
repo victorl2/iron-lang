@@ -52,6 +52,7 @@ tests/integration/ending_place/programs/interface_var_parameter.iron | E0377 | c
 tests/integration/ending_place/programs/list_and_map_of_interfaces.iron | E0377 | correct-rejection
 tests/integration/ending_place/programs/open_match_arm.iron | E0377 | correct-rejection
 tests/integration/ending_place/programs/part_of_lent_object.iron | E0377 | correct-rejection
+tests/integration/ending_place/programs/stops_array_function_assigned_at_end.iron | E0377 | correct-rejection
 tests/integration/ending_place/programs/stops_function_called_at_end.iron | E0377 | correct-rejection
 tests/integration/ending_place/programs/stops_lent_element.iron | E0377 | correct-rejection
 tests/integration/ending_place/programs/stops_lent_field.iron | E0377 | correct-rejection

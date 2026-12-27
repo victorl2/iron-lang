@@ -1,0 +1,4 @@
+hook 1
+end
+drop 1
+stops: value assigned while it was ending
