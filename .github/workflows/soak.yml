@@ -8,10 +8,10 @@ name: soak
 # linear regression, 1h warmup excluded) > 5 MiB/hr. The 30-minute short
 # soak is run by hand (docs/dev/soak-test-runbook.md).
 
+# Not scheduled and not started by Full CI: a run of several hours does not belong
+# on these runners. Start it by hand when one is wanted.
 on:
-  schedule:
-    - cron: '0 2 * * *'   # 02:00 UTC nightly
-  workflow_dispatch: {}     # by hand, or by Full CI with long runs (full-ci.yml)
+  workflow_dispatch: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.run_id }}

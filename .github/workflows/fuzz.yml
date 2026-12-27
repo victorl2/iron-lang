@@ -41,9 +41,9 @@ name: Fuzz
 #     targets have no dict (LSP inputs are bytes, not Iron source), so the
 #     matrix carries an optional `dict` string which the run step conditions on.
 
+# Not scheduled and not started by Full CI: fuzzing is not part of the CI path.
+# Start it by hand (`gh workflow run fuzz.yml`) when a run on these runners is wanted.
 on:
-  schedule:
-    - cron: '0 6 * * *'
   workflow_dispatch:
 
 permissions:

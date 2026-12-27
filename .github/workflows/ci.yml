@@ -248,7 +248,7 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
           SHARD: ${{ matrix.os == 'macos-latest' && format('-I {0},,4', matrix.shard) || '' }}
         # SHARD is unquoted on purpose: it is two words or none.
-        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark" $SHARD
+        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark|^prog_fuzz" $SHARD
 
       - name: Verify binaries exist
         if: needs.changes.outputs.ci == 'true'
@@ -428,7 +428,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Run unit tests
-        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark"
+        run: ulimit -c 0 && ctest --test-dir build --output-on-failure -j4 -E "benchmark|^prog_fuzz"
 
       - name: Verify binaries exist
         run: |
