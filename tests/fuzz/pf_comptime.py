@@ -481,7 +481,9 @@ class CtGen(Scoped):
 
     def model(self):
         if self.bad:
-            return Expected([], errors=self.bad)
+            # (the model is not run, so nothing says that the rest of the
+            # program stays under the step limit of the compiler)
+            return Expected([], errors=self.bad, also={'E0230'})
         gf = Frame()
         m = Machine(gf, budget=300000)
         for g, call in self.globals_:
