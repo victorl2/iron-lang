@@ -6609,7 +6609,12 @@ reads the element that is there. So are an array of fixed size that is
 replaced, and a list that grows around the list the view is of.<!-- unreleased --> So are
 elements that change places under a view of the whole list, and under a view
 of what one of them keeps in a buffer of its own (a list in it, the bytes of
-a `StringBuilder` in it), which goes along with it.<!-- /unreleased --> A function
+a `StringBuilder` in it), which goes along with it. A call that is given such
+an element where it lies (`show(v[0], turn)` with `show(p: *P, f: func() -> Void)`,
+a `var` parameter, a method that changes its receiver) is `E0377` on every
+build when the elements change places before it returns: it would go on with
+another element. A view of a bounded vector is the exception, as in section
+6.4.<!-- /unreleased --> A function
 that reads a view it was given, or a view of a list it has through a `var`
 parameter or its receiver, after it changed a global, another `var`
 parameter or its receiver is accepted by itself: the call that makes the

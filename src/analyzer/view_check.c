@@ -356,6 +356,8 @@ typedef struct Fact {
 typedef struct { const Iron_Node *origin, *call; Iron_Span at; } ThroughTold;
 typedef struct { const Iron_Node *arm; bool past; } ArmOf;
 
+typedef struct { const Iron_Node *view, *place; } InElement;
+
 typedef struct {
     ViewCtx *ctx;
     struct { const Iron_Node *key; Fact value; } *slots;
@@ -448,6 +450,12 @@ typedef struct {
      * being read where it runs, since the outermost such body was entered
      * (await_runs). */
     const Iron_Node **await_read;
+    /* For the other reader. While the operands of a call are looked at, the
+     * ones that lie in the bytes of an element of a view, each with that
+     * view (held_views_of; NULL: not asked for). While `holder` is set, the
+     * first of them that is reached through the view being read. */
+    InElement **in_elements;
+    const Iron_Node *in_element;
 } FnCtx;
 
 /* The view a place is reached through: the object of the index step
@@ -1102,6 +1110,31 @@ static void held_views(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_Node 
     f->marking = marking;
 }
 
+static const Iron_Node *receiver_of(Iron_Node *call) {
+    Iron_Node **args, *receiver;
+    call_operands(call, &args, &receiver);
+    return receiver;
+}
+
+/* Does `place`, reached through `view`, lie in the bytes of the element: the
+ * element, a field of it, or an element of an array of fixed size or of a
+ * bounded vector in it? The buffer of a list and what is behind a handle
+ * would go along with the element. */
+static bool lies_in_element(const Iron_Node *place, const Iron_Node *view) {
+    for (;;) {
+        bool field = place->kind == IRON_NODE_FIELD_ACCESS;
+        if (!field && place->kind != IRON_NODE_INDEX) return false;
+        const Iron_Node *of = field ? ((const Iron_FieldAccess *)place)->object
+                                    : ((const Iron_IndexExpr *)place)->object;
+        if (of == view) return true;
+        const Iron_Type *t = expr_type((Iron_Node *)of);
+        if (!t || (field ? t->kind != IRON_TYPE_OBJECT
+                         : t->kind != IRON_TYPE_ARRAY || t->array.size < 0))
+            return false;
+        place = of;
+    }
+}
+
 static void held_views_of(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_Node *place,
                           bool taken, Iron_Node ***out, int depth) {
     const Iron_ViewLive *live = f->ctx->live;
@@ -1154,6 +1187,18 @@ static void held_views_of(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_No
         ptrdiff_t at = hmgeti(f->lent_places, (const Iron_Node *)place);
         if (at < 0 || span_within(f->lent_places[at].value->span, f->marking->span))
             hmput(f->lent_places, (const Iron_Node *)place, f->marking);
+    }
+    if (f->in_elements && lies_in_element(place, view)) {
+        /* (A number and a String given by value were read before, and a
+         * method that is not certain to be given the address of its
+         * receiver reads a copy.) */
+        const Iron_Type *t = expr_type(place);
+        InElement at = { view, place };
+        bool read_out = operand == receiver_of(call) ||
+                        (t && (t->kind == IRON_TYPE_STRING || t->kind == IRON_TYPE_BOOL ||
+                               iron_type_is_numeric(t)));
+        if (how == 2 || !read_out)
+            arrput(*f->in_elements, at);
     }
     for (ptrdiff_t i = 0; i < arrlen(*out); i++)
         if ((*out)[i] == view) return;
@@ -1501,8 +1546,13 @@ static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
         Iron_Node **args, *receiver, **views = NULL;
         int count = call_operands(n, &args, &receiver);
         f->marking = n;
+        InElement *lying = NULL;
+        f->in_elements = &lying;
         for (int i = -1; i < count; i++) held_views(f, n, i < 0 ? receiver : args[i], &views, 0);
+        f->in_elements = NULL;
         f->marking = NULL;
+        if (arrlen(lying) && f->ctx->live->in_element) *f->ctx->live->in_element = true;
+        arrfree(lying);
         for (ptrdiff_t i = 0; i < arrlen(views); i++)
             if (views[i]->kind != IRON_NODE_IDENT) hmput(f->kept, views[i], true);
         arrfree(views);
@@ -1720,6 +1770,10 @@ static bool span_within(Iron_Span in, Iron_Span out) {
     return in.end_line < out.end_line || (in.end_line == out.end_line && in.end_col <= out.end_col);
 }
 
+static bool span_after(Iron_Span in, Iron_Span out) {
+    return in.line > out.end_line || (in.line == out.end_line && in.col >= out.end_col);
+}
+
 /* For the other reader (#2821). `to` set: the call `to` takes the address
  * of an element reached through the view whose values are `set`, or is
  * lent one, here: the values no event has reached are marked, and those a
@@ -1782,8 +1836,14 @@ static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
         Change *c = p->change;
         if (!c || c->reported) continue;
         if (f->ctx->live) {
+            /* (An argument written after the operand runs while the call
+             * holds its address as well.) */
+            bool held = c->site == f->holder;
+            bool in_element = f->in_element &&
+                              (held || (span_within(c->site->span, f->holder->span) &&
+                                        span_after(c->site->span, f->in_element->span)));
             f->ctx->live->live(f->ctx->live->ctx, c->site, p->origin, p->part,
-                               c->site == f->holder, p->lent_to != NULL, p->past);
+                               in_element ? 2 : held ? 1 : 0, p->lent_to != NULL, p->past);
             continue;
         }
         char msg[320];
@@ -2667,19 +2727,28 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
          * read after whatever the call does (#2747). */
         Iron_Node **args, *receiver, **views = NULL;
         int count = call_operands(n, &args, &receiver);
+        /* A reverse() or a sort() that runs until then leaves another
+         * element where an operand in the bytes of one lies (#3081). */
+        InElement *lying = NULL;
+        f->in_elements = iron_flow_final(flow) ? &lying : NULL;
         for (int i = -1; i < count; i++) held_views(f, n, i < 0 ? receiver : args[i], &views, 0);
+        f->in_elements = NULL;
         for (ptrdiff_t i = 0; i < arrlen(views); i++) {
             bool named = views[i]->kind == IRON_NODE_IDENT;
             Fact **value = slot(f, state, named ? iron_flow_ident_binding(views[i]).decl
                                                 : views[i]);
             if (!value) continue;
             f->holder = n;
+            for (ptrdiff_t k = 0; !f->in_element && k < arrlen(lying); k++)
+                if (lying[k].view == views[i]) f->in_element = lying[k].place;
             read_view(flow, value, n);
+            f->in_element = NULL;
             f->holder = NULL;
             if (!named) *value = NULL;
             else lend_view(flow, value, n, NULL);
         }
         arrfree(views);
+        arrfree(lying);
     }
     if (f->ctx->live && f->ctx->live->holds) {
         /* The array of a subscript is read where it lies when the index

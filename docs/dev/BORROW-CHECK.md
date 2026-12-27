@@ -17464,8 +17464,10 @@ the bytes lie in the element itself: the last buffer on the way to what the
 view is of (`Place.stored`) is that of the list or outside it. What an
 element keeps in a buffer of its own goes along with it, so
 `gs[0].items.view()` and `gs[0].items[0].bytes()` are good after
-`gs.reverse()`. An element type with no such bytes in it gives no effect
-(`holds_viewed_bytes`).
+`gs.reverse()`. For a bounded vector an element type with no such bytes in it
+gives no effect (`holds_viewed_bytes`). For a list or an array it is marked `n` (`Effect.plain`):
+only an element that a call was given minds it, and a function that sorts
+numbers may still be given to a function value read out of storage.
 
 *An element that is lent.* `h(g[0])`, with `h` a function that returns a view
 of its String, takes that view of the caller's element
@@ -17477,6 +17479,23 @@ its own from where it is evaluated until the call returns
 alone: every other change under it is reported by the rule of the operands
 (#2781). It is an error of every build, as that is: no pin stands for the
 place. An element that is lent and not returned as a view is #3153.
+
+*An element that a call is given through a view.* `show(v[0], turn)`, with
+`v` a view of the list `turn` reverses: the call goes on with another element
+than the one it was given. With the list by its name the call pins the list
+and the reverse stops (#3153); through a view it has no list to pin.
+So it is refused, as a `pop()` there is (#2747), for the address the call
+holds and not for the view, which goes on: the flow says of a view that is
+read when a call returns whether the operand lies in the bytes of an element
+(`held` 2, `lies_in_element` in `view_check.c`), and the element is then held
+beside the view (`TURNED_ELEMENT`, `element_held`; `element,` in a stub). An
+argument written after the element counts as the call does. A value the call
+has a copy of (a String or a number by value, the receiver of a `readonly`
+method) and what lies in a buffer of the element are not held. A view of a
+bounded vector is let be until #3160 is answered: the manual says that the
+call sees the value that is there. In a default build nothing stops the
+change when the function that makes the call is itself run as a function value
+(#3214).
 
 *Rejected and right to run,* as for an assignment: elements are not told
 apart (the middle of an odd number, an `insert` behind the element), and a
@@ -17520,7 +17539,9 @@ or a `remove()` of a later element of a list kept in columns, under a view
 that starts with the first byte of the buffer. A pin there cannot be told
 from one of the whole list (`IRON_LIST_GROW_CHECK`), as before #3081.
 
-Tests: `compile_fail/borrow/view_reordered_*` (ten),
+Tests: `compile_fail/borrow/view_reordered_*` (ten) and `view_element_lent_*`
+(two), `test_view_reorder_lent_element` (`lent_element.py`: the list by the way
+an element of its view is given to a call),
 `borrow_accept/view_reordered_near_misses`, and `test_view_reorder_matrix`
 (`tests/integration/view_reorder/matrix.py`): what the view is of by what is
 done to it, by a function that is called, a function value and a task, under
