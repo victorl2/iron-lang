@@ -667,6 +667,9 @@ typedef struct {
      * takes the caller's place for a view (source_lent_parameter); cleared
      * as operand_param_type is. */
     bool operand_source;
+    /* The same operand is given by address: the parameter is lent its
+     * argument (lent_optional_place). */
+    bool operand_param_lent;
     /* Set by note_operand around the keep of such an operand: the guard
      * taken for it is marked call.converted (note_lent_guard), and counted
      * in `converted_guards`. */
@@ -3842,13 +3845,32 @@ static void pin_lists_read(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronLIR_Value
     }
 }
 
-static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr *ae,
-                                    IronLIR_ValueId av, int hold, IronLIR_ValueId *slot,
-                                    Iron_Span span) {
-    const Iron_Type *pt = ctx->operand_param_type;
-    bool source = ctx->operand_source;
-    ctx->operand_param_type = NULL;
-    ctx->operand_source = false;
+/* The optional place that `v`, the value a null check found in it, was
+ * read from, where a `T?` parameter of type `pt` borrows its argument: the
+ * parameter is given that place. Wrapped again, the value was a copy of
+ * bytes that the caller's place went on to release (#3068). INVALID: `v`
+ * is no such read. */
+static IronLIR_ValueId lent_optional_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v, const Iron_Type *pt) {
+    IronLIR_Func *fn = ctx->current_func;
+    if (!pt || pt->kind != IRON_TYPE_NULLABLE || v == IRON_LIR_VALUE_INVALID ||
+        v >= (IronLIR_ValueId)arrlen(fn->value_table))
+        return IRON_LIR_VALUE_INVALID;
+    IronLIR_Instr *cast = fn->value_table[v];
+    if (!cast || cast->kind != IRON_LIR_CAST || !cast->type || cast->type->kind == IRON_TYPE_NULLABLE)
+        return IRON_LIR_VALUE_INVALID;
+    IronLIR_ValueId from = cast->cast.value;
+    const Iron_Type *ft = NULL;
+    if (from != IRON_LIR_VALUE_INVALID && from <= (IronLIR_ValueId)fn->param_count)
+        ft = fn->params[from - 1].type;
+    else if (from != IRON_LIR_VALUE_INVALID && from < (IronLIR_ValueId)arrlen(fn->value_table) &&
+             fn->value_table[from])
+        ft = fn->value_table[from]->type;
+    return ft && iron_type_equals(ft, pt) ? from : IRON_LIR_VALUE_INVALID;
+}
+
+static IronLIR_ValueId note_operand_for(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr *ae,
+                                        IronLIR_ValueId av, int hold, IronLIR_ValueId *slot,
+                                        const Iron_Type *pt, bool source, Iron_Span span) {
     IronHIR_Expr *place = hold != HOLD_NO && ae ? operand_keep_place(ctx, ae) : NULL;
     /* An array whose elements are or hold an object declared `nocopy`,
      * given to a function that hands out a view of it (#3111): the callee
@@ -3908,6 +3930,22 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
         arrput(*temps, lp);
     }
     return given;
+}
+
+static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr *ae,
+                                    IronLIR_ValueId av, int hold, IronLIR_ValueId *slot,
+                                    Iron_Span span) {
+    const Iron_Type *pt = ctx->operand_param_type;
+    bool lent = ctx->operand_param_lent;
+    ctx->operand_param_type = NULL;
+    ctx->operand_param_lent = false;
+    bool source = ctx->operand_source;
+    ctx->operand_source = false;
+    IronLIR_ValueId given = note_operand_for(ctx, temps, ae, av, hold, slot, pt, source, span);
+    IronLIR_ValueId place = lent ? lent_optional_place(ctx, given, pt) : IRON_LIR_VALUE_INVALID;
+    if (place == IRON_LIR_VALUE_INVALID) return given;
+    if (slot) *slot = place;
+    return place;
 }
 
 /* An operand kept when the call is made, and the values its indexes had
@@ -8491,6 +8529,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             if (lent) hold_address_operand(ctx, &temps, &addr_pins, ops, op_count, i + 1, av, span);
             hold_pointer_operand(ctx, &temps, &addr_pins, ops, op_count, i + 1, av, span);
             ctx->operand_param_type = pt;
+            ctx->operand_param_lent = lent;
             int hold = operand_needs_hold_for(ctx, ops, op_count, i + 1, callee_is_value, op_by_addr,
                                               func_runs_program_code(callee_hf),
                                               callee_hf && !callee_hf->is_library_decl
@@ -10372,6 +10411,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             if (lent)
                 hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, i + 1, av, span);
             hold_pointer_operand(ctx, &temps, &addr_pins, mops, mop_count, i + 1, av, span);
+            ctx->operand_param_lent = lent;
             ctx->operand_param_type =
                 callee_tf ? (pi < callee_tf->param_count ? callee_tf->params[pi].type : NULL)
                 : iface_sig && pi >= 1 && pi - 1 < iface_sig->param_count && iface_sig->params[pi - 1]

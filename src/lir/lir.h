@@ -528,6 +528,12 @@ struct IronLIR_Instr {
              * that may shorten a vector (#2483). An argument past the 64th
              * is not marked and is pinned always. */
             uint64_t        pin_opt_mask;
+            /* Bit i: argument i is given by the address of the value a
+             * null check found in an optional the caller keeps, and a
+             * call between the read of it and this one may have left the
+             * place null: the call asks again (IRON_LENT_VALUE_CHECK,
+             * #3068). */
+            uint64_t        check_opt_mask;
             /* Narrowed pins (#2849). Bit i: argument i is given by address,
              * or is a pointer made from a place where the argument is
              * written, the address lies in the implementor of an interface
@@ -590,7 +596,11 @@ struct IronLIR_Instr {
         struct { IronLIR_ValueId value; bool is_void; } ret;
 
         /* IRON_LIR_CAST */
-        struct { IronLIR_ValueId value; Iron_Type *target_type; } cast;
+        /* `lent_value`: the value of a narrowed optional is read where the
+         * caller keeps it, in a function that may leave a place null: the
+         * read asks whether the value is still there (mark_optional_pins,
+         * IRON_LENT_VALUE_CHECK, #3068). */
+        struct { IronLIR_ValueId value; Iron_Type *target_type; bool lent_value; } cast;
 
         /* IRON_LIR_HEAP_ALLOC */
         struct {

@@ -7898,6 +7898,26 @@ static void mark_pinned_receivers(IronLIR_Module *module) {
  * reaches is never pinned, and such a slot is marked so that a store to it
  * looks at no pin (IronLIR_Instr.alloca.opt_private). */
 
+/* Whether value `v` is a by-value parameter that is lent: the C parameter
+ * is a pointer to the caller's place. */
+static bool lent_param_value(IronLIR_Func *fn, IronLIR_ValueId v) {
+    return v != IRON_LIR_VALUE_INVALID && v <= (IronLIR_ValueId)fn->param_count &&
+           fn->param_is_lent && fn->param_is_lent[v - 1];
+}
+
+/* The slot a by-value parameter that is lent was stored in names the
+ * caller's place, which the emitter reads through the parameter. */
+static bool slot_of_lent_param(IronLIR_Func *fn, IronLIR_ValueId slot) {
+    if (!fn->param_is_lent || fn->block_count == 0) return false;
+    IronLIR_Block *entry = fn->blocks[0];
+    for (int ii = 0; ii < entry->instr_count; ii++) {
+        IronLIR_Instr *in = entry->instrs[ii];
+        if (in->kind == IRON_LIR_STORE && in->store.ptr == slot && lent_param_value(fn, in->store.value))
+            return true;
+    }
+    return false;
+}
+
 /* A local slot that no code but this function's own can write while one
  * of its calls runs. */
 static bool opt_slot_private(IronLIR_Func *fn, IronLIR_ValueId slot) {
@@ -8003,6 +8023,97 @@ static bool opt_place_in_bounded(IronLIR_Func *fn, IronLIR_ValueId place) {
     return (opt_place_way(fn, place) & OPT_WAY_ELEMENT) != 0;
 }
 
+/* Whether CAST `in` reads the value of an optional that a null check
+ * narrowed and that lies where the caller of `fn` keeps it: a by-value
+ * parameter that is lent (a `nocopy` object, a lock, a channel, a file,
+ * or a value that holds one), a part in its bytes, or such a parameter
+ * captured by a lambda, which borrows it (#3068). The null check lasts
+ * for as long as the parameter does, since the function does not assign
+ * it; the place it names may be written under another name. `*captured`:
+ * a body reads what the function around it tested, and what runs between
+ * the two (the callee the lambda was given to, the code before a task) is
+ * not in `fn`. */
+static bool cast_reads_lent_value(IronLIR_Func *fn, IronLIR_Instr *in, bool *captured) {
+    if (captured) *captured = false;
+    Iron_Type *dst = in->cast.target_type;
+    if (!dst || dst->kind == IRON_TYPE_NULLABLE || !iron_type_lent_part(dst)) return false;
+    Iron_Type *st = gencheck_value_type(fn, in->cast.value);
+    if (!st || st->kind != IRON_TYPE_NULLABLE || !st->nullable.inner ||
+        st->nullable.inner->kind == IRON_TYPE_INTERFACE)
+        return false;
+    IronLIR_ValueId v = in->cast.value;
+    for (int depth = 0; depth < 64; depth++) {
+        if (lent_param_value(fn, v)) return true;
+        IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
+                           ? fn->value_table[v] : NULL;
+        if (!d) return false;
+        if (d->kind == IRON_LIR_GET_FIELD) {
+            Iron_Type *ot = gencheck_value_type(fn, d->field.object);
+            if (!ot || (ot->kind != IRON_TYPE_OBJECT && ot->kind != IRON_TYPE_TUPLE)) return false;
+            v = d->field.object;
+        } else if (d->kind == IRON_LIR_CAST) {
+            Iron_Type *ot = gencheck_value_type(fn, d->cast.value);
+            if (!ot || ot->kind != IRON_TYPE_NULLABLE) return false;
+            v = d->cast.value;
+        } else if (d->kind == IRON_LIR_LOAD) {
+            IronLIR_Instr *a = d->load.ptr < (IronLIR_ValueId)arrlen(fn->value_table)
+                               ? fn->value_table[d->load.ptr] : NULL;
+            if (!a || a->kind != IRON_LIR_ALLOCA) return false;
+            if (slot_of_lent_param(fn, a->id)) return true;
+            const Iron_CaptureEntry *cap = iron_lir_slot_capture(fn, a);
+            if (cap && cap->is_borrowed) {
+                if (captured) *captured = true;
+                return true;
+            }
+            return false;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
+/* Whether an instruction of `fn` reads value `v`. */
+static bool value_is_read(IronLIR_Func *fn, IronLIR_ValueId v) {
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            if (in && instr_uses_value(in, v)) return true;
+        }
+    }
+    return false;
+}
+
+/* Whether argument `arg` of the call at `at` in `blk`, given by address,
+ * lies in the value of an optional that cast_reads_lent_value names, and
+ * another call runs after the value was read: a later operand of the call
+ * (`f(v, g())`), which may leave the place null. */
+static bool lent_value_waits(IronLIR_Func *fn, IronLIR_Block *blk, int at, IronLIR_ValueId arg) {
+    IronLIR_ValueId v = arg;
+    for (int depth = 0; depth < 64; depth++) {
+        IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
+                           ? fn->value_table[v] : NULL;
+        if (!d) return false;
+        if (d->kind == IRON_LIR_CAST) {
+            if (cast_reads_lent_value(fn, d, NULL)) {
+                for (int i = at - 1; i >= 0; i--) {
+                    if (blk->instrs[i] == d) return false;
+                    if (blk->instrs[i]->kind == IRON_LIR_CALL) return true;
+                }
+                return true;   /* read in another block */
+            }
+            v = d->cast.value;
+        } else if (d->kind == IRON_LIR_GET_FIELD) {
+            v = d->field.object;
+        } else if (d->kind == IRON_LIR_GET_INDEX) {
+            v = d->index.array;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
 static void mark_optional_pins(IronLIR_Module *module) {
     IronLIR_SharedChangeEntry *nulls = NULL;
     IronLIR_FuncSummaryEntry *summaries = NULL;
@@ -8020,9 +8131,20 @@ static void mark_optional_pins(IronLIR_Module *module) {
                                              opt_slot_private(fn, in->id);
                     continue;
                 }
+                if (in->kind == IRON_LIR_CAST) {
+                    in->cast.lent_value = false;
+                    bool captured = false;
+                    /* (one that nothing reads is left where a parameter
+                     * was given the optional itself) */
+                    if (!cast_reads_lent_value(fn, in, &captured) || !value_is_read(fn, in->id)) continue;
+                    if (!captured && !have) { nulls = iron_lir_null_change_compute(module); have = true; }
+                    in->cast.lent_value = captured || iron_lir_shared_change_lookup(nulls, fn->name);
+                    continue;
+                }
                 if (in->kind != IRON_LIR_CALL) continue;
                 in->call.pin_opt_mask = 0;
                 in->call.pin_narrow_mask = 0;
+                in->call.check_opt_mask = 0;
                 for (int ai = 0; ai < in->call.arg_count && ai < 64; ai++) {
                     bool by_addr = (in->call.self_by_addr && ai == 0) ||
                                    (in->call.args_by_addr && in->call.args_by_addr[ai]);
@@ -8040,6 +8162,11 @@ static void mark_optional_pins(IronLIR_Module *module) {
                         way = opt_place_way(fn, place);
                     }
                     if (!way) continue;
+                    if (by_addr && lent_value_waits(fn, blk, ii, place)) {
+                        if (!have) { nulls = iron_lir_null_change_compute(module); have = true; }
+                        if (iron_lir_shared_change_lookup(nulls, fn->name))
+                            in->call.check_opt_mask |= (uint64_t)1 << ai;
+                    }
                     /* A receiver that is a handle: the method is given the
                      * handle, which the call retains, and no address in the
                      * place the handle was read from. (A `var` argument of
@@ -8053,7 +8180,7 @@ static void mark_optional_pins(IronLIR_Module *module) {
                     }
                     IronLIR_ValueId root = scope_place_root(fn, place, 0);
                     if (root != IRON_LIR_VALUE_INVALID && opt_slot_private(fn, root) &&
-                        !opt_slot_lent_twice(fn, in, ai, root))
+                        !slot_of_lent_param(fn, root) && !opt_slot_lent_twice(fn, in, ai, root))
                         continue;
                     const char *cname = call_callee_name(fn, in);
                     IronLIR_Func *cf = gencheck_find_func(module, cname);

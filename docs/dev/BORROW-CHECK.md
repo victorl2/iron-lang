@@ -4574,6 +4574,43 @@ outside its own locals
 and popped, no lock); one load of the thread's pin count after each
 store of such a value.
 
+**A `nocopy` value in an optional, given by value (#3068).** A by-value
+parameter whose type is never copied is the address of the caller's place,
+and so is one of type `M?`. Its null check lasts for the whole function,
+because nothing in the function assigns the parameter, but the place can
+be written under another name by a call it makes. `gn.o = null` ended the
+value without a trace: `M` needs no `drop` of its own, so the write asked
+no guard (#2390), and the read gave the bytes of no value. Three rules:
+
+- *A read asks again.* The cast that takes the value out of the optional
+  (`T?` to `T`) is marked `cast.lent_value` by `mark_optional_pins` when
+  it reads a lent parameter or a part in its bytes, in a function that may
+  leave some place null (`iron_lir_null_change_compute`), and always when
+  a lambda or a task reads such a parameter it borrows: what runs between
+  the null check and the body (the callee the lambda was given to, the
+  code before the task) is not in the body. The emitter writes
+  `IRON_LENT_VALUE_CHECK(&place)` before it, and once more at a call that
+  is given the value by its address when a later operand of the call has
+  run since (`both(v, g())`, `call.check_opt_mask`). It is a check at the
+  read and not a pin of the place, so that a callee that sets the place to
+  null and is done with the parameter goes on, as does one given another
+  value.
+- *A lent parameter is a place.* `emit_vid_is_storage_path` answered no
+  for a parameter, so a value or a part of one that was given on by value
+  (`inner(v)`, `v.look()`, `val p: *Part = v.p`) was a copy on the stack,
+  and the next callee read memory the caller's place had released. It is
+  now lent where it lies, and has the pin of #2336 for the call: the
+  callee has no flag to ask, so the write that leaves the place null is
+  what stops, also under a callee that reads the value no more. A
+  narrowed field path (`inner(h.o)`) had that rule before.
+- *An optional is not unwrapped to be wrapped.* `inner(v)` for
+  `func inner(v: M?)` gives the place (`lent_optional_place`).
+
+A pointer to a part of the value, read after the place was left null, is
+stale (#2995). Not covered: an `M` that is no optional, given to an `M?`
+parameter, is wrapped into a copy of its bytes (#3180).
+Test: `tests/integration/lent_optional_matrix.py`.
+
 **An element of a bounded vector given by address (#2483).** A bounded
 vector keeps its elements inline (`{ uint32_t len; T data[N]; }`), so a
 method that changes its receiver, a `var` parameter and a pointer
