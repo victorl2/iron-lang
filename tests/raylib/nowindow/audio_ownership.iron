@@ -1,0 +1,118 @@
+-- What a sound and a music need stays until the last of them is unloaded
+-- (#1973). A sound and its aliases are unloaded in any order; a music
+-- loaded from memory outlives the list it was loaded from.
+-- audio: null
+-- cases: source_first alias_first alias_by_unload alias_of_an_alias stream_of_a_sound in_a_task music_after_its_list list_changed alias_twice source_after_unload
+
+import raylib
+import os
+
+object Voice {
+    val sound: Sound
+}
+
+func load() -> Sound {
+    return Sound.load("tests/assets/bounce.wav")
+}
+
+func hear(sound: Sound) {
+    println("{sound.is_valid()} {sound.play().is_ok()} {Audio.active_slot_count()}")
+    sound.stop()
+}
+
+func load_music() -> Music {
+    val bytes = Files.load_data("tests/assets/bounce.wav")
+    return Music.load_from_memory(".wav", bytes, Int32(bytes.len()))
+}
+
+func voice() -> Voice {
+    val source = load()
+    val voice = Voice(source.alias())
+    source.unload()
+    return voice
+}
+
+func main() -> Int32 {
+    val c = OS.env_or("IRON_RAYLIB_CASE", "")
+    Audio.init()
+    if c == "source_first" {
+        val v = voice()
+        hear(v.sound)
+        v.sound.unload_alias()
+    }
+    if c == "alias_first" {
+        val source = load()
+        val echo = source.alias()
+        echo.unload_alias()
+        hear(source)
+        source.unload()
+    }
+    if c == "alias_by_unload" {
+        val source = load()
+        val echo = source.alias()
+        echo.unload()
+        hear(source)
+        source.unload()
+    }
+    if c == "alias_of_an_alias" {
+        val source = load()
+        val echo = source.alias()
+        val third = echo.alias()
+        echo.unload_alias()
+        source.unload()
+        hear(third)
+        third.unload_alias()
+    }
+    if c == "stream_of_a_sound" {
+        val source = load()
+        val echo = source.alias()
+        source.stream.unload()
+        println("{source.is_valid()}")
+        hear(echo)
+        echo.unload_alias()
+    }
+    if c == "in_a_task" {
+        val source = load()
+        val echo = source.alias()
+        val t = spawn("unload") { source.unload() }
+        hear(echo)
+        await t
+        hear(echo)
+        echo.unload_alias()
+    }
+    if c == "music_after_its_list" {
+        val music = load_music()
+        println("{music.is_valid()} {music.play().is_ok()}")
+        for i in range(20) {
+            music.update()
+        }
+        music.unload()
+        println("{music.is_valid()}")
+    }
+    if c == "list_changed" {
+        var bytes = Files.load_data("tests/assets/bounce.wav")
+        val music = Music.load_from_memory(".wav", bytes, Int32(bytes.len()))
+        bytes.clear()
+        for i in range(10000) { bytes.push(UInt8(255)) }
+        println("{music.play().is_ok()}")
+        for i in range(20) { music.update() }
+        music.unload()
+    }
+    if c == "alias_twice" {
+        val source = load()
+        val echo = source.alias()
+        echo.unload_alias()
+        println("once")
+        echo.unload_alias()
+    }
+    if c == "source_after_unload" {
+        val source = load()
+        val echo = source.alias()
+        source.unload()
+        println("{echo.is_valid()} {source.is_valid()}")
+        hear(source)
+    }
+    Audio.close()
+    println("returned")
+    return Int32(0)
+}

@@ -365,6 +365,12 @@ borrow checker as well: `iron: Texture.draw uses a Texture that was freed`.
 
 raylib's default font and default shader are its own: `unload()` leaves them
 alone, and the font ends when the window closes.
+
+A sound and its aliases play the same samples. Unload each of them once, in
+any order: `unload()` and `unload_alias()` do the same, and the samples are
+freed with the last sound that plays them. A music from
+`Music.load_from_memory` keeps a copy of the bytes until its `unload()`, so
+the list it was loaded from may change or end while it plays.
 <!-- /unreleased -->
 
 Shader uniforms are resolved by name once at load time and written per

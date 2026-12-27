@@ -17,7 +17,9 @@
 #include <string.h>
 #include <math.h>
 #include <signal.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/resource.h>
 
@@ -1412,6 +1414,187 @@ static void freed_sounds(const char *wav_path) {
     iron_string_release(&code);
 }
 
+/* What lies under a sound or a music is freed with the last of them (#1973). */
+
+/* The level of the last buffer the mixer gave the null device that was one
+ * level from end to end, and not silence. */
+static _Atomic float heard;
+
+static void listen(void *env, void *buffer, unsigned frames) {
+    (void)env;
+    const float *samples = buffer;
+    float first = samples[0], last = samples[frames * 2 - 1];
+    if (first != 0.0f && first == last) atomic_store(&heard, first);
+}
+
+/* Paces a loop that polls: nothing is decided by how long it takes. */
+static void pause_ms(void) { nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL); }
+
+/* Plays the sound until the mixer gives `want` (0: any level), and stops it.
+ * The bound is for a level that never comes. */
+static float play_until(struct Iron_Sound sound, float want) {
+    atomic_store(&heard, 0.0f);
+    float now = 0.0f;
+    for (int i = 0; i < 10000 && (now == 0.0f || (want != 0.0f && fabsf(now - want) > 0.001f)); i++) {
+        if (!Iron_sound_is_playing(sound)) {
+            Iron_sound_stop(sound);  /* gives the slot of a play that ended back */
+            assert(Iron_sound_play(sound).tag == Iron_Result_void_AudioError_TAG_Ok);
+        }
+        pause_ms();
+        now = atomic_load(&heard);
+    }
+    Iron_sound_stop(sound);
+    return now;
+}
+
+static void unload_by(struct Iron_Sound sound, int way) {
+    if (way == 0) Iron_sound_unload(sound);
+    else if (way == 1) Iron_sound_unload_alias(sound);
+    else Iron_audiostream_unload(sound.stream);
+}
+
+/* A sound, an alias and an alias of the alias, unloaded in every order and
+ * by every call: the ones that are left play the samples as they were. */
+static void shared_samples(void) {
+    struct Iron_Sound none = {0};
+    enum { length = 8000 };
+    static float level[length];
+    for (int i = 0; i < length; i++) level[i] = 0.5f;
+    struct Iron_Wave wave = {.frameCount = length, .sampleRate = 8000, .sampleSize = 32, .channels = 1, ._data = level};
+    Iron_audio_init();
+    void (*fn)(void *, void *, unsigned) = listen;
+    Iron_Closure hear = {0};
+    memcpy(&hear.fn, &fn, sizeof(fn));
+    Iron_audio_attach_mixed_processor(hear);
+    struct Iron_Sound alone = Iron_sound_from_wave(none, &wave);
+    float want = play_until(alone, 0.0f);
+    assert(want > 0.1f && want < 1.0f);
+    size_t size = (size_t)alone.frameCount * 2 * sizeof(float);
+    Iron_sound_unload(alone);
+
+    static const int orders[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+    for (int order = 0; order < 6; order++) {
+        for (int way = 0; way < 6; way++) {
+            struct Iron_Sound all[3];
+            all[0] = Iron_sound_from_wave(none, &wave);
+            all[1] = Iron_sound_alias(all[0]);
+            all[2] = Iron_sound_alias(all[1]);
+            for (int step = 0; step < 3; step++) {
+                struct Iron_Sound gone = all[orders[order][step]];
+                unload_by(gone, way < 3 ? way : (way + step) % 3);
+                assert(!Iron_sound_is_valid(gone));
+                /* Takes the place of the samples if they were freed. */
+                void *other = malloc(size);
+                memset(other, 0xc1, size);
+                if (step < 2) {
+                    struct Iron_Sound left = all[orders[order][2]];
+                    assert(Iron_sound_is_valid(left));
+                    assert(fabsf(play_until(left, want) - want) <= 0.001f);
+                }
+                free(other);
+            }
+            STOPS(Iron_sound_play(all[order % 3]), "Sound.play uses a Sound");
+            STOPS(Iron_sound_alias(all[0]), "Sound.alias uses a Sound");
+            STOPS(Iron_sound_unload_alias(all[1]), "Sound.unload_alias uses a Sound");
+        }
+    }
+    /* An alias made after the sound it came from has lost another. */
+    struct Iron_Sound first = Iron_sound_from_wave(none, &wave);
+    for (int i = 0; i < 20; i++) {
+        struct Iron_Sound next = Iron_sound_alias(first);
+        Iron_sound_unload(first);
+        first = next;
+    }
+    assert(fabsf(play_until(first, want) - want) <= 0.001f);
+    Iron_sound_unload_alias(first);
+    Iron_audio_detach_mixed_processor();
+    Iron_audio_close();
+}
+
+static void *unload_all(void *arg) {
+    struct Iron_Sound *sounds = arg;
+    for (int i = 0; i < 100; i++) Iron_sound_unload(sounds[i]);
+    return NULL;
+}
+
+/* A source and its aliases unloaded by several threads while all play. */
+static void shared_samples_in_threads(void) {
+    enum { threads = 3, rounds = 100 };
+    static struct Iron_Sound sounds[threads][rounds];
+    static float level[512];
+    struct Iron_Wave wave = {.frameCount = 512, .sampleRate = 8000, .sampleSize = 32, .channels = 1, ._data = level};
+    Iron_audio_init();
+    for (int i = 0; i < rounds; i++) {
+        sounds[0][i] = Iron_sound_from_wave((struct Iron_Sound){0}, &wave);
+        for (int t = 1; t < threads; t++) sounds[t][i] = Iron_sound_alias(sounds[0][i]);
+        for (int t = 0; t < threads && i < 5; t++) Iron_sound_play(sounds[t][i]);
+    }
+    pthread_t ids[threads];
+    for (int t = 0; t < threads; t++) assert(pthread_create(&ids[t], NULL, unload_all, sounds[t]) == 0);
+    for (int t = 0; t < threads; t++) assert(pthread_join(ids[t], NULL) == 0);
+    assert(Iron_audio_active_slot_count() == 0);
+    Iron_audio_close();
+}
+
+/* A music loaded from memory reads nothing of the list once it is loaded:
+ * the list lies in pages that cannot be read after that. */
+static void music_owns_file(const char *wav_path, const char *scratch_dir) {
+    char ogg[4096], qoa[4096];
+    snprintf(ogg, sizeof(ogg), "%s", wav_path);
+    char *name = strrchr(ogg, '/');
+    name = name ? name + 1 : ogg;
+    snprintf(name, sizeof(ogg) - (size_t)(name - ogg), "loop.ogg");
+    snprintf(qoa, sizeof(qoa), "%s/music_owns_file.qoa", scratch_dir);
+    Iron_String wav_name = str(wav_path), qoa_name = str(qoa);
+    struct Iron_Wave wave = Iron_wave_format(Iron_wave_load((struct Iron_Wave){0}, wav_name), 8000, 16, 1);
+    assert(Iron_wave_export(wave, qoa_name));
+    Iron_wave_unload(wave);
+    iron_string_release(&wav_name);
+    iron_string_release(&qoa_name);
+
+    Iron_audio_init();
+    const char *files[][2] = {{wav_path, ".wav"}, {ogg, ".ogg"}, {qoa, ".qoa"}};
+    for (int f = 0; f < 3; f++) {
+        for (int by_stream = 0; by_stream < 2; by_stream++) {
+            Iron_String path = str(files[f][0]), type = str(files[f][1]);
+            Iron_List_uint8_t file = Iron_files_load_data(path);
+            assert(file.count > 0);
+            void *pages = mmap(NULL, (size_t)file.count, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            assert(pages != MAP_FAILED);
+            memcpy(pages, file.items, (size_t)file.count);
+            Iron_List_uint8_t list = {.items = pages, .count = file.count, .capacity = file.count};
+            struct Iron_Music music = Iron_music_load_from_memory((struct Iron_Music){0}, type, list, (int32_t)file.count);
+            assert(mprotect(pages, (size_t)file.count, PROT_NONE) == 0);
+            assert(Iron_music_is_valid(music));
+            assert(Iron_music_play(music).tag == Iron_Result_void_AudioError_TAG_Ok);
+            /* To its end and past it: the last bytes are read, and the first again. */
+            float most = 0.0f, now = 0.0f;
+            for (int i = 0; i < 30000 && now + 0.02f >= most; i++) {
+                Iron_music_update(music);
+                pause_ms();
+                now = Iron_music_get_time_played(music);
+                if (now > most) most = now;
+            }
+            assert(now + 0.02f < most);
+            Iron_music_seek(music, 0.01f);
+            Iron_music_update(music);
+            struct Iron_Music looping = Iron_music_set_looping(music, false);
+            Iron_music_stop(looping);
+            Iron_music_play(looping);
+            Iron_music_update(looping);
+            if (by_stream) Iron_audiostream_unload(looping.stream);
+            else Iron_music_unload(looping);
+            STOPS(Iron_music_update(music), "Music.update uses a Music");
+            munmap(pages, (size_t)file.count);
+            free(file.items);
+            iron_string_release(&path);
+            iron_string_release(&type);
+        }
+    }
+    Iron_audio_close();
+    remove(qoa);
+}
+
 /* The repository has no animated model: one bone that moves, in glTF. */
 static void freed_animations(const char *scratch_dir) {
     static const char model[] =
@@ -1643,6 +1826,9 @@ int main(int argc, char **argv) {
     GROUP("textures", textures());
     GROUP("freed_images", freed_images());
     GROUP("freed_sounds", freed_sounds(argv[1]));
+    GROUP("shared_samples", shared_samples());
+    GROUP("shared_samples_in_threads", shared_samples_in_threads());
+    GROUP("music_owns_file", music_owns_file(argv[1], argv[2]));
     GROUP("freed_animations", freed_animations(argv[2]));
     GROUP("freed_in_window", freed_in_window());
     GROUP("freed_in_a_thread", freed_in_a_thread());
