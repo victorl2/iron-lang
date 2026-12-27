@@ -259,6 +259,7 @@ tests/integration/match_held/same_handle.iron | E0377 | correct-rejection
 tests/integration/match_held/second_handle.iron | E0377 | correct-rejection
 tests/integration/match_held/under_guarded_round.iron | E0377 | correct-rejection
 tests/integration/match_held/var_parameter_twice.iron | E0377 | correct-rejection
+tests/integration/match_payload_past_arm_near_misses.iron | E0377 | over-rejection
 tests/integration/match_held_quiet.iron | E0377 | over-rejection
 tests/integration/match_payload_view_held_in_arm.iron | E0377 | over-rejection
 tests/integration/match_payload_view_tasks_over.iron | E0380 | correct-rejection
