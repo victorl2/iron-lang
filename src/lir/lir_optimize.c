@@ -7750,22 +7750,23 @@ static const char *call_callee_name(IronLIR_Func *fn, IronLIR_Instr *in) {
     return NULL;
 }
 
-/* An interface dispatcher (`<iface>_<method>`, emitted with the C, not a
- * LIR function) whose implementors may need the receiver's generation:
+/* An interface dispatcher (iron_lir_dispatcher_name, emitted with the C, not
+ * a LIR function) whose implementors may need the receiver's generation:
  * some method `<type>_<method>` of the module does. A spurious match only
  * hands over a generation nobody reads (the dispatcher clears it before an
  * implementor that does not need it). */
 static bool self_gen_dispatch_target(IronLIR_Module *module, const char *name) {
-    if (!name) return false;
-    const char *us = strchr(name, '_');
-    if (!us || !us[1]) return false;
-    size_t ml = strlen(us);            /* "_method" */
+    size_t iface_len = iron_lir_dispatcher_iface_len(name);
+    if (iface_len == 0) return false;
+    const char *mname = name + iface_len + 1;
+    size_t ml = strlen(mname);
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *f = module->funcs[fi];
         if (!f->needs_self_gen || !f->name) continue;
         const char *method = f->dispatch_of ? f->dispatch_of : f->name;
         size_t fl = strlen(method);
-        if (fl > ml && strcmp(method + fl - ml, us) == 0) return true;
+        if (fl > ml && method[fl - ml - 1] == '_' && strcmp(method + fl - ml, mname) == 0)
+            return true;
     }
     return false;
 }

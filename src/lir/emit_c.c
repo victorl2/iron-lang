@@ -368,38 +368,26 @@ static bool emit_arg_lent_cast(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId a
     return true;
 }
 
-/* The interface whose generated dispatcher a C name is
- * (`Iron_<interface>_<method>`), and the signature of the method. Where an
- * interface's name continues another's (`Feed` and `Feed_x`), the method
- * tells them apart: the rest of the name is a method of the interface. The
- * first interface whose name starts the callee's is the answer when no
- * signature is found, as it was before. */
-static Iron_IfaceEntry *emit_dispatcher_of(EmitCtx *ctx, const char *c_name,
+/* The interface whose generated dispatcher the function name is
+ * (iron_lir_dispatcher_name), and the signature of the method. */
+static Iron_IfaceEntry *emit_dispatcher_of(EmitCtx *ctx, const char *ir_name,
                                            Iron_FuncDecl **sig) {
     if (sig) *sig = NULL;
-    if (!ctx->iface_reg || !c_name || strncmp(c_name, "Iron_", 5) != 0) return NULL;
-    Iron_IfaceEntry *first = NULL;
+    size_t nl = iron_lir_dispatcher_iface_len(ir_name);
+    if (!ctx->iface_reg || nl == 0) return NULL;
     for (int ri = 0; ri < (int)shlen(ctx->iface_reg->map); ri++) {
         Iron_IfaceEntry *ent = &ctx->iface_reg->map[ri].value;
-        size_t nl = strlen(ent->iface_name);
-        bool starts = true;
-        for (size_t ci = 0; ci < nl && starts; ci++) {
-            char ch = ent->iface_name[ci];
-            if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + ('a' - 'A'));
-            if (c_name[5 + ci] != ch) starts = false;
-        }
-        if (!starts || c_name[5 + nl] != '_') continue;
-        if (!first) first = ent;
-        const char *mname = c_name + 5 + nl + 1;
+        if (strlen(ent->iface_name) != nl || strncmp(ent->iface_name, ir_name, nl) != 0) continue;
         for (int mi = 0; ent->iface_decl && mi < ent->iface_decl->method_count; mi++) {
             Iron_FuncDecl *ms = (Iron_FuncDecl *)ent->iface_decl->method_sigs[mi];
             if (!ms || ms->kind != IRON_NODE_FUNC_DECL || !ms->name ||
-                strcmp(ms->name, mname) != 0) continue;
+                strcmp(ms->name, ir_name + nl + 1) != 0) continue;
             if (sig) *sig = ms;
-            return ent;
+            break;
         }
+        return ent;
     }
-    return first;
+    return NULL;
 }
 
 /* A method of a table that reads the key it is given and keeps nothing of
@@ -3750,16 +3738,16 @@ static const char *emit_method_of_type(const char *name, const char *type) {
 }
 
 /* May the method `name` of the interface `t` (the call names the
- * dispatcher, `<interface>_<method>`) write inside such a part of its
+ * dispatcher, iron_lir_dispatcher_name) write inside such a part of its
  * receiver? No, when every implementor's method is readonly (it is given
  * the receiver by value) and writes nothing through it. */
 static bool emit_iface_method_writes(EmitCtx *ctx, const Iron_Type *t, const char *name, int k) {
     if (!t || t->kind != IRON_TYPE_INTERFACE || !t->interface.decl || !ctx->iface_reg || !name) return true;
     Iron_IfaceEntry *e = iron_iface_lookup(ctx->iface_reg, t->interface.decl->name);
     if (!e || e->library_abi || !t->interface.decl->name) return true;
-    if (strncmp(name, "Iron_", 5) == 0) name += 5;
-    const char *method = emit_method_of_type(name, t->interface.decl->name);
-    if (!method) return true;
+    size_t iface_len = iron_lir_dispatcher_iface_len(name);
+    if (iface_len == 0) return true;
+    const char *method = name + iface_len + 1;
     for (int j = 0; j < e->impl_count; j++) {
         Iron_IfaceImpl *im = &e->impls[j];
         if (!im->type_name) return true;
@@ -6581,28 +6569,23 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
                                    fn->value_table[arg_id])
                                   ? fn->value_table[arg_id]->type : NULL;
             bool did_wrap = false;
-            /* (A dispatcher is generated, never a function of the module:
-             * a user function whose name starts with an interface's, such
-             * as `parse_or_zero` next to `interface Parse`, had its object
-             * arguments wrapped into the interface, #672.) */
-            if (arg_type && arg_type->kind == IRON_TYPE_OBJECT &&
-                arg_type->object.decl && ctx->iface_reg &&
-                !(callee_short && emit_find_ir_func(ctx, callee_short))) {
-                /* Check if callee is an interface dispatch function */
-                for (int ri = 0; ri < (int)shlen(ctx->iface_reg->map); ri++) {
-                    Iron_IfaceEntry *ent = &ctx->iface_reg->map[ri].value;
-                    const char *im = emit_mangle_name(ent->iface_name, ctx->arena);
-                    size_t imlen = strlen(im);
-                    if (callee_c && strncmp(callee_c, im, imlen) == 0 &&
-                        callee_c[imlen] == '_') {
-                        /* This is an interface dispatch call — wrap the arg */
-                        iron_strbuf_appendf(sb, "%s_from_%s(",
-                            im, emit_c_user_identifier(arg_type->object.decl->name, ctx->arena));
-                        emit_iface_wrap_operand(sb, arg_id, fn, ctx, use_block_id, depth+1);
-                        iron_strbuf_appendf(sb, ")");
-                        did_wrap = true;
-                        break;
-                    }
+            /* The argument of a dispatcher: its receiver is the interface,
+             * and another argument has the type the signature gives. */
+            if (arg_type && arg_type->kind == IRON_TYPE_OBJECT && arg_type->object.decl) {
+                Iron_FuncDecl *ms = NULL;
+                Iron_IfaceEntry *ent = emit_dispatcher_of(ctx, callee_short, &ms);
+                const char *to = ent && i == 0 ? ent->iface_name : NULL;
+                if (ent && i > 0 && ms && i - 1 < ms->param_count) {
+                    Iron_Type *mt = ((Iron_Param *)ms->params[i - 1])->resolved_type;
+                    if (mt && mt->kind == IRON_TYPE_INTERFACE && mt->interface.decl)
+                        to = mt->interface.decl->name;
+                }
+                if (to) {
+                    iron_strbuf_appendf(sb, "%s_from_%s(", emit_mangle_name(to, ctx->arena),
+                        emit_c_user_identifier(arg_type->object.decl->name, ctx->arena));
+                    emit_iface_wrap_operand(sb, arg_id, fn, ctx, use_block_id, depth+1);
+                    iron_strbuf_appendf(sb, ")");
+                    did_wrap = true;
                 }
             }
             /* Interface wrapping for USER functions: the callee's parameter
@@ -14379,8 +14362,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 fp < (IronLIR_ValueId)arrlen(fn->value_table) &&
                                 fn->value_table[fp] &&
                                 fn->value_table[fp]->kind == IRON_LIR_FUNC_REF) {
-                                callee_resolved = emit_resolve_func_c_name(ctx,
-                                    fn->value_table[fp]->func_ref.func_name);
+                                callee_resolved = fn->value_table[fp]->func_ref.func_name;
                             }
                             Iron_FuncDecl *ms = NULL;
                             Iron_IfaceEntry *ent = emit_dispatcher_of(ctx, callee_resolved, &ms);
@@ -14465,8 +14447,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             Iron_FuncDecl *dsig = NULL;
                             lends = rn && ((i == 1 && emit_hash_call_lends_key(rn)) ||
                                            (!emit_find_ir_func(ctx, rn) &&
-                                            emit_dispatcher_of(ctx, emit_resolve_func_c_name(ctx, rn),
-                                                               &dsig) && dsig));
+                                            emit_dispatcher_of(ctx, rn, &dsig) && dsig));
                         }
                         if (lends && emit_arg_lent_cast(ctx, fn, arg_id, &lt, &lcell)) {
                             EmitLentCell lc = { lt, lcell, i };
@@ -20757,19 +20738,6 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                 shput(ctx->specialization_registry, spec_key, iface_mangled);
             }
 
-            /* Build lowercased dispatch function name prefix:
-             * Iron_Shape → Iron_shape (matches hir_to_lir method call mangling) */
-            size_t iml = strlen(entry->iface_name);
-            char *iface_lower = (char *)iron_arena_alloc(ctx->arena, 5 + iml + 1, 1);
-            if (!iface_lower) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_lower");
-            memcpy(iface_lower, "Iron_", 5);
-            for (size_t ci = 0; ci < iml; ci++) {
-                char ch = entry->iface_name[ci];
-                iface_lower[5 + ci] = (ch >= 'A' && ch <= 'Z')
-                    ? (char)(ch + ('a' - 'A')) : ch;
-            }
-            iface_lower[5 + iml] = '\0';
-
             /* Generate one dispatch function per interface method */
             for (int mi = 0; mi < entry->iface_decl->method_count; mi++) {
                 Iron_Node *sig_node = entry->iface_decl->method_sigs[mi];
@@ -20779,6 +20747,9 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                  * callable through an interface value (E0354). */
                 if (!iron_iface_sig_dispatchable(sig)) continue;
 
+                const char *dispatch_c = emit_mangle_func_name(
+                    iron_lir_dispatcher_name(ctx->arena, entry->iface_name, sig->name),
+                    ctx->arena);
                 const char *ret_type_c = "void";
                 bool has_return = false;
                 /* `-> Self`: each implementor returns itself; the dispatcher
@@ -20839,14 +20810,10 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                 if (!params) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_params");
                 iron_strbuf_free(&param_buf);
 
-                /* Prototype — use lowercased name to match call site mangling */
                 iron_strbuf_appendf(&ctx->prototypes,
-                    "static inline %s %s_%s(%s);\n",
-                    ret_type_c, iface_lower, sig->name, params);
-
-                /* Implementation — use lowercased name */
+                    "static inline %s %s(%s);\n", ret_type_c, dispatch_c, params);
                 iron_strbuf_appendf(&ctx->lifted_funcs,
-                    "static inline %s %s_%s(%s) {\n", ret_type_c, iface_lower, sig->name, params);
+                    "static inline %s %s(%s) {\n", ret_type_c, dispatch_c, params);
                 if (shgeti(ctx->iface_elem_lent, iface_mangled) >= 0) {
                     if (sig_is_mut) iron_strbuf_appendf(&ctx->lifted_funcs,
                         "    %s resolved; if (self->tag == IRON_IFACE_ROW) { resolved = %s_project_row(self->data._iron_source); self = &resolved; }\n",
@@ -20896,8 +20863,6 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                      * the method without the pointer, which did not compile). */
                     bool callee_sret = false;
                     {
-                        char want[512];
-                        snprintf(want, sizeof(want), "%s_%s", impl_lower, sig->name);
                         char ir_want[512];
                         snprintf(ir_want, sizeof(ir_want), "%s_%s",
                                  impl->type_name, sig->name);
@@ -20909,9 +20874,10 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                              * of its type arguments (Iron_gh__Gp__Int_show for
                              * GH[Gp[Int]]), and the method of a type whose
                              * name collides with a C keyword is encoded whole
-                             * (`_Alignas.h`): call it by its own name. */
-                            if (cname && (strcmp(f->name, ir_want) == 0 ||
-                                          emit_ascii_caseeq(cname, want))) {
+                             * (`_Alignas.h`): call it by its own name, which
+                             * is another one when a function of the runtime
+                             * has the name a method would get (#1693). */
+                            if (cname && emit_ascii_caseeq(f->name, ir_want)) {
                                 callee = cname;
                                 callee_ir = f->name;
                                 /* Same predicate emit_func_signature uses to

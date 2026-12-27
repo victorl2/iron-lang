@@ -651,6 +651,8 @@ struct IronHIR_Func {
     /* A free function of the program (not the standard library, not
      * extern): its C name avoids the runtime's symbols (#524). */
     bool               is_user_func;
+    /* The same of a method of the program (#1693). */
+    bool               is_user_method;
     /* The declaration carries `//iron:fusible`; see IronLIR_Func. */
     bool               is_fusible_hint;
     Iron_Span          fusible_hint_span;
