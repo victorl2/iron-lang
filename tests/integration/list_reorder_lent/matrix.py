@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """reverse() and sort() of a list or an array while a call has one of its
-elements where it is (#3153).
+elements where it is (#3153, #3160).
 
 An element given to a `var` parameter, to a pointer parameter or to a method
 that changes it is given by its address. A reverse and a sort leave the
@@ -16,8 +16,9 @@ program holds the uses and the changes of a list and a place, and each is a
 run of its own (CELL).
 
   KINDS    what is reordered, three elements: a list of objects, in rows and in columns, of
-           numbers and of strings; arrays of fixed size; and a bounded
-           vector, which goes on (manual 6.4: the call sees what is there).
+           numbers and of strings; arrays of fixed size; bounded vectors;
+           and each of the three with handles as elements, which go on (the
+           call has the object).
   USES     what is using the element.
   PLACES   where the list is kept.
   BUILTIN  a built-in method that reads a list or a map that is an element.
@@ -38,6 +39,7 @@ import tempfile
 
 LIST_STOP = "list changed while a pointer to one of its elements is in use"
 ARRAY_STOP = "array reversed or sorted while a call that uses one of its elements is running"
+VECTOR_STOP = "an element moved in its bounded vector while a call that uses it is running"
 
 BASE = """
 pub object P {
@@ -145,6 +147,7 @@ pub func later_pointer_K(var xs: L, f: func() -> Void) { show_by_p(xs[0].p, coun
 ELEMS = {"p": ("P", 'e.tag = e.tag + "!"', "e.tag"), "i": ("Int", "e += 100", "e"), "s": ("String", 'e = e + "!"', "e")}
 # name -> (element, list type, declared type, initial value, stop)
 OBJ = '[P("c"), P("a"), P("b")]'
+HOLDERS = '[shared Holder("c"), shared Holder("a"), shared Holder("b")]'
 KINDS = {
     "rows": ("p", "[P]", "[P]", OBJ, LIST_STOP),
     "columns": ("p", "[P]", "[P, layout: soa]", OBJ, LIST_STOP),
@@ -152,9 +155,12 @@ KINDS = {
     "strings": ("s", "[String]", "[String]", '["c", "a", "b"]', LIST_STOP),
     "fixed": ("p", "[P; 3]", "[P; 3]", OBJ, ARRAY_STOP),
     "fixed_numbers": ("i", "[Int; 3]", "[Int; 3]", "[3, 1, 2]", ARRAY_STOP),
-    "bounded": ("p", "[P; <=3]", "[P; <=3]", OBJ, None),
-    "handles": ("h", "[shared Holder]", "[shared Holder]",
-                '[shared Holder("c"), shared Holder("a"), shared Holder("b")]', None),
+    "bounded": ("p", "[P; <=3]", "[P; <=3]", OBJ, VECTOR_STOP),
+    "bounded_numbers": ("i", "[Int; <=4]", "[Int; <=4]", "[3, 1, 2]", VECTOR_STOP),
+    "bounded_strings": ("s", "[String; <=4]", "[String; <=4]", '["c", "a", "b"]', VECTOR_STOP),
+    "handles": ("h", "[shared Holder]", "[shared Holder]", HOLDERS, None),
+    "fixed_handles": ("h", "[shared Holder; 3]", "[shared Holder; 3]", HOLDERS, None),
+    "bounded_handles": ("h", "[shared Holder; <=3]", "[shared Holder; <=3]", HOLDERS, None),
 }
 LENT = ("var", "pass", "task", "pointer", "opt_pointer", "later", "later_pointer", "in_loop", "receiver",
         "later_receiver", "part", "later_part", "middle", "later_middle")
@@ -179,17 +185,20 @@ BUILTIN = {
     "map_has": ("ms[0].has(KEY)", "true", LIST_STOP),
     "map_get": ("ms[0].get_or(KEY, 0)", "1", LIST_STOP),
     "array_contains": ("al[0].contains(NUM)", "true", ARRAY_STOP),
+    "vector_contains": ("bl[0].contains(NUM)", "true", VECTOR_STOP),
 }
 BUILTIN_HEAD = """import os
 import map
 var ls: [[Int]] = [[1], [2, 3]]
 var al: [[Int]; 2] = [[1], [2, 3]]
+var bl: [[Int]; <=3] = [[1], [2, 3]]
 var ms: [Map[String, Int]] = []
 var other: [[Int]] = [[1], [2, 3]]
 func turn(all: Bool) {
     if all {
         ls.reverse()
         al.reverse()
+        bl.reverse()
         ms.reverse()
     } else { other.reverse() }
 }
@@ -248,13 +257,11 @@ def model(kind, use, change):
     if stop and moves and use in LENT and not (use.endswith("middle") and change == "reverse"):
         return None
     at = 1 if use.endswith("middle") else 0
-    lent = xs[at]
+    lent = xs[at]           # the value of the element, wherever it goes
     if change == "reverse":
         xs.reverse()
     elif change == "sort":
         xs.sort()
-    if kind == "bounded" and use in LENT:
-        lent = xs[at]           # the call sees the value in the slot
     out = []
     if use in READS:
         out.append("saw %s" % lent[0])

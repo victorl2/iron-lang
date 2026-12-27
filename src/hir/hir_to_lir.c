@@ -5349,7 +5349,8 @@ static void loop_track_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Val
  *     takes the element out of the vector, or moves another one into its
  *     slot, stops the program, as the pin the call takes itself (#2483)
  *     does for the callee. So has an array of fixed size, for a later
- *     operand that reverses or sorts it (#3153);
+ *     operand that reverses or sorts it (#3153). A place behind a handle
+ *     or in the buffer of a list is in no slot of the vector around it;
  *   - each `shared` handle the place is reached through is retained until
  *     the call returns (`temps`): the callee writes to the object that was
  *     named, as a receiver that is a handle is kept (#1522).
@@ -5437,11 +5438,15 @@ static void hold_address_place(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwned
             TempOwned lp = { row ? v : below, bt, false, false, true, false, NULL, false, false, false };
             if (row) lp.for_callee = LENT_IN_PLACE;
             arrput(*pins, lp);
-        } else if (d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY &&
+        } else if (in_list && d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY &&
                    bt->array.is_bounded) {
             /* The element lies in the vector itself, or in an array of
              * fixed size, which has the same layout: the pin is of its
-             * slot, and yields the token its end is given. */
+             * slot, and yields the token its end is given. A place behind
+             * a handle or in the buffer of a list is not in the vector:
+             * the handle is retained and the buffer is pinned, and the
+             * element that names them may go anywhere (#3160), as it may
+             * while the callee runs. */
             Iron_Type *token_t = iron_type_make_ptr(ctx->lir_arena,
                                                     iron_type_make_primitive(IRON_TYPE_UINT8), true);
             IronLIR_ValueId hargs[2] = { below, d->index.index };

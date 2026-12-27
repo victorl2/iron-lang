@@ -3,8 +3,8 @@
 -- the elements is reversed; in a list of objects that keep one, the
 -- objects are. The hold of the value follows it, and the view of a `var`
 -- parameter that was given the element goes on reading the value it
--- matched. (That one in a bounded vector: a list stops a reverse while a
--- `var` parameter has a part of one of its elements, #3153.)
+-- matched. (That one with the middle element of three, which a reverse
+-- leaves where it is: with any other the program stops, #3153, #3160.)
 interface Shape {
     readonly func area() -> Int
 }
@@ -44,6 +44,10 @@ func change_vector() {
 }
 func only_reverse() {
     gb.reverse()
+}
+func change_middle() {
+    gb.reverse()
+    gb[1].s = Square(7, 4096, 4096)
 }
 
 var ws: [Shape] = [Circle(8, [7, 8, 9]), Square(1, 1, 1), Square(9, 9, 9)]
@@ -91,11 +95,10 @@ func main() {
     println("{gl[0].s.area()} {gl[1].s.area()} {gl[2].s.area()}")
     go(gb[0].s, change_vector)
     println("{gb[0].s.area()} {gb[1].s.area()} {gb[2].s.area()}")
-    look(gb[0].s, only_reverse)
     look(gb[1].s, only_reverse)
     println("{gb[0].s.area()} {gb[1].s.area()} {gb[2].s.area()}")
-    gb[0].s = Circle(5, [5, 6])
-    look(gb[0].s, change_vector)
+    gb[1].s = Circle(5, [5, 6])
+    look(gb[1].s, change_middle)
     println("{gb[0].s.area()} {gb[1].s.area()} {gb[2].s.area()}")
     -- The variable of a `for` loop over a list of interface values.
     val g = change_under_loop

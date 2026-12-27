@@ -5349,10 +5349,6 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
      * receiver of a running method, and the pointers made into its payload
      * end (#2105). */
     bool ends_payloads = iron_type_stores_interface(bt->array.elem);
-    /* An element that moves takes along the bounded vectors kept in it:
-     * the slot a pointer to one of their elements points at is in another
-     * vector from here on (#2848). */
-    bool moves_bvecs = iron_type_stores_emptied(bt->array.elem);
     /* The elements are kept inline and a hold on one goes by its address
      * (an interface value lent to an operation, #2023; the element a
      * `for` arm reads, #2019): an element that moves inside the vector
@@ -5387,11 +5383,11 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
     }
     /* Elements that own nothing are asked about where a view may be pinned. */
     bool viewed = emit_may_run_under_view_pin(ctx);
-    /* An array of fixed size stops a reverse and a sort while a call has
-     * one of its elements where it is (#3153), after the receiver of a
-     * running method was looked for, which has a message of its own. A
-     * bounded vector goes on: manual 6.4, #3178. */
-    bool stops_reorder = bt->array.was_fixed;
+    /* A reverse and a sort stop while a call has one of the elements where
+     * it is (an array of fixed size #3153, a bounded vector #3160), after
+     * the receiver of a running method was looked for, which has a message
+     * of its own. */
+    const char *reorder_check = bt->array.was_fixed ? "IRON_ARRAY_REORDER_CHECK" : "IRON_BVEC_REORDER_CHECK";
     if (strcmp(m, "pop") == 0) {
         iron_strbuf_appendf(sb,
             "if (_bv->len <= 0) iron_panic_bvec_oob(IRON_SITE, -1, _bv->len);\n");
@@ -5490,11 +5486,12 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
                                     "iron_payload_replaced(&_bv->data[_bi], "
                                     "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c, elem_c);
         }
-        /* The last slot holds no element once the others have moved down:
-         * the pointers made to it end. One made to a slot that still holds
-         * an element reads the element now there (#2848). */
+        /* The element leaves and those behind it move down: the pointers
+         * made to them end. One made to an element before it stays (#2848,
+         * #3160). */
         emit_indent(sb, ind + 1);
-        iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_LEFT(&_bv->data[_bv->len - 1], sizeof(%s));\n", elem_c);
+        iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_LEFT(&_bv->data[_bi], "
+                                "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c);
         if (held_places) {
             emit_indent(sb, ind + 1);
             iron_strbuf_appendf(sb, "IRON_HANDOUT_CHECK(&_bv->data[_bi], sizeof(%s), "
@@ -5568,6 +5565,9 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         emit_view_rows_check(sb, ind + 1, ctx, "&_bv->data[_bi]", "_bv->len - _bi", bt->array.elem,
                              "_bv->data[_bi]", 0, 0);
         emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_LEFT(&_bv->data[_bi], "
+                                "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c);
+        emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb,
             "iron_mem_move(&_bv->data[_bi + 1], &_bv->data[_bi], "
             "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c);
@@ -5597,10 +5597,10 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
             iron_strbuf_appendf(sb, "}\n");
             emit_indent(sb, ind + 1);
         }
-        if (stops_reorder) {
-            iron_strbuf_appendf(sb, "IRON_ARRAY_REORDER_CHECK(_bv, true);\n");
-            emit_indent(sb, ind + 1);
-        }
+        iron_strbuf_appendf(sb, "%s(_bv, true);\n", reorder_check);
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_REVERSED(_bv->data, (size_t)_bv->len, sizeof(%s));\n", elem_c);
+        emit_indent(sb, ind + 1);
         /* The elements change places inside the vector: what is held in
          * one follows it (#2020). Only an element kept inline can be, or
          * hold, a held place. */
@@ -5625,10 +5625,11 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
                                 elem_c);
             emit_indent(sb, ind + 1);
         }
-        if (stops_reorder) {
-            iron_strbuf_appendf(sb, "IRON_ARRAY_REORDER_CHECK(_bv, false);\n");
-            emit_indent(sb, ind + 1);
-        }
+        iron_strbuf_appendf(sb, "%s(_bv, false);\n", reorder_check);
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "if (_bv->len > 1) IRON_BVEC_ELEMS_LEFT(_bv->data, "
+                                "(size_t)_bv->len * sizeof(%s));\n", elem_c);
+        emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb,
             "if (_bv->len > 1) iron_sort(_bv->data, (size_t)_bv->len, sizeof(%s), "
             "iron_sort_cmp_%s);\n", elem_c, elem_c);
@@ -5645,14 +5646,6 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         iron_strbuf_appendf(sb, ") { ");
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb, " = true; break; } }\n");
-    }
-    /* The elements that moved took along the bounded vectors kept in
-     * them: a pointer to an element of one ends when the vector now at
-     * its place has no element in the slot (#2848). */
-    if (moves_bvecs && (strcmp(m, "remove") == 0 || strcmp(m, "insert") == 0 ||
-                        strcmp(m, "reverse") == 0 || strcmp(m, "sort") == 0)) {
-        emit_indent(sb, ind + 1);
-        iron_strbuf_appendf(sb, "IRON_PLACE_WRITTEN(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
     }
     emit_indent(sb, ind);
     iron_strbuf_appendf(sb, "}\n");
