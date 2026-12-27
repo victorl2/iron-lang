@@ -6133,8 +6133,15 @@ element, the stored value) was used after it.
   length, and the first variant or implementor in place of the one it was.
   An element of an array of fixed size is asked where `$match_moved` stands,
   a list or a function value too, which nothing else follows there (#2832).
-  A store of a handle, and of a list or a map that ended inside a value that
-  is still ending, is not asked: the new value is lost (#3213).
+  A store of a list or a map that ended inside a value that is still ending
+  is not asked: the new value is lost (#3213).
+- *A handle that ended before the block runs (#2831).* It is not zeroed
+  either: the object it names keeps its memory until the runtime shuts down
+  and is left empty (RC-LAYOUT.md). `tests/integration/ended_handle/matrix.py`
+  compares 504 runs with a model of what each prints: the object by the
+  place of the handle by whether another handle holds the object by what the
+  block does. Assigning such a place stops the program when the object has a
+  `drop` block to run (the block of the new one would never run).
 
 `tests/integration/ending_place/matrix.py`
 (`test_ending_place_matrix_*`) writes one program for each kind of value

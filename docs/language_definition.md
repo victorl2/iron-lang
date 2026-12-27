@@ -4646,17 +4646,24 @@ At the end of the program the globals end where they are, the last declared
 first, and a `drop` block that runs then can still name them. A global whose
 own `drop` block is running can be read as before. A global, or a part of
 one, that has ended is empty: a number is 0, a string and a collection are
-empty, an optional is `null`, an array of fixed size keeps its length and has
-empty elements, an enum keeps its variant and an interface value its object,
-each with empty contents, and using a handle that was in it crashes the program. A
-function value that captured nothing can still be called. What is ending cannot be given another value: an assignment of
+empty, an optional is `null` (one of a `shared` handle keeps it), an array
+of fixed size keeps its length and has empty elements, an enum keeps its
+variant and an interface value its object, each with empty contents. A
+`shared` handle that was in it can still be used: it names the object as it
+is while another handle holds it, an object that ended as well, which is
+then empty in the same way, or an object that owns nothing, whose numbers
+stay. A `shared` array of fixed size that has ended has no elements. A weak
+handle to an object that has ended is null. A `Mutex`, an
+`RWLock` or a `Channel` that has ended stops the program when it is used. A
+function value that captured nothing can still be called. What a `drop`
+block puts into a value that has ended is not ended again. A value with a
+`drop` block that is ending cannot be given another value: an assignment of
 it, or keeping a new handle to a shared object that is ending, stops the
-program, and so does a call of a function value while what it captured
-ends, or after that. A `copy` block that frees, clears or
-shrinks the collection being copied (`copy()`, a slice, `keys()`,
-`values()`) stops the program as such a change under a `for` loop over the
-collection does. Where the checker runs, both are rejected at the
-operation (6.9.7, `E0377`).
+program, and so does a call of a function value while what it captured ends,
+or after that. A `copy` block that frees, clears or shrinks the collection
+being copied (`copy()`, a slice, `keys()`, `values()`) stops the program as
+such a change under a `for` loop over the collection does. Where the checker
+runs, both are rejected at the operation (6.9.7, `E0377`).
 <!-- /unreleased -->
 
 An interface value is never copied implicitly (6.8), so the only copy of

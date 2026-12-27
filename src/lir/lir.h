@@ -1098,6 +1098,9 @@ struct IronLIR_Module {
      * for a module built by hand: every object is then taken to have both. */
     struct { char *key; uint8_t value; } *user_glue;
     bool               user_glue_known;
+    /* A `drop` block may run while the globals are released: the program
+     * has one, or this is a library, whose program may (#2831). */
+    bool               ends_run_code;
     /* The objects that are an implementor of an interface or lie in the
      * bytes of one, and the other objects the module declares, by
      * declaration (stb_ds maps), for shared_change.c (#2490). Found when

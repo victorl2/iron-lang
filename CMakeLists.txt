@@ -5610,6 +5610,20 @@ if(Python3_EXECUTABLE)
                 PASS_REGULAR_EXPRESSION "ending_place_matrix (OK|SKIPPED)")
         endforeach()
     endif()
+    # A `drop` block that runs at the end of the program uses a `shared`
+    # handle that ended before it (#2831): each run is compared with a
+    # model of what it prints, under valgrind.
+    if(IRON_MATCHHELD_VALGRIND)
+        foreach(_part 0 1 2 3)
+            add_test(NAME test_ended_handle_matrix_${_part}
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/ended_handle/matrix.py
+                    $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/ended_handle_matrix_${_part}
+                    -j 1 --shard ${_part}/4)
+            set_tests_properties(test_ended_handle_matrix_${_part} PROPERTIES
+                LABELS "codegen;borrow" TIMEOUT 1800
+                PASS_REGULAR_EXPRESSION "ended_handle_matrix (OK|SKIPPED)")
+        endforeach()
+    endif()
     # A type match on a part of a value that is kept is lent the value
     # (#2433): every way of reaching such a subject (a part of a parameter
     # of a named function or of a lambda, of the binding of an arm of an
