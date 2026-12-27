@@ -2676,15 +2676,26 @@ if(NOT WIN32)
             PASS_REGULAR_EXPRESSION "library_iface_elements_memcheck (OK|SKIPPED)")
         # The same boundary with generated programs compared with a model:
         # the library changes and replaces elements and the program
-        # reverses the list under its loop, where the one-source build is
-        # no oracle (it lends elements itself and stops at the reverse).
+        # reverses the list under its loop, against the library and as
+        # one program.
         add_test(
             NAME test_library_iface_elements_model
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/library_iface_elements_model.py $<TARGET_FILE:ironc> 1 120
         )
         set_tests_properties(test_library_iface_elements_model PROPERTIES
             LABELS "integration;borrow" TIMEOUT 1800
+            PROCESSORS 4
             PASS_REGULAR_EXPRESSION "library_iface_elements_model (OK|SKIPPED)")
+        # A reverse and a push of a list of interface values while one of
+        # its elements is in use (#2884): stopped while an element is lent
+        # by its position, by this build or by a library, and by nothing
+        # else.
+        add_test(
+            NAME test_iface_list_reverse
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/iface_list_reverse/matrix.py $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_iface_list_reverse PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800 PROCESSORS 4)
     endif()
     # A `pub var` field given a new value is set in place (#2880): the
     # programs of tests/integration/pub_var_store, with and without `pub`,
@@ -6203,6 +6214,18 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_lent_guard_places_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "lent_guard_places_matrix (OK|SKIPPED)")
+        # A part of the object behind a `shared` handle that belongs to no
+        # binding (`get().one`, #2579), by how the handle is made, by what
+        # is done with the part and by what a function value changes under
+        # it: each program ends as its twin that binds the handle does.
+        # One program in seven here; the whole matrix (matrix.py without
+        # --stride) when the lowering of a place changes.
+        add_test(NAME test_call_handle_part_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/call_handle_part/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/call_handle_part_matrix -j 4 --stride 7)
+        set_tests_properties(test_call_handle_part_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "call_handle_part_matrix (OK|SKIPPED)")
     endif()
     # The copy a loop over an array of fixed size or a bounded vector reads
     # owns what it copied (#2136): every kind of element such a copy is

@@ -8437,9 +8437,39 @@ its elements in its bytes (an array of fixed size or a bounded vector a
 call returns, `for h in pair()`, #2664) or is a literal: the loop took the
 bytes for a temporary nothing kept for the round, and a type match under
 an enum match in the body read a copy and dropped it. A list a call
-returns stays the loop's own temporary. Not covered: what `get` on the
-guard of a lock lends (`for x in g.get().xs`, #2579), which is not a
-temporary and is not bound.
+returns stays the loop's own temporary. What `get` on the guard of a lock
+hands out is a copy, and a value that has none is E0286 there (#2612).
+Behind a handle the loop binds the handle itself, also for elements whose
+copy runs a block of the program: see "A part behind a handle a call
+made" below.
+
+**A part behind a handle a call made (#2579).** `get().one`,
+`handles()[0].shape` and `table.get("k").rows` with `shared` handles were
+read out of the handle as a part is read out of a temporary
+(`iron_hir_expr_is_place` says no: the path starts at a call), so the
+reader owned a copy of a part the object still owned: a `nocopy` object in
+it was dropped by both, a list of such objects was read after it was
+freed, and a keep or a guard was never taken, since nothing asked about a
+place. The object owns the part; only the handle is the statement's. Each
+use now lowers the place with the handle in a slot (`place_root_begin`
+with `handles`), which makes it a place like the one of a named handle, so
+the keeps, the guards and the stops are those of `h.one`:
+
+| Use | Where |
+|---|---|
+| An argument | `temp_place_lend`: the handle lasts through the statement, since what the call returns may be read out of the part. A number or a Bool is read and the handle released |
+| A value read through two or more steps (`get().one.n`) | `temp_place_read`: the value alone is copied. The handle is released when the read is done, or with the statement when the object cannot be copied, as for a temporary |
+| A list read as a value | `lower_expr_once`: `copy()` of the list where it lies |
+| `is`, `== null`, `!= null` | `tested_place_begin`: the test looks at the part in place |
+| `match` on the type of an interface value or on an enum with payloads, a `for` loop over a list, an array or a map | `made_handle_of` in `hir_lower.c`: the handle is bound in a block around the statement and the rest is the lowering of the named handle. A loop does so only where the elements cannot be copied or their copy runs a `copy` or `drop` block (`type_copy_runs_block`): any other loop runs over a copy of the list, which its body may change |
+| An operand before a later `try` (`f(get().one, try g())`) | `try_walk_operand`: where a place is read when the operation runs (a receiver, an indexed list) the handle alone waits. Elsewhere the value waits as a copy, and one that cannot be copied is E0347, as it is for a named handle |
+
+`tests/integration/call_handle_part/matrix.py` writes 752 programs (how
+the handle is made, by what is done with the part, by what a function
+value changes under it), each beside its twin that binds the handle first,
+and requires that both end the same way with the same `drop` blocks. Left
+open: a view of a temporary list is made of a copy that is never released
+(#2705).
 
 **A part of a temporary that is matched, tested or a statement (#2819).**
 A part of a temporary that is a receiver, an argument or read through
@@ -8448,34 +8478,39 @@ readers still took it out with `take_from_owned_temp`, whose copy glue
 leaves a `nocopy` object as it is, and owned the copy beside the temporary:
 the `drop` block ran twice, before an arm of a match had read the object.
 
-- A `match` whose subject cannot be copied (`iron_type_kept_nocopy_part`,
-  `iron_type_lent_part`) binds the temporary at the root of the subject in
-  a block around the match (`match_keeps_temporary` in `hir_lower.c`), and
-  the subject is the part of that binding. A type match is then lent the
-  part (`lower_lent_subject`), and the payload of an enum is viewed in it.
+- A `match` whose subject cannot be copied
+  (`iron_type_kept_nocopy_part`, `iron_type_lent_part`) binds the
+  temporary at the root of the subject in a block around the match
+  (`match_keeps_temporary` in `hir_lower.c`), and the subject is the
+  part of that binding. A type match is then lent the part
+  (`lower_lent_subject`), and the payload of an enum is viewed in it.
   The walk to the root goes through fields, elements and what `get` of a
-  list lends, and stops at a handle, a pointer, a view and a value a table
-  lends. The binding is named `__match_subj`, as a subject that is itself
-  the temporary is: nothing the program writes can name it, so
-  `match_subject_kept_binding` counts every part of it as kept, elements of
-  its lists included. An index that is computed is evaluated once, into a
-  binding after it.
+  list lends, and stops at a pointer, a view and a value a table lends.
+  A part of the object behind a handle a call made binds the handle
+  (#2579); this walk binds it where `get` lends the part. The binding is
+  named `__match_subj`, as a subject that is itself the temporary is:
+  nothing the program writes can name it, so
+  `match_subject_kept_binding` counts every part of it as kept, elements
+  of its lists included. An index that is computed is evaluated once,
+  into a binding after it.
 - A null test, `is` and an expression statement look at the part in the
-  slot of the temporary (`tested_place_begin`), whatever its type, and own
-  nothing.
+  slot of the temporary, or through the handle in its slot
+  (`tested_place_begin`), whatever its type, and own nothing.
 - `try_walk_operand` lets the temporary wait for a later `try`, not the
   part, where the part is a receiver, an indexed list or the object of a
   field read, or cannot be copied. The temporary has no other name, so the
   part reads the same after the `try`; a temporary still waiting when the
-  `try` returns is dropped there.
+  `try` returns is dropped there. A part behind a handle can be changed by
+  the tried expression: a receiver is read after it, and an argument that
+  cannot be copied is `E0347` (#2579).
 - A temporary one value was read out of was dropped when the read was done
   unless its type holds a `nocopy` object in its own bytes; one that keeps
   it in a list lasts through the statement as well.
 
-Not covered: a part behind a `shared` handle an expression made (#2579),
-and an element of a list that is itself the temporary, read by anything but
-a `match` (#2550). `tests/integration/temporary_subject/matrix.py` names
-the programs that wait for each.
+Not covered: an element of a list that is itself the temporary, read by
+anything but a `match` (#2550; `tests/integration/temporary_subject/matrix.py`
+names the programs), and a match on an element of a view of a list in a
+temporary (#3142).
 
 **An implementor that keeps the object in a list (#2433).** The subject
 of a type match was lent only where `iron_type_nocopy_part` answered,
@@ -9111,21 +9146,42 @@ parked value needs) now has the three facts in both builds whatever each
 build's own code does, and the prune pass keeps the third operand of a
 round hold for it.
 
-One thing is still asked of the build's own code alone
-(`iface_elem_lent_here`): the stop of a `push` or a `reverse` of a pinned
-list, which a build has where its own code lends an element by position
-(`IRON_LIST_GROW_CHECK` before the call, `emit_c.c`). A program that lends
-no element may push within the capacity of a list and reverse it under a
-loop over it, and the checker accepts the reverse; a first version of
-this change gave the program the stop because the library might lend, and
-stopped such programs (found by probing: 14 shapes, among them the split
-of `for_round_iface/reverse_then_assign.iron`). The library's own code has
-the stop where it lends. What this leaves as it was before: an element
-that the library lends by position to a `var` parameter of its own while
-a function of the program reverses the list is not stopped, and the
-parameter then names the element that came to that position (the
-one-source build stops; no memory error, #2885; the one-source form of
-the question is #2884).
+**The stop of a reverse (#2884).** An element of a list of interface
+values is given to a `var` parameter, to a pointer parameter and to a
+method that changes it by its position (`IronIfaceRow`), and a `reverse`
+gives the position to another element. It moves no element in the arrays of
+the implementors and frees nothing, so no other reader of the list minds
+it: a loop and an arm go on with the order as it is. The question is
+therefore whether an element is lent by its position *now*, and it is
+answered at run time. The pin such a lend takes on the registry of the
+list's buffers counts apart in the same entry of the table
+(`iron_list_row_pin` for the call, `iron_list_row_hold` while the later
+operands of the call run, `call.pin_row` of a `$hold_pin`), and the
+reverse of two elements or more asks for it (`IRON_LIST_ROW_CHECK`). The
+registry is the same in a library and in the program that links it, so
+each sees what the other lends.
+
+Before, the stop was written where the code of the build lent an element of
+such a list anywhere, and fired under any pin. A loop that reversed its
+list stopped because of a call elsewhere in the program; and a program
+that lent nothing had no stop, so a list reversed while a library had lent
+its element gave the `var` parameter another element, and under a loop
+over the list the round's copy was refreshed from the wrong element and
+read freed memory. A `push` had the same stop and has none of its own now:
+one that fits moves nothing and changes no position, and one that grows an
+array stops at the pin where it grows (`_iron_sl_realloc_tracked`), as a
+`push` to any other list does.
+
+A method that changes its receiver stops the reverse as a `var` parameter
+does. The method itself goes on with its element wherever the position
+went, but the refresh of a round after it goes by the position, and the
+manual's rule for an interface value in any other list is the same.
+
+Evidence: `tests/integration/iface_list_reverse/matrix.py` (390 programs:
+what uses the element by where the list is, by layout, as one program and
+against the library, under valgrind), of which the compiler before the
+change fails 128: 96 are not stopped, 24 are stopped though nothing is
+lent, 8 read freed memory.
 
 Nothing else changes: the round hold is still taken
 out where nothing the round runs may change a place that is not a local
@@ -9145,8 +9201,9 @@ Evidence: `library_iface_elements_model.py`
 library changes and replaces elements and the program reverses the list
 under its loop, and compares what each prints with a model of the rule
 (the variable of a round is the element the round started with): seeds
-1 to 120, 91 run to the end and 29, which lend an element themselves, are
-stopped at a reverse as in one build; main's compiler fails at seed 4.
+1 to 120, each against the library and as one program, all run to the end
+(before #2884 the ones that lend an element themselves were stopped at a
+reverse).
 `tests/integration/library_iface_elements/` (20 programs
 written by `generate.py`, which states the matrix: kinds of list by
 readers by changes, against a library that only changes elements and one
@@ -9454,10 +9511,8 @@ member).
 
 Still open, each named in `held()` of the matrix: the receiver that is
 `get` of an element with a `nocopy` part or a lock (#1832: the method
-runs on a copy of the bytes), a part read through a `shared` handle a call
-returns (#2579: `geth().r` is taken for a temporary and dropped), a
-value whose part with a `drop` block owns a String (#2907: the call drops
-a copy, in every place), and a receiver with a `nocopy` part or a lock
+runs on a copy of the bytes), a value whose part with a `drop` block
+owns a String (#2907: the call drops a copy, in every place), and a receiver with a `nocopy` part or a lock
 behind a handle that is an element of a list, which pins the list it was
 read from (#2916: growing or clearing the list stops a correct program,
 as before).
