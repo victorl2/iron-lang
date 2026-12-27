@@ -350,6 +350,42 @@ for call in 'ap(w2, b)' 'b.hc(touch, b)' 'b.hc(gi, b)' 'top(z1, touch, b)' 'z(to
     "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "places (${call}): a warm cache rejected the first program"; }
 done
 
+# ── A function named only by the one that runs it with another (#2991) ────
+# `main` gives `ap` to `relay`, which gives it `inner`: `main` names neither
+# `inner` nor the list, and `inner` alone is edited.
+relayed_with() {   # $1: the body of `inner`
+    cat > src/main.iron <<IRON
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    var tag: String
+    init(s: String) { self.tag = s }
+}
+func put_under(r: Row, m: ViewMut[Row]) -> Int {
+    m[0] = Row(name(6))
+    return r.tag.upper().len()
+}
+func inner(v: View[Row], m: ViewMut[Row]) -> Int {
+    $1
+}
+func relay(a: func(func(View[Row], ViewMut[Row]) -> Int) -> Int) -> Int { return a(inner) }
+func ap(g: func(View[Row], ViewMut[Row]) -> Int) -> Int {
+    var rows = [Row(name(1)), Row(name(2))]
+    return g(rows.view(), rows.view_mut())
+}
+func main() { println("{relay(ap)}") }
+IRON
+}
+quiet_inner='return v[0].tag.len() + m.len()'
+relayed_with "${quiet_inner}"
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "relayed: the first program was rejected"; }
+relayed_with "return put_under(v[0], m)"
+"${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "relayed: uncached, accepted"
+grep -q 'E0377' plain.txt || { cat plain.txt; fail "relayed: uncached, no E0377"; }
+"${IRON}" check > warm.txt 2>&1 && fail "relayed: a warm cache accepted"
+cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "relayed: warm and uncached differ"; }
+relayed_with "${quiet_inner}"
+"${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "relayed: a warm cache rejected the first program"; }
+
 # ── An object starts implementing the interface of a replaced value (#2614) ─
 # `swap` ends the value of an interface place under a view. The `drop` block
 # of `D` counts once `D` is a `Step`, or once a `Step` holds one.

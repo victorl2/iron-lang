@@ -4247,8 +4247,9 @@ call of mine holds the place `base` + steps, by value or by address".
   too where such a `val` is given to a callee that runs its parameter
   (`callee_changes`: `apply(cb)` inside a lambda given to the call).
 - *Not followed:* the parameter after it went through a `var`, a list, a
-  field, the result of a function or the parameter of a lambda kept in a
-  `val`. The callee then runs "a function value" and the caller is not
+  field or the result of a function. (The parameter of a lambda kept in a
+  `val` is followed since #2991, "A function that gives views, given as a
+  value".) The callee then runs "a function value" and the caller is not
   told; pinned in `tests/integration/borrow_operand_gaps/parameter_*`.
   Rejecting there means taking every function value in a function that
   has a function parameter for that parameter, which is part of the
@@ -14531,10 +14532,9 @@ the type for the callers (`hold_effect`), and they are asked.
 
 **Not closed.**
 
-- The function that gives two views of one list to a function it is
-  given, itself given as a value (`call(ap, <lambda>)`), and a loop over
-  a view parameter of a lambda: #2991, in the rule of the operands in
-  use (`borrow_operands.c`).
+- (Closed since: the function that gives two views of one list to a
+  function it is given, itself given as a value (`call(ap, <lambda>)`),
+  #2991, in the rule of the operands in use, `borrow_operands.c`.)
 
 **A library** states these in its stub (#1770): `beside(..) to{T}` and
 `beside(..) new{T}` in `//iron:clashes` are the type of the object a handle
@@ -15964,10 +15964,9 @@ place. A lambda called twice by its callee with crossed pairs of lists is
 rejected by the readings of the structural rule, which are not kept apart
 by call. A function of the callee's own making given beside a view to a
 function nothing is known of is rejected whatever it does. The list is
-#2992. Not followed, and holes that main has as well: the function that
-gives the views given as a value itself (`call(ap, f)` with `a(g)` in
-`call`), and a loop over the view parameter of a lambda with a function
-beside the view (#2991); the payload of an arm on an element of a view
+#2992. The function that gives the views may be given as a value itself:
+the next section (#2991). Not followed, and a hole that main has as well:
+the payload of an arm on an element of a view
 parameter (#2989). (A view of the binding of a match arm: #3019.)
 
 **In a stub** (borrow format 10): `while=CHANGE held(o)PLACE`,
@@ -16012,6 +16011,119 @@ borrow` (`prog_fuzz_borrow_viewlent`, seeds 1-300: 168 breaks and 132 near
 misses; the compiler before the change misses 159 of the breaks; an
 interface value that is lent must print what was lent and read nothing
 freed when the checker is off, #2999).
+
+
+### A function that gives views, given as a value (#2991)
+
+The section above compares the views that `ap` gives with what `inner`
+holds where one call names both, `ap(inner)`. Between them may stand a
+third function that names neither:
+
+```iron
+func call(a: func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void,
+          g: func(View[Holder], ViewMut[Holder]) -> Void) { a(g) }
+func main() { call(ap, inner) }
+```
+
+`call` holds nothing, changes nothing and gives no view, so its list said
+nothing, `main` names the two functions in one call that is not a call of
+either, and the program was accepted in every mode. A default build read
+freed memory until #2999 made a call keep what it is lent through a view;
+what is left is a mistake the checked modes did not report.
+
+**The entry.** `IRON_OPW_PASSES`: the function calls the function it was
+given for parameter `index` with, as argument `slot`, a function: the one
+it was given for `base_index` (`base` `IRON_OPW_PARAM`), one it names or a
+lambda it wrote (`IRON_OPW_GLOBAL`, `global`; `owner` is the function a
+lambda is written in), or one it knows nothing of (`IRON_OPW_ALL`, with its
+type). `index` -1 is "more than is written here": over `PASSES_MAX` (32)
+entries, and a stub that does not say. Written by `value_passes` where the
+list of a function is made (`gives_note`), for a call of a function
+parameter by its name, through a `val` or inside a lambda the function
+runs.
+
+**Who reads it.** `run_passes`, at a call: each entry of the callee is
+placed through the arguments, which gives a pair of functions, the one
+that is run and the one it is run with. `run_given` puts the pair
+together as if the call `a(g)` stood there:
+
+- both known: the views the first gives (`GIVES`) are given to the second,
+  its `HELD` and `LENDS` entries are placed under them and compared
+  (`give_views`), and the `PASSES` entries of the first are run in turn
+  (a relay given to a relay);
+- one of them a function parameter of the function that is read: the pair
+  is an entry of its own list, so it passes through any number of
+  functions;
+- nothing is known of the giver (a `var`, an element, a field, the result
+  of a call, a global `val`, a parameter of a lambda): it may give any
+  view, one list twice among them (`given_any`), and a function that
+  holds a place under a view while it changes one is E0377. "Not known
+  here" and not "known to give nothing" is what the issue asks for;
+- nothing is known of the one that is given: it is held to two views of
+  one place, as above (`unknown_function_holds`).
+
+Each step from a function to one it runs goes down one level of a function
+type, so the readings of a call end. Their number is bounded (`PASS_STEPS`,
+4096 for one call): past it the call is reported, or the function "may do
+anything" in its own list. (A bound on the depth that dropped the pair
+instead accepted a program with eight levels of function types,
+`view_param_lent_giver_many_levels`.)
+
+A list method that runs a stage (`givers.forEach(func(a) { a(inner) })`)
+and a function kept in a field (`w.h(l.view(), l.view_mut())`) are calls
+of a function value and are read the same way. A lambda has no list of its
+own; one is made for it when a pair names it (`lambda_list`), once for one
+answer, and a lambda that is reached again while its list is made counts
+as unknown. When the pair is a mistake that the body of the lambda has
+already been reported for, the call does not report it again
+(`reported_in`).
+
+**The cache.** A caller of `call` depends on a function that only `call`
+names. The hash of what a caller reads of its callee
+(`iron_borrow_structural_effects_hash`) folds in the lists of the
+functions the callee's `PASSES` entries name, and of those these hand on
+(`iron_borrow_operand_passed_hash`); `borrow_cache_stale.sh` edits such a
+function alone.
+
+**In a stub** (borrow format 12): `passes(N:S)param(M)`, `passes(N:S)any`
+for a function the library names, `passes(_)any`. A function of an older
+stub that has a parameter which is itself given a function may run it with
+any function it is given; the others are read as before. The cases
+`relayed*` of `stub_changes.sh`.
+
+**What it rejects.** The call that brings the two together, or the call
+that gives a function to a giver nothing is known of. Not rejected: a
+giver of views of two lists, of a view of another global, a function that
+is done reading before it changes, an unknown giver whose view and change
+cannot meet by their types (`elems_meet`).
+
+**Limits, coarse.** An unknown giver given a function that holds an
+interface value under one view while it changes a list of another element
+type that holds an interface value too is rejected. A function parameter
+that a lambda captures is unknown inside the lambda when a function other
+than the one it is written in runs it: `a(func(v, m) { g(v, m) })` is
+rejected when `a` gives a view and a writable view, whatever `g` does and
+of whatever lists they are, where `a(g)` is judged by `g`. More than 32
+entries of a kind in one function are "anything". A report inside a
+function without `//iron:borrow` is not made in the default mode: the
+giver through a method of an interface, and through a `var` that is
+assigned another function, are seen there only with `--borrow-check=on`
+or a hint on that function. Of what #1534 lists as not followed, a
+parameter given to the parameter of a lambda kept in a `val` is followed
+now (`operand_lent_parameter_given_to_inner_lambda`).
+
+**Tests.** `tests/integration/view_giver_value/matrix.py`
+(`test_view_giver_value_matrix`, one program in five; the whole matrix by
+hand): what is held (4) by what the giver gives (6) by how the two come
+together (27), 648 programs, each held to the verdict of `ap(inner)`.
+The compiler before the change (`--expect-open`) accepts 171 programs that
+`ap(inner)` is rejected for. At run time the 57 that lend an interface value
+and the 57 that read a String beside a later operand run clean, and the 57
+that lend a list stop at its pin; the first read freed memory until a call
+through a view kept what it lends (#2999). Fixtures:
+`compile_fail/borrow/view_param_lent_giver_*` (19), and
+`borrow_accept/view_param_lent_giver_near_misses.iron` and
+`view_param_lent_giver_many_levels.iron`.
 
 ### A view of something an element owns, by how it is reached (#2547)
 

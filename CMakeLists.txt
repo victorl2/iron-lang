@@ -5920,6 +5920,23 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_param_lent_matrix (OK|SKIPPED)")
     endif()
+    # A function that gives views, itself given as a value (#2991): what the
+    # function that is given the views holds while it makes the change, by
+    # what the giver gives, by every way a second function brings the two
+    # together (a parameter, a lambda, a method, a field, a call result, a
+    # generic, a stage of a list), against the verdict of the call that
+    # names both; near misses are accepted in the three modes and run clean
+    # under valgrind. One program in five here; the whole matrix (matrix.py
+    # without --stride) when what a function says of the functions it runs
+    # changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_view_giver_value_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/view_giver_value/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_giver_value_matrix -j 4 --stride 5)
+        set_tests_properties(test_view_giver_value_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "view_giver_value_matrix (OK|SKIPPED)")
+    endif()
     # A view that has no one name (#2427): every use of a view (a write
     # through it, a loop over it, a pointer into a list inside its element,
     # an operand lent out of it, a later operand that writes through it) by

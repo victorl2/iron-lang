@@ -897,8 +897,9 @@ bool iron_borrow_operand_writes_same(const Iron_OperandWrite *a, const Iron_Oper
         a->depth != b->depth || a->opaque != b->opaque || a->covered != b->covered ||
         a->adds != b->adds || a->listed != b->listed || !same_hidden(a, b))
         return false;
-    bool lends = a->kind == IRON_OPW_LENDS || a->kind == IRON_OPW_HELD || a->kind == IRON_OPW_GIVES;
-    if (a->kind == IRON_OPW_GIVES && (a->slot != b->slot || a->group != b->group || a->beside != b->beside))
+    bool lends = a->kind == IRON_OPW_LENDS || a->kind == IRON_OPW_HELD ||
+                 a->kind == IRON_OPW_GIVES || a->kind == IRON_OPW_PASSES;
+    if ((a->kind == IRON_OPW_GIVES || a->kind == IRON_OPW_PASSES) && (a->slot != b->slot || a->group != b->group || a->beside != b->beside))
         return false;
     if (lends &&
         (a->base != b->base || a->base_index != b->base_index || a->by_address != b->by_address))
@@ -1080,8 +1081,42 @@ static void add_gives(Iron_OperandWrite **list, const Iron_OperandWrite *w) {
     arrput(*list, any);
 }
 
+/* A function given to a function the function was given (IRON_OPW_PASSES),
+ * kept apart in the same way. */
+#define PASSES_MAX 32
+
+static void any_passed(Iron_OperandWrite *w, Iron_Span cause) {
+    memset(w, 0, sizeof(*w));
+    w->kind = IRON_OPW_PASSES;
+    w->base = IRON_OPW_ALL;
+    w->index = w->slot = w->group = -1;
+    w->cause = cause;
+}
+
+static void add_passes(Iron_OperandWrite **list, const Iron_OperandWrite *w) {
+    int passes = 0;
+    for (int i = 0; i < (int)arrlen(*list); i++) {
+        const Iron_OperandWrite *o = &(*list)[i];
+        if (o->kind != IRON_OPW_PASSES) continue;
+        passes++;
+        if (o->index < 0 || iron_borrow_operand_writes_same(o, w)) return;
+    }
+    if (passes < PASSES_MAX && w->index >= 0) {
+        arrput(*list, *w);
+        return;
+    }
+    Iron_OperandWrite any;
+    any_passed(&any, w->cause);
+    int kept = 0;
+    for (int i = 0; i < (int)arrlen(*list); i++)
+        if ((*list)[i].kind != IRON_OPW_PASSES) (*list)[kept++] = (*list)[i];
+    arrsetlen(*list, kept);
+    arrput(*list, any);
+}
+
 static bool is_note(Iron_OperandWriteKind kind) {
-    return kind == IRON_OPW_LENDS || kind == IRON_OPW_HELD || kind == IRON_OPW_GIVES;
+    return kind == IRON_OPW_LENDS || kind == IRON_OPW_HELD || kind == IRON_OPW_GIVES ||
+           kind == IRON_OPW_PASSES;
 }
 
 static void add_write(Iron_OperandWrite **list, const Iron_OperandWrite *w) {
@@ -1095,6 +1130,10 @@ static void add_write(Iron_OperandWrite **list, const Iron_OperandWrite *w) {
     }
     if (w->kind == IRON_OPW_GIVES) {
         add_gives(list, w);
+        return;
+    }
+    if (w->kind == IRON_OPW_PASSES) {
+        add_passes(list, w);
         return;
     }
     int changes = 0, under = 0, above = -1;
@@ -1216,6 +1255,13 @@ static uint64_t write_hash(uint64_t h, const Iron_OperandWrite *w) {
                       (w->by_address ? 1ull << 40 : 0) | (w->own ? 1ull << 41 : 0) |
                       (w->during ? 1ull << 42 : 0) |
                       ((uint64_t)(uint8_t)w->slot << 44))) * 0x100000001b3ull;
+        if (w->kind == IRON_OPW_PASSES && w->global) {
+            /* A function or a lambda: where it is written. */
+            const char *nm = w->global->kind == IRON_NODE_FUNC_DECL
+                ? ((const Iron_FuncDecl *)w->global)->name : NULL;
+            for (const char *c = nm; c && *c; c++) h = (h ^ (unsigned char)*c) * 0x100000001b3ull;
+            h = (h ^ (((uint64_t)w->global->span.line << 32) | w->global->span.col)) * 0x100000001b3ull;
+        }
         for (const char *s = w->hidden ? w->hidden : global_name(w->global); s && *s; s++)
             h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
         h = type_hash(h, w->pointee, 0);
@@ -1291,6 +1337,10 @@ static void decl_params(const Iron_Node *decl, Iron_Node ***params, int *count, 
         *params = ((const Iron_MethodDecl *)decl)->params;
         *count = ((const Iron_MethodDecl *)decl)->param_count;
         *recv = iron_method_recv_count((const Iron_MethodDecl *)decl);
+    } else if (decl->kind == IRON_NODE_LAMBDA) {
+        /* A lambda read as a function of its own (lambda_list). */
+        *params = ((const Iron_LambdaExpr *)decl)->params;
+        *count = ((const Iron_LambdaExpr *)decl)->param_count;
     }
 }
 
@@ -1519,7 +1569,7 @@ static void write_changes(const Operands *c, const Iron_BorrowSummaries *table,
                 } else
                     emit_unknown(sink, ctx, call, callee, w->cause, NULL);
                 continue;
-            case IRON_OPW_LENDS: case IRON_OPW_HELD: case IRON_OPW_GIVES:
+            case IRON_OPW_LENDS: case IRON_OPW_HELD: case IRON_OPW_GIVES: case IRON_OPW_PASSES:
                 /* No change: read where the call is given a function
                  * (check_lends), and where it gives a view (check_held). */
                 continue;
@@ -2862,7 +2912,7 @@ static bool change_item_stub(Iron_StrBuf *sb, const Iron_OperandWrite *w, Iron_A
             place_marks_stub(sb, w);
             return true;
         case IRON_OPW_BLOCKS: case IRON_OPW_CALLS: case IRON_OPW_LENDS: case IRON_OPW_HELD:
-        case IRON_OPW_GIVES:
+        case IRON_OPW_GIVES: case IRON_OPW_PASSES:
             return false;
     }
     return false;
@@ -2927,6 +2977,21 @@ static void gives_text_stub(Iron_StrBuf *out, const Iron_OperandWrite *w, Iron_A
     iron_strbuf_free(&sb);
 }
 
+/* `passes(N:S)param(M)`: the function given for params[N] is called with
+ * the one given for params[M] as its argument S; `any` for a function of
+ * the library's own, which has no name in a stub, or one it does not know;
+ * `passes(_)any` for more than is recorded. */
+static void passes_text_stub(Iron_StrBuf *out, const Iron_OperandWrite *w) {
+    if (w->index < 0) {
+        iron_strbuf_append(out, "passes(_)any", 12);
+        return;
+    }
+    if (w->slot < 0) iron_strbuf_appendf(out, "passes(%d:_)", w->index);
+    else iron_strbuf_appendf(out, "passes(%d:%d)", w->index, w->slot);
+    if (w->base == IRON_OPW_PARAM) iron_strbuf_appendf(out, "param(%d)", w->base_index);
+    else iron_strbuf_append(out, "any", 3);
+}
+
 /* After the steps of a place: `*` when anything under it may be changed
  * (Iron_OperandWrite.opaque), `+` when it is a list that is only added to
  * (Iron_OperandWrite.adds). */
@@ -2947,8 +3012,8 @@ static void far_text_stub(Iron_StrBuf *out, const Iron_OperandWrite *ws, Iron_Ar
     for (int i = 0; i < (int)arrlen(ws); i++) {
         const Iron_OperandWrite *w = &ws[i];
         switch (w->kind) {
-            case IRON_OPW_LENDS: case IRON_OPW_HELD: case IRON_OPW_GIVES: case IRON_OPW_SELF:
-            case IRON_OPW_PARAM:
+            case IRON_OPW_LENDS: case IRON_OPW_HELD: case IRON_OPW_GIVES: case IRON_OPW_PASSES:
+            case IRON_OPW_SELF: case IRON_OPW_PARAM:
                 continue;
             case IRON_OPW_ALL: unlisted = true; continue;
             case IRON_OPW_GLOBALS: iron_strbuf_append(out, " globals", 8); continue;
@@ -3021,6 +3086,7 @@ static const char *list_text(const Iron_OperandWrite *ws, Iron_Arena *arena, con
         iron_strbuf_append_char(&lends, ' ');
         if (ws[i].kind == IRON_OPW_LENDS) lend_text_stub(&lends, &ws[i], arena, &lend_named);
         else if (ws[i].kind == IRON_OPW_HELD) held_text_stub(&lends, &ws[i], arena, &lend_named);
+        else if (ws[i].kind == IRON_OPW_PASSES) passes_text_stub(&lends, &ws[i]);
         else gives_text_stub(&lends, &ws[i], arena, &lend_named);
     }
     for (int i = 0; ok && i < (int)arrlen(ws); i++) {
@@ -3032,7 +3098,7 @@ static const char *list_text(const Iron_OperandWrite *ws, Iron_Arena *arena, con
         if (!first) iron_strbuf_append_char(&sb, ' ');
         first = false;
         switch (w->kind) {
-            case IRON_OPW_LENDS: case IRON_OPW_HELD: case IRON_OPW_GIVES: continue;
+            case IRON_OPW_LENDS: case IRON_OPW_HELD: case IRON_OPW_GIVES: case IRON_OPW_PASSES: continue;
             case IRON_OPW_ALL: ok = false; continue;
             case IRON_OPW_GLOBALS: iron_strbuf_append(&sb, "globals", 7); continue;
             case IRON_OPW_BLOCKS: iron_strbuf_append(&sb, "blocks", 6); continue;
@@ -3385,6 +3451,14 @@ static void add_unknown_held(Iron_OperandWrite **found) {
     add_write(found, &w);
 }
 
+static void add_unknown_passes(Iron_OperandWrite **found) {
+    Iron_OperandWrite w;
+    any_passed(&w, (Iron_Span){0});
+    add_write(found, &w);
+}
+
+static bool has_higher_param(const Iron_Node *decl);
+
 /* The list a declaration of a library stub states, into `found`; false
  * when it states none that can be read. */
 static bool stub_changes(const Iron_Node *decl, Iron_OperandWrite **found) {
@@ -3399,12 +3473,16 @@ static bool stub_changes(const Iron_Node *decl, Iron_OperandWrite **found) {
     /* Format 9 has no `held` item: what a function that is given a view
      * holds under it while it makes a change is not known. */
     bool held_stated = iron_stub_borrow_version(file) >= 10 || !has_view_param(decl);
+    /* Format 11 has no `passes` item: what a function that takes a function
+     * of functions gives that one is not known. */
+    bool passes_stated = iron_stub_borrow_version(file) >= 12 || !has_higher_param(decl);
     const char *s = changes_directive(decl);
     if (!s) return false;
     while (*s == ' ' || *s == '\t') s++;
     if (strcmp(s, "none") == 0) {
         if (!lends_stated) add_unknown_lend(found);
         if (!held_stated) add_unknown_held(found);
+        if (!passes_stated) add_unknown_passes(found);
         return true;
     }
     if (!*s || (!lends_stated && strcmp(s, "all") == 0)) return false;
@@ -3508,6 +3586,41 @@ static bool stub_changes(const Iron_Node *decl, Iron_OperandWrite **found) {
             } else if (ok && starts(&s, "handle")) {
                 w.base = IRON_OPW_HANDLE;
                 ok = read_type(st, &s, &w.pointee) && w.pointee;
+            } else {
+                ok = false;
+            }
+        } else if (passes_stated && !during && starts(&s, "passes")) {
+            /* `passes(N:S)` or `passes(N:_)`, then `param(M)` or `any`;
+             * `passes(_)any`. (A stub does not say which call: the group
+             * is that of every view the library gives.) */
+            lend = true;
+            place = false;
+            w.kind = IRON_OPW_PASSES;
+            w.index = w.slot = -1;
+            w.base = IRON_OPW_ALL;
+            if (s[0] == '(' && s[1] == '_' && s[2] == ')') {
+                s += 3;
+            } else if (*s == '(') {
+                char *end = NULL;
+                long a = strtol(s + 1, &end, 10), b = -1;
+                if (!end || *end != ':' || a < 0 || a > 255) { ok = false; break; }
+                if (end[1] == '_') end += 2;
+                else {
+                    b = strtol(end + 1, &end, 10);
+                    if (b < 0 || b > 255) { ok = false; break; }
+                }
+                if (!end || *end != ')') { ok = false; break; }
+                w.index = (int)a;
+                w.slot = (int)b;
+                s = end + 1;
+            } else {
+                ok = false;
+            }
+            if (ok && starts(&s, "any")) {
+                w.base = IRON_OPW_ALL;
+            } else if (ok && w.index >= 0 && starts(&s, "param")) {
+                w.base = IRON_OPW_PARAM;
+                ok = read_index(&s, &w.base_index);
             } else {
                 ok = false;
             }
@@ -3637,7 +3750,7 @@ static bool stub_changes(const Iron_Node *decl, Iron_OperandWrite **found) {
         /* An item ends at a space or at the end of the line. */
         if (ok && *s && *s != ' ' && *s != '\t') ok = false;
         while (*s == ' ' || *s == '\t') s++;
-        if (ok && (int)arrlen(list) >= WRITES_MAX + COVERED_MAX + LENDS_MAX + HELD_MAX + GIVES_MAX + 1)
+        if (ok && (int)arrlen(list) >= WRITES_MAX + COVERED_MAX + LENDS_MAX + HELD_MAX + GIVES_MAX + PASSES_MAX + 1)
             ok = false;
         if (ok && during) {
             /* Kept for the item that follows. */
@@ -3668,6 +3781,7 @@ static bool stub_changes(const Iron_Node *decl, Iron_OperandWrite **found) {
     arrfree(list);
     if (ok && !lends_stated) add_unknown_lend(found);
     if (ok && !held_stated) add_unknown_held(found);
+    if (ok && !passes_stated) add_unknown_passes(found);
     return ok;
 }
 
@@ -3763,6 +3877,8 @@ static void stub_far_changes(const Iron_BorrowSummaries *table, const Iron_Node 
                 w.index = w.slot = -1;
                 w.group = -1;
                 w.beside = true;
+            } else if (w.kind == IRON_OPW_PASSES) {
+                any_passed(&w, (Iron_Span){0});
             }
             add_write(found, &w);
         }
@@ -3793,6 +3909,7 @@ void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const 
             add_write(found, &w);
             add_unknown_lend(found);
             if (has_view_param(decl)) add_unknown_held(found);
+            if (has_higher_param(decl)) add_unknown_passes(found);
         }
     }
     for (int i = -1; s && i < count; i++) {
@@ -3873,7 +3990,8 @@ void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const 
              * included; the signature has no `self`. The same argument is
              * the same distance past the receiver in both. */
             if ((w.kind == IRON_OPW_PARAM || w.kind == IRON_OPW_UNKNOWN ||
-                 w.kind == IRON_OPW_LENDS || w.kind == IRON_OPW_GIVES) && w.index >= irecv)
+                 w.kind == IRON_OPW_LENDS || w.kind == IRON_OPW_GIVES || w.kind == IRON_OPW_PASSES) &&
+                w.index >= irecv)
                 w.index = w.index - irecv + recv;
             if (is_note(w.kind) && w.base == IRON_OPW_PARAM && w.base_index >= irecv)
                 w.base_index = w.base_index - irecv + recv;
@@ -4270,7 +4388,8 @@ static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
 /* ── Reports ─────────────────────────────────────────────────────────────── */
 
 static void path_text(const Path *p, char *buf, size_t size) {
-    const char *root = p->self ? "self" : p->root && p->root->name ? p->root->name : global_name(p->decl);
+    const char *root = !p->self && !p->root && p->decl && p->decl->kind == IRON_NODE_PARAM
+                           ? ((const Iron_Param *)p->decl)->name : p->self ? "self" : p->root && p->root->name ? p->root->name : global_name(p->decl);
     size_t at = (size_t)snprintf(buf, size, "%s", root ? root : "the result of a call");
     for (int i = 0; i < p->depth && at < size; i++) {
         if (!p->steps[i]) at += (size_t)snprintf(buf + at, size - at, "[..]");
@@ -4291,6 +4410,8 @@ static void callee_text(const Iron_Node *d, char *buf, size_t size) {
                  ((const Iron_FuncDecl *)d)->name + sizeof(IRON_STUB_CHANGES_BLOCKS) - 1);
     } else if (d->kind == IRON_NODE_FUNC_DECL) {
         snprintf(buf, size, "%s", ((const Iron_FuncDecl *)d)->name ? ((const Iron_FuncDecl *)d)->name : "?");
+    } else if (d->kind == IRON_NODE_LAMBDA) {
+        snprintf(buf, size, "func(..) at line %u", (unsigned)d->span.line);
     } else {
         snprintf(buf, size, "?");
     }
@@ -5052,6 +5173,19 @@ static int function_param(const Iron_Node *decl, const Iron_Node *d) {
     return -1;
 }
 
+/* Has `decl` a parameter that is a function of functions? */
+static bool has_higher_param(const Iron_Node *decl) {
+    Iron_Node **params;
+    int count, recv;
+    decl_params(decl, &params, &count, &recv);
+    for (int i = recv; i < count; i++) {
+        const Iron_Type *pt = params[i] && params[i]->kind == IRON_NODE_PARAM
+            ? ((const Iron_Param *)params[i])->resolved_type : NULL;
+        if (takes_function(pt)) return true;
+    }
+    return false;
+}
+
 static bool has_function_param(const Iron_Node *decl) {
     Iron_Node **params;
     int count, recv;
@@ -5118,7 +5252,8 @@ static bool lend_hold(const Operands *c, const Iron_BorrowSummaries *table, cons
             break;
         }
         case IRON_OPW_GLOBALS: case IRON_OPW_UNKNOWN: case IRON_OPW_CALLS: case IRON_OPW_BLOCKS:
-        case IRON_OPW_LENDS: case IRON_OPW_HELD: case IRON_OPW_GIVES: case IRON_OPW_ALL:
+        case IRON_OPW_LENDS: case IRON_OPW_HELD: case IRON_OPW_GIVES: case IRON_OPW_PASSES:
+        case IRON_OPW_ALL:
             anywhere = true;
             break;
     }
@@ -5599,6 +5734,23 @@ static bool note_private(const Path *p, Iron_OperandWrite *w) {
     return true;
 }
 
+/* The place `p` of a lambda that is read as a function (lambda_list), when
+ * it is one of the function the lambda is written in: a local by its
+ * declaration, and any other (a `var` parameter, `self`) as a place the
+ * list cannot name. */
+static bool captured_note(const Iron_Node *decl, const Path *p, Iron_OperandWrite *w) {
+    if (decl->kind != IRON_NODE_LAMBDA) return false;
+    Iron_Node **params;
+    int count, recv;
+    decl_params(decl, &params, &count, &recv);
+    for (int i = 0; i < count; i++)
+        if (params[i] == p->decl) return false;
+    memset(w, 0, sizeof(*w));
+    if (note_private(p, w)) w->kind = w->base;
+    else w->kind = w->base = IRON_OPW_ALL;
+    return true;
+}
+
 /* A change made while the holds of `k` are in use, for the list of
  * `k->decl`: an entry for each hold the function cannot compare it with. */
 static void held_note(HeldAt *k, const Change *ch) {
@@ -5633,7 +5785,8 @@ static void held_note(HeldAt *k, const Change *ch) {
         memset(&w, 0, sizeof(w));
         memset(&d, 0, sizeof(d));
         if (ch->kind == IRON_OPW_PARAM) {
-            if (!place_write(k->decl, &ch->path, ch->given, &d)) continue;
+            if (!place_write(k->decl, &ch->path, ch->given, &d) && !captured_note(k->decl, &ch->path, &d))
+                continue;
             d.opaque = ch->path.opaque || ch->path.cut;
             d.adds = ch->path.adds && !ch->path.cut && !d.opaque;
         } else {
@@ -5641,7 +5794,10 @@ static void held_note(HeldAt *k, const Change *ch) {
             if (ch->kind == IRON_OPW_UNKNOWN) d.index = runs;
         }
         d.cause = ch->cause.line ? ch->cause : ch->at->span;
-        if (!note_base(k->decl, &h->path, &w)) continue;
+        if (!note_base(k->decl, &h->path, &w)) {
+            if (!captured_note(k->decl, &h->path, &w)) continue;
+            w.base = w.kind;
+        }
         w.kind = IRON_OPW_HELD;
         w.by_address = h->how == HELD_ADDRESS && w.base != IRON_OPW_ALL;
         w.own = k->own;
@@ -5867,6 +6023,8 @@ static int call_group(const Iron_Node *decl, const Iron_Node *n) {
     iron_ast_walk((Iron_Node *)decl, &v);
     char name[160];
     callee_text(decl, name, sizeof(name));
+    if (decl->kind == IRON_NODE_LAMBDA)
+        snprintf(name, sizeof(name), "%u:%u", (unsigned)decl->span.line, (unsigned)decl->span.col);
     unsigned h = 2166136261u;
     for (const char *c = name; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
     h = h * 31u + (unsigned)(g.at < 0 ? 0 : g.at);
@@ -5927,13 +6085,47 @@ static void hold_steps(Hold *h, const Iron_OperandWrite *w) {
 
 static void held_site_walk(const Iron_BorrowSummaries *table, const Iron_Node *decl,
                            Iron_Node *body, Iron_OperandWrite **found);
+static void report_held(Operands *c, const Iron_Node *call, const Hold *h, const Change *ch,
+                        bool own);
+typedef struct {
+    const Iron_BorrowSummaries *table;
+    const Iron_Node            *decl;
+    Iron_OperandWrite         **found;
+} HeldWalk;
+
+/* A place nothing names: any a reference reaches. */
+static bool nameless(const Path *p) {
+    return !p->self && !p->root && !p->decl && !p->far_global && !p->pointee;
+}
+
+/* May a view of elements `a` and one of elements `b` be of one list, or of
+ * a list and one that an element of it holds? */
+static bool elems_meet(const Iron_Type *a, const Iron_Type *b) {
+    const Iron_Type *seen[32];
+    int count = 0;
+    if (type_holds(a, b, true, seen, &count)) return true;
+    count = 0;
+    return type_holds(b, a, true, seen, &count);
+}
+
+static bool view_params_meet(const Iron_Node *fn, int i, int j) {
+    Iron_Node **params;
+    int count, recv;
+    decl_params(fn, &params, &count, &recv);
+    if (i < 0 || j < 0 || i >= count || j >= count) return true;
+    const Iron_Type *a = params[i] && params[i]->kind == IRON_NODE_PARAM
+        ? referred(((const Iron_Param *)params[i])->resolved_type) : NULL;
+    const Iron_Type *b = params[j] && params[j]->kind == IRON_NODE_PARAM
+        ? referred(((const Iron_Param *)params[j])->resolved_type) : NULL;
+    if (!a || !b || a->kind != IRON_TYPE_VIEW || b->kind != IRON_TYPE_VIEW) return true;
+    return elems_meet(a->view.elem, b->view.elem);
+}
 
 /* The function `fn` runs, called by the callee of `n` or by what that
  * calls, with its parameters views of the places of `gv`: each place it
  * holds under them, against the change it makes meanwhile. */
 static void given_function_holds(HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *n,
-                           const Iron_Node *fn, const GivenView *gv) {
-    const Iron_OperandWrite *ws = iron_borrow_structural_writes_of(fn);
+                           const Iron_Node *fn, const Iron_OperandWrite *ws, const GivenView *gv) {
     for (int i = 0; i < (int)arrlen(ws); i++) {
         const Iron_OperandWrite *w = &ws[i];
         if (w->kind != IRON_OPW_HELD && w->kind != IRON_OPW_LENDS) continue;
@@ -5993,8 +6185,14 @@ static void given_function_holds(HeldAt *k, const Iron_BorrowSummaries *table, I
                     /* The views of one call of the function only: those of
                      * another call are not this one's. */
                     Hold *sub = NULL;
-                    for (int j = 0; j < (int)arrlen(hs); j++)
-                        if (same_group(hg[j], gv[g].group)) arrput(sub, hs[j]);
+                    for (int j = 0; j < (int)arrlen(hs); j++) {
+                        if (!same_group(hg[j], gv[g].group)) continue;
+                        /* Two views nothing is known of: by their types. */
+                        if (w->base == IRON_OPW_PARAM && nameless(&hs[j].path) && nameless(&gv[g].path) &&
+                            !view_params_meet(fn, w->base_index, d->index))
+                            continue;
+                        arrput(sub, hs[j]);
+                    }
                     if (arrlen(sub) > 0) {
                         HeldAt u2 = u;
                         u2.holds = sub;
@@ -6016,6 +6214,22 @@ static void given_function_holds(HeldAt *k, const Iron_BorrowSummaries *table, I
         arrfree(hs);
         arrfree(hg);
     }
+}
+
+/* Does a function of type `ft` take a writable view and another view that
+ * may be of one list? */
+static bool func_views_meet(const Iron_Type *ft) {
+    for (int i = 0; i < ft->func.param_count; i++) {
+        const Iron_Type *a = referred(ft->func.param_types[i]);
+        if (!a) return true;
+        if (a->kind != IRON_TYPE_VIEW || !a->view.is_mut) continue;
+        for (int j = 0; j < ft->func.param_count; j++) {
+            const Iron_Type *b = j == i ? NULL : referred(ft->func.param_types[j]);
+            if (j != i && (!b || (b->kind == IRON_TYPE_VIEW && elems_meet(a->view.elem, b->view.elem))))
+                return true;
+        }
+    }
+    return false;
 }
 
 /* A function this call gives its callee that is known by nothing here (the
@@ -6049,6 +6263,7 @@ static void unknown_function_holds(HeldAt *k, Iron_Node *n, const Iron_Node *cal
             /* One parameter is one of the two; a view the callee does not
              * say the parameter of may be any, this one twice as well. */
             if (slot >= 0 && (j == g || gv[j].slot == slot)) continue;
+            if (ft && nameless(&gv[j].path) && nameless(&gv[g].path) && !func_views_meet(ft)) continue;
             /* Two local variables are two lists. */
             if (j != g && private_local(&gv[j].path) && private_local(&gv[g].path) &&
                 gv[j].path.decl != gv[g].path.decl)
@@ -6111,39 +6326,729 @@ static void given_lambda(HeldAt *k, const Iron_BorrowSummaries *table, const Iro
     if (le->body) held_site_walk(table, k->decl, le->body, k->found);
 }
 
+/* ── A function given to a function value (#2991) ─────────────────────────
+ *
+ * `func call(a: func(G) -> Void, g: G) { a(g) }` with `call(ap, inner)`:
+ * what `ap` does with the function it is given (the views it gives it, the
+ * places it lends while it runs) it does with `inner`, and only the call
+ * that names `ap` can say so. `call` says that it runs the one with the
+ * other (IRON_OPW_PASSES); the call reads the list of `ap` as if it had
+ * written `ap(inner)`. A function value nothing is known of in the place
+ * of `ap` may give `inner` any view, and one list twice. */
+
+/* What an expression of function type is. */
+typedef enum { FN_KNOWN, FN_LAMBDA, FN_MINE, FN_UNKNOWN } FnKind;
+typedef struct {
+    FnKind           kind;
+    const Iron_Node *decl;    /* KNOWN: the function; LAMBDA: the lambda */
+    const Iron_Node *owner;   /* LAMBDA: the function it is written in, NULL for a global's */
+    bool             far;     /* LAMBDA: not written in the function that is read */
+    int              index;   /* MINE: the parameter of the function that is read */
+    const Iron_Type *type;    /* NULL: not known */
+    const Iron_Node *arg;     /* the expression, for the report */
+} FnRef;
+/* A function given as the argument `slot` (-1: any) of a function. Two of
+ * one slot are two calls that are told apart by nothing. */
+typedef struct { int slot; FnRef fn; } GivenFn;
+
+/* Whether `t` may be the type of a function: one, a type parameter, or not
+ * known. */
+static bool may_be_function(const Iron_Type *t) {
+    const Iron_Type *s = strip_null(t);
+    return !s || s->kind == IRON_TYPE_FUNC || s->kind == IRON_TYPE_GENERIC_PARAM;
+}
+
+/* The parameter of `decl` the name `e` stands for, directly or through a
+ * `val`, when it may be a function; -1 when it is none. */
+static int passed_param(const Iron_Node *decl, const Iron_Node *e) {
+    const Iron_Node *d = NULL;
+    for (int hop = 0; e && hop < 64 && e->kind == IRON_NODE_IDENT; hop++) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+        d = sym ? sym->decl_node : NULL;
+        if (!d || d->kind != IRON_NODE_VAL_DECL) break;
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        if (vd->is_global || vd->binding_count != 0) return -1;
+        e = vd->init;
+        d = NULL;
+    }
+    if (!d || d->kind != IRON_NODE_PARAM || !may_be_function(((const Iron_Param *)d)->resolved_type))
+        return -1;
+    Iron_Node **params;
+    int count, recv;
+    decl_params(decl, &params, &count, &recv);
+    for (int i = recv; i < count; i++)
+        if (params[i] == d) return i;
+    return -1;
+}
+
+/* What the expression `e` of the body of `decl` is, when it may be a
+ * function. */
+static bool fn_ref(const Iron_Node *decl, const Iron_Node *e, FnRef *r) {
+    if (!e || !is_expression(e)) return false;
+    memset(r, 0, sizeof(*r));
+    r->index = -1;
+    r->arg = e;
+    r->type = ((const Iron_ExprNode *)e)->resolved_type;
+    const Iron_Node *named = function_named(e);
+    if (!named) named = through_val(e);
+    if (named) {
+        r->kind = FN_KNOWN;
+        r->decl = named;
+        return true;
+    }
+    if (e->kind != IRON_NODE_LAMBDA && !may_be_function(r->type)) return false;
+    const Iron_Node *lambda = e->kind == IRON_NODE_LAMBDA ? e : val_lambda(e);
+    if (lambda) {
+        r->kind = FN_LAMBDA;
+        r->decl = lambda;
+        r->owner = decl;
+        for (const Iron_Node *x = e; x && x->kind == IRON_NODE_IDENT;) {
+            const Iron_Symbol *sym = ((const Iron_Ident *)x)->resolved_sym;
+            const Iron_Node *d = sym ? sym->decl_node : NULL;
+            if (!d || d->kind != IRON_NODE_VAL_DECL) break;
+            if (((const Iron_ValDecl *)d)->is_global) { r->far = true; r->owner = NULL; break; }
+            x = ((const Iron_ValDecl *)d)->init;
+        }
+        return true;
+    }
+    r->index = passed_param(decl, e);
+    r->kind = r->index >= 0 ? FN_MINE : FN_UNKNOWN;
+    return true;
+}
+
+static void unknown_ref(FnRef *r, const Iron_Type *type, const Iron_Node *arg) {
+    memset(r, 0, sizeof(*r));
+    r->kind = FN_UNKNOWN;
+    r->index = -1;
+    r->type = type;
+    r->arg = arg;
+}
+
+/* -- The list of a lambda --
+ *
+ * What a lambda holds, lends, gives and passes, with its parameters named
+ * as those of a function are: read where it is needed, since the table has
+ * an entry for functions alone. The lambdas read for one answer are kept
+ * until it is given (a chain of them is otherwise read twice for each one
+ * in it). A lambda that is met while it is being read is one nothing is
+ * known of. */
+typedef struct { const Iron_Node *key; Iron_OperandWrite *value; } LambdaList;
+static _Thread_local LambdaList *g_lambda_lists;
+static _Thread_local NodeSet    *g_lambda_open;
+/* The function the lambda that is read is written in: the names of views
+ * are kept by function (given_readings). */
+static _Thread_local const Iron_Node *g_lambda_owner;
+
+static bool lambda_list_visit(Iron_Visitor *v, Iron_Node *n) {
+    HeldWalk *w = v->ctx;
+    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT)
+        lend_visit(w->table, w->decl, n, w->found);
+    held_visit(w->table, w->decl, n, w->found);
+    return true;
+}
+
+/* (stb_ds, the caller's to free.) */
+static Iron_OperandWrite *lambda_list(const Iron_BorrowSummaries *table, const Iron_Node *lambda,
+                                      const Iron_Node *owner) {
+    Iron_OperandWrite *out = NULL;
+    ptrdiff_t at = hmgeti(g_lambda_lists, lambda);
+    if (at >= 0) {
+        const Iron_OperandWrite *have = g_lambda_lists[at].value;
+        for (int i = 0; i < (int)arrlen(have); i++) arrput(out, have[i]);
+        return out;
+    }
+    Iron_Node *body = ((const Iron_LambdaExpr *)lambda)->body;
+    if (!body || hmgeti(g_lambda_open, lambda) >= 0) {
+        add_unknown_held(&out);
+        add_unknown_lend(&out);
+        add_unknown_passes(&out);
+        Iron_OperandWrite w;
+        memset(&w, 0, sizeof(w));
+        w.kind = IRON_OPW_GIVES;
+        w.base = IRON_OPW_ALL;
+        w.index = w.slot = w.group = -1;
+        w.beside = true;
+        add_write(&out, &w);
+        return out;
+    }
+    if (!has_view_param(lambda) && !has_function_param(lambda)) return NULL;
+    hmput(g_lambda_open, lambda, 1);
+    GivenParam *outer = g_given_params;
+    GivenPick *outer_pick = g_given_pick;
+    const Iron_Node *outer_owner = g_lambda_owner;
+    g_given_params = NULL;
+    g_given_pick = NULL;
+    g_lambda_owner = owner;
+    HeldWalk w = { table, lambda, &out };
+    Iron_Visitor v = { &w, lambda_list_visit, NULL };
+    iron_ast_walk(body, &v);
+    for (int i = 0; i < (int)hmlen(g_given_params); i++) arrfree(g_given_params[i].value);
+    hmfree(g_given_params);
+    arrfree(g_given_pick);
+    g_given_params = outer;
+    g_given_pick = outer_pick;
+    g_lambda_owner = outer_owner;
+    (void)hmdel(g_lambda_open, lambda);
+    if (hmlen(g_lambda_open) == 0) {
+        for (int i = 0; i < (int)hmlen(g_lambda_lists); i++) arrfree(g_lambda_lists[i].value);
+        hmfree(g_lambda_lists);
+        hmfree(g_lambda_open);
+        g_lambda_lists = NULL;
+        g_lambda_open = NULL;
+        return out;
+    }
+    Iron_OperandWrite *kept = NULL;
+    for (int i = 0; i < (int)arrlen(out); i++) arrput(kept, out[i]);
+    hmput(g_lambda_lists, lambda, kept);
+    return out;
+}
+
+/* The list of a function that is known (KNOWN, LAMBDA). `*own` is what the
+ * caller frees. */
+static const Iron_OperandWrite *ref_list(const Iron_BorrowSummaries *table, const FnRef *r,
+                                         Iron_OperandWrite **own) {
+    *own = NULL;
+    if (r->kind == FN_KNOWN) return iron_borrow_structural_writes_of(r->decl);
+    if (r->kind == FN_LAMBDA) *own = lambda_list(table, r->decl, r->owner);
+    return *own;
+}
+
+static uint64_t passed_hash(uint64_t h, const Iron_OperandWrite *ws, NodeSet **seen) {
+    for (int i = 0; i < (int)arrlen(ws); i++) {
+        const Iron_OperandWrite *w = &ws[i];
+        if (w->kind != IRON_OPW_PASSES || !w->global || hmgeti(*seen, w->global) >= 0) continue;
+        hmput(*seen, w->global, 1);
+        FnRef r;
+        memset(&r, 0, sizeof(r));
+        r.kind = w->global->kind == IRON_NODE_LAMBDA ? FN_LAMBDA : FN_KNOWN;
+        r.decl = w->global;
+        r.owner = w->owner;
+        Iron_OperandWrite *own;
+        const Iron_OperandWrite *theirs = ref_list(iron_borrow_structural_summaries(), &r, &own);
+        h = (h ^ iron_borrow_operand_writes_hash(theirs)) * 0x100000001b3ull;
+        h = passed_hash(h, theirs, seen);
+        arrfree(own);
+    }
+    return h;
+}
+
+uint64_t iron_borrow_operand_passed_hash(const Iron_Node *decl) {
+    NodeSet *seen = NULL;
+    uint64_t h = passed_hash(0x70617373ull, iron_borrow_structural_writes_of(decl), &seen);
+    hmfree(seen);
+    return h;
+}
+
+/* -- What is given to a function -- */
+
+/* The views of `gv` are given to the function `g`, by the callee `callee`
+ * of `n` or by what that runs (NULL: not known which): what `g` holds under
+ * them. */
+static void give_views(HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *n,
+                       const Iron_Node *callee, const FnRef *g, const GivenView *gv) {
+    if (arrlen(gv) == 0) return;
+    bool any = false;
+    for (int i = 0; !any && i < (int)arrlen(gv); i++) any = nameless(&gv[i].path);
+    if (g->kind == FN_KNOWN || (g->kind == FN_LAMBDA && (g->far || any))) {
+        Iron_OperandWrite *own;
+        const Iron_OperandWrite *ws = ref_list(table, g, &own);
+        given_function_holds(k, table, n, g->decl, ws, gv);
+        arrfree(own);
+    } else if (g->kind == FN_LAMBDA && k->c) {
+        /* (The readings of the structural rule give the parameter the
+         * views that rule knows by name; these are all of them.) */
+        given_lambda_check(k, n, callee, g->decl, gv);
+    } else if (g->kind == FN_LAMBDA) {
+        given_lambda(k, table, g->decl, gv);
+    } else if (g->kind == FN_UNKNOWN) {
+        unknown_function_holds(k, n, callee, g->type, gv);
+        /* The callee gives it, beside a view, a function of its own
+         * making: whether that changes what the view is of (a list
+         * that is a local of the callee) only the callee's body says,
+         * and what this function holds meanwhile nothing says. */
+        for (int i = 0; k->c && i < (int)arrlen(gv); i++) {
+            if (!gv[i].beside || hmgeti(k->c->reported, n) >= 0) continue;
+            Hold h;
+            memset(&h, 0, sizeof(h));
+            h.path = gv[i].path;
+            h.path.cut = true;
+            h.how = HELD_VALUE;
+            h.during = true;
+            h.expr = gv[i].arg ? gv[i].arg : n;
+            h.lender = callee;
+            h.lent_at = n->span;
+            h.via_view = true;
+            h.by_unknown = true;
+            Change ch;
+            memset(&ch, 0, sizeof(ch));
+            ch.kind = IRON_OPW_UNKNOWN;
+            ch.at = n;
+            ch.callee = callee;
+            ch.cause = n->span;
+            report_held(k->c, n, &h, &ch, true);
+        }
+    } else if (!k->c) {
+        /* A function this function was given, handed on: the view is
+         * given to that one. (Where the function is checked: its callers
+         * name it.) */
+        for (int i = 0; i < (int)arrlen(gv); i++) {
+            Iron_OperandWrite w;
+            memset(&w, 0, sizeof(w));
+            if (!note_base(k->decl, &gv[i].path, &w) && !note_private(&gv[i].path, &w)) continue;
+            w.kind = IRON_OPW_GIVES;
+            w.index = w.base == IRON_OPW_ALL ? -1 : g->index;
+            w.slot = w.base == IRON_OPW_ALL ? -1 : gv[i].slot;
+            w.group = w.base == IRON_OPW_ALL || gv[i].group < 0 ? -1 : gv[i].group;
+            w.beside = gv[i].beside;
+            w.cause = n->span;
+            add_write(k->found, &w);
+        }
+    }
+}
+
+/* A function runs only what one of its parameters is, and is given to that
+ * what a parameter of the parameter is: each step goes down one level of a
+ * function type, so the readings of a call end. What is bounded is their
+ * number, and past the bound the answer is "anything" (too_many_passes). */
+#define PASS_STEPS 4096
+#define PASS_DEPTH 256
+static _Thread_local int g_pass_steps;
+
+static void run_given(HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *n, const FnRef *a,
+                      const GivenFn *fns, const GivenView *views, int group, int depth);
+
+/* More functions run with one another than are read: whatever they do. In
+ * the function that is checked the call is reported as one that gives `g`
+ * to a function nothing is known of; in a list, the function may do
+ * anything with what it is given. */
+static void too_many_passes(HeldAt *k, Iron_Node *n, const FnRef *g) {
+    if (!k->c) {
+        add_unknown_held(k->found);
+        add_unknown_lend(k->found);
+        add_unknown_passes(k->found);
+        return;
+    }
+    Hold h;
+    memset(&h, 0, sizeof(h));
+    h.path.handle = h.path.unstable = -1;
+    h.path.indirect = h.path.cut = true;
+    h.how = HELD_VALUE;
+    h.during = true;
+    h.expr = g->arg ? g->arg : n;
+    h.lender = g->kind == FN_KNOWN || g->kind == FN_LAMBDA ? g->decl : NULL;
+    h.lent_at = n->span;
+    h.via_view = true;
+    h.by_unknown = !h.lender;
+    Change ch;
+    memset(&ch, 0, sizeof(ch));
+    ch.kind = IRON_OPW_UNKNOWN;
+    ch.at = n;
+    ch.cause = n->span;
+    report_held(k->c, n, &h, &ch, true);
+}
+
+/* The function `g` is run by a function nothing is known of: with any
+ * view, one list twice among them, and with any function. */
+static void given_any(HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *n, const FnRef *g,
+                      int depth) {
+    const Iron_Type *ft = strip_null(g->type);
+    if (ft && ft->kind != IRON_TYPE_FUNC) ft = NULL;
+    bool views = !ft;
+    GivenFn *fns = NULL;
+    for (int i = 0; ft && i < ft->func.param_count; i++) {
+        const Iron_Type *t = referred(ft->func.param_types[i]);
+        if (!t || t->kind == IRON_TYPE_VIEW || t->kind == IRON_TYPE_GENERIC_PARAM) views = true;
+        if (is_func_type(t)) {
+            GivenFn f = { i, { 0 } };
+            unknown_ref(&f.fn, t, g->arg);
+            arrput(fns, f);
+        }
+    }
+    if (views) {
+        GivenView v;
+        memset(&v, 0, sizeof(v));
+        v.slot = v.group = -1;
+        v.path.handle = v.path.unstable = -1;
+        v.path.indirect = v.path.cut = true;
+        v.arg = n;
+        GivenView *gv = NULL;
+        arrput(gv, v);
+        give_views(k, table, n, NULL, g, gv);
+        arrfree(gv);
+    }
+    if (arrlen(fns) > 0) run_given(k, table, n, g, fns, NULL, -1, depth + 1);
+    arrfree(fns);
+}
+
+/* The places the entry `w` (GIVES, LENDS) of the function `fn` names, when
+ * `fn` runs with `views` as its arguments and is no callee of `n`. */
+static void passed_places(const HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *n,
+                          const Iron_Node *fn, const Iron_OperandWrite *w, const GivenView *views,
+                          Hold **out) {
+    Hold h;
+    if (w->base != IRON_OPW_PARAM) {
+        if (lend_hold(k->c, table, n, fn, w, &h)) {
+            h.expr = n;
+            arrput(*out, h);
+        }
+        if (w->base != IRON_OPW_ALL) return;
+    }
+    bool found = false;
+    for (int i = 0; i < (int)arrlen(views); i++) {
+        if (w->base == IRON_OPW_PARAM && views[i].slot >= 0 && views[i].slot != w->base_index) continue;
+        memset(&h, 0, sizeof(h));
+        h.path = views[i].path;
+        h.how = w->by_address ? HELD_ADDRESS : HELD_VALUE;
+        h.during = true;
+        h.expr = views[i].arg ? views[i].arg : n;
+        h.lender = fn;
+        h.lent_at = w->cause;
+        h.via_view = true;
+        if (w->base == IRON_OPW_ALL) h.path.cut = true;
+        else hold_steps(&h, w);
+        arrput(*out, h);
+        found = true;
+    }
+    if (found || w->base != IRON_OPW_PARAM) return;
+    /* An argument the list does not record (a handle): the parameter
+     * itself, which is one value for all that `fn` does with it. */
+    Iron_Node **params;
+    int count, recv;
+    decl_params(fn, &params, &count, &recv);
+    memset(&h, 0, sizeof(h));
+    h.path.handle = h.path.alias = h.path.unstable = -1;
+    h.path.type = w->types[0];
+    if (w->base_index >= 0 && w->base_index < count) h.path.decl = params[w->base_index];
+    h.how = w->by_address ? HELD_ADDRESS : HELD_VALUE;
+    h.during = true;
+    h.expr = n;
+    h.lender = fn;
+    h.lent_at = w->cause;
+    hold_steps(&h, w);
+    arrput(*out, h);
+}
+
+/* While the function `g` runs, the place `h` is held by the function that
+ * runs it: what `g` changes, against the place. */
+static void lent_while(HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *n, const FnRef *g,
+                       const Hold *h) {
+    if (g->kind == FN_MINE) {
+        if (k->c) return;
+        LendSink s = { k->decl, k->found, h, 1, n };
+        lend_note(&s, g->index);
+        return;
+    }
+    HeldAt u = *k;
+    u.holds = h;
+    u.count = 1;
+    u.own = true;
+    u.any = false;
+    u.done = false;
+    if (g->kind == FN_KNOWN) callee_changes(k->c, table, n, g->decl, true, held_meet, &u);
+    else if (g->kind == FN_LAMBDA) lambda_changes(g->far ? NULL : k->c, table, g->decl, held_meet, &u);
+    else emit_unknown(held_meet, &u, n, h->lender, h->lent_at, NULL);
+}
+
+/* The function the entry `w` (PASSES) of `fn` hands on, of those `fn` was
+ * given: appended to `out`. */
+static void passed_functions(const Iron_OperandWrite *w, const GivenFn *fns, Iron_Node *n, int slot,
+                             GivenFn **out) {
+    GivenFn f = { slot, { 0 } };
+    if (w->base == IRON_OPW_GLOBAL && w->global) {
+        f.fn.kind = w->global->kind == IRON_NODE_LAMBDA ? FN_LAMBDA : FN_KNOWN;
+        f.fn.decl = w->global;
+        f.fn.owner = w->owner;
+        f.fn.far = true;
+        f.fn.index = -1;
+        f.fn.type = w->pointee;
+        f.fn.arg = n;
+        arrput(*out, f);
+        return;
+    }
+    bool found = false;
+    for (int i = 0; w->base == IRON_OPW_PARAM && i < (int)arrlen(fns); i++) {
+        if (fns[i].slot >= 0 && fns[i].slot != w->base_index) continue;
+        f.fn = fns[i].fn;
+        arrput(*out, f);
+        found = true;
+    }
+    /* (A parameter of a type parameter that this call gives something
+     * else than a function.) */
+    if (found || w->base == IRON_OPW_PARAM) return;
+    unknown_ref(&f.fn, w->pointee, n);
+    arrput(*out, f);
+}
+
+/* The function `fn` (its list `ws`) runs with the functions `fns` as its
+ * arguments: those it hands on to one of them, with the views it gives
+ * that one in the same call. `callee`: `fn` is what the call `n` runs, and
+ * its places are those of the arguments of `n`. */
+static void run_passes(HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *n,
+                       const Iron_Node *fn, const Iron_OperandWrite *ws, const GivenFn *fns,
+                       const GivenView *views, bool callee, int depth) {
+    for (int i = 0; i < (int)arrlen(ws); i++) {
+        const Iron_OperandWrite *w = &ws[i];
+        if (w->kind != IRON_OPW_PASSES) continue;
+        if (k->c && hmgeti(k->c->reported, n) >= 0) return;
+        if (w->index < 0) {
+            /* More than is recorded: each may be run by any other. */
+            for (int j = 0; j < (int)arrlen(fns); j++) given_any(k, table, n, &fns[j].fn, depth + 1);
+            return;
+        }
+        /* One reading for each call of the function value. */
+        bool seen = false;
+        for (int j = 0; !seen && j < i; j++)
+            seen = ws[j].kind == IRON_OPW_PASSES && ws[j].index == w->index && ws[j].group == w->group;
+        if (seen) continue;
+        GivenFn *theirs = NULL;
+        GivenView *gv = NULL;
+        for (int j = i; j < (int)arrlen(ws); j++)
+            if (ws[j].kind == IRON_OPW_PASSES && ws[j].index == w->index && ws[j].group == w->group)
+                passed_functions(&ws[j], fns, n, ws[j].slot, &theirs);
+        for (int j = 0; j < (int)arrlen(ws); j++) {
+            if (ws[j].kind != IRON_OPW_GIVES || !same_group(ws[j].group, w->group) ||
+                (ws[j].index >= 0 && ws[j].index != w->index))
+                continue;
+            Hold *places = NULL;
+            if (callee) held_holds(k->c, table, n, fn, &ws[j], &places);
+            else passed_places(k, table, n, fn, &ws[j], views, &places);
+            for (int p = 0; p < (int)arrlen(places); p++) {
+                GivenView v = { ws[j].slot, places[p].path, places[p].expr, ws[j].group, ws[j].beside };
+                arrput(gv, v);
+            }
+            arrfree(places);
+        }
+        for (int j = 0; arrlen(theirs) > 0 && j < (int)arrlen(fns); j++)
+            if (fns[j].slot < 0 || fns[j].slot == w->index)
+                run_given(k, table, n, &fns[j].fn, theirs, gv, w->group, depth + 1);
+        arrfree(theirs);
+        arrfree(gv);
+    }
+}
+
+typedef struct { const Operands *c; bool found; } ReportedIn;
+
+static bool reported_in_visit(Iron_Visitor *v, Iron_Node *n) {
+    ReportedIn *r = v->ctx;
+    NodeSet *set = r->c->reported;
+    if (set && hmgeti(set, n) >= 0) r->found = true;
+    return !r->found;
+}
+
+/* Was something in the body of `lambda` reported already? */
+static bool reported_in(const Operands *c, const Iron_Node *lambda) {
+    ReportedIn r = { c, false };
+    Iron_Visitor v = { &r, reported_in_visit, NULL };
+    Iron_Node *body = ((const Iron_LambdaExpr *)lambda)->body;
+    if (body) iron_ast_walk(body, &v);
+    return r.found;
+}
+
+/* The function `a` runs with the functions `fns` and the views `views` as
+ * its arguments, in the call numbered `group`: what it does with the
+ * functions. (What it holds under the views is give_views()'s.) */
+static void run_given(HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *n, const FnRef *a,
+                      const GivenFn *fns, const GivenView *views, int group, int depth) {
+    if (arrlen(fns) == 0 || (k->c && hmgeti(k->c->reported, n) >= 0)) return;
+    if (depth > PASS_DEPTH || ++g_pass_steps > PASS_STEPS) {
+        too_many_passes(k, n, &fns[0].fn);
+        return;
+    }
+    if (a->kind == FN_MINE) {
+        for (int i = 0; !k->c && i < (int)arrlen(fns); i++) {
+            const FnRef *g = &fns[i].fn;
+            Iron_OperandWrite w;
+            any_passed(&w, n->span);
+            w.index = a->index;
+            w.slot = fns[i].slot;
+            w.group = group;
+            if (g->kind == FN_KNOWN || g->kind == FN_LAMBDA) {
+                w.base = IRON_OPW_GLOBAL;
+                w.global = g->decl;
+                w.owner = g->owner;
+                w.pointee = g->type;
+            } else if (g->kind == FN_MINE) {
+                w.base = IRON_OPW_PARAM;
+                w.base_index = g->index;
+            } else {
+                w.pointee = g->type;
+            }
+            add_write(k->found, &w);
+        }
+        return;
+    }
+    if (a->kind == FN_UNKNOWN) {
+        for (int i = 0; i < (int)arrlen(fns); i++) given_any(k, table, n, &fns[i].fn, depth);
+        return;
+    }
+    /* A lambda of the function that is checked is read where it is written
+     * too: what was reported there is not reported again at the call. */
+    if (k->c && a->kind == FN_LAMBDA && !a->far && reported_in(k->c, a->decl)) return;
+    Iron_OperandWrite *own;
+    const Iron_OperandWrite *ws = ref_list(table, a, &own);
+    for (int f = 0; f < (int)arrlen(fns); f++) {
+        GivenView *gv = NULL;
+        for (int i = 0; i < (int)arrlen(ws); i++) {
+            const Iron_OperandWrite *w = &ws[i];
+            if (w->kind != IRON_OPW_GIVES && w->kind != IRON_OPW_LENDS) continue;
+            if (w->index >= 0 && fns[f].slot >= 0 && w->index != fns[f].slot) continue;
+            Hold *places = NULL;
+            passed_places(k, table, n, a->decl, w, views, &places);
+            for (int p = 0; p < (int)arrlen(places); p++) {
+                if (w->kind == IRON_OPW_LENDS) {
+                    if (!k->c || hmgeti(k->c->reported, n) < 0) lent_while(k, table, n, &fns[f].fn, &places[p]);
+                    continue;
+                }
+                GivenView v = { w->slot, places[p].path, places[p].expr, w->group, w->beside };
+                arrput(gv, v);
+            }
+            arrfree(places);
+        }
+        give_views(k, table, n, a->decl, &fns[f].fn, gv);
+        arrfree(gv);
+    }
+    run_passes(k, table, n, a->decl, ws, fns, views, false, depth);
+    arrfree(own);
+}
+
+/* The functions among the arguments of `n`; `first`: the index of the
+ * parameter the first argument is for. */
+static GivenFn *function_arguments(const Iron_Node *decl, const Iron_Node *n, int first) {
+    Iron_Node **args;
+    int argc;
+    const Iron_Node *receiver;
+    GivenFn *out = NULL;
+    call_parts(n, &receiver, &args, &argc);
+    for (int i = 0; i < argc; i++) {
+        GivenFn f = { first + i, { 0 } };
+        if (args[i] && fn_ref(decl, args[i], &f.fn)) arrput(out, f);
+    }
+    return out;
+}
+
+/* The type of the function kept in the field the method call `mc` runs. */
+static const Iron_Type *field_function(const Iron_MethodCallExpr *mc) {
+    const Iron_Type *t = referred(expr_type(mc->object));
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    for (int i = 0; od && i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (f && f->kind == IRON_NODE_FIELD && f->name && mc->method && strcmp(f->name, mc->method) == 0)
+            return f->resolved_type ? f->resolved_type : f->field_type_cached;
+    }
+    return NULL;
+}
+
+/* The function value the call `n` runs, when it runs one. */
+static bool value_ref(const Iron_Node *decl, const Iron_Node *n, FnRef *r) {
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+        if (!called_lambda(ce->callee) && !value_call(ce)) return false;
+        return fn_ref(decl, ce->callee, r);
+    }
+    if (n->kind != IRON_NODE_METHOD_CALL) return false;
+    bool field = false;
+    if (!unknown_method((const Iron_MethodCallExpr *)n, &field) || !field) return false;
+    unknown_ref(r, field_function((const Iron_MethodCallExpr *)n), n);
+    return true;
+}
+
+/* The views among the arguments of the call `n` of a function value. */
+static GivenView *value_views(const HeldAt *k, const Iron_BorrowSummaries *table, const Iron_Node *n) {
+    Iron_Node **args;
+    int argc;
+    const Iron_Node *receiver;
+    GivenView *gv = NULL;
+    call_parts(n, &receiver, &args, &argc);
+    for (int i = 0; i < argc; i++) {
+        const Iron_Type *t = args[i] && is_expression(args[i]) ? referred(expr_type(args[i])) : NULL;
+        Path p;
+        bool under;
+        if (!t || t->kind != IRON_TYPE_VIEW || !argument_place(k->c, table, args[i], &p, &under))
+            continue;
+        GivenView v = { i, p, args[i], 0, false };
+        arrput(gv, v);
+    }
+    return gv;
+}
+
+/* The call `n` of the body of `k->decl` runs a function value with
+ * functions, or a method of a list that runs what it is given for elements
+ * that are functions. */
+static void value_passes_from(HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *n, int group) {
+    Iron_Node **args;
+    int argc;
+    const Iron_Node *receiver;
+    call_parts(n, &receiver, &args, &argc);
+    if (argc == 0) return;
+    FnRef a;
+    const Iron_Node *callee = iron_borrow_call_target(table, n);
+    if (!callee && value_ref(k->decl, n, &a)) {
+        GivenFn *fns = function_arguments(k->decl, n, 0);
+        /* (The views beside them: only a function that is known, or one of
+         * the callers', asks for those of the same call.) */
+        GivenView *gv = arrlen(fns) > 0 && a.kind == FN_LAMBDA ? value_views(k, table, n) : NULL;
+        run_given(k, table, n, &a, fns, gv, group, 0);
+        arrfree(gv);
+        arrfree(fns);
+        return;
+    }
+    /* A stage of the runtime (node_changes: `fills`). */
+    if (callee ? !iron_borrow_decl_is_foreign(callee) || iron_borrow_operand_is_signature(callee) ||
+                     is_stub_function(callee)
+               : n->kind != IRON_NODE_METHOD_CALL || !may_run_argument(n))
+        return;
+    for (int i = 0; i < argc; i++) {
+        const Iron_Type *ft = args[i] && is_expression(args[i])
+            ? strip_null(((const Iron_ExprNode *)args[i])->resolved_type) : NULL;
+        if (!takes_function(ft) || !fn_ref(k->decl, args[i], &a)) continue;
+        GivenFn *fns = NULL;
+        for (int j = 0; j < ft->func.param_count; j++) {
+            if (!is_func_type(ft->func.param_types[j])) continue;
+            GivenFn f = { j, { 0 } };
+            unknown_ref(&f.fn, ft->func.param_types[j], receiver ? receiver : n);
+            arrput(fns, f);
+        }
+        run_given(k, table, n, &a, fns, NULL, group, 0);
+        arrfree(fns);
+    }
+}
+
+static void value_passes(HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *n, int group) {
+    int outer = g_pass_steps;   /* (a lambda is read while another call is) */
+    g_pass_steps = 0;
+    value_passes_from(k, table, n, group);
+    g_pass_steps = outer;
+}
+
 /* The views the callee of `n` gives the functions this call gives it, and
- * what each of those functions holds under them. */
+ * what each of those functions holds under them; and the functions it gives
+ * them. */
 static void gives_at(HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *n,
                      const Iron_Node *callee) {
     const Iron_OperandWrite *ws = iron_borrow_structural_writes_of(callee);
-    bool any = false;
-    for (int i = 0; !any && i < (int)arrlen(ws); i++) any = ws[i].kind == IRON_OPW_GIVES;
-    if (!any) return;
+    bool gives = false, passes = false;
+    for (int i = 0; i < (int)arrlen(ws); i++) {
+        if (ws[i].kind == IRON_OPW_GIVES) gives = true;
+        if (ws[i].kind == IRON_OPW_PASSES) passes = true;
+    }
+    if (!gives && !passes) return;
     Iron_Node **params, **args;
     int count, recv, argc;
     const Iron_Node *receiver;
     decl_params(callee, &params, &count, &recv);
     call_parts(n, &receiver, &args, &argc);
-    for (int a = 0; a < argc; a++) {
-        Iron_Node *arg = args[a];
-        if (!arg) continue;
-        const Iron_Node *fn = function_named(arg);
-        if (!fn) fn = through_val(arg);
-        const Iron_Node *lambda = fn ? NULL : arg->kind == IRON_NODE_LAMBDA ? arg : held_lambda(arg);
-        int mine = -1;
-        if (!fn && !lambda && arg->kind == IRON_NODE_IDENT && ((const Iron_Ident *)arg)->resolved_sym)
-            mine = function_param(k->decl, ((const Iron_Ident *)arg)->resolved_sym->decl_node);
-        /* A function this function was given: its callers name it. */
-        if (mine >= 0 && k->c) continue;
-        /* A lambda of a function that is checked is read by the readings
-         * of the structural rule. */
-        const Iron_Type *ft = !fn && !lambda && mine < 0 && is_expression(arg) ? expr_type(arg) : NULL;
-        if (!fn && !lambda && mine < 0 && !is_func_type(ft)) continue;
+    bool matched = count - recv == argc;
+    GivenFn *fns = function_arguments(k->decl, n, recv);
+    for (int a = 0; gives && a < (int)arrlen(fns); a++) {
+        const FnRef *g = &fns[a].fn;
+        if (g->kind == FN_MINE && k->c) continue;
+        /* A value whose type is not known, or not a function's. */
+        if (g->kind == FN_UNKNOWN && !is_func_type(g->type)) continue;
         GivenView *gv = NULL;
         for (int i = 0; i < (int)arrlen(ws); i++) {
             const Iron_OperandWrite *w = &ws[i];
             if (w->kind != IRON_OPW_GIVES) continue;
-            if (w->index >= 0 && count - recv == argc && w->index - recv != a) continue;
+            if (w->index >= 0 && matched && w->index != fns[a].slot) continue;
             Hold *places = NULL;
             held_holds(k->c, table, n, callee, w, &places);
             for (int p = 0; p < (int)arrlen(places); p++) {
@@ -6152,59 +7057,17 @@ static void gives_at(HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *n,
             }
             arrfree(places);
         }
-        if (arrlen(gv) > 0 && fn) {
-            given_function_holds(k, table, n, fn, gv);
-        } else if (arrlen(gv) > 0 && lambda && k->c) {
-            /* (The readings of the structural rule give the parameter the
-             * views that rule knows by name; these are all of them.) */
-            given_lambda_check(k, n, callee, lambda, gv);
-        } else if (arrlen(gv) > 0 && lambda) {
-            given_lambda(k, table, lambda, gv);
-        } else if (mine < 0) {
-            unknown_function_holds(k, n, callee, ft, gv);
-            /* The callee gives it, beside a view, a function of its own
-             * making: whether that changes what the view is of (a list
-             * that is a local of the callee) only the callee's body says,
-             * and what this function holds meanwhile nothing says. */
-            for (int g = 0; k->c && g < (int)arrlen(gv); g++) {
-                if (!gv[g].beside || hmgeti(k->c->reported, n) >= 0) continue;
-                Hold h;
-                memset(&h, 0, sizeof(h));
-                h.path = gv[g].path;
-                h.path.cut = true;
-                h.how = HELD_VALUE;
-                h.during = true;
-                h.expr = gv[g].arg ? gv[g].arg : n;
-                h.lender = callee;
-                h.lent_at = n->span;
-                h.via_view = true;
-                h.by_unknown = true;
-                Change ch;
-                memset(&ch, 0, sizeof(ch));
-                ch.kind = IRON_OPW_UNKNOWN;
-                ch.at = n;
-                ch.callee = callee;
-                ch.cause = n->span;
-                report_held(k->c, n, &h, &ch, true);
-            }
-        } else {
-            /* A function this function was given, handed on: the view is
-             * given to that one. */
-            for (int g = 0; g < (int)arrlen(gv); g++) {
-                Iron_OperandWrite w;
-                memset(&w, 0, sizeof(w));
-                if (!note_base(k->decl, &gv[g].path, &w) && !note_private(&gv[g].path, &w)) continue;
-                w.kind = IRON_OPW_GIVES;
-                w.index = w.base == IRON_OPW_ALL ? -1 : mine;
-                w.slot = w.base == IRON_OPW_ALL ? -1 : gv[g].slot;
-                w.group = w.base == IRON_OPW_ALL || gv[g].group < 0 ? -1 : gv[g].group;
-                w.beside = gv[g].beside;
-                w.cause = n->span;
-                add_write(k->found, &w);
-            }
-        }
+        give_views(k, table, n, callee, g, gv);
         arrfree(gv);
     }
+    for (int a = 0; !matched && a < (int)arrlen(fns); a++) fns[a].slot = -1;
+    if (passes) {
+        int outer = g_pass_steps;
+        g_pass_steps = 0;
+        run_passes(k, table, n, callee, ws, fns, NULL, true, 0);
+        g_pass_steps = outer;
+    }
+    arrfree(fns);
 }
 
 /* The call `n` of the body of `decl` runs a function `decl` was given, or
@@ -6212,6 +7075,17 @@ static void gives_at(HeldAt *k, const Iron_BorrowSummaries *table, Iron_Node *n,
  * body of the lambda. */
 static void gives_note(const Iron_BorrowSummaries *table, const Iron_Node *decl, Iron_Node *n,
                        Iron_OperandWrite **found) {
+    if (n->kind == IRON_NODE_CONSTRUCT) return;
+    HeldAt at = { NULL, n, decl, found, NULL, 0, true, false, false };
+    value_passes(&at, table, n, call_group(decl, n));
+    FnRef value;
+    if (value_ref(decl, n, &value) && value.kind == FN_UNKNOWN) {
+        /* A function nothing is known of that is given two of the views
+         * `decl` has: whether they are of one list, its callers say. */
+        GivenView *mine = value_views(&at, table, n);
+        unknown_function_holds(&at, n, NULL, value.type, mine);
+        arrfree(mine);
+    }
     if (n->kind != IRON_NODE_CALL) return;
     const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
     const Iron_Symbol *sym = ce->callee && ce->callee->kind == IRON_NODE_IDENT
@@ -6520,8 +7394,12 @@ static bool given_readings(const Iron_Node *decl, Iron_Node *n,
         Iron_Visitor v = { &names, given_names_visit, NULL };
         iron_ast_walk(n, &v);
     }
+    /* The names of views are kept by function: for a lambda that is read as
+     * one, those of the function it is written in. */
+    if (decl->kind == IRON_NODE_LAMBDA) decl = g_lambda_owner;
     if (names.count == 0) {
-        iron_borrow_read_site(decl, run, ctx, n);
+        if (decl) iron_borrow_read_site(decl, run, ctx, n);
+        else run(ctx, n);
         return true;
     }
     int choice[GIVEN_NAMES] = { 0 }, sizes[GIVEN_NAMES], readings = 0;
@@ -6541,7 +7419,8 @@ static bool given_readings(const Iron_Node *decl, Iron_Node *n,
             GivenPick pick = { names.params[i], places[i][choice[i]] };
             arrput(g_given_pick, pick);
         }
-        iron_borrow_read_site(decl, run, ctx, n);
+        if (decl) iron_borrow_read_site(decl, run, ctx, n);
+        else run(ctx, n);
         arrfree(g_given_pick);
         more = false;
         for (int i = 0; !more && i < names.count; i++) {
@@ -6579,12 +7458,6 @@ static void held_visit(const Iron_BorrowSummaries *table, const Iron_Node *decl,
     if (!given_readings(decl, n, held_site, &s)) add_unknown_held(found);
     g_site_read = was;
 }
-
-typedef struct {
-    const Iron_BorrowSummaries *table;
-    const Iron_Node            *decl;
-    Iron_OperandWrite         **found;
-} HeldWalk;
 
 static bool held_walk_visit(Iron_Visitor *v, Iron_Node *n) {
     HeldWalk *w = v->ctx;
@@ -6662,6 +7535,19 @@ static void report_held(Operands *c, const Iron_Node *call, const Hold *h, const
                                       "call a function by its name or a lambda here, or give it a view of a copy");
         return;
     }
+    if (nameless(p) && h->via_view && h->lender) {
+        /* Given to a function value that nothing is known of (given_any). */
+        snprintf(msg, sizeof(msg),
+                 "`%s` is given to a function value that is not known here, which may give it any view: it still reads a value under one when the list is changed",
+                 lender);
+        if (ch->kind == IRON_OPW_PARAM && nameless(&ch->path))
+            snprintf(label, sizeof(label), "`%s` changes the list through a view it is given%s", lender, where);
+        snprintf(note, sizeof(note), "`%s` holds a value under a view it is given here%s", lender, lent);
+        iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span,
+                                      msg, label, h->expr->span, note,
+                                      "call the function that gives the views by its name, or let the function make the change after its call has returned");
+        return;
+    }
     if (own)
         snprintf(msg, sizeof(msg),
                  "`%s` is lent by `%s` to a call of its own, which changes it while the parameter still refers to it",
@@ -6691,7 +7577,8 @@ static void check_held(Operands *c, Iron_Node *n, const Iron_Node *callee) {
     if (!has_view_param(callee) && !has_function_param(callee)) return;
     const Iron_OperandWrite *ws = iron_borrow_structural_writes_of(callee);
     for (int i = 0; !any && i < (int)arrlen(ws); i++)
-        any = ws[i].kind == IRON_OPW_HELD || ws[i].kind == IRON_OPW_GIVES;
+        any = ws[i].kind == IRON_OPW_HELD || ws[i].kind == IRON_OPW_GIVES ||
+              ws[i].kind == IRON_OPW_PASSES;
     if (!any) return;
     scan(c);
     HeldAt k = { c, n, c->fn->decl, NULL, NULL, 0, true, false, false };
@@ -6707,30 +7594,29 @@ static void check_call_own(Operands *c, Iron_Node *n, const Iron_Node *callee, H
  * another. (A function this function was given: its callers name it,
  * IRON_OPW_GIVES.) */
 static void check_value_views(Operands *c, Iron_Node *n) {
-    const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
-    const Iron_Node *lambda = called_lambda(ce->callee);
-    if (!lambda && !value_call(ce)) return;
-    const Iron_Symbol *sym = ce->callee && ce->callee->kind == IRON_NODE_IDENT
-                                 ? ((const Iron_Ident *)ce->callee)->resolved_sym : NULL;
-    if (!lambda && sym && function_param(c->fn->decl, sym->decl_node) >= 0) return;
-    GivenView *gv = NULL;
-    for (int i = 0; i < ce->arg_count; i++) {
-        const Iron_Type *t = ce->args[i] && is_expression(ce->args[i])
-            ? referred(expr_type(ce->args[i])) : NULL;
-        Path p;
-        bool under;
-        if (!t || t->kind != IRON_TYPE_VIEW) continue;
+    Iron_Node **args;
+    int argc;
+    const Iron_Node *receiver;
+    call_parts(n, &receiver, &args, &argc);
+    HeldAt k = { c, n, c->fn->decl, NULL, NULL, 0, true, false, false };
+    FnRef a;
+    if (value_ref(c->fn->decl, n, &a) && a.kind != FN_MINE && a.kind != FN_KNOWN) {
         scan(c);
-        if (!argument_place(c, c->summaries, ce->args[i], &p, &under)) continue;
-        GivenView v = { i, p, ce->args[i], 0, false };
-        arrput(gv, v);
+        GivenView *gv = value_views(&k, c->summaries, n);
+        if (arrlen(gv) > 0 && a.kind == FN_LAMBDA && !a.far) given_lambda_check(&k, n, NULL, a.decl, gv);
+        else if (arrlen(gv) > 0) unknown_function_holds(&k, n, NULL, a.type, gv);
+        arrfree(gv);
     }
-    if (arrlen(gv) > 0) {
-        HeldAt k = { c, n, c->fn->decl, NULL, NULL, 0, true, false, false };
-        if (lambda) given_lambda_check(&k, n, NULL, lambda, gv);
-        else unknown_function_holds(&k, n, NULL, ce->callee && is_expression(ce->callee) ? expr_type(ce->callee) : NULL, gv);
-    }
-    arrfree(gv);
+    if (hmgeti(c->reported, n) >= 0) return;
+    /* The functions it is given beside them, or alone. */
+    bool gives = false;
+    for (int i = 0; !gives && i < argc; i++)
+        gives = args[i] && is_expression(args[i]) &&
+                (args[i]->kind == IRON_NODE_LAMBDA ||
+                 is_func_type(((const Iron_ExprNode *)args[i])->resolved_type));
+    if (!gives) return;
+    scan(c);
+    value_passes(&k, c->summaries, n, 0);
 }
 
 static void check_call_in(Operands *c, Iron_Node *n, CallScratch *x) {
@@ -6769,7 +7655,9 @@ static void check_call_in(Operands *c, Iron_Node *n, CallScratch *x) {
     /* What the callee holds under a view this call gives it, or beside
      * one, while it makes a change. */
     if (holder && hmgeti(c->reported, n) < 0) check_held(c, n, holder);
-    if (!holder && n->kind == IRON_NODE_CALL && hmgeti(c->reported, n) < 0) check_value_views(c, n);
+    if (n->kind != IRON_NODE_CONSTRUCT && (!holder || iron_borrow_decl_is_foreign(holder)) &&
+        hmgeti(c->reported, n) < 0)
+        check_value_views(c, n);
 }
 
 /* What the call `n` itself changes, against the operands it holds. */
@@ -10590,7 +11478,7 @@ static bool payload_hit(const Operands *c, const WatchedPlace *wp, const Change 
     switch (ch->kind) {
         case IRON_OPW_ALL: return true;
         case IRON_OPW_CALLS: case IRON_OPW_BLOCKS: case IRON_OPW_LENDS: case IRON_OPW_HELD:
-        case IRON_OPW_GIVES:
+        case IRON_OPW_GIVES: case IRON_OPW_PASSES:
             return false;
         case IRON_OPW_GLOBALS: return is_mutable_global(p);
         case IRON_OPW_UNKNOWN:
