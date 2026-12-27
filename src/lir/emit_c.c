@@ -11095,6 +11095,21 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ");\n");
                     break;
                 }
+                /* A list and a function value keep what they own elsewhere,
+                 * and nothing follows them to the copy. One in an array of
+                 * fixed size may be ending (#2832). */
+                if (!replaced && (mt->kind == IRON_TYPE_FUNC ||
+                                  (mt->kind == IRON_TYPE_ARRAY && mt->array.size < 0 &&
+                                   !mt->array.is_bounded))) {
+                    if (iron_lir_drop_runs_code(ctx->module, mt)) {
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "IRON_ENDING_CHECK(");
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ", sizeof(%s), \"%s\");\n", emit_type_to_c(mt, ctx),
+                                            emit_type_to_c(mt, ctx));
+                    }
+                    break;
+                }
                 /* An element that is or holds a part nothing keeps, in
                  * an array inside a value an operation was given a copy
                  * of: it is about to be released, and the program stops

@@ -14765,7 +14765,13 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                         el_t->kind == IRON_TYPE_NULLABLE || el_t->kind == IRON_TYPE_INTERFACE ||
                         (el_t->kind == IRON_TYPE_ARRAY &&
                          (el_t->array.size >= 0 || el_t->array.is_bounded)));
-                    IronLIR_Instr *mref = el_inline
+                    /* An array of fixed size keeps its elements at the end
+                     * of the program, so every one that runs code is asked
+                     * whether it is ending (#2832). */
+                    bool el_asked = el_inline ||
+                        (set_arr_t && set_arr_t->kind == IRON_TYPE_ARRAY &&
+                         set_arr_t->array.size >= 0 && replaced_value_runs_code(ctx, el_t));
+                    IronLIR_Instr *mref = el_asked
                         ? iron_lir_func_ref(ctx->current_func, ctx->current_block,
                                             "$match_moved", NULL, span)
                         : NULL;

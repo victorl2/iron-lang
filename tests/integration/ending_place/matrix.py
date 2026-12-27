@@ -10,8 +10,9 @@ place under its own name. This writes one program for every combination of
           one, a list, an optional, an interface value (small and large), an
           enum, a tuple, an array of fixed size, a bounded vector, a map
   place   where it is: a global, a field of a global object, a field behind
-          a handle, behind two handles, of an element of a list, and a
-          global given to a `var` parameter
+          a handle, behind two handles, of an element of a list, an element
+          of an array of fixed size (#2832), and a global given to a `var`
+          parameter
   event   `assign` (the place is assigned) or `end` (the program ends with
           the value in the place)
   block   what the block does, once: `same` assigns the same place, `owner`
@@ -142,6 +143,7 @@ PLACES = {
     'handles': ('b.o.f', OWN + 'object Box2 { var o: shared Own\n    init() { self.o = shared Own() } }\n'
                 'var b = shared Box2()\n', 'b = shared Box2()'),
     'element': ('xs[0].f', OWN + 'var xs: [Own] = [Own()]\n', 'xs = [Own()]'),
+    'slot': ('xs[0]', 'var xs: [%(t)s; 2] = [%(new)s, %(new)s]\n', 'xs = [%(new)s, %(new)s]'),
     'given': ('g', 'var g: %(t)s = %(new)s\nfunc put(var p: %(t)s) { p = %(new)s }\n', None),
 }
 
@@ -154,10 +156,12 @@ def programs():
             for event in ('assign', 'end'):
                 if pname == 'given' and event == 'end':
                     continue
+                if pname == 'slot' and kname == 'tuple':
+                    continue    # (an array cannot hold tuples, E0202)
                 acts = {'same': '%s = %s' % (place, new), 'use': use.replace('P', place),
                         'none': 'elsewhere += 1'}
                 if owner:
-                    acts['owner'] = owner
+                    acts['owner'] = owner.replace('%(new)s', new)
                 for aname, act in acts.items():
                     d = {'t': t, 'new': new}
                     step = ('put(%s)' if pname == 'given' else '%s = ' + new) % place
