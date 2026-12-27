@@ -17094,6 +17094,53 @@ callee replaces the field is #2849, which pins the interface value for
 the call at run time; an enum is reached through a `match` binding, which
 has its own rule.
 
+### What lies in an optional value (#3021)
+
+An array of fixed size, and a bounded vector of elements that own nothing,
+lie where they sit, and nothing that replaces them ends a view of them: the
+view reads the elements that are there. In an optional value there may be
+none. `gd.e = null` in a function that is called releases the value and
+leaves its bytes empty, and a view of `gd.e.arr` printed empty Strings, in
+every build and every mode. So did `gd.e = pick()` with a `pick` that gives
+null, a `take()`, two optionals that change places, and `gd = Desk()` with
+a new `gd.e` that is null.
+
+1. **Where the place lies.** `Place.within` counts the steps to the optional
+   or interface value nearest the place, as `Place.stored` counts those to
+   the element of a list: `path[0..within - 1)` is that value. `place_of()`,
+   `behind_of()` and `named_places()` set it from the declared type of each
+   step (`holds_one_of()`, `declared_type_of()`), since the expression has
+   the type the check found. It goes with the hold through a clash
+   (`Effect.within`, `?N` in a stub), so a callee that is given the value
+   found (`go(self.e)`, `self.e.out()`) holds what its caller knows to be
+   in an optional. #2609 counted the interface value in `stored`, which lost
+   the list around it: a list that grew under such a view was accepted by a
+   default build and stopped at run time.
+2. **What the change leaves.** `Effect.filled` says that the place holds a
+   value of its type after an assignment (`fills()`): the value assigned has
+   the type of an object, a tuple or an array, not an optional one, and the
+   place is not of interface type. When that is not known it is not set.
+3. **The rule** (`view_hit()`): a view of an array that sits where it is
+   ends when a place above the value of `within` is replaced, and when that
+   value itself is, unless the change is `filled`. Below it nothing changes.
+
+An array of numbers under `self` or a `var` parameter is held for the
+callers although nothing the function can see ends a view of it: what the
+caller gives may be the value of an optional. The String in a `String?` is
+the text of an `inside` effect as the String in a `String` is
+(`assign_effect()`); before, a function two calls away that set it to null
+was no change at all, and the view read freed memory.
+
+`gd = Desk(7)` is E0377 although `init` may always fill the optional: what
+an `init` leaves in a field is not followed. The view has to be taken again
+after such a call.
+
+`tests/integration/optional_view_matrix.py` (`test_optional_view_matrix`)
+crosses the ways to reach the array with the ways to change the optional,
+and records the verdicts and what each program does without the rule. A
+view behind a `shared` handle that has no name is left to the checker by a
+default build whatever it is of (#2963).
+
 ### The value an assignment ends (#2614)
 
 `s = Quiet()` on a place of interface type, `e = E.None` and `d = null` run
