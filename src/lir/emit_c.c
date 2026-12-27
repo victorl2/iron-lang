@@ -2553,7 +2553,8 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
             iron_strbuf_appendf(sb, vi_null ? ")->value)" : ")");
             return;
         }
-        if (emit_is_optional_unwrap(fn, uw) && uw->cast.target_type->kind == IRON_TYPE_RC) {
+        if (!pointer_slot && emit_is_optional_unwrap(fn, uw) &&
+            uw->cast.target_type->kind == IRON_TYPE_RC) {
             /* The optional stores the rc handle. Its value already points to
              * the object, including when the optional is a field or capture. */
             emit_expr_to_buf(sb, vid, fn, ctx, use_block_id, 0);
@@ -2687,7 +2688,9 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
     }
     /* (A load of a heap binding's slot is its Iron_FatPtr handle too: the
      * slot is never promoted to SSA, so the load is not the allocation.) */
-    if (emit_val_is_heap_ptr(fn, vid) || emit_val_is_heap_fat_ptr(fn, vid)) {
+    Iron_Type *handle_t = pointer_slot ? emit_get_value_type(fn, vid) : NULL;
+    bool handle_slot = handle_t && (handle_t->kind == IRON_TYPE_RC || handle_t->kind == IRON_TYPE_WEAK_RC);
+    if (!handle_slot && (emit_val_is_heap_ptr(fn, vid) || emit_val_is_heap_fat_ptr(fn, vid))) {
         if (emit_val_is_heap_fat_ptr(fn, vid)) {
             const char *pointee = emit_fat_ptr_pointee_type_c(fn, vid, ctx);
             iron_strbuf_appendf(sb, "((%s *)(", pointee ? pointee : "void");
@@ -2826,6 +2829,22 @@ static Iron_Type *emit_lent_guard_type(IronLIR_Func *fn, IronLIR_ValueId place, 
     }
     if (gt && gt->kind == IRON_TYPE_PTR && gt->ptr.pointee) return gt->ptr.pointee;
     return gt;
+}
+
+/* Argument `i` of `call`, given by address: the place itself where the
+ * parameter is a pointer or a handle, whose value is an address too. */
+static void emit_place_argument(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                                IronLIR_Instr *call, int i, IronLIR_BlockId use_block_id) {
+    IronLIR_ValueId vid = call->call.args[i];
+    Iron_Type *type = emit_get_value_type(fn, vid);
+    bool pointer_slot = (type && type->kind == IRON_TYPE_PTR) ||
+                        (call->call.args_handle_place && call->call.args_handle_place[i]);
+    bool plain = call->call.args_plain && call->call.args_plain[i];
+    if (plain) iron_strbuf_appendf(sb, "iron_lent_plain(");
+    ctx->place_addr_checked++;
+    emit_given_addr(sb, fn, ctx, vid, use_block_id, pointer_slot);
+    ctx->place_addr_checked--;
+    if (plain) iron_strbuf_appendf(sb, ")");
 }
 
 /* The read of the element of a list that may be kept in columns which the
@@ -6713,12 +6732,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
              * caller binding's alloca; render its address. Module-global
              * slot: already the static's address — verbatim. */
             if (instr->call.args_by_addr && instr->call.args_by_addr[i]) {
-                bool plain = instr->call.args_plain && instr->call.args_plain[i];
-                if (plain) iron_strbuf_appendf(sb, "iron_lent_plain(");
-                ctx->place_addr_checked++;
-                emit_given_addr(sb, fn, ctx, instr->call.args[i], use_block_id, false);
-                ctx->place_addr_checked--;
-                if (plain) iron_strbuf_appendf(sb, ")");
+                emit_place_argument(sb, fn, ctx, instr, i, use_block_id);
                 continue;
             }
             if (instr->call.self_through_handle && i == 0) {
@@ -13851,7 +13865,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 continue;
             }
             IronLIR_ValueId element = IRON_LIR_VALUE_INVALID;
-            for (IronLIR_ValueId ov = iron_lir_pinned_place_below(fn, place, &element);
+            for (IronLIR_ValueId ov = by_addr ? iron_lir_argument_pinned_below(fn, instr, i, &element)
+                                              : iron_lir_pinned_place_below(fn, place, &element);
                  ov != IRON_LIR_VALUE_INVALID && emit_vid_is_storage_path(fn, ov);
                  ov = iron_lir_pinned_place_below(fn, ov, &element)) {
                 IronLIR_Instr *nd = element != IRON_LIR_VALUE_INVALID ? emit_def_instr(fn, element) : NULL;
@@ -14419,14 +14434,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * global, or the cell a lambda reaches it through when the
                  * binding is a capture (a captured var passed on to a
                  * `var` parameter had no declared slot to take). */
-                Iron_Type *type = emit_get_value_type(fn, arg_id);
-                bool pointer_slot = type && type->kind == IRON_TYPE_PTR;
-                bool plain = instr->call.args_plain && instr->call.args_plain[i];
-                if (plain) iron_strbuf_appendf(sb, "iron_lent_plain(");
-                ctx->place_addr_checked++;
-                emit_given_addr(sb, fn, ctx, arg_id, ctx->current_block_id, pointer_slot);
-                ctx->place_addr_checked--;
-                if (plain) iron_strbuf_appendf(sb, ")");
+                emit_place_argument(sb, fn, ctx, instr, i, ctx->current_block_id);
                 continue;
             }
 
