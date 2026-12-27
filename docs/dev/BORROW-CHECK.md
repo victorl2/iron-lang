@@ -17210,11 +17210,9 @@ The message is `iron: value changed while a view of it is in use`
 
 **What the pin does not stop,** and none of it reads freed memory: an
 element assigned where it sits (the view reads the new one, as the manual
-says), and what #3081 lists: a String of 23 bytes or less (its text lies in
-the String itself) that is moved in place under a view of its bytes, by
-`reverse()` or `sort`, and elements of a bounded vector that own nothing,
-whose slots keep their numbers after a `pop`. A short text that is
-assigned stops the program since #3004 (`IRON_VIEW_TEXT_CHECK`).
+says), and elements of a bounded vector that own nothing, whose slots keep
+their numbers after a `pop` (#3167). A short text that is assigned stops the
+program since #3004, and one that is moved in place since #3081.
 Memory that comes from an allocator of its own (an aligned block on
 Windows) is matched by its start alone, so a slice of such a list is not
 found there.
@@ -17370,21 +17368,20 @@ place other threads reach (`task_type_unkept`).
 assigning it, or an object it lies in, frees nothing, and the view read the
 bytes of the next value. In a program that pins views, a write of a place
 that may hold a String asks for a pinned view of bytes that starts in it
-(`IRON_VIEW_TEXT_CHECK`), and so does the release of a short String.
+(`IRON_VIEW_ROWS_CHECK`, `IRON_VIEW_TEXT_CHECK` where the type of the place is
+not known), and so does the release of a short String.
 
 **What it does not stop.** The pin is taken after the view is made, and the
 two are not one step: a task that frees the bytes between them, or while a
 view is read at once and not pinned, races with the read as it does with
 `val s = gs`. No program whose tasks are ordered by a message, a lock or an
-`await` has such a moment. The moves in place of #3081 are not checked.
+`await` has such a moment.
 
-**Correct programs it stops.** Two shapes are known. A view that is given to
+**Correct programs it stops.** One shape is known. A view that is given to
 a function counts as read for the whole call: a function that reads it and
 then waits for the task that changes the source stops, and so does one that
 is given a view of what is gone and does not read it. Take the view in the
-function. (In a program without a `spawn` the first of these runs.) A view
-of an inline `[UInt8; N]` in an object that also holds a
-String is taken for a view of a text when the object is assigned (#3081).
+function. (In a program without a `spawn` the first of these runs.)
 
 **Cost.** Callgrind, release builds: 20,000 calls of a function that takes a
 view of a global list of 64 numbers and gives it to one that sums it,
@@ -17955,10 +17952,45 @@ text of more than 23 bytes is in a buffer of its own, which is not known.
 view reads the elements that are there; and a view of an array of fixed size
 in an element, which reads what its slots hold, as after an assignment.
 
+**At run time.** A view under a function value or a task is pinned (#2963,
+#3004), and the operation asks for the pin before it moves anything:
+
+- `IRON_VIEW_ROWS_CHECK(base, count, lv, how)` finds a pinned view that starts
+  in one member of one of `count` rows. `emit_view_rows_check` (`emit_c.c`)
+  writes one for each String and each bounded vector with elements that own
+  memory in the type of the element, so a view of an inline `[UInt8; N]`
+  beside a String stops nothing. A type whose members are not known, an enum
+  with a String in a payload and an array of more than eight such elements are
+  one member. It is written at `reverse()` (which leaves out the middle of an
+  odd number), the `insert()` of a bounded vector, and an assignment;
+- `sort()` asks with `IRON_VIEW_SORT_CHECK`, which first looks whether the
+  rows are in order: then none of them moves, and the program goes on;
+- `Iron_SplitList_<I>_set` asks for the row it writes over when the new value
+  is of the type of the old one (`emit_split.c`): the old value is released
+  out of a copy, which is not where the view reads. A value of another type
+  goes to another array, and the stop for a receiver (#1574) covers the row
+  that moves;
+- a list kept in columns asks for each column (`_viewed` in `emit_structs.c`),
+  also where an element is assigned, and its `pop`, `remove`, `insert` and
+  `clear` ask for the range of each column, as those of a list in rows do for
+  the elements. The `insert` of either now asks for the slot it fills as well;
+- `StringBuilder.clear()` asks for the bytes it gives up: what is added next
+  is written over them.
+
+A module compiled beside a library asks at every assignment, since the pin
+may be taken on the other side. Each check is one relaxed load where nothing is
+pinned.
+
+*Stops and is right to run:* an `insert()` at the end of a list, and a `pop()`
+or a `remove()` of a later element of a list kept in columns, under a view
+that starts with the first byte of the buffer. A pin there cannot be told
+from one of the whole list (`IRON_LIST_GROW_CHECK`), as before #3081.
+
 Tests: `compile_fail/borrow/view_reordered_*` (ten),
 `borrow_accept/view_reordered_near_misses`, and `test_view_reorder_matrix`
 (`tests/integration/view_reorder/matrix.py`): what the view is of by what is
-done to it.
+done to it, by a function that is called, a function value and a task, under
+valgrind; `library.py` beside it makes the change in a library.
 
 ### A view in a list of a value given by value (#2966)
 
