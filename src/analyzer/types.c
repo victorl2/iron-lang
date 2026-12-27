@@ -1440,6 +1440,75 @@ bool iron_type_map_value_lends(const Iron_Type *t) {
     return iron_type_held_interface(t) || iron_type_held_nocopy_part(t) != NULL;
 }
 
+/* Does a value of this type reach a `StringBuilder`, in its own bytes or
+ * through a list, a view, a map, a `Box` or a payload in a cell? Not
+ * through a handle, a pointer or a function value, which share. An
+ * interface counts by its declared implementors. */
+static bool reaches_builder(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, reaches_builder(t, &start));
+    if (!t) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE: return reaches_builder(t->nullable.inner, seen);
+        case IRON_TYPE_ARRAY:    return reaches_builder(t->array.elem, seen);
+        case IRON_TYPE_VIEW:     return reaches_builder(t->view.elem, seen);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; t->tuple.elem_types && i < t->tuple.elem_count; i++)
+                if (reaches_builder(t->tuple.elem_types[i], seen)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+            if (!t->enu.decl || !t->enu.variant_payload_types || !iron_type_enter(seen, t)) return false;
+            for (int v = 0; v < t->enu.decl->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
+                for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
+                    if (reaches_builder(t->enu.variant_payload_types[v][k], seen)) return true;
+            }
+            return false;
+        case IRON_TYPE_INTERFACE: {
+            const Iron_Program *p = g_impl_program;
+            if (!p || !t->interface.decl || !t->interface.decl->name || !iron_type_enter(seen, t)) return false;
+            int n = p->decl_count + p->prelude_decl_count;
+            for (int i = 0; i < n; i++) {
+                const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)p->decls[i];
+                if (!od || p->decls[i]->kind != IRON_NODE_OBJECT_DECL || od->generic_param_count > 0 ||
+                    !object_names_iface(od, t->interface.decl->name))
+                    continue;
+                if (od->is_patch) od = object_decl_named(p, n, od->target_type_name ? od->target_type_name
+                                                                                    : od->name);
+                Iron_Type probe;
+                memset(&probe, 0, sizeof(probe));
+                probe.kind = IRON_TYPE_OBJECT;
+                probe.object.decl = (Iron_ObjectDecl *)od;
+                if (od && reaches_builder(&probe, seen)) return true;
+            }
+            return false;
+        }
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || !od->name) return false;
+            if (strcmp(od->name, "StringBuilder") == 0) return od->is_nocopy;
+            /* (one declaration for every map and every `Box`: by what it
+             * holds, and the declaration is not entered) */
+            if (t->object.elem || t->object.elem2) {
+                if (iron_type_is_shared_handle(t)) return false;
+                return reaches_builder(t->object.elem, seen) || reaches_builder(t->object.elem2, seen);
+            }
+            if (!iron_type_enter(seen, t)) return false;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                if (f && reaches_builder(f->resolved_type ? f->resolved_type : f->field_type_cached, seen))
+                    return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+bool iron_type_reaches_builder(const Iron_Type *t) {
+    return reaches_builder(t, NULL);
+}
+
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t) {
     return nocopy_part(t, NULL, false, 0);
 }

@@ -134,6 +134,7 @@ every=0
 stopped_kept=0
 kept_round=0
 stopped_builder=0
+held_builder=0
 left_slot=0
 kept_handle=0
 for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
@@ -180,7 +181,8 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
         # A value that holds a builder and is lent as the bytes it had at
         # the call (#2420): the push through the global stops the program
         # before the builder moves its buffer, where it read freed memory.
-        # (A builder that is lent itself is borrowed and still reads it.)
+        # A builder that is lent itself is held by the view the callee made
+        # of its bytes (#3091): the push stops at the builder.
         # A bounded vector popped under the view: the slot it gave up owns
         # nothing (#2772), so the view reads an empty string there and no
         # freed memory. The rule rejects it for the element that left.
@@ -203,6 +205,12 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
                     { cat "${work}/${name}.vg"; fail "stopped after the freed buffer was read: ${f}"; }
                 stopped_builder=$((stopped_builder + 1))
                 continue
+            fi
+            if [ "${rc}" -eq 134 ] && grep -q 'StringBuilder changed while' "${work}/${name}.vg"; then
+                grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
+                    { cat "${work}/${name}.vg"; fail "stopped after the freed buffer was read: ${f}"; }
+                held_builder=$((held_builder + 1))
+                continue
             fi ;;
     esac
     grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
@@ -213,6 +221,7 @@ done
 [ "${kept_round}" -eq 1 ] || fail "${kept_round} fixtures kept by the round of a loop over a view, expected 1"
 [ "${left_slot}" -eq 1 ] || fail "${left_slot} fixtures that read the slot of an element that left, expected 1"
 [ "${stopped_builder}" -eq 5 ] || fail "${stopped_builder} fixtures stopped at the push to a lent builder, expected 5"
+[ "${held_builder}" -eq 2 ] || fail "${held_builder} fixtures stopped at a builder that a view of its bytes holds, expected 2"
 [ "${kept_handle}" -ge 39 ] || fail "${kept_handle} fixtures kept by the handle of the view, expected 39 or more"
 [ "${called}" -ge 490 ] || fail "only ${called} fixtures of a view read after a call"
 [ "${every}" -ge 1 ] || fail "no fixture of a view read after a call is an error of every build (#2840)"

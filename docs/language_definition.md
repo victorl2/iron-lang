@@ -6372,7 +6372,10 @@ compiled code", below):
   described below. The pins of a round end together, where no view made
   in it can be read any more: a builder or a list that is changed after
   that is not stopped, and one that is changed while another view of the
-  round is still to be read is.
+  round is still to be read is. In the round of a loop over other values
+  the bytes of a builder behind a list of the element (`s.rows[0].sb`)
+  are kept in this way too; the builders in the element itself are held
+  for the round, as described below.
 - That variable read as one of its implementors (`if x is Dot`, the
   binding of an arm of `match x`), or a part of it, given to a function or
   a method, or the receiver of a method that does not change it: where it
@@ -7464,7 +7467,7 @@ keeps an operand that is in use by value, in every mode:
   a change that would move or free the buffer (growing it past its
   capacity, removing from it, clearing it, replacing it or what holds it)
   stops the program with the same panic, and replacing an element where it
-  is, or adding within the capacity, is not stopped<!-- unreleased --> by the pin (a method of the value that writes inside one is stopped for a reason of its own, below)<!-- /unreleased -->.<!-- unreleased --> A map and a set are stricter: `put`, `add`, `remove`, `clear` and `take` under the pin stop the program, whatever the capacity and whether or not the entry was there, because the length the operation was given would no longer say what the table holds.<!-- /unreleased --> This reaches the
+  is, or adding within the capacity, is not stopped<!-- unreleased --> by the pin (a method of the value that writes inside one is stopped for a reason of its own, below)<!-- /unreleased -->.<!-- unreleased --> A map and a set are stricter: `put`, `add`, `remove`, `clear` and `take` under the pin stop the program, whatever the capacity and whether or not the entry was there, because the length the operation was given would no longer say what the table holds. A `StringBuilder` in an element of such a list, in the cell of such a `Box` or behind a handle, and one that is lent itself, is held where a view of its bytes is made: a function that made one of a parameter, of `self` or of what a lambda captured holds the buffer until the view can no longer be read, and a change that would move the buffer or give it away before that stops the program with the panic of a held builder.<!-- /unreleased --> This reaches the
   parts inside an object, a tuple, an optional, a fixed array, an enum
   and another interface value that the value holds. A value in an element
   that `remove` or `insert` shifts inside a bounded vector stays held
@@ -8075,6 +8078,18 @@ the end of an arm or by `return`, `break` or `continue`:
   implementor) is pinned in the same way, so a method that grows or
   frees it where the value lies, called on the place while the match
   runs, is that panic.
+
+<!-- unreleased -->
+- A `StringBuilder` in the bytes of the value (a field) is held for the
+  match: adding to it past its capacity, `reserve`, `spare`, `finish()`
+  or replacing it stops the program with the panic of a held builder
+  (`StringBuilder changed while a for loop is reading the element it is
+  in`). One behind a list or a `Box` of the value (`d.lines[0]`, a
+  builder in an object in a list) is held while a view of its bytes made
+  in the arm can still be read, and so by a function it is lent to. A
+  change when no view is left to be read, one within the capacity and one
+  to a builder of another value are not stopped.
+<!-- /unreleased -->
 
 The checker reports none of these: the programs are accepted with and
 without borrow checking.

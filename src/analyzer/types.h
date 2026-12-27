@@ -420,6 +420,9 @@ bool iron_type_keeps_bytes_inline(const Iron_Type *t);
  * value agree with every caller. */
 bool iron_func_type_lends_source(const Iron_Type *ft, int i);
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t);
+/* Whether a value of this type holds a `StringBuilder`, in its own bytes or
+ * through a list, a view, a map, a `Box` or a payload in a cell (#3091). */
+bool iron_type_reaches_builder(const Iron_Type *t);
 /* The same, also through the elements of dynamic lists, maps and sets: a
  * value a container read cannot copy (a copy of the list or table would
  * copy its nocopy elements, #1313). */

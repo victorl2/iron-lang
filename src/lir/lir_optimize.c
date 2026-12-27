@@ -10708,6 +10708,15 @@ static IronLIR_Instr **view_keeps_settle(IronLIR_Func *fn, IronLIR_ValueId slot,
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count && !found; ii++) {
                 if (blk->instrs[ii] != keeps[k]) continue;
+                /* (Right after the call, where that is one that may move
+                 * the buffer itself and gives a `ViewMut` of it.) */
+                IronLIR_Instr *pc = ii >= 2 ? blk->instrs[ii - 2] : NULL;
+                if (pc && pc->kind == IRON_LIR_CALL && pc->type && pc->type->kind == IRON_TYPE_VIEW &&
+                    pc->type->view.is_mut && iron_lir_instr_uses_value(pc, keeps[k]->call.args[1])) {
+                    if (pc->id != IRON_LIR_VALUE_INVALID) hmput(taint, pc->id, true);
+                    found = true;
+                    break;
+                }
                 for (int jj = ii + 1; jj < blk->instr_count; jj++) {
                     IronLIR_Instr *c = blk->instrs[jj];
                     if (c->kind != IRON_LIR_CALL || c == keeps[k] ||
