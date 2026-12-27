@@ -12000,6 +12000,61 @@ argument or not at all; and the same for a part that is an interface
 value), and nine fixtures in four builds
 (`test_for_round_iface_lent_{sb,both,tok,kid,fixtures}`).
 
+### A builder below a list, a `Box` or a handle (#3091, #3165)
+
+A keep pins the buffer of a builder in the value's own bytes (#2539) and
+stops at a list, a `Box`, a cell and a handle: it pins the block and does
+not look into it. For what an element owns through a count that is right (it
+is read where the owner keeps it), and not for a builder: it grows without
+its list moving, and a view of its bytes is then freed memory. Every mode
+accepted `match g { Dot(d) -> { use(d.sbs) } }` with `use` reading
+`p[0].bytes()` around a call that adds to the builder through `g`. A builder
+lent alone from behind a handle or a `Box` had no keep at all.
+
+**Why not in the keep.** Noting every builder below the value for as long as
+the value is kept was tried, and stops correct programs: a function that is
+lent `rows` and lets the next element grow while it reads this one
+(`test_for_round_matrix`, `builder_byvalue_*_next_*`), a loop whose rounds
+add to a builder behind a list of the element (`for_round_builder.iron`).
+It also costs an instruction count for every builder, read or not. Only a
+view that is alive makes the change unsafe, and the function that makes the
+view knows.
+
+**So the view keeps it.** `$view_keep(slot, value)` before the call that
+makes a view, `$view_unkeep(slot)` where it can be read no more: the
+mechanism of #2505 and #2883, which was for the variable of a loop over
+interface values. It has three more owners now, all of them for the views of
+builders alone (`only_builders`; Strings and lists are kept as before):
+
+- the function (`view_round_open_func`): its parameters, `self`, and what the
+  body of a lambda or a task captured;
+- the binding of an arm of a match, or the subject a match was lent
+  (`view_round_open_binding`), unless it views a parameter or the variable of
+  a round, whose keep it then belongs to. The keep is opened after the holds
+  of the binding, so it ends before what they parked is released;
+- the round of a loop over other values than interface values whose element
+  reaches a builder (`iron_type_reaches_builder`).
+
+A keep ends on every way out of its scope (`DROP_ENTRY_VIEW_UNKEEP`), before
+what the scope around it drops: an early `return` out of an arm on a local
+releases the local's builder after the keep of it ended. The slot is set at
+the head of the entry block, since a function may make its view there. The
+keep of `sb.spare(n)`, which may move the buffer itself, comes after the
+call and not before it: `prog_fuzz_borrow_builder` found that one. A
+view that nothing shared can change under is not kept
+(`iron_lir_prune_view_keeps`), and such a function is the C it was.
+
+**Left as they were.** A builder in the bytes of what an arm or a round
+reads is pinned for all of it (#2539), and one lent alone in the round of a
+loop over interface values for the call (#3027), view or not. The checked
+modes accept a view made in an arm that is read after a change through the
+subject (#3173): the build stops there. A view of which only the length is
+read after the change counts as one that is still read, and stops too.
+
+Evidence: `tests/integration/builder_below_keep/matrix.py`, 507 programs
+under valgrind; with the compiler from before the change 81 of them read
+or wrote freed memory.
+
 ### A loop over an array in the variable of a loop over interface values (#2857)
 
 A loop over an array of fixed size or a bounded vector reads its elements

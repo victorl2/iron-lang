@@ -2872,6 +2872,19 @@ if(NOT WIN32)
                 LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
                 PASS_REGULAR_EXPRESSION "for_round_iface_lent_matrix (OK|SKIPPED)")
         endforeach()
+        # A StringBuilder below a list, a Box or a handle of what an arm, a
+        # round or a function reads (#3091): one that grows under a view of
+        # its bytes stops the program, and one that grows when no view is
+        # left does not. 507 programs under valgrind.
+        foreach(_below_route arm large elem round rows handle)
+            add_test(NAME test_builder_below_keep_${_below_route}
+                COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/builder_below_keep/matrix.py
+                    $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/builder_below_keep_${_below_route}
+                    -j 2 --only ${_below_route}_)
+            set_tests_properties(test_builder_below_keep_${_below_route} PROPERTIES
+                LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+                PASS_REGULAR_EXPRESSION "builder_below_keep_matrix (OK|SKIPPED)")
+        endforeach()
     endif()
     # An inner loop over an array of fixed size or a bounded vector in the
     # variable of a `for` loop over interface values reads a copy of the
