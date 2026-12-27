@@ -33,6 +33,7 @@
  */
 
 #include "runtime/iron_arena_rt.h"
+#include "runtime/iron_spin.h"
 #include "runtime/iron_panic.h"        /* iron_panic_arena_stale / iron_panic_arena_oom */
 #include "diagnostics/diagnostics.h"   /* iron_oom_abort */
 
@@ -77,14 +78,14 @@ static void arena_seg_end_from(Iron_Arena_RT *a, uint64_t from) {
  * finds the one an address lies in: a pointer may point into the middle of a
  * cell, where no header is. Making and ending an arena, a keep, and a reset
  * or restore of an arena that is kept take the lock; an allocation does not. */
-static atomic_flag      s_blocks_lock = ATOMIC_FLAG_INIT;
+static iron_spin_t      s_blocks_lock = IRON_SPIN_INIT;
 static _Atomic(Iron_ArenaBlock *) s_blocks;    /* written under the lock */
 
 static void blocks_lock(void) {
-    while (atomic_flag_test_and_set_explicit(&s_blocks_lock, memory_order_acquire)) { }
+    iron_spin_lock(&s_blocks_lock);
 }
 static void blocks_unlock(void) {
-    atomic_flag_clear_explicit(&s_blocks_lock, memory_order_release);
+    iron_spin_unlock(&s_blocks_lock);
 }
 
 /* A block of its own list, not in use, or NULL. */

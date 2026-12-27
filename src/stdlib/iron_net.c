@@ -24,6 +24,7 @@
  */
 
 #include "iron_net.h"
+#include "runtime/iron_spin.h"
 #include <limits.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -61,7 +62,6 @@
   #include <unistd.h>
   #include <fcntl.h>
   #include <poll.h>
-  #include <sched.h>
   #include <errno.h>
   #include <stdio.h>    /* snprintf for P03 udp_bind port_buf */
   typedef int iron_sock_t;
@@ -352,7 +352,7 @@ typedef struct IronNetOwned {
     char       endpoint[IRON_NET_ENDPOINT_CAP];
 } IronNetOwned;
 
-static atomic_flag    g_net_lock = ATOMIC_FLAG_INIT;
+static iron_spin_t    g_net_lock = IRON_SPIN_INIT;
 static IronNetOwned **g_net_slots;
 static int64_t        g_net_slot_count;
 static int64_t        g_net_slot_cap;
@@ -360,16 +360,10 @@ static int64_t        g_net_free = -1;
 static int64_t        g_net_generation;
 
 static void net_lock(void) {
-    while (atomic_flag_test_and_set_explicit(&g_net_lock, memory_order_acquire)) {
-#ifdef _WIN32
-        Sleep(0);
-#else
-        sched_yield();
-#endif
-    }
+    iron_spin_lock(&g_net_lock);
 }
 static void net_unlock(void) {
-    atomic_flag_clear_explicit(&g_net_lock, memory_order_release);
+    iron_spin_unlock(&g_net_lock);
 }
 
 /* Registers a descriptor this module just opened: its stamp, or 0 when
