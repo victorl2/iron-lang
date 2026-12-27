@@ -27,7 +27,8 @@ Quoting CONTEXT §D-11 verbatim:
 | Push to `main` | Delivery only: the development build of `release.yml` and its publication, the site (`pages.yml`), and what follows a Release run (`recover-development-release.yml`, `publish-extension.yml`) |
 | By hand | Any test workflow, with its whole suite; Full CI (`full-ci.yml`) starts all of them |
 | Release | Full CI on the commit to release, then the published release runs `release.yml` with its own `test` job and package checks ([release-runbook.md](release-runbook.md)) |
-| Nightly | `soak`, `fuzz` and `leaks` |
+| Nightly | `leaks` |
+| By hand only | `soak` and `fuzz`: runs of hours do not belong on the hosted runners, and the `prog_fuzz_*` tests are left out of the `CI` suite for the same reason |
 
 A pull request or a push uses no self-hosted runner (silvaserver). Before
 pushing, run the tests of what you changed on your own machine:
@@ -39,7 +40,7 @@ branch or tag:
 ```sh
 gh workflow run ci.yml --ref <branch>                  # one workflow
 gh workflow run full-ci.yml -f ref=<branch>            # every test workflow
-gh workflow run full-ci.yml -f ref=<branch> -f long=true   # and soak, fuzz and leaks
+gh workflow run full-ci.yml -f ref=<branch> -f long=true   # and leaks
 ```
 
 **`Full CI: success` says that the workflows were started, not that they
