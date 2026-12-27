@@ -3881,6 +3881,48 @@ an initializer may do is what the package may<!-- /unreleased -->. `test` blocks
 are not bound by it: a vendored package with its own `iron.toml` takes the
 `caps` of that manifest, other vendored code is not bound.
 
+<!-- unreleased -->
+**A limit on a vendored library.** The bounds above are set by the code they
+bound. For a library in `vendor/` (section 10.3) the program sets one of its
+own, in its `iron.toml`:
+
+```toml
+[vendor.csv]        # the library in vendor/csv
+caps = "none"
+```
+
+No function in `vendor/csv/` may then use a capability outside the list,
+whether the program calls it or not, and neither may the initializers of
+its globals. The limit is a ceiling: the library's own `caps` and its
+`//iron:caps` hints can bound it further and never lift it, not with `all`
+either. What goes past it is an `E0384` at the call in the library, with
+the library, the capability and the way to its source:
+
+```text
+error[E0384]: `parse` of the vendored library `csv` may use `io`, which the program's `[vendor.csv] caps = "none"` does not allow: it calls `IO.read_file`
+```
+
+- **What the library reaches counts,** also through another vendored
+  library or a function of the program that it calls by name. The limit
+  does not extend to that other library: it takes its own table.
+- **What the program gives the library counts for the program:** the body of
+  a function value, the methods of the program's types that implement an
+  interface or stand for a type parameter, and the `drop`, `copy`, `hash`
+  and `equals` blocks of those types.
+- **A function value counts where it is made,** as above: one the library
+  makes is the library's, and a call of one it reads from a global of other
+  code adds nothing to it.
+- **Reading a file while the program is built** (`comptime read_file`) needs
+  `io` here, though it gives the program no capability.
+- **Its `test` blocks,** which `iron test` runs, are held to the limit too,
+  except that they may always use `panic`, which is how `assert` fails.
+
+A library with no table has no limit of the program's. The limit is a check
+of Iron code, against mistakes and surprises, not a sandbox: an `extern
+func` has every capability, so a limit refuses it, but memory written
+through an unchecked pointer (section 6) is no capability and is not seen.
+<!-- /unreleased -->
+
 **Foreign code.** What C code does is not checked, so a call to a
 program's own `extern func` has every capability, `ffi` included. The
 standard library states the capabilities of each of its runtime functions
@@ -3893,7 +3935,8 @@ initializers of the library's globals do.<!-- /unreleased -->
 
 **The report.** `iron check --report-caps` (or `ironc check FILE
 --report-caps`) lists each function of the program with its capabilities,
-its location and its bound, then totals:
+its location and its bound<!-- unreleased --> (and `[limit ...]`, the
+program's limit on its library)<!-- /unreleased -->, then totals:
 
 ```text
 none     digits  src/main.iron:6  [caps none]
@@ -3909,7 +3952,8 @@ A global whose initializer has a capability has a line too, marked
 
 `--report-caps=json` prints the same as one JSON object: `functions`, each
 with `name`, `file`, `line`, `caps` and `bound` (lists of names; `bound` is
-`null` without one) and `via`, which for each capability names the first
+`null` without one)<!-- unreleased -->, `limit` (the program's limit on a
+vendored library, or `null`)<!-- /unreleased --> and `via`, which for each capability names the first
 call that brings it in (`{"io": {"call": "IO.read_file", "line": 13}}`),
 and `totals`.<!-- unreleased --> Each also has `kind`, `function` or
 `initializer`.<!-- /unreleased --> The capabilities are a property of the call graph, separate
@@ -13695,6 +13739,19 @@ the build (`E0373`).
 hint on a function or object comes before it; tests and vendored code do
 not take it. Any other value stops the build (`E0385`).
 
+<!-- unreleased -->
+A `[vendor.NAME]` table holds what the program says about the library in the
+directory `vendor/NAME`: one table for each library, in any order. Its one
+key, `caps`, is required, and is the program's limit on what the library may
+use (section 5.11), in the form of the package's `caps`. A name with other
+characters than letters, digits, `_` and `-` is quoted
+(`[vendor."my.lib"]`). A table whose directory is not there (the case of its
+letters counts), a second table for one library and an unknown key stop the
+build. These tables have an effect only in the manifest of the program being
+built: those in the `iron.toml` of a vendored package are read when that
+package is built on its own.
+<!-- /unreleased -->
+
 #### 10.2.1 Test blocks
 
 A `test "name" { ... }` declaration, at the top level of any file, is a
@@ -13734,7 +13791,8 @@ contribute every `.iron` file recursively, and `tests/`, `examples/`,
 `target/` and hidden directories are skipped. Vendored code shares the
 package namespace, so its `pub` declarations are used directly; two
 vendored libraries that declare the same name are a duplicate declaration
-(`E0201`).
+(`E0201`).<!-- unreleased --> A `[vendor.<name>]` table in the program's `iron.toml` limits
+the capabilities the library may use (sections 5.11 and 10.2).<!-- /unreleased -->
 
 ### 10.4 Build flags
 
@@ -14004,7 +14062,7 @@ codes cited in this manual:
 | E0389 | an assignment whose target is not a variable, a field or an element, or is a field of a temporary (4.3) |
 | E0390 | a public function does more with what it is given than its contract in `iron.borrow` states, or has a lower stamp (6.9.17); as a note, each difference that makes the file out of date |
 | E0391 | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date |
-| E0384 | a function<!-- unreleased -->, or the initializer of a global,<!-- /unreleased --> can use a capability that its `//iron:caps`, its object's, or the package's `caps` does not allow; reported at the call that adds it |
+| E0384 | a function<!-- unreleased -->, or the initializer of a global,<!-- /unreleased --> can use a capability that its `//iron:caps`, its object's, or the package's `caps`<!-- unreleased -->, or the program's `[vendor.NAME] caps`,<!-- /unreleased --> does not allow; reported at the call that adds it |
 | E0385 | a malformed `//iron:caps`, two on one declaration, one above a declaration it does not apply to, above an interface method or an `extern func`, `//iron:caps blocks` outside a library stub; a `caps` in `iron.toml` that is not a list of capabilities |
 | E0386 | a lock guard kept anywhere but a local, a parameter or a temporary: in a field, an element, a tuple, an optional, a payload, a channel, a lock or a global, or returned (7.3) |
 | E0387 | a lock taken while a guard of it is still held by the same code: a named guard in scope, or another unnamed guard of the same full expression (7.3) |

@@ -37,6 +37,23 @@ copy its source into `vendor/<name>/`: `iron build`, `iron run`, and
 `src/`; `tests/`, `examples/`, and `target/` are skipped). Vendored code shares
 the program's namespace, so call its `pub` functions directly.
 
+<!-- unreleased -->
+Limit what a vendored library may do in the program's own `iron.toml`; the
+library cannot lift the limit with its manifest or with a hint:
+
+```toml
+[vendor.csv]            # the library in vendor/csv
+caps = "none"           # or "all", or some of: io net spawn time random ffi panic
+```
+
+A function of the library that uses anything else, directly or through what
+it calls, is an `E0384` that names the library, the capability and the way
+to it. An interface implementation, a closure or a type the program gives the
+library counts for the program. `caps` under `[package]` bounds the program's
+own functions in the same way, and `iron check --report-caps` lists what each
+function uses. A table or key `iron.toml` does not know stops the build.
+<!-- /unreleased -->
+
 ## Syntax essentials
 
 - Comments start with `//`; the older `--` is still accepted. There are no
