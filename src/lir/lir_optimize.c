@@ -553,18 +553,9 @@ static bool lir_vid_is_global_slot(IronLIR_Func *fn, IronLIR_ValueId vid) {
  * forwarded by copy-propagation or store-load-elimination — they are effectively
  * aliased across multiple invocations through the env pointer. */
 static bool alloca_is_capture_alias(IronLIR_Func *fn, IronLIR_ValueId alloca_id) {
-    if (fn->capture_count == 0 || !fn->capture_metadata) return false;
-    if (alloca_id == IRON_LIR_VALUE_INVALID) return false;
-    if ((ptrdiff_t)alloca_id >= arrlen(fn->value_table)) return false;
-    IronLIR_Instr *ai = fn->value_table[alloca_id];
-    if (!ai || ai->kind != IRON_LIR_ALLOCA || !ai->alloca.name_hint) return false;
-    for (int ci = 0; ci < fn->capture_count; ci++) {
-        if (fn->capture_metadata[ci].name &&
-            strcmp(ai->alloca.name_hint, fn->capture_metadata[ci].name) == 0) {
-            return true;
-        }
-    }
-    return false;
+    if (alloca_id == IRON_LIR_VALUE_INVALID ||
+        (ptrdiff_t)alloca_id >= arrlen(fn->value_table)) return false;
+    return iron_lir_slot_capture(fn, fn->value_table[alloca_id]) != NULL;
 }
 
 /* ── Stack-array optimization pre-pass (ARR-01) ─────────────────────────── */
@@ -2218,24 +2209,14 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
         hmfree(escape_set);
 
         /* Step 1c: Capture alias safety check — lifted lambda functions use allocas
-         * as aliases for env fields. If the alloca's name_hint matches a capture
-         * name, it must not be eliminated (emit_c.c redirects stores to it into
-         * *_e->field writes). */
+         * as aliases for env fields. Such an alloca must not be eliminated
+         * (emit_c.c redirects stores to it into *_e->field writes). */
         if (fn->capture_count > 0 && fn->capture_metadata) {
             for (int bi = 0; bi < fn->block_count; bi++) {
                 IronLIR_Block *blk = fn->blocks[bi];
-                for (int ii = 0; ii < blk->instr_count; ii++) {
-                    IronLIR_Instr *in = blk->instrs[ii];
-                    if (in->kind != IRON_LIR_ALLOCA) continue;
-                    const char *hint = in->alloca.name_hint;
-                    if (!hint) continue;
-                    for (int ci = 0; ci < fn->capture_count; ci++) {
-                        if (strcmp(hint, fn->capture_metadata[ci].name) == 0) {
-                            hmput(loaded, in->id, true);
-                            break;
-                        }
-                    }
-                }
+                for (int ii = 0; ii < blk->instr_count; ii++)
+                    if (iron_lir_slot_capture(fn, blk->instrs[ii]))
+                        hmput(loaded, blk->instrs[ii]->id, true);
             }
         }
 
@@ -6838,6 +6819,9 @@ static void inline_call_site(IronLIR_Func *fn,
             IronLIR_Instr *cloned = ARENA_ALLOC(fn->arena, IronLIR_Instr);
             if (!cloned) iron_oom_abort("lir_optimize.c:inline_call_site cloned_instr");
             memcpy(cloned, src, sizeof(*src));
+            /* No slot of the callee is a capture of this function, whatever
+             * its name (#3149). */
+            if (src->kind == IRON_LIR_ALLOCA) cloned->alloca.capture = 0;
             /* The store of a parameter has no position of its own: here it is
              * the argument of this call, and the check of a heap cell given
              * to it names the call (#2978). */

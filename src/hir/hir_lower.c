@@ -216,9 +216,10 @@ static void declare_var(IronHIR_LowerCtx *ctx, const char *name,
 
 /* The HIR name of a binding declared in the body being lowered. Inside a
  * lifted lambda, a local that shadows one of the lambda's captures
- * (`val v = v + 1`) gets a name of its own: the later passes find a
- * capture's slot and env field by name, and would take the local for the
- * capture. Lookups still use the source name (declare_var). */
+ * (`val v = v + 1`) gets a name of its own, so that dumps and the names
+ * --debug gives the C variables tell the two apart. What makes a variable
+ * a capture is IronHIR_VarInfo.capture, not its name. Lookups still use
+ * the source name (declare_var). */
 static const char *hir_local_name(IronHIR_LowerCtx *ctx, const char *name) {
     IronHIR_Func *fn = ctx->current_func;
     if (!name || !fn || fn->capture_count <= 0 || !fn->captures) return name;
@@ -4425,10 +4426,7 @@ static void lower_lift_pending_hir(IronHIR_LowerCtx *ctx) {
 
             if (le->capture_count > 0) {
                 for (int c = 0; c < le->capture_count; c++) {
-                    IronHIR_VarId cvid = iron_hir_alloc_var(mod,
-                                                              le->captures[c].name,
-                                                              le->captures[c].type,
-                                                              le->captures[c].is_mutable);
+                    IronHIR_VarId cvid = iron_hir_alloc_capture(mod, &le->captures[c], c);
                     declare_var(ctx, le->captures[c].name, cvid);
                     /* Emit a mutable var LET (no initializer) so hir_to_lir creates an
                      * ALLOCA with the captured variable's name_hint. The ALLOCA will be
@@ -4531,10 +4529,7 @@ static void lower_lift_pending_hir(IronHIR_LowerCtx *ctx) {
              * like LIFT_LAMBDA. emit_c redirects accesses to env field reads. */
             if (cap_count > 0 && cap_meta) {
                 for (int c = 0; c < cap_count; c++) {
-                    IronHIR_VarId cvid = iron_hir_alloc_var(mod,
-                                                              cap_meta[c].name,
-                                                              cap_meta[c].type,
-                                                              cap_meta[c].is_mutable);
+                    IronHIR_VarId cvid = iron_hir_alloc_capture(mod, &cap_meta[c], c);
                     declare_var(ctx, cap_meta[c].name, cvid);
                     Iron_Span zero_span = {0};
                     IronHIR_Stmt *cap_let = iron_hir_stmt_let(mod, cvid,
@@ -4613,10 +4608,7 @@ static void lower_lift_pending_hir(IronHIR_LowerCtx *ctx) {
             /* Declare captured variables in scope and emit LET stmts */
             if (pfor_cap_count > 0 && pfor_cap_meta) {
                 for (int c = 0; c < pfor_cap_count; c++) {
-                    IronHIR_VarId cvid = iron_hir_alloc_var(mod,
-                                                              pfor_cap_meta[c].name,
-                                                              pfor_cap_meta[c].type,
-                                                              pfor_cap_meta[c].is_mutable);
+                    IronHIR_VarId cvid = iron_hir_alloc_capture(mod, &pfor_cap_meta[c], c);
                     declare_var(ctx, pfor_cap_meta[c].name, cvid);
                     Iron_Span zero_span = {0};
                     IronHIR_Stmt *cap_let = iron_hir_stmt_let(mod, cvid,

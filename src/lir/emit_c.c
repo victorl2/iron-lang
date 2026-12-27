@@ -19622,26 +19622,14 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         ctx->current_captures      = fn->capture_metadata;
         ctx->current_capture_count = fn->capture_count;
 
-        /* Build capture_alias_map: alloca ValueId -> capture index.
-         * Scan all ALLOCAs in the function; if name_hint matches a capture name,
-         * record the mapping. */
+        /* Build capture_alias_map: alloca ValueId -> capture index, from
+         * the mark of the slot (never from its name, #3149). */
         for (int bi = 0; bi < fn->block_count; bi++) {
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *ins = blk->instrs[ii];
-                if (ins->kind != IRON_LIR_ALLOCA) continue;
-                /* Module-global slots are never captures (hir_lower filters
-                 * globals out of capture lists); a slot whose global shares a
-                 * capture's name must not be redirected into the env. */
-                if (ins->alloca.global_name) continue;
-                const char *hint = ins->alloca.name_hint;
-                if (!hint) continue;
-                for (int ci = 0; ci < fn->capture_count; ci++) {
-                    if (strcmp(hint, fn->capture_metadata[ci].name) == 0) {
-                        hmput(ctx->capture_alias_map, ins->id, ci);
-                        break;
-                    }
-                }
+                const Iron_CaptureEntry *cap = iron_lir_slot_capture(fn, ins);
+                if (cap) hmput(ctx->capture_alias_map, ins->id, (int)(cap - fn->capture_metadata));
             }
         }
 

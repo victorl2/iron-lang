@@ -1,0 +1,30 @@
+-- A lambda changes the variables it captures and calls small functions whose
+-- parameters and locals have the same names: they stay different variables.
+object Fill {
+    val price: Float
+    val size: Int
+}
+
+func each(fills: [Fill], f: func(Fill) -> Void) {
+    for x in fills { f(x) }
+}
+
+func notional(price: Float, total: Int) -> Float { return price * Float(total) }
+
+func rounded(cash: Float) -> Int {
+    var total = Int(cash)
+    if cash - Float(total) >= 0.5 { total += 1 }
+    return total
+}
+
+func main() {
+    var total = 0
+    var cash = 1000.0
+    val fills = [Fill(10.5, 3), Fill(20.25, 2), Fill(5.0, 10)]
+    each(fills, func(x: Fill) {
+        total += x.size
+        cash -= notional(x.price, x.size)
+        println("{total} {rounded(cash)} {cash}")
+    })
+    println("held {total}, cash {cash}")
+}

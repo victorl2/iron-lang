@@ -225,6 +225,12 @@ IronLIR_Instr *iron_lir_unop(IronLIR_Func *fn, IronLIR_Block *block,
     return i;
 }
 
+const Iron_CaptureEntry *iron_lir_slot_capture(const IronLIR_Func *fn, const IronLIR_Instr *slot) {
+    if (!fn || !slot || slot->kind != IRON_LIR_ALLOCA || !fn->capture_metadata) return NULL;
+    int cap = slot->alloca.capture;
+    return cap > 0 && cap <= fn->capture_count ? &fn->capture_metadata[cap - 1] : NULL;
+}
+
 IronLIR_Instr *iron_lir_alloca(IronLIR_Func *fn, IronLIR_Block *block,
                               Iron_Type *alloc_type, const char *name_hint,
                               Iron_Span span) {

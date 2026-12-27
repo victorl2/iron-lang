@@ -106,10 +106,10 @@ static int ew_find_loop_header(IronLIR_Func *fn) {
 
 /* Build the capture alias map for the main-loop function's web frame captures.
  *
- * Iterates all ALLOCAs in fn, matching each one's name_hint against
- * fn->web_frame_captures[i].name. When matched, records the mapping
- * alloca_id -> capture_index in ctx->capture_alias_map (same stb_ds map
- * that emit_instr() uses internally for LOAD/STORE rewriting).
+ * Maps the ALLOCA of each entry (fn->web_frame_slots) to the entry's index
+ * in ctx->capture_alias_map (same stb_ds map that emit_instr() uses
+ * internally for LOAD/STORE rewriting). Two locals may have one name, so
+ * the slot is what identifies an entry (#3149).
  *
  * Sets ctx->current_captures and ctx->current_capture_count so that
  * emit_instr()'s capture path can look up the capture metadata.
@@ -120,21 +120,8 @@ static void ew_build_frame_capture_alias_map(EmitCtx *ctx, IronLIR_Func *fn) {
     ctx->current_captures     = fn->web_frame_captures;
     ctx->current_capture_count = fn->web_frame_capture_count;
 
-    for (int bi = 0; bi < fn->block_count; bi++) {
-        IronLIR_Block *blk = fn->blocks[bi];
-        for (int ii = 0; ii < blk->instr_count; ii++) {
-            IronLIR_Instr *ins = blk->instrs[ii];
-            if (!ins || ins->kind != IRON_LIR_ALLOCA) continue;
-            const char *hint = ins->alloca.name_hint;
-            if (!hint) continue;
-            for (int ci = 0; ci < fn->web_frame_capture_count; ci++) {
-                if (strcmp(hint, fn->web_frame_captures[ci].name) == 0) {
-                    hmput(ctx->capture_alias_map, ins->id, ci);
-                    break;
-                }
-            }
-        }
-    }
+    for (int ci = 0; ci < fn->web_frame_capture_count; ci++)
+        hmput(ctx->capture_alias_map, fn->web_frame_slots[ci], ci);
 }
 
 /* Clear the capture alias map and reset related context fields. */

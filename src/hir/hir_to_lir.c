@@ -6931,11 +6931,8 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
 /* Whether `vid` names an entry of the current lifted body's environment
  * that is the handle of a `heap` or arena binding. */
 static bool captured_heap_handle(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
-    const char *name = ctx->cur_captures ? iron_hir_var_name(ctx->hir, vid) : NULL;
-    for (int i = 0; name && i < ctx->cur_capture_count; i++)
-        if (ctx->cur_captures[i].name && strcmp(ctx->cur_captures[i].name, name) == 0)
-            return ctx->cur_captures[i].is_heap_handle;
-    return false;
+    int cap = iron_hir_var_capture(ctx->hir, vid);
+    return cap > 0 && cap <= ctx->cur_capture_count && ctx->cur_captures[cap - 1].is_heap_handle;
 }
 
 /* Lambdas, spawned tasks and the turns of a parallel `for` capture the same
@@ -13515,6 +13512,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             const char *name = iron_hir_var_name(ctx->hir, vid);
             IronLIR_ValueId alloca_id = emit_alloca_in_entry(ctx, alloca_type, name, span);
             hmput(ctx->var_alloca_map, vid, alloca_id);
+            if (var_is_capture(ctx, vid) &&
+                alloca_id < (IronLIR_ValueId)arrlen(ctx->current_func->value_table) &&
+                ctx->current_func->value_table[alloca_id])
+                ctx->current_func->value_table[alloca_id]->alloca.capture =
+                    iron_hir_var_capture(ctx->hir, vid);
             if (stmt->let.align &&
                 alloca_id < (IronLIR_ValueId)arrlen(ctx->current_func->value_table) &&
                 ctx->current_func->value_table[alloca_id])
@@ -17051,13 +17053,7 @@ static bool global_needs_cleanup(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
  * lifted body must not drop it at scope exit (a spawn body destroyed a
  * captured Mutex / Channel while the spawner still used it). */
 static bool var_is_capture(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
-    if (!ctx->cur_captures || ctx->cur_capture_count <= 0) return false;
-    const char *name = iron_hir_var_name(ctx->hir, vid);
-    if (!name) return false;
-    for (int i = 0; i < ctx->cur_capture_count; i++)
-        if (ctx->cur_captures[i].name && strcmp(ctx->cur_captures[i].name, name) == 0)
-            return true;
-    return false;
+    return ctx->cur_captures && iron_hir_var_capture(ctx->hir, vid) > 0;
 }
 
 /* Synthesize `__iron_module_deinit`: releases/drops every module global that
