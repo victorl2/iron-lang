@@ -446,10 +446,37 @@ const char *emit_ensure_rc_list(EmitCtx *ctx, const Iron_Type *elem) {
     return result;
 }
 
-/* The interfaces whose union `t` holds inline (directly, or through an
- * optional, a tuple or a fixed-size array) and that are not emitted yet. A
- * type holding one is declared by its tag ahead of the union, and defined
- * after it (#1309). */
+/* The struct of object or enum type `t` when the program defines it and it
+ * is not written yet, or NULL: a type the runtime owns, a builtin generic
+ * (a table, a lock or a Box is a type of its own) and an enum without
+ * payloads are never waited for. */
+static const char *unwritten_struct(EmitCtx *ctx, const Iron_Type *t) {
+    if (ctx->types_complete || !ctx->module) return NULL;
+    const char *name = NULL;
+    if (t->kind == IRON_TYPE_OBJECT && t->object.decl && !t->object.elem) {
+        name = t->object.decl->name;
+        if (name && iron_type_name_is_runtime_provided(name)) return NULL;
+    } else if (t->kind == IRON_TYPE_ENUM && t->enu.decl && t->enu.decl->has_payloads) {
+        name = t->enu.mangled_name ? t->enu.mangled_name : t->enu.decl->name;
+    }
+    if (!name) return NULL;
+    IronLIR_TypeDeclKind kind = t->kind == IRON_TYPE_OBJECT ? IRON_LIR_TYPE_OBJECT
+                                                            : IRON_LIR_TYPE_ENUM;
+    for (int i = 0; i < ctx->module->type_decl_count; i++) {
+        IronLIR_TypeDecl *td = ctx->module->type_decls[i];
+        if (!td || td->kind != kind || !td->name || strcmp(td->name, name) != 0) continue;
+        const char *c = t->kind == IRON_TYPE_OBJECT ? emit_object_type_name(name, ctx)
+                      : t->enu.mangled_name ? t->enu.mangled_name
+                                            : emit_mangle_name(name, ctx->arena);
+        return shgeti(ctx->emitted_structs, c) < 0 ? c : NULL;
+    }
+    return NULL;
+}
+
+/* What `t` holds inline (directly, or through an optional, a tuple or a
+ * fixed-size array) that is not written yet: the union of an interface, the
+ * struct of an object or an enum. A type holding one is declared by its tag
+ * ahead of it, and defined after it (#1309, #1668). */
 static void byvalue_waiting_ifaces(EmitCtx *ctx, const Iron_Type *t, const char ***out,
                                    int depth) {
     if (!t || depth > 12) return;
@@ -464,7 +491,15 @@ static void byvalue_waiting_ifaces(EmitCtx *ctx, const Iron_Type *t, const char 
                ctx->iface_reg && iron_iface_lookup(ctx->iface_reg, t->interface.decl->name)) {
         const char *m = emit_mangle_name(t->interface.decl->name, ctx->arena);
         if (shgeti(ctx->emitted_unions, m) < 0) arrput(*out, m);
+    } else {
+        const char *m = unwritten_struct(ctx, t);
+        if (m) arrput(*out, m);
     }
+}
+
+/* Whether the union or struct named `c` is written (see EmitCtx). */
+static bool type_is_written(EmitCtx *ctx, const char *c) {
+    return shgeti(ctx->emitted_unions, c) >= 0 || shgeti(ctx->emitted_structs, c) >= 0;
 }
 
 /* Appends `text` to the struct bodies now, or once the unions in `waiting`
@@ -495,12 +530,20 @@ void emit_text_after_unions_of(EmitCtx *ctx, const char *text, const Iron_Type *
     emit_body_after_unions(ctx, text, waiting);
 }
 
+void emit_struct_written(EmitCtx *ctx, const char *c_name) {
+    char *done = iron_arena_strdup(ctx->arena, c_name, strlen(c_name));
+    if (!done) iron_oom_abort("emit_helpers.c:emit_struct_written");
+    shput(ctx->emitted_structs, done, true);
+    emit_flush_pending_bodies(ctx, false, NULL);
+    emit_flush_pending_tables(ctx, false);
+}
+
 void emit_flush_pending_bodies(EmitCtx *ctx, bool force, const char *ready) {
     for (int i = 0; i < (int)arrlen(ctx->pending_bodies); i++) {
         struct EmitPendingBody pb = ctx->pending_bodies[i];
         bool go = true;
         for (int j = 0; j < (int)arrlen(pb.ifaces) && go && !force; j++)
-            if (shgeti(ctx->emitted_unions, pb.ifaces[j]) < 0 &&
+            if (!type_is_written(ctx, pb.ifaces[j]) &&
                 !(ready && strcmp(ready, pb.ifaces[j]) == 0))
                 go = false;
         if (!go) continue;
@@ -1343,8 +1386,11 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
     /* Guard typedef into struct_bodies (Pitfall 3: typedef before helpers). */
     iron_strbuf_appendf(&ctx->struct_bodies,
         "/* Phase 33 STDLIB-07: Mutex[%s] per-T glue */\n"
-        "typedef struct { Iron_Mutex *owner; %s *valptr; } %s;\n",
-        elem_c, elem_c, guard_name);
+        "typedef struct { Iron_Mutex *owner; %s *valptr; } %s;\n"
+        /* (called by the drop of a value that holds a mutex of its own
+         * type, `Mutex[Node?]` in Node, which comes first) */
+        "static void Iron_Mutex_%s_destroy(Iron_Mutex **m);\n",
+        elem_c, elem_c, guard_name, esc);
 
     /* The element glue comes first: it may synthesize the element type's
      * drop / copy functions, which must precede their callers. */
@@ -1418,6 +1464,10 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
     /* send heap-boxes the value (the runtime ring stores void*); recv unboxes
      * and frees the box, moving the item out. Channel[T](capacity) is the
      * runtime's Iron_channel_create_i64, which checks the capacity. */
+    /* (declared for the drop of an item that holds a channel of its own
+     * type, which comes first) */
+    iron_strbuf_appendf(&ctx->struct_bodies,
+        "static void Iron_Channel_%s_destroy(Iron_Channel **ch);\n", esc);
     /* Items still queued when the channel goes away are dropped. */
     const char *drop_v = res_elem_stmt(ctx, elem_type, "(*v)", true);
     if (*drop_v) {
@@ -1486,14 +1536,27 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
     arrput(ctx->emitted_rwlocks, name_copy);
 
     /* Typedefs (lock + read/write guards) into struct_bodies. */
+    /* The lock holds its value inline and is itself held by a pointer: its
+     * struct waits for a value whose type is not written yet (#2401). */
     iron_strbuf_appendf(&ctx->struct_bodies,
         "/* Phase 33 STDLIB-07: RWLock[%s] per-T glue */\n"
-        "typedef struct { iron_rwlock_t lk; iron_atomic_u64 refs; %s value; } %s;\n"
+        "typedef struct %s %s;\n"
         "typedef struct { %s *owner; } Iron_RWReadGuard_%s;\n"
         "typedef struct { %s *owner; } Iron_RWWriteGuard_%s;\n",
-        elem_c, elem_c, lock_name,
+        elem_c, lock_name, lock_name,
         lock_name, esc,
         lock_name, esc);
+    Iron_StrBuf lock_body = iron_strbuf_create(128);
+    iron_strbuf_appendf(&lock_body,
+        "struct %s { iron_rwlock_t lk; iron_atomic_u64 refs; %s value; };\n",
+        lock_name, elem_c);
+    emit_text_after_unions_of(ctx, iron_strbuf_get(&lock_body), elem_type);
+    iron_strbuf_free(&lock_body);
+
+    /* The drop of a value that holds a lock of its own type calls the
+     * destroy below before it is defined (`RWLock[Node?]` in Node). */
+    iron_strbuf_appendf(&ctx->struct_bodies,
+        "static void Iron_RWLock_%s_destroy(%s **l);\n", esc, lock_name);
 
     /* The value is embedded in the lock (no runtime destroy function), so
      * the glue itself drops it, and get / set copy and drop as Mutex does. */
@@ -5545,6 +5608,8 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     hmfree(ctx->phi_hoisted);
     hmfree(ctx->split_collection_ids);
     shfree(ctx->indirect_variants);
+    shfree(ctx->emitted_unions);
+    shfree(ctx->emitted_structs);
     hmfree(ctx->layout_overrides);
     shfree(ctx->iface_unordered_lit);
     shfree(ctx->iface_ordered_lit);
@@ -5758,27 +5823,33 @@ static void hash_elem_protos(EmitCtx *ctx, const Iron_Type *t, Iron_StrBuf *prot
     }
 }
 
-/* The interfaces a table's key or value holds whose union is not emitted
- * yet: the table is named by an implementor of one of them (#1281), and
- * its functions, which take the values by size, wait for the union. */
-static void hash_waiting_ifaces(EmitCtx *ctx, const Iron_Type *t, const char ***out, int depth) {
+/* What the functions of a table wait for: the interfaces its key or value
+ * holds whose union is not emitted yet (the table is named by an implementor
+ * of one of them, #1281), and the object or enum it stores whose struct is
+ * not (a table of its holder's own type, #2613). They take the values by
+ * size. A list only points to its objects and enums. */
+static void hash_waiting_ifaces(EmitCtx *ctx, const Iron_Type *t, const char ***out, int depth,
+                                bool in_list) {
     if (!t || depth > 12) return;
     if (t->kind == IRON_TYPE_NULLABLE) {
-        hash_waiting_ifaces(ctx, t->nullable.inner, out, depth + 1);
+        hash_waiting_ifaces(ctx, t->nullable.inner, out, depth + 1, in_list);
     } else if (t->kind == IRON_TYPE_ARRAY) {
-        hash_waiting_ifaces(ctx, t->array.elem, out, depth + 1);
+        hash_waiting_ifaces(ctx, t->array.elem, out, depth + 1, in_list || t->array.size < 0);
     } else if (t->kind == IRON_TYPE_TUPLE) {
         for (int i = 0; i < t->tuple.elem_count; i++)
-            hash_waiting_ifaces(ctx, t->tuple.elem_types[i], out, depth + 1);
+            hash_waiting_ifaces(ctx, t->tuple.elem_types[i], out, depth + 1, in_list);
     } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
                t->object.elem && (strcmp(t->object.decl->name, "Map") == 0 ||
                                   strcmp(t->object.decl->name, "Set") == 0)) {
-        hash_waiting_ifaces(ctx, t->object.elem, out, depth + 1);
-        hash_waiting_ifaces(ctx, t->object.elem2, out, depth + 1);
+        hash_waiting_ifaces(ctx, t->object.elem, out, depth + 1, in_list);
+        hash_waiting_ifaces(ctx, t->object.elem2, out, depth + 1, in_list);
     } else if (t->kind == IRON_TYPE_INTERFACE && t->interface.decl && t->interface.decl->name &&
                ctx->iface_reg && iron_iface_lookup(ctx->iface_reg, t->interface.decl->name)) {
         const char *m = emit_mangle_name(t->interface.decl->name, ctx->arena);
         if (shgeti(ctx->emitted_unions, m) < 0) arrput(*out, m);
+    } else {
+        const char *m = in_list ? NULL : unwritten_struct(ctx, t);
+        if (m) arrput(*out, m);
     }
 }
 
@@ -5791,7 +5862,7 @@ void emit_flush_pending_tables(EmitCtx *ctx, bool force) {
         struct EmitPendingTable pt = ctx->pending_tables[i];
         bool ready = true;
         for (int j = 0; j < (int)arrlen(pt.ifaces) && ready && !force; j++)
-            if (shgeti(ctx->emitted_unions, pt.ifaces[j]) < 0) ready = false;
+            if (!type_is_written(ctx, pt.ifaces[j])) ready = false;
         if (!ready) continue;
         arrfree(pt.ifaces);
         arrdel(ctx->pending_tables, i);
@@ -5819,12 +5890,12 @@ const char *emit_ensure_hash(EmitCtx *ctx, const Iron_Type *t) {
         if (strcmp(ctx->emitted_hashes[i], name) == 0) return name;
     arrput(ctx->emitted_hashes, (char *)name);
 
-    /* A table naming an interface whose union is not out yet declares its
-     * struct now, for the type holding it; its functions, and the glue
-     * they call, wait for the union (#1281). */
+    /* A table naming a union or a struct that is not out yet declares its
+     * own struct now, for the type holding it; its functions, and the glue
+     * they call, wait (#1281, #2613). */
     const char **waiting = NULL;
-    hash_waiting_ifaces(ctx, K, &waiting, 0);
-    if (V) hash_waiting_ifaces(ctx, V, &waiting, 0);
+    hash_waiting_ifaces(ctx, K, &waiting, 0, false);
+    if (V) hash_waiting_ifaces(ctx, V, &waiting, 0, false);
     if (arrlen(waiting) > 0) {
         if (V)
             iron_strbuf_appendf(&ctx->struct_bodies, "IRON_HMAP_TYPE(%s, %s, %s)\n", name, k_c, v_c);

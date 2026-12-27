@@ -362,7 +362,7 @@ Emits valid C11 code from the optimized LIR. This is a pure rendering pass with 
 
 1. Include directives (runtime, stdint, stdlib, string, stdio, math, stdlib modules)
 2. Forward declarations (`typedef struct Iron_Foo Iron_Foo;`)
-3. Struct bodies (topologically sorted for inheritance), interface vtable structs
+3. Struct bodies and interface unions, each after what it holds inline. A type reached through a list, a table or a lock only needs a name, and what takes it by size (the functions of a table, an optional of it) is written once its struct is
 4. Enum definitions with explicit values
 5. Function prototypes
 6. Lifted function bodies (lambdas, spawn bodies, parallel-for chunk functions)

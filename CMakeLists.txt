@@ -2575,6 +2575,21 @@ if(NOT WIN32)
             LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 3600
             PASS_REGULAR_EXPRESSION "iface_field_assign_matrix OK")
     endif()
+    # The order of the C types (#1668): what holds a field (an object, an
+    # enum, an instance of a generic one, an implementor) by how the field
+    # reaches its element (inline, a list, a table, a lock) by what the
+    # element is, the holder itself included. Every program that `check`
+    # accepts builds and runs.
+    if(NOT WIN32)
+        add_test(
+            NAME test_type_order_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/type_order_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_type_order_matrix PROPERTIES
+            LABELS "integration;codegen" PROCESSORS 4 TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "type_order_matrix OK")
+    endif()
     # A view of an array stored in an optional value, and code the function
     # calls that ends that value (#3021): ways of reaching the array by ways
     # of changing the optional, each with its verdict in the three modes and
