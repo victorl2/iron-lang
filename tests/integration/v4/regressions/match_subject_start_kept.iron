@@ -1,12 +1,12 @@
 -- A match keeps what its subject is read out of, also where the subject is
--- read through a view or a pointer that has no name, or is a part of an
--- object made with `heap` in the subject (#3142, #3143, #2977):
+-- read through a view or a pointer that has no name (#3142, #3143):
 --
 --   an element of a view of a list in a temporary, by itself, through a
 --   slice and through a function that hands the view on
 --   a field and an element of the object in a `Box`, a local one, one a
 --   call returns, and behind a pointer a function returns
---   a part of a `heap` object, which is made once
+--
+-- A part of a `heap` object is in match_heap_subject_once.iron, which leaks.
 --
 -- on an enum and on the type of an interface value, as a statement and as
 -- a value. Every token has a number of its own and a `drop` block that
@@ -72,6 +72,14 @@ func same(k: Int, v: View[Slot]) -> View[Slot] { return v }
 
 func inside(k: Int, b: Box[Desk]) -> *unchecked Desk { return b.unwrap() }
 
+-- Named as the lock guards of the standard library are, and no such guard.
+nocopy object DeskGuard {
+    val b: Box[Desk]
+    init(n: Int) { self.b = Box(Desk(n)) }
+}
+
+func guarded(g: DeskGuard) -> *unchecked Desk { return g.b.unwrap() }
+
 func through_views() {
     println("an element of a view")
     match desk(10).slots.view()[0] {
@@ -120,6 +128,11 @@ func through_pointers() {
         Slot.Full(t) -> println("  use {t.label}")
         else -> println("  other")
     }
+    println("a pointer into an object that owns a box")
+    match guarded(DeskGuard(90)).slot {
+        Slot.Full(t) -> println("  use {t.label}")
+        else -> println("  other")
+    }
 }
 
 func label_length(n: Int) -> Int {
@@ -129,23 +142,10 @@ func label_length(n: Int) -> Int {
     }
 }
 
-func made_with_heap() {
-    println("a heap object is made once")
-    match (heap Desk(at(90))).slot {
-        Slot.Full(t) -> println("  use {t.label} {t.n}")
-        else -> println("  other")
-    }
-    match (heap Desk(at(100))).shape {
-        Square(q) -> println("  use {q.tok.label}")
-        else -> println("  other")
-    }
-}
-
 func main() {
     through_views()
     through_pointers()
     println("a value")
     println("  length {label_length(110)}")
-    made_with_heap()
     println("end")
 }

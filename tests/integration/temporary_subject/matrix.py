@@ -214,6 +214,13 @@ BOX = PAIR.replace('func pair() -> Pair { return Pair() }', '') + CRATE + '''fun
 func inside(k: Int, b: Box[Pair]) -> *unchecked Pair { return b.unwrap() }
 func boxed_crate() -> Box[Crate] { return Box(Crate()) }
 '''
+# Named as a lock guard of the standard library is, and it owns the box.
+GUARD = BOX + '''nocopy object PairGuard {
+    val b: Box[Pair]
+    init() { self.b = boxed() }
+}
+func guarded(g: PairGuard) -> *unchecked Pair { return g.b.unwrap() }
+'''
 SAME = 'func same(v: View[T], k: Int) -> View[T] { return v }\n'
 COUNTED = '''func counted(k: Int) -> Int {
     println("made")
@@ -270,6 +277,7 @@ WAYS = {
     'box_list_get': (BOX, 'boxed_crate().unwrap().xs.get(1)', 2, ''),
     'box_view_index': (BOX, 'boxed_crate().unwrap().xs.view()[1]', 2, ''),
     'pointer_of_call_field': (BOX, 'inside(0, boxed()).b', 2, ''),
+    'pointer_of_guard_field': (GUARD, 'guarded(PairGuard()).b', 2, ''),
     'heap_field': (COUNTED, '(heap Chest(counted(1))).b', 4, ''),
     'heap_list_index': (COUNTED, '(heap Chest(counted(1))).xs[1]', 4, ''),
     'heap_list_get': (COUNTED, '(heap Chest(counted(1))).xs.get(1)', 4, ''),

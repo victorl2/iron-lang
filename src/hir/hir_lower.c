@@ -1003,12 +1003,14 @@ static void subject_bind(IronHIR_LowerCtx *ctx, IronHIR_Expr **at, const char *n
     *at = iron_hir_expr_ident(mod, v, name, t, span);
 }
 
-/* A lock guard: its lock is held for as long as it lives. */
+/* A lock guard of the standard library: its lock is held for as long as it
+ * lives, and what it points into belongs to the lock. By the exact names: a
+ * program's own `DeskGuard` may own what a pointer refers to. */
 static bool type_is_lock_guard(const Iron_Type *t) {
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return false;
     const char *n = t->object.decl->name;
-    size_t len = strlen(n);
-    return len >= 5 && strcmp(n + len - 5, "Guard") == 0;
+    return strcmp(n, "MutexGuard") == 0 || strcmp(n, "RWReadGuard") == 0 ||
+           strcmp(n, "RWWriteGuard") == 0;
 }
 
 /* Binds in `*blk` the temporaries that what the path `*at` starts at is a

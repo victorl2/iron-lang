@@ -48,6 +48,11 @@ a pointer a function returns
   drop 82
   drop 81
   drop 80
+a pointer into an object that owns a box
+  use token number 90 long enough for the heap
+  drop 92
+  drop 91
+  drop 90
   drop 52
   drop 51
   drop 50
@@ -57,9 +62,4 @@ a value
   drop 111
   drop 110
   length 41
-a heap object is made once
-  at 90
-  use token number 90 long enough for the heap 90
-  at 100
-  use token number 101 long enough for the heap
 end
