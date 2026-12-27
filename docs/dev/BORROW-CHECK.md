@@ -9018,9 +9018,9 @@ the implementors and frees nothing, so no other reader of the list minds
 it: a loop and an arm go on with the order as it is. The question is
 therefore whether an element is lent by its position *now*, and it is
 answered at run time. The pin such a lend takes on the registry of the
-list's buffers counts apart in the same entry of the table
-(`iron_list_row_pin` for the call, `iron_list_row_hold` while the later
-operands of the call run, `call.pin_row` of a `$hold_pin`), and the
+list's buffers is an entry of its own in the table, which has the index of
+the element (`iron_list_row_pin` for the call, `iron_list_row_hold` while
+the later operands of the call run, `call.pin_row` of a `$hold_pin`), and the
 reverse of two elements or more asks for it (`IRON_LIST_ROW_CHECK`). The
 registry is the same in a library and in the program that links it, so
 each sees what the other lends.
@@ -9106,6 +9106,50 @@ reads the element where it lies; the two programs of
 `for_round_iface_under_method_stops/` stop at the receiver pin. With the
 checker on each is E0377 at the call that runs the method ("The clashes
 of a call through an interface", below).
+
+**A reverse and a sort of any other list, and of an array of fixed size,
+under a lent element (#3153).** The stop of #2884 above, for the lists that
+have no positions. An element of any other list is given by its address in the buffer. A
+reverse and a sort leave the buffer where it is and put another element at
+the address, with nothing freed and nothing for valgrind to see. The call
+did pin the list, but neither asked. The pins of an element, or of a part
+of one, are now row pins in every list:
+
+- the pin of the call (`emit_reorder_moves_place`, `emit_c.c`), and that of
+  a place while the later operands run (`hold_address_place`,
+  `hir_to_lir.c`): of the innermost list the place is in only. A list
+  around it moves the header of the inner one, whose buffer was read
+  already. The same goes for a place behind a `shared` handle that is an
+  element, and for a receiver that is the handle: the call has the object;
+- which element it is: the pin has the index (`row` in its entry), and the
+  pins of two elements of a list are two entries. A reverse leaves the
+  middle one of an odd number where it is, and the call that has that one
+  goes on, in a list, in the order of a list of interface values and in an
+  array (`narrowed_pin/kept_reverse_middle` asked for it before);
+- who asks: `iron_list_reversing_slow` for a list in rows (the one branch
+  of `IRON_LIST_REVERSING` when nothing is pinned is the same as before),
+  `Iron_List_<T>_reverse` itself for one in columns, and `sort` where it is
+  written out (`emit_list_contains_or_sort`). An iteration pin does not
+  count, so a loop that reorders its list goes on.
+
+An array of fixed size has the layout of a bounded vector, and a call
+pinned its elements like those of one already (`iron_bvec_pin`, the address
+of the length and the index). `$hold_elem` (#3000) pins them while the later
+operands run too, which it did not where `was_fixed`: nothing but a reverse
+and a sort takes an element of such an array from its slot.
+`IRON_ARRAY_REORDER_CHECK` looks for an entry that is an element of the
+array, or lies in the bytes of one, before the elements move, among the pins
+of the thread and those a call has handed to a task it started (#3176). A
+bounded vector goes on, which is what the manual says of it (#3178).
+
+Left open: #3177, the checked modes, which accept the change; and an
+element reached through a view (#3081).
+
+Evidence: `tests/integration/list_reorder_lent/matrix.py`
+(`test_list_reorder_lent`; 1,197 runs: what has the element, by kind of
+list and where it is kept, as one program and against a library). The
+compiler before the change lets all 583 go on that must stop, and agrees on
+the others.
 
 **A pointer made from the view** (`emit_place_gen`) refers to what the
 view is at when the pointer is made, and its generation says how long

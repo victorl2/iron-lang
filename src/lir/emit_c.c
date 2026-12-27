@@ -2945,14 +2945,45 @@ static bool emit_elem_in_view(IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
     return false;
 }
 
-/* Whether the place `v`, in the growable list `list` (emit_elem_list), is
- * an element of a list of interface values itself, which is lent by its
- * position in the order of the list (emit_receiver_addr). A part of an
- * element is lent by its address in the array of its implementor. */
-static bool emit_is_split_row(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId v, IronLIR_ValueId list) {
+/* The index of the element of the growable list `list` that the place `v`
+ * is, or is a part of (the walk of emit_elem_list, which gave the list). */
+static IronLIR_ValueId emit_elem_index(IronLIR_Func *fn, IronLIR_ValueId v, IronLIR_ValueId list) {
+    for (int depth = 0; depth <= 32; depth++) {
+        IronLIR_Instr *d = emit_def_instr(fn, v);
+        if (!d) break;
+        if (d->kind == IRON_LIR_GET_INDEX) {
+            if (d->index.array == list) return d->index.index;
+            v = d->index.array;
+        } else if (d->kind == IRON_LIR_GET_FIELD) {
+            v = d->field.object;
+        } else if (d->kind == IRON_LIR_CAST) {
+            v = d->cast.value;
+        } else {
+            break;
+        }
+    }
+    return IRON_LIR_VALUE_INVALID;
+}
+
+/* Whether the receiver `v` is a `shared` or a `weak` handle: the method
+ * runs on the object behind it, which the call keeps, wherever the handle
+ * in the list goes. */
+static bool emit_receiver_is_counted(IronLIR_Func *fn, IronLIR_ValueId v) {
+    const Iron_Type *t = emit_get_value_type(fn, v);
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC);
+}
+
+/* Whether a reverse or a sort of the growable list `list`
+ * (emit_elem_list) puts another element where a call was given `v`, an
+ * element of the list or a part of one (iron_list_row_pin). An element of a
+ * list of interface values is lent by its position in the order of the list
+ * (emit_receiver_addr), but a part of one by its address in the array of
+ * its implementor, which a reverse leaves alone. */
+static bool emit_reorder_moves_place(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId v, IronLIR_ValueId list) {
+    if (hmgeti(ctx->split_collection_ids, list) < 0) return true;
     IronLIR_Instr *d = emit_def_instr(fn, v);
-    return d && d->kind == IRON_LIR_GET_INDEX && d->index.array == list &&
-           hmgeti(ctx->split_collection_ids, list) >= 0;
+    return d && d->kind == IRON_LIR_GET_INDEX && d->index.array == list;
 }
 
 /* Whether place `v` lies in the payload of a narrowed binding (a `T?`
@@ -4799,8 +4830,9 @@ static bool emit_list_contains_or_sort(Iron_StrBuf *sb, IronLIR_Instr *instr,
     if (is_sort) {
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb,
-            "if (_ls->count > 1) iron_sort(_ls->items, (size_t)_ls->count, sizeof(%s), "
-            "iron_sort_cmp_%s);\n", elem_c, elem_c);
+            "if (_ls->count > 1) { IRON_LIST_ROW_CHECK(_ls->items, _ls->count, false); "
+            "iron_sort(_ls->items, (size_t)_ls->count, sizeof(%s), iron_sort_cmp_%s); }\n",
+            elem_c, elem_c);
     } else {
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "%s _lv = ", elem_c);
@@ -4939,6 +4971,11 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
     default:
         break;
     }
+    /* An array of fixed size stops a reverse and a sort while a call has
+     * one of its elements where it is (#3153), after the receiver of a
+     * running method was looked for, which has a message of its own. A
+     * bounded vector goes on: manual 6.4, #3178. */
+    bool stops_reorder = bt->array.was_fixed;
     if (strcmp(m, "pop") == 0) {
         iron_strbuf_appendf(sb,
             "if (_bv->len <= 0) iron_panic_bvec_oob(IRON_SITE, -1, _bv->len);\n");
@@ -5100,6 +5137,10 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
                                 elem_c, elem_c);
             emit_indent(sb, ind + 1);
         }
+        if (stops_reorder) {
+            iron_strbuf_appendf(sb, "IRON_ARRAY_REORDER_CHECK(_bv, true);\n");
+            emit_indent(sb, ind + 1);
+        }
         /* The elements change places inside the vector: what is held in
          * one follows it (#2020). Only an element kept inline can be, or
          * hold, a held place. */
@@ -5116,6 +5157,10 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
     } else if (strcmp(m, "sort") == 0) {
         if (ends_payloads) {
             iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(_bv, sizeof(*_bv)); IRON_PAYLOAD_REPLACED(_bv);\n");
+            emit_indent(sb, ind + 1);
+        }
+        if (stops_reorder) {
+            iron_strbuf_appendf(sb, "IRON_ARRAY_REORDER_CHECK(_bv, false);\n");
             emit_indent(sb, ind + 1);
         }
         iron_strbuf_appendf(sb,
@@ -10050,7 +10095,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 ? fn->value_table[gfp]->func_ref.func_name : NULL;
             if (gname && (strcmp(gname, "$iter_pin") == 0 || strcmp(gname, "$iter_unpin") == 0 ||
                           strcmp(gname, "$hold_pin") == 0 || strcmp(gname, "$hold_unpin") == 0) &&
-                instr->call.arg_count == 1) {
+                (instr->call.arg_count == 1 || instr->call.pin_row)) {
                 /* A for loop's pin on the list it iterates (#734), and the
                  * pin of a list lent to an operation while its later
                  * operands run (#1522, $hold_pin). A list kept as a stack
@@ -10062,9 +10107,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     /* The list an interface value lent by value was read
                      * out of may grow under its pin (#2310). */
                     bool grows = gname[1] == 'h' && instr->call.pin_grows;
-                    /* (An element given by its position, #2884.) */
-                    bool row = gname[1] == 'h' && instr->call.pin_row && emit_type_is_split_list(lt);
-                    iron_strbuf_appendf(sb, "%s((const void *)(",
+                    /* (An element given where it is, #2884, #3153.) */
+                    bool row = gname[1] == 'h' && instr->call.pin_row && instr->call.arg_count == 2;
+                    iron_strbuf_appendf(sb, "%s((const void *)((",
                                         gname[6] == 'p' ? (grows ? "iron_list_grow_pin"
                                                            : row ? "iron_list_row_hold" : "iron_list_iter_pin")
                                                         : (grows ? "iron_list_grow_unpin"
@@ -10072,7 +10117,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_expr_to_buf(sb, lv, fn, ctx, ctx->current_block_id, 0);
                     /* A split list has one buffer per implementor: the
                      * pin is on the registry of them (#1562). */
-                    iron_strbuf_appendf(sb, ").%s);\n", emit_type_is_split_list(lt) ? "_tracked" : "items");
+                    iron_strbuf_appendf(sb, ").%s)", emit_type_is_split_list(lt) ? "_tracked" : "items");
+                    if (row) {
+                        iron_strbuf_appendf(sb, ", (int64_t)(");
+                        emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, ")");
+                    }
+                    iron_strbuf_appendf(sb, ");\n");
                 }
                 break;
             }
@@ -13255,11 +13306,21 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_expr_to_buf(sb, lv, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, ").items");
             }
-            /* (The element of a list of interface values, by its position:
-             * a reverse stops while it is lent, #2884.) */
-            lrow[i] = emit_is_split_row(ctx, fn, place, lv);
-            iron_strbuf_appendf(sb, "; uint64_t _lpg%u_%d = iron_list_%spin(_lpb%u_%d);\n",
-                                (unsigned)instr->id, i, lrow[i] ? "row_" : "", (unsigned)instr->id, i);
+            /* (A reverse or a sort stops while the element is lent, #2884,
+             * #3153.) */
+            lrow[i] = emit_reorder_moves_place(ctx, fn, place, lv) &&
+                      !(instr->call.self_by_addr && i == 0 && emit_receiver_is_counted(fn, av));
+            IronLIR_ValueId at = lrow[i] ? emit_elem_index(fn, place, lv) : IRON_LIR_VALUE_INVALID;
+            lrow[i] = at != IRON_LIR_VALUE_INVALID;
+            if (lrow[i]) {
+                iron_strbuf_appendf(sb, "; const int64_t _lpi%u_%d = (int64_t)(", (unsigned)instr->id, i);
+                emit_expr_to_buf(sb, at, fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, "); uint64_t _lpg%u_%d = iron_list_row_pin(_lpb%u_%d, _lpi%u_%d);\n",
+                                    (unsigned)instr->id, i, (unsigned)instr->id, i, (unsigned)instr->id, i);
+            } else {
+                iron_strbuf_appendf(sb, "; uint64_t _lpg%u_%d = iron_list_pin(_lpb%u_%d);\n",
+                                    (unsigned)instr->id, i, (unsigned)instr->id, i);
+            }
             /* The element of a list of interface values is lent by the
              * address of its list and its position (IronIfaceRow), so the
              * list itself has to stay where it is too: the storage that
@@ -14367,8 +14428,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         for (int i = instr->call.arg_count - 1; i >= 0; i--) {
             if (!lpinned[i]) continue;
             emit_indent(sb, ind);
-            iron_strbuf_appendf(sb, "iron_list_%sunpin(_lpb%u_%d, _lpg%u_%d);\n", lrow[i] ? "row_" : "",
+            iron_strbuf_appendf(sb, "iron_list_%sunpin(_lpb%u_%d, _lpg%u_%d", lrow[i] ? "row_" : "",
                                 (unsigned)instr->id, i, (unsigned)instr->id, i);
+            if (lrow[i]) iron_strbuf_appendf(sb, ", _lpi%u_%d", (unsigned)instr->id, i);
+            iron_strbuf_appendf(sb, ");\n");
         }
         /* (After the lists are unpinned: releasing the shared object that
          * holds a list of interface values may free that list.) */

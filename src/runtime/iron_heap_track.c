@@ -219,18 +219,19 @@ _Atomic uint64_t iron_list_pin_count;
 static atomic_flag s_pin_lock = ATOMIC_FLAG_INIT;
 /* kind 0 list, 1 receiver, 2 the row of a receiver, 3 an interface value
  * used as one of its implementors */
-/* `rows`: how many of the `count` pins of a list are of an element lent by
- * its position (iron_list_row_pin, #2884) */
-static struct { const void *buf; uint64_t count, rows; int kind; } *s_pins;
+/* `row`: the index + 1 of the element a call has where it is
+ * (iron_list_row_pin, #2884, #3153), 0 for any other pin. Such a pin is an
+ * entry of its own, and a pin of the list to who asks for one (kind 0). */
+static struct { const void *buf; uint64_t count; int64_t row; int kind; } *s_pins;
 static size_t s_npins, s_pincap;
 
 static void pin_lock(void)   { while (atomic_flag_test_and_set_explicit(&s_pin_lock, memory_order_acquire)) { } }
 static void pin_unlock(void) { atomic_flag_clear_explicit(&s_pin_lock, memory_order_release); }
 
-static void addr_pin_rows(const void *buf, int kind, uint64_t rows) {
+static void addr_pin_row(const void *buf, int kind, int64_t row) {
     pin_lock();
     size_t i = 0;
-    while (i < s_npins && !(s_pins[i].buf == buf && s_pins[i].kind == kind)) i++;
+    while (i < s_npins && !(s_pins[i].buf == buf && s_pins[i].kind == kind && s_pins[i].row == row)) i++;
     if (i == s_npins) {
         if (s_npins == s_pincap) {
             size_t cap = s_pincap ? s_pincap * 2 : 16;
@@ -241,23 +242,21 @@ static void addr_pin_rows(const void *buf, int kind, uint64_t rows) {
         }
         s_pins[s_npins].buf = buf;
         s_pins[s_npins].count = 0;
-        s_pins[s_npins].rows = 0;
+        s_pins[s_npins].row = row;
         s_pins[s_npins].kind = kind;
         s_npins++;
     }
     s_pins[i].count++;
-    s_pins[i].rows += rows;
     atomic_fetch_add_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
     pin_unlock();
 }
 
-static void addr_pin(const void *buf, int kind) { addr_pin_rows(buf, kind, 0); }
+static void addr_pin(const void *buf, int kind) { addr_pin_row(buf, kind, 0); }
 
-static void addr_unpin_rows(const void *buf, int kind, uint64_t rows) {
+static void addr_unpin_row(const void *buf, int kind, int64_t row) {
     pin_lock();
     for (size_t i = 0; i < s_npins; i++) {
-        if (s_pins[i].buf != buf || s_pins[i].kind != kind) continue;
-        s_pins[i].rows -= rows;
+        if (s_pins[i].buf != buf || s_pins[i].kind != kind || s_pins[i].row != row) continue;
         if (--s_pins[i].count == 0) s_pins[i] = s_pins[--s_npins];
         atomic_fetch_sub_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
         break;
@@ -265,7 +264,7 @@ static void addr_unpin_rows(const void *buf, int kind, uint64_t rows) {
     pin_unlock();
 }
 
-static void addr_unpin(const void *buf, int kind) { addr_unpin_rows(buf, kind, 0); }
+static void addr_unpin(const void *buf, int kind) { addr_unpin_row(buf, kind, 0); }
 
 /* Whether the last pinned interface value a check of this thread found
  * was one a call uses as an implementor (kind 3), for the text of the
@@ -392,21 +391,23 @@ void iron_elem_pins_share_slow(void) {
     pin_unlock();
 }
 
+/* The index of the element of the vector (its length at `len`, its elements
+ * at `data`) that is pinned by `p`, or has what is pinned in its bytes: a
+ * place the element holds by value goes with it. -1 when there is none. */
+static int64_t pinned_elem_index(const IronOptPin *p, const void *len, const char *data, size_t elem_size) {
+    const char *at = opt_pin_addr(p);
+    if (at == (const char *)len && p->need) return (int64_t)p->need - 1;
+    uintptr_t off = (uintptr_t)at - (uintptr_t)data;
+    if (elem_size == 0 || off >= (uintptr_t)*(const uint32_t *)len * elem_size) return -1;
+    return (int64_t)(off / elem_size);
+}
+
 /* Whether the element pinned by `p` is one of those that leave their
- * slots, or lies in one: a pin in the bytes of an element is of a place
- * the element holds by value, which goes with it. */
+ * slots, or lies in one. */
 static bool elem_shifted(const IronOptPin *p, const void *len, const char *data, size_t elem_size,
                          int64_t index, int64_t gone) {
-    const char *at = opt_pin_addr(p);
-    int64_t i;
-    if (at == (const char *)len && p->need) {
-        i = (int64_t)p->need - 1;
-    } else {
-        uintptr_t off = (uintptr_t)at - (uintptr_t)data;
-        if (elem_size == 0 || off >= (uintptr_t)*(const uint32_t *)len * elem_size) return false;
-        i = (int64_t)(off / elem_size);
-    }
-    if (i < index) return false;
+    int64_t i = pinned_elem_index(p, len, data, elem_size);
+    if (i < 0 || i < index) return false;
     s_opt_hit_element = true;
     s_opt_hit_moved = i >= index + gone;
     return true;
@@ -421,6 +422,30 @@ bool iron_bvec_shift_hits(const void *len, const void *data, size_t elem_size, i
         uint32_t n = atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed);
         for (uint32_t i = 0; i < n && !hit; i++)
             hit = elem_shifted(&s_shared_elems[i], len, data, elem_size, index, gone);
+        pin_unlock();
+    }
+    return hit;
+}
+
+/* Whether a reverse or a sort of the elements at `data`, an array of fixed
+ * size whose length is kept at `len`, takes the element pinned by `p` out of
+ * its slot. A reverse leaves the middle one of an odd number where it is. */
+static bool elem_reordered(const IronOptPin *p, const void *len, const char *data, size_t elem_size,
+                           bool reversed) {
+    int64_t i = pinned_elem_index(p, len, data, elem_size);
+    return i >= 0 && (!reversed || i != (int64_t)*(const uint32_t *)len - 1 - i);
+}
+
+bool iron_elems_reordered_hit(const void *len, const void *data, size_t elem_size, bool reversed) {
+    if (*(const uint32_t *)len < 2) return false;
+    bool hit = false;
+    for (uint32_t i = iron_opt_pin_count; i > 0 && !hit; i--)
+        hit = elem_reordered(opt_pin_slot(i - 1), len, data, elem_size, reversed);
+    if (!hit && atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) {
+        pin_lock();
+        uint32_t n = atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed);
+        for (uint32_t i = 0; i < n && !hit; i++)
+            hit = elem_reordered(&s_shared_elems[i], len, data, elem_size, reversed);
         pin_unlock();
     }
     return hit;
@@ -526,26 +551,30 @@ void iron_list_unpin(const void *buf, uint64_t gen) {
     if (buf) addr_unpin(buf, 0);
 }
 
-uint64_t iron_list_row_pin(const void *buf) {
-    if (buf) addr_pin_rows(buf, 0, 1);
+uint64_t iron_list_row_pin(const void *buf, int64_t index) {
+    if (buf) addr_pin_row(buf, 0, index + 1);
     return iron_gen_new(false);
 }
 
-void iron_list_row_unpin(const void *buf, uint64_t gen) {
+void iron_list_row_unpin(const void *buf, uint64_t gen, int64_t index) {
     (void)iron_gen_end(gen);
-    if (buf) addr_unpin_rows(buf, 0, 1);
+    if (buf) addr_unpin_row(buf, 0, index + 1);
 }
 
-void iron_list_row_hold(const void *buf) { if (buf) addr_pin_rows(buf, 0, 1); }
-void iron_list_row_unhold(const void *buf) { if (buf) addr_unpin_rows(buf, 0, 1); }
+void iron_list_row_hold(const void *buf, int64_t index) { if (buf) addr_pin_row(buf, 0, index + 1); }
+void iron_list_row_unhold(const void *buf, int64_t index) { if (buf) addr_unpin_row(buf, 0, index + 1); }
 
-bool iron_list_row_is_lent(const void *buf) {
-    bool lent = false;
+bool iron_list_row_moves(const void *buf, int64_t count, bool reversed) {
+    bool moves = false;
+    if (count < 2) return false;
     pin_lock();
-    for (size_t i = 0; i < s_npins && !lent; i++)
-        lent = s_pins[i].buf == buf && s_pins[i].kind == 0 && s_pins[i].rows > 0;
+    for (size_t i = 0; i < s_npins && !moves; i++) {
+        if (s_pins[i].buf != buf || s_pins[i].kind != 0 || s_pins[i].row == 0) continue;
+        int64_t at = s_pins[i].row - 1;
+        moves = !reversed || at != count - 1 - at;
+    }
     pin_unlock();
-    return lent;
+    return moves;
 }
 
 /* ── The pin of an element lent by value (#2310) ─────────────────────────
@@ -1990,6 +2019,7 @@ void iron_list_reversing_slow(const void *base, size_t count, size_t size) {
     if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) &&
         iron_recv_pinned_reversed(base, count, size))
         iron_recv_pinned_panic();
+    IRON_LIST_ROW_CHECK(base, count, true);
     iron_payload_reversed(base, count, size);
     if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))
         iron_match_reversed_slow(base, count, size);

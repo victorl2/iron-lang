@@ -2669,6 +2669,14 @@ if(NOT WIN32)
         )
         set_tests_properties(test_iface_list_reverse PROPERTIES
             LABELS "integration;borrow" TIMEOUT 1800 PROCESSORS 4)
+        # The same for a reverse and a sort of every other list and of an
+        # array of fixed size (#3153).
+        add_test(
+            NAME test_list_reorder_lent
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/list_reorder_lent/matrix.py $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_list_reorder_lent PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800 PROCESSORS 4)
     endif()
     # A `pub var` field given a new value is set in place (#2880): the
     # programs of tests/integration/pub_var_store, with and without `pub`,
