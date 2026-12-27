@@ -19,9 +19,11 @@ The readers are the ones generated code holds by the address of the element:
          also pins the element (#2483): an operation that leaves the
          vector with no element at that index stops the program (`an
          element left its bounded vector while a call that uses it is
-         running`), whether or not the element itself only moved. After
-         such a change an assignment through the parameter released the
-         value of the element that had taken the last slot's place.
+         running`), and one that gives the slot to another element does
+         too (`remove(k)` before it, `insert(k, x)` at or before it: `an
+         element moved in its bounded vector ...`, #3000). After such a
+         change an assignment through the parameter released the value of
+         the element that had taken the slot.
 
 A model follows where the element goes. `remove` and `insert` shift it, and
 the reader goes on reading the value it had; the assignment of the element
@@ -208,20 +210,24 @@ OWNED = ('for',)
 # still to read them.
 REST = ('for_iface',)
 # The readers that are given the address of the element's slot: the vector
-# has to keep an element at that index (#2483).
+# has to keep an element at that index (#2483), and the same one (#3000).
 SLOT = ('view',)
-SLOT_MESSAGE = 'iron: an element left its bounded vector while a call that uses it is running'
+SLOT_MESSAGE = {
+    'left': 'iron: an element left its bounded vector while a call that uses it is running',
+    'moved': 'iron: an element moved in its bounded vector while a call that uses it is running',
+}
 
 
 def scenarios(owned=False, rest=False, slot=False):
     """(r, ops, final vector or None when the sequence stops, stopping op index,
-    whether the stop is that of the slot left without an element)."""
+    the stop of the slot: 'left' without its element, 'moved' when it is in
+    another one, None for a stop of the hold)."""
     out = []
     for n in (1, 2):
         for ops in itertools.product(OPS, repeat=n):
             for r in range(len(START)):
                 vec, held, ok, stop = list(START), set(START[r:] if rest else [START[r]]), True, None
-                left = False
+                left = None
                 for i, op in enumerate(ops):
                     res = apply(vec, held, op, 7 + i)
                     if res is None:
@@ -231,8 +237,11 @@ def scenarios(owned=False, rest=False, slot=False):
                     if stops and not owned:
                         stop = i
                         break
-                    if slot and len(vec) <= r:
-                        stop, left = i, True
+                    if slot and (op[0] == 'remove' and op[1] < r or op[0] == 'insert' and op[1] <= r):
+                        stop, left = i, 'moved'
+                        break
+                    if slot and (len(vec) <= r or op == ('remove', r)):
+                        stop, left = i, 'left'
                         break
                 if ok:
                     out.append((r, ops, None if stop is not None else vec, stop, left))
@@ -313,7 +322,7 @@ def main():
         # A sample of the sequences that stop, spread over the list, of
         # each kind of stop.
         sample = []
-        for kind in (False, True):
+        for kind in (None, 'left', 'moved'):
             of_kind = [c for c in stops if c[4] == kind]
             step = max(1, len(of_kind) // stops_wanted)
             sample += of_kind[::step][:stops_wanted]
@@ -321,7 +330,7 @@ def main():
             src, _ = program(reader, [case])
             v, err = run(ironc, work, f'stops_{reader}_{n}', src, leaks=False)
             op = case[1][case[3]][0]
-            message = SLOT_MESSAGE if case[4] else f'iron: {op}() of an element that is in use'
+            message = SLOT_MESSAGE[case[4]] if case[4] else f'iron: {op}() of an element that is in use'
             ok = (not err and v.returncode in (134, -6) and message in v.stderr and
                   '==' not in v.stderr and v.stdout.rstrip('\n').split('\n')[-1] == 'before')
             if not ok:

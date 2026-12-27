@@ -1,0 +1,17 @@
+-- #3000: an element inserted at the slot of a `var` argument moves it up,
+-- and the callee went on in the new one.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i) }
+}
+var bv: [Holder; <=4] = [Holder(1), Holder(2)]
+func grow() { bv.insert(1, Holder(9)) }
+func shout(var h: Holder) -> String {
+    grow()
+    return h.note.upper()
+}
+func main() {
+    println("before")
+    println(shout(bv[1]))
+}

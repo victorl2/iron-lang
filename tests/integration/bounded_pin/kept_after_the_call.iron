@@ -1,0 +1,40 @@
+-- #3000: the elements move once the call has returned, or while it uses an
+-- element of another vector, an element before the change or a value of
+-- its own. Also when the call started a task: what the task was told of
+-- ends with the call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i) }
+}
+var bv: [Holder; <=4] = [Holder(1), Holder(2), Holder(3)]
+var other: [Holder; <=4] = [Holder(7), Holder(8)]
+func show(p: *Holder, n: Int) -> String { return "{p.note} {n}" }
+func value(h: Holder, n: Int) -> String { return "{h.note} {n}" }
+func cut(at: Int) -> Int {
+    bv.remove(at)
+    return bv.len()
+}
+func cut_other() -> Int {
+    other.remove(0)
+    return other.len()
+}
+func waits(p: *Holder) -> String {
+    val t = spawn("work") { println("task") }
+    await t
+    return p.note
+}
+func main() {
+    println(show(bv[1], cut(2)))
+    println(show(bv[1], cut_other()))
+    println(waits(bv[1]))
+    println(value(bv[1], cut(0)))
+    println(waits(bv[0]))
+    bv.insert(0, Holder(5))
+    println(show(bv[0], bv.len()))
+    val t = spawn("cut") { bv.remove(0) }
+    await t
+    println(show(bv[0], bv.len()))
+    bv.clear()
+    println("len {bv.len()}")
+}

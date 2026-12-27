@@ -1433,6 +1433,8 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
                       strcmp(fn->value_table[in->call.func_ptr]->func_ref.func_name,
                              "$lent_guard") == 0 ||
                       strcmp(fn->value_table[in->call.func_ptr]->func_ref.func_name,
+                             "$hold_elem") == 0 ||
+                      strcmp(fn->value_table[in->call.func_ptr]->func_ref.func_name,
                              "$match_moved") == 0))
                 /* The hold of a match subject names the place the subject
                  * was read from (#1994), and an element that is replaced
@@ -8366,6 +8368,16 @@ static bool hash_pin_call(IronLIR_Func *fn, IronLIR_Instr *in, const char *name)
     return n && strcmp(n, name) == 0;
 }
 
+/* The hold of an element of a bounded vector given by address while the
+ * later operands of its call run (`$hold_elem(vector, index)`, #3000),
+ * which yields a token as the pin of a map does, and its end
+ * (`$hold_elem_end(token)`). */
+static bool elem_hold_call(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 2) return false;
+    const char *n = call_callee_name(fn, in);
+    return n && strcmp(n, "$hold_elem") == 0;
+}
+
 /* A stage of a list pipeline (`map`, `filter`, `reduce`, `forEach`, `sum`)
  * changes no list itself: only the function it is given could. True when
  * every function it is given is made or named right here and its summary
@@ -8485,7 +8497,8 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
     case IRON_LIR_ARENA_POP:
         return true;
     case IRON_LIR_CALL: {
-        if (iter_pin_glue(fn, in)) return false;
+        if (iter_pin_glue(fn, in) || elem_hold_call(fn, in) ||
+            hash_pin_call(fn, in, "$hold_elem_end")) return false;
         const char *cname = call_callee_name(fn, in);
         /* A call of a function value that this function made right here
          * (`val f = func(...) { ... }` and `f(x)`, and the call a list
@@ -8586,6 +8599,7 @@ static bool lent_implementor_may_be_written(IronLIR_Module *module, IronLIR_Func
 static void prune_iter_pins(IronLIR_Module *module) {
     IronLIR_FuncSummaryEntry *summaries = NULL;
     IronLIR_SharedChangeEntry *shared = NULL;
+    IronLIR_SharedChangeEntry *nulls = NULL;    /* for the hold of an element of a bounded vector */
     IronLIR_SharedChangeEntry *writes = NULL;   /* for the keep of a value that owns a Box */
     IronLIR_SharedChangeEntry *byte_writes = NULL;   /* for the keep of a value that shares elements */
     IronLIR_SharedChangeEntry *written = NULL;  /* for the keep of a value that holds an interface value */
@@ -8601,20 +8615,26 @@ static void prune_iter_pins(IronLIR_Module *module) {
                 /* The pin of a map held for an operation (`__hash.pin`,
                  * whose token `iron_list_iter_unpin` lets go) is removed by
                  * the fact that removes the pin of a held list. */
-                bool map_pin = !g && hash_pin_call(fn, pin, "__hash.pin");
+                bool elem_hold = !g && elem_hold_call(fn, pin);
+                /* (The hold of an element of a bounded vector is a token
+                 * with an end as well. A vector of numbers written over
+                 * the vector shortens it, so its table counts that too.) */
+                bool map_pin = elem_hold || (!g && hash_pin_call(fn, pin, "__hash.pin"));
                 if (!map_pin &&
                     (!g || (strcmp(g, "$iter_pin") != 0 && strcmp(g, "$hold_pin") != 0 &&
                             strcmp(g, "$lent_pin") != 0 && strcmp(g, "$lent_pin_round") != 0 &&
                             strcmp(g, "$lent_guard") != 0))) continue;
                 bool guard = !map_pin && strcmp(g, "$lent_guard") == 0;
                 bool held = map_pin || g[1] != 'i';
-                const char *unpin_name = map_pin ? "iron_list_iter_unpin"
+                const char *unpin_name = elem_hold ? "$hold_elem_end"
+                                         : map_pin ? "iron_list_iter_unpin"
                                          : guard ? "$lent_unguard"
                                          : g[1] == 'i' ? "$iter_unpin"
                                          : g[1] == 'h' ? "$hold_unpin"
                                          : strcmp(g, "$lent_pin") == 0 ? "$lent_unpin" : "$lent_unpin_round";
                 if (!summaries) summaries = iron_lir_compute_func_summaries(module);
-                if (held && !shared) shared = iron_lir_shared_change_compute(module);
+                if (elem_hold && !nulls) nulls = iron_lir_null_change_compute(module);
+                else if (held && !shared) shared = iron_lir_shared_change_compute(module);
                 IronLIR_ValueId list = map_pin ? pin->id : pin->call.args[guard ? 1 : 0];
                 /* The keep of a value that owns a `Box` yields the bytes
                  * the operation reads (#2319). */
@@ -8759,7 +8779,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
                             stopped = true;
                             break;
                         }
-                        if (iter_instr_may_change_list(module, fn, in, summaries, shared, held)) may = true;
+                        if (iter_instr_may_change_list(module, fn, in, summaries, elem_hold ? nulls : shared, held)) may = true;
                         if (lent_iface && lent_implementor_may_be_written(module, fn, in, written)) may = true;
                         if (by_copy && in != pin &&
                             lent_copy_may_be_written(module, fn, in, writes, copy_root, false))
@@ -8988,6 +9008,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
     }
     if (summaries) iron_lir_func_summaries_free(summaries);
     iron_lir_shared_change_free(shared);
+    iron_lir_shared_change_free(nulls);
     iron_lir_shared_change_free(written);
     iron_lir_shared_change_free(writes);
     iron_lir_shared_change_free(byte_writes);
@@ -9607,7 +9628,8 @@ void iron_lir_settle_round_ends(IronLIR_Module *module) {
                          * call lasted to the end of the round, and a change
                          * of the map after the last read stopped (#3007). */
                         if (hash_pin_call(fn, in, "__hash.pin") ||
-                            hash_pin_call(fn, in, "iron_list_iter_unpin")) continue;
+                            hash_pin_call(fn, in, "iron_list_iter_unpin") ||
+                            elem_hold_call(fn, in) || hash_pin_call(fn, in, "$hold_elem_end")) continue;
                         /* A pointer into the element written anywhere but
                          * straight into a slot (a field behind a handle, a
                          * callee that may keep it) can be read back by

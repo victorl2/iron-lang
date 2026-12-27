@@ -393,7 +393,9 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                     if (callee && (strcmp(callee, "$iter_pin") == 0 ||
                                    strcmp(callee, "$iter_unpin") == 0 ||
                                    strcmp(callee, "$hold_pin") == 0 ||
-                                   strcmp(callee, "$hold_unpin") == 0))
+                                   strcmp(callee, "$hold_unpin") == 0 ||
+                                   strcmp(callee, "$hold_elem") == 0 ||
+                                   strcmp(callee, "$hold_elem_end") == 0))
                         continue;
                     /* The keep of what a lent value owns (#2027) retains
                      * and pins, and lets go what it took: a part is freed

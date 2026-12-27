@@ -260,14 +260,17 @@ void     iron_opt_pin(const void *flag);
 bool     iron_opt_pinned_null(void);
 /* An element of a bounded vector that a call is using where it is (#2483):
  * the same pin, by the address of the vector's length and the index of
- * the element. The vector keeps its elements inline, so the element is
- * there for as long as its index is below the length, whatever value it
- * then holds (`remove` and `insert` before it, `reverse()`, an element
- * assigned: the call sees the value now in the slot). `pop()`,
- * `remove(i)`, `clear()` and a shorter vector written over the vector, or
- * over what it lies in, that leave the length at or below the index stop
- * the program: the check after such a write is IRON_OPT_PIN_CHECK, and
- * iron_opt_unpin lets the pin go by the address of the length.
+ * the element. The vector keeps its elements inline, so there is an
+ * element at the address for as long as the index is below the length. A
+ * shorter vector written over the vector, or over what it lies in, that
+ * leaves the length at or below the index stops the program: the check
+ * after such a write is IRON_OPT_PIN_CHECK, and iron_opt_unpin lets the
+ * pin go by the address of the length. An operation that takes the element
+ * out (`pop()`, `remove(i)`, `clear()`), or gives its slot to another one
+ * (`remove(j)` and `insert(j, v)` at or before it), stops the program as
+ * well (#3000): it asks before it moves anything (IRON_BVEC_SHIFT_CHECK).
+ * An element that is assigned, a vector at least as long assigned and
+ * `reverse()` go on: the call sees the value now in the slot.
  *
  * An entry is the address and `need`: 0 for the flag of an optional (one
  * byte, set while the place holds a value), index + 1 for the length of a
@@ -281,6 +284,7 @@ extern _Thread_local IronOptPin iron_opt_pins_first[IRON_OPT_PINS_INLINE];
 void     iron_opt_pin_slow(const void *flag, uint32_t need);
 void     iron_opt_unpin_slow(const void *flag);
 bool     iron_opt_pinned_was_element(void);
+bool     iron_opt_pinned_was_moved(void);
 /* `index` is one the caller has checked against the length. */
 static inline void iron_bvec_pin(const void *len, int64_t index) {
     uint32_t n = iron_opt_pin_count;
@@ -302,6 +306,29 @@ static inline void iron_opt_unpin(const void *flag) {
     else
         iron_opt_unpin_slow(flag);
 }
+/* The pins above are those of one thread, and a task that a call starts
+ * and waits for may change the vector the call was given an element of.
+ * A thread that starts work on another one while it has elements pinned
+ * enters them in a table every thread reads (iron_elem_pins_share), until
+ * the call lets them go. */
+extern _Atomic uint32_t iron_shared_elem_count;
+void     iron_elem_pins_share_slow(void);
+static inline void iron_elem_pins_share(void) {
+    if (iron_opt_pin_count) iron_elem_pins_share_slow();
+}
+/* The elements of a bounded vector from `index` on are about to leave
+ * their slots: `gone` of them leave the vector, the others move. Whether
+ * a call is using one of them, or a place inside one, where it is. */
+bool     iron_bvec_shift_hits(const void *len, const void *data, size_t elem_size,
+                              int64_t index, int64_t gone);
+#define IRON_BVEC_SHIFT_CHECK(bv, index, gone)                                      \
+    do {                                                                            \
+        if ((iron_opt_pin_count ||                                                  \
+             atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
+            iron_bvec_shift_hits(&(bv)->len, (bv)->data, sizeof((bv)->data[0]),     \
+                                 (int64_t)(index), (int64_t)(gone)))                \
+            iron_opt_pinned_panic();                                                \
+    } while (0)
 void     iron_opt_pinned_panic(void);
 #define IRON_OPT_PIN_CHECK()                                                        \
     do {                                                                            \

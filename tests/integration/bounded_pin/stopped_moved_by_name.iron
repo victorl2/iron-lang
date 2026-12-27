@@ -1,0 +1,19 @@
+-- #3000: the vector by its name, with no list around it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i) }
+}
+object Arr {
+    var bv: [Holder; <=4]
+    init() { self.bv = [Holder(1), Holder(2), Holder(3)] }
+    func take_rem(p: *Holder) {
+        self.bv.remove(0)
+        println(p.note.upper())
+    }
+}
+func main() {
+    var a = Arr()
+    println("before")
+    a.take_rem(a.bv[1])
+}

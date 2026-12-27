@@ -1,6 +1,6 @@
 -- #2483: what goes on running. The element given by address stays in its
--- vector, with the value it had or with another one: the call reads what
--- is in the slot.
+-- vector and in its slot, with the value it had or with another one: the
+-- call reads what is in the slot.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object El {
     var n: Int
@@ -33,8 +33,8 @@ var gv: [El; <=4] = [El(1), El(2), El(3)]
 var gw: [El; <=4] = [El(7)]
 func change(c: Int) {
     if c == 1 { gv.pop() }                       -- a later element
-    if c == 2 { gv.remove(0) }                   -- the one before: the next takes the slot
-    if c == 3 { gv.insert(0, El(9)) }            -- the one before takes the slot
+    if c == 2 { gv.remove(2) }                   -- a later element
+    if c == 3 { gv.insert(2, El(9)) }            -- behind the element
     if c == 4 { gv.reverse() }
     if c == 5 { gv[1] = El(10) }                 -- another value in the slot
     if c == 6 { gv.push(El(6)) }

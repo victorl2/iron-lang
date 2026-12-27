@@ -1,0 +1,24 @@
+-- #3000: the same, with an element before the one that was given removed.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i) }
+}
+object Arr {
+    var bv: [Holder; <=4]
+    init() { self.bv = [Holder(1), Holder(2), Holder(3)] }
+    func take_rem(p: *Holder) {
+        self.bv.remove(0)
+        println(p.note.upper())
+    }
+}
+object Own {
+    var bs: [Arr]
+    init() { self.bs = [Arr(), Arr()] }
+}
+func main() {
+    var o = Own()
+    val w = o.bs.view()
+    println("before")
+    o.bs[1].take_rem(w[1].bv[1])
+}

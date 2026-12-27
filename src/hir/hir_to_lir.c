@@ -1466,6 +1466,8 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
             emit_lifecycle_glue_call(ctx, "$lent_unpin", (*temps)[ti].value, span);
         else if ((*temps)[ti].pin && !(*temps)[ti].type)   /* the token of a held map */
             intr_call(ctx, "iron_list_iter_unpin", NULL, &(*temps)[ti].value, 1, NULL, false, span);
+        else if ((*temps)[ti].pin && (*temps)[ti].type->kind == IRON_TYPE_PTR)   /* of an element of a bounded vector */
+            emit_hold_pin(ctx, "$hold_elem_end", (*temps)[ti].value, span);
         else if ((*temps)[ti].pin) {
             IronLIR_Instr *unpin = emit_hold_pin(ctx, "$hold_unpin", (*temps)[ti].value, span);
             if (unpin) unpin->call.pin_grows = (*temps)[ti].grows;
@@ -5103,6 +5105,11 @@ static void loop_track_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Val
  *     the program with the panic a `for` loop over the list gives. The pin
  *     ends before the call itself (`pins`); what the callee does to the list
  *     is the emitter's pin for the call (#543);
+ *   - each bounded vector the place is, or lies in, an element of has the
+ *     slot of that element pinned ($hold_elem, #3000): a later operand that
+ *     takes the element out of the vector, or moves another one into its
+ *     slot, stops the program, as the pin the call takes itself (#2483)
+ *     does for the callee;
  *   - each `shared` handle the place is reached through is retained until
  *     the call returns (`temps`): the callee writes to the object that was
  *     named, as a receiver that is a handle is kept (#1522).
@@ -5173,6 +5180,16 @@ static void hold_address_place(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwned
             !bt->array.is_bounded && !fat_handle_value_source(ctx, below, &gen_source)) {
             emit_hold_pin(ctx, "$hold_pin", below, span);
             TempOwned lp = { below, bt, false, false, true, false, NULL, false, false, false };
+            arrput(*pins, lp);
+        } else if (d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY &&
+                   bt->array.is_bounded && !bt->array.was_fixed) {
+            /* The element lies in the vector itself: the pin is of its
+             * slot, and yields the token its end is given. */
+            Iron_Type *token_t = iron_type_make_ptr(ctx->lir_arena,
+                                                    iron_type_make_primitive(IRON_TYPE_UINT8), true);
+            IronLIR_ValueId hargs[2] = { below, d->index.index };
+            IronLIR_ValueId token = intr_call(ctx, "$hold_elem", NULL, hargs, 2, token_t, false, span);
+            TempOwned lp = { .value = token, .type = token_t, .pin = true };
             arrput(*pins, lp);
         } else if (d->kind == IRON_LIR_GET_FIELD && bt &&
                    (bt->kind == IRON_TYPE_RC || type_is_nullable_rc(bt))) {

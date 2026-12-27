@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# An element that leaves its bounded vector under a call that uses it where
-# it is (#2483). A method that changes its receiver, a `var` parameter and
+# An element that leaves its bounded vector, or moves in it, under a call
+# that uses it where it is (#2483, #3000). A method that changes its receiver, a `var` parameter and
 # a pointer parameter are given the address of the element, which lies in
 # the vector. Code the call runs, or a later argument of the call, may
-# reach the vector under another name and shorten it. The call pins the
-# element and the operation that leaves the vector too short for it stops
-# the program (iron_runtime.h, iron_bvec_pin).
+# reach the vector under another name and shorten it, or remove or insert
+# an element before. The call pins the element, also while its later
+# arguments run, and the operation that takes it out of its slot stops the
+# program (iron_runtime.h, iron_bvec_pin, IRON_BVEC_SHIFT_CHECK).
 #
 #   bounded_pin/stopped_*.iron    the element leaves the vector under the
 #       call (pop(), clear(), a pop followed by a push, through a lambda,
@@ -16,9 +17,8 @@
 #       checker may reject the call with E0377 instead). Built by the
 #       compiler before the fix these read freed memory or the bytes of no
 #       element.
-#   bounded_pin/stopped_index_*.iron   a later argument of the call
-#       shortens the vector after a pointer to the element was made: the
-#       stop is the check of the index, made again at the call.
+#   bounded_pin/stopped_moved_*.iron   the element is still in the vector,
+#       in another slot: the callee read the one that took its place.
 #   bounded_pin/kept_*.iron       what goes on running: the element stays
 #       in the vector, with its value or with another one. The expected
 #       output, no memory error and no leak, in the default and the
@@ -36,7 +36,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 ulimit -c 0
 MESSAGE='an element left its bounded vector while a call that uses it is running'
-INDEX_MESSAGE='index out of bounds'
+MOVED_MESSAGE='an element moved in its bounded vector while a call that uses it is running'
 dir="${TESTS}/integration/bounded_pin"
 
 stopped=0
@@ -44,13 +44,14 @@ rejected=0
 for f in "${dir}"/stopped_*.iron; do
     name="$(basename "${f}" .iron)"
     want="${MESSAGE}"
-    case "${name}" in stopped_index_*) want="${INDEX_MESSAGE}" ;; esac
+    case "${name}" in stopped_moved_*) want="${MOVED_MESSAGE}" ;; esac
     for flag in "" "--release" "--borrow-check=strict"; do
         if ! (cd "${work}" && "${IRONC}" build "${f}" ${flag} -o "${name}.bin" > "${name}.log" 2>&1); then
             # Where the borrow checker runs it may see the change and
-            # reject the call (E0377): that is the better answer.
+            # reject the call (E0377, E0380 for a task): that is the
+            # better answer.
             if [ "${flag}" = "--borrow-check=strict" ] &&
-               grep -qE 'error\[E0377\]' "${work}/${name}.log"; then
+               grep -qE 'error\[E03(77|80)\]' "${work}/${name}.log"; then
                 rejected=$((rejected + 1))
                 continue
             fi
@@ -66,7 +67,7 @@ for f in "${dir}"/stopped_*.iron; do
     done
     stopped=$((stopped + 1))
 done
-[ "${stopped}" -ge 14 ] || fail "only ${stopped} stopped fixtures found"
+[ "${stopped}" -ge 21 ] || fail "only ${stopped} stopped fixtures found"
 
 kept=0
 for f in "${dir}"/kept_*.iron; do
@@ -106,6 +107,6 @@ for fn in $(grep -oE 'func pinned_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     grep -q 'iron_opt_unpin(' <<< "${b}" || { echo "${b}"; fail "${fn} does not end the pin"; }
     pinned=$((pinned + 1))
 done
-[ "${quiet}" -ge 6 ] && [ "${pinned}" -ge 3 ] || fail "cost.iron: ${quiet} quiet and ${pinned} pinned functions"
+[ "${quiet}" -ge 7 ] && [ "${pinned}" -ge 4 ] || fail "cost.iron: ${quiet} quiet and ${pinned} pinned functions"
 
 echo "bounded_pin_memcheck OK (${stopped} stopped, ${rejected} of them rejected with the checker on, ${kept} kept, ${quiet} quiet, ${pinned} pinned)"
