@@ -4239,20 +4239,26 @@ inline, so nothing moves when it changes, and a method that changes its
 receiver, a `var` parameter and a `*T` or `?*T` parameter are given the
 address of the element where it lies (`v[i].fill(q)`, `bump(v[i])`,
 `show(v[i])`, and the same for a place inside the element). The element
-has to stay in the vector for as long as the call runs. Code the call
-runs may reach the vector under another name; when it leaves the vector
-with no element at that index (`pop()`, `remove(i)`, `clear()`, a shorter
-vector assigned to it, or the object, the optional or the outer vector it
-lies in replaced by one whose vector is shorter), the program stops with
-`an element left its bounded vector while a call that uses it is running`:
-the call would go on with the bytes of no element. A later argument of
-the same call that does it stops the program when the call is made
-(`index out of bounds`). A change that leaves an element at that index
-does not stop, and the call sees the value that is there: an element
-before it removed or inserted, the vector reversed, the element assigned,
-a vector at least as long assigned. With the borrow checker on, a change
-of the vector the checker can see under the call is `E0377` (section
-6.9.7).
+has to stay in its slot from the moment the operand is evaluated until
+the call returns, whether the call names the vector itself or reaches it
+through a view of the list around it (`w[1].bv[0]`). Code the call runs,
+a later argument of the call, or a task the call starts may reach the
+vector under another name. When it takes the element out (`pop()`,
+`remove(i)`, `clear()`), or leaves the vector with no element at that
+index (a shorter vector assigned to it, or the object, the optional or the
+outer vector it lies in replaced by one whose vector is shorter), the
+program stops with `an element left its bounded vector while a call that
+uses it is running`. When it removes an element before this one, or
+inserts one before it or at its index, the slot goes to another element,
+and the program stops with `an element moved in its bounded vector while a
+call that uses it is running`: the call would go on with an element it was
+not given. The same holds for the outer vector when the vector lies in an
+element of another one. A change behind the element does not stop, and
+neither does one that leaves the vector's elements in their slots or
+reverses them: the element assigned, the vector reversed, a vector at
+least as long assigned. The call then sees the value that is in the slot.
+With the borrow checker on, a change of the vector the checker can see
+under the call is `E0377` (section 6.9.7).
 <!-- /unreleased -->
 
 <!-- unreleased -->

@@ -4585,6 +4585,10 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
                                     "IRON_PAYLOAD_REPLACED(&_bv->data[_bv->len - 1]);\n", elem_c);
             emit_indent(sb, ind + 1);
         }
+        /* A call that is using the element where it is stops the program
+         * (#2483, #3000). */
+        iron_strbuf_appendf(sb, "IRON_BVEC_SHIFT_CHECK(_bv, _bv->len - 1, 1);\n");
+        emit_indent(sb, ind + 1);
         /* The slot holds no element from here on: the pointers made to
          * it, or into it, end (#2848). */
         iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_LEFT(&_bv->data[_bv->len - 1], sizeof(%s));\n", elem_c);
@@ -4605,6 +4609,8 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
             iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(_bv, sizeof(*_bv)); IRON_PAYLOAD_REPLACED(_bv);\n");
             emit_indent(sb, ind + 1);
         }
+        iron_strbuf_appendf(sb, "IRON_BVEC_SHIFT_CHECK(_bv, 0, _bv->len);\n");
+        emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_LEFT(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
         emit_indent(sb, ind + 1);
         if (bvec_needs_glue(ctx, bt, false)) {
@@ -4648,6 +4654,11 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
             iron_strbuf_appendf(sb, "%s(&_bv->data[_bi], sizeof(%s), "
                                     "\"remove\");\n", lent_check, elem_c);
         }
+        /* The element leaves and the ones behind it move down: a call
+         * that is using one of them where it is would go on with another
+         * element, so it stops the program (#3000). */
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "IRON_BVEC_SHIFT_CHECK(_bv, _bi, 1);\n");
         emit_indent(sb, ind + 1);
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb, " = _bv->data[_bi];\n");
@@ -4693,6 +4704,9 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
                                     "iron_payload_replaced(&_bv->data[_bi], "
                                     "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c, elem_c);
         }
+        /* (As for `remove`: the elements from the index on move up.) */
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "IRON_BVEC_SHIFT_CHECK(_bv, _bi, 0);\n");
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb,
             "iron_mem_move(&_bv->data[_bi + 1], &_bv->data[_bi], "
@@ -9657,6 +9671,41 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * pin is on the registry of them (#1562). */
                     iron_strbuf_appendf(sb, ").%s);\n", emit_type_is_split_list(lt) ? "_tracked" : "items");
                 }
+                break;
+            }
+            if (gname && instr->call.arg_count == 2 && strcmp(gname, "$hold_elem") == 0) {
+                /* An element of a bounded vector given by address, held
+                 * while the later operands run (#3000, hir_to_lir.c,
+                 * hold_address_place): the pin the call itself takes
+                 * ("Optional pins" below), by the address of the length,
+                 * which the end of the hold is given back. */
+                IronLIR_ValueId ov = instr->call.args[0];
+                bool place = emit_vid_is_storage_path(fn, ov);
+                emit_indent(sb, ind);
+                if (!(ctx->phi_hoisted && hmgeti(ctx->phi_hoisted, instr->id) >= 0))
+                    iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
+                iron_strbuf_appendf(sb, "%s = ", emit_vname(instr->id));
+                if (!place) {
+                    iron_strbuf_appendf(sb, "NULL;\n");
+                    break;
+                }
+                iron_strbuf_appendf(sb, "(void *)&(*");
+                ctx->place_addr_checked++;
+                emit_receiver_addr(sb, fn, ctx, ov, ctx->current_block_id);
+                ctx->place_addr_checked--;
+                iron_strbuf_appendf(sb, ").len;\n");
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_bvec_pin(%s, iron_bounds_idx(", emit_vname(instr->id));
+                emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ", (int64_t)*(const uint32_t *)%s, IRON_SITE));\n",
+                                    emit_vname(instr->id));
+                break;
+            }
+            if (gname && instr->call.arg_count == 1 && strcmp(gname, "$hold_elem_end") == 0) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_opt_unpin(");
+                emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ");\n");
                 break;
             }
             if (gname && (strcmp(gname, "$lent_pin") == 0 || strcmp(gname, "$lent_unpin") == 0 ||

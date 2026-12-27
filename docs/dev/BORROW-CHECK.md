@@ -4629,7 +4629,9 @@ flag is for the value of an optional, so the element takes the pin of
   body that #2336 lists. The check names the newest entry that is gone:
   of an element and the optional its vector lies in, both gone with one
   write, the optional.
-- **A later operand.** The receiver and a `var` argument are addressed
+- **A later operand.** The element is pinned from where the operand is
+  written until the later ones have run (#3000, below). Where that hold
+  is left out, the receiver and a `var` argument are addressed
   where the call is written out, after every operand has run, with the
   check of the index: an operand that shortened the vector stops there
   (`index out of bounds`). A pointer argument is made where the argument
@@ -4638,35 +4640,64 @@ flag is for the value of an optional, so the element takes the pin of
   pinned), which gives the pointer argument the stop of the other two. A
   call with such an argument is not inlined (`inline_loses_bounded_pin`):
   with the body in the caller there is no call to check or pin at
-  (`bounded_pin/stopped_index_number_inlined` read the bytes of no
+  (`bounded_pin/stopped_later_number_inlined` read the bytes of no
   element).
 
-What stops and what goes on is decided by the slot alone: the program
-stops if and only if the vector has no element at the pinned index while
-the call runs. `remove` and `insert` before the element, `reverse()`, a
-vector at least as long assigned, the element assigned: the slot holds
-an element, the callee reads the value now there, and nothing it reads
-was released (the same answer as for a place that is not optional under
-#2336). No program that ran without reading the bytes of no element is
-stopped.
+**The element has to keep its slot (#3000).** #2483 stopped a program only
+where the slot was left with no element. `remove(j)` and `insert(j, v)`
+at or before the element leave one there, another one: nothing was
+released, and the callee read and wrote an element its caller had not
+named, without a message. The owner's decision of 2026-12-26 is that this
+stops too. So the four operations that take an element out or shift the
+ones behind it ask first (`IRON_BVEC_SHIFT_CHECK(bv, index, gone)`, written
+by `emit_bvec_method`; `iron_bvec_shift_hits`): is an element from `index` on
+pinned, by the address of the vector's length, or is anything pinned that
+lies in the bytes of one (a vector or an optional the element holds by
+value moves with it)? The first `gone` of them leave the vector, the
+others move, which is the difference between the two messages. Nothing in
+the walk of the operand changed, so a view of the list around the vector,
+which that walk already goes through, is held to the same.
+
+- **A later operand** ran before the pin of the call was taken, and the
+  second check of the index saw only a vector that had become too short.
+  `hold_address_place` (`hir_to_lir.c`), which pins the lists on the way
+  of an operand given by address while the later operands run, now pins
+  the element of each bounded vector on the way as well:
+  `$hold_elem(vector, index)` yields a token (the address of the length)
+  that `$hold_elem_end` is given before the call. `prune_iter_pins`
+  removes the pair where nothing in between may shorten a vector.
+- **A task.** The pins are those of a thread, and what a task did to the
+  vector was looked at after an `await`, by the length. A thread that
+  starts work on another one while it has elements pinned enters them in
+  a table all threads read (`iron_elem_pins_share`: every way a task or a
+  turn of a parallel loop is started), and the entry goes when the call
+  lets go. The entry of the thread is marked in the low bit of its
+  address, so the inline `iron_opt_unpin` takes the slow way for it
+  and pays nothing otherwise. A task started before the call was given the
+  element is not told of it.
+
+`reverse()`, `sort`, the element assigned and a vector at least as long
+assigned go on as before: the slot holds an element, the callee reads the
+value now there, and nothing it reads was released.
 
 Tests: `tests/integration/bounded_pin_matrix.py`
 (`test_bounded_pin_matrix`): where the vector is (a global, a field of a
-global, a field of `self`, of an element of a list, of an element of
-another bounded vector, of the value of an optional field), how the
+global, a field of `self`, of an element of a list, also named through a
+view of the list, of an element of another bounded vector, of the value of an optional field), how the
 element is given (receiver, `var`, a part as the receiver, `*T`, `?*T`,
 a pointer or a receiver with a later argument that makes the change),
-21 changes and two kinds of element: 1,516 programs, 550 that must stop
-after "before" and 966 that must print what the script computes, under
-valgrind. Main's compiler stops 66 of the 550 (the later argument of a
-receiver, and the optional left null); every one of the 966 prints the
-same with main's compiler. `bounded_pin_memcheck.sh`
-(`test_bounded_pin_memcheck`): `bounded_pin/stopped_*` (13 programs: the
-three of the issue, a String and a number as the element, a lambda over
+27 changes and two kinds of element: 2,002 programs, 984 that must stop
+after "before" and 1,018 that must print what the script computes, under
+valgrind. The compiler before #3000 (83b100ff) does not stop 590 of the
+984; every one of the 1,018 prints the same with it. `bounded_pin_memcheck.sh`
+(`test_bounded_pin_memcheck`): `bounded_pin/stopped_*` (22 programs: the
+three of #2483, a String and a number as the element, a lambda over
 a local vector, a function value, a `drop` block run by `clear()` of a
-list in the element, an array of vectors, an inlined callee), in the
-default build, the release build and with `--borrow-check=strict` (11
-are `E0377` there); `kept_values` (36 calls that go on, a call under a
+list in the element, an array of vectors, an inlined callee, and for #3000 the vector by its
+name and through a view of the list around it, an outer vector, numbers,
+a later argument, a task), in the
+default build, the release build and with `--borrow-check=strict` (where the
+checker sees the change it is `E0377`, or `E0380` for a task); `kept_values` (36 calls that go on, a call under a
 call, an early return, 80 calls deep, 200 calls and then the vector
 emptied: every pin was let go); `cost.iron` (`quiet_*`: a callee that
 writes numbers, a push to a list of plain values in the element, a
@@ -4675,9 +4706,10 @@ local, a pointer argument of a callee that reads; `pinned_*`).
 Not covered, each the same before the fix: what #2336 lists (an `init`
 called by name, a write through an unchecked pointer); the value of an
 optional given to a pointer parameter (#2806: a pointer argument pins the
-vectors on its way and not the optionals); a task that shortens a vector a call of another
-task is using is seen by the task that pinned after an `await` or a
-`parallel` loop, as for an optional (`borrow_accept/thread_bounded_pins`:
+vectors on its way and not the optionals); a task that was started before the call
+was given the element, or that writes a shorter vector over the vector, is
+seen by the task that pinned after an `await` or a `parallel` loop, by the
+length, as for an optional (`borrow_accept/thread_bounded_pins`:
 two tasks that each pin elements of a vector of their own, no report
 under ThreadSanitizer).
 
@@ -4688,7 +4720,7 @@ argument that popped the outer vector left the method writing a slot
 that held no vector, and what it pushed was never released. The address
 is made with the check now (`place_addr_checked`), as the address of a
 receiver of any other method is
-(`bounded_pin/stopped_index_inner_vector_push`).
+(`bounded_pin/stopped_later_inner_vector_push`).
 
 **An address in the implementor of a narrowed interface value (#2849).**
 A place of interface type keeps its implementor in its own bytes (the

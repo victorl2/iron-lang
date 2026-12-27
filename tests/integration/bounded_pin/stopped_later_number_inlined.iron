@@ -1,5 +1,5 @@
 -- #2483: a callee small enough to be written into its caller: the call is
--- kept, so that the index is checked again after the later argument ran.
+-- kept, so that the element is held while the later argument runs.
 object P { var a: Int  var b: Int  init(a: Int) { self.a = a  self.b = a } }
 var ps: [P; <=4] = [P(1), P(2), P(3)]
 func sum(p: *P, n: Int) -> Int { return p.a + p.b }

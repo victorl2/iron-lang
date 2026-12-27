@@ -600,6 +600,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             if (in->call.func_decl) return true;
             if (strcmp(name, "$iter_pin") == 0 || strcmp(name, "$iter_unpin") == 0 ||
                 strcmp(name, "$hold_pin") == 0 || strcmp(name, "$hold_unpin") == 0 ||
+                strcmp(name, "$hold_elem") == 0 || strcmp(name, "$hold_elem_end") == 0 ||
                 strcmp(name, "$cell_new") == 0 || strncmp(name, "$is:", 4) == 0)
                 return false;
             /* Keeping what a lent value owns, and letting it go (#2027).

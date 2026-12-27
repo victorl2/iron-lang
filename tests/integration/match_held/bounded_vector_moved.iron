@@ -1,12 +1,10 @@
 -- #2045: the matched element of a bounded vector, and the element a `for`
 -- loop over one is reading in an arm, moved inside the vector by a
 -- function value (`remove`, `insert`) and then assigned where it went. The
--- hold goes with the element, so the arm's value is parked. An arm that
--- views a `var` parameter given the element goes on reading the value it
--- matched, at its new address, replaced there or not. Built by main's
--- compiler (0d7e660f) the first six arms read freed memory and the views
--- read the element that took the place (as a `Circle` when it is a
--- `Square`).
+-- hold goes with the element, so the arm's value is parked. Built by main's
+-- compiler (0d7e660f) the six arms read freed memory. (An element given to
+-- a `var` parameter that is moved stops the program since #3000:
+-- bounded_moved_sweep.py, the reader `view`.)
 enum Bag {
     Items([Int]),
     None
@@ -52,17 +50,6 @@ func removed_shapes() {
 func inserted_shapes() {
     sv.insert(1, Square(7, 7, 7))
     sv[2] = Square(2, 4096, 4096)
-}
-func shifted_down() { sv.remove(0) }
-func shifted_up() { sv.insert(0, Square(7, 7, 7)) }
-func look(var a: Shape, f: func() -> Void) {
-    match a {
-        Circle(c) -> {
-            f()
-            println("look circle {c.marks.sum()} {c.r}")
-        }
-        Square(q) -> println("look square {q.s}")
-    }
 }
 func run(f: func() -> Void) {
     match bv[1] {
@@ -110,16 +97,4 @@ func main() {
     each_shape(removed_shapes)
     refill()
     each_shape(inserted_shapes)
-    refill()
-    look(sv[1], removed_shapes)
-    println("now {sv[0].area()} {sv[1].area()}")
-    refill()
-    look(sv[1], inserted_shapes)
-    println("now {sv[0].area()} {sv[1].area()} {sv[2].area()} {sv[3].area()}")
-    refill()
-    look(sv[1], shifted_down)
-    println("now {sv[0].area()} {sv[1].area()}")
-    refill()
-    look(sv[1], shifted_up)
-    println("now {sv[0].area()} {sv[1].area()} {sv[2].area()} {sv[3].area()}")
 }

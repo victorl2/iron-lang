@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""An element that leaves its bounded vector under a call that uses it where
-it is (#2483): every combination of where the vector is, how the call is
+"""An element that leaves its bounded vector, or moves in it, under a call
+that uses it where it is (#2483, #3000): every combination of where the vector is, how the call is
 given the element, what is done to the vector while the call is on its way
 and what the element owns.
 
 A method that changes its receiver, a `var` parameter and a pointer
 parameter are given the address of the element, which lies in the vector.
 The vector starts with three elements and the call is given the second.
-The program must stop if and only if the vector is left with fewer than two
-elements while the call still runs (iron_runtime.h, iron_bvec_pin), and
-must print what this script computes otherwise: the call reads the value
-that is in the second slot when it reads.
+The program must stop if and only if, while the call still runs or its
+later arguments do, an operation takes the second element out, gives its
+slot to another one (`remove(0)`, `insert(0, v)`), or leaves the vector with
+fewer than two elements (iron_runtime.h, iron_bvec_pin), and must print what
+this script computes otherwise: the call reads the value that is in the
+second slot when it reads.
 
   place   global    a global vector
           field     a field of a global object
           selffield a field of `self`; the object is a global
           elem      a field of an object that is an element of a list
+          viewed    the same, named through a view of the list (#3000)
           nested    a field of an element of another bounded vector
           optional  a field of the value of an optional field of `self`
   use     recv      the receiver of a method that changes it
@@ -24,16 +27,12 @@ that is in the second slot when it reads.
           ptr       an argument of a `*T` parameter
           optptr    an argument of a `?*T` parameter
           later     an argument of a `*T` parameter; a later argument of
-                    the same call makes the change (the stop is the check
-                    of the index, made again at the call)
+                    the same call makes the change
           recvlater the receiver; an argument of the call makes the change
-                    (the same stop)
   change  pop2      pop() twice                                      stops
           clear     clear()                                          stops
           remove2   remove(0) twice                                  stops
           poppush   pop() twice, then push                           stops
-                    (runs for `later` and `recvlater`: the element
-                    pushed is in the slot when the call is made)
           empty     the vector is assigned []                        stops
           short     the vector is assigned one element               stops
           whole     what the vector lies in is replaced by a value
@@ -42,10 +41,16 @@ that is in the second slot when it reads.
           null      the optional is set to null (place optional)     stops,
                     with the panic of an optional left null (#2336; a
                     pointer argument pins the element alone)
+          removeit  remove(1): the third element takes the slot      stops
+          before    remove(0): the same                              stops
+          insert    insert(0, v): the first element takes the slot   stops
+          insertat  insert(1, v): the new element takes the slot     stops
+          outerbefore  an element before it leaves the outer vector
+                    (place nested)                                   stops
+          outerinsert  one is inserted before it there (the same)    stops
           pop1      pop() once                                       runs
-          removeit  remove(1): the third element takes the slot      runs
-          before    remove(0): the same                              runs
-          insert    insert(0, v): the first element takes the slot   runs
+          removeaft remove(2): an element after it                   runs
+          insertaft insert(2, v): the same                           runs
           reverse   reverse(): the second of three stays             runs
           long      the vector is assigned two elements              runs
           wholelong what the vector lies in is replaced by a value
@@ -79,17 +84,20 @@ import tempfile
 
 MESSAGE = 'an element left its bounded vector while a call that uses it is running'
 NULL_MESSAGE = 'a value was set to null while a call that changes it is running'
-INDEX_MESSAGE = 'index out of bounds'
-PLACES = ('global', 'field', 'selffield', 'elem', 'nested', 'optional')
+MOVED_MESSAGE = 'an element moved in its bounded vector while a call that uses it is running'
+PLACES = ('global', 'field', 'selffield', 'elem', 'viewed', 'nested', 'optional')
 USES = ('recv', 'vararg', 'part', 'ptr', 'optptr', 'later', 'recvlater')
-STOPS = ('pop2', 'clear', 'remove2', 'poppush', 'empty', 'short', 'whole', 'outer', 'null')
-RUNS = ('pop1', 'removeit', 'before', 'insert', 'reverse', 'long', 'wholelong', 'value', 'valueset',
+STOPS = ('pop2', 'clear', 'remove2', 'poppush', 'empty', 'short', 'whole', 'outer', 'null',
+         'removeit', 'before', 'insert', 'insertat', 'outerbefore', 'outerinsert')
+# The stops where the element is still in its vector, in another slot.
+MOVED = ('remove2', 'before', 'insert', 'insertat', 'outerbefore', 'outerinsert')
+RUNS = ('pop1', 'removeaft', 'insertaft', 'reverse', 'long', 'wholelong', 'value', 'valueset',
         'push', 'other', 'none', 'after')
 CHANGES = STOPS + RUNS
 KINDS = ('plain', 'owning')
 TEXT = 'name number long enough for the heap: '
 # The number of the element in the second slot once the change is made.
-SLOT = {'pop1': 4, 'removeit': 5, 'before': 5, 'insert': 3, 'reverse': 4, 'long': 8, 'wholelong': 8,
+SLOT = {'pop1': 4, 'removeaft': 4, 'insertaft': 4, 'reverse': 4, 'long': 8, 'wholelong': 8,
         'value': 10, 'valueset': 10, 'push': 4, 'other': 4, 'none': 4, 'after': 4}
 
 
@@ -98,12 +106,14 @@ def program(place, use, change, kind):
     with. None for a combination that cannot be written."""
     if change in ('whole', 'wholelong') and place == 'global':
         return None                     # the vector lies in nothing
-    if change == 'outer' and place != 'nested':
+    if change in ('outer', 'outerbefore', 'outerinsert') and place != 'nested':
         return None
     if change == 'null' and place != 'optional':
         return None
     if place == 'optional' and use in ('later', 'recvlater'):
         return None                     # E0377 in every build: the later operand may replace the field
+    if place == 'viewed' and use not in ('ptr', 'optptr', 'later'):
+        return None                     # a method that changes it, a `var`: not through a readonly view
     own = kind == 'owning'
     later = use in ('later', 'recvlater')
     out = []
@@ -190,6 +200,8 @@ def program(place, use, change, kind):
                 'empty': 'val fresh: [Part; <=4] = []',
                 'short': 'val fresh: [Part; <=4] = [Part(7)]',
                 'insert': 'val fresh = Part(9)',
+                'insertat': 'val fresh = Part(9)',
+                'insertaft': 'val fresh = Part(9)',
                 'long': 'val fresh: [Part; <=4] = [Part(7), Part(8)]',
                 'value': 'val fresh = Part(10)',
                 'valueset': 'val fresh = Part(10)',
@@ -206,7 +218,10 @@ def program(place, use, change, kind):
                 'pop1': [f'{v}.pop()'],
                 'removeit': [f'{v}.remove(1)'],
                 'before': [f'{v}.remove(0)'],
+                'removeaft': [f'{v}.remove(2)'],
                 'insert': [f'{v}.insert(0, fresh.copy())'],
+                'insertat': [f'{v}.insert(1, fresh.copy())'],
+                'insertaft': [f'{v}.insert(2, fresh.copy())'],
                 'reverse': [f'{v}.reverse()'],
                 'long': [f'{v} = fresh'],
                 'value': [f'{v}[1] = fresh.copy()'],
@@ -245,7 +260,7 @@ def program(place, use, change, kind):
             # `self`: the test of an optional field does not hold up to a
             # call in the statement that uses it
             w('    func apply() {')
-            if change not in ('whole', 'wholelong', 'null', 'outer'):
+            if change not in ('whole', 'wholelong', 'null'):
                 if fresh():
                     w(f'        {fresh()}')
                 for s in steps('self.v', 'self.w'):
@@ -283,7 +298,7 @@ def program(place, use, change, kind):
                 w('        self.i = Inner(2)')
         elif change == 'null':
             w('        self.i = null')
-        elif change != 'outer':
+        elif change not in ('outer', 'outerbefore', 'outerinsert'):
             if inner:
                 w('        if self.i != null { self.i.apply() }')
             else:
@@ -301,13 +316,15 @@ def program(place, use, change, kind):
         w('}')
         replaced = change in ('whole', 'wholelong') and not inner
         k = 0 if change == 'whole' else 2
-        if place == 'elem':
+        if place in ('elem', 'viewed'):
             w('var ds: [Desk] = [Desk(1), Desk(1)]')
             w('func change() {')
             w(f'    ds[0] = Desk({k})' if replaced else '    ds[0].set()')
             w('}')
             w('func run() -> Int {')
-            w(f'    return {call("ds[0].v")}' if not inner else '    return ds[0].run()')
+            if place == 'viewed':
+                w('    val seen = ds.view()')
+            w(f'    return {call("seen[0].v" if place == "viewed" else "ds[0].v")}')
             w('}')
             run, after = 'run()', 'ds[0].empty()'
         elif place == 'nested':
@@ -315,6 +332,10 @@ def program(place, use, change, kind):
             w('func change() {')
             if change == 'outer':
                 w('    gs.pop()')
+            elif change == 'outerbefore':
+                w('    gs.remove(0)')
+            elif change == 'outerinsert':
+                w('    gs.insert(0, Desk(1))')
             else:
                 w(f'    gs[1] = Desk({k})' if replaced else '    gs[1].set()')
             w('}')
@@ -343,13 +364,9 @@ def program(place, use, change, kind):
     w('}')
 
     src = '\n'.join(out) + '\n'
-    if change == 'poppush' and later:
-        # the vector has two elements again when the call is made
-        n = 6
-    elif change in STOPS:
-        if later:
-            # the address is made, or its index checked again, at the call
-            return src, None, INDEX_MESSAGE
+    if change in STOPS:
+        if change in MOVED:
+            return src, None, MOVED_MESSAGE
         # (a pointer argument does not pin the optional, #2806: the pin of
         # the element is what stops the program)
         return src, None, NULL_MESSAGE if change == 'null' and use not in ('ptr', 'optptr') else MESSAGE

@@ -149,9 +149,10 @@ call (#2483) keeps the element for as long as the call runs. Measured on
 A pointer argument made for the call of a callee that may keep it takes
 its generation again where the call is written out, after every operand
 has run (`_bpg<call>_<argument>`), beside the second check of its index:
-a later operand that popped the element and pushed another leaves the
-callee with the element now in the slot (#2483, `later` with `poppush`),
-and with that element's generation.
+a later operand that assigned another vector leaves the callee with the
+element now in the slot (#2483), and with that element's generation. (One
+that popped the element and pushed another stops the program since #3000:
+the element is pinned while the later operands run.)
 
 A pointer made before a call and kept (`val q: *T = v[i]`, then
 `show(q)`) is not a place of that call (`iron_lir_addr_made_for_call`:
@@ -344,10 +345,15 @@ that proof does. The pointer layout does not change either way.
   address (the same operands, and an argument of a `*T` or `?*T`
   parameter; #2483), is pinned in the same table by the address of the
   vector's length and its index (`iron_bvec_pin`), unless the callee
-  shortens no vector. The same check follows `pop()`, `remove(i)` and
+  shortens no vector, and while the later operands of the call run
+  (`$hold_elem`, #3000). The same check follows `pop()`, `remove(i)` and
   `clear()` of a bounded vector and every store of a value that holds
   one: a length at or below a pinned index stops the program; an element
-  given another value goes on. The index of a pointer argument is checked
+  given another value goes on. `pop()`, `remove(j)`, `clear()` and
+  `insert(j, v)` ask before they move anything whether an element from `j`
+  on is pinned, and stop the program if one is (`IRON_BVEC_SHIFT_CHECK`,
+  #3000), also when a task that was started under the pin makes the
+  change. The index of a pointer argument is checked
   again when the call is made, and such a call is not inlined. A pointer
   made before the call and kept is not pinned: it has the generation of
   its element (I3, #2848).

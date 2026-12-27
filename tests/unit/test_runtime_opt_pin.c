@@ -7,7 +7,10 @@
  * optional when its flag is clear; the check names the newest entry that
  * is gone; a pin is let go by its address, the newest entry with that
  * address first, also when it is not the last one; a nest of calls deeper
- * than the entries kept in place moves on to the heap and comes back. */
+ * than the entries kept in place moves on to the heap and comes back. An
+ * operation that takes elements out of a vector or shifts them finds the
+ * pins of exactly the elements that leave their slot, also from another
+ * thread once the pins were shared (#3000). */
 #include "unity.h"
 #include "runtime/iron_runtime.h"
 
@@ -146,8 +149,98 @@ void test_a_deep_nest_moves_to_the_heap_and_back(void) {
     TEST_ASSERT_EQUAL_UINT32(0, iron_opt_pin_count);
 }
 
+static bool shift(const Vec *v, int64_t index, int64_t gone) {
+    return iron_bvec_shift_hits(&v->len, v->data, sizeof(v->data[0]), index, gone);
+}
+
+void test_a_shift_finds_the_elements_that_leave_their_slot(void) {
+    Vec v = { 3, { 1, 2, 3, 0 } };
+    Vec w = { 3, { 1, 2, 3, 0 } };
+    TEST_ASSERT_FALSE(shift(&v, 0, 1));          /* nothing is pinned */
+    iron_bvec_pin(&v.len, 1);
+    TEST_ASSERT_TRUE(shift(&v, 0, 1));           /* remove(0) */
+    TEST_ASSERT_TRUE(iron_opt_pinned_was_moved());
+    TEST_ASSERT_TRUE(shift(&v, 1, 1));           /* remove(1) */
+    TEST_ASSERT_TRUE(iron_opt_pinned_was_element());
+    TEST_ASSERT_FALSE(iron_opt_pinned_was_moved());
+    TEST_ASSERT_FALSE(shift(&v, 2, 1));          /* remove(2), pop() */
+    TEST_ASSERT_TRUE(shift(&v, 1, 0));           /* insert(1, x) */
+    TEST_ASSERT_TRUE(iron_opt_pinned_was_moved());
+    TEST_ASSERT_FALSE(shift(&v, 2, 0));          /* insert(2, x) */
+    TEST_ASSERT_TRUE(shift(&v, 0, 3));           /* clear() */
+    TEST_ASSERT_FALSE(iron_opt_pinned_was_moved());
+    TEST_ASSERT_FALSE(shift(&w, 0, 1));          /* another vector */
+    iron_opt_unpin(&v.len);
+    TEST_ASSERT_FALSE(shift(&v, 0, 1));
+}
+
+void test_a_shift_finds_what_lies_in_an_element(void) {
+    static struct { uint32_t len; struct { Opt o; Vec v; } data[3]; } out;
+    out.len = 2;
+    for (int i = 0; i < 3; i++) out.data[i].v.len = 2;
+    out.data[1].o.has_value = true;
+    size_t size = sizeof(out.data[0]);
+    iron_bvec_pin(&out.data[1].v.len, 0);
+    TEST_ASSERT_TRUE(iron_bvec_shift_hits(&out.len, out.data, size, 0, 1));
+    TEST_ASSERT_TRUE(iron_opt_pinned_was_moved());
+    TEST_ASSERT_TRUE(iron_bvec_shift_hits(&out.len, out.data, size, 1, 1));
+    TEST_ASSERT_FALSE(iron_opt_pinned_was_moved());
+    iron_opt_unpin(&out.data[1].v.len);
+    iron_opt_pin(&out.data[1].o.has_value);
+    TEST_ASSERT_TRUE(iron_bvec_shift_hits(&out.len, out.data, size, 0, 0));
+    iron_opt_unpin(&out.data[1].o.has_value);
+    iron_bvec_pin(&out.data[0].v.len, 0);        /* before what moves */
+    TEST_ASSERT_FALSE(iron_bvec_shift_hits(&out.len, out.data, size, 1, 1));
+    iron_opt_unpin(&out.data[0].v.len);
+    iron_bvec_pin(&out.data[2].v.len, 0);        /* in no element of the vector */
+    TEST_ASSERT_FALSE(iron_bvec_shift_hits(&out.len, out.data, size, 0, 1));
+    iron_opt_unpin(&out.data[2].v.len);
+}
+
+static bool s_hit;
+static void shift_elsewhere(void *arg) { s_hit = shift(arg, 0, 1); }
+
+static bool seen_by_another_thread(Vec *v) {
+    uint32_t before = atomic_load(&iron_shared_elem_count);
+    Iron_Handle *h = Iron_handle_create(shift_elsewhere, v, "shift");
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(before, atomic_load(&iron_shared_elem_count));
+    Iron_handle_wait(h);
+    Iron_handle_destroy(h);
+    return s_hit;
+}
+
+void test_shared_pins_are_seen_by_other_threads_until_they_end(void) {
+    enum { MANY = 40 };
+    static Vec vs[MANY];
+    for (int i = 0; i < MANY; i++) {
+        vs[i].len = 3;
+        iron_bvec_pin(&vs[i].len, 1);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0, atomic_load(&iron_shared_elem_count));
+    TEST_ASSERT_TRUE(seen_by_another_thread(&vs[0]));   /* starting the task shares them */
+    TEST_ASSERT_EQUAL_UINT32(MANY, atomic_load(&iron_shared_elem_count));
+    iron_elem_pins_share();                      /* shared already: no second entry */
+    TEST_ASSERT_EQUAL_UINT32(MANY, atomic_load(&iron_shared_elem_count));
+    TEST_ASSERT_TRUE(seen_by_another_thread(&vs[0]));
+    TEST_ASSERT_TRUE(seen_by_another_thread(&vs[MANY - 1]));
+    TEST_ASSERT_TRUE(shift(&vs[5], 0, 1));       /* and by this one */
+    vs[7].len = 1;                               /* the check by the length reads it too */
+    TEST_ASSERT_TRUE(iron_opt_pinned_null());
+    vs[7].len = 3;
+    TEST_ASSERT_FALSE(iron_opt_pinned_null());
+    for (int i = MANY - 1; i >= 0; i--) {
+        iron_opt_unpin(&vs[i].len);
+        TEST_ASSERT_EQUAL_UINT32((uint32_t)i, iron_opt_pin_count);
+        TEST_ASSERT_EQUAL_UINT32((uint32_t)i, atomic_load(&iron_shared_elem_count));
+    }
+    TEST_ASSERT_FALSE(seen_by_another_thread(&vs[0]));
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_a_shift_finds_the_elements_that_leave_their_slot);
+    RUN_TEST(test_a_shift_finds_what_lies_in_an_element);
+    RUN_TEST(test_shared_pins_are_seen_by_other_threads_until_they_end);
     RUN_TEST(test_element_is_gone_when_the_length_reaches_its_index);
     RUN_TEST(test_first_element_and_last_element);
     RUN_TEST(test_the_newest_entry_that_is_gone_is_named);

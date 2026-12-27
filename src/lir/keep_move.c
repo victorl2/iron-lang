@@ -445,6 +445,7 @@ static bool km_copied_in_place(const IronLIR_Func *fn, const IronLIR_Block *blk,
 static bool km_pin_glue(const char *n) {
     return strcmp(n, "$iter_pin") == 0 || strcmp(n, "$iter_unpin") == 0 ||
            strcmp(n, "$hold_pin") == 0 || strcmp(n, "$hold_unpin") == 0 ||
+           strcmp(n, "$hold_elem") == 0 || strcmp(n, "$hold_elem_end") == 0 ||
            strcmp(n, "$match_hold") == 0 || strcmp(n, "$match_unhold") == 0;
 }
 
