@@ -88,6 +88,15 @@ typedef struct Iron_ViewLive {
      * once for each list a `var` view that is assigned may be a view of
      * (#2427). */
     void (*named)(void *ctx, Iron_Node *at, Iron_Node *origin, bool part);
+    /* (may be NULL) Is the argument `operand` of the call `call` lent for a
+     * view the call hands out (a String, an array of fixed size or a
+     * bounded vector given to a function that returns a view)? The callee
+     * then takes its view of the caller's place, so the place is a view
+     * itself from where it is evaluated until the call returns: every later
+     * argument and the call are asked about it with `origin` the operand
+     * (#3081). `through`: the operand is an element reached through a view,
+     * and the values it may be are those of that view. */
+    bool (*lends)(void *ctx, Iron_Node *call, Iron_Node *operand, bool through);
 } Iron_ViewLive;
 
 void iron_view_live_forget(void **memo);
