@@ -17820,8 +17820,12 @@ element, and no view was live at the change. So the argument is a view of
 its own from where it is evaluated until the call returns
 (`Iron_ViewLive.lends`, `Hold.turned`), against elements that change places
 alone: every other change under it is reported by the rule of the operands
-(#2781). It is an error of every build, as that is: no pin stands for the
-place. An element that is lent and not returned as a view is #3153.
+(#2781). A call that leaves a view of the argument in a variable it was given
+(`setv(r, text)` with `dst = p.bytes()`) ends that: the variable goes on after
+the call, and the place is held for it as for any view (`Iron_ViewLive.left`).
+The hold for the call is an error of every build, as the rule of the operands
+is: no pin stands for the place. An element that is lent and not returned as
+a view is #3153.
 
 *Rejected and right to run,* as for an assignment: elements are not told
 apart (the middle of an odd number, an `insert` behind the element), and a
