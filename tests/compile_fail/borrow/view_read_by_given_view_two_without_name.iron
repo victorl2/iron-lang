@@ -1,0 +1,26 @@
+-- B3 (#3185): the same with two `var` views that are assigned, which have no one name.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i)] }
+}
+var g: [Row] = [Row(1)]
+var o: [Row] = [Row(2)]
+func two(a: ViewMut[Kid], m: ViewMut[Kid]) {
+    val b = a[0].label.bytes()
+    m[0].label = name(77)
+    println("{b[0]}")
+}
+func apply2(a: ViewMut[Kid], m: ViewMut[Kid], f: func(ViewMut[Kid], ViewMut[Kid]) -> Void) { f(a, m) }
+//iron:borrow
+func main() { var v = o[0].kids.view_mut()
+    var w = o[0].kids.view_mut()
+    if g.len() > 0 {
+        v = g[0].kids.view_mut()
+        w = g[0].kids.view_mut()
+    }
+    apply2(v, w, two) }

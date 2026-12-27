@@ -6721,6 +6721,15 @@ holds the view itself and the function it is given changes what lies
 behind its argument, and a function that gives another function a
 function by name and a handle (`func settle(b: shared Book) {
 apply(add_line, b) }`) changes what that function changes behind it.
+<!-- unreleased -->
+A view that is given to a function value is a view of the same list for the
+function behind it, whether that function reads it or writes through it.
+With `func apply(m: ViewMut[Item], f: func(ViewMut[Item]) -> Void) { f(m)
+}`, `apply(items.view_mut(), rename)` is `E0377` on every build when
+`rename(items.view_mut())` is: when `rename` assigns `m[0].name` and then
+reads a view of `items[0].name` that it took before. `reduce` with a
+writable view as its start value is held to the same.
+<!-- /unreleased -->
 A closure that calls a function parameter with a handle is read in the
 same way: with `func each(visit: func(func() -> Void) -> Void, change:
 func(shared Book) -> Void, b: shared Book) { visit(func() { change(b) })

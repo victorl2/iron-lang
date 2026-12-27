@@ -78,6 +78,10 @@
 #   borrow_accept/view_given_near_misses.iron   the same for a function
 #       value that is given a function (#2570): the function behind it may
 #       hold a view while it runs what it is given.
+#   borrow_accept/view_given_change_near_misses.iron   the same for a
+#       function that is given beside a view and writes through its view
+#       parameter while it holds a view of its own (#3185), whose breaks are
+#       compile_fail/borrow/view_read_by_given_view_*.
 #   borrow_accept/view_beside_near_misses.iron   the same for a function
 #       value that is given a `shared` handle beside a function (#2645): the
 #       function behind it may hold a view of what lies behind the handle.
@@ -316,6 +320,7 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_param_lent_calls_apart.iron" \
          "${TESTS}/integration/borrow_accept/view_param_lent_lambda_hands_view_on.iron" \
          "${TESTS}/integration/borrow_accept/view_given_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_given_change_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_beside_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_places_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_places_kept_near_misses.iron" \

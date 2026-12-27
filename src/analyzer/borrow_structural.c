@@ -7301,9 +7301,13 @@ static const Iron_Node *clash_root_argument(const Clash *k, const Iron_Node *cal
  * argument `k->gives - 1`. The clashes `fn` has for that parameter are
  * placed as if the view had been given to `fn` here: one that changes a
  * global is compared, or handed to the callers. (One that changes another
- * parameter of `fn`, or that waits for a function in turn, is not placed:
- * what `fn` is given for those only the callee knows.) True when a report
+ * parameter of `fn` is placed through the record of the arguments
+ * (value_fn_placed); one that waits for a function in turn is not placed:
+ * what `fn` is given for that only the callee knows.) True when a report
  * was made. */
+static bool change_under_view(const Effect *e, const Iron_Node *fn, const Hold *given,
+                              const Hold *held, Place *out);
+
 static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *fn,
                         const Clash *k, const Hold *h) {
     bool handed = c->collect;
@@ -7321,14 +7325,28 @@ static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *f
                 return true;
             continue;
         }
-        if (kf->runs || kf->hold.root != k->gives - 1 ||
-            (kf->change.root != ROOT_GLOBAL && kf->change.root != ROOT_BEHIND))
-            continue;
+        if (kf->runs) continue;
         Hold held;
-        if (!hold_under_view(kf, h, &held)) continue;
         Place place;
         bool table;
-        if (!change_lands(kf, call, fn, &held, &place, &table)) continue;
+        if (kf->hold.root == k->gives - 1) {
+            if ((kf->change.root != ROOT_GLOBAL && kf->change.root != ROOT_BEHIND) ||
+                !hold_under_view(kf, h, &held) ||
+                !change_lands(kf, call, fn, &held, &place, &table))
+                continue;
+        } else if (k->runs == 0 && kf->change.root == k->gives - 1) {
+            /* The other way round, `fn` holds a place it can name by itself
+             * and changes what is under the view it is given (#3185). Asked
+             * here for a list stage alone: a callee with a body leaves a
+             * record of what it calls `fn` with (value_fn_placed). */
+            if ((kf->hold.root != ROOT_GLOBAL && kf->hold.root != ROOT_BEHIND) ||
+                !clash_hold(kf, call, fn, &held) ||
+                !change_under_view(&kf->change, fn, h, &held, &place))
+                continue;
+            table = false;
+        } else {
+            continue;
+        }
         if (one_root(&place, &held)) {
             if (!effect_hits(&kf->change, &place, table, &held)) continue;
             if (c->collect) continue;
@@ -7788,7 +7806,12 @@ static const Iron_Type *stage_list(const Iron_Node *call, const Iron_Node *decl)
     if (call->kind != IRON_NODE_METHOD_CALL || !decl || decl->kind != IRON_NODE_METHOD_DECL)
         return NULL;
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
-    const Iron_Type *rt = mc->object ? reached(expr_type(mc->object)) : NULL;
+    /* (A list that is written there, `[1, 2].reduce(v, f)`, has its type on
+     * its own node: expr_type() is about places.) */
+    const Iron_Type *rt = !mc->object ? NULL
+                          : mc->object->kind == IRON_NODE_ARRAY_LIT
+                              ? ((const Iron_ExprNode *)mc->object)->resolved_type
+                              : reached(expr_type(mc->object));
     if (!rt || rt->kind != IRON_TYPE_ARRAY) return NULL;
     const Iron_Node *body = ((const Iron_MethodDecl *)decl)->body;
     if (body && (body->kind != IRON_NODE_BLOCK || ((const Iron_Block *)body)->stmt_count > 0))
@@ -12157,6 +12180,64 @@ static bool av_clash_hold(const Clash *k, int recv, const Av *av, int n, const A
     return true;
 }
 
+/* Where the change `e` of a function lands that it makes through a view
+ * parameter, when that parameter is the view `base` (#3185): the same steps
+ * under what that is a view of, as effect_place() says it for an argument
+ * that is a node.
+ *
+ * A view that came out of a call may be of any list under what the call was
+ * given, which is a list, an array or a view parameter: what is changed
+ * lies somewhere in one of its elements, and is taken for that element. */
+static bool av_view_change(const Effect *e, const Av *base, Place *out) {
+    if (e->handle || e->whole) return false;
+    Hold given;
+    memset(&given, 0, sizeof(given));
+    given.kind = HOLD_VIEW;
+    given.place = base->place;
+    given.view_of = base->view_of;
+    given.owns = base->owns;
+    given.elem = base->elem;
+    if (!view_is_part(&given)) return place_under_given(&given, e->path, e->depth, e->stored, out);
+    if (base->place.depth >= PLACE_MAX) return false;
+    *out = base->place;
+    out->path[out->depth++] = ELEMENT;
+    /* (The element type is said of a growable list alone.) */
+    if (base->elem || view_of_param(base->view_of)) out->stored = out->depth;
+    return true;
+}
+
+/* A change `e` that `fn` makes through its view parameter `param` lands on
+ * an element of what a call was given that returned the view
+ * (av_view_change): can it still not be one that ends the hold `h`? The
+ * types say so in two cases. A String that is assigned holds no list, no
+ * array and no builder, so a view of one of those does not end with it.
+ * And a loop over the list the call was given is not over the one the view
+ * is of when their elements have different types: that one is stored in an
+ * element, and its elements are not in the loop's copy. */
+static bool part_change_misses(const Effect *e, const Iron_Node *param, const Av *base,
+                               const Hold *h) {
+    if (base->view_of != VIEW_OF_PART && base->view_of != VIEW_OF_PARAM_PART) return false;
+    const Iron_Type *vt = param && param->kind == IRON_NODE_PARAM
+                              ? ((const Iron_Param *)param)->resolved_type : NULL;
+    const Iron_Type *elem = is_view(vt) ? vt->view.elem : NULL;
+    if (!elem) return false;
+    if (h->kind == HOLD_FOR)
+        return base->elem && same_place(&base->place, &h->place) &&
+               !iron_type_equals(elem, base->elem);
+    if (h->kind != HOLD_VIEW || h->view_of == VIEW_OF_TEXT || view_is_part(h)) return false;
+    const Iron_Type *t = elem;
+    for (int i = 1; t && i < e->depth; i++) {
+        const Iron_ObjectDecl *od = t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+        t = NULL;
+        for (int f = 0; od && f < od->field_count; f++) {
+            const Iron_Field *fd = (const Iron_Field *)od->fields[f];
+            if (fd && fd->kind == IRON_NODE_FIELD && fd->name && strcmp(fd->name, e->path[i]) == 0)
+                t = fd->resolved_type;
+        }
+    }
+    return t && t->kind == IRON_TYPE_STRING;
+}
+
 static uint64_t call_arg_hash(uint64_t h, const CallArg *a) {
     h = (h ^ (uint64_t)a->kind ^ (a->named ? 1u << 4 : 0) ^ (a->far ? 1u << 5 : 0) ^
          (a->view ? 1u << 6 : 0) ^ ((uint64_t)a->view_of << 8) ^ (a->owns ? 1u << 16 : 0) ^
@@ -12766,9 +12847,17 @@ static bool value_fn_placed(Structural *c, const Iron_Node *call, const Iron_Nod
         }
         Place changed_place;
         bool table;
-        if (!av_effect_place(&kf->change, recv, av, n, NULL, h.kind == HOLD_VIEW, &changed_place,
-                             &table))
+        int changes = kf->change.root - recv;
+        if (kf->change.root >= recv && changes < n && av[changes].kind == CARG_PLACE &&
+            av[changes].view) {
+            table = false;
+            if (!av_view_change(&kf->change, &av[changes], &changed_place) ||
+                part_change_misses(&kf->change, params[kf->change.root], &av[changes], &h))
+                continue;
+        } else if (!av_effect_place(&kf->change, recv, av, n, NULL, h.kind == HOLD_VIEW,
+                                    &changed_place, &table)) {
             continue;
+        }
         if (one_root(&changed_place, &h)) {
             if (!effect_hits(&kf->change, &changed_place, table, &h) || c->collect) continue;
             report_value_clash(c, call, fn, via, depth == 1, kf, &h, &changed_place);
@@ -12901,6 +12990,20 @@ static void av_of_view(const Hold *h, Av *out) {
     out->elem = h->elem;
 }
 
+/* Where the change `e`, which `fn` makes through a view parameter, lands
+ * when that parameter is the view `given`; false when it is nowhere, or
+ * cannot end `held`. */
+static bool change_under_view(const Effect *e, const Iron_Node *fn, const Hold *given,
+                              const Hold *held, Place *out) {
+    Iron_Node **params, *body;
+    int count, recv;
+    decl_params(fn, &params, &count, &recv, &body);
+    Av base;
+    av_of_view(given, &base);
+    return e->root >= 0 && e->root < count && av_view_change(e, &base, out) &&
+           !part_change_misses(e, params[e->root], &base, held);
+}
+
 /* A clash of the callee of `call` that calls a function it was given with
  * places (Clash.calls), placed in this function. True when a report was
  * made. The second walk places what the first could not: a view argument
@@ -12923,6 +13026,17 @@ static bool calls_placed(Structural *c, const Iron_Node *call, const Iron_Node *
             for (int g = 0; !reported && g < (int)arrlen(may_be); g++) {
                 av_of_view(&may_be[g], &av[i]);
                 reported = call_record_meets(c, call, callee, k, av, arg_count, &self, 0);
+                /* (A clash is about two of the arguments: with each view a
+                 * second one that has no name may be.) */
+                for (int j = i + 1; !reported && j < arg_count; j++) {
+                    if (av[j].kind != CARG_NONE) continue;
+                    const Hold *other = views_given_for(c, args[j]);
+                    for (int o = 0; !reported && o < (int)arrlen(other); o++) {
+                        av_of_view(&other[o], &av[j]);
+                        reported = call_record_meets(c, call, callee, k, av, arg_count, &self, 0);
+                    }
+                    memset(&av[j], 0, sizeof(av[j]));
+                }
             }
             memset(&av[i], 0, sizeof(av[i]));
         }
@@ -13174,6 +13288,16 @@ static void value_call_record(Structural *c, const Iron_Node *call) {
             for (int g = 0; g < (int)arrlen(may_be); g++) {
                 av_of_view(&may_be[g], &av[i]);
                 call_record_put(c, param + 1, av, arg_count, call->span, c->decl);
+                /* (And with a second one that has no name: calls_placed.) */
+                for (int j = i + 1; j < arg_count; j++) {
+                    if (av[j].kind != CARG_NONE) continue;
+                    const Hold *other = views_given_for(c, args[j]);
+                    for (int o = 0; o < (int)arrlen(other); o++) {
+                        av_of_view(&other[o], &av[j]);
+                        call_record_put(c, param + 1, av, arg_count, call->span, c->decl);
+                    }
+                    memset(&av[j], 0, sizeof(av[j]));
+                }
             }
             memset(&av[i], 0, sizeof(av[i]));
         }

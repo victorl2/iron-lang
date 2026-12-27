@@ -1,0 +1,22 @@
+-- B3 (#3185): the function that runs what it is given makes both views itself.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i)] }
+}
+var g: [Row] = [Row(1)]
+func two(a: View[Kid], m: ViewMut[Kid]) {
+    val b = a[0].label.bytes()
+    m[0].label = name(77)
+    println("{b[0]}")
+}
+func runs(f: func(View[Kid], ViewMut[Kid]) -> Void) {
+    var l = [Kid(1), Kid(2)]
+    f(l.view(), l.view_mut())
+}
+//iron:borrow
+func main() { runs(two) }

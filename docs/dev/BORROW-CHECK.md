@@ -13682,6 +13682,38 @@ near misses with two objects where the function is given by a function
 handle that is not a local are rejected the same way (`g.stale_only`);
 the rule of #2646 rejects those on main already.
 
+**A change through a view the record gives (#3185).** A record names a view
+argument by what it is a view of, and a clash of the function that is given
+was placed by it on one side only: what the function *holds* under its view
+parameter (`av_clash_hold`), and not what it *changes* through it
+(`av_effect_place` has no place for a view). So `apply(g[0].kids.view_mut(),
+uses)`, with a `uses` that reads a view of `g[0].kids[0].label` after `m[0].label
+= ...`, was accepted in every mode and read freed memory, and so was a function
+of two view parameters that is given one list for both. `value_fn_placed` asks
+`av_view_change` for such a change: the same steps under what the argument is
+a view of, as `effect_place` says it at a call by name.
+
+- A view that came out of a call (`apply(kids_mut(g), uses)`) is of some list
+  under what that call was given. The change is taken for an element of that
+  list or array, which has everything the view may be of. Two changes of this
+  kind end nothing by their types (`part_change_misses`): a String that is
+  assigned holds no list, array or builder, and a loop over the list the call
+  was given is not over the one the view is of when the elements have different
+  types. Not told apart, and rejected although it runs clean: a view of a
+  second list of the same element type under the same argument (`g[0].pets`
+  held while a view `kids_mut(g)` returned is written).
+- A clash is about two arguments, so two `var` views that are assigned, which
+  have no one name, are placed in pairs (`calls_placed`, `value_call_record`).
+- A list stage has no body and leaves no record of the view it is given:
+  `clash_given` places the clash there (`ints.reduce(g[0].kids.view_mut(),
+  step)`). A stage on a list that is written there (`[1].reduce(v, step)`) was
+  not known for one, and #2651 did not hold for it either (`stage_list`).
+
+`view_read_by_given_view_*` (8), the near misses
+`view_given_change_near_misses.iron`, and `test_given_view_change_matrix`: 11
+functions by 18 routes and 3 of two parameters by 6, each with the list that is
+held and with another one.
+
 **A function value read out of storage** (`ws[0](b, b)`, `k.h(b, b)`,
 a `var`, a global, the result of a call): what is behind it is not known
 at the call, so nothing can be placed there. The decision on #2666
