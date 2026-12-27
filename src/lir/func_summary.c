@@ -409,7 +409,8 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                                    strcmp(callee, "$lent_unpin_round") == 0 ||
                                    strcmp(callee, "$loop_pin") == 0 ||
                                    strcmp(callee, "$loop_unpin_at") == 0 ||
-                                   strcmp(callee, "$loop_unpin_rest") == 0))
+                                   strcmp(callee, "$loop_unpin_rest") == 0 ||
+                                   strcmp(callee, "$group_order") == 0))
                         continue;
                     /* Taking the hold of a match subject, and moving one
                      * along with a replaced element, frees nothing (#1994);
