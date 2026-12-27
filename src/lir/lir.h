@@ -438,6 +438,11 @@ struct IronLIR_Instr {
              * (iron_list_grow_pin). False on every other call; a pass that
              * drops it leaves the pin of a list, which stops more. */
             bool            pin_grows;
+            /* A `$hold_pin` or `$hold_unpin` of a list of interface values
+             * one of whose elements is an operand given by its position
+             * (hold_address_place): a reverse stops under it
+             * (iron_list_row_pin, #2884). False on every other call. */
+            bool            pin_row;
             /* A `$loop_unpin_at` or `$loop_unpin_rest` of a loop that also
              * holds the places of the parts of its elements (#2136,
              * LOOP_COPY_HOLDS in hir_to_lir.c): the holds of the same

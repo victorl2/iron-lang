@@ -3851,7 +3851,12 @@ change the method makes is made there, nothing is copied, and the
 temporary lives until the full expression is done, since what the call
 returns may still read it. A value read through several steps
 (`make().desk.lead.id`) is read where it lies too: only that value is
-copied out.<!-- /unreleased --> A `match` subject that is a temporary (`match make() { ... }`,
+copied out. The same holds for a part of the object behind a `shared`
+handle a call returns (`show(session().user)`, `session().desk.lead.id`,
+`handles()[0].user`, `if session().route is Direct`): the object owns the
+part, so it is used where the object has it and nothing of it is dropped,
+as with the handle in a binding. The handle is kept for as long as the
+part is used, for a `match` until the match is done.<!-- /unreleased --> A `match` subject that is a temporary (`match make() { ... }`,
 `match make().res { ... }`) is the exception: it lives until the match is
 done, so the arm's pattern bindings can view its payload, and is dropped
 when the arm ends or leaves the match with `return`, `break` or
@@ -3866,7 +3871,9 @@ that is only tested (`make().spare != null`, `make().shape is Square`) or
 is a statement of its own is not copied either. A part that cannot be
 copied, or that a method is called on, and that stands to the left of a
 `try` in the same statement (`show(make().one, try load())`) stays in its
-temporary while the `try` is evaluated.<!-- /unreleased --> Lock guards and the resource temporaries listed in section 7.3
+temporary while the `try` is evaluated; an argument that cannot be copied
+and lies behind a `shared` handle is `E0347` there, as a part of a binding
+is.<!-- /unreleased --> Lock guards and the resource temporaries listed in section 7.3
 live through the enclosing full expression. Destruction runs the object's
 `drop` block, if any (section
 6.7), then the drops of its fields in reverse declaration order.
@@ -8082,7 +8089,11 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   stops the program when a method that may change its receiver is
   running on an interface value kept in one of the elements, as an
   assignment of that value does: the method would go on with another
-  element.
+  element.<!-- unreleased --> A list of interface values stops in the same way while one of its
+  elements is given to a `var` parameter, to a pointer parameter or to a
+  method that changes it, from the moment the operand is evaluated until
+  the call returns, also when a library made the call; a `for` loop over
+  the list and an arm that reads an element do not stop it.<!-- /unreleased -->
 
 **A type match on a place whose value cannot be copied.** The subject of
 a type match that is not a local variable is a field, an element or a
@@ -8152,7 +8163,10 @@ until the loop is left when the elements cannot be copied, and reads them
 where they lie: each object in them is dropped once. The same holds for a
 list in a value built where the loop is written
 (`for s in (shared Bag(0)).rows`), for an array of fixed size that a call
-returns and for a literal.
+returns and for a literal. Behind a handle a call returns it also holds
+for elements that can be copied when copying them runs a `copy` or a
+`drop` block of the program: such a loop is the loop over the same list of
+a named handle, and a body that changes the list stops as it does there.
 
 A value also cannot be copied when an implementor keeps the `nocopy`
 object in a list, a map or a set of its own (`object Row impl Group` with

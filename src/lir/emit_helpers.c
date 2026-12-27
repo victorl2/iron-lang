@@ -5336,7 +5336,6 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     shfree(ctx->reduced_storage_types);
     shfree(ctx->iface_elem_assigned);
     shfree(ctx->iface_elem_lent);
-    shfree(ctx->iface_elem_lent_here);
     shfree(ctx->iface_elem_viewed);
     shfree(ctx->iface_elem_held);
     shfree(ctx->iface_elem_round);
