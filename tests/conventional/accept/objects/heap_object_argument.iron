@@ -1,0 +1,77 @@
+// An object behind a `heap` or an arena binding given by value is read when
+// the argument is evaluated, before the later arguments run, as the same
+// object in a variable is: by a function, a method called through its type, a
+// function value, a method of an interface, a `T?` parameter and a map that
+// is asked for a key.
+object Quote impl Hashable {
+    var price: Int
+    init(price: Int) { self.price = price }
+    func raise(by: Int) -> Int {
+        self.price += by
+        return by
+    }
+    readonly func plus(n: Int) -> Int { return self.price * 100 + n }
+    pure func hash() -> Int { return self.price }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Quote { return self.price == other.price }
+        return false
+    }
+}
+
+object Order {
+    var price: Int
+    init(price: Int) { self.price = price }
+    func raise(by: Int) -> Int {
+        self.price += by
+        return by
+    }
+}
+
+interface Fees {
+    readonly func total(o: Order, change: Int) -> Int
+}
+object Flat impl Fees {
+    val fee: Int
+    readonly func total(o: Order, change: Int) -> Int { return o.price * 100 + change + self.fee }
+}
+object Free impl Fees {
+    val fee: Int
+    readonly func total(o: Order, change: Int) -> Int { return o.price * 100 + change }
+}
+
+func fees(flat: Bool) -> Fees {
+    if flat { return Flat(7) }
+    return Free(0)
+}
+
+func record(o: Order, change: Int) -> Int { return o.price * 100 + change }
+
+func record_if(o: Order?, change: Int) -> Int {
+    if o == null { return 0 }
+    return o.price * 100 + change
+}
+
+func main() {
+    var o = heap Order(1)
+    defer free o
+    var z = Order(1)
+    println("function {record(o, o.raise(2))} {record(z, z.raise(2))}")
+    val f: func(Order, Int) -> Int = record
+    println("function value {f(o, o.raise(2))} {f(z, z.raise(2))}")
+    println("optional {record_if(o, o.raise(2))} {record_if(z, z.raise(2))}")
+    println("interface {fees(true).total(o, o.raise(2))} {fees(true).total(z, z.raise(2))}")
+    println("no later change {f(o, 1)} {record_if(o, 1)} {fees(false).total(o, 1)}")
+    println("now {o.price} {z.price}")
+
+    var q = heap Quote(1)
+    defer free q
+    println("through its type {Quote.plus(q, q.raise(2))}")
+    var seen: Map[Quote, Int] = Map[Quote, Int]()
+    seen.put(Quote(3), 30)
+    seen.put(Quote(5), 50)
+    println("key {seen.get_or(q, q.raise(2))} then {seen.get_or(q, 0)}")
+
+    val arena = Arena(4096)
+    var a = heap(in: arena) Order(4)
+    println("arena {record(a, a.raise(5))} now {a.price}")
+}

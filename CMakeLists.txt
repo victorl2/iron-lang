@@ -2261,6 +2261,21 @@ if(NOT WIN32)
             LABELS "integration;codegen;memcheck" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "heap_capture_matrix (OK|SKIPPED)")
     endif()
+    # An object behind a heap or arena binding given by value to a call whose
+    # later operand changes it (#2973): kinds of object by bindings, each
+    # given to a function, a method, an init, a function value, a method of an
+    # interface, a `T?` parameter and as a receiver, compared with the same
+    # object in a local, under valgrind.
+    if(NOT WIN32)
+        add_test(
+            NAME test_heap_argument_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/heap_argument_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_heap_argument_matrix PROPERTIES
+            LABELS "integration;codegen;memcheck" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "heap_argument_matrix (OK|SKIPPED)")
+    endif()
     # A copy of a value that holds or keeps a nocopy part (#2612): kinds of
     # value by ways a second owner is asked for (get() of a lock guard,
     # copy(), a binding, an insertion, a shared allocation). Every cell is
