@@ -13189,8 +13189,9 @@ render texture. Its color and depth attachments belong to the target.
 Unload the owner once, after its last use. An update that returns the
 same resource transfers ownership to the result, as in
 `image = image.resize(w, h)`. Use `Image.copy()` or `Wave.copy()` for
-independent data. Release a sound alias with `unload_alias()` before
-unloading the source sound.
+independent data. <!-- released: Release a sound alias with `unload_alias()` before
+unloading the source sound. --><!-- unreleased -->A sound and its aliases (`Sound.alias()`) play the same samples:
+unload each of them once, in any order, and the last one frees the samples.<!-- /unreleased -->
 
 raylib is not thread-safe. Its window, input, timing and drawing functions,
 and everything that touches the graphics context (loading a `Texture`, a

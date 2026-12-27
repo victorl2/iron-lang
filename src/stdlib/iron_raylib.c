@@ -89,6 +89,9 @@ __declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned int, unsigned l
  *   number, so the value it was called on stays good for as long as the
  *   memory is. One that frees the old memory gives a new number.
  * - A call that refuses its arguments gives back the value it was given.
+ * - The memory under a value may be shared or the shim's own: a sound and its
+ *   aliases play the same samples, and a music has a decoder, which reads the
+ *   file as the music plays. The entry has it in `backing` (#1973).
  * - 0 is a value that owns nothing: a load that failed, or a value the
  *   program made itself.
  *
@@ -97,10 +100,19 @@ __declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned int, unsigned l
 
 enum { material_maps = 12 };  /* MAX_MATERIAL_MAPS of raylib's config.h */
 
+/* What lies under a sound or a music, freed with the last value that has it.
+ * play_lock guards the count. */
+typedef struct {
+    int64_t owners;   /* the sounds that play the same samples; 1 for a music */
+    Music   music;    /* a music's: its decoder goes with its stream */
+    uint8_t bytes[];  /* the file, when a music was loaded from memory */
+} Backing;
+
 typedef struct {
     int64_t  number;    /* 0: a free slot */
     int64_t  users;     /* shims at work on the resource */
     int64_t *textures;  /* a material's: the number of the texture in each map */
+    Backing *backing;   /* NULL: raylib's struct has all there is */
 } Resource;
 
 static iron_mutex_t resource_lock;
@@ -151,10 +163,16 @@ static void remove_resource(Resource *entry) {
     resource_count--;
 }
 
-/* Ends `number` once no shim works on it. False when it had ended. */
-static bool end_locked(int64_t number) {
+/* The entry of `number` once no shim works on it, NULL when it had ended. */
+static Resource *idle_resource(int64_t number) {
     Resource *entry;
     while ((entry = find_resource(number)) && entry->users > 0) iron_cond_wait(&resource_idle, &resource_lock);
+    return entry;
+}
+
+/* Ends `number` once no shim works on it. False when it had ended. */
+static bool end_locked(int64_t number) {
+    Resource *entry = idle_resource(number);
     if (!entry) return false;
     remove_resource(entry);
     return true;
@@ -221,6 +239,25 @@ static void end_resource(int64_t number, const char *type, const char *call) {
     bool was_held = number == default_font_number || number == default_shader_number || end_locked(number);
     iron_mutex_unlock(&resource_lock);
     if (!was_held) iron_panic_unloaded_resource(type, call);
+}
+
+static void set_backing(int64_t number, Backing *backing) {
+    lock_resources();
+    find_resource(number)->backing = backing;
+    iron_mutex_unlock(&resource_lock);
+}
+
+/* end_resource for a sound, a music or a stream: gives what lies under it to
+ * the caller. */
+static Backing *end_backed(int64_t number, const char *type, const char *call) {
+    if (number == 0) return NULL;
+    lock_resources();
+    Resource *entry = idle_resource(number);
+    Backing *backing = entry ? entry->backing : NULL;
+    if (entry) remove_resource(entry);
+    iron_mutex_unlock(&resource_lock);
+    if (!entry) iron_panic_unloaded_resource(type, call);
+    return backing;
 }
 
 static int64_t default_resource(int64_t *number) {
@@ -5830,15 +5867,11 @@ Iron_List_float Iron_wave_load_samples(struct Iron_Wave wave) {
  * the INPUT-by-value memcpy template established in Phase 61 (Window)
  * and Phase 66 (Image/Texture).
  *
- * Alias ownership discipline (CONTEXT.md line 103-107 + header above):
- *   - Sound.alias(source) produces a Sound sharing source's samples.
- *   - sound.unload() frees sample data — all aliases then dangle.
- *   - alias.unload_alias() releases only the AudioStream envelope;
- *     sample data survives until the source's sound.unload().
- *   - Users MUST keep the source Sound alive until every alias is
- *     released via alias.unload_alias(). This is surfaced as two
- *     distinct methods on the same Iron Sound type — no runtime tag,
- *     no silent dispatch.
+ * An alias is a buffer of its own that plays the source's samples. raylib
+ * leaves it to the program to unload the aliases first, and to call the
+ * right one of UnloadSound and UnloadSoundAlias. Here the sounds that play
+ * the same samples are counted (Backing), and the last one unloaded, source
+ * or alias, by unload or unload_alias, frees them (#1973).
  */
 
 struct Iron_Sound Iron_sound_load(struct Iron_Sound self, Iron_String file_name) {
@@ -5858,17 +5891,33 @@ struct Iron_Sound Iron_sound_from_wave(struct Iron_Sound self, const struct Iron
     return hold_sound(rl);
 }
 
+static Backing *new_backing(size_t file_size, const char *call) {
+    Backing *backing = calloc(1, sizeof(*backing) + file_size);
+    if (!backing) iron_oom_abort(call);
+    backing->owners = 1;
+    return backing;
+}
+
 struct Iron_Sound Iron_sound_alias(struct Iron_Sound source) {
-    /* LoadSoundAlias shares the source's sample data. The returned
-     * Sound does NOT own samples — call alias.unload_alias() to
-     * release the audio-stream envelope only. The source must
-     * outlive every alias, or aliases dangle. */
+    /* The source is held for the whole call: its samples stay. */
     RL_USE(Sound, sound, rl, &source, "Sound.alias");
     /* LoadSoundAlias reads the source's buffer without looking; a sound
      * that did not load has none, and neither has its alias. */
-    Sound dup = { 0 };
-    if (rl.stream.buffer) dup = LoadSoundAlias(rl);
-    return hold_sound(dup);
+    if (!rl.stream.buffer) return hold_sound((Sound){0});
+    struct Iron_Sound alias = hold_sound(LoadSoundAlias(rl));
+    if (HELD_Sound(&alias) == 0) return alias;
+    lock_audio_registry(&play_lock);
+    lock_resources();
+    Backing *samples = find_resource(HELD_Sound(&source))->backing;
+    iron_mutex_unlock(&resource_lock);
+    if (!samples) {
+        samples = new_backing(0, "Sound.alias");
+        set_backing(HELD_Sound(&source), samples);
+    }
+    samples->owners++;
+    set_backing(HELD_Sound(&alias), samples);
+    iron_mutex_unlock(&play_lock);
+    return alias;
 }
 
 bool Iron_sound_is_valid(struct Iron_Sound sound) {
@@ -5876,23 +5925,37 @@ bool Iron_sound_is_valid(struct Iron_Sound sound) {
     return (bool)(IsSoundValid(rl) != 0);
 }
 
-/* Unloading frees the buffer the registry's copy of the sound points to,
- * so the sound leaves the registry first, under the lock that orders the
- * registry with play, stop and detach_all. */
-void Iron_sound_unload(struct Iron_Sound sound) {
-    RL_TAKE(Sound, sound, rl, &sound, "Sound.unload");
+/* The unload of a sound, a music and a stream, which may be the one of a
+ * sound or a music. It frees the buffer the registry's copy points to, so
+ * the buffer leaves the registry first, under the lock that orders the
+ * registry with play, stop and detach_all. The lock is kept until raylib has
+ * let go of the buffer: the last sound to be unloaded frees samples that the
+ * mixer reads through no other. */
+static void unload_audio(const struct Iron_AudioStream *stream, const char *type, const char *call) {
+    Backing *backing = end_backed(stream->_held, type, call);
+    AudioStream rl = rl_audiostream(stream);
     lock_audio_registry(&play_lock);
-    play_slot_free_by_buffer(sound.stream._buffer);
-    UnloadSound(rl);
+    play_slot_free_by_buffer(rl.buffer);
+    if (backing && --backing->owners > 0) {
+        UnloadSoundAlias((Sound){.stream = rl});
+        backing = NULL;
+    } else if (backing && backing->music.ctxData) {
+        UnloadMusicStream(backing->music);  /* rewinds one that plays, which reads the file */
+    } else if (strcmp(type, "Sound") == 0) {
+        UnloadSound((Sound){.stream = rl});
+    } else {
+        UnloadAudioStream(rl);  /* the same, and says so in raylib's log */
+    }
+    free(backing);
     iron_mutex_unlock(&play_lock);
 }
 
+void Iron_sound_unload(struct Iron_Sound sound) {
+    unload_audio(&sound.stream, "Sound", "Sound.unload");
+}
+
 void Iron_sound_unload_alias(struct Iron_Sound alias) {
-    RL_TAKE(Sound, sound, rl, &alias, "Sound.unload_alias");
-    lock_audio_registry(&play_lock);
-    play_slot_free_by_buffer(alias.stream._buffer);
-    UnloadSoundAlias(rl);
-    iron_mutex_unlock(&play_lock);
+    unload_audio(&alias.stream, "Sound", "Sound.unload_alias");
 }
 
 /* ── AUDIO-03 bridge: wave.to_sound() forwards to Iron_sound_from_wave */
@@ -6058,10 +6121,18 @@ void Iron_sound_update(struct Iron_Sound sound,
  * _ctxData is NULL.
  */
 
+/* The value of a music that raylib loaded, which takes over `backing`. */
+static struct Iron_Music back_music(Music rl, Backing *backing) {
+    struct Iron_Music music = hold_music(rl);
+    backing->music = rl;
+    if (HELD_Music(&music) != 0) set_backing(HELD_Music(&music), backing);
+    else free(backing);
+    return music;
+}
+
 struct Iron_Music Iron_music_load(struct Iron_Music self, Iron_String file_name) {
     (void)self;
-    Music rl = LoadMusicStream(iron_string_cstr(&file_name));
-    return hold_music(rl);
+    return back_music(LoadMusicStream(iron_string_cstr(&file_name)), new_backing(0, "Music.load"));
 }
 
 struct Iron_Music Iron_music_load_from_memory(struct Iron_Music self, Iron_String file_type,
@@ -6069,9 +6140,12 @@ struct Iron_Music Iron_music_load_from_memory(struct Iron_Music self, Iron_Strin
                                                 int32_t data_size) {
     (void)self;
     int size = iron_rl_bytes_in_list(data.count, data_size);
-    Music rl = { 0 };
-    if (size > 0) rl = LoadMusicStreamFromMemory(iron_string_cstr(&file_type), data.items, size);
-    return hold_music(rl);
+    if (size <= 0) return hold_music((Music){0});
+    /* The decoders read the file as the music plays, and the program may
+     * change or free its list: the music plays from a copy (#1973). */
+    Backing *backing = new_backing((size_t)size, "Music.load_from_memory");
+    memcpy(backing->bytes, data.items, (size_t)size);
+    return back_music(LoadMusicStreamFromMemory(iron_string_cstr(&file_type), backing->bytes, size), backing);
 }
 
 bool Iron_music_is_valid(struct Iron_Music music) {
@@ -6080,11 +6154,7 @@ bool Iron_music_is_valid(struct Iron_Music music) {
 }
 
 void Iron_music_unload(struct Iron_Music music) {
-    RL_TAKE(Music, music, rl, &music, "Music.unload");
-    lock_audio_registry(&play_lock);
-    play_slot_free_by_buffer(music.stream._buffer);
-    UnloadMusicStream(rl);
-    iron_mutex_unlock(&play_lock);
+    unload_audio(&music.stream, "Music", "Music.unload");
 }
 
 /*
@@ -6304,12 +6374,7 @@ bool Iron_audiostream_is_valid(struct Iron_AudioStream stream) {
 }
 
 void Iron_audiostream_unload(struct Iron_AudioStream stream) {
-    /* The stream may be the one of a sound that plays: as in Sound.unload. */
-    RL_TAKE(AudioStream, audiostream, rl, &stream, "AudioStream.unload");
-    lock_audio_registry(&play_lock);
-    play_slot_free_by_buffer(rl.buffer);
-    UnloadAudioStream(rl);
-    iron_mutex_unlock(&play_lock);
+    unload_audio(&stream, "AudioStream", "AudioStream.unload");
 }
 
 void Iron_audiostream_update(struct Iron_AudioStream stream,

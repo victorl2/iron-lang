@@ -184,6 +184,10 @@ unsigned int qoaplay_decode_frame(qoaplay_desc *qoa_ctx)
     {
         buffer = qoa_ctx->file_data + qoa_ctx->file_data_offset;
         buffer_len = qoa_max_frame_size(&qoa_ctx->info);
+        // Iron: the last frame is shorter, and after it there is none: read no further than the data
+        unsigned int left = qoa_ctx->file_data_size - qoa_ctx->file_data_offset;
+        if (qoa_ctx->file_data_offset > qoa_ctx->file_data_size) left = 0;
+        if (buffer_len > left) buffer_len = left;
         qoa_ctx->file_data_offset += buffer_len;
     }
 

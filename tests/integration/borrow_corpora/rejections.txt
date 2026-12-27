@@ -270,6 +270,7 @@ tests/integration/match_payload_view_held_in_arm.iron | E0377 | over-rejection
 tests/integration/match_payload_view_tasks_over.iron | E0380 | correct-rejection
 tests/integration/narrowed_pin/stopped_bounded_element.iron | E0377 | correct-rejection
 tests/integration/narrowed_pin/stopped_function_value.iron | E0377 | correct-rejection
+tests/raylib/nowindow/audio_ownership.iron | E0375 | correct-rejection
 tests/raylib/nowindow/freed_resources.iron | E0375 | correct-rejection
 tests/raylib/window/freed_gpu_resources.iron | E0375 | correct-rejection
 tests/integration/operand_kept/changed_array_loop_variable_renamed_and_stored_again.iron | E0377 | correct-rejection
