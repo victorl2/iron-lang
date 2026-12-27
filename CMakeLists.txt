@@ -4136,6 +4136,16 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_part_write_matrix (OK|SKIPPED)")
 
+    # Elements that change places under a view of bytes in one of them
+    # (`reverse()`, `sort()`, `insert()` of a bounded vector, #3081): what the
+    # view is of by what is done to it, against E0377 and under valgrind.
+    add_test(NAME test_view_reorder_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_reorder/matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_view_reorder_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+
     # The matrix of #2653: a part of a `for` variable behind a list of the
     # element (`x.items[0]`), matched on or given to a function while a
     # shared handle replaces it, in a loop over a view, a slice, an array and

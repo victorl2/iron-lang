@@ -6640,7 +6640,10 @@ closure or a function a callee is given and runs, by an `init`, or by a
   elements, the second gives them back), what it is stored in is replaced,
   or a list it is inside of loses the element;
 - the bytes of a String (`s.bytes()`): the String, or what it is stored in,
-  is assigned;
+  is assigned<!-- unreleased -->, or it lies in an element of a list or an array whose elements
+  change places (`reverse()`, `sort()`, `insert` into a bounded vector): a
+  String of 23 bytes or less is stored where it sits, and the view would go
+  on with the text of another one<!-- /unreleased -->;
 - the bytes or the spare room of a `StringBuilder` (`sb.bytes()`,
   `sb.spare(n)`): the builder is added to, given room, emptied or finished
   (every method but `len()`, `bytes()` and `commit(n)`), it or what it is
@@ -6657,7 +6660,8 @@ closure or a function a callee is given and runs, by an `init`, or by a
   added to, removed from or replaced (a String of 23 bytes or less is
   stored where it sits, and the view points into the buffer of the list);
 - a view of a bounded vector whose elements own memory: the vector loses
-  elements or is replaced.
+  elements or is replaced<!-- unreleased -->, or it lies in an element that changes places as
+  above<!-- /unreleased -->.
 <!-- unreleased -->
 - a view of anything that lies in the value an interface value holds (a
   list, an array of fixed size, a bounded vector or a String of the
@@ -6676,7 +6680,10 @@ closure or a function a callee is given and runs, by an `init`, or by a
 
 An element that is given another value where it sits is accepted: the view
 reads the element that is there. So are an array of fixed size that is
-replaced, and a list that grows around the list the view is of. A function
+replaced, and a list that grows around the list the view is of.<!-- unreleased --> So are
+elements that change places under a view of the whole list, and under a view
+of what one of them keeps in a buffer of its own (a list in it, the bytes of
+a `StringBuilder` in it), which goes along with it.<!-- /unreleased --> A function
 that reads a view it was given, or a view of a list it has through a `var`
 parameter or its receiver, after it changed a global, another `var`
 parameter or its receiver is accepted by itself: the call that makes the

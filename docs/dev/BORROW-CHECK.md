@@ -11847,7 +11847,7 @@ callers can name.
 | The view is of | Ended by |
 |---|---|
 | a growable list | the list added to, removed from or replaced; what it is stored in replaced; a list it is inside of losing an element. As a pointer to an element (`HOLD_ELEMENT`) |
-| the bytes of a String | the String, or what it is stored in, assigned (`s = t`, `s += t`): the text is given back |
+| the bytes of a String | the String, or what it is stored in, assigned (`s = t`, `s += t`): the text is given back. An element it lies in changing places (#3081, below) |
 | an array of fixed size, a bounded vector or a String stored in an element of a growable list (`Place.stored`) | that list added to, removed from or replaced, as a pointer to an element of it: the view points into its buffer. A String of 23 bytes or less is stored where it sits |
 | a bounded vector whose elements own memory | the vector losing elements (`pop`, `remove`, `clear`) or replaced: the view is longer than the vector |
 | any of them whose elements own memory, or a String | a list or a bounded vector on the way losing the element it is in |
@@ -17787,6 +17787,54 @@ reached by the use by the change; run under valgrind, a program ends
 with the value the element had, with a stop, or is rejected with E0377 or
 E0370. `tests/integration/v4/regressions/view_element_*`,
 `tests/compile_fail/view_element_held_array_*`.
+
+### Elements that change places under a view (#3081)
+
+`val v = g[0].bytes()`, `change()`, a read of `v`, with a `change` that
+calls `g.reverse()`: accepted in every mode, and the view read the text of
+another element. A String of 23 bytes or less keeps its text in itself, so
+what `reverse()`, `sort()` and the `insert()` of a bounded vector do is, for
+such a view, an assignment of the element, which is `E0377`. The same for a
+bounded vector that lies in an element: the one that comes to its place may
+be shorter, and the view read emptied slots. The three were in no list of
+changes, since they keep the buffer and free nothing.
+
+They are now an effect of their own (`Effect.reorders`, the mark `m` in a
+stub), on the place of the elements (`g[..]`). It is `inside`, `replaced`
+and not `owned`, which no loop and no pointer to an element minds: a loop
+over the list goes on under a `reverse()`, as before. `view_hit` alone reads
+it, for a view of the bytes of a String, of a part of the list (what a call
+returned) and of a bounded vector whose elements own memory, and only when
+the bytes lie in the element itself: the last buffer on the way to what the
+view is of (`Place.stored`) is that of the list or outside it. What an
+element keeps in a buffer of its own goes along with it, so
+`gs[0].items.view()` and `gs[0].items[0].bytes()` are good after
+`gs.reverse()`. An element type with no such bytes in it gives no effect
+(`holds_viewed_bytes`).
+
+*An element that is lent.* `h(g[0])`, with `h` a function that returns a view
+of its String, takes that view of the caller's element
+(`iron_params_lend_source`). When `h` itself, or an argument evaluated after
+the element, reverses the list, the view that comes back is of another
+element, and no view was live at the change. So the argument is a view of
+its own from where it is evaluated until the call returns
+(`Iron_ViewLive.lends`, `Hold.turned`), against elements that change places
+alone: every other change under it is reported by the rule of the operands
+(#2781). It is an error of every build, as that is: no pin stands for the
+place. An element that is lent and not returned as a view is #3153.
+
+*Rejected and right to run,* as for an assignment: elements are not told
+apart (the middle of an odd number, an `insert` behind the element), and a
+text of more than 23 bytes is in a buffer of its own, which is not known.
+
+*Accepted, by the manual:* a bounded vector of values that own nothing, whose
+view reads the elements that are there; and a view of an array of fixed size
+in an element, which reads what its slots hold, as after an assignment.
+
+Tests: `compile_fail/borrow/view_reordered_*` (ten),
+`borrow_accept/view_reordered_near_misses`, and `test_view_reorder_matrix`
+(`tests/integration/view_reorder/matrix.py`): what the view is of by what is
+done to it.
 
 ### A view in a list of a value given by value (#2966)
 
