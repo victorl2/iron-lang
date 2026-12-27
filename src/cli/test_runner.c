@@ -77,6 +77,35 @@ static int str_compare(const void *a, const void *b) {
     return strcmp(*(const char **)a, *(const char **)b);
 }
 
+/* ── Schedules ───────────────────────────────────────────────────────────── */
+
+/* The next processes run under this seed, or as the system schedules them. */
+static void set_schedule(IronTestSchedules sc, uint64_t seed) {
+#ifdef _WIN32
+    (void)sc; (void)seed;   /* main.c refuses the options */
+#else
+    if (sc.count == 0) return;
+    char text[32];
+    snprintf(text, sizeof(text), "%llu", (unsigned long long)seed);
+    setenv("IRON_SCHEDULE", text, 1);
+#endif
+}
+
+/* " (schedule 17)" after the name of a test that failed. */
+static void print_failed_seed(IronTestSchedules sc, uint64_t seed) {
+    if (sc.count > 0) printf(" (schedule %llu)", (unsigned long long)seed);
+}
+
+static void print_how_again(IronTestSchedules sc, uint64_t seed) {
+    if (sc.count > 1)
+        printf("\nrun a failure again with the schedule beside it, for example "
+               "--schedule=%llu\n", (unsigned long long)seed);
+}
+
+static void print_passed_schedules(IronTestSchedules sc) {
+    if (sc.count > 1) printf(" (%llu schedules)", (unsigned long long)sc.count);
+}
+
 /* ── Execute a binary and return its exit code ───────────────────────────── */
 
 static int run_binary(const char *path) {
@@ -130,7 +159,7 @@ bool iron_file_defines_main(const char *path) {
 
 /* ── iron_test ───────────────────────────────────────────────────────────── */
 
-int iron_test(const char *dir_path) {
+int iron_test(const char *dir_path, IronTestSchedules schedules) {
     init_color();
 
     if (!dir_path) dir_path = ".";
@@ -185,6 +214,8 @@ int iron_test(const char *dir_path) {
     /* 3. Run each test */
     int pass_count = 0;
     int fail_count = 0;
+    uint64_t failed_seed = 0;
+    bool ran_and_failed = false;
 
     for (int i = 0; i < test_files.count; i++) {
         const char *file_path = test_files.items[i];
@@ -220,6 +251,7 @@ int iron_test(const char *dir_path) {
             .run_args     = NULL,
             .run_arg_count = 0,
             .quiet        = true,
+            .schedule_points = schedules.count > 0,
             .borrow_audit = true
         };
         int build_ret = iron_build(file_path, tmp_binary, opts);
@@ -233,19 +265,31 @@ int iron_test(const char *dir_path) {
         }
 
         /* Run the compiled binary */
-        int exit_code = run_binary(tmp_binary);
+        int exit_code = 0;
+        uint64_t seed = schedules.first;
+        for (uint64_t n = 0; exit_code == 0 && (n == 0 || n < schedules.count); n++) {
+            seed = schedules.first + n;
+            set_schedule(schedules, seed);
+            exit_code = run_binary(tmp_binary);
+        }
 
         /* Remove temp binary */
         unlink(tmp_binary);
 
         if (exit_code == 0) {
-            printf("%s[PASS]%s %s\n",
+            printf("%s[PASS]%s %s",
                    color(COL_GREEN), color(COL_RESET), display_name);
+            print_passed_schedules(schedules);
+            printf("\n");
             fflush(stdout);
             pass_count++;
         } else {
-            printf("%s[FAIL]%s %s (exit code %d)\n",
+            printf("%s[FAIL]%s %s (exit code %d)",
                    color(COL_RED), color(COL_RESET), display_name, exit_code);
+            print_failed_seed(schedules, seed);
+            printf("\n");
+            failed_seed = seed;
+            ran_and_failed = true;
             fflush(stdout);
             fail_count++;
         }
@@ -255,6 +299,7 @@ int iron_test(const char *dir_path) {
     int total = pass_count + fail_count;
     printf("\nResults: %d passed, %d failed, %d total\n",
            pass_count, fail_count, total);
+    if (ran_and_failed) print_how_again(schedules, failed_seed);
 
     strvec_free(&test_files);
     return (fail_count > 0) ? 1 : 0;
@@ -352,7 +397,7 @@ static int cpu_count(void) {
     return (int)n;
 }
 
-int iron_test_file(const char *source, const char *filter) {
+int iron_test_file(const char *source, const char *filter, IronTestSchedules schedules) {
     init_color();
     const char *tmpdir = getenv("TMPDIR");
 #ifdef _WIN32
@@ -372,6 +417,7 @@ int iron_test_file(const char *source, const char *filter) {
     opts.test_mode = true;
     opts.strict_v3 = true;
     opts.quiet = true;
+    opts.schedule_points = schedules.count > 0;
     if (iron_build(source, bin, opts) != 0) {
         printf("%s[FAIL]%s %s (compilation error)\n", color(COL_RED), color(COL_RESET), source);
         return 1;
@@ -415,32 +461,67 @@ int iron_test_file(const char *source, const char *filter) {
     }
 
     /* Run them in batches of one per CPU, each in its own process, so an
-     * assertion or panic fails only its test. */
+     * assertion or panic fails only its test. Under schedules a test is run
+     * once per seed, in the order of the seeds, up to the batch with its
+     * first failure; its output is the one of that run. */
     int *codes = (int *)calloc((size_t)nsel, sizeof(int));
+    uint64_t *seeds = (uint64_t *)calloc((size_t)nsel, sizeof(uint64_t));
     char (*outs)[1024] = calloc((size_t)nsel, sizeof(*outs));
-    if (!codes || !outs) { free(codes); free(outs); free(selected); strvec_free(&names); unlink(bin); return 1; }
+    if (!codes || !seeds || !outs) {
+        free(codes); free(seeds); free(outs); free(selected); strvec_free(&names); unlink(bin);
+        return 1;
+    }
     int width = cpu_count();
-    for (int base = 0; base < nsel; base += width) {
+    uint64_t runs = schedules.count > 0 ? schedules.count : 1;
+    int s = 0;
+    uint64_t k_run = 0;
+    while (s < nsel) {
         TestProc procs[16];
-        int n = nsel - base < width ? nsel - base : width;
-        for (int k = 0; k < n; k++) {
-            int s = base + k;
+        int test_of[16];
+        uint64_t seed_of[16];
+        char out_of[16][1024];
+        int n = 0;
+        while (n < width && s < nsel) {
             char idx[32];
             snprintf(idx, sizeof(idx), "%d", selected[s]);
-            snprintf(outs[s], sizeof(outs[s]), "%s/iron_tests_%d_%d.out", tmpdir, (int)getpid(), s);
-            start_capture(&procs[k], bin, "--iron-test", idx, outs[s]);
+            test_of[n] = s;
+            seed_of[n] = schedules.first + k_run;
+            snprintf(out_of[n], sizeof(out_of[n]), "%s/iron_tests_%d_%d_%d.out", tmpdir,
+                     (int)getpid(), s, n);
+            set_schedule(schedules, seed_of[n]);
+            start_capture(&procs[n], bin, "--iron-test", idx, out_of[n]);
+            n++;
+            if (++k_run == runs) { k_run = 0; s++; }
         }
-        for (int k = 0; k < n; k++) codes[base + k] = finish_capture(&procs[k]);
+        for (int k = 0; k < n; k++) {
+            int code = finish_capture(&procs[k]);
+            int t = test_of[k];
+            if (code != 0 && codes[t] == 0) {
+                codes[t] = code;
+                seeds[t] = seed_of[k];
+                memcpy(outs[t], out_of[k], sizeof(outs[t]));
+            } else {
+                unlink(out_of[k]);
+            }
+        }
+        /* The test that is half done has failed: on to the next. */
+        if (s < nsel && k_run > 0 && codes[s] != 0) { k_run = 0; s++; }
     }
 
     int passed = 0, failed = 0, audited = 0;
-    for (int s = 0; s < nsel; s++) {
+    uint64_t failed_seed = 0;
+    for (s = 0; s < nsel; s++) {
         const char *name = names.items[selected[s]];
         if (codes[s] == 0) {
-            printf("test %s ... %sok%s\n", name, color(COL_GREEN), color(COL_RESET));
+            printf("test %s ... %sok%s", name, color(COL_GREEN), color(COL_RESET));
+            print_passed_schedules(schedules);
+            printf("\n");
             passed++;
         } else {
-            printf("test %s ... %sFAILED%s\n", name, color(COL_RED), color(COL_RESET));
+            printf("test %s ... %sFAILED%s", name, color(COL_RED), color(COL_RESET));
+            print_failed_seed(schedules, seeds[s]);
+            printf("\n");
+            if (failed == 0) failed_seed = seeds[s];
             char *out = slurp_file(outs[s]);
             if (out && strstr(out, "borrow audit:")) audited++;
             if (out && *out) {
@@ -454,12 +535,13 @@ int iron_test_file(const char *source, const char *filter) {
             }
             free(out);
             failed++;
+            unlink(outs[s]);
         }
-        unlink(outs[s]);
     }
     printf("\n%d passed, %d failed", passed, failed);
     if (nsel < total) printf(", %d filtered out", total - nsel);
     printf("\n");
+    if (failed > 0) print_how_again(schedules, failed_seed);
     /* docs/dev/BORROW-CHECK.md, "Run-time checks as an oracle" */
     if (audited > 0)
         printf("%d of the failed tests stopped at a run-time check in code the borrow checker "
@@ -468,6 +550,7 @@ int iron_test_file(const char *source, const char *filter) {
     fflush(stdout);
 
     free(codes);
+    free(seeds);
     free(outs);
     free(selected);
     strvec_free(&names);

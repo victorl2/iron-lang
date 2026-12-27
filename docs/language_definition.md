@@ -13689,6 +13689,48 @@ test "digits parse" {
 }
 ```
 
+<!-- unreleased -->
+
+#### 10.2.2 Tests of tasks: schedules
+
+A test that starts tasks usually passes even when it has a race, because the
+system rarely switches between them at the wrong moment. `iron test
+--schedules=N` runs each test N times, each time under another interleaving of
+its tasks. A seed decides the interleaving: the tasks run one at a time, and
+the seed chooses where one gives way to another, at the operations of tasks,
+locks, channels and atomics and at the reads and writes of the program.
+
+```text
+$ iron test --schedules=200
+test balance after two deposits ... FAILED (schedule 17)
+    src/account.iron:41: assert_eq failed: ...
+test orders arrive in sequence ... ok (200 schedules)
+
+1 passed, 1 failed
+
+run a failure again with the schedule beside it, for example --schedule=17
+```
+
+`iron test --schedule=17 balance` runs that test under that schedule: the same
+tasks in the same order, every time.
+
+- Time is virtual: `Time.sleep` and the clocks of `Time` use a time that jumps
+  to the next deadline when every task waits, so a test that sleeps an hour
+  ends at once. The wall clock starts at 2026-01-01T00:00:00Z.
+- When every task waits for another, the test fails with a message that says
+  what each one waits for, instead of hanging.
+- A test that waits for a socket fails with a message: what happens outside the
+  program has no schedule. A foreign library's own threads have none either.
+- The program is compiled without optimization, and each test runs up to N
+  times: name the tests of tasks with a filter, and give their loops few turns.
+
+Passing N schedules does not prove that a program has no race. The environment
+variable `IRON_SCHEDULE=SEED` puts any program Iron built under a schedule; it
+then gives way at the operations of tasks, locks, channels and atomics only.
+Neither is available on Windows.
+
+<!-- /unreleased -->
+
 ### 10.3 Third-party code
 
 Iron has no package manager, registry or lockfile. To use third-party

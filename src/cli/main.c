@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <stdio.h>
 #include "version_json.h"
 #include <stdlib.h>
@@ -217,6 +218,7 @@ static int ironc_main(int argc, char **argv) {
     bool emit_c = false;
     bool test_build = false;
     const char *test_filter = NULL;
+    IronTestSchedules schedules = { 0, 0 };   /* test --schedules / --schedule */
     bool force_comptime = false;
     bool dump_ir_passes = false;
     bool no_optimize = false;
@@ -345,6 +347,30 @@ static int ironc_main(int argc, char **argv) {
             }
         } else if (strcmp(argv[i], "--release") == 0) {
             release = true;
+        } else if (strcmp(cmd, "test") == 0 && (strncmp(argv[i], "--schedules=", 12) == 0 ||
+                                                strncmp(argv[i], "--schedule=", 11) == 0)) {
+            bool many = argv[i][10] == 's';
+            const char *text = strchr(argv[i], '=') + 1;
+            char *end = NULL;
+            errno = 0;
+            unsigned long long n = strtoull(text, &end, 10);
+            if (text[0] < '0' || text[0] > '9' || *end || errno != 0 || (many && n == 0)) {
+                fprintf(stderr, many ? "error: --schedules takes the number of schedules to try, "
+                                       "at least 1, not '%s'\n"
+                                     : "error: --schedule takes the seed of a schedule, a whole "
+                                       "number, not '%s'\n", text);
+                return 1;
+            }
+            if (schedules.count > 0) {
+                fprintf(stderr, "error: give --schedules or --schedule once, not both\n");
+                return 1;
+            }
+#ifdef _WIN32
+            fprintf(stderr, "error: a schedule chosen by a seed is not supported on Windows\n");
+            return 1;
+#endif
+            schedules.first = many ? 1 : n;
+            schedules.count = many ? n : 1;
         } else if (strcmp(argv[i], "--offline") == 0) {
             /* No automatic downloads (toolchain.h). */
             iron_downloads_set_offline();
@@ -865,8 +891,8 @@ static int ironc_main(int argc, char **argv) {
         const char *path = source_file ? source_file : ".";
         size_t pl = strlen(path);
         if (pl > 5 && strcmp(path + pl - 5, ".iron") == 0)
-            return iron_test_file(path, test_filter);
-        return iron_test(path);
+            return iron_test_file(path, test_filter, schedules);
+        return iron_test(path, schedules);
     }
 
     /* A short error, as iron gives: the whole help scrolled it away. */

@@ -3106,6 +3106,15 @@ if(NOT WIN32)
         set_tests_properties(test_schedule_seed PROPERTIES
             LABELS "integration" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "schedule_seed OK")
+        # iron test --schedules=N and --schedule=SEED (#3259).
+        add_test(
+            NAME test_schedule_runner
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/schedule_runner.py
+                $<TARGET_FILE:ironc> $<TARGET_FILE:iron>
+        )
+        set_tests_properties(test_schedule_runner PROPERTIES
+            LABELS "integration" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "schedule_runner OK")
     endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
