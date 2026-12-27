@@ -4342,6 +4342,14 @@ if(Python3_EXECUTABLE)
             stmt coll obj closure)
     set_tests_properties(prog_fuzz PROPERTIES
         LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+    # The first program of every area gets the verdict its generator computed,
+    # and a program that must not build passes for no other reason (#3209).
+    # ci.yml leaves out ^prog_fuzz, so the name does not start with it.
+    add_test(NAME test_prog_fuzz_verdict
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz_verdict.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_verdict)
+    set_tests_properties(test_prog_fuzz_verdict PROPERTIES
+        LABELS "codegen" PROCESSORS 4 TIMEOUT 600)
     # Data shapes combined with operations (#1194, tests/fuzz/shape_fuzz.py):
     # fixed seeds, each built with every pipeline and run under valgrind
     # where it is installed (output, drop counts, leaks, parity,

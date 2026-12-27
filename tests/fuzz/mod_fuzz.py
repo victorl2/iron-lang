@@ -98,8 +98,9 @@ def check_build_failed(r, errors, what):
     got = codes(out)
     if not got:
         raise Fail('ccfail', f'{what} failed without a diagnostic code:\n{out[-4000:]}')
-    if not (got & errors):
-        raise Fail('wrong', f'{what}: expected {" or ".join(sorted(errors))}, got '
+    if not got & errors or got - errors:
+        # (a code nobody expected: the project is rejected for another reason)
+        raise Fail('wrong', f'{what}: expected only {" or ".join(sorted(errors))}, got '
                             f'{" ".join(sorted(got))}:\n{out[-3000:]}')
 
 
