@@ -27,6 +27,19 @@ type = "bin"            # or "lib"
 iron = ">= 4.1.0"       # optional minimum compiler version
 ```
 
+<!-- unreleased -->
+### The borrow checker is on by default
+
+`iron` and `ironc` refuse a program that uses a pointer after its storage is
+gone, changes a list while it is iterated or lent, or shares unlocked data
+between threads (`E0374` to `E0380`). Fix the program: copy what you need
+out first, end the loop before the change, keep shared state inside a
+`Mutex`. A function that calls an `extern func` or uses raw memory is
+marked `//iron:noborrow: <reason>`. `--borrow-check=off`, or
+`borrow_check = "off"` under `[package]`, builds without the checker; the
+run-time checks stay.
+<!-- /unreleased -->
+
 ### No package manager
 
 Iron has no package manager, registry, or lockfile, and `iron.toml` has no
