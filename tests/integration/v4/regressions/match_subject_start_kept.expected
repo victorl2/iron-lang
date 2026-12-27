@@ -1,0 +1,65 @@
+an element of a view
+  desk 10
+  use token number 12 long enough for the heap
+  drop 12
+  drop 11
+  drop 10
+a payload that can be copied
+  desk 20
+  at 1
+  use name number 20 long enough for the heap
+  drop 22
+  drop 21
+  drop 20
+a slice
+  desk 30
+  use name number 30 long enough for the heap
+  drop 32
+  drop 31
+  drop 30
+a view a function hands on
+  at 4
+  desk 40
+  at 0
+  use token number 42 long enough for the heap
+  drop 42
+  drop 41
+  drop 40
+a local box
+  use token number 51 long enough for the heap
+  at 0
+  use token number 52 long enough for the heap
+a box a call returns
+  boxed 60
+  use token number 61 long enough for the heap
+  drop 62
+  drop 61
+  drop 60
+  boxed 70
+  at 0
+  use token number 72 long enough for the heap
+  drop 72
+  drop 71
+  drop 70
+a pointer a function returns
+  at 8
+  boxed 80
+  use token number 80 long enough for the heap
+  drop 82
+  drop 81
+  drop 80
+  drop 52
+  drop 51
+  drop 50
+a value
+  boxed 110
+  drop 112
+  drop 111
+  drop 110
+  length 41
+a heap object is made once
+  at 90
+  use token number 90 long enough for the heap 90
+  at 100
+  use token number 101 long enough for the heap
+end

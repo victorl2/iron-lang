@@ -8477,6 +8477,34 @@ anything but a `match` (#2550; `tests/integration/temporary_subject/matrix.py`
 names the programs), and a match on an element of a view of a list in a
 temporary (#3142).
 
+**A subject read through a view or a pointer without a name (#3142).** Such
+a path is a place (`iron_hir_expr_is_place`: an element of a view, a field
+behind a pointer), so the walk above stops there, and the lowering took the
+value to be kept by somebody else. Nobody kept it: the temporary a view was
+of (`mk().es.view()[0]`) ended before the arm, the hold of
+`b.unwrap().shape` had no place to name and the subject was copied and
+dropped, and `(heap P(1)).e`, a handle with the type of its value, was made
+once for the test and once for each binding of an arm.
+
+`match_binds_start` (`hir_lower.c`), which `match_keeps_temporary` asks first,
+binds in a block around the match what the path starts at, as `val`
+bindings written before the match would:
+
+- the temporary or the `heap` object at the root (`__match_owner`), whatever
+  the type of the value, since an arm views a payload that can be copied as
+  well. The walk goes through the receiver of a call that returns a view or
+  a pointer, through a view it is given, and through a `Box` (a value with a
+  part that cannot be copied, not a lock guard) given to a call that returns
+  a pointer. What is written before such an operand is evaluated before it
+  (`__match_operand`);
+- the pointer the subject is read through (`__match_pointer`), unless
+  reading it again runs nothing.
+
+A view is not bound: the subject is read through it once. A `heap` object
+is not freed, as a binding of one is not (manual, 6.2). Not covered: an
+element of interface type of a view of an array, which is copied and dropped
+also where the view has a name (#3172).
+
 **An implementor that keeps the object in a list (#2433).** The subject
 of a type match was lent only where `iron_type_nocopy_part` answered,
 which does not look into a list, a map or a set. An interface whose
