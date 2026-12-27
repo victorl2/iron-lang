@@ -2676,15 +2676,26 @@ if(NOT WIN32)
             PASS_REGULAR_EXPRESSION "library_iface_elements_memcheck (OK|SKIPPED)")
         # The same boundary with generated programs compared with a model:
         # the library changes and replaces elements and the program
-        # reverses the list under its loop, where the one-source build is
-        # no oracle (it lends elements itself and stops at the reverse).
+        # reverses the list under its loop, against the library and as
+        # one program.
         add_test(
             NAME test_library_iface_elements_model
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/library_iface_elements_model.py $<TARGET_FILE:ironc> 1 120
         )
         set_tests_properties(test_library_iface_elements_model PROPERTIES
             LABELS "integration;borrow" TIMEOUT 1800
+            PROCESSORS 4
             PASS_REGULAR_EXPRESSION "library_iface_elements_model (OK|SKIPPED)")
+        # A reverse and a push of a list of interface values while one of
+        # its elements is in use (#2884): stopped while an element is lent
+        # by its position, by this build or by a library, and by nothing
+        # else.
+        add_test(
+            NAME test_iface_list_reverse
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/iface_list_reverse/matrix.py $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_iface_list_reverse PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800 PROCESSORS 4)
     endif()
     # A `pub var` field given a new value is set in place (#2880): the
     # programs of tests/integration/pub_var_store, with and without `pub`,

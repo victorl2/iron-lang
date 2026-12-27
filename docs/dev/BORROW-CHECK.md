@@ -9083,21 +9083,42 @@ parked value needs) now has the three facts in both builds whatever each
 build's own code does, and the prune pass keeps the third operand of a
 round hold for it.
 
-One thing is still asked of the build's own code alone
-(`iface_elem_lent_here`): the stop of a `push` or a `reverse` of a pinned
-list, which a build has where its own code lends an element by position
-(`IRON_LIST_GROW_CHECK` before the call, `emit_c.c`). A program that lends
-no element may push within the capacity of a list and reverse it under a
-loop over it, and the checker accepts the reverse; a first version of
-this change gave the program the stop because the library might lend, and
-stopped such programs (found by probing: 14 shapes, among them the split
-of `for_round_iface/reverse_then_assign.iron`). The library's own code has
-the stop where it lends. What this leaves as it was before: an element
-that the library lends by position to a `var` parameter of its own while
-a function of the program reverses the list is not stopped, and the
-parameter then names the element that came to that position (the
-one-source build stops; no memory error, #2885; the one-source form of
-the question is #2884).
+**The stop of a reverse (#2884).** An element of a list of interface
+values is given to a `var` parameter, to a pointer parameter and to a
+method that changes it by its position (`IronIfaceRow`), and a `reverse`
+gives the position to another element. It moves no element in the arrays of
+the implementors and frees nothing, so no other reader of the list minds
+it: a loop and an arm go on with the order as it is. The question is
+therefore whether an element is lent by its position *now*, and it is
+answered at run time. The pin such a lend takes on the registry of the
+list's buffers counts apart in the same entry of the table
+(`iron_list_row_pin` for the call, `iron_list_row_hold` while the later
+operands of the call run, `call.pin_row` of a `$hold_pin`), and the
+reverse of two elements or more asks for it (`IRON_LIST_ROW_CHECK`). The
+registry is the same in a library and in the program that links it, so
+each sees what the other lends.
+
+Before, the stop was written where the code of the build lent an element of
+such a list anywhere, and fired under any pin. A loop that reversed its
+list stopped because of a call elsewhere in the program; and a program
+that lent nothing had no stop, so a list reversed while a library had lent
+its element gave the `var` parameter another element, and under a loop
+over the list the round's copy was refreshed from the wrong element and
+read freed memory. A `push` had the same stop and has none of its own now:
+one that fits moves nothing and changes no position, and one that grows an
+array stops at the pin where it grows (`_iron_sl_realloc_tracked`), as a
+`push` to any other list does.
+
+A method that changes its receiver stops the reverse as a `var` parameter
+does. The method itself goes on with its element wherever the position
+went, but the refresh of a round after it goes by the position, and the
+manual's rule for an interface value in any other list is the same.
+
+Evidence: `tests/integration/iface_list_reverse/matrix.py` (390 programs:
+what uses the element by where the list is, by layout, as one program and
+against the library, under valgrind), of which the compiler before the
+change fails 128: 96 are not stopped, 24 are stopped though nothing is
+lent, 8 read freed memory.
 
 Nothing else changes: the round hold is still taken
 out where nothing the round runs may change a place that is not a local
@@ -9117,8 +9138,9 @@ Evidence: `library_iface_elements_model.py`
 library changes and replaces elements and the program reverses the list
 under its loop, and compares what each prints with a model of the rule
 (the variable of a round is the element the round started with): seeds
-1 to 120, 91 run to the end and 29, which lend an element themselves, are
-stopped at a reverse as in one build; main's compiler fails at seed 4.
+1 to 120, each against the library and as one program, all run to the end
+(before #2884 the ones that lend an element themselves were stopped at a
+reverse).
 `tests/integration/library_iface_elements/` (20 programs
 written by `generate.py`, which states the matrix: kinds of list by
 readers by changes, against a library that only changes elements and one

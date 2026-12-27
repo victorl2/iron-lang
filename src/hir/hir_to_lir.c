@@ -433,6 +433,9 @@ typedef struct {
  * whose object is kept for the call (#2419) is retained until the keep has
  * ended. `value` is the read of the object through that handle. */
 static const char KEPT_RECEIVER_HANDLE[] = "$kept_receiver";
+/* `for_callee` of a pinned list one of whose elements is given by its
+ * position (#2884): the pin is let go as the kind it was taken as. */
+static const char LENT_BY_POSITION[] = "$lent_by_position";
 
 typedef struct {
     IronLIR_ValueId slot;
@@ -1513,6 +1516,7 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
         else if ((*temps)[ti].pin) {
             IronLIR_Instr *unpin = emit_hold_pin(ctx, "$hold_unpin", (*temps)[ti].value, span);
             if (unpin) unpin->call.pin_grows = (*temps)[ti].grows;
+            if (unpin) unpin->call.pin_row = (*temps)[ti].for_callee == LENT_BY_POSITION;
         }
         else if ((*temps)[ti].is_slot) {
             IronLIR_Instr *drop = emit_drop_glue_call(ctx, (*temps)[ti].value, span);
@@ -5180,7 +5184,9 @@ static void loop_track_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Val
  * evaluated until the later operands have run:
  *   - each list the place is, or lies in, an element of is pinned
  *     ($hold_pin): a later operand that would move or free its buffer stops
- *     the program with the panic a `for` loop over the list gives. The pin
+ *     the program with the panic a `for` loop over the list gives, and so
+ *     does one that reverses a list of interface values whose element is
+ *     the place (LENT_BY_POSITION). The pin
  *     ends before the call itself (`pins`); what the callee does to the list
  *     is the emitter's pin for the call (#543);
  *   - each bounded vector the place is, or lies in, an element of has the
@@ -5256,8 +5262,14 @@ static void hold_address_place(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwned
             /* nothing to keep at this step */
         } else if (d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY && bt->array.size < 0 &&
             !bt->array.is_bounded && !fat_handle_value_source(ctx, below, &gen_source)) {
-            emit_hold_pin(ctx, "$hold_pin", below, span);
+            /* An element of a list of interface values is given by its
+             * position in the order of the list, which a reverse gives to
+             * another element (#2884). */
+            bool row = v == place && bt->array.elem && bt->array.elem->kind == IRON_TYPE_INTERFACE;
+            IronLIR_Instr *pin = emit_hold_pin(ctx, "$hold_pin", below, span);
+            if (pin) pin->call.pin_row = row;
             TempOwned lp = { below, bt, false, false, true, false, NULL, false, false, false };
+            if (row) lp.for_callee = LENT_BY_POSITION;
             arrput(*pins, lp);
         } else if (d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY &&
                    bt->array.is_bounded && !bt->array.was_fixed) {

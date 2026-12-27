@@ -32,7 +32,6 @@ static void note_lent_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId id
     if (!elem || elem->kind != IRON_TYPE_INTERFACE || !elem->interface.decl) return;
     const char *name = emit_mangle_name(elem->interface.decl->name, ctx->arena);
     shput(ctx->iface_elem_lent, name, true);
-    shput(ctx->iface_elem_lent_here, name, true);
     shput(ctx->iface_elem_assigned, name, true);
 }
 
@@ -166,12 +165,9 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
      * under the program's loop left the loop variable and the binding of
      * an arm on freed memory.
      *
-     * One thing stays with what this build's own code lends
-     * (iface_elem_lent_here): the stop of a push or a reverse of a list
-     * that is pinned (emit_c.c). A program that lends no element may push
-     * within the capacity of a list, and reverse it, under a loop over
-     * it, and the checker accepts the reverse; stopping those because a
-     * library might lend an element would stop programs that are right. */
+     * The stop of a reverse is no such fact: it asks at the reverse
+     * whether an element of the list is lent by position now, by this
+     * build or by the other (IRON_LIST_ROW_CHECK, #2884). */
     for (int ri = 0; ri < (int)shlen(ctx->iface_reg->map); ri++) {
         Iron_IfaceEntry *entry = &ctx->iface_reg->map[ri].value;
         if (!entry->iface_decl ||
@@ -697,6 +693,8 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
      * being read and no other. */
     iron_strbuf_appendf(sb,
         "static inline void Iron_SplitList_%s_reverse(Iron_SplitList_%s *_sl) {\n"
+        /* (Of fewer than two elements no position changes hands.) */
+        "    if (_sl->_order_count > 1) IRON_LIST_ROW_CHECK(_sl->_tracked);\n"
         "    IRON_MATCH_REVERSED(_sl->_order, (size_t)_sl->_order_count, sizeof(*_sl->_order));\n"
         "    for (int64_t _a = 0, _b = _sl->_order_count - 1; _a < _b; _a++, _b--) {\n"
         "        unsigned char _t[sizeof(*_sl->_order)];\n"
