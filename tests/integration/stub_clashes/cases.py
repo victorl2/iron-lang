@@ -61,6 +61,16 @@ pub object W1 impl Walker {
 pub var book: Book = Book()
 pub val hbook: shared Book = shared Book()
 pub var rows: [El] = [El(1), El(2)]
+pub object Shelf {
+    pub var els: [El]
+    pub var spare: [String]
+    pub init(i: Int) {
+        self.els = [El(i)]
+        self.spare = [name(i)]
+    }
+}
+pub var shelves: [Shelf] = [Shelf(1), Shelf(2)]
+pub var others: [Shelf] = [Shelf(3)]
 pub var text: String = name(5)
 var hidden: [String] = [name(8)]
 
@@ -72,6 +82,21 @@ pub func reitem() { rows[0].items[0] = name(9) }
 pub func rerow() { rows[0].items = [name(9)] }
 pub func rehidden() { hidden = [name(7)] }
 pub func retext() { text = name(3) }
+-- A writable view of a list in an element, and what is written through it (#2906).
+pub func els_mut(var p: [Shelf]) -> ViewMut[El] { return p[0].els.view_mut() }
+pub func refill(m: ViewMut[El]) { m[0].items = [name(9)] }
+pub func fill_first(var p: [Shelf]) { refill(els_mut(p)) }
+pub func fill_shelf() { refill(els_mut(shelves)) }
+pub func holds_el(m: ViewMut[El]) {
+    val v = shelves[0].els[0].items.view()
+    m[0].items = [name(9)]
+    println(v[0])
+}
+pub func holds_first(var p: [Shelf]) {
+    val v = shelves[0].els[0].items.view()
+    fill_first(p)
+    println(v[0])
+}
 
 pub func fwalk(var o: Book) {
     for p in o.pages {
@@ -188,6 +213,19 @@ CASES = {
     'view_private_global': ('', 'showhidden(rehidden)', NO, NO),
     'view_private_global_handed_on': ('func g(f: func() -> Void) { showhidden(f) }\n', 'g(rehidden)',
                                       NO, NO),
+    # A write through a writable view that a function returned (#2906).
+    'write_through_result': ('', 'holds_el(els_mut(shelves))', NO, NO),
+    'write_through_result_in_callee': ('', 'holds_first(shelves)', NO, NO),
+    'write_through_result_changes': ('func keep(v: View[String]) {\n    fill_shelf()\n    println(v[0])\n}\n',
+                                     'keep(shelves[0].els[0].items.view())', NO, NO),
+    'write_through_result_changes_param': (
+        'func keep(var l: [Shelf]) {\n    val v = shelves[0].els[0].items.view()\n    fill_first(l)\n'
+        '    println(v[0])\n}\n', 'keep(shelves)', NO, NO),
+    'near_write_through_result': ('', 'holds_el(els_mut(others))', OK, OK),
+    'near_write_through_result_in_callee': ('', 'holds_first(others)', OK, OK),
+    'near_write_through_result_changes': (
+        'func keep(v: View[String]) {\n    fill_shelf()\n    println(v[0])\n}\n',
+        'keep(shelves[0].spare.view())', OK, OK),
     # A change behind a handle without a name (#2909), under a view behind a
     # global handle: every build. Where the holder is given its handle beside
     # the function the view is behind a parameter, and the checker says it.
@@ -351,7 +389,7 @@ def main():
                 bad.append(f'malformed ({what}): {got}, expected E0382')
         # A stub of the format before has no such line: the answer is the old one.
         old = re.sub(r'(?m)^ *//iron:clashes .*\n', '', stub)
-        old = old.replace('-- iron-stub-borrow: 11\n', '-- iron-stub-borrow: 10\n')
+        old = old.replace('-- iron-stub-borrow: 12\n', '-- iron-stub-borrow: 10\n')
         got = check([], '--packed-source', pack('older', old, text))
         if got != OK:
             bad.append(f'format 10: {got}, expected {OK}')

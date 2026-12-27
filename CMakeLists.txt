@@ -2233,6 +2233,20 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "optional_pin_matrix (OK|SKIPPED)")
     endif()
+    # A `nocopy` value in an optional, given by value and read at the
+    # caller's place after the place was left null or given another value
+    # (#3068): what the parameter is, how it is read, what happens to the
+    # place. The new value or a stop, no memory error under valgrind.
+    if(NOT WIN32)
+        add_test(
+            NAME test_lent_optional_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/lent_optional_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_lent_optional_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "lent_optional_matrix OK")
+    endif()
     # A closure that captures a lock, a channel or an arena holds its own
     # reference to it (#2610): what the handle is, how it is bound, how the
     # closure outlives the block of the binding. The computed output, no
@@ -2541,6 +2555,19 @@ if(NOT WIN32)
                 LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
                 PASS_REGULAR_EXPRESSION "view_handle_keep_matrix (OK|SKIPPED)")
         endforeach()
+    endif()
+    # The memory of an arena a view operand lies in is kept until the
+    # operation on the view is done (#3157): how the value is reached, what
+    # the view is of, what the arena does, the operation.
+    if(NOT WIN32)
+        add_test(
+            NAME test_arena_view_keep_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/arena_view_keep_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 2
+        )
+        set_tests_properties(test_arena_view_keep_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "arena_view_keep_matrix (OK|SKIPPED)")
     endif()
     # The initializer of a global is held to the view rules (#2639): the
     # marked error on each marked line of tests/integration/view_global and
@@ -3972,6 +3999,20 @@ if(UNIX)
     set_tests_properties(test_view_part_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 6
         PASS_REGULAR_EXPRESSION "view_part_matrix (OK|SKIPPED)")
+
+    # The matrix of #2906: a write through a writable view that a function
+    # returned (`kids_mut(g)[0].label = ...`) under a view, or a loop, over
+    # what an element of it owns, by where the list lies, how the view is
+    # reached and who writes. A break is E0377 (E0370 where one function takes
+    # both views) and reads freed memory without the rule; a near miss is
+    # accepted and runs clean.
+    add_test(NAME test_view_part_write_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/view_part_write_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_view_part_write_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "view_part_write_matrix (OK|SKIPPED)")
 
     # The matrix of #2653: a part of a `for` variable behind a list of the
     # element (`x.items[0]`), matched on or given to a function while a
@@ -5903,6 +5944,23 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_param_lent_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_param_lent_matrix (OK|SKIPPED)")
+    endif()
+    # A function that gives views, itself given as a value (#2991): what the
+    # function that is given the views holds while it makes the change, by
+    # what the giver gives, by every way a second function brings the two
+    # together (a parameter, a lambda, a method, a field, a call result, a
+    # generic, a stage of a list), against the verdict of the call that
+    # names both; near misses are accepted in the three modes and run clean
+    # under valgrind. One program in five here; the whole matrix (matrix.py
+    # without --stride) when what a function says of the functions it runs
+    # changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_view_giver_value_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/view_giver_value/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_giver_value_matrix -j 4 --stride 5)
+        set_tests_properties(test_view_giver_value_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "view_giver_value_matrix (OK|SKIPPED)")
     endif()
     # A view that has no one name (#2427): every use of a view (a write
     # through it, a loop over it, a pointer into a list inside its element,

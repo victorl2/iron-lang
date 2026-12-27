@@ -548,7 +548,16 @@ is null), the program stops with
 call would go on with no value. A place that is given another value does
 not stop, and the call sees the new value, as it does for a place that is
 not optional. A `readonly` method and a parameter that is not `var` are
-given the value the check found, which is kept for the call (6.8). Comparing a value whose type is not nullable with `null` warns
+given the value the check found, which is kept for the call (6.8).<!-- unreleased --> A
+value that is never copied (a `nocopy` object, 6.7) is read where the
+caller keeps it, also by a parameter of type `T?` that the callee checks:
+given another value, the place shows the new one; left null, the program
+stops where the callee next reads the value, with
+`a value was set to null while a call that reads it is running`. A callee
+that reads it no more goes on. Where the callee gives the value on by
+value, or calls a method of it, the place must keep a value until that
+call returns: leaving it null stops the program at the write, as for a
+`var` parameter.<!-- /unreleased --> Comparing a value whose type is not nullable with `null` warns
 (`W0616`): the answer is known before the program runs.
 
 ```iron
@@ -1091,7 +1100,10 @@ that is given, a slice of it and a view of the whole list stay good. A
 view that a function returned when it was given the list, or a view of it,
 may be a view of a part of any element (`first_tags(rows)`), so it ends
 with a write through a `ViewMut` of that list, a statement or a call, as
-it ends when the write names the list. Take
+it ends when the write names the list. A `ViewMut` that a function returned
+may likewise be of a list anywhere under what the function was given
+(`kids_mut(rows)`): a write through it ends a view of a part of any list
+there that has elements of the type of the view. Take
 the view of the part again after the call, or give the read-only form
 (`m.as_view()`, or a function that declares a `View` parameter, which is
 lent that form) when the function only reads.
@@ -7278,7 +7290,13 @@ The rule in full:
   is known of where it is called (the result of a call, a value read out
   of a field or a list) may hold anything under a view it is given: giving
   it two views of one list, one of them writable, or a view beside a
-  function the callee made, is rejected.
+  function the callee made, is rejected. The function that gives the views
+  may be given as a value too: `call(ap, walk)`, with a `call(a, g)` that
+  does `a(g)`, is `E0377` as `ap(walk)` is, through any number of functions
+  that hand the two on. Where nothing is known of the giver (the result of
+  a call, a value read out of a field or a list), it may give any view: a
+  function that holds a place under a view it is given while it changes
+  one is not given to it.
 - A value given by value is lent with its lists: the call keeps what the
   value owns itself and pins its lists, and does not keep the elements of
   those lists. A function that holds a view of something in such an element
@@ -7351,7 +7369,15 @@ keeps an operand that is in use by value, in every mode:
   reading the object the view was taken of, and a `drop` block of that
   object runs when the operation is done. This keeps the object and not
   the buffer of its list: a list that is changed where it is (`push`,
-  `clear`) under a view of it is not kept.<!-- /unreleased -->
+  `clear`) under a view of it is not kept.
+- The elements of an array of fixed size and of a bounded vector, and the
+  bytes of a short `String`, lie in the bytes of the value they are a field
+  of. When that value is in an arena, the memory of the arena they lie in is
+  kept until the operation on a view of them is done (`show(d.three, a)`,
+  `use(p.t.bytes(), f)`). An arena that is reset, restored or replaced
+  meanwhile goes on in other memory of the same capacity, so the operation
+  reads what it was given, and the value itself is stale as after any reset.
+  The memory is used again when the operation is done.<!-- /unreleased -->
 - A list and a map are never copied implicitly (`E0328`). They are pinned
   for the operation instead, as a list is by a `for` loop over it: a later
   operand, or a function the callee runs, that would move or free the
@@ -9313,9 +9339,13 @@ call gives a view of:
 | `held(o)any` | may hold any place while it makes any change |
 | `gives(N:S)PLACE` | calls the function given for parameter `N` with a view of `PLACE` as its argument `S` (`*` after the place: a view of something stored under it) |
 | `gives(_)any` | gives some function it is given some view |
+| `passes(N:S)param(M)` | calls the function given for parameter `N` with the function given for parameter `M` as its argument `S` (borrow format 12, as the next two) |
+| `passes(N:S)any` | the same with a function that is not one of its parameters |
+| `passes(_)any` | may call any function it is given with any other |
 
 A stub of an older format states none of these: a function of it that has
-a view parameter holds any place while it makes any change.
+a view parameter holds any place while it makes any change, and one that
+is given a function of functions may call it with any other it is given.
 
 Above `//iron:changes` may stand `//iron:clashes` (borrow format 11), with
 what the rule on lists and views (section 6.9.7) reads from a body: the

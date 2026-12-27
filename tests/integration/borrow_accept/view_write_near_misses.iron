@@ -1,0 +1,90 @@
+-- #2906: near misses of a write through a writable view that a function returned. Where
+-- the elements of the view lie is not known, only that it is under what the function
+-- was given; each program here writes where no view that is read later can be.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    var nums: [Int]
+    init(i: Int) {
+        self.label = name(i)
+        self.nums = [i, 2, 3]
+    }
+}
+object Toy {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+object Row {
+    var kids: [Kid]
+    var toys: [Toy]
+    var title: String
+    init(i: Int) {
+        self.kids = [Kid(i)]
+        self.toys = [Toy(i)]
+        self.title = name(i)
+    }
+}
+var g: [Row] = [Row(1), Row(2)]
+var o: [Row] = [Row(3)]
+func kids_mut(var p: [Row]) -> ViewMut[Kid] { return p[0].kids.view_mut() }
+func other_list(m: ViewMut[Kid]) {
+    val b = g[0].kids[0].label.bytes()
+    m[0].label = name(77)
+    println("{b.len()}")
+}
+func other_field(m: ViewMut[Kid]) {
+    val b = g[0].kids[0].nums.view()
+    m[0].label = name(78)
+    println("{b.len()}")
+}
+func outer_field(m: ViewMut[Kid]) {
+    val b = g[0].title.bytes()
+    m[0].label = name(79)
+    println("{b.len()}")
+}
+-- A field of the same name, of an element of another type: the view has no such element.
+func other_type(m: ViewMut[Kid]) {
+    val b = g[0].toys[0].label.bytes()
+    m[0].label = name(80)
+    println("{b.len()}")
+}
+-- A loop over that list, and a view a function returned of something in it.
+func loop_other_type(m: ViewMut[Kid]) {
+    for t in g[0].toys { m[0].label = t.label }
+    for n in g[0].kids[0].nums { m[0].label = name(n) }
+    println(m[0].label)
+}
+func toy_text(p: [Toy]) -> Bytes { return p[0].label.bytes() }
+func part_of_other_type(m: ViewMut[Kid]) {
+    val b = toy_text(g[0].toys)
+    m[0].label = name(83)
+    println("{b.len()}")
+}
+-- A `var` view parameter that is given a slice of itself is a view of the same list.
+func shorter(var m: ViewMut[Row]) { m = m.slice(0, 1) }
+func same_list(var l: [Row]) {
+    var v = l.view_mut()
+    shorter(v)
+    val b = v[0].kids[0].label.bytes()
+    v[0].title = name(84)
+    println("{b.len()}")
+}
+func read_before(m: ViewMut[Kid]) {
+    val b = g[0].kids[0].label.bytes()
+    println("{b.len()}")
+    m[0].label = name(81)
+    val c = g[0].kids[0].label.bytes()
+    println("{c.len()}")
+}
+//iron:borrow
+func main() {
+    other_list(kids_mut(o))
+    other_field(kids_mut(g))
+    outer_field(kids_mut(g))
+    other_type(kids_mut(g))
+    loop_other_type(kids_mut(g))
+    part_of_other_type(kids_mut(g))
+    same_list(g)
+    read_before(kids_mut(g))
+    println(g[0].kids[0].label)
+}

@@ -152,6 +152,8 @@ Iron_FatPtr    iron_arena_rt_alloc(Iron_Arena_RT *a, uint64_t size);
 void           iron_arena_rt_reset(Iron_Arena_RT *a);                       /* ARENA-06 */
 Iron_ArenaSave iron_arena_rt_save(Iron_Arena_RT *a);                        /* ARENA-01 */
 void           iron_arena_rt_restore(Iron_Arena_RT *a, Iron_ArenaSave s);   /* ARENA-07 */
+void          *iron_arena_keep(Iron_FatPtr fp);     /* the block of a cell, for a view of it (#3157) */
+void           iron_arena_unkeep(void *block);
 uint64_t       iron_arena_rt_used(Iron_Arena_RT *a);                        /* ARENA-01 */
 uint64_t       iron_arena_rt_capacity(Iron_Arena_RT *a);                    /* ARENA-01 */
 void           iron_arena_rt_destroy(Iron_Arena_RT *a);

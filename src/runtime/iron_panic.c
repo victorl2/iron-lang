@@ -1345,6 +1345,30 @@ void iron_recv_pinned_panic(void) {
     abort();
 }
 
+/* A call reads a value it was given by value, where the caller keeps it,
+ * and the place was set to null since the call tested it (#3068,
+ * IRON_LENT_VALUE_CHECK). */
+void iron_lent_value_null_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("a value was set to null while a call that reads it is running", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"value_set_null\"}\n", stderr);
+    } else {
+        fputs("iron: a value was set to null while a call that reads it is running\n", stderr);
+        fputs("  a value that is never copied (an object declared nocopy, a lock, a channel,\n"
+              "  a file) is read where the caller keeps it; the place must hold a value\n"
+              "  until the call has read it (read what is needed first, or set the place\n"
+              "  to null afterwards)\n", stderr);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* An optional place was left null while a call given the address of the
  * value in it was running (#2336): a method that changes its receiver, or
  * a `var` parameter. */

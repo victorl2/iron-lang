@@ -33,6 +33,7 @@
 #ifndef IRON_ARENA_RT_H
 #define IRON_ARENA_RT_H
 
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>  /* offsetof for the ABI-lock _Static_asserts */
@@ -68,8 +69,25 @@ _Static_assert(offsetof(IronArenaAllocHdr, size) == 8,
  * iron_runtime.h:153). new() uses a plain `offset` bump; new_threadsafe()
  * uses the DEDICATED `atomic_offset` field with a compare-and-swap loop
  * (NOT `gen` — gen is the invalidation counter, not the bump pointer). */
+/* The memory of an arena is one block. A view of bytes that lie in a cell (an
+ * array of fixed size, a bounded vector, a short String) is a pointer and a
+ * length and knows no generation, so the block it reads is kept for the
+ * operation the view is given to (iron_arena_keep, #3157). A block that is
+ * kept is not written again by a reset or a restore: the arena goes on in
+ * another one, and comes back to the first when nothing keeps it. */
+typedef struct Iron_ArenaBlock {
+    char                   *base;
+    uint64_t                capacity;
+    uint64_t                from;      /* the offset it was taken into use at: cells that are
+                                        * valid and lie below that are in an older block */
+    iron_atomic_u64         keeps;     /* operations that read it (written under the lock) */
+    bool                    left;      /* its arena has ended: freed by the last keep */
+    struct Iron_ArenaBlock *older;     /* in Iron_Arena_RT.blocks or .idle */
+    struct Iron_ArenaBlock *reg_prev, *reg_next;    /* every block of the program */
+} Iron_ArenaBlock;
+
 typedef struct Iron_Arena_RT {
-    char            *base;          /* malloc-backed buffer */
+    _Atomic(char *)  base;          /* malloc-backed buffer: blocks->base */
     uint64_t         offset;        /* current bump offset (plain path) */
     uint64_t         capacity;      /* ARENA-01 capacity() */
     iron_atomic_u64  gen;           /* the current segment's generation (see below) */
@@ -89,6 +107,10 @@ typedef struct Iron_Arena_RT {
     uint64_t         nsegs, segcap;
     iron_atomic_u64  used;
     uint64_t         epoch;
+    /* The block allocations come from, then the ones below it that hold
+     * cells a restore left valid; and the blocks not in use. */
+    Iron_ArenaBlock *blocks;
+    Iron_ArenaBlock *idle;
     _Alignas(IRON_CACHELINE) iron_atomic_u64 atomic_offset; /* hot threadsafe bump counter */
 } Iron_Arena_RT;
 
@@ -114,6 +136,22 @@ uint64_t       iron_arena_rt_used(Iron_Arena_RT *a);                  /* ARENA-0
 uint64_t       iron_arena_rt_capacity(Iron_Arena_RT *a);              /* ARENA-01 */
 void           iron_arena_rt_destroy(Iron_Arena_RT *a);   /* drops a reference */
 void           iron_arena_rt_retain(Iron_Arena_RT *a);    /* a spawned task's share */
+
+/* Keep the block `addr` lies in while an operation reads a view of bytes in
+ * it, and let it go (#3157). `gen` is the generation of the handle or pointer
+ * the view was made through: one that is of no arena keeps nothing and costs
+ * the test. Returns what iron_arena_unkeep is given, NULL for nothing. */
+Iron_ArenaBlock *iron_arena_keep_slow(const void *addr);
+void             iron_arena_unkeep_slow(Iron_ArenaBlock *b);
+static inline void *iron_arena_keep(Iron_FatPtr fp) {
+    if ((fp.gen & (IRON_STACK_TAG | IRON_GEN_SLOT_TAG | IRON_GEN_ARENA_BIT)) !=
+        (IRON_GEN_SLOT_TAG | IRON_GEN_ARENA_BIT))
+        return NULL;
+    return iron_arena_keep_slow(fp.addr);
+}
+static inline void iron_arena_unkeep(void *b) {
+    if (b) iron_arena_unkeep_slow((Iron_ArenaBlock *)b);
+}
 
 /* ── Thread-local active-arena stack (ARENA-11) ────────────────────────────
  * Intrusive singly-linked stack, mirroring iron_init_cleanup_top

@@ -4247,8 +4247,9 @@ call of mine holds the place `base` + steps, by value or by address".
   too where such a `val` is given to a callee that runs its parameter
   (`callee_changes`: `apply(cb)` inside a lambda given to the call).
 - *Not followed:* the parameter after it went through a `var`, a list, a
-  field, the result of a function or the parameter of a lambda kept in a
-  `val`. The callee then runs "a function value" and the caller is not
+  field or the result of a function. (The parameter of a lambda kept in a
+  `val` is followed since #2991, "A function that gives views, given as a
+  value".) The callee then runs "a function value" and the caller is not
   told; pinned in `tests/integration/borrow_operand_gaps/parameter_*`.
   Rejecting there means taking every function value in a function that
   has a function parameter for that parameter, which is part of the
@@ -4573,6 +4574,43 @@ outside its own locals
 (`pinned_*`: the flag's address pushed on the thread's list of pins
 and popped, no lock); one load of the thread's pin count after each
 store of such a value.
+
+**A `nocopy` value in an optional, given by value (#3068).** A by-value
+parameter whose type is never copied is the address of the caller's place,
+and so is one of type `M?`. Its null check lasts for the whole function,
+because nothing in the function assigns the parameter, but the place can
+be written under another name by a call it makes. `gn.o = null` ended the
+value without a trace: `M` needs no `drop` of its own, so the write asked
+no guard (#2390), and the read gave the bytes of no value. Three rules:
+
+- *A read asks again.* The cast that takes the value out of the optional
+  (`T?` to `T`) is marked `cast.lent_value` by `mark_optional_pins` when
+  it reads a lent parameter or a part in its bytes, in a function that may
+  leave some place null (`iron_lir_null_change_compute`), and always when
+  a lambda or a task reads such a parameter it borrows: what runs between
+  the null check and the body (the callee the lambda was given to, the
+  code before the task) is not in the body. The emitter writes
+  `IRON_LENT_VALUE_CHECK(&place)` before it, and once more at a call that
+  is given the value by its address when a later operand of the call has
+  run since (`both(v, g())`, `call.check_opt_mask`). It is a check at the
+  read and not a pin of the place, so that a callee that sets the place to
+  null and is done with the parameter goes on, as does one given another
+  value.
+- *A lent parameter is a place.* `emit_vid_is_storage_path` answered no
+  for a parameter, so a value or a part of one that was given on by value
+  (`inner(v)`, `v.look()`, `val p: *Part = v.p`) was a copy on the stack,
+  and the next callee read memory the caller's place had released. It is
+  now lent where it lies, and has the pin of #2336 for the call: the
+  callee has no flag to ask, so the write that leaves the place null is
+  what stops, also under a callee that reads the value no more. A
+  narrowed field path (`inner(h.o)`) had that rule before.
+- *An optional is not unwrapped to be wrapped.* `inner(v)` for
+  `func inner(v: M?)` gives the place (`lent_optional_place`).
+
+A pointer to a part of the value, read after the place was left null, is
+stale (#2995). Not covered: an `M` that is no optional, given to an `M?`
+parameter, is wrapped into a copy of its bytes (#3180).
+Test: `tests/integration/lent_optional_matrix.py`.
 
 **An element of a bounded vector given by address (#2483).** A bounded
 vector keeps its elements inline (`{ uint32_t len; T data[N]; }`), so a
@@ -10083,8 +10121,21 @@ places without one. They have one now, or are asked about another way:
   A row given to such a parameter and lent on from there is recorded in
   its columns as well as behind the address (`_lent_copy_guard_ref`,
   `emit_converted_row_record` with a place): every other way to the
-  element asks there. An owner of a list lent on through a parameter of
-  the interface type is asked about by the address only (#3066).
+  element asks there.
+- **An owner of a list lent on through a `var` parameter of the interface
+  type (#3066).** Two questions missed it. The questions of #2384 (the
+  statements of a method that may write inside a list) asked by the
+  address of the receiver, and a method called as `g[0].change()` on a
+  list in columns has another gathered copy of the row for its receiver
+  than the parameter names: they ask in the columns as well
+  (`emit_lent_list_hit`, `emit_lent_list_check` in emit_c.c, through
+  `_lent_holds`). And the hold of a parameter that is bound to an object
+  (`IRON_IFACE_REF`, `IRON_IFACE_ROW`, #2585) kept what the value owns
+  without a key for the record of #2876, so a write by the names of the
+  fields (`g.xs[0] = 70`) was not stopped wherever the object lies, also
+  in a plain variable: the take is given the key
+  (`iron_lent_walk_key`) and the end of the hold ends the record, as for
+  a value in its own place.
 
 What still has no record: what `get` of a map lends and a change that
 goes through `get` (#1832, with or without the conversion), and an
@@ -10100,7 +10151,7 @@ returns), ways of converting, routes of the change and changes, and the
 shapes probing found (the handle replaced, the object given twice or by
 `var` beside, the element or its neighbour moved in a list, a bounded
 vector and a list in columns, the `Box` freed) and the change made
-through a `var` parameter, 3,277 programs.
+through a `var` parameter, 3,616 programs.
 
 **The element of a round (#2382).** The variable of a `for` loop is the
 bytes of the element, and the keep of the round (`keep_for_round`)
@@ -12674,6 +12725,45 @@ else let its place go. The checker's rejection stays: what it says is that
 the place was given another handle while the view was in use, and the
 program the user meant may be the one that reads the new object.
 
+**The compiled code keeps the arena (#3157).** The elements of an array of
+fixed size and of a bounded vector, and the bytes of a short `String`, lie
+in the cell of the value they are a field of. A view of them is a pointer
+and a length without a generation, so when the value is in an arena and the
+callee resets it, no check stopped the read: `show(d.three, a)` printed the
+bytes of the next value. A value given where the parameter is no view is
+copied, and a receiver or a `var` argument pins its generation
+(`iron_gen_pin`), which stops the program at the reset. A stop would end
+right programs here, those that reset the arena after the last read of the
+view, so the memory is kept instead.
+
+- `view_handle_keep` looks for a `shared` handle first. Where there is none
+  on the way, `view_source_cell` looks for the nearest `heap` or arena
+  binding or `*T` pointer, up to an element of a growable list, whose buffer
+  is in no arena. The keep is `$arena_keep(handle)`, which gives a token,
+  and `$arena_unkeep(token)`; it carries a `view_handle` number, ends where
+  the keep of a handle ends and is pruned by the same pass. A captured
+  binding is typed as its value, so the keep is given its slot, which the
+  emitter reads as the entry of the environment (the handle).
+- What a pointer points into is known at run time only: `iron_arena_keep`
+  tests the arena bit of the generation and returns at once for any other
+  storage. A pointer that is `unchecked` has no generation and is looked up
+  by its address.
+- The memory of an arena is a block (`Iron_ArenaBlock`). A reset or a
+  restore that finds the block in use kept goes on in another one, at the
+  offset it would have had (`arena_blocks_rewind`): `used()` and
+  `capacity()` do not change. After a restore the older block stays in
+  `blocks` as long as it holds cells below the save point. A block nothing
+  keeps waits in `idle` and is used again, so a program that resets under a
+  view in a loop has two blocks. The end of the arena frees what is not
+  kept; the rest goes with its last keep. Where nothing is kept a reset
+  costs one more load, and an allocation nothing but a second look at the
+  base in a synchronized arena.
+
+A lent `nocopy` value, a receiver and a `var` argument in an arena stop at
+the reset as before. `arena_view_keep_matrix.py` holds the keep: how the
+value is reached, what the view is of, what the arena does and the
+operation, under valgrind; `test_arena_rt` holds the blocks.
+
 **Tests.** `tests/compile_fail/borrow/view_read_by_handle_repointed_*.iron`
 (39 programs, in `borrow_view_read_memcheck.sh` with the others: each is
 E0377 and nothing else in the three modes; without the hint each builds,
@@ -14464,10 +14554,9 @@ the type for the callers (`hold_effect`), and they are asked.
 
 **Not closed.**
 
-- The function that gives two views of one list to a function it is
-  given, itself given as a value (`call(ap, <lambda>)`), and a loop over
-  a view parameter of a lambda: #2991, in the rule of the operands in
-  use (`borrow_operands.c`).
+- (Closed since: the function that gives two views of one list to a
+  function it is given, itself given as a value (`call(ap, <lambda>)`),
+  #2991, in the rule of the operands in use, `borrow_operands.c`.)
 
 **A library** states these in its stub (#1770): `beside(..) to{T}` and
 `beside(..) new{T}` in `//iron:clashes` are the type of the object a handle
@@ -15897,10 +15986,9 @@ place. A lambda called twice by its callee with crossed pairs of lists is
 rejected by the readings of the structural rule, which are not kept apart
 by call. A function of the callee's own making given beside a view to a
 function nothing is known of is rejected whatever it does. The list is
-#2992. Not followed, and holes that main has as well: the function that
-gives the views given as a value itself (`call(ap, f)` with `a(g)` in
-`call`), and a loop over the view parameter of a lambda with a function
-beside the view (#2991); the payload of an arm on an element of a view
+#2992. The function that gives the views may be given as a value itself:
+the next section (#2991). Not followed, and a hole that main has as well:
+the payload of an arm on an element of a view
 parameter (#2989). (A view of the binding of a match arm: #3019.)
 
 **In a stub** (borrow format 10): `while=CHANGE held(o)PLACE`,
@@ -15946,6 +16034,119 @@ misses; the compiler before the change misses 159 of the breaks; an
 interface value that is lent must print what was lent and read nothing
 freed when the checker is off, #2999).
 
+
+### A function that gives views, given as a value (#2991)
+
+The section above compares the views that `ap` gives with what `inner`
+holds where one call names both, `ap(inner)`. Between them may stand a
+third function that names neither:
+
+```iron
+func call(a: func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void,
+          g: func(View[Holder], ViewMut[Holder]) -> Void) { a(g) }
+func main() { call(ap, inner) }
+```
+
+`call` holds nothing, changes nothing and gives no view, so its list said
+nothing, `main` names the two functions in one call that is not a call of
+either, and the program was accepted in every mode. A default build read
+freed memory until #2999 made a call keep what it is lent through a view;
+what is left is a mistake the checked modes did not report.
+
+**The entry.** `IRON_OPW_PASSES`: the function calls the function it was
+given for parameter `index` with, as argument `slot`, a function: the one
+it was given for `base_index` (`base` `IRON_OPW_PARAM`), one it names or a
+lambda it wrote (`IRON_OPW_GLOBAL`, `global`; `owner` is the function a
+lambda is written in), or one it knows nothing of (`IRON_OPW_ALL`, with its
+type). `index` -1 is "more than is written here": over `PASSES_MAX` (32)
+entries, and a stub that does not say. Written by `value_passes` where the
+list of a function is made (`gives_note`), for a call of a function
+parameter by its name, through a `val` or inside a lambda the function
+runs.
+
+**Who reads it.** `run_passes`, at a call: each entry of the callee is
+placed through the arguments, which gives a pair of functions, the one
+that is run and the one it is run with. `run_given` puts the pair
+together as if the call `a(g)` stood there:
+
+- both known: the views the first gives (`GIVES`) are given to the second,
+  its `HELD` and `LENDS` entries are placed under them and compared
+  (`give_views`), and the `PASSES` entries of the first are run in turn
+  (a relay given to a relay);
+- one of them a function parameter of the function that is read: the pair
+  is an entry of its own list, so it passes through any number of
+  functions;
+- nothing is known of the giver (a `var`, an element, a field, the result
+  of a call, a global `val`, a parameter of a lambda): it may give any
+  view, one list twice among them (`given_any`), and a function that
+  holds a place under a view while it changes one is E0377. "Not known
+  here" and not "known to give nothing" is what the issue asks for;
+- nothing is known of the one that is given: it is held to two views of
+  one place, as above (`unknown_function_holds`).
+
+Each step from a function to one it runs goes down one level of a function
+type, so the readings of a call end. Their number is bounded (`PASS_STEPS`,
+4096 for one call): past it the call is reported, or the function "may do
+anything" in its own list. (A bound on the depth that dropped the pair
+instead accepted a program with eight levels of function types,
+`view_param_lent_giver_many_levels`.)
+
+A list method that runs a stage (`givers.forEach(func(a) { a(inner) })`)
+and a function kept in a field (`w.h(l.view(), l.view_mut())`) are calls
+of a function value and are read the same way. A lambda has no list of its
+own; one is made for it when a pair names it (`lambda_list`), once for one
+answer, and a lambda that is reached again while its list is made counts
+as unknown. When the pair is a mistake that the body of the lambda has
+already been reported for, the call does not report it again
+(`reported_in`).
+
+**The cache.** A caller of `call` depends on a function that only `call`
+names. The hash of what a caller reads of its callee
+(`iron_borrow_structural_effects_hash`) folds in the lists of the
+functions the callee's `PASSES` entries name, and of those these hand on
+(`iron_borrow_operand_passed_hash`); `borrow_cache_stale.sh` edits such a
+function alone.
+
+**In a stub** (borrow format 12): `passes(N:S)param(M)`, `passes(N:S)any`
+for a function the library names, `passes(_)any`. A function of an older
+stub that has a parameter which is itself given a function may run it with
+any function it is given; the others are read as before. The cases
+`relayed*` of `stub_changes.sh`.
+
+**What it rejects.** The call that brings the two together, or the call
+that gives a function to a giver nothing is known of. Not rejected: a
+giver of views of two lists, of a view of another global, a function that
+is done reading before it changes, an unknown giver whose view and change
+cannot meet by their types (`elems_meet`).
+
+**Limits, coarse.** An unknown giver given a function that holds an
+interface value under one view while it changes a list of another element
+type that holds an interface value too is rejected. A function parameter
+that a lambda captures is unknown inside the lambda when a function other
+than the one it is written in runs it: `a(func(v, m) { g(v, m) })` is
+rejected when `a` gives a view and a writable view, whatever `g` does and
+of whatever lists they are, where `a(g)` is judged by `g`. More than 32
+entries of a kind in one function are "anything". A report inside a
+function without `//iron:borrow` is not made in the default mode: the
+giver through a method of an interface, and through a `var` that is
+assigned another function, are seen there only with `--borrow-check=on`
+or a hint on that function. Of what #1534 lists as not followed, a
+parameter given to the parameter of a lambda kept in a `val` is followed
+now (`operand_lent_parameter_given_to_inner_lambda`).
+
+**Tests.** `tests/integration/view_giver_value/matrix.py`
+(`test_view_giver_value_matrix`, one program in five; the whole matrix by
+hand): what is held (4) by what the giver gives (6) by how the two come
+together (27), 648 programs, each held to the verdict of `ap(inner)`.
+The compiler before the change (`--expect-open`) accepts 171 programs that
+`ap(inner)` is rejected for. At run time the 57 that lend an interface value
+and the 57 that read a String beside a later operand run clean, and the 57
+that lend a list stop at its pin; the first read freed memory until a call
+through a view kept what it lends (#2999). Fixtures:
+`compile_fail/borrow/view_param_lent_giver_*` (19), and
+`borrow_accept/view_param_lent_giver_near_misses.iron` and
+`view_param_lent_giver_many_levels.iron`.
+
 ### A view of something an element owns, by how it is reached (#2547)
 
 A function that is given a list, or a view of one, may hand back a view
@@ -15984,11 +16185,10 @@ three probing passes, had eight causes (a ninth, #2898, is below them):
    rows_of(g)`, `uses(r)`: `clash_under_part` in `clash_hold`), for an
    argument with no one name and a function given beside the view
    (`hold_under_view`), and for the view parameter of a lambda
-   (`view_holds_of`). A change through such a view, and a loop or an
-   element lent through it, keep the place `place_of` gives: a
-   replacement named at a place around the real one ends what is held
-   under it, and a String or a list read out of the element by value is
-   a copy.
+   (`view_holds_of`). A loop or an element lent through it keeps the
+   place `place_of` gives: a String or a list read out of the element by
+   value is a copy. A change through such a view has a place of its own
+   (#2906, below).
 2. **A place under a view parameter, when the view given is of an array
    stored where it sits.** A view that a lambda or a callee takes of a
    part of an element of its view parameter (`val b = q[0].bytes()`) has a
@@ -16188,15 +16388,83 @@ again after it).
 
 Still accepted with the checker on: a view given as an argument, read
 after a callee pointed the shared handle it was taken through elsewhere
-(#2674), and a write
-through a writable view that a function returned, one field into an
-element (`m[0].label = ...` with `m` out of `kids_mut(g)`, #2906: the
-change is named at an element of `g`, one level above where it is).
+(#2674).
 
 A default build accepts every one of these where the view is of a local
 or of a parameter, as it accepts every program that only the hold of a
 view rejects; where it is of a global, of a part of one or of a local a
 closure captured, the report is an error of every build (#2840, below).
+
+### A write through a writable view that a function returned (#2906)
+
+`func kids_mut(var p: [Row]) -> ViewMut[Kid] { return
+p[0].kids.view_mut() }` returns a view of a list in an element of what it
+is given. `kids_mut(g)[0].label = ...` was named `g[..].label`: the
+element of a returned view is named as an element of what the function was
+given, and the real place is `g[..].kids[..].label`. A replacement at a
+place around the real one would end what is held under it, and that is why
+the whole element (`m[0] = Kid(7)`) was reported. One field into the
+element the name is not around the place but beside it, so a view of
+`g[0].kids[0].label` that was read after the write was accepted, on every
+build and with the checker on, and read freed memory.
+
+A `Place` and an `Effect` now say where the path is not known
+(`PartPath`): the steps before `from` are known, then come steps nobody
+knows, or none, then the steps from `past` on. `place_of` sets it for an
+element of a view a call returned; it goes with the place through
+`effects_of`, through the clash of a callee and into the stub of a library
+(`~F~P` after the place in `//iron:clashes`). Four things follow.
+
+- **A change is compared with every place it may be at.** `part_place`
+  gives, for the path a hold is on, each place the change can stand for:
+  the known steps, a stretch of the path of the hold, then the last
+  steps. The change ends the hold when one of them does (`view_hit`,
+  `effect_hits`, `part_hit`).
+- **The type of the elements narrows it.** The returned view has elements
+  of a type, and a stretch that ends at a list of another type is not
+  where the view is (`PartPath.elem`, `iron_borrow_other_elements`): a
+  write of `label` through a `ViewMut[Kid]` is no change of
+  `g[0].toys[0].label` when `toys` is a `[Toy]`. Two lists of one element
+  type in the same value cannot be told apart, so a view of a part of the
+  other one is ended too. What is held itself is asked as well: a loop
+  over `g[0].toys` is not changed by a write through a `ViewMut[Kid]`,
+  since no value of a `[Toy]` holds a `[Kid]`
+  (`iron_borrow_may_hold_elements`; an interface value is asked by its
+  implementors, `iron_type_may_hold_list_of`). A stub does not state the type, and there every
+  list counts.
+- **The view check of one function does the same** (`ThroughSource` in
+  `view_check.c`): with `m = kids_mut(l)` and `b =
+  l[0].kids[0].label.bytes()` in one function, `m[0].label = ...` is
+  `E0370` on every build. It asked whether the written place and the
+  place of `b` were one place, and they never were. Where `b` came out of
+  a call as well (`text_of(l[0].kids)`), it is of anything under that
+  argument, and the write ends it when the list of `m` can lie there.
+  And a view that is taken through a returned view (`k =
+  m[0].kids.view_mut()` with `m = rows_mut(l)`) has the unknown steps in
+  the middle of its own place: `Fact.gap` says where. It was read as a view
+  under `l[..].kids`, so a write through `k`, or one that names `l` while
+  a view of `m[0].kids[0].label` is held, ended nothing in a default build
+  (`gap_hits`).
+- **A `var` view parameter may be given a view of a part of itself**
+  (`func down(var m: ViewMut[Node]) { m = m[0].subs.view_mut() }`). The
+  pair of the parameter with itself (`OutPair`) said only that the
+  function keeps what the variable held, so after `down(v)` the caller
+  took `v` for the view it was. The pair now has the mark of a part, and a
+  callee whose body is not read is taken to do it when the type of the
+  elements allows it.
+
+The message names what is known: "it replaces something under `g`".
+
+`test_view_part_write_matrix` (`tests/integration/view_part_write_matrix.py`)
+holds the shapes: what is written and held (6) by where the list lies (6)
+by how the writable view is reached (7) by who writes (6), each as a break
+and as near misses (another list, another field, a field of the same name
+in a list of another type). The ctest checks 582 programs and runs 150 of
+them without the rule under valgrind: a break reads freed memory, a near
+miss runs clean; 19 programs of one function with two views on the way are held
+to the default build. Fixtures: `compile_fail/borrow/view_write_through_result*`
+(17), `borrow_accept/view_write_near_misses` and seven cases of
+`stub_clashes/cases.py`.
 
 ### A view a callee reaches without being given it (#2840)
 

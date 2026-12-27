@@ -155,6 +155,119 @@ static void test_aligned_storage(void) {
     }
 }
 
+/* ── #3157: the memory a view lies in is kept for an operation ─────────── */
+
+static Iron_FatPtr put(Iron_Arena_RT *a, int64_t v) {
+    Iron_FatPtr p = iron_arena_rt_alloc(a, 64);
+    for (int i = 0; i < 8; i++) ((int64_t *)p.addr)[i] = v;
+    return p;
+}
+
+void test_arena_keep_reset(void) {
+    Iron_Arena_RT *a = iron_arena_rt_new(1024, false, "t");
+    Iron_FatPtr p = put(a, 1);
+    /* An address in the middle of a cell keeps the block too. */
+    Iron_FatPtr mid = { (char *)p.addr + 24, p.gen };
+    void *k = iron_arena_keep(mid);
+    TEST_ASSERT_NOT_NULL(k);
+    iron_arena_rt_reset(a);
+    TEST_ASSERT_EQUAL_UINT64(0, iron_arena_rt_used(a));
+    TEST_ASSERT_FALSE(iron_gen_live(p.gen));
+    Iron_FatPtr q = put(a, 2);
+    TEST_ASSERT_TRUE(q.addr != p.addr);
+    TEST_ASSERT_EQUAL_INT64(1, ((int64_t *)p.addr)[3]);
+    iron_arena_unkeep(k);
+    /* Let go, the first block is used again, and no third one is made. */
+    k = iron_arena_keep(q);
+    iron_arena_rt_reset(a);
+    Iron_FatPtr r = put(a, 3);
+    TEST_ASSERT_TRUE(r.addr == p.addr);
+    TEST_ASSERT_EQUAL_INT64(2, ((int64_t *)q.addr)[3]);
+    iron_arena_unkeep(k);
+    /* Nothing kept: the block in use is rewound. */
+    iron_arena_rt_reset(a);
+    TEST_ASSERT_TRUE(put(a, 4).addr == r.addr);
+    iron_arena_rt_destroy(a);
+}
+
+/* A restore ends the cells above the save point only: the ones below stay
+ * valid where they are, over any number of rounds, in two blocks. */
+void test_arena_keep_restore(void) {
+    Iron_Arena_RT *a = iron_arena_rt_new(1024, false, "t");
+    Iron_FatPtr low = put(a, 7);
+    Iron_ArenaSave s = iron_arena_rt_save(a);
+    void *seen[3] = { NULL, NULL, NULL };
+    int blocks = 0;
+    for (int round = 0; round < 50; round++) {
+        Iron_FatPtr p = put(a, round);
+        bool known = false;
+        for (int i = 0; i < blocks; i++) known = known || seen[i] == p.addr;
+        if (!known) {
+            TEST_ASSERT_TRUE(blocks < 3);
+            seen[blocks++] = p.addr;
+        }
+        void *k = iron_arena_keep(p);
+        iron_arena_rt_restore(a, s);
+        TEST_ASSERT_FALSE(iron_gen_live(p.gen));
+        (void)put(a, 1000);
+        (void)put(a, 1001);
+        iron_arena_rt_restore(a, s);
+        TEST_ASSERT_EQUAL_INT64(round, ((int64_t *)p.addr)[7]);
+        TEST_ASSERT_TRUE(iron_gen_live(low.gen));
+        TEST_ASSERT_EQUAL_INT64(7, ((int64_t *)low.addr)[7]);
+        iron_arena_unkeep(k);
+        TEST_ASSERT_EQUAL_UINT64(s.offset, iron_arena_rt_used(a));
+    }
+    iron_arena_rt_reset(a);
+    TEST_ASSERT_FALSE(iron_gen_live(low.gen));
+    iron_arena_rt_destroy(a);
+}
+
+/* Deeper: a keep in each of several restores, one inside the other. */
+static void nest(Iron_Arena_RT *a, Iron_ArenaSave s, int depth) {
+    Iron_FatPtr p = put(a, depth);
+    void *k = iron_arena_keep(p);
+    iron_arena_rt_restore(a, s);
+    if (depth < 6) nest(a, s, depth + 1);
+    else iron_arena_rt_reset(a);
+    TEST_ASSERT_EQUAL_INT64(depth, ((int64_t *)p.addr)[0]);
+    TEST_ASSERT_EQUAL_INT64(depth, ((int64_t *)p.addr)[7]);
+    iron_arena_unkeep(k);
+}
+
+void test_arena_keep_nested(void) {
+    for (int safe = 0; safe < 2; safe++) {
+        Iron_Arena_RT *a = iron_arena_rt_new(1024, safe != 0, "t");
+        (void)put(a, 9);
+        nest(a, iron_arena_rt_save(a), 0);
+        (void)put(a, 10);
+        iron_arena_rt_destroy(a);
+    }
+}
+
+/* The arena ends while it is kept: its memory goes with the last keep. */
+void test_arena_keep_outlives_arena(void) {
+    Iron_Arena_RT *a = iron_arena_rt_new(1024, false, "t");
+    Iron_FatPtr p = put(a, 5);
+    void *k = iron_arena_keep(p), *k2 = iron_arena_keep(p);
+    iron_arena_rt_destroy(a);
+    TEST_ASSERT_FALSE(iron_gen_live(p.gen));
+    iron_arena_unkeep(k);
+    TEST_ASSERT_EQUAL_INT64(5, ((int64_t *)p.addr)[7]);
+    iron_arena_unkeep(k2);
+}
+
+/* A pointer into anything else keeps nothing. */
+void test_arena_keep_other_storage(void) {
+    int64_t x = 1;
+    Iron_FatPtr stack = { &x, IRON_STACK_TAG | IRON_GEN_SLOT_TAG | IRON_GEN_ARENA_BIT };
+    Iron_FatPtr null = { NULL, 0 };
+    TEST_ASSERT_NULL(iron_arena_keep(stack));
+    TEST_ASSERT_NULL(iron_arena_keep(null));
+    TEST_ASSERT_NULL(iron_arena_keep_slow(&x));
+    iron_arena_unkeep(NULL);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_aligned_storage);
@@ -163,5 +276,10 @@ int main(void) {
     RUN_TEST(test_arena_reset_zeroes_used);
     RUN_TEST(test_arena_save_restore_offset);
     RUN_TEST(test_arena_threadsafe_variant);
+    RUN_TEST(test_arena_keep_reset);
+    RUN_TEST(test_arena_keep_restore);
+    RUN_TEST(test_arena_keep_nested);
+    RUN_TEST(test_arena_keep_outlives_arena);
+    RUN_TEST(test_arena_keep_other_storage);
     return UNITY_END();
 }
