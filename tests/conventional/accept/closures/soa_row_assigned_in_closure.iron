@@ -1,0 +1,15 @@
+object Pt {
+    var a: Int
+    init(a: Int) { self.a = a }
+}
+func run(f: func() -> Void) { f() }
+func helper(var n: Pt) {
+    run(func() { n = Pt(70) })
+}
+func main() {
+    var ps: [Pt, layout: soa] = []
+    ps.push(Pt(3))
+    ps.push(Pt(3))
+    helper(ps[1])
+    println("after {ps[1].a}")
+}

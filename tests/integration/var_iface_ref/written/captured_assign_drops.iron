@@ -1,0 +1,162 @@
+object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection {i} long enough for the heap" }
+    drop { println("  drop {self.name}") }
+}
+object Pt {
+    var a: Int
+    var c: Conn
+    init(a: Int) {
+        self.a = a
+        self.c = Conn(a)
+    }
+    readonly func st() -> String { return "{self.a} {self.c.name}" }
+    func bump() { self.a = self.a + 100 }
+}
+object Rack {
+    var ps: [Pt, layout: soa]
+    init() { self.ps = [Pt(3), Pt(4), Pt(5)] }
+    func go() { lam(self.ps[1]) }
+}
+object Maker {
+    var k: Int
+    init() { self.k = 70 }
+    func fill(var n: Pt) {
+        run(func() {
+            n = Pt(self.k)
+            self.k = self.k + 1
+        })
+    }
+}
+func run(f: func() -> Void) { f() }
+func twice(f: func() -> Void) {
+    f()
+    f()
+}
+func ask(f: func(Int) -> Int) -> Int { return f(70) }
+func make(k: Int) -> Pt { return Pt(k + 1) }
+func set(var m: Pt) { m = Pt(70) }
+
+func lam(var n: Pt) { run(func() { n = Pt(70) }) }
+func nested(var n: Pt) { run(func() { run(func() { n = Pt(70) }) }) }
+func again(var n: Pt) {
+    twice(func() { n = Pt(n.a + 70) })
+    println("  in {n.st()}")
+}
+func between(var n: Pt) {
+    run(func() {
+        n.a = 5
+        n = Pt(n.a + 70)
+        n.bump()
+        println("  in {n.st()}")
+        n = Pt(n.a + 1)
+        n.a = n.a + 1
+    })
+    n.bump()
+    println("  in {n.st()}")
+}
+func lends(var n: Pt) {
+    run(func() { set(n) })
+    println("  in {n.st()}")
+}
+func lends_on(var n: Pt) {
+    lam(n)
+    println("  in {n.st()}")
+}
+func branch(var n: Pt) {
+    run(func() {
+        for i in range(3) {
+            if n.a > 0 { n = make(70 + i) } else { n = Pt(1) }
+        }
+    })
+    println("  in {n.st()}")
+}
+func result(var n: Pt) {
+    val r = ask(func(k: Int) -> Int {
+        n = Pt(k)
+        return n.a
+    })
+    println("  in {r} {n.st()}")
+}
+func task(var n: Pt) {
+    val t = spawn("t") { n = Pt(70) }
+    await t
+    println("  in {n.st()}")
+}
+func late(var n: Pt) {
+    defer run(func() { n = Pt(70) })
+    println("  in {n.st()}")
+}
+func by_method(var n: Pt) {
+    var m = Maker()
+    m.fill(n)
+    m.fill(n)
+    println("  in {n.st()}")
+}
+func inside(var q: [Pt, layout: soa]) { lam(q[1]) }
+
+func show(what: String, ps: [Pt, layout: soa]) {
+    println(what)
+    for p in ps { println("  {p.st()}") }
+}
+func fresh() -> [Pt, layout: soa] {
+    var ps: [Pt, layout: soa] = []
+    for i in range(3) { ps.push(Pt(3 + i)) }
+    return ps
+}
+var kept: [Pt, layout: soa] = [Pt(3), Pt(4), Pt(5)]
+
+func main() {
+    var ps0 = fresh()
+    lam(ps0[1])
+    show("lam", ps0)
+    var ps1 = fresh()
+    nested(ps1[1])
+    show("nested", ps1)
+    var ps2 = fresh()
+    again(ps2[1])
+    show("again", ps2)
+    var ps3 = fresh()
+    between(ps3[1])
+    show("between", ps3)
+    var ps4 = fresh()
+    lends(ps4[1])
+    show("lends", ps4)
+    var ps5 = fresh()
+    lends_on(ps5[1])
+    show("lends_on", ps5)
+    var ps6 = fresh()
+    branch(ps6[1])
+    show("branch", ps6)
+    var ps7 = fresh()
+    result(ps7[1])
+    show("result", ps7)
+    var ps8 = fresh()
+    task(ps8[1])
+    show("task", ps8)
+    var ps9 = fresh()
+    late(ps9[1])
+    show("late", ps9)
+    var ps10 = fresh()
+    by_method(ps10[1])
+    show("by_method", ps10)
+    inside(kept)
+    show("a list lent on, of a global", kept)
+    var r = Rack()
+    lam(r.ps[2])
+    r.go()
+    show("a field", r.ps)
+    val h = shared Rack()
+    lam(h.ps[0])
+    show("behind a handle", h.ps)
+    var pp: [[Pt, layout: soa]] = [fresh(), fresh()]
+    lam(pp[1][1])
+    show("a list of lists", pp[1])
+    var here = fresh()
+    run(func() { lam(here[1]) })
+    show("a captured list", here)
+    var alone = Pt(4)
+    lam(alone)
+    println("a variable {alone.st()}")
+    println("end")
+}
