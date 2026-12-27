@@ -6052,6 +6052,17 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_match_payload_past_arm_matrix PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 900
             PASS_REGULAR_EXPRESSION "match_payload_past_arm (OK|SKIPPED)")
+        # A function given beside a view, which holds a view of its own and
+        # writes through its view parameter (#3185): what it holds and how it
+        # writes, by the way the view and the function reach the call that
+        # runs it, each beside the same call with another list. The verdicts
+        # of all the programs, and one in eight built and run under valgrind.
+        add_test(NAME test_given_view_change_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/given_view_change/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/given_view_change_matrix -j 4 --stride 8)
+        set_tests_properties(test_given_view_change_matrix PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "given_view_change (OK|SKIPPED)")
         # A view read after a function of a library changed what it is of: the
         # verdict against the library's stub is that with its source (#2966).
         add_test(NAME test_view_in_lent_stub

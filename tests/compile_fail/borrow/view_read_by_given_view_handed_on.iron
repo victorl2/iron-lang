@@ -1,0 +1,20 @@
+-- B3 (#3185): the view goes through two functions before the function it is given to runs.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i)] }
+}
+var g: [Row] = [Row(1)]
+func uses(m: ViewMut[Kid]) {
+    val b = g[0].kids[0].label.bytes()
+    m[0].label = name(77)
+    println("{b[0]}")
+}
+func apply(m: ViewMut[Kid], f: func(ViewMut[Kid]) -> Void) { f(m) }
+func outer(m: ViewMut[Kid], f: func(ViewMut[Kid]) -> Void) { apply(m.slice(0, 1), f) }
+//iron:borrow
+func main() { outer(g[0].kids.view_mut(), uses) }
