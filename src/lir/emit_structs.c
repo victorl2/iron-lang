@@ -551,6 +551,7 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
             "}\n"
             "void Iron_List_%s_clear(Iron_List_%s *self) {\n"
             "    IRON_LIST_PIN_CHECK(self->items);\n"
+            "    IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof(*self->items));\n"
             "    IRON_LIST_CANCEL_SPARE(self);\n"
             "    self->count = 0;\n"
             "}\n\n",
@@ -770,6 +771,12 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
      * method, which is the element where it lies or a reference to a row. */
     SOA("static inline bool @_lent_holds_at(@ self, int64_t i) {\n"
         "  if (!self.soa) return iron_lent_copy_holds((const void *)&self.items[i], sizeof($));\n");
+    /* (One that left its array by value is known by its bytes, which are
+     * gathered for the question, #3104.) */
+    if (od->is_nocopy)
+        SOA("  if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed)) {\n"
+            "    $ v = @_read(self, i);\n"
+            "    if (iron_lent_gone_changes((const void *)&v, sizeof v)) return true;\n  }\n");
     EACH iron_strbuf_appendf(sb,
         "  if (sizeof(((%s *)0)->%s) && !iron_lent_copy_holds((const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s))) return false;\n",
         m, ms[f].name, m, ms[f].name, m, ms[f].name);
@@ -1022,6 +1029,8 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
             /* (The rows are left owning nothing, IRON_SLOT_LEFT, #2772.
              * The count is the walk's: the list was left empty for it.) */
             "  if (!_walk.soa) IRON_SLOT_LEFT(self->items, (size_t)_walk.count * sizeof($));\n");
+    if (!drop)
+        SOA("  if (!self->soa) IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof($));\n");
     SOA("  self->count = 0;\n}\n"
         "void @_free(@ *self) {\n"
         "  @_clear(self);\n"

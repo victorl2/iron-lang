@@ -1,0 +1,43 @@
+== source_first
+true true 1
+returned
+exit 0
+== alias_first
+true true 1
+returned
+exit 0
+== alias_by_unload
+true true 1
+returned
+exit 0
+== alias_of_an_alias
+true true 1
+returned
+exit 0
+== stream_of_a_sound
+false
+true true 1
+returned
+exit 0
+== in_a_task
+true true 1
+true true 1
+returned
+exit 0
+== music_after_its_list
+true true
+false
+returned
+exit 0
+== list_changed
+true
+returned
+exit 0
+== alias_twice
+once
+iron: Sound.unload_alias uses a Sound that was freed
+exit 134
+== source_after_unload
+true false
+iron: Sound.play uses a Sound that was freed
+exit 134

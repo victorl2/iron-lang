@@ -163,6 +163,37 @@ bool     iron_list_is_held(const void *buf);
 void     iron_view_keep_string(int64_t *head, const void *string);
 void     iron_view_keep_list(int64_t *head, const void *buf);
 void     iron_view_keeps_end(int64_t *head);
+/* The pin of a view that is read after a call which may run a function
+ * value (#2963, pin_views_over_calls in lir_optimize.c). A view is a
+ * pointer and a length: which list, String or builder it reads is not
+ * known where it is used, and it may start in the middle of the buffer (a
+ * slice). So the pin is of the address the view starts at. While the call
+ * runs, what releases or moves the block that address lies in stops the
+ * program (IRON_VIEW_FREE_CHECK, asked where the runtime gives a block back
+ * to the allocator), so does what a pinned list may not do when the view
+ * starts where the list does, and so does what takes an element the view
+ * reads out of its place or moves another there: a pop, a remove, an
+ * insert, a clear (IRON_VIEW_RANGE_CHECK). An element that is assigned
+ * where it is stops nothing: the view reads the new one. `slot` holds the
+ * address until iron_view_unpin, 0 for a view that reads nothing; `size`
+ * is the bytes of one element. */
+extern _Atomic uint64_t iron_view_pin_count;
+void     iron_view_pin(int64_t *slot, const void *ptr, int64_t len, size_t size);
+void     iron_view_unpin(int64_t *slot);
+bool     iron_view_is_pinned(const void *buf);    /* a pinned view starts at `buf` */
+void     iron_view_free_check(const void *block); /* `block`: what malloc returned */
+void     iron_view_range_check(const void *from, size_t bytes);
+void     iron_view_pinned_panic(void);
+#define IRON_VIEW_RANGE_CHECK(from, bytes)                                          \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_range_check((const void *)(from), (size_t)(bytes));           \
+    } while (0)
+#define IRON_VIEW_FREE_CHECK(block)                                                 \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_free_check(block);                                            \
+    } while (0)
 /* The pin of a list while one of its elements, or an interface value in
  * one, is lent by value to an operation (#2310, iron_heap_track.c): the
  * list may grow and other elements may be inserted and removed, and the
@@ -171,6 +202,7 @@ void     iron_list_grow_pin(const void *buf);
 void     iron_list_grow_unpin(const void *addr);
 bool     iron_list_is_grow_pinned(const void *buf);
 bool     iron_list_is_pinned_hard(const void *buf);
+bool     iron_builder_is_pinned(const void *buf);   /* by the round of a loop (#2539) */
 bool     iron_list_grow_begin(const void *p);
 void     iron_list_grow_end(const void *p, const void *q);
 void     iron_list_handout_slow(const void *buf, const void *place, size_t size, const char *op);
@@ -396,6 +428,7 @@ void     iron_lent_value_null_panic(void);
  * the list empty; the walk reads `_walk.items[0 .. _walk.count)`. */
 void     iron_glue_changed_panic(void);
 #define IRON_LIST_WALK_BEGIN(self)                                                  \
+    IRON_VIEW_RANGE_CHECK((self)->items, (size_t)(self)->count * sizeof(*(self)->items)); \
     __typeof__(*(self)) _walk = *(self);                                            \
     (self)->items = NULL; (self)->count = 0; (self)->capacity = 0
 #define IRON_LIST_WALK_END(self)                                                    \
@@ -440,6 +473,7 @@ void     iron_closure_ended(void *env);
 #define IRON_SLOT_LEFT(place, bytes)                                                \
     do {                                                                            \
         size_t _left_n = (size_t)(bytes);                                           \
+        IRON_VIEW_RANGE_CHECK(place, _left_n);                                      \
         if (_left_n) __builtin_memset((void *)(place), 0, _left_n);                 \
     } while (0)
 /* The same check for an operation that takes the holds along (#2310): an
@@ -606,6 +640,7 @@ void   iron_match_shifted_slow(const void *from, const void *to, size_t size);
     do {                                                                            \
         if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
             iron_match_shifted_slow((const void *)(from), (const void *)(to), (size)); \
+        IRON_VIEW_RANGE_CHECK(to, size);                                            \
     } while (0)
 /* The `count` values of `size` bytes each at `base` are about to be put
  * in the reverse order where they are (`reverse()` of a list, of an array
@@ -838,7 +873,16 @@ IRON_NORETURN void iron_lent_list_changed_panic(void);
  * loop waits, so the loop hands each turn a copy of that thread's entries
  * made when it started (iron_lent_ranges_share, iron_lent_ranges_take),
  * which nobody changes while the loop runs. A task started with `spawn`
- * is given none: it may outlive the call.
+ * is given one too (iron_lent_ranges_share_task, #3029). Where the block
+ * that starts the task always waits for it (iron_lent_task_awaited, set
+ * just before the start by the generated code), every entry is still in
+ * force while the task runs, and the write stops the program. Any other
+ * task may outlive the call: its write is written down in its copy, and
+ * the thread that waits for the task (an `await`, the end of the pool it
+ * runs on) stops if it finds the entry still in force
+ * (iron_lent_ranges_joined), or hands it on if it was given the entry
+ * itself. So whether the program stops never depends on which of the two
+ * was faster.
  * The check is one comparison of the address with the bounds of the
  * thread's entries, which no address meets while nothing is lent that
  * way; an address inside the bounds asks the entries. */
@@ -849,9 +893,21 @@ extern _Thread_local uintptr_t iron_lent_range_span;
 void iron_lent_range_pin(const void *key, const void *addr, size_t size);
 void iron_lent_ranges_end(const void *key);
 bool iron_lent_range_hit(const void *addr);
+extern _Thread_local bool iron_lent_task_awaited;
+extern _Thread_local bool iron_lent_written_by_task;   /* for the text of the stop */
 const void *iron_lent_ranges_share(void);
+void *iron_lent_ranges_share_task(void);
+void iron_lent_ranges_joined(const void *share);
 void iron_lent_ranges_unshare(const void *share);
+void iron_lent_ranges_free(void *share);
+/* What was written in `share` is written in `to` as well, where `to` has
+ * the entry: a pool that was opened while it was in force. */
+void iron_lent_ranges_pass(const void *share, void *to);
 const void *iron_lent_ranges_take(const void *share);
+/* The body of a task runs between these two. */
+typedef struct { const void *from; uint32_t base; } IronLentTask;
+IronLentTask iron_lent_task_begin(void *share);
+void iron_lent_task_end(IronLentTask was);
 #define IRON_LENT_RANGE_PIN(addr, size)                                             \
     do {                                                                            \
         if (iron_lent_walk_key)                                                     \
@@ -932,10 +988,25 @@ void   iron_lent_guard_span_next(const void *span, size_t index, const void *key
  * and iron_lent_guard_to_round moves what `key` guards and records on the
  * variable (`size` bytes at `var`) to the element. Both keys end with
  * IRON_LENT_UNGUARD. */
+/* An element may also leave its array by value (`pop`, `remove`, `take`) and
+ * be stored again anywhere (#3104). The objects declared `nocopy` in it are
+ * then known by their value: `parts`, written for the type of the elements,
+ * walks those of the element at `el` and names each by its offset, its size
+ * and alignment and the comparison of its type. IronLentSame is 0 for two
+ * different objects, IRON_LENT_SAME_OWNS where they own the same memory, and
+ * 1 where nothing tells them apart; `fixed` compares only the fields that
+ * no change can have reached. */
+#define IRON_LENT_SAME_OWNS 2
+typedef int  (*IronLentSame)(const void *a, const void *b, bool fixed);
+typedef void (*IronLentPart)(void *to, size_t off, size_t size, size_t align, IronLentSame same);
+typedef void (*IronLentParts)(const void *el, IronLentPart part, void *to);
+/* An object kept in columns is about to be changed; `object` is a copy of
+ * its bytes: iron_lent_copy_holds for an object that left its array. */
+bool   iron_lent_gone_changes(const void *object, size_t size);
 void   iron_lent_track_span(const void *span, const void *addr, size_t size, size_t count,
-                            const void *home);
+                            const void *home, IronLentParts parts);
 void   iron_lent_track_part(const void *span, const void *addr, size_t size, size_t count,
-                            const void *base, const void *round);
+                            const void *base, const void *round, IronLentParts parts);
 void   iron_lent_track_next(const void *span, size_t index, const void *key);
 void   iron_lent_guard_to_round(const void *key, const void *var, size_t size, const void *round);
 void   iron_lent_home_gone(const void *home);
@@ -963,6 +1034,9 @@ void   iron_lent_track_home(const void *from, const void *to);
 void   iron_lent_unguard(const void *key);
 bool   iron_lent_guarded_in(const void *place, size_t size);
 bool   iron_lent_guarded_part(const void *place, size_t size);
+/* The same two questions (`drops`: the first) for a value that is about to be
+ * handed to a new owner, which may store it again (#3104). */
+bool   iron_lent_guarded_out(const void *place, size_t size, bool drops);
 /* iron_lent_guarded_in for an enum or an interface value released at
  * `place`: such a value is parked for the holds of its place, and the
  * guard of a round that holds the place itself (iron_match_hold_round,
@@ -994,7 +1068,7 @@ void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size)
 #define IRON_LENT_TAKE_CHECK(place, size)                                           \
     do {                                                                            \
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
-            iron_lent_guarded_in((const void *)(place), (size)))                    \
+            iron_lent_guarded_out((const void *)(place), (size), true))             \
             iron_take_held_panic();                                                 \
     } while (0)
 /* `pop()` and `remove(i)` of a list or a bounded vector hand the element
@@ -1006,7 +1080,7 @@ void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size)
 #define IRON_LENT_HANDOUT_CHECK(place, size, op)                                    \
     do {                                                                            \
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
-            iron_lent_guarded_in((const void *)(place), (size)))                    \
+            iron_lent_guarded_out((const void *)(place), (size), true))             \
             iron_element_held_panic(op);                                            \
     } while (0)
 /* An enum or an interface value that holds an object with a `drop` block
@@ -1045,13 +1119,13 @@ void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size)
 #define IRON_LENT_PART_TAKE_CHECK(place, size)                                      \
     do {                                                                            \
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
-            iron_lent_guarded_part((const void *)(place), (size)))                  \
+            iron_lent_guarded_out((const void *)(place), (size), false))            \
             iron_take_held_panic();                                                 \
     } while (0)
 #define IRON_LENT_PART_HANDOUT_CHECK(place, size, op)                               \
     do {                                                                            \
         if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
-            iron_lent_guarded_part((const void *)(place), (size)))                  \
+            iron_lent_guarded_out((const void *)(place), (size), false))            \
             iron_element_held_panic(op);                                            \
     } while (0)
 #define IRON_LENT_UNGUARD(key)                                                      \
@@ -2637,6 +2711,8 @@ typedef struct {
         struct iron_string_sso_storage sso;
     };
 } Iron_String;
+/* IronLentSame for two strings (#3104). */
+int    iron_lent_same_string(const Iron_String *a, const Iron_String *b);
 
 /* Only the parser records these immutable character properties. PLAIN
  * additionally means that no byte needs a JSON escape. A fully occupied
@@ -3075,6 +3151,7 @@ typedef struct Iron_Handle {
     void          (*drop_result)(void *slot);
     bool            done;
     void           *result;
+    void           *lent;       /* the starter's lent bytes (#3029), or NULL */
     iron_mutex_t    lock;
     iron_cond_t     cond;
 } Iron_Handle;
@@ -3485,6 +3562,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
     } \
     void Iron_List_##suffix##_clear(Iron_List_##suffix *self) { \
         IRON_LIST_PIN_CHECK(self->items); \
+        IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LIST_CANCEL_SPARE(self); \
         self->count = 0; \
     } \
@@ -3608,6 +3686,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
     } \
     void Iron_List_##suffix##_clear(Iron_List_##suffix *self) { \
         IRON_LIST_PIN_CHECK(self->items); \
+        IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LIST_CANCEL_SPARE(self); \
         self->count = 0; \
     } \

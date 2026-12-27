@@ -26,6 +26,9 @@
 #                            while the program runs (keyboard, mouse)
 #   -- exit: N               the exit status the program must end with
 #   -- stderr: TEXT          text the program's standard error must contain
+#   -- audio: null           give ALSA its null device, so that sounds play
+#                            on a machine without a sound card; skip the
+#                            test when ALSA's library is not installed
 #   -- cases: A B C ...      run the program once per word, with
 #                            IRON_RAYLIB_CASE set to it; the expected file is
 #                            then the transcript of all runs: `== A`, the
@@ -124,6 +127,15 @@ run_program() {  # run_program MODE SRC
     if [ -n "${need}" ] && [ ! -e "${need}" ]; then
         echo "SKIP ${name}: ${need} is not on this machine"
         SKIP=$((SKIP + 1)); return
+    fi
+    unset ALSA_CONFIG_PATH
+    if [ "$(directive "${src}" audio)" = "null" ]; then
+        if ! python3 -c 'import ctypes; ctypes.CDLL("libasound.so.2")' 2>/dev/null; then
+            echo "SKIP ${name}: libasound.so.2 is not on this machine"
+            SKIP=$((SKIP + 1)); return
+        fi
+        printf 'pcm.!default { type null }\nctl.!default { type null }\n' > "${WORK}/alsa.conf"
+        export ALSA_CONFIG_PATH="${WORK}/alsa.conf"
     fi
     if ! build "${src}" "${name}"; then FAIL=$((FAIL + 1)); return; fi
     local bin="${WORK}/${name}/${name}" out="${WORK}/${name}/stdout" err="${WORK}/${name}/stderr"

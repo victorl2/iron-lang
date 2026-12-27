@@ -6609,10 +6609,11 @@ closure that changes the source to a function that runs it and reads the
 view afterwards<!-- unreleased -->, or that gives it beside the view to a function value<!-- /unreleased -->.
 
 <!-- unreleased -->
-Where the view is of a global, of something stored in one, or of a local
-that a closure shares, each of these is `E0377` on every build, whether
-or not borrow checking is on: the code that is called reaches the source
-without being given it, and nothing stops the read at run time. That
+Where the view is of a global, of something stored in one, of a local that
+a closure shares, or of something behind a `shared` handle, each of these
+is `E0377` on every build, whether or not borrow checking is on: the code
+that is called reaches the source without being given it, or through
+another handle to the object, and nothing stops the read at run time. That
 includes the call that makes two names one place, as when a method called
 on an element of a global list replaces a part of `self` while it reads a
 view of the same part taken through the global, or loops over a view of its
@@ -6624,6 +6625,23 @@ safely: a view of a part of the variable of a `for` loop, read in the
 round it was taken in (the round keeps the element, or the program stops
 at the change), and a view of a `val`, which nothing changes; on every build a change of it is followed where the
 call shows it (a `var` argument, a writable view that is given).
+
+A function value whose function the code does not show (one read from a
+`var`, a field, a list or a global, a parameter, the result of a call) may
+change anything it can reach, and a function that is called through one
+may be given a view of anything. Under a view of a global such a call is
+`E0377` on every build. Under any other view it is `E0377` where borrow
+checking is on, and a default build checks it while the program runs: what
+the view reads is pinned while the function value runs, and the program
+stops with `value changed while a view of it is in use` when the function
+moves or frees it (the list grows past its capacity or is replaced, the
+String or the `StringBuilder` is assigned) or takes an element the view
+reads out of its place (`pop`, `remove`, `insert`, `clear`). A function
+value that changes something else, or gives an element another value where
+it sits, runs. A call through an interface and a call into a library are
+checked in the same way, since they may run a function value. To keep such
+a program running, read what is needed before the call, take the view again
+after it, or take it of a `copy()`.
 <!-- /unreleased -->
 
 <!-- unreleased -->
@@ -7682,9 +7700,21 @@ keeps an operand that is in use by value, in every mode:
   in memory of its own is shared the same way and stops the same way: an
   inner list, the lists of an element that is an object, what a `Box` in
   an element or in the payload of an enum holds, an interface value in
-  an element, a `StringBuilder` in an element. Not yet: what a value of a `Map` of the lent value names
-  (`w.m.get(0).unwrap().a = 70` for a `Map[Int, Box[Pt]]`), and a write
-  by a task that the operation started with `spawn`.
+  an element, a `StringBuilder` in an element. So is what a value of a
+  `Map` owns where the map lends the value (one that is or holds a `Box`,
+  an interface value or a `nocopy` object): with a `Map[Int, Box[Pt]]` in
+  the value, `w.m.get(0).unwrap().a = 70` stops. A task that is started
+  while the operation runs counts as well. One that its block always
+  awaits stops where it writes; any other stops the code that waits for
+  it, at the `await` or where the pool it runs on ends, when the
+  operation is still running there. A task that is awaited after the
+  operation is done stops nothing, whenever it wrote. Not seen: a write
+  by a task that was running before the operation started, or that the
+  operation waits for by a channel and not by an `await`. What a `Mutex` or an `RWLock` in the value guards is shared by
+  everybody who holds the lock, the operation included: setting it while
+  the operation runs is not stopped, and the operation reads what the
+  lock guards as it is then. Nor is a write through a pointer that was
+  cast to another type with `Ptr.cast`.
 - An object of a concrete type given to a parameter of interface type is
   converted to the interface where the call is written, and the callee
   reads the interface value that was made: a copy of the object as it was
@@ -7828,7 +7858,13 @@ keeps an operand that is in use by value, in every mode:
   been reversed, or have gained and lost other elements, since the loop
   began. Where the element was replaced before the call, the object that
   was given is in the array no more, and changing the new one stops
-  nothing. A `StringBuilder` is such an object: pushing to it, reserving,
+  nothing. An element that `pop`, `remove` or `take` handed out during the
+  loop is followed to where it was stored: changing the object there while
+  the call runs stops the program. Such an object is known by its value. Two
+  that own no memory and are equal in every field are not told apart, and
+  one that was changed after it left is told from others of its type by its
+  `val` fields; where nothing tells them apart the program stops. A
+  `StringBuilder` is an object declared `nocopy`: pushing to it, reserving,
   clearing or finishing it is a change. Taking a pointer to a place in
   the object (`Ptr.of`) or a writable view of an array in it counts as
   the change, since what is written through them is written unasked. A
@@ -13166,8 +13202,9 @@ render texture. Its color and depth attachments belong to the target.
 Unload the owner once, after its last use. An update that returns the
 same resource transfers ownership to the result, as in
 `image = image.resize(w, h)`. Use `Image.copy()` or `Wave.copy()` for
-independent data. Release a sound alias with `unload_alias()` before
-unloading the source sound.
+independent data. <!-- released: Release a sound alias with `unload_alias()` before
+unloading the source sound. --><!-- unreleased -->A sound and its aliases (`Sound.alias()`) play the same samples:
+unload each of them once, in any order, and the last one frees the samples.<!-- /unreleased -->
 
 raylib is not thread-safe. Its window, input, timing and drawing functions,
 and everything that touches the graphics context (loading a `Texture`, a

@@ -1,0 +1,39 @@
+-- The element itself goes to another bounded vector, and was changed there
+-- before the call (#3104). The object owns no memory.
+nocopy object Conn {
+    var open: Bool
+    var port: Int
+    init(i: Int) {
+        self.open = true
+        self.port = i
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+object Farm {
+    var hosts: [Host; <= 4]
+    init(i: Int) { self.hosts = [Host(i), Host(i + 1)] }
+}
+var near = Farm(1)
+var far = Farm(5)
+func use(h: Host, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {h.c.port}")
+    return h.c.open
+}
+func away() { far.hosts.push(near.hosts.remove(0)) }
+func main() {
+    for h in near.hosts {
+        away()
+        far.hosts[2].c.port = 80
+        println("open {use(h, func() { far.hosts[2].c.close() })}")
+    }
+}

@@ -338,6 +338,8 @@ typedef struct {
     const Iron_Node *callee_next;   /* the callee of the call the walk has just entered */
     bool             names_kept;    /* the body names a function other than to call it, or a
                                      * global: only then is there work for kept_functions */
+    bool             unknown_event; /* report_unknown, or report_given_held for a change that may be
+                                     * of another object, is asking for its door (#2963) */
     ViewsLive       *views_live;    /* event -> the views read after it that it may change */
     ViewsLive       *views_given;   /* argument -> the views it may be (view_is_given) */
     ViewsLive       *lambda_views;  /* view parameter of a lambda -> the views a callee gives it */
@@ -6999,6 +7001,16 @@ static bool unknown_reaches(Structural *c, const Hold *h) {
     return local_is_shared(c->decl, p->root);
 }
 
+/* Does `p` lie behind a `shared` handle (#2963)? Every holder of a handle
+ * to the object reaches it, a callee that was given nothing among them, so
+ * a change made there while a view of it is read is an error of every
+ * build, as it is for a global. The handle may have no name in the function
+ * (Place.behind), be a binding (Place.object), or lie on the path to what
+ * the view reads (Place.through_shared). */
+static bool view_behind_handle(const Place *p) {
+    return p->behind || p->object || p->through_shared;
+}
+
 /* ── A view a callee reaches without being given it, on every build (#2840) ─ */
 
 /* Is `h` a view of a global, of a part of one, or of a local of this
@@ -7009,10 +7021,11 @@ static bool unknown_reaches(Structural *c, const Hold *h) {
  * callee states (or that a function value may make, or a `drop` or `copy`
  * block, or a lambda the call runs) is then an error of every build, the
  * decision of 2026-12-23 on #2840. Views of other locals (one whose address
- * was taken among them), of parameters, of the receiver and of what lies
- * behind a handle that is not a global are left to the checker and to the
- * rules of every build that read the call alone (#2436, the `var`
- * parameter rule). */
+ * was taken among them), of parameters and of the receiver are left to the
+ * checker and to the rules of every build that read the call alone (#2436,
+ * the `var` parameter rule). A view of what lies behind a `shared` handle is
+ * one of the first kind (view_behind_handle, the decision of 2026-12-25 on
+ * #2963). */
 /* Is `h` a view of a part of the variable of a `for` loop over a list or
  * an array, or over a view of one, and is `at` in the body of that loop?
  * The generated code keeps what such a view reads for the round, or pins
@@ -7028,6 +7041,8 @@ static bool view_in_round(const Hold *h, const Iron_Node *at) {
      * result of a call that was given a list of the variable): where it
      * reads is not known, an element of that list among it. */
     if (view_is_part(h)) return false;
+    /* The round keeps a handle in its variable, not the list behind it. */
+    if (view_behind_handle(&h->place)) return false;
     PickScope scope = picks_off();
     for (int steps = 0; e && steps < PLACE_MAX * 8; steps++) {
         if (is_view(expr_type(e))) {
@@ -7136,7 +7151,7 @@ static bool view_reached_unseen(Structural *c, const Hold *h) {
 
 /* A view of what code that is called reaches without being given it
  * (#2840). */
-static bool view_reached_by_code(Structural *c, const Hold *h) {
+static bool view_reached_by_name(Structural *c, const Hold *h) {
     if (h->kind != HOLD_VIEW || view_of_param(h->view_of)) return false;
     const Place *p = &h->place;
     if (place_is_constant(p)) return false;
@@ -7153,8 +7168,23 @@ static bool view_reached_by_code(Structural *c, const Hold *h) {
     return (local_shared_how(c->decl, p->root) & SHARED_CAPTURED) != 0;
 }
 
+/* The same, or of what lies behind a `shared` handle (#2963). */
+static bool view_reached_by_code(Structural *c, const Hold *h) {
+    if (h->kind != HOLD_VIEW || view_of_param(h->view_of)) return false;
+    return view_behind_handle(&h->place) || view_reached_by_name(c, h);
+}
+
 static bool view_every_build(Structural *c, const Hold *h, const Iron_Node *at) {
     if (!view_reached_unseen(c, h)) return false;
+    /* A function value of an origin the code does not show runs at `at`, and
+     * what it changes is not known (report_unknown): for a view behind a
+     * handle the report stays with the checker. The generated code pins what
+     * the view reads while the function value runs and stops the program at
+     * a change (#2963), so a function value that changes something else
+     * runs. The same where the function that holds the view is itself given
+     * to one that runs it, and the change may be of another object
+     * (report_given_held): the holder runs a function value there. */
+    if (c->unknown_event && !h->under && !view_reached_by_name(c, h)) return false;
     if (!view_in_round(h, at)) return true;
     /* A view of a part of the variable of the round `at` is in is left to
      * the keep of the round, unless another view that is no such view is
@@ -7234,11 +7264,21 @@ static bool report_ends(Structural *c, const Iron_Node *at, bool told, bool *met
     " function that is named where it is given, or a lambda written there, is read for what it" \
     " changes"
 
+static void report_unknown_as(Structural *c, const Iron_Node *at, const Iron_Node *callee,
+                              const Hold *hold, bool held_by);
+
 /* `callee`: the function that runs the function value (NULL: the call at
  * `at` does). `held_by`: the callee holds the view itself, and `hold` is
  * what it was given a view of. */
 static void report_unknown(Structural *c, const Iron_Node *at, const Iron_Node *callee,
                            const Hold *hold, bool held_by) {
+    c->unknown_event = true;
+    report_unknown_as(c, at, callee, hold, held_by);
+    c->unknown_event = false;
+}
+
+static void report_unknown_as(Structural *c, const Iron_Node *at, const Iron_Node *callee,
+                              const Hold *hold, bool held_by) {
     if (view_reported(c, at, hold) || already_e0370(c, at)) return;
     char name[160], who[200], msg[480];
     place_text(&hold->place, name, sizeof(name));
@@ -8904,7 +8944,11 @@ static void report_given_held(Structural *c, const Iron_Node *call, const Iron_N
     }
     char label[320];
     snprintf(label, sizeof(label), "`%s` reads this view after it ran what it was given", who);
-    view_door(c, h, call)(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+    c->unknown_event = !e || !place || place->behind || h->place.behind ||
+                       !same_root(place, &h->place);
+    ViolationDoor door = view_door(c, h, call);
+    c->unknown_event = false;
+    door(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
                                   call->span, msg,
                                   "the function given here runs a function it is handed",
                                   h->span, label,
@@ -10852,6 +10896,29 @@ static const Hold *view_holds_read(Structural *c, const Iron_Node *origin) {
     return c->views_read[at].value;
 }
 
+/* Two holds of the view taken at one origin that say the same: whatever is
+ * asked of one is answered as it is for the other. */
+static bool same_view_hold(const Hold *a, const Hold *b) {
+    const Place *p = &a->place, *q = &b->place;
+    if (p->root != q->root || p->depth != q->depth || p->root_is_handle != q->root_is_handle ||
+        p->root_is_list_handle != q->root_is_list_handle || p->root_is_rc != q->root_is_rc ||
+        p->written != q->written || p->stored != q->stored ||
+        p->through_shared != q->through_shared || p->behind != q->behind ||
+        p->behind_fresh != q->behind_fresh || p->object != q->object || p->lent != q->lent ||
+        p->arm != q->arm || p->arm_depth != q->arm_depth || p->part.from != q->part.from ||
+        p->part.past != q->part.past || p->part.elem != q->part.elem)
+        return false;
+    for (int i = 0; i < p->depth; i++)
+        if (strcmp(p->path[i], q->path[i]) != 0) return false;
+    return a->kind == b->kind && a->fixed == b->fixed && a->iterator == b->iterator &&
+           a->is_table == b->is_table && a->plain == b->plain && a->elem == b->elem &&
+           a->lambda_depth == b->lambda_depth && a->far == b->far &&
+           a->elements_only == b->elements_only && a->view_of == b->view_of &&
+           a->whole == b->whole && a->owns == b->owns && a->origin == b->origin &&
+           a->lent == b->lent && a->under == b->under && a->view_loop == b->view_loop &&
+           a->view_run == b->view_run && a->kept == b->kept;
+}
+
 /* The hold `h`, when the root of its place is the view parameter of a
  * lambda that is given views (lambda_views): the same under each of them,
  * appended to `*out` (stb_ds); `h` itself otherwise. A view a lambda is
@@ -10874,8 +10941,16 @@ static void holds_under_given(Structural *c, const Hold *h, Hold **out, const Ir
         return;
     }
     /* Under the parameter of the calling lambda too, as before: a change
-     * written through that name is compared with it. */
-    if (arrlen(*way) > 0) arrput(*out, *h);
+     * written through that name is compared with it. A hold that is there
+     * already was followed when it was put there: a chain of n lambdas that
+     * each hand their view parameter on has 2^n ways through it, since the
+     * parameter of each is given the view of every lambda around it, and
+     * all of them end at the same holds (#3060). */
+    if (arrlen(*way) > 0) {
+        for (int i = 0; i < (int)arrlen(*out); i++)
+            if (same_view_hold(&(*out)[i], h)) return;
+        arrput(*out, *h);
+    }
     arrput(*way, param);
     const Hold *given = c->lambda_views[at].value;
     for (int i = 0; i < (int)arrlen(given); i++) {
@@ -11016,9 +11091,10 @@ static bool view_may_change(void *ctx, Iron_Node *n, Iron_Node *origin, bool par
     /* The flow asks again on every pass and for every binding that has the
      * value. The answer is the same until it names another view on the
      * way to an element (view_element), and a view of a part of such an
-     * element may stand for many holds: kept. */
+     * element, or one a lambda was given by another lambda, may stand for
+     * many holds: kept. */
     MayChange asked = { { n, origin, part }, false };
-    ptrdiff_t at = hmlen(c->view_elements) ? hmgeti(c->may_change, asked.key) : -1;
+    ptrdiff_t at = hmgeti(c->may_change, asked.key);
     if (at >= 0) return c->may_change[at].value;
     int count;
     bool made, may = false;
@@ -11039,7 +11115,7 @@ static bool view_may_change(void *ctx, Iron_Node *n, Iron_Node *origin, bool par
         }
     }
     if (made) arrfree(holds);
-    if (hmlen(c->view_elements)) hmput(c->may_change, asked.key, may);
+    hmput(c->may_change, asked.key, may);
     return may;
 }
 

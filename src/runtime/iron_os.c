@@ -117,10 +117,12 @@ void  *iron_mem_calloc(size_t count, size_t size)         { return calloc(count 
  * not move or go away while the borrowing call runs (#543). */
 void  *iron_mem_realloc(void *ptr, size_t size) {
     IRON_LIST_PIN_CHECK(ptr);
+    IRON_VIEW_FREE_CHECK(ptr);
     return realloc(ptr, size ? size : 1);
 }
 void   iron_mem_free(void *ptr) {
     IRON_LIST_PIN_CHECK(ptr);
+    IRON_VIEW_FREE_CHECK(ptr);
     free(ptr);
 }
 
@@ -1891,8 +1893,12 @@ void *iron_mem_alloc_aligned(size_t size, size_t align) {
 
 void iron_mem_free_aligned(void *p) {
 #ifdef _WIN32
+    /* (Its block is not one of malloc: only a view that starts with it is
+     * found.) */
+    if (p && iron_view_is_pinned(p)) iron_view_pinned_panic();
     _aligned_free(p);
 #else
+    IRON_VIEW_FREE_CHECK(p);
     free(p);
 #endif
 }

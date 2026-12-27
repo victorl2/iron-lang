@@ -290,8 +290,11 @@ tests/integration/match_payload_view_held_in_arm.iron | E0377 | over-rejection
 tests/integration/match_payload_view_tasks_over.iron | E0380 | correct-rejection
 tests/integration/narrowed_pin/stopped_bounded_element.iron | E0377 | correct-rejection
 tests/integration/narrowed_pin/stopped_function_value.iron | E0377 | correct-rejection
+tests/raylib/nowindow/audio_ownership.iron | E0375 | correct-rejection
 tests/raylib/nowindow/freed_resources.iron | E0375 | correct-rejection
 tests/raylib/window/freed_gpu_resources.iron | E0375 | correct-rejection
+tests/integration/operand_kept/changed_array_loop_variable_renamed_and_stored_again.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_array_loop_variable_stored_again.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_large_variant_nocopy.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_list_element_push.iron | E0377 | correct-rejection
@@ -592,6 +595,7 @@ tests/integration/var_iface_ref/written/own_lend_method.iron | E0377 | correct-r
 tests/integration/var_iface_ref/written/own_lend_optional_released.iron | E0377 | correct-rejection
 tests/integration/var_iface_ref/written/own_lend_part_released.iron | E0377 | correct-rejection
 tests/integration/var_iface_ref/written/own_shared_lend_assigns.iron | E0377 | correct-rejection
+tests/integration/view_behind_handle_unknown.iron | E0377 | over-rejection
 tests/integration/view_element_held_near_misses.iron | E0377 | over-rejection
 tests/integration/view_global_rounds.iron | E0377 | over-rejection
 tests/lsp/fixtures/complete_keyword_unchecked.iron | E0374 | raw-memory
@@ -599,6 +603,7 @@ tests/perf/http_keep_alive_latency.iron | E0379 | correct-rejection
 tests/integration/operand_kept/changed_lent_nocopy_implementor_array.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_lent_nocopy_implementor_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_array_loop_variable_gone.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_lent_array_loop_variable_stored_again.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_nocopy_implementor.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_nocopy_implementor_object.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_nocopy_implementor_object.iron | E0377 | correct-rejection

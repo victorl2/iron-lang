@@ -1,0 +1,24 @@
+-- #2963: the method holds a view of a list of its receiver while it runs
+-- the function it is given, and that function reaches the object through
+-- another handle, one in a field of a global. No hint: an error of every
+-- build.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    var label: String
+    init() { self.items = [name(30), name(31)]  self.label = name(32) }
+    func flush(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+    func more() { for i in range(100) { self.items.push(name(i)) } }
+    func relabel() { self.label = name(99) }
+}
+object Lib {
+    var b: shared Book
+    init(b: shared Book) { self.b = b }
+}
+var lib: Lib = Lib(shared Book())
+func more() { lib.b.more() }
+func main() { lib.b.flush(more) }

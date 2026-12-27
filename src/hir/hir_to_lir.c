@@ -16209,6 +16209,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                stmt->spawn.handle_name,
                                spawn_type, span,
                                cap_vals, cap_count, cap_meta);
+            if (spawn_instr) spawn_instr->spawn.surely_awaited = stmt->spawn.surely_awaited;
 
             release_owned_temps(ctx, &pool_temp, span);
             if (cap_vals) arrfree(cap_vals);
@@ -17742,6 +17743,8 @@ static IronLIR_Module *lower_module(IronHIR_Module *hir, Iron_Program *program,
     iron_lir_prune_view_keeps(lir_module);
     /* The keeps of `for` variables that no round needs (keep_for_round). */
     iron_lir_prune_round_keeps(lir_module);
+    /* The views that a function value may leave without what they read (#2963). */
+    iron_lir_pin_views_over_calls(lir_module);
 
     /* ── Pass 2: SSA construction for each function ── */
     for (int fi = 0; fi < lir_module->func_count; fi++) {
