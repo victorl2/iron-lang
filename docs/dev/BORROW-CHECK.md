@@ -1099,6 +1099,26 @@ on, a change made by a callee under such a view is the hold of #2228
 (`VIEW_OF_PART`; the matrix of #2547, "A view of something an element
 owns, by how it is reached"); a default build accepts it (#2840).
 
+**A view taken after the write** (#2889). The flow B3 reads marks a value
+with every event that *may* change what it is a view of (`view_may_change`,
+which says yes for a lambda that writes through the view it is given), and
+keeps the value as it was made beside the marked one. The second walk says
+which of these events do. A view taken through a marked value
+(`val u = m[0].label.bytes()` after `put(m)`) took the mark over: the event
+was told of for `u`, a view of `gs[0].label`, which the write does end, and
+not only for `m`, a view of the list, which it does not. So a view taken
+again after a lambda had replaced the element was E0377. `taken_after`
+passes the marked values over where a view is taken through another one: at
+a place, by a call that returns it, and by a call that leaves it in a `var`
+view parameter. The view it is taken through is read there, so an event
+that ended that one is still an error, reported for that one. A name binding (the
+variable of a loop, the binding of a pattern) is not read as a view is and
+passes its marks on, as before. `test_view_taken_after_write_matrix`: who
+writes by how the view is taken and when, every body by every change of a
+global, and the writes made by an operand after `m` was read
+(`label_and(m, change())`), 1,961 programs. A default build stops 60 of
+them though they are right (#3239, `stops_now`).
+
 A writable view of a part that is taken through a view variable
 (`m[0].items.view_mut()`, written through in the statement or given to a
 function) is a view of a place under what `m` is a view of:
