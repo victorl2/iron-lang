@@ -7727,10 +7727,10 @@ it, leaves those against a change (the assignment asks them), and notes
 where the value lay, so that a guard on more than the value still answers
 when it is released from the slot; `IRON_REPLACED_END` drops the note.
 
-Left open: a `drop` block that holds a view of a list of its receiver
-while it calls something that grows the same list through the global, at
-the end of the program, where the global and `self` are one object
-(#2566, `borrow_view_read_gaps/drop_block_holds_view`).
+A `drop` block that holds a view of a list of its receiver while it calls
+something that grows the same list through the global, at the end of the
+program, where the global and `self` are one object, is #2566 ("A `drop`
+block and the global that is ending", below).
 
 **What a value that is not copied owns (#2027).** A set, an optional
 list, map or set, an object, tuple, optional, enum or fixed array that
@@ -14816,11 +14816,9 @@ Not closed (each accepted with an invalid read before this change too):
   given (an implementation that keeps a handle to the list the view is
   of): the clash is on a place the caller cannot name (#2565; closed by
   the rule for a handle that has no name, below);
-- a `drop` block that holds a view of its receiver while it calls
-  something that changes the global that is ending
-  (`borrow_view_read_gaps/drop_block_holds_view`, #2566; since #2805 only
-  at the end of the program: a value that is replaced has left the global
-  before its block runs).
+- (closed by #2566, below: a `drop` block that holds a view of its
+  receiver while it calls something that changes the global that is
+  ending).
 
 Found by the probes of this change and not pinned by a fixture, each
 accepted before it too: an assignment to an interface, enum or optional
@@ -19443,6 +19441,55 @@ holders, read past the arm, in it, and past it after a change in it
 started by a function of a library and runs a function of the program, by 25
 ways the view is held or given (to a function by name, as a value, through an
 interface, as a lambda, one of the library), 50 programs.
+
+### A `drop` block and the global that is ending (#2566)
+
+`drop { val v = self.items.view(); growb(); println(v[0]) }` with a
+`growb` that adds to `gb.items`. An assignment moves the old value out of
+the global before its block runs (#2805), but when the program ends the
+globals are released where they lie, because a block may read its own
+global. There `self.items` and `gb.items` are one list, and no call names
+the two: the block is run by the glue.
+
+**At run time** the view is pinned. `view_pin_functions` counts a `drop`
+block, and every function it calls, among those that may be run by code
+that names no clash (`VP_VALUE`), so a view held there is pinned over
+anything that may change a place that is not the function's own. The
+program stops at the change with `value changed while a view of it is in
+use`, before anything is freed. A block that changes nothing shared under
+a view has the C it had.
+
+**With the checker** the block is E0377 (`block_ends_globals`,
+`borrow_structural.c`). A clash of the block that holds something of its
+receiver and changes a global is placed with the global as the receiver,
+wherever that global holds a value of the type of the block: on the way to
+what is changed (`shelf.book` for `shelf.book.items`), or somewhere under
+it when more is changed (`shelf = Shelf()`). It is for loops and lent
+elements too, whose pins stop the program. Three things to know:
+
+- An element of a growable list or of a bounded vector has left it when
+  its block runs, so such a global is not asked: a block that changes
+  `books[0].items` when `books.len() > 0` is right. An array of fixed size
+  ends where it lies.
+- It is a "may": a global that is left null before the end, or a block
+  that changes the global only for a value that is not in it, is right and
+  reported. That is why it is left to the checker, which a build can turn
+  off, and is no error of every build.
+- A function that changes something behind a `shared` handle kept in a
+  field (`shelf.book.items` with `book: shared Book`) tells its callers of
+  no global. The block that calls it is not reported; the pin stops it. The
+  same change written in the block itself is reported.
+
+What is reported depends on the type of the global, which the body of the
+block and of what it calls do not say, so such a block is not kept in the
+cache (`iron_borrow_structural_block_meets_global`).
+
+`tests/integration/view_value_pins/drop_block.py`
+(`test_view_value_pins_drop_block_*`) writes 266 programs: where the value
+lies (10), what changes it (4), how the view is held (8) and five blocks
+that are right. Built without the checker, 93 must stop and the others
+run; none reads freed memory. With it the 93 are E0377 but for calls that
+change what a handle in a field leads to, and the right ones are accepted.
 
 ### A change under a pointer to an element reached through a view (#2821)
 

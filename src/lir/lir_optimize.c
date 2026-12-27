@@ -12158,7 +12158,8 @@ void iron_lir_prune_view_keeps(IronLIR_Module *module) {
  *     library runs only what it is given);
  *   - in a function that may be run by a function value (its name is used
  *     as a value, it is a lambda, it is a method an interface may run, or
- *     such a function calls it), every
+ *     such a function calls it) or by the end of the program (it is a
+ *     `drop` block, or one calls it), every
  *     instruction that may change a place that is not its own: the caller
  *     that gives it a view, or the value it takes a view in, does not name
  *     it, so nobody was told of the clash;
@@ -12169,7 +12170,7 @@ void iron_lir_prune_view_keeps(IronLIR_Module *module) {
  * change is shown to the checker. */
 typedef struct { char *key; int value; } ViewPinFuncs;
 #define VP_RUNS   1     /* may run a function value whose body is not known where it is called */
-#define VP_VALUE  2     /* may be run by a function value */
+#define VP_VALUE  2     /* may be run by a function value, or by the end of a global */
 
 static bool view_pin_type_is_func(const Iron_Type *t) {
     if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
@@ -12235,6 +12236,26 @@ static bool view_pin_of_implementor(IronLIR_Func *fn) {
                  (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->implements_count > 0));
 }
 
+/* The `drop` blocks. The globals end where they lie when the program ends,
+ * so the receiver of a block may be what a function it calls reaches by the
+ * name of a global (#2566): the block names `self.items`, the function
+ * `book.items`, and they are one list. The name of a block is that of
+ * build_drop_lir_name (emit_helpers.c). */
+static void view_pin_mark_drop_blocks(IronLIR_Module *module, ViewPinFuncs *funcs) {
+    for (ptrdiff_t g = 0; g < shlen(module->user_glue); g++) {
+        if (!(module->user_glue[g].value & 1)) continue;
+        size_t len = strlen(module->user_glue[g].key);
+        char *name = malloc(len + sizeof("_drop"));
+        if (!name) iron_oom_abort("lir_optimize.c:view_pin_mark_drop_blocks");
+        memcpy(name, module->user_glue[g].key, len);
+        memcpy(name + len, "_drop", sizeof("_drop"));
+        for (size_t i = 0; i < len && name[i] != '_'; i++)
+            if (name[i] >= 'A' && name[i] <= 'Z') name[i] = (char)(name[i] + ('a' - 'A'));
+        view_pin_mark(funcs, name, VP_VALUE);
+        free(name);
+    }
+}
+
 static ViewPinFuncs *view_pin_functions(IronLIR_Module *module, IronLIR_SharedChangeEntry *shared) {
     ViewPinFuncs *funcs = NULL;
     for (int fi = 0; fi < module->func_count; fi++) {
@@ -12250,6 +12271,7 @@ static ViewPinFuncs *view_pin_functions(IronLIR_Module *module, IronLIR_SharedCh
         else if (fn->is_library_decl)
             shput(funcs, (char *)fn->name, VP_RUNS);
     }
+    view_pin_mark_drop_blocks(module, funcs);
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;

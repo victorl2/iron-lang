@@ -7502,7 +7502,11 @@ checked in the same way, since they may run a function value. So is
 everything a function changes under a view when two of its parameters may
 be one place by their types (`func run(var a: Crate, var b: Crate)`, a
 receiver and a `var` parameter): `run(cs[i], cs[j])` runs when `i` and `j`
-differ, and stops at the change when they are equal. To keep such
+differ, and stops at the change when they are equal. So is a change made
+while a `drop` block, or a function it calls, holds a view: when the program
+ends a global is released where it lies, and a function that changes the
+global changes the value the block runs for. Where borrow checking is on
+that block is `E0377`. To keep such
 a program running, read what is needed before the call, take the view again
 after it, or take it of a `copy()`.
 <!-- /unreleased -->

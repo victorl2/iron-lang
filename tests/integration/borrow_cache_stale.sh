@@ -647,4 +647,44 @@ moded --no-borrow-check > cold.txt 2>&1 || { cat cold.txt; fail "mode: rejected 
 moded --borrow-check=on > warm.txt 2>&1 && fail "mode: a table filled with the checker off hid an error"
 grep -q 'E0377' warm.txt || { cat warm.txt; fail "mode: no E0377"; }
 
+# ── The type of a global a `drop` block meets (#2566) ─────────────────────
+# The block of `Book` holds a view of its list while `grow` adds to
+# `gb.items`. It is an error once `gb` holds a `Book`, itself or in a field.
+global_of() {   # $1: the type of `gb`; $2: the type of the field of `Shelf`
+    cat > src/main.iron <<IRON
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Book {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    drop {
+        val v = self.items.view()
+        grow()
+        println(v[0].upper())
+    }
+}
+object Plain {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+}
+object Shelf {
+    var items: [$2; 1]
+    init() { self.items = [$2()] }
+}
+var gb: $1 = $1()
+func grow() { gb = $1() }
+func main() { println("end") }
+IRON
+}
+for edit in "Book Plain" "Shelf Book"; do
+    global_of ${edit/Book/Plain}
+    "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "global (${edit}): the first program was rejected"; }
+    global_of ${edit}
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "global (${edit}): uncached, accepted"
+    grep -q 'E0377' plain.txt || { cat plain.txt; fail "global (${edit}): uncached, no E0377"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "global (${edit}): a warm cache accepted"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "global (${edit}): warm and uncached differ"; }
+    global_of ${edit/Book/Plain}
+    "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "global (${edit}): a warm cache rejected the first program"; }
+done
+
 echo "borrow_cache_stale OK"

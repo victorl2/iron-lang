@@ -1305,7 +1305,7 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
         dir_count = md->directive_count;
         ret = md->resolved_return_type;
     }
-    k->cacheable[u] = tokens != 0;
+    k->cacheable[u] = tokens != 0 && !iron_borrow_structural_block_meets_global(d);
     k->cur = u;
     k->h = mix(mix(0x1b0c, iron_borrow_cache_rules_version()), tokens);
     k->h = mix_str(k->h, IRON_VERSION_STRING);

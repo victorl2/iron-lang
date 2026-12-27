@@ -19761,6 +19761,192 @@ static void kept_functions(Structural *c, Iron_Node *root) {
     arrfree(w.stack);
 }
 
+/* ── A `drop` block and the global that is ending (#2566) ────────────────── */
+
+/* The globals end where they lie when the program ends, so the receiver of
+ * a `drop` block may be what the code it calls reaches by the name of a
+ * global: `self.items` of the block and `book.items` of the function it
+ * calls are one list. No call names the two, so the clash of the block is
+ * placed here, with the global as its receiver, wherever the global holds
+ * a value of the type of the block:
+ *
+ *   - on the way to what is changed (`shelf.book` for `shelf.book.items`);
+ *   - under it, when more than the value is changed (`shelves = []`): one
+ *     place is enough, since the change is of everything there.
+ *
+ * A value that an assignment replaces has left its place before its block
+ * runs (#2805), and so has an element of a growable list or of a bounded
+ * vector when that ends (#2009): neither is asked. A report of the checker: the generated
+ * code pins what the block reads and stops the program at the change
+ * (iron_lir_pin_views_over_calls), and a global that was left empty before
+ * the end runs no block. */
+
+/* The value a binding or a field of type `t` holds. */
+static const Iron_Type *held_value(const Iron_Type *t) {
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC))
+        t = t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t->rc.inner;
+    return t;
+}
+
+/* May a value of type `t` be the object `name`? */
+static bool holds_object(const Iron_Type *t, const char *name) {
+    t = held_value(t);
+    if (t && t->kind == IRON_TYPE_OBJECT)
+        return t->object.decl && t->object.decl->name && strcmp(t->object.decl->name, name) == 0;
+    if (!t || t->kind != IRON_TYPE_INTERFACE || !t->interface.decl || !t->interface.decl->name)
+        return false;
+    for (int i = 0; g_effect_program && i < g_effect_program->decl_count; i++) {
+        const Iron_Node *d = g_effect_program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+        if (!od->name || strcmp(od->name, name) != 0) continue;
+        for (int k = 0; od->implements_names && k < od->implements_count; k++)
+            if (od->implements_names[k] &&
+                strcmp(od->implements_names[k], t->interface.decl->name) == 0)
+                return true;
+    }
+    return false;
+}
+
+static const Iron_Type *field_type_of(const Iron_Node *f) {
+    if (!f || f->kind != IRON_NODE_FIELD) return NULL;
+    const Iron_Field *fd = (const Iron_Field *)f;
+    return fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
+}
+
+/* Do the elements of the array end where they lie? Those of a growable list
+ * and of a bounded vector are moved out of it first. */
+static bool ends_in_place(const Iron_Type *t) { return t->array.size >= 0 && !t->array.is_bounded; }
+
+/* The type one step further, or NULL. */
+static const Iron_Type *step_into(const Iron_Type *t, const char *step) {
+    t = held_value(t);
+    if (!t) return NULL;
+    if (is_element_step(step))
+        return t->kind == IRON_TYPE_ARRAY && ends_in_place(t) ? t->array.elem : NULL;
+    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return NULL;
+    for (int i = 0; i < t->object.decl->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)t->object.decl->fields[i];
+        if (f && f->name && strcmp(f->name, step) == 0) return field_type_of((const Iron_Node *)f);
+    }
+    return NULL;
+}
+
+/* Adds the steps from a value of type `t`, which `at` names, to an object
+ * `name` in it. Each type is entered once. */
+static bool way_to_object(const Iron_Type *t, const char *name, Place *at, NodeSet **seen) {
+    if (holds_object(t, name)) return true;
+    t = held_value(t);
+    if (!t || at->depth >= PLACE_MAX) return false;
+    if (t->kind == IRON_TYPE_ARRAY) {
+        if (!ends_in_place(t)) return false;
+        at->path[at->depth++] = ELEMENT;
+        if (way_to_object(t->array.elem, name, at, seen)) return true;
+        at->depth--;
+        return false;
+    }
+    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
+    const Iron_ObjectDecl *od = t->object.decl;
+    if (hmgeti(*seen, (const Iron_Node *)od) >= 0) return false;
+    hmput(*seen, (const Iron_Node *)od, 1);
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (!f || !f->name) continue;
+        at->path[at->depth++] = f->name;
+        if (way_to_object(field_type_of((const Iron_Node *)f), name, at, seen)) return true;
+        at->depth--;
+    }
+    return false;
+}
+
+/* The clash `k` of the block with `at` as its receiver. True when it was
+ * reported. */
+static bool block_ends_at(Structural *c, const Iron_MethodDecl *block, const Clash *k,
+                          const Place *changed, const Place *at) {
+    if (at->depth + k->hold.depth > PLACE_MAX) return false;
+    Hold h;
+    memset(&h, 0, sizeof(h));
+    h.view_of = k->view_of;
+    h.owns = k->owns;
+    clash_hold_as(k, &h);
+    h.place = *at;
+    if (k->hold.stored > 0) h.place.stored = at->depth + k->hold.stored;
+    for (int i = 0; i < k->hold.depth; i++) h.place.path[h.place.depth++] = k->hold.path[i];
+    if (!effect_hits(&k->change, changed, k->change.is_table, &h)) return false;
+    char held[160], what[160], msg[480], label[320];
+    place_text(&h.place, held, sizeof(held));
+    place_text(changed, what, sizeof(what));
+    snprintf(msg, sizeof(msg),
+             "the `drop` block of `%s` changes `%s` while %s: when the program ends, the block "
+             "runs for the value in the global `%s`, where the two are one place",
+             block->type_name, what,
+             k->kind == HOLD_VIEW ? "a view of its own value is in use"
+             : k->kind == HOLD_FOR ? "a `for` loop over its own value is running"
+                                   : "an element of its own value is lent to a call",
+             at->root_name);
+    snprintf(label, sizeof(label), "this is `%s` when that value ends", held);
+    iron_borrow_violation_labeled(
+        c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, k->span, msg, label,
+        k->change.cause, "changed here",
+        "make the change before this or after the last use of it, or read a `copy()`");
+    return true;
+}
+
+/* Does the clash say that a block holds something of its receiver while a
+ * global is changed? */
+static bool clash_with_global(const Clash *k) {
+    return !k->runs && !k->calls && !k->given && !k->changed && k->hold.root == ROOT_SELF &&
+           k->change.root == ROOT_GLOBAL && k->change.global && !k->change.whole;
+}
+
+bool iron_borrow_structural_block_meets_global(const Iron_Node *decl) {
+    if (!decl || decl->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)decl)->is_drop)
+        return false;
+    const Clash *ks = clashes_of(decl);
+    for (int i = 0; i < (int)arrlen(ks); i++)
+        if (clash_with_global(&ks[i])) return true;
+    return false;
+}
+
+static void block_ends_globals(Structural *c) {
+    if (c->decl->kind != IRON_NODE_METHOD_DECL) return;
+    const Iron_MethodDecl *block = (const Iron_MethodDecl *)c->decl;
+    if (!block->is_drop || !block->type_name) return;
+    const Clash *ks = clashes_of(c->decl);
+    for (int i = 0; i < (int)arrlen(ks); i++) {
+        const Clash *k = &ks[i];
+        if (!clash_with_global(k)) continue;
+        const Iron_Symbol *g = k->change.global;
+        const Iron_Type *t = g->type;
+        const Iron_Node *d = g->decl_node;
+        if (!t && d && d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->init)
+            t = expr_type(((const Iron_VarDecl *)d)->init);
+        if (!t && d && d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->init)
+            t = expr_type(((const Iron_ValDecl *)d)->init);
+        Place changed, at;
+        memset(&changed, 0, sizeof(changed));
+        changed.root = changed.written = g;
+        changed.root_name = g->name ? g->name : "?";
+        changed.object = global_object(g);
+        at = changed;
+        changed.depth = k->change.depth;
+        changed.stored = k->change.stored;
+        for (int s = 0; s < changed.depth; s++) changed.path[s] = k->change.path[s];
+        bool told = false;
+        for (int s = 0; t && !told; s++) {
+            if (holds_object(t, block->type_name)) told = block_ends_at(c, block, k, &changed, &at);
+            if (s >= changed.depth) break;
+            t = step_into(t, changed.path[s]);
+            at.path[at.depth++] = changed.path[s];
+        }
+        if (told || !t || holds_object(t, block->type_name)) continue;
+        NodeSet *seen = NULL;
+        if (way_to_object(t, block->type_name, &at, &seen))
+            (void)block_ends_at(c, block, k, &changed, &at);
+        hmfree(seen);
+    }
+}
+
 void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program,
                                  const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                                  Iron_DiagList *diags) {
@@ -19794,6 +19980,7 @@ void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program,
      * this body: without such a name and without a global there is nothing
      * to report, and the walk is not made (test_diagnostic_budget). */
     if (c.names_kept) kept_functions(&c, root);
+    block_ends_globals(&c);
     picks_on(scope);
     g_reading = reading;
     /* For the rule of the operands, which runs next. */

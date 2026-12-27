@@ -369,6 +369,10 @@ void iron_borrow_structural_end(void);
 /* A hash of the lists `decl` (a function or a method) may change, as B3
  * sees them from a call, with the positions its reports quote. */
 uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl);
+/* Is `decl` a `drop` block that holds something of its receiver while a
+ * global is changed? What is reported of it is read from the type of that
+ * global and from what the type holds (#2566), which no key names. */
+bool iron_borrow_structural_block_meets_global(const Iron_Node *decl);
 
 /* May the callee of `call` assign the `rc` handle held in field `field` of
  * the local `root`, which the call passes by reference? Read from the
