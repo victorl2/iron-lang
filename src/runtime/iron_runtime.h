@@ -388,7 +388,9 @@ void     iron_glue_changed_panic(void);
 /* ── Values that end where the program can still name them (#2805) ──────
  * At the end of the program the globals are released where they lie, and a
  * `drop` block that runs then may name the global, or a part of it. What
- * has ended is left as zero bytes (IRON_SLOT_LEFT), and the drop glue
+ * has ended is left as zero bytes (IRON_SLOT_LEFT), a function value as one
+ * that can still be called or stops (iron_closure_end), and an array of
+ * fixed size keeps its length (emit_value_left). The drop glue
  * notes each value it is ending (IRON_ENDING_ENTER / _LEAVE), so that an
  * assignment of such a value, which would release it a second time, stops
  * the program (IRON_ENDING_CHECK). Only the thread that releases the
@@ -398,7 +400,7 @@ void     iron_ending_begin(void);
 size_t   iron_ending_enter(const void *place, size_t size, const char *type);
 void     iron_ending_leave(size_t at);
 void     iron_ending_check(const void *place, size_t size, const char *type);
-void     iron_ended_global(void *place, size_t size);
+void     iron_ended_global(const void *place, size_t size);
 void     iron_ending_kept_panic(void);
 void     iron_closure_ended(void *env);
 #define IRON_ENDING_ENTER(place, type)                                              \

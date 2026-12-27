@@ -4646,11 +4646,13 @@ At the end of the program the globals end where they are, the last declared
 first, and a `drop` block that runs then can still name them. A global whose
 own `drop` block is running can be read as before. A global, or a part of
 one, that has ended is empty: a number is 0, a string and a collection are
-empty, an optional is `null`, and using a handle that was in it crashes the
-program. What is ending cannot be given another value: an assignment of
+empty, an optional is `null`, an array of fixed size keeps its length and has
+empty elements, an enum keeps its variant and an interface value its object,
+each with empty contents, and using a handle that was in it crashes the program. A
+function value that captured nothing can still be called. What is ending cannot be given another value: an assignment of
 it, or keeping a new handle to a shared object that is ending, stops the
 program, and so does a call of a function value while what it captured
-ends. A `copy` block that frees, clears or
+ends, or after that. A `copy` block that frees, clears or
 shrinks the collection being copied (`copy()`, a slice, `keys()`,
 `values()`) stops the program as such a change under a `for` loop over the
 collection does. Where the checker runs, both are rejected at the

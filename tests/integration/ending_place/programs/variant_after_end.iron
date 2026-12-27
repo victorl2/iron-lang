@@ -1,0 +1,46 @@
+-- At the end of the program a block reads enums and interface values that
+-- ended before it runs: each is the variant, or the object, that it was.
+func plain(i: Int) -> Int { return i + 1 }
+func text(i: Int) -> String { return "a text long enough for the heap {i}" }
+enum Say { Call(func(Int) -> Int), Text(String), Both(Int, String) }
+enum State { Off, On }
+interface Shape { func area() -> Int }
+object Square impl Shape {
+    var f: func(Int) -> Int
+    var s: String
+    init() { self.f = plain  self.s = text(1) }
+    func area() -> Int { return self.f(1) } }
+object Round impl Shape {
+    var s: String
+    init() { self.s = text(2) }
+    func area() -> Int { return 30 + self.s.len() } }
+func show(name: String, s: Say) {
+    match s {
+        Say.Call(f) -> { println("{name}: call {f(1)}") }
+        Say.Text(t) -> { println("{name}: text '{t}'") }
+        Say.Both(n, t) -> { println("{name}: both {n} '{t}'") }
+    }
+}
+object Last { var k: Int
+    init() { self.k = 1 }
+    drop { show("call", call)
+        show("words", words)
+        match held.state { State.Off -> { println("off") } State.On -> { println("on") } }
+        println("areas {square.area()} {round.area()}") } }
+object Held { var state: State
+    var t: String
+    init() { self.state = State.On  self.t = text(3) } }
+object Part { var n: Int
+    init() { self.n = 1 }
+    drop { show("part", parts.say) } }
+object Parts { var p: Part
+    var say: Say
+    init() { self.p = Part()  self.say = Say.Both(4, text(4)) } }
+var last = Last()
+var call = Say.Call(plain)
+var words = Say.Text(text(5))
+var held = Held()
+var square: Shape = Square()
+var round: Shape = Round()
+var parts = Parts()
+func main() { println("start") }
