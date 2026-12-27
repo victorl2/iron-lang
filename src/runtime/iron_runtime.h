@@ -197,10 +197,48 @@ void     iron_view_text_check(const void *place, size_t size);
         if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
             iron_view_text_check((const void *)(place), (size_t)(size));            \
     } while (0)
+/* The same of `count` rows of one type that change places or are written
+ * where they are (`reverse()`, `sort()`, `insert()` of a bounded vector, an
+ * assignment, #3081). `lv` is a place in the first row that holds the bytes
+ * a view may read: a String, or a bounded vector whose elements own memory
+ * (`how` has IRON_VIEW_ROWS_ANY: any view that starts there minds, and not
+ * a view of bytes alone). With IRON_VIEW_ROWS_TURNED the rows are put in
+ * the reverse order, which leaves the middle one of an odd number. Named by
+ * type, so a view of bytes that are no text (`[UInt8; N]`) stops nothing. */
+#define IRON_VIEW_ROWS_ANY    1
+#define IRON_VIEW_ROWS_TURNED 2
+void     iron_view_rows_check(const void *base, int64_t count, size_t stride, size_t at,
+                              size_t size, int how);
+void     iron_view_sort_check(const void *base, int64_t count, size_t stride,
+                              int (*cmp)(const void *, const void *));
+#define IRON_VIEW_ROWS_CHECK(base, count, lv, how)                                  \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_rows_check((const void *)(base), (int64_t)(count), sizeof(*(base)), \
+                                 (size_t)((const char *)&(lv) - (const char *)(base)),    \
+                                 sizeof(lv), (how));                                \
+    } while (0)
+/* `sort()` of a list or a bounded vector of Strings: one that is in order
+ * already leaves every row where it is. */
+#define IRON_VIEW_SORT_CHECK(base, count, cmp)                                      \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_sort_check((const void *)(base), (int64_t)(count), sizeof(*(base)), (cmp)); \
+    } while (0)
 #define IRON_VIEW_RANGE_CHECK(from, bytes)                                          \
     do {                                                                            \
         if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
             iron_view_range_check((const void *)(from), (size_t)(bytes));           \
+    } while (0)
+/* The `size` bytes at `from` move to `to`, one element away: the elements
+ * that move, and the one whose place they take or leave. */
+#define IRON_VIEW_SHIFT_CHECK(from, to, size)                                       \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) {     \
+            const char *_sf = (const char *)(from), *_st = (const char *)(to);      \
+            iron_view_range_check(_sf < _st ? _sf : _st,                            \
+                                  (size_t)(size) + (size_t)(_sf < _st ? _st - _sf : _sf - _st)); \
+        }                                                                           \
     } while (0)
 #define IRON_VIEW_FREE_CHECK(block)                                                 \
     do {                                                                            \
@@ -604,7 +642,7 @@ void   iron_match_shifted_slow(const void *from, const void *to, size_t size);
     do {                                                                            \
         if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
             iron_match_shifted_slow((const void *)(from), (const void *)(to), (size)); \
-        IRON_VIEW_RANGE_CHECK(to, size);                                            \
+        IRON_VIEW_SHIFT_CHECK(from, to, size);                                      \
     } while (0)
 /* The `count` values of `size` bytes each at `base` are about to be put
  * in the reverse order where they are (`reverse()` of a list, of an array

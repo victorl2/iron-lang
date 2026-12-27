@@ -1052,7 +1052,8 @@ a read that races with the task (`E0379`, `E0380`). A default build checks
 it while the program runs: what a view reads is pinned from where the view
 is taken to where it is last read, and a task that moves or frees it (the
 list is replaced or grows past its capacity, the String is assigned), or
-takes an element the view reads out of its place, stops the program with
+takes an element the view reads out of its place, or gives the bytes of a
+String it reads to another one (`reverse()`, `sort()`), stops the program with
 `value changed while a view of it is in use`. This holds for a view in any
 function of a program that starts a task, for a view in the task itself,
 and for the block of a parallel loop. A task that has ended before the
@@ -6643,8 +6644,10 @@ checking is on, and a default build checks it while the program runs: what
 the view reads is pinned while the function value runs, and the program
 stops with `value changed while a view of it is in use` when the function
 moves or frees it (the list grows past its capacity or is replaced, the
-String or the `StringBuilder` is assigned) or takes an element the view
-reads out of its place (`pop`, `remove`, `insert`, `clear`). A function
+String or the `StringBuilder` is assigned), takes an element the view
+reads out of its place (`pop`, `remove`, `insert`, `clear`), gives the bytes of a
+String the view reads to another one (`reverse()`, `sort()`) or empties the
+builder. A function
 value that changes something else, or gives an element another value where
 it sits, runs. A call through an interface and a call into a library are
 checked in the same way, since they may run a function value. To keep such
