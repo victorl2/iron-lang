@@ -2097,8 +2097,8 @@ static void view_outs(Iron_Flow *flow, Fact **state, Iron_Node *n, Fact **all) {
         bool var_param = decl && decl->kind == IRON_NODE_PARAM && ((const Iron_Param *)decl)->is_var;
         bool bad = false;
         arrsetlen(f->batch, 0);
-        /* (A lambda that gives a view variable of the function around it
-         * is an error already, check_outer_assigns: one error.) */
+        /* (A lambda or a task that gives a view variable of the function
+         * around it is an error already, check_outer_assigns: one error.) */
         if (hmlen(f->bad_returns) && hmget(f->bad_returns, outs[k].dst)) dst = NULL;
         for (ptrdiff_t g = 0; dst && g < arrlen(given); g++) {
             const Fact *p = &given[g];
@@ -2714,8 +2714,13 @@ static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
     change_source(flow, s, n);
     if (((FnCtx *)iron_flow_ctx(flow))->ctx->live) ask_source(flow, s, n);
     if (a->target && a->target->kind == IRON_NODE_IDENT && is_view(expr_type(a->target))) {
-        var_param_assign(flow, s, a);
-        bind_view(flow, s, iron_flow_ident_binding(a->target).decl, a->value);
+        /* (A lambda or a task that assigns a view variable of the function
+         * around it is an error already, check_outer_assigns: one error.) */
+        FnCtx *f = iron_flow_ctx(flow);
+        if (!hmlen(f->bad_returns) || !hmget(f->bad_returns, n)) {
+            var_param_assign(flow, s, a);
+            bind_view(flow, s, iron_flow_ident_binding(a->target).decl, a->value);
+        }
     }
     if (a->target && a->target->kind == IRON_NODE_INDEX) {
         tell_named(iron_flow_ctx(flow), s, ((Iron_IndexExpr *)a->target)->object);
@@ -2878,9 +2883,17 @@ static bool subjects_visit(Iron_Visitor *v, Iron_Node *n) {
  * the view it was given as its parameter, would be read after the lambda
  * returned (#2680). A lambda bound to a name may not capture a view at
  * all (capture.c); one written as an argument may read it, and may not
- * assign it. */
+ * assign it.
+ *
+ * Nor may the block of a task (#3014). What it captures by value (an object,
+ * an array of fixed size, the subject of a `match`) is a copy the task owns:
+ * a view of a part of it, `keep = row.tags.view()`, is a view of that copy,
+ * which goes with the task, while the code reads as a view of the starter's
+ * `row`, declared where `keep` is. */
 typedef struct {
     FnCtx *f;
+    const char *who;    /* "a lambda", "a task" */
+    const char *assign_help, *give_help;
     struct { const Iron_Node *key; bool value; } *own;
     bool collecting;
 } OuterAssign;
@@ -2910,13 +2923,10 @@ static bool outer_assign_visit(Iron_Visitor *v, Iron_Node *n) {
                 hmput(o->f->bad_returns, args[i], true);
                 char msg[320];
                 snprintf(msg, sizeof(msg),
-                         "a lambda cannot give '%s', a view variable of the function around it, "
+                         "%s cannot give '%s', a view variable of the function around it, "
                          "to a `var` parameter",
-                         ((Iron_Ident *)args[i])->name ? ((Iron_Ident *)args[i])->name : "?");
-                report(o->f->ctx, IRON_ERR_VIEW_ESCAPE, args[i]->span, msg,
-                       "the callee assigns the variable, and a view only borrows its source for "
-                       "the block it lives in: keep positions or a copy (to_list(), to_string()) "
-                       "in the variable instead");
+                         o->who, ((Iron_Ident *)args[i])->name ? ((Iron_Ident *)args[i])->name : "?");
+                report(o->f->ctx, IRON_ERR_VIEW_ESCAPE, args[i]->span, msg, o->give_help);
             }
         }
         return true;
@@ -2927,22 +2937,39 @@ static bool outer_assign_visit(Iron_Visitor *v, Iron_Node *n) {
         return true;
     const Iron_Node *decl = iron_flow_ident_binding(a->target).decl;
     if (!decl || hmgeti(o->own, decl) >= 0) return true;
+    /* One error: a closure around this one has reported it, and the flow
+     * leaves the variable as it was (view_stmt). */
+    if (hmgeti(o->f->bad_returns, n) >= 0) return true;
+    hmput(o->f->bad_returns, n, true);
     char msg[320];
-    snprintf(msg, sizeof(msg), "a lambda cannot assign a view to '%s', a variable of the function around it",
-             ((Iron_Ident *)a->target)->name ? ((Iron_Ident *)a->target)->name : "?");
-    report(o->f->ctx, IRON_ERR_VIEW_ESCAPE, n->span, msg,
-           "a view only borrows its source for the block it lives in: keep positions or a "
-           "copy (to_list(), to_string()) in the variable instead");
+    snprintf(msg, sizeof(msg), "%s cannot assign a view to '%s', a variable of the function around it",
+             o->who, ((Iron_Ident *)a->target)->name ? ((Iron_Ident *)a->target)->name : "?");
+    report(o->f->ctx, IRON_ERR_VIEW_ESCAPE, n->span, msg, o->assign_help);
     return true;
 }
 
-static void check_outer_assigns(FnCtx *f, Iron_Node *lambda) {
-    if (lambda->kind != IRON_NODE_LAMBDA) return;
-    OuterAssign o = { f, NULL, true };
+static void check_outer_assigns(FnCtx *f, Iron_Node *closure) {
+    OuterAssign o = { .f = f, .collecting = true };
+    if (closure->kind == IRON_NODE_SPAWN) {
+        o.who = "a task";
+        o.assign_help = "what the task captured may be a copy that goes with it: take the view "
+                        "after the `await`, or keep positions or a copy (to_list(), to_string()) "
+                        "in the variable instead";
+        o.give_help = "the callee assigns the variable, and what the task captured may be a copy "
+                      "that goes with it: make the call after the `await`, or keep positions or a "
+                      "copy (to_list(), to_string()) in the variable instead";
+    } else {
+        o.who = "a lambda";
+        o.assign_help = "a view only borrows its source for the block it lives in: keep positions "
+                        "or a copy (to_list(), to_string()) in the variable instead";
+        o.give_help = "the callee assigns the variable, and a view only borrows its source for "
+                      "the block it lives in: keep positions or a copy (to_list(), to_string()) "
+                      "in the variable instead";
+    }
     Iron_Visitor v = { .ctx = &o, .visit_node = outer_assign_visit, .post_visit = NULL };
-    iron_ast_walk(lambda, &v);
+    iron_ast_walk(closure, &v);
     o.collecting = false;
-    iron_ast_walk(lambda, &v);
+    iron_ast_walk(closure, &v);
     hmfree(o.own);
 }
 

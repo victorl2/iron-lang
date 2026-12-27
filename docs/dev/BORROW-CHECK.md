@@ -12846,7 +12846,8 @@ is not known:
   parameter (`E0395`). A lambda does not assign a view variable of the
   function around it, nor give it to a `var` parameter (`E0369`,
   `check_outer_assigns`): a view of a local of the lambda, or of its
-  parameter, would be read after the lambda returned.
+  parameter, would be read after the lambda returned. The block of a task
+  does not either (#3014): see below.
 - *Change.* What its body says, for the first four rows; everything it
   can reach, for the last.
 
@@ -12876,6 +12877,27 @@ nothing, so no run-time stop stood behind the checker for any of them.
 The others are `E0377`, an error with the checker; a default build that
 does not ask for the checker builds them as before, as it builds every
 other program that only B3 rejects.
+
+**A task that assigns a view variable of the function around it (#3014).**
+`E0369` on every build, for an assignment and for the variable given to a
+`var` parameter, by the rule for lambdas (`check_outer_assigns`). The
+flow reads the block of a task where it runs (#2843), so it saw such a view
+of a list of an inner block end with that block. It did not see what the
+capture does: a task captures an object, an array of fixed size, a
+parameter or the subject of a `match` by value, so `keep = row.items.view()`
+in the block is a view of the task's copy, while its place is rooted at
+the starter's `row`, which outlives `keep`. A default build accepted it and
+read freed memory after the `await`. The rule does not depend on how each
+source is captured: it also refuses a task that assigns a view of a global
+or of a list it borrows, which ran correctly when nothing read the variable
+before the `await` (with the checker each is `E0379`, a view cannot cross
+threads). The rewrite takes the view after the `await`. An assignment
+reported here leaves the variable as it was in the flow, and the thread
+rule adds no `E0379` for the capture at the same place (`already_e0369` in
+`borrow_threads.c`), so it is one error, whatever closures are around it.
+Tests:
+`view_outlives_block/{reject_task,accept_task}.iron`,
+`compile_fail/view_task_{assigns_outer,gives_outer_to_var_parameter}`.
 
 **A `var` view parameter at the call.** After `next(cur, out)` the
 variable given for a `var` view parameter is what it was, or a view of an

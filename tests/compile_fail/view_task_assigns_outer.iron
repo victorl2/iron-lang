@@ -1,0 +1,12 @@
+-- #3014: a task assigns a view variable of the function around it a view of a
+-- field of what it captured. The capture is a copy, which goes with the task (E0369).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row { val tags: [String] }
+var ys: [String] = [name(1), name(2)]
+func main() {
+    val row = Row([name(3), name(4)])
+    var keep = ys.view()
+    val h = spawn("x") { keep = row.tags.view() }
+    await h
+    println("{keep.len()} {keep[0]}")
+}
