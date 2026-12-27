@@ -3817,6 +3817,17 @@ the enclosing function the capabilities of that function or lambda body,
 and a call through a function value adds none. So a function that only
 calls what it is given (`apply(f, x)`) has no capability of its own. A
 `comptime` expression adds nothing: it runs in the compiler.
+<!-- unreleased -->
+An interface value has the blocks of every object that implements the
+interface, and a function value those of what it may have captured: of the
+values that the program's closures with as many parameters own. Both end
+with the value's owner, so a function that is only lent one, as a parameter
+that is not `var`, runs none of them by calling it or handing it on; it runs
+them when it copies the value, replaces one, or ends a list, an object or an
+optional that holds one. The stub of a library does not say what such a
+value from the library holds: with a library linked, ending a function value
+or a value of an interface the library declares counts as every capability.
+<!-- /unreleased -->
 
 Allocation is not a capability: nearly every function allocates.
 <!-- unreleased -->
