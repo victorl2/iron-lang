@@ -4134,6 +4134,20 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_task_matrix (OK|SKIPPED)")
 
+    # The same change made by a `drop` block that runs as the task ends
+    # (#3182): the task came out of a call, so no expression names it, and the
+    # view is pinned while it is read (#3004). What the task holds, what the
+    # view is of, how the block reaches it, how the handle gets to the `await`,
+    # and a task that a library starts, under valgrind.
+    foreach(_part 1 2)
+        add_test(NAME test_view_task_drops_${_part}
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_task_pins/drops.py
+                ${CMAKE_BINARY_DIR} --jobs 4 --part ${_part}/2)
+        set_tests_properties(test_view_task_drops_${_part} PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1200
+            PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+    endforeach()
+
     # The result cache against the same files (#959): a check without the
     # cache, a cold one and a warm one show the same thing.
     add_test(NAME test_borrow_cache_whole_corpus
