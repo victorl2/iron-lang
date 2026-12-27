@@ -24,8 +24,7 @@ On Windows, in PowerShell:
 irm https://ironlang.dev/install.ps1 | iex
 ```
 
-Pre-built binaries are available for **macOS** (arm64, x86_64), **Linux** (x86_64) and **Windows** (x86_64) on the [releases page](https://github.com/victorl2/iron-lang/releases). Iron compiles programs with its own pinned C toolchain, downloaded on first use. The system provides the C library: the C library development package on Linux and the Xcode command line tools on macOS; the Windows archive carries the runtime, so neither Visual Studio nor its Build Tools is needed.
-
+Pre-built binaries are available for **macOS** (arm64, x86_64), **Linux** (x86_64) and **Windows** (x86_64) on the [releases page](https://github.com/victorl2/iron-lang/releases).
 ## Why Iron?
 
 - **Performance:** Iron compiles to C and produces native binaries with the runtime statically linked. No tracing garbage collector or Iron VM.
