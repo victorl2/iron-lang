@@ -204,6 +204,7 @@ void iron_closure_release(Iron_Closure c) {
 
 void iron_closure_end(Iron_Closure *place) {
     Iron_Closure c = *place;
+    if (!c.env) return;   /* it captured nothing: nothing of it ends, and it can still be called */
     place->env = NULL;
     place->fn = iron_closure_ended;
     IRON_ENDING_ENTER(place, "Iron_Closure");

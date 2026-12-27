@@ -2191,7 +2191,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                         later = vpt && vpt[j2] && vpt[j2][k3] &&
                                 iron_lir_drop_runs_code(ctx->module, vpt[j2][k3]);
                     if (later && arm.len > before)
-                        iron_strbuf_appendf(&arm, "        IRON_SLOT_LEFT(&%s, sizeof(%s));\n", lv, lv);
+                        emit_value_left(ctx, &arm, pt, lv);
                     bool box_payload = pt->kind == IRON_TYPE_OBJECT && pt->object.decl &&
                                        pt->object.decl->name && pt->object.elem &&
                                        strcmp(pt->object.decl->name, "Box") == 0;

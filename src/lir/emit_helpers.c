@@ -2252,7 +2252,7 @@ void emit_ensure_tuple_glue(EmitCtx *ctx, const Iron_Type *t, bool drop) {
         for (int j = i + 1; drop && j < t->tuple.elem_count && !later; j++)
             later = iron_lir_drop_runs_code(ctx->module, t->tuple.elem_types[j]);
         if (later && body.len > before)
-            iron_strbuf_appendf(&body, "        IRON_SLOT_LEFT(&%s, sizeof(%s));\n", lv, lv);
+            emit_value_left(ctx, &body, t->tuple.elem_types[i], lv);
     }
     bool noted = drop && iron_lir_drop_runs_code(ctx->module, t);
     iron_strbuf_appendf(&ctx->lifted_funcs,
@@ -2280,6 +2280,127 @@ static bool bvec_glue_rec(EmitCtx *ctx, const Iron_Type *t, bool want_copy, Iron
     if (et->kind == IRON_TYPE_OBJECT && et->object.decl)
         return od_lifecycle_rec(ctx, et->object.decl, want_copy, seen);
     return false;
+}
+
+/* Does a value of type `t` have a part in its own bytes that zero would make
+ * wrong: a function value, the length of an array of fixed size, which
+ * variant an enum is, or which object an interface value holds? (Not in an
+ * optional: left as zero bytes, it is null.) */
+static bool type_has_lasting_part(const Iron_Type *t, int depth) {
+    if (!t || depth > 64) return false;
+    if (t->kind == IRON_TYPE_FUNC || t->kind == IRON_TYPE_ENUM || t->kind == IRON_TYPE_INTERFACE)
+        return true;
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (type_has_lasting_part(t->tuple.elem_types[i], depth + 1)) return true;
+        return false;
+    }
+    if (t->kind == IRON_TYPE_ARRAY)
+        return t->array.was_fixed;
+    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl || emit_field_is_box(t)) return false;
+    Iron_ObjectDecl *od = t->object.decl;
+    for (int i = 0; i < od->field_count; i++)
+        if (type_has_lasting_part(emit_field_type((Iron_Field *)od->fields[i]), depth + 1)) return true;
+    return false;
+}
+
+/* The fields of the object `lv`, an object of `od`, for emit_value_left. */
+static void emit_fields_left(EmitCtx *ctx, Iron_StrBuf *sb, Iron_ObjectDecl *od, const char *lv) {
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        if (!f->name) continue;
+        const char *fc = emit_c_user_identifier(f->name, ctx->arena);
+        size_t cap = strlen(lv) + strlen(fc) + 2;
+        char *part = (char *)malloc(cap);
+        if (!part) iron_oom_abort("emit_helpers.c:emit_fields_left");
+        snprintf(part, cap, "%s.%s", lv, fc);
+        emit_value_left(ctx, sb, emit_field_type(f), part);
+        free(part);
+    }
+}
+
+/* The variant of an enum, or the object an interface value holds, stays the
+ * one it was: the arm a `match` takes is the right one, and finds what the
+ * value held empty. What lies in memory of its own (a recursive payload, a
+ * large implementor) is gone. */
+static void emit_tagged_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv) {
+    Iron_IfaceEntry *e = t->kind == IRON_TYPE_INTERFACE ? iface_entry_of(ctx, t) : NULL;
+    const char *tc = e ? emit_mangle_name(e->iface_name, ctx->arena)
+                       : emit_type_to_c((Iron_Type *)t, ctx);
+    int count = e ? e->impl_count : t->kind == IRON_TYPE_ENUM ? t->enu.decl->variant_count : 0;
+    iron_strbuf_appendf(sb, "switch (%s.tag) {\n", lv);
+    for (int j = 0; j < count; j++) {
+        Iron_IfaceImpl *im = e ? &e->impls[j] : NULL;
+        Iron_EnumVariant *ev = e ? NULL : (Iron_EnumVariant *)t->enu.decl->variants[j];
+        if (im ? !im->is_alive || !im->decl : ev->payload_count == 0) continue;
+        const char *vc = emit_c_user_identifier(im ? im->type_name : ev->name, ctx->arena);
+        size_t cap = strlen(lv) + strlen(vc) + 40;
+        char *part = (char *)malloc(cap);
+        if (!part) iron_oom_abort("emit_helpers.c:emit_tagged_left");
+        iron_strbuf_appendf(sb, "        case %s_TAG_%s:\n", tc, vc);
+        if (im) {
+            snprintf(part, cap, "%s.data.%s", lv, vc);
+            if (iface_variant_indirect(ctx, tc, im->type_name))
+                iron_strbuf_appendf(sb, "        %s = NULL;\n", part);
+            else
+                emit_fields_left(ctx, sb, im->decl, part);
+        }
+        for (int k = 0; ev && k < ev->payload_count; k++) {
+            Iron_Type *pt = t->enu.variant_payload_types && t->enu.variant_payload_types[j]
+                ? t->enu.variant_payload_types[j][k] : NULL;
+            if (!pt || pt->kind == IRON_TYPE_VOID) continue;
+            bool boxed = t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] &&
+                         t->enu.payload_is_boxed[j][k];
+            snprintf(part, cap, "%s.data.%s._%d", lv, vc, k);
+            if (boxed) iron_strbuf_appendf(sb, "        %s = NULL;\n", part);
+            else       emit_value_left(ctx, sb, pt, part);
+        }
+        iron_strbuf_appendf(sb, "        break;\n");
+        free(part);
+    }
+    iron_strbuf_appendf(sb, "        default: break;\n        }\n");
+}
+
+/* What ended in `lv` (a C lvalue of type `t`) while code that can still
+ * name it may run is left as zero bytes, except its function values, each
+ * left as one that can be called or that stops the program
+ * (iron_closure_end), the length of an array of fixed size, the variant of
+ * an enum and which object an interface value holds (#2805). It is written
+ * in place: a global may be larger than the stack. */
+void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv) {
+    if (!type_has_lasting_part(t, 0)) {
+        iron_strbuf_appendf(sb, "        IRON_SLOT_LEFT(&%s, sizeof(%s));\n", lv, lv);
+        return;
+    }
+    if (t->kind == IRON_TYPE_FUNC) return;
+    if (t->kind == IRON_TYPE_ENUM || t->kind == IRON_TYPE_INTERFACE) {
+        bool plain = t->kind == IRON_TYPE_ENUM && !(t->enu.decl && t->enu.decl->has_payloads);
+        if (!plain) emit_tagged_left(ctx, sb, t, lv);   /* (a plain enum is a number) */
+        return;
+    }
+    if (t->kind == IRON_TYPE_OBJECT) {
+        emit_fields_left(ctx, sb, t->object.decl, lv);
+        return;
+    }
+    size_t cap = strlen(lv) + 48;
+    char *part = (char *)malloc(cap);
+    if (!part) iron_oom_abort("emit_helpers.c:emit_value_left");
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            snprintf(part, cap, "%s.v%d", lv, i);
+            emit_value_left(ctx, sb, t->tuple.elem_types[i], part);
+        }
+    } else if (!type_has_lasting_part(t->array.elem, 0)) {
+        iron_strbuf_appendf(sb, "        IRON_SLOT_LEFT(%s.data, sizeof(%s.data));\n", lv, lv);
+    } else {
+        int id = (int)strlen(lv);   /* (longer in each loop inside) */
+        iron_strbuf_appendf(sb, "        for (size_t _l%d = 0; _l%d < sizeof(%s.data) / sizeof(%s.data[0]); _l%d++) {\n",
+                            id, id, lv, lv, id);
+        snprintf(part, cap, "%s.data[_l%d]", lv, id);
+        emit_value_left(ctx, sb, t->array.elem, part);
+        iron_strbuf_appendf(sb, "        }\n");
+    }
+    free(part);
 }
 
 /* The drop / copy statement for one element `lv` (a C lvalue of type `et`),
@@ -2459,6 +2580,7 @@ void emit_ensure_bvec_glue(EmitCtx *ctx, const Iron_Type *t, bool drop) {
          * size keeps its length, and each element that ended is left as
          * zero bytes. */
         bool fixed = t->array.was_fixed;
+        if (fixed) emit_value_left(ctx, &body, t->array.elem, "self->data[_i]");
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void %s_drop(%s *self) {\n"
             "    IRON_ENDING_ENTER(self, \"%s\");\n", bc, bc, bc);
@@ -2470,13 +2592,11 @@ void emit_ensure_bvec_glue(EmitCtx *ctx, const Iron_Type *t, bool drop) {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "    for (int64_t _i = 0; _i < self->len; _i++) {\n"
             "%s"
-            "%s"
             "    }\n"
             "%s"
             "    IRON_ENDING_LEAVE();\n"
             "}\n\n",
             iron_strbuf_get(&body),
-            fixed ? "        IRON_SLOT_LEFT(&self->data[_i], sizeof(self->data[_i]));\n" : "",
             fixed ? "" : "    if (_ending) {\n        IRON_REPLACED_END(&_walk);\n        if (_place->len) iron_glue_changed_panic();\n    }\n");
         iron_strbuf_free(&body);
         return;
@@ -5175,9 +5295,14 @@ void emit_ensure_drop(EmitCtx *ctx, const char *obj_c_name,
         bool later = false;
         for (int j = i - 1; j >= 0 && !later; j--)
             later = iron_lir_drop_runs_code(ctx->module, emit_field_type((Iron_Field *)od->fields[j]));
-        if (later && ctx->lifted_funcs.len > before)
-            iron_strbuf_appendf(&ctx->lifted_funcs, "    IRON_SLOT_LEFT(&self->%s, sizeof(self->%s));\n",
-                                field_name_c, field_name_c);
+        if (later && ctx->lifted_funcs.len > before) {
+            size_t cap = strlen(field_name_c) + 8;
+            char *lv = (char *)malloc(cap);
+            if (!lv) iron_oom_abort("emit_helpers.c:emit_drop_body");
+            snprintf(lv, cap, "self->%s", field_name_c);
+            emit_value_left(ctx, &ctx->lifted_funcs, ft, lv);
+            free(lv);
+        }
     }
     if (noted) iron_strbuf_appendf(&ctx->lifted_funcs, "    IRON_ENDING_LEAVE();\n");
     iron_strbuf_appendf(&ctx->lifted_funcs, "}\n\n");
