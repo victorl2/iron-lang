@@ -123,12 +123,27 @@ ROUTES = {
     'hands': 'hands(cs[i], cs[j])',
 }
 
+# Two writable views, or a view and a writable one of a part of what it is
+# of: neither parameter is a `var`, and the write through the one frees what
+# a view of an element of the other reads.
+WRITABLE = {
+    'writable': ('func run2(a: ViewMut[Holder], b: ViewMut[Holder]) {\n    val v = a[0].note.bytes()',
+                 'run2(cs[i].hs.view_mut(), cs[j].hs.view_mut())'),
+    'writablepart': ('func run2(a: View[Crate], b: ViewMut[Holder]) {\n    val v = a[0].hs[0].note.bytes()',
+                     'run2(cs.view(), cs[j].hs.view_mut())'),
+}
+
 
 def indent(text, by):
     return '\n'.join(' ' * by + line for line in text.split('\n'))
 
 
 def program(change, route, same):
+    if change in WRITABLE:
+        head, call = WRITABLE[change]
+        text = head + '\n    b[0] = Holder(9)\n    println(v.to_string())\n}\nfunc main() {'
+        src = program('grow', 'elements', same).replace('func main() {', text)
+        return src.replace(ROUTES['elements'], call)
     view, does, read, elem, _ = CHANGES[change]
     after = 'println(%s)' % read
     # The change made after the last read of the view.
@@ -167,11 +182,11 @@ def one(job):
     shutil.rmtree(d)
     if 'Invalid' in e or rc == 9:
         return name, 'reads or writes freed memory'
-    if same and CHANGES[change][4]:
+    if same and (change in WRITABLE or CHANGES[change][4]):
         if rc == 0 or 'value changed while a view of it is in use' not in e:
             return name, 'does not stop (exit %d): %s' % (rc, (o + e)[-200:])
         return name, None
-    want = {'"{v[1]}"': '2', '"{v[0]}"': '3'}.get(CHANGES[change][2], 'name number ')
+    want = {'"{v[1]}"': '2', '"{v[0]}"': '3'}.get(CHANGES.get(change, [''] * 3)[2], 'name number ')
     if rc != 0 or not o.startswith(want) or not o.endswith('end\n'):
         return name, 'expected its output (exit %d): %s' % (rc, (o + e)[-300:])
     return name, None
@@ -192,7 +207,8 @@ def main():
         return 0
     shutil.rmtree(a.work, ignore_errors=True)
     os.makedirs(a.work)
-    jobs = [(a, c, r, s) for c in CHANGES for r in ROUTES for s in (True, False)
+    pairs = [(c, r) for c in CHANGES for r in ROUTES] + [(c, 'views') for c in WRITABLE]
+    jobs = [(a, c, r, s) for c, r in pairs for s in (True, False)
             if a.only in '%s-%s-%s' % (c, r, 'same' if s else 'two')][::a.stride]
     with ThreadPoolExecutor(max_workers=a.j) as ex:
         results = list(ex.map(one, jobs))
