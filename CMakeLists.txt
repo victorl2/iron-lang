@@ -1972,15 +1972,26 @@ if(NOT WIN32)
     )
     # Verified fixes of borrow-check errors (#1126): every fix offered for
     # the traps passes once applied; the JSON shape is pinned.
-    add_test(
-        NAME test_borrow_fixes
-        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/borrow_fixes.py
-                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
-    )
-    set_tests_properties(test_borrow_fixes PROPERTIES
-        PASS_REGULAR_EXPRESSION "borrow_fixes OK"
-        TIMEOUT 600
-    )
+    # In parts of at most 200 traps (#3060): in one piece the test reached
+    # its limit on the sanitized macOS job. The number of parts follows the
+    # number of traps, so it needs no edit when traps are added; a build
+    # directory configured before that has larger parts, not fewer traps.
+    file(GLOB _borrow_traps ${CMAKE_SOURCE_DIR}/tests/compile_fail/borrow/*.iron)
+    list(LENGTH _borrow_traps _borrow_trap_count)
+    math(EXPR _borrow_fix_parts "(${_borrow_trap_count} + 199) / 200")
+    math(EXPR _borrow_fix_last "${_borrow_fix_parts} - 1")
+    foreach(_part RANGE ${_borrow_fix_last})
+        add_test(
+            NAME test_borrow_fixes_${_part}
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/borrow_fixes.py
+                    $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+                    --part ${_part}/${_borrow_fix_parts}
+        )
+        set_tests_properties(test_borrow_fixes_${_part} PROPERTIES
+            PASS_REGULAR_EXPRESSION "borrow_fixes OK"
+            TIMEOUT 900
+        )
+    endforeach()
     # The labels of fixes that move a value which runs `copy` or `drop`
     # blocks (#1622).
     add_test(
@@ -3918,6 +3929,13 @@ if(UNIX)
         set_tests_properties(test_borrow_loop_paths_scaling PROPERTIES
             LABELS "integration;borrow" SKIP_RETURN_CODE 77 TIMEOUT 600
             PASS_REGULAR_EXPRESSION "borrow_loop_paths_scaling OK")
+        # A chain of lambdas that hand their view parameter on (#3060).
+        add_test(NAME test_lambda_chain_scaling
+            COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/lambda_chain_scaling.sh
+                       $<TARGET_FILE:ironc>)
+        set_tests_properties(test_lambda_chain_scaling PROPERTIES
+            LABELS "integration;borrow" SKIP_RETURN_CODE 77 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "lambda_chain_scaling OK")
     endif()
 
     # `ironc check` on programs that import every module and only `ml`,

@@ -10782,6 +10782,29 @@ static const Hold *view_holds_read(Structural *c, const Iron_Node *origin) {
     return c->views_read[at].value;
 }
 
+/* Two holds of the view taken at one origin that say the same: whatever is
+ * asked of one is answered as it is for the other. */
+static bool same_view_hold(const Hold *a, const Hold *b) {
+    const Place *p = &a->place, *q = &b->place;
+    if (p->root != q->root || p->depth != q->depth || p->root_is_handle != q->root_is_handle ||
+        p->root_is_list_handle != q->root_is_list_handle || p->root_is_rc != q->root_is_rc ||
+        p->written != q->written || p->stored != q->stored ||
+        p->through_shared != q->through_shared || p->behind != q->behind ||
+        p->behind_fresh != q->behind_fresh || p->object != q->object || p->lent != q->lent ||
+        p->arm != q->arm || p->arm_depth != q->arm_depth || p->part.from != q->part.from ||
+        p->part.past != q->part.past || p->part.elem != q->part.elem)
+        return false;
+    for (int i = 0; i < p->depth; i++)
+        if (strcmp(p->path[i], q->path[i]) != 0) return false;
+    return a->kind == b->kind && a->fixed == b->fixed && a->iterator == b->iterator &&
+           a->is_table == b->is_table && a->plain == b->plain && a->elem == b->elem &&
+           a->lambda_depth == b->lambda_depth && a->far == b->far &&
+           a->elements_only == b->elements_only && a->view_of == b->view_of &&
+           a->whole == b->whole && a->owns == b->owns && a->origin == b->origin &&
+           a->lent == b->lent && a->under == b->under && a->view_loop == b->view_loop &&
+           a->view_run == b->view_run && a->kept == b->kept;
+}
+
 /* The hold `h`, when the root of its place is the view parameter of a
  * lambda that is given views (lambda_views): the same under each of them,
  * appended to `*out` (stb_ds); `h` itself otherwise. A view a lambda is
@@ -10804,8 +10827,16 @@ static void holds_under_given(Structural *c, const Hold *h, Hold **out, const Ir
         return;
     }
     /* Under the parameter of the calling lambda too, as before: a change
-     * written through that name is compared with it. */
-    if (arrlen(*way) > 0) arrput(*out, *h);
+     * written through that name is compared with it. A hold that is there
+     * already was followed when it was put there: a chain of n lambdas that
+     * each hand their view parameter on has 2^n ways through it, since the
+     * parameter of each is given the view of every lambda around it, and
+     * all of them end at the same holds (#3060). */
+    if (arrlen(*way) > 0) {
+        for (int i = 0; i < (int)arrlen(*out); i++)
+            if (same_view_hold(&(*out)[i], h)) return;
+        arrput(*out, *h);
+    }
     arrput(*way, param);
     const Hold *given = c->lambda_views[at].value;
     for (int i = 0; i < (int)arrlen(given); i++) {
@@ -10945,9 +10976,10 @@ static bool view_may_change(void *ctx, Iron_Node *n, Iron_Node *origin, bool par
     /* The flow asks again on every pass and for every binding that has the
      * value. The answer is the same until it names another view on the
      * way to an element (view_element), and a view of a part of such an
-     * element may stand for many holds: kept. */
+     * element, or one a lambda was given by another lambda, may stand for
+     * many holds: kept. */
     MayChange asked = { { n, origin, part }, false };
-    ptrdiff_t at = hmlen(c->view_elements) ? hmgeti(c->may_change, asked.key) : -1;
+    ptrdiff_t at = hmgeti(c->may_change, asked.key);
     if (at >= 0) return c->may_change[at].value;
     int count;
     bool made, may = false;
@@ -10968,7 +11000,7 @@ static bool view_may_change(void *ctx, Iron_Node *n, Iron_Node *origin, bool par
         }
     }
     if (made) arrfree(holds);
-    if (hmlen(c->view_elements)) hmput(c->may_change, asked.key, may);
+    hmput(c->may_change, asked.key, may);
     return may;
 }
 

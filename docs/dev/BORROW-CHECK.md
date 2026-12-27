@@ -14714,6 +14714,21 @@ for a lambda bound to a `val` and one written as an argument, in a
 global and in a function; with main's compiler the function half fails
 (16 MB against 82 MB).
 
+**A chain of lambdas that hand a view on (#3060).** The view parameter
+of a lambda that another lambda calls is that one's parameter, which is
+each view it is given in turn, and `lambda_views` lists for each parameter
+every lambda around it, not the nearest alone. `holds_under_given`
+followed every way through those lists and kept each end of each way:
+2^n holds for n lambdas, each asked about for every event of every pass
+of the flow. A correct program of nine such lambdas took 21 s to check,
+in every mode. A hold that is in the list already is not followed again
+(`same_view_hold`: every field is the same, so every answer is), and
+`view_may_change` keeps its answers for the whole flow, as it did when the
+function names an element of a view: nothing it reads changes in between
+but the elements the flow names, which empties the table. What is left is
+the doubling of the readings above. `test_lambda_chain_scaling` holds the
+ratio of the instructions for 6 and for 4 lambdas.
+
 **What it rejects that is correct.** A function that holds a view of a
 global list, or loops over one, while it calls a global `val` bound to a
 lambda that does not change that list: the "may" fact of every function
@@ -17858,7 +17873,8 @@ or the language server's (through the facade, CORE-22). The candidate
 passes when the error is gone, no error is new (compared by code and
 message) and no package function went from verified to unverified, which
 covers callers whose results read the edited function's summary.
-`tests/integration/borrow_fixes.py` (`test_borrow_fixes`) applies every fix
+`tests/integration/borrow_fixes.py` (`test_borrow_fixes_0` and on, a part
+for each 200 traps) applies every fix
 offered for the traps of `tests/compile_fail/borrow`, checks each edited
 program again, and pins the JSON of `tests/integration/borrow_fixes/`.
 
