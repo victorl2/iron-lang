@@ -2511,6 +2511,20 @@ if(NOT WIN32)
             LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 3600
             PASS_REGULAR_EXPRESSION "iface_field_assign_matrix OK")
     endif()
+    # A view of an array stored in an optional value, and code the function
+    # calls that ends that value (#3021): ways of reaching the array by ways
+    # of changing the optional, each with its verdict in the three modes and
+    # what it does without the rule in optional_view_matrix.expected.
+    if(NOT WIN32)
+        add_test(
+            NAME test_optional_view_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/optional_view_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_optional_view_matrix PROPERTIES
+            LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "optional_view_matrix OK")
+    endif()
     # An assignment whose old value runs a `drop` block that changes the
     # list a view is of (#2614): kinds of value by places by views. Each is
     # E0377 in the three modes and reads freed memory without the rule; the

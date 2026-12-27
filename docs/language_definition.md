@@ -6570,6 +6570,12 @@ closure or a function a callee is given and runs, by an `init`, or by a
   in, is given another value. The implementor is released then, and where
   it lay are the bytes of the other one. A part of the implementor that is
   replaced where it lies is the element given another value below.
+- a view of anything that lies in an optional value (reached after a null
+  check, as in `self.last.best.view()`, and the optional array or String
+  itself): the optional is set to null, is given a value that may be null
+  (one whose type is optional), or loses its value to a `take()`, or what it
+  is stored in is replaced: there may be no value to read then. An optional that is given a value that is not null
+  (`self.last = Snapshot()`) is again the element given another value below.
 <!-- /unreleased -->
 
 An element that is given another value where it sits is accepted: the view

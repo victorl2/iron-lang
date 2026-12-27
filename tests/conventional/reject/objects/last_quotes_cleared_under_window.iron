@@ -1,0 +1,30 @@
+// expect: E0377 every build
+// Mistake: the feed hands a window of the last quotes to the printer, which
+// first lets the session check run. The check clears the snapshot the
+// window is of, so there are no quotes left to read (#3021).
+object Quote {
+    var venue: String
+    init(venue: String) { self.venue = venue }
+}
+object Snapshot {
+    var best: [Quote; 2]
+    init() { self.best = [Quote("Chicago Mercantile Exchange"), Quote("New York Mercantile Exchange")] }
+}
+object Feed {
+    var last: Snapshot?
+    init() { self.last = Snapshot() }
+    func report() {
+        if self.last != null { print_quotes(self.last.best.view()) }
+    }
+}
+var feed = Feed()
+func check_session() {
+    feed.last = null
+}
+func print_quotes(window: View[Quote]) {
+    check_session()
+    for q in window { println(q.venue) }
+}
+func main() {
+    feed.report()
+}

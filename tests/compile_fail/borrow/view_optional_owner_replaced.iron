@@ -1,0 +1,22 @@
+-- #3021: a view of an array of fixed size in an optional value; the object
+-- with the optional is replaced by one whose optional is null.
+object El {
+    var arr: [String; 2]
+    init(k: Int) { self.arr = ["value {k} long enough for the heap", "second"] }
+}
+object Desk {
+    var e: El?
+    init(k: Int) {
+        self.e = null
+        if k > 0 { self.e = El(k) }
+    }
+    func run() {
+        if self.e != null { show(self.e.arr.view()) }
+    }
+}
+var desk: Desk = Desk(5)
+func show(v: View[String]) {
+    desk = Desk(0)
+    for x in v { println(x) }
+}
+func main() { desk.run() }
