@@ -109,6 +109,15 @@ not copied, so it is not affected. A `Mutex`, `Channel` or `RWLock` binding is
 shared by any closure or task, but an object that holds one in a field
 (`object Counter { val n: Mutex[Int] }`) is a `nocopy` holder like the others:
 borrow it, or create it with `shared Counter(Mutex(0))`.
+<!-- unreleased -->
+
+A closure that a method returns or stores, or a `spawn` it does not await in
+the same block, cannot capture `self` (`E0271`), and neither can one capture a
+`var` parameter: the object belongs to the caller. Capture the fields
+(`val n = self.n`), or write a function that takes the object as `c: shared
+Counter` and capture `c`. A lambda bound to a local that the method only
+calls may use `self`.
+<!-- /unreleased -->
 
 ```iron
 func make_counter() -> func() -> Int {

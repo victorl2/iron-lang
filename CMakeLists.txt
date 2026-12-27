@@ -2219,6 +2219,17 @@ if(NOT WIN32)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 900
             PASS_REGULAR_EXPRESSION "list_get_handle_matrix OK")
     endif()
+    # `self` captured by a closure or a task, by kind of method and by what
+    # becomes of the closure (#2594): over with the call it runs clean, past
+    # the call it is E0271 on every build.
+    if(NOT WIN32)
+        add_test(NAME test_self_capture_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/self_capture/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/self_capture_matrix -j 4)
+        set_tests_properties(test_self_capture_matrix PROPERTIES
+            LABELS "integration;memcheck" PROCESSORS 4 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "self_capture_matrix OK")
+    endif()
     # An optional place left null under a call that was given the address
     # of its value (#2336): the program stops, under valgrind.
     if(NOT WIN32)
