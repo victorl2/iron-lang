@@ -1260,6 +1260,9 @@ static bool fat_handle_value_source(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v,
     return false;
 }
 
+static bool type_keeps_array_inline(const Iron_Type *t, Iron_TypeSeen *seen);
+static bool value_names_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v);
+
 /* A value about to be owned by a new holder (field, element, return
  * value) that has no slot of its own yet: when it was copied out of a
  * place, spill it, fix the copy up, and hand back the fixed-up value. */
@@ -8726,6 +8729,14 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             if (wp && ctx->last_copy_glue && v == (IronLIR_ValueId)wp)
                 ctx->last_copy_glue->call.param_copy = wp;
             ctx->last_copy_glue = NULL;
+            /* A copy no glue made is still a value of its own: a view of
+             * it is not one of the place (#3223). */
+            if (copied == v && value_names_place(ctx, v) && type_keeps_array_inline(expr->type, NULL) &&
+                ctx->current_block && !block_is_terminated(ctx->current_block)) {
+                IronLIR_ValueId own = emit_alloca_in_entry(ctx, expr->type, "__copy", span);
+                iron_lir_store(ctx->current_func, ctx->current_block, own, v, span);
+                copied = iron_lir_load(ctx->current_func, ctx->current_block, own, expr->type, span)->id;
+            }
             return copied;
         }
         /* `make().expect(message)` that moves (#2245): the receiver is a
@@ -13648,6 +13659,62 @@ static bool lower_lent_subject(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     return true;
 }
 
+/* Whether a value of type `t` keeps an array in its own bytes, an array of
+ * fixed size or a bounded vector: a view of it, or of a part of it, points
+ * into the value (#3223). */
+static bool type_keeps_array_inline(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, type_keeps_array_inline(t, &start));
+    if (!t || !iron_type_enter(seen, t)) return false;
+    switch ((int)t->kind) {
+    case IRON_TYPE_NULLABLE:
+        return type_keeps_array_inline(t->nullable.inner, seen);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; t->tuple.elem_types && i < t->tuple.elem_count; i++)
+            if (type_keeps_array_inline(t->tuple.elem_types[i], seen)) return true;
+        return false;
+    case IRON_TYPE_ARRAY:
+        return t->array.size >= 0 || t->array.is_bounded;
+    case IRON_TYPE_ENUM: {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed || !ed->has_payloads || !t->enu.variant_payload_types) return false;
+        for (int j = 0; j < ed->variant_count; j++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
+            if (!ev || !t->enu.variant_payload_types[j]) continue;
+            for (int k = 0; k < ev->payload_count; k++)
+                if (type_keeps_array_inline(t->enu.variant_payload_types[j][k], seen)) return true;
+        }
+        return false;
+    }
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        for (int i = 0; od && i < od->field_count; i++)
+            if (od->fields[i] &&
+                type_keeps_array_inline(field_stored_type((Iron_Field *)od->fields[i]), seen))
+                return true;
+        return false;
+    }
+    default:
+        return false;
+    }
+}
+
+/* Whether the value `v` is a read of a place, which whatever takes the
+ * address of `v` addresses instead of the value that was read
+ * (emit_receiver_addr). */
+static bool value_names_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v) {
+    for (int depth = 0; depth < 64; depth++) {
+        if (v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(ctx->current_func->value_table))
+            return false;
+        const IronLIR_Instr *in = ctx->current_func->value_table[v];
+        if (!in) return false;
+        if (in->kind != IRON_LIR_CAST)
+            return in->kind == IRON_LIR_LOAD || in->kind == IRON_LIR_PTR_LOAD ||
+                   in->kind == IRON_LIR_GET_FIELD || in->kind == IRON_LIR_GET_INDEX;
+        v = in->cast.value;
+    }
+    return true;
+}
+
 static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     if (!stmt) return;
     if (!ctx->current_block) return; /* dead code after return */
@@ -14008,61 +14075,76 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     if (!init_is_heap_or_rc && !pattern_borrows && !enum_borrows)
                         init_val = copy_for_new_owner(ctx, stmt->let.init,
                                                       init_val, type, span);
-                    hmput(ctx->val_binding_map, vid, init_val);
-                    hmput(ctx->var_scope_map, vid, cur_scope_id(ctx));
-                    /* The value belongs to the scope that first bound it: a
-                     * second name for it (`val b = a` in another block, a
-                     * name for a parameter) shares its storage, and tagging
-                     * it with the later block made `&a` carry the generation
-                     * of a block that may never be entered. */
-                    if (hmgeti(ctx->current_func->val_scopes, init_val) < 0 &&
-                        !(init_val >= 1 &&
-                          init_val <= (IronLIR_ValueId)ctx->current_func->param_count))
-                        hmput(ctx->current_func->val_scopes, init_val, cur_scope_id(ctx));
-                    if (hmgeti(ctx->current_func->value_names, init_val) < 0) {
-                        hmput(ctx->current_func->value_names, init_val,
-                              iron_hir_var_name(ctx->hir, vid));
-                    } else if (iron_lir_emit_debug_build() && init_val != IRON_LIR_VALUE_INVALID &&
-                               ctx->current_block && !block_is_terminated(ctx->current_block) &&
-                               iron_hir_var_name(ctx->hir, vid)) {
-                        /* --debug: `val b = a` shares a's value, which
-                         * already carries a's name, so no debugger listed
-                         * b. A slot of its own, written once here, names
-                         * it (the program keeps using the value). */
-                        IronLIR_ValueId shadow = emit_alloca_in_entry(
+                    /* A copy of a place that keeps an array in its bytes
+                     * is stored where nothing else writes: bound to the
+                     * read alone, a view of the binding was a view of the
+                     * place it was copied from, and read what was written
+                     * there later (#3223). (The temporary of a
+                     * destructuring is only taken apart.) */
+                    if (!stmt->let.borrows && !init_is_heap_or_rc && !tuple_moved &&
+                        value_names_place(ctx, init_val) && type_keeps_array_inline(type, NULL) &&
+                        ctx->current_block && !block_is_terminated(ctx->current_block)) {
+                        IronLIR_ValueId own = emit_alloca_in_entry(
                             ctx, type, iron_hir_var_name(ctx->hir, vid), span);
-                        iron_lir_store(ctx->current_func, ctx->current_block, shadow,
-                                       init_val, span);
-                    }
-                    tag_arena_ctor_binding(ctx, init_val, vid);
-                    /* Phase 26 POL-06 / Phase 27 POL-08 / Phase 37 rc-balance:
-                     * rc-like val bindings (rc T, weak rc T, rc T?).
-                     * Lifecycle:
-                     *   - owned-producing initializers (fresh rc alloc, call
-                     *     results — STMT_RETURN retains before cleanup so a
-                     *     returned rc arrives at +1 — weak rc null,
-                     *     .downgrade(), .upgrade()) transfer their +1 to the
-                     *     binding: NO retain here. Retaining call results
-                     *     double-counted them (leak of exactly 1 per call).
-                     *   - aliasing an existing binding copies a pointer: emit
-                     *     the matching retain so the alias owns its own count
-                     *     (conditional on .has_value for rc T?).
-                     *   - scope exit emits the matching release per the
-                     *     drop_stacks entry pushed here, regardless of source.
-                     *     (M1: NULLABLE(rc T) previously had NO entry, so
-                     *     upgrade()'s +1 strong ref leaked and the final drop
-                     *     never fired.)
-                     * Note: the .alloca_id field of IronLIR_DropEntry holds
-                     * the direct-value ID here (is_direct_value == true). */
-                    if (type_is_rc_like(type) &&
-                        ctx->defer_depth > 0 &&
-                        ctx->drop_stacks &&
-                        ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
-                        if (!rc_expr_transfers_ownership(stmt->let.init)) {
-                            emit_rc_retain_for_type(ctx, type, init_val, span);
+                        hmput(ctx->var_alloca_map, vid, own);
+                        iron_lir_store(ctx->current_func, ctx->current_block, own, init_val, span);
+                    } else {
+                        hmput(ctx->val_binding_map, vid, init_val);
+                        hmput(ctx->var_scope_map, vid, cur_scope_id(ctx));
+                        /* The value belongs to the scope that first bound it: a
+                         * second name for it (`val b = a` in another block, a
+                         * name for a parameter) shares its storage, and tagging
+                         * it with the later block made `&a` carry the generation
+                         * of a block that may never be entered. */
+                        if (hmgeti(ctx->current_func->val_scopes, init_val) < 0 &&
+                            !(init_val >= 1 &&
+                              init_val <= (IronLIR_ValueId)ctx->current_func->param_count))
+                            hmput(ctx->current_func->val_scopes, init_val, cur_scope_id(ctx));
+                        if (hmgeti(ctx->current_func->value_names, init_val) < 0) {
+                            hmput(ctx->current_func->value_names, init_val,
+                                  iron_hir_var_name(ctx->hir, vid));
+                        } else if (iron_lir_emit_debug_build() && init_val != IRON_LIR_VALUE_INVALID &&
+                                   ctx->current_block && !block_is_terminated(ctx->current_block) &&
+                                   iron_hir_var_name(ctx->hir, vid)) {
+                            /* --debug: `val b = a` shares a's value, which
+                             * already carries a's name, so no debugger listed
+                             * b. A slot of its own, written once here, names
+                             * it (the program keeps using the value). */
+                            IronLIR_ValueId shadow = emit_alloca_in_entry(
+                                ctx, type, iron_hir_var_name(ctx->hir, vid), span);
+                            iron_lir_store(ctx->current_func, ctx->current_block, shadow,
+                                           init_val, span);
                         }
-                        IronLIR_DropEntry de = { init_val, type, true, false, NULL, false, 0, 0, NULL, 0, 0, 0 };
-                        arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
+                        tag_arena_ctor_binding(ctx, init_val, vid);
+                        /* Phase 26 POL-06 / Phase 27 POL-08 / Phase 37 rc-balance:
+                         * rc-like val bindings (rc T, weak rc T, rc T?).
+                         * Lifecycle:
+                         *   - owned-producing initializers (fresh rc alloc, call
+                         *     results — STMT_RETURN retains before cleanup so a
+                         *     returned rc arrives at +1 — weak rc null,
+                         *     .downgrade(), .upgrade()) transfer their +1 to the
+                         *     binding: NO retain here. Retaining call results
+                         *     double-counted them (leak of exactly 1 per call).
+                         *   - aliasing an existing binding copies a pointer: emit
+                         *     the matching retain so the alias owns its own count
+                         *     (conditional on .has_value for rc T?).
+                         *   - scope exit emits the matching release per the
+                         *     drop_stacks entry pushed here, regardless of source.
+                         *     (M1: NULLABLE(rc T) previously had NO entry, so
+                         *     upgrade()'s +1 strong ref leaked and the final drop
+                         *     never fired.)
+                         * Note: the .alloca_id field of IronLIR_DropEntry holds
+                         * the direct-value ID here (is_direct_value == true). */
+                        if (type_is_rc_like(type) &&
+                            ctx->defer_depth > 0 &&
+                            ctx->drop_stacks &&
+                            ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
+                            if (!rc_expr_transfers_ownership(stmt->let.init)) {
+                                emit_rc_retain_for_type(ctx, type, init_val, span);
+                            }
+                            IronLIR_DropEntry de = { init_val, type, true, false, NULL, false, 0, 0, NULL, 0, 0, 0 };
+                            arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
+                        }
                     }
                 }
             }
