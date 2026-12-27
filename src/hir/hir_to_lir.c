@@ -16393,6 +16393,7 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     /* Phase 80 MUT-07: propagate mut-receiver flag HIR→LIR so emit_c.c can
      * emit pointer-receiver signature + `->` field access for the body. */
     lir_func->is_mut_receiver_method = hir_func->is_mut_receiver_method;
+    lir_func->dispatch_of = hir_func->dispatch_of;
     ctx->cur_is_init = hir_func->is_init;
 
     /* Phase 20 PTR-10 (Plan 20-02b): propagate takes_local_addr flag

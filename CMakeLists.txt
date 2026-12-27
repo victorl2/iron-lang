@@ -5817,6 +5817,24 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_cell_matrix (OK|SKIPPED)")
     endif()
+    # A readonly implementor of a method the interface declares as changing
+    # its receiver (#2986): what the implementor owns by what is changed
+    # while the method runs by where the interface value lies. Under
+    # valgrind each program prints the receiver as it was or stops. And the
+    # same with the interface and its implementors in a library.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_iface_readonly_implementor_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/iface_readonly_implementor/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/iface_readonly_implementor_matrix -j 4)
+        set_tests_properties(test_iface_readonly_implementor_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "iface_readonly_implementor OK")
+    endif()
+    add_test(NAME test_iface_readonly_implementor_library
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/iface_readonly_implementor/library.sh $<TARGET_FILE:iron>)
+    set_tests_properties(test_iface_readonly_implementor_library PROPERTIES
+        LABELS "codegen;borrow" TIMEOUT 300
+        PASS_REGULAR_EXPRESSION "iface_readonly_implementor_library OK")
     # A round under a method of its own element, a loop over an array or a
     # bounded vector and a by-value parameter read a number the method
     # writes the same way whatever the layout of the implementor (#2490),

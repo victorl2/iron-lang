@@ -197,7 +197,8 @@ int iron_lir_prune_unreachable(IronLIR_Module *module, const IronLIR_ReachOption
                     reach_is_lifted(f->name) ||
                     (opts && opts->archive && (!f->from_stdlib || f->public_api));
         if (!root) {
-            const char *key = reach_key(f->name, buf, sizeof(buf));
+            /* (What a dispatcher calls for a method lives as the method.) */
+            const char *key = reach_key(f->dispatch_of ? f->dispatch_of : f->name, buf, sizeof(buf));
             for (ptrdiff_t h = 0; h < arrlen(hooks) && !root; h++) {
                 if (strcmp(key, hooks[h]) == 0) { root = true; break; }
                 if (!reach_ends_with_method(key, hooks[h])) continue;

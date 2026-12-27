@@ -678,6 +678,13 @@ struct IronHIR_Func {
      * (iron_type_lent_part): a caller may give it the address of bytes it
      * keeps for the call instead of the place (#2319). */
     bool               is_lent_receiver_method;
+    /* The method this function calls for an interface's dispatcher (its HIR
+     * name), or NULL. The interface declares the method as one that changes
+     * its receiver, so the dispatcher is given the address of the value;
+     * the implementor's method is readonly, and what the receiver owns has
+     * to be kept while it runs. This function takes the receiver by address
+     * and calls the method on it, which is a call like any other (#2986). */
+    const char        *dispatch_of;
     /* True for an object's `init`: its fields start uninitialized, so field
      * writes there never release / drop a previous value. */
     bool               is_init;

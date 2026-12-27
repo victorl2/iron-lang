@@ -950,6 +950,7 @@ struct IronLIR_Func {
      * through the receiver persist to the caller's binding — the MUT-07
      * mutation-persistence contract. Default false via lir.c memset. */
     bool               is_mut_receiver_method;
+    const char        *dispatch_of;   /* IronHIR_Func.dispatch_of (#2986) */
     /* An arm of a type match in this function reads its subject through a
      * view of its own (#2019): a reference slot whose pointer is a value of
      * the function, not a parameter. Such a function is not inlined. */

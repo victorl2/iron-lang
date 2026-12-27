@@ -7635,7 +7635,9 @@ keeps an operand that is in use by value, in every mode:
   by value, and for every statement that writes there, not only for a
   method of an interface value. An object of a concrete type, an enum, a
   tuple, an optional or an array of fixed size of them that is given to a
-  parameter that is not `var`, or is the receiver of a `readonly` method,
+  parameter that is not `var`, or is the receiver of a `readonly` method
+  (also one called through an interface that declares the method without
+  `readonly`),
   is read from a copy of its bytes that shares the elements of each list
   and what each `Box` holds with the place the caller keeps the value in.
   While the operation runs, a statement that writes one of those elements
