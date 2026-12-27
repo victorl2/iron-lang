@@ -962,6 +962,14 @@ typedef struct {
 } Subst;
 
 static _Thread_local Subst *g_subst;   /* stb_ds */
+
+/* The table `was` is in force again: the one a reading in between filled
+ * goes with its buffer. */
+static void subst_back(Subst *was) {
+    arrfree(g_subst);
+    g_subst = was;
+}
+
 /* The call that runs the lambda whose body is read with its arguments, for
  * a report made in that body (subst_note). */
 static _Thread_local Iron_Span   g_subst_span;
@@ -2839,6 +2847,9 @@ const Iron_Program *iron_borrow_structural_program(void) {
 }
 
 void iron_borrow_structural_end(void) {
+    /* (Empty here; their buffers would stay until the thread ends.) */
+    arrfree(g_subst);
+    arrfree(g_picks);
     iron_borrow_structural_begin(NULL);
 }
 
@@ -4391,7 +4402,7 @@ static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes
     iron_ast_walk(body, &v);
     g_listing_effects--;
     picks_on(scope);
-    g_subst = subst;
+    subst_back(subst);
     g_beside_place = beside_place;
     bound_free(&w.bound);
     arrfree(w.keeps);
@@ -16855,7 +16866,7 @@ static Clash *compute_clashes(const Iron_Node *decl) {
     view_round(&c, (Iron_Node *)decl);
     picks_on(scope);
     g_reading = reading;
-    g_subst = subst;
+    subst_back(subst);
     g_subst_span = subst_span;
     g_subst_label = subst_label;
     structural_free(&c);
@@ -17324,7 +17335,7 @@ static bool lambda_param_seen(const Iron_Node *decl, const Iron_Node *param) {
         SeenScan scan = { NULL, NULL, NULL, NULL };
         Iron_Visitor v = { &scan, seen_scan_visit, seen_scan_leave };
         iron_ast_walk((Iron_Node *)decl, &v);
-        g_subst = subst;
+        subst_back(subst);
         NodeSet *params = NULL;
         for (int i = 0; i < (int)hmlen(scan.lambdas); i++) {
             const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)scan.lambdas[i].key;

@@ -7,6 +7,9 @@
 # thread rule's table of where locals are declared (#1526, #1639). What the
 # analysis held per thread, past its arena, until the thread's next one:
 # the generic instance table and the interface nocopy cache (#1526).
+# What the structural rule keeps per thread while it reads a body: what a
+# parameter of a lambda stands for, the views a name may be, and the answers
+# of the view check, which a question asked inside another one lost.
 # Registered for Linux AddressSanitizer builds only, where LeakSanitizer
 # reports what is still allocated when ironc exits; with any other ironc it
 # checks nothing. A program of the list that leaks fails the test, and so
@@ -39,6 +42,8 @@ programs=(
     "tests/integration/borrow_accept/threadsafe.iron 0"
     "tests/integration/borrow_accept/view_defer_destructured_lists.iron 0"
     "tests/integration/borrow_accept/thread_await_interface_local.iron 0"
+    "tests/compile_fail/borrow/operand_view_later_element.iron 1"
+    "tests/compile_fail/borrow/for_element_by_interface_view_mut_method.iron 1"
 )
 
 # A leak exits with 97, which no verdict does.

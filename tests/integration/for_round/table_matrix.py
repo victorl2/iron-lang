@@ -172,9 +172,16 @@ def cases():
                         yield table, shape, route, change, when
 
 
+# On Windows ironc gives a program the suffix .exe, and abort() ends it with
+# one of two statuses.
+WINDOWS = os.name == 'nt'
+EXE = '.exe' if WINDOWS else '.bin'
+ABORTS = (3, 0xC0000409) if WINDOWS else (134, -6)
+
+
 def run_one(ironc, work, case, valgrind):
     tag = '_'.join(case)
-    src, exe = os.path.join(work, tag + '.iron'), os.path.join(work, tag + '.bin')
+    src, exe = os.path.join(work, tag + '.iron'), os.path.join(work, tag + EXE)
     with open(src, 'w') as f:
         f.write(program(*case))
     p = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True, timeout=600)
@@ -188,7 +195,7 @@ def run_one(ironc, work, case, valgrind):
     if got != want:
         return tag, 'fail', f'printed {got}, expected {want} (exit {p.returncode}) {p.stderr[:300]}'
     if stops:
-        if p.returncode not in (134, -6) or PIN not in p.stderr:
+        if p.returncode not in ABORTS or PIN not in p.stderr:
             return tag, 'fail', f'expected the pin to stop it (exit {p.returncode}): {p.stderr[:300]}'
         return tag, 'stop', ''
     if p.returncode != 0:
