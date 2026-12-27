@@ -15382,6 +15382,13 @@ static bool view_call_lends(void *ctx, Iron_Node *call, Iron_Node *operand, bool
     return true;
 }
 
+/* For the flow of the views (Iron_ViewLive.left): the place is held for a
+ * view that is read after the call, against every change. */
+static void view_call_left(void *ctx, const Iron_Node *origin) {
+    Structural *c = (Structural *)ctx;
+    if (hmlen(c->lent_args) > 0) (void)hmdel(c->lent_args, origin);
+}
+
 /* For the flow of the views (Iron_ViewLive.carries): may the result of
  * `call` hold a pointer to what its operand `operand` lends it? The
  * summary of the callee says so (`a>result`, and for an `init` what it
@@ -16361,7 +16368,7 @@ static void view_round(Structural *c, Iron_Node *root) {
     if (!c->saw_view || !c->program) return;
     Iron_Arena scratch = iron_arena_create(4096);
     Iron_ViewLive client = { c, view_may_change, view_is_live, view_is_given, view_element,
-                             view_call_holds, view_call_carries, &g_view_memo, NULL, view_call_lends,
+                             view_call_holds, view_call_carries, &g_view_memo, NULL, view_call_lends, view_call_left,
                              &c->in_element };
     iron_view_live(c->program, root, &scratch, &client);
     iron_arena_free(&scratch);

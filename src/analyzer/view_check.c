@@ -2310,6 +2310,10 @@ static Fact **view_outs_given(Iron_Flow *flow, Fact **state, Iron_Node *n) {
     for (ptrdiff_t k = 0; k < arrlen(outs); k++) {
         Fact *given = NULL;
         Fact **value = slot(f, state, outs[k].src);
+        /* An argument that is lent until the call returns is no view, and
+         * what the variable is left with is one of its own (view_expr). */
+        if (value && hmlen(f->lent_args) && hmget(f->lent_args, (const Iron_Node *)outs[k].src) == 1)
+            value = NULL;
         if (outs[k].take) {
             /* A list read where it is: a view of the places the binding
              * names, as they were named (view_expr). Else a value of the
@@ -2341,6 +2345,10 @@ static Fact **view_outs_given(Iron_Flow *flow, Fact **state, Iron_Node *n) {
             }
             if (iron_flow_place_of(outs[k].src, &of.source)) arrput(given, of);
         }
+        /* That view goes on after the call: its origin is not held for the
+         * call alone. */
+        for (ptrdiff_t g = 0; f->ctx->live && f->ctx->live->left && g < arrlen(given); g++)
+            f->ctx->live->left(f->ctx->live->ctx, given[g].origin);
         arrput(all, given);
     }
     return all;

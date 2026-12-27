@@ -101,6 +101,10 @@ typedef struct Iron_ViewLive {
      * (#3081). `through`: the operand is an element reached through a view,
      * and the values it may be are those of that view. */
     bool (*lends)(void *ctx, Iron_Node *call, Iron_Node *operand, bool through);
+    /* (may be NULL) A call leaves a view of `origin` in a variable it was
+     * given for a `var` parameter. The argument may be one `lends` was asked
+     * about, and the view is read after the call. */
+    void (*left)(void *ctx, const Iron_Node *origin);
     /* (may be NULL) Set before the flow starts when some call of the
      * function is given the address of bytes in an element of a view
      * (`held` 2). */
