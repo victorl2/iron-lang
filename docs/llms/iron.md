@@ -609,7 +609,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | Import | Object | Contents |
 |---|---|---|
 | `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, `file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
-| `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ... |
+| `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ...<!-- unreleased -->; `Math.select_kth(xs.view_mut(), k)` gives the element a sort would put at index `k` (0 for the smallest), in place and without a full sort: it reorders the view, and `k` out of range panics<!-- /unreleased --> |
 | `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, timers |
 | `atomic` | `AtomicInt`, `AtomicBool` | lock-free counters and flags shared by tasks (`add`, `get`, `set`, `swap`, `compare_and_set`) |
 | `os` | `OS` | environment (`env`, `env_or`), `trap_shutdown_signals` / `shutdown_signal` (an `Int?`: `null` until a signal arrives), `exit` (a status of 0 to 255, anything else panics), `pid`, `cpu_count` |
