@@ -3992,6 +3992,17 @@ static IronLIR_ValueId note_operand(HIR_to_LIR_Ctx *ctx, TempOwned **temps, Iron
     return place;
 }
 
+/* Whether an argument of type `at` given to a parameter of type `pt` that
+ * is lent its argument is an object declared `nocopy` where the parameter
+ * is the optional of it (#3180). It is given as to a parameter of its own
+ * type: by the address of its place, which says that it is no optional
+ * (IRON_LENT_PLAIN_BIT). Wrapped, it was a copy of bytes the callee went
+ * on to read after the object had been replaced in its place. */
+static bool lends_plain(const Iron_Type *pt, const IronHIR_Expr *ae) {
+    return ae && ae->type && iron_type_lends_plain(pt) &&
+           iron_type_equals(pt->nullable.inner, ae->type);
+}
+
 /* An operand kept when the call is made, and the values its indexes had
  * where it is written. */
 typedef struct {
@@ -7227,6 +7238,17 @@ static bool source_lent_parameter(const IronHIR_Func *f, int i) {
     return false;
 }
 
+/* Whether the LIR value `v` is an optional. */
+static bool value_is_optional(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v) {
+    IronLIR_Func *fn = ctx->current_func;
+    const Iron_Type *t = NULL;
+    if (v != IRON_LIR_VALUE_INVALID && v >= 1 && v <= (IronLIR_ValueId)fn->param_count)
+        t = fn->params[v - 1].type;
+    else if (v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table) && fn->value_table[v])
+        t = fn->value_table[v]->type;
+    return t && t->kind == IRON_TYPE_NULLABLE;
+}
+
 static void mark_address_argument(HIR_to_LIR_Ctx *ctx, bool **flags, int count, int i) {
     if (!*flags) {
         *flags = iron_arena_alloc(ctx->lir_arena, (size_t)count * sizeof(bool), _Alignof(bool));
@@ -8522,6 +8544,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             }
         }
         bool *by_addr_flags = NULL;
+        bool *plain_flags = NULL;
         bool any_source = false;
         int *var_scopes = NULL;
 
@@ -8611,12 +8634,18 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                               func_runs_program_code(callee_hf),
                                               callee_hf && !callee_hf->is_library_decl
                                               ? callee_hf->name : NULL);
-            if (round_operand_waits(ctx, expr->call.args[i], pt, lent, hold, &round_read, &late_keeps)) hold = HOLD_NO;
+            bool plain = lent && lends_plain(pt, expr->call.args[i]);
+            Iron_Type *given_to = plain ? pt->nullable.inner : pt;
+            if (round_operand_waits(ctx, expr->call.args[i], given_to, lent, hold, &round_read, &late_keeps))
+                hold = HOLD_NO;
             ctx->operand_source = source;
             av = note_operand(ctx, &temps, expr->call.args[i], av, hold, &slot, span);
             place_handle_end(arg_temp);
-            av = read_handle_argument(ctx, ops, op_count, i + 1, pt, lent, indirect, av, span);
-            IronLIR_ValueId wrapped = coerce_to_optional(ctx, av, pt, span);
+            /* (A narrowed optional is given as the optional it is.) */
+            if (plain && value_is_optional(ctx, slot)) plain = false;
+            else if (plain) mark_address_argument(ctx, &plain_flags, expr->call.arg_count, i);
+            av = read_handle_argument(ctx, ops, op_count, i + 1, plain ? given_to : pt, lent, indirect, av, span);
+            IronLIR_ValueId wrapped = coerce_to_optional(ctx, av, plain ? given_to : pt, span);
             if (lent) mark_address_argument(ctx, &by_addr_flags, expr->call.arg_count, i);
             av = lent && wrapped == av ? slot : wrapped;
             /* The place itself, also where the value is kept for the call:
@@ -8700,6 +8729,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                               type, span);
         /* PARM-02: record which args pass their binding's address. */
         call->call.args_by_addr = by_addr_flags;
+        call->call.args_plain = plain_flags;
         call->call.lends_source = any_source;
         call->call.var_scopes = var_scopes;
         arrfree(args);
@@ -10450,6 +10480,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * call. (List push / insert take ownership on the collection path
          * above.) */
         bool *m_by_addr = NULL;
+        bool *m_plain = NULL;
         bool m_any_source = false;
         int *var_scopes = NULL;
         int first_arg = ufcs_static ? 1 : 0;
@@ -10497,7 +10528,9 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                               method_runs,
                                               callee_tf && !callee_tf->is_library_decl
                                               ? callee_tf->name : NULL);
-            if (round_operand_waits(ctx, ae, ctx->operand_param_type, lent, hold, &round_read, &late_keeps))
+            bool plain = lent && lends_plain(ctx->operand_param_type, ae);
+            const Iron_Type *waits_as = plain ? ctx->operand_param_type->nullable.inner : ctx->operand_param_type;
+            if (round_operand_waits(ctx, ae, waits_as, lent, hold, &round_read, &late_keeps))
                 hold = HOLD_NO;
             ctx->operand_source = source;
             av = note_operand(ctx, &temps, ae, av, hold, &slot, span);
@@ -10506,6 +10539,9 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 callee_tf ? (pi < callee_tf->param_count ? callee_tf->params[pi].type : NULL)
                 : iface_sig && pi >= 1 && pi - 1 < iface_sig->param_count && iface_sig->params[pi - 1]
                   ? ((Iron_Param *)iface_sig->params[pi - 1])->resolved_type : NULL;
+            if (plain && value_is_optional(ctx, slot)) plain = false;
+            else if (plain) mark_address_argument(ctx, &m_plain, total_args, pi);
+            if (plain) given_to = given_to->nullable.inner;
             av = read_handle_argument(ctx, mops, mop_count, i + 1, given_to, lent,
                                       !callee_tf && iface_sig, av, span);
             IronLIR_ValueId original = av;
@@ -10514,7 +10550,9 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
              * init passed the bare String to an Iron_Optional_Iron_String.
              * The callee's params include self when args do, so the
              * argument's position is its parameter's index. */
-            if (callee_tf && pi < callee_tf->param_count && callee_tf->params[pi].type)
+            if (plain)
+                ;
+            else if (callee_tf && pi < callee_tf->param_count && callee_tf->params[pi].type)
                 av = coerce_to_optional(ctx, av, callee_tf->params[pi].type, span);
             else if (!callee_tf && iface_sig && pi >= 1 && pi - 1 < iface_sig->param_count &&
                      iface_sig->params[pi - 1])
@@ -10575,6 +10613,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 call->call.self_through_handle = true;
         }
         call->call.args_by_addr = m_by_addr;
+        call->call.args_plain = m_plain;
         call->call.lends_source = m_any_source;
         call->call.var_scopes = var_scopes;
         arrfree(args);

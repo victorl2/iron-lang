@@ -4608,9 +4608,43 @@ no guard (#2390), and the read gave the bytes of no value. Three rules:
   `func inner(v: M?)` gives the place (`lent_optional_place`).
 
 A pointer to a part of the value, read after the place was left null, is
-stale (#2995). Not covered: an `M` that is no optional, given to an `M?`
-parameter, is wrapped into a copy of its bytes (#3180).
+stale (#2995).
 Test: `tests/integration/lent_optional_matrix.py`.
+
+**A `nocopy` object given where the parameter is `M?` (#3180).** `use(g)`
+for `func use(m: M?)` wrapped `g` into an optional on the caller's stack:
+the callee read a copy of the bytes, whose text and lists were released
+when the object was replaced under another name, and whose numbers were
+those of the call. Every other type that is lent was stopped at the change
+already, by the pin of its list or the guard of its part.
+
+The argument is now kept, pinned and given as for a parameter `m: M`: by
+the address of the caller's place (`lends_plain`, `call.args_plain`). The
+place has no flag beside its value, so the address says that it is no
+optional: its highest bit is set (`IRON_LENT_PLAIN_BIT`), and the callee
+masks it off before it reads. No signature changes, so function values,
+interfaces and libraries need nothing of their own. The emitter knows such
+a parameter, its slot and a borrow of it in a lambda or a task by
+`emit_lent_optional`:
+
+- a null check, `IRON_LENT_VALUE_CHECK`, a pin of the place and the
+  generation of a pointer into it ask `IRON_LENT_FLAG`, which for a plain
+  place is the address of a constant `true`;
+- the value is read through `IRON_LENT_PLACE`: it lies at the start of an
+  optional, so its address is the same for both;
+- given on or captured, the address goes as it came (`emit_given_addr`);
+- the guard of an operand (`$lent_guard`) covers `IRON_LENT_SIZE` bytes, and
+  what it records of the object is asked of the value, where there is one;
+- anywhere else the parameter is written as `IRON_LENT_READ`, a value: C
+  code that would take its address does not compile.
+
+Only the optional of an object declared `nocopy` is lent this way
+(`iron_type_lends_plain`). A parameter of a foreign function is not lent
+and gets the wrapped value as before.
+Cost: a mask at each read through such a parameter and a test of the bit at
+each null check; no copy of the object at the call.
+Test: `tests/integration/plain_in_optional_matrix.py`, which runs every
+program with both parameters and wants the same of both.
 
 **An element of a bounded vector given by address (#2483).** A bounded
 vector keeps its elements inline (`{ uint32_t len; T data[N]; }`), so a

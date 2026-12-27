@@ -1729,14 +1729,21 @@ const char *emit_vname(IronLIR_ValueId id) {
 /* The synthetic parameter id denotes the value at the incoming address.
  * Keeping it an lvalue also lets a nested call reborrow the same storage. */
 static _Thread_local const IronLIR_Func *lent_params_func;
-void emit_set_lent_parameters(const IronLIR_Func *fn) {
+static _Thread_local EmitCtx *lent_params_ctx;
+void emit_set_lent_parameters(const IronLIR_Func *fn, EmitCtx *ctx) {
     lent_params_func = fn;
+    lent_params_ctx = ctx;
 }
 
 void emit_val(Iron_StrBuf *sb, IronLIR_ValueId id) {
     if (lent_params_func && id > 0 && id <= (IronLIR_ValueId)lent_params_func->param_count &&
         lent_params_func->param_is_lent && lent_params_func->param_is_lent[id - 1]) {
-        iron_strbuf_appendf(sb, "(*%s)", emit_vname(id));
+        const Iron_Type *pt = lent_params_func->params[id - 1].type;
+        if (lent_params_ctx && iron_type_lends_plain(pt))
+            iron_strbuf_appendf(sb, "IRON_LENT_READ(%s, %s)",
+                                emit_type_to_c(pt, lent_params_ctx), emit_vname(id));
+        else
+            iron_strbuf_appendf(sb, "(*%s)", emit_vname(id));
         return;
     }
     iron_strbuf_appendf(sb, "%s", emit_vname(id));
