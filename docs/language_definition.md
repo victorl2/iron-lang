@@ -1018,7 +1018,18 @@ it (`E0370`): the statement runs after the `return` has read the value,
 which is the caller's by then (section 4.9). A read-only view may be used
 there.<!-- /unreleased -->
 A temporary and a list or String reached through a heap, shared or pointer
-handle cannot be borrowed.<!-- unreleased --> The initializer of a global is held to these
+handle cannot be borrowed.<!-- unreleased --> A value bound with `heap` is
+such a handle, whatever its type: a view of a list or a String inside it,
+or of the list itself when the value is one, is not bound to a name, not
+assigned and not left in a `var` view parameter, also when it comes out of
+a call that was given the list (`val k = first(d.items)`, `E0370`). Bind a
+copy (`val items = d.items.copy()`) and take the view of that. A call may
+read such a view while it runs, and a `for` loop may run over one: a
+`free` of the value that a later round follows, or that is made under a
+view taken of the loop variable, is `E0370`, and a view taken of the loop
+variable ends with the round. A loop over the bytes of a String, an array
+of fixed size or a bounded vector inside a value in an arena is `E0370` as
+well, since a reset hands their memory out again. The initializer of a global is held to these
 rules as a function body is: a lambda written in it, wherever the
 initializer keeps it, and what the initializer itself calls and
 reads.<!-- /unreleased -->

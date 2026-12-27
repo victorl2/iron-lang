@@ -127,7 +127,7 @@ KINDS = {
         'len': show('k.len()'), 'push': 'k.push("b")', 'pop': 'val c = k.pop()\n    println("{c}")',
         'get': show('k.get(0)'), 'contains': show('k.contains("b")'),
         'copy': 'val c = k.copy()\n    println("{c.len()}")', 'take': 'val c = k.take()\n    println("{c.len()}")',
-        'clear': 'k.clear()', 'view': 'val v = k.view()\n    println("{v.len()}")',
+        'clear': 'k.clear()', 'view': show('k.view().len()'),
         'view_loop': 'for s in k.view() { println(s) }', 'view_mut': 'for s in k.view_mut() { println(s) }',
         'var_argument': 'grow(k)'}),
     'ints': ('[3, 1, 2]', {
