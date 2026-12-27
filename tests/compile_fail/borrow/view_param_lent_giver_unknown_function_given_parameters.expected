@@ -1,0 +1,1 @@
+error[E0377]: `l` is lent by `on` to a call of its own

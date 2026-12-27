@@ -65,7 +65,11 @@
  * runs a function it is given (Clash and Loops in borrow_structural.c,
  * #1770, #1760). A consumer places them at a call as it does those it reads
  * from a body. A declaration without the line has none, and in a stub of an
- * older format nothing is said: the call is accepted, as it was. */
+ * older format nothing is said: the call is accepted, as it was.
+ *
+ * Format 12 adds the functions a function gives to a function it is given
+ * (`passes(N:S)param(M)`, #2991). In a stub of an older format a function
+ * with a parameter that is a function of functions gives it any. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -78,7 +82,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 11
+#define IRON_STUB_BORROW_VERSION 12
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot

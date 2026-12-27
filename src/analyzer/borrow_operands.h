@@ -56,6 +56,15 @@ typedef enum {
      * the caller that names that function places there (#2734). `base`
      * IRON_OPW_ALL: a view of a place the list cannot name. */
     IRON_OPW_GIVES,
+    /* No change either: the function calls the function it was given for
+     * params[index] (-1: any it is given) with, as that function's
+     * argument `slot`, a function: the one it was given for
+     * params[base_index] (`base` IRON_OPW_PARAM), one it names or a lambda
+     * it wrote (IRON_OPW_GLOBAL, `global`), or one the list cannot name
+     * (IRON_OPW_ALL). The call that names the function given for `index`
+     * reads what that one does with its own function parameter: the views
+     * it gives it, the places it lends while it runs (#2991). */
+    IRON_OPW_PASSES,
     IRON_OPW_ALL        /* more than is recorded */
 } Iron_OperandWriteKind;
 
@@ -82,8 +91,11 @@ typedef struct Iron_OperandWrite {
      * place was read. */
     const struct Iron_OperandWrite *during;
     bool                  own;
-    int                   slot;       /* IRON_OPW_GIVES */
-    int                   group;      /* IRON_OPW_GIVES: the call that gives it, numbered in the function */
+    int                   slot;       /* IRON_OPW_GIVES, IRON_OPW_PASSES */
+    int                   group;      /* the same: the call that gives it, numbered in the function */
+    /* IRON_OPW_PASSES with a lambda in `global`: the function it is
+     * written in. */
+    const Iron_Node      *owner;
     bool                  beside;     /* IRON_OPW_GIVES: the call also gives a function that is not one the function was given */
     /* A place given to a function without a body, which may change
      * anything under it (#2135): kept through the callers of that
@@ -269,11 +281,17 @@ const char *iron_borrow_operand_blocks_text(Iron_Arena *arena, const char ***typ
 
 bool iron_borrow_operand_writes_same(const Iron_OperandWrite *a, const Iron_OperandWrite *b);
 uint64_t iron_borrow_operand_writes_hash(const Iron_OperandWrite *list);
+/* The lists of the functions and lambdas `decl` hands to a function it was
+ * given (IRON_OPW_PASSES), and of those these hand on: a caller of `decl`
+ * reads them, and names none of them. */
+uint64_t iron_borrow_operand_passed_hash(const Iron_Node *decl);
 
 /* The table of borrow_structural.c: what `decl` changes (stb_ds, owned by
  * the table). */
 const Iron_OperandWrite *iron_borrow_structural_writes_of(const Iron_Node *decl);
 const Iron_Program *iron_borrow_structural_program(void);
+/* The summaries that table was made with. */
+const Iron_BorrowSummaries *iron_borrow_structural_summaries(void);
 
 /* B3: an operand that names a place is not changed by a later operand of
  * the same operation, nor an argument lent by value by the callee itself

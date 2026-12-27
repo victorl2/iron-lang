@@ -1,0 +1,1 @@
+error[E0377]: `inner` is given to a function value that is not known here, which may give it any view

@@ -1,8 +1,6 @@
--- Known gap of "operands in use" (#1534, BORROW-CHECK.md "Not followed"):
--- `run` lends `b.items` to `after` while a function value runs that the
--- checker does not follow back to the parameter `f`: it is the parameter of a lambda kept in a `val`, which is given `f`.
--- The caller gives a plain lambda and is not told. Accepted; the list is
--- pinned for the call, so the program stops instead of reading freed memory.
+-- `run` lends `b.items` to `after` while the parameter `k` of a lambda kept
+-- in a `val` runs, and gives that lambda its own parameter `f` (#2991; a known
+-- gap of #1534 until then). The caller's function changes the list.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 func after(xs: [String], f: func() -> Void) -> Int {
     f()
@@ -12,6 +10,7 @@ object Bag {
     var items: [String]
     init() { self.items = [name(1), name(2)] }
 }
+//iron:borrow
 func main() {
     val h = shared Bag()
     println("{run(h, func() { h.items = [name(7)] })}")

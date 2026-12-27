@@ -7278,7 +7278,13 @@ The rule in full:
   is known of where it is called (the result of a call, a value read out
   of a field or a list) may hold anything under a view it is given: giving
   it two views of one list, one of them writable, or a view beside a
-  function the callee made, is rejected.
+  function the callee made, is rejected. The function that gives the views
+  may be given as a value too: `call(ap, walk)`, with a `call(a, g)` that
+  does `a(g)`, is `E0377` as `ap(walk)` is, through any number of functions
+  that hand the two on. Where nothing is known of the giver (the result of
+  a call, a value read out of a field or a list), it may give any view: a
+  function that holds a place under a view it is given while it changes
+  one is not given to it.
 - A value given by value is lent with its lists: the call keeps what the
   value owns itself and pins its lists, and does not keep the elements of
   those lists. A function that holds a view of something in such an element
@@ -9309,9 +9315,13 @@ call gives a view of:
 | `held(o)any` | may hold any place while it makes any change |
 | `gives(N:S)PLACE` | calls the function given for parameter `N` with a view of `PLACE` as its argument `S` (`*` after the place: a view of something stored under it) |
 | `gives(_)any` | gives some function it is given some view |
+| `passes(N:S)param(M)` | calls the function given for parameter `N` with the function given for parameter `M` as its argument `S` (borrow format 12, as the next two) |
+| `passes(N:S)any` | the same with a function that is not one of its parameters |
+| `passes(_)any` | may call any function it is given with any other |
 
 A stub of an older format states none of these: a function of it that has
-a view parameter holds any place while it makes any change.
+a view parameter holds any place while it makes any change, and one that
+is given a function of functions may call it with any other it is given.
 
 Above `//iron:changes` may stand `//iron:clashes` (borrow format 11), with
 what the rule on lists and views (section 6.9.7) reads from a body: the

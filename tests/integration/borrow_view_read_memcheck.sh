@@ -75,6 +75,11 @@
 #       misses, borrow_accept/view_param_lent_calls_apart.iron the views
 #       that two calls of a function value give, which are not compared
 #       with each other.
+#       In view_param_lent_giver_* the function that gives the views is
+#       itself given as a value, and a third runs the one with the other
+#       (#2991); its near misses are
+#       borrow_accept/view_param_lent_giver_near_misses.iron and
+#       view_param_lent_giver_many_levels.iron.
 #   compile_fail/borrow/view_element_pointer_kept_*.iron   a pointer to an
 #       element reached through a view, kept after the call it was lent
 #       to (#2747): E0376 in the three modes; without the hint the program
@@ -296,7 +301,7 @@ for f in "${TESTS}"/compile_fail/borrow/view_param_lent_*.iron; do
         { cat "${work}/${name}.vg"; fail "the value lent out of the view is not kept for the call: ${f}"; }
     param_lent=$((param_lent + 1))
 done
-[ "${param_lent}" -ge 63 ] || fail "only ${param_lent} fixtures of a value lent out of a view parameter"
+[ "${param_lent}" -ge 82 ] || fail "only ${param_lent} fixtures of a value lent out of a view parameter"
 
 kept=0
 for f in "${TESTS}"/compile_fail/borrow/view_of_loop_variable_var_view_*.iron; do
@@ -333,6 +338,8 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_call_element_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_param_lent_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_param_lent_calls_apart.iron" \
+         "${TESTS}/integration/borrow_accept/view_param_lent_giver_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_param_lent_giver_many_levels.iron" \
          "${TESTS}/integration/borrow_accept/view_param_lent_lambda_hands_view_on.iron" \
          "${TESTS}/integration/borrow_accept/view_given_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_given_change_near_misses.iron" \

@@ -4629,6 +4629,8 @@ const Iron_OperandWrite *iron_borrow_structural_writes_of(const Iron_Node *decl)
     return at >= 0 ? g_effects[at].writes : NULL;
 }
 
+const Iron_BorrowSummaries *iron_borrow_structural_summaries(void) { return g_effect_summaries; }
+
 static uint64_t clashes_hash(const Iron_Node *decl);
 
 static uint64_t effect_list_hash(uint64_t h, const Effect *list) {
@@ -4664,6 +4666,7 @@ uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl) {
     const Effect *list = effects_of(decl);
     uint64_t h = 0x9e3779b97f4a7c15ull ^ (uint64_t)arrlen(list);
     h = (h ^ iron_borrow_operand_writes_hash(iron_borrow_structural_writes_of(decl))) * 0x100000001b3ull;
+    h = (h ^ iron_borrow_operand_passed_hash(decl)) * 0x100000001b3ull;
     h = effect_list_hash(h, list);
     const Effect *routed = routed_of(decl);
     if (arrlen(routed) > 0) {
