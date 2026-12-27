@@ -1646,6 +1646,7 @@ const char *emit_annotation_to_c(const char *name, EmitCtx *ctx) {
     if (strcmp(name, "Float64") == 0) return "double";
     if (strcmp(name, "Bool") == 0)    return "bool";
     if (strcmp(name, "String") == 0)  return "Iron_String";
+    if (strcmp(name, "Arena") == 0)   return "Iron_Arena_RT *";   /* (as emit_type_to_c, #1872) */
     return emit_mangle_name(name, ctx->arena);
 }
 
@@ -2155,13 +2156,16 @@ static bool emit_type_is_bvec(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_ARRAY && t->array.is_bounded && t->array.size >= 0;
 }
 /* "Mutex", "RWLock" or "Channel" when `ft` is one of those resources (with
- * its element type): an object field of that type is destroyed with the
- * object (its lock or queue allocation would leak otherwise). */
+ * its element type), or "Arena": an object field of that type is destroyed
+ * with the object (its lock, queue or arena allocation would leak
+ * otherwise). */
 static const char *emit_resource_field_kind(const Iron_Type *ft) {
     if (!ft || ft->kind != IRON_TYPE_OBJECT || !ft->object.decl ||
-        !ft->object.decl->name || !ft->object.elem)
+        !ft->object.decl->name)
         return NULL;
     const char *n = ft->object.decl->name;
+    if (strcmp(n, "Arena") == 0) return "Arena";   /* (it has no element type) */
+    if (!ft->object.elem) return NULL;
     if (strcmp(n, "Mutex") == 0 || strcmp(n, "RWLock") == 0 || strcmp(n, "Channel") == 0)
         return n;
     return NULL;
@@ -3288,6 +3292,11 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
             return;
         }
         const char *resource = emit_resource_field_kind(t);
+        if (resource && strcmp(resource, "Arena") == 0) {
+            /* An arena is counted as a lock is (below). */
+            iron_strbuf_appendf(sb, "        iron_arena_rt_%s(%s);\n", pin ? "retain" : "destroy", lv);
+            return;
+        }
         if (resource) {
             /* A lock or a channel is counted: the keep takes a count, as a
              * guard and a spawned task do, and gives it back from the same
@@ -5451,6 +5460,11 @@ static void emit_field_drop_stmt(EmitCtx *ctx, Iron_Type *ft, const char *field_
         return;
     }
     const char *resource = emit_resource_field_kind(ft);
+    if (resource && strcmp(resource, "Arena") == 0) {
+        iron_strbuf_appendf(&ctx->lifted_funcs, "    iron_arena_rt_destroy(self->%s);\n",
+                            field_name_c);
+        return;
+    }
     if (resource) {
         (void)emit_type_to_c(ft, ctx);   /* seats the resource's helpers */
         iron_strbuf_appendf(&ctx->lifted_funcs, "    Iron_%s_%s_destroy(&self->%s);\n",
