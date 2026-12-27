@@ -1461,7 +1461,8 @@ void iron_opt_pinned_panic(void) {
      * vector written over the vector or over what it lies in. */
     if (iron_opt_pinned_was_moved()) {
         /* The element is still there, in another slot (#3000):
-         * `remove(j)` or `insert(j, v)` before it. */
+         * `remove(j)` or `insert(j, v)` before it, `reverse()` or `sort()`
+         * (#3160). */
         if (iron_in_destructor) {
             iron_destructor_panic_rule("an element moved in its bounded vector while a call that uses it is running", NULL, 0, "B3");
         }
@@ -1471,8 +1472,8 @@ void iron_opt_pinned_panic(void) {
             fputs("iron: an element moved in its bounded vector while a call that uses it is running\n", stderr);
             fputs("  a method called on the element, or a call given it as a `var` or a pointer\n"
                   "  argument, is still running; an element before it cannot be removed or\n"
-                  "  inserted until the call returns (bind the value first: `val v = vector[i]`,\n"
-                  "  or change the vector afterwards)\n", stderr);
+                  "  inserted, nor the vector reversed or sorted, until the call returns (bind\n"
+                  "  the value first: `val v = vector[i]`, or change the vector afterwards)\n", stderr);
         }
         iron_borrow_audit_note(NULL, 0, "B3");
         fflush(stdout);

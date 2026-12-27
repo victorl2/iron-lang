@@ -418,8 +418,10 @@ bool     iron_opt_pinned_null(void);
  * out (`pop()`, `remove(i)`, `clear()`), or gives its slot to another one
  * (`remove(j)` and `insert(j, v)` at or before it), stops the program as
  * well (#3000): it asks before it moves anything (IRON_BVEC_SHIFT_CHECK).
- * An element that is assigned, a vector at least as long assigned and
- * `reverse()` go on: the call sees the value now in the slot.
+ * So does a `reverse()` or a `sort()` that puts another element into the
+ * slot (#3160, IRON_BVEC_REORDER_CHECK). An element that is assigned and a
+ * vector at least as long assigned go on: the call sees the value now in
+ * the slot.
  *
  * An entry is the address and `need`: 0 for the flag of an optional (one
  * byte, set while the place holds a value), index + 1 for the length of a
@@ -478,11 +480,11 @@ bool     iron_bvec_shift_hits(const void *len, const void *data, size_t elem_siz
                                  (int64_t)(index), (int64_t)(gone)))                \
             iron_opt_pinned_panic();                                                \
     } while (0)
-/* The reverse() and the sort() of an array of fixed size of two elements or
- * more (#3153). Its elements are pinned as those of a bounded vector are,
- * and an operation that puts another element at the address a call was
- * given stops the program: `reversed` leaves the middle one of an odd
- * number where it is, a sort may move every one. */
+/* The reverse() and the sort() of an array of fixed size (#3153) and of a
+ * bounded vector (#3160) of two elements or more. The elements of both are
+ * pinned in the same way, and an operation that puts another element at the
+ * address a call was given stops the program: `reversed` leaves the middle
+ * one of an odd number where it is, a sort may move every one. */
 bool     iron_elems_reordered_hit(const void *len, const void *data, size_t elem_size, bool reversed);
 void     iron_elem_moved_panic(void);
 #define IRON_ARRAY_REORDER_CHECK(bv, reversed)                                      \
@@ -492,6 +494,14 @@ void     iron_elem_moved_panic(void);
             iron_elems_reordered_hit(&(bv)->len, (bv)->data,                        \
                                      sizeof((bv)->data[0]), (reversed)))            \
             iron_elem_moved_panic();                                                \
+    } while (0)
+#define IRON_BVEC_REORDER_CHECK(bv, reversed)                                       \
+    do {                                                                            \
+        if ((iron_opt_pin_count ||                                                  \
+             atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
+            iron_elems_reordered_hit(&(bv)->len, (bv)->data,                        \
+                                     sizeof((bv)->data[0]), (reversed)))            \
+            iron_opt_pinned_panic();                                                \
     } while (0)
 void     iron_opt_pinned_panic(void);
 /* The value of an optional that a call was given by value and reads where
@@ -1902,19 +1912,22 @@ void     iron_payload_row_replaced_slow(const void *slot, size_t size);
  * the vector's storage. It carries one kept in the same table by the
  * address of the slot and the generation of the storage (`owner`), with
  * the address of the vector's length and the index, which is live exactly
- * while the storage is and the slot has held an element all along, the
- * rule of the pin of a call (iron_bvec_pin). It ends
- *   - where a slot is given up: IRON_BVEC_ELEMS_LEFT on the slots that
- *     `pop()`, `remove(i)` and `clear()` leave without an element;
- *   - where the vector is written, alone or in a value that holds it, or
- *     moved with an element of an outer vector (`remove`, `insert`,
- *     `reverse()`, `sort`), and the vector now there is too short for the
- *     slot: IRON_PLACE_WRITTEN after the write, on the bytes written;
+ * while the storage is and the element has kept its slot, the rule of the
+ * pin of a call (iron_bvec_pin). It ends
+ *   - where the element leaves its slot, out of the vector or for another
+ *     slot (#3160): IRON_BVEC_ELEMS_LEFT on the slots `pop()`, `clear()`,
+ *     `remove(i)`, `insert(i, v)` and `sort` take elements from, and
+ *     IRON_BVEC_ELEMS_REVERSED for `reverse()`, which leaves the middle one
+ *     of an odd number where it is. What lies in those slots, an element of
+ *     an inner vector too, ends with them;
+ *   - where the vector is written, alone or in a value that holds it, and
+ *     the vector now there is too short for the slot: IRON_PLACE_WRITTEN
+ *     after the write, on the bytes written;
  *   - with its owner, as a payload generation does.
- * An element written where it is, or moved into the slot (`remove` and
- * `insert` before it, `reverse()`, `sort`, a vector at least as long
- * assigned), leaves the generation: the slot holds an element and the
- * pointer reads the one now there. */
+ * An element assigned where it is, and a vector at least as long assigned,
+ * leave the generation: the pointer reads the value now there, as one to a
+ * variable does. An array of fixed size has the same layout, and the
+ * pointers to its elements the same generation. */
 uint64_t iron_bvec_elem_gen(const void *len, const void *slot, int64_t index, uint64_t owner);
 void     iron_bvec_elems_left_slow(const void *slot, size_t size);
 void     iron_place_written_slow(const void *place, size_t size);
@@ -1936,6 +1949,14 @@ uint64_t iron_opt_value_gen(const void *flag, uint64_t owner);
         if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))    \
             iron_bvec_elems_left_slow((const void *)(p), (size_t)(size));           \
     } while (0)
+static inline void iron_bvec_elems_reversed(const void *base, size_t count, size_t size) {
+    if (count < 2) return;
+    size_t half = count / 2;
+    IRON_BVEC_ELEMS_LEFT(base, half * size);
+    IRON_BVEC_ELEMS_LEFT((const char *)base + (count - half) * size, half * size);
+}
+#define IRON_BVEC_ELEMS_REVERSED(base, count, size) \
+    iron_bvec_elems_reversed((const void *)(base), (count), (size))
 #define IRON_PLACE_WRITTEN(p, size)                                                  \
     do {                                                                            \
         if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))    \

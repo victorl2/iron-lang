@@ -604,7 +604,7 @@ void test_payload_gen_row_kind(void) {
 }
 
 /* The generation of a pointer to an element of a bounded vector (#2848):
- * live while the slot has held an element all along. */
+ * live while the element has kept its slot. */
 void test_bvec_elem_gen(void) {
     struct Inner { uint32_t len; int64_t data[2]; };
     struct { uint32_t len; struct Inner data[4]; } v;
@@ -656,6 +656,37 @@ void test_bvec_elem_gen(void) {
     uint64_t g0 = iron_bvec_elem_gen(&v.len, &v.data[0], 0, owner);
     TEST_ASSERT_TRUE(iron_gen_end(owner));
     TEST_ASSERT_FALSE(iron_gen_live(g0));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_payload_gen_count));
+}
+
+/* A reverse of a bounded vector or of an array of fixed size ends the
+ * pointers to the elements that change places and to what lies in them,
+ * and leaves those to the middle one of an odd number (#3160). */
+void test_bvec_elems_reversed(void) {
+    struct Inner { uint32_t len; int64_t data[2]; };
+    struct { uint32_t len; struct Inner data[4]; } v;
+    memset(&v, 0, sizeof(v));
+    const size_t size = sizeof(v.data[0]);
+    uint64_t owner = iron_gen_new(false);
+    for (uint32_t count = 1; count <= 4; count++) {
+        uint64_t g[4], in[4];
+        v.len = count;
+        for (uint32_t i = 0; i < count; i++) {
+            v.data[i].len = 2;
+            g[i] = iron_bvec_elem_gen(&v.len, &v.data[i], i, owner);
+            in[i] = iron_bvec_elem_gen(&v.data[i].len, &v.data[i].data[1], 1, g[i]);
+        }
+        IRON_BVEC_ELEMS_REVERSED(v.data, (size_t)v.len, size);
+        for (uint32_t i = 0; i < count; i++) {
+            bool stays = i == count - 1 - i;
+            TEST_ASSERT_EQUAL(stays, iron_gen_live(g[i]));
+            TEST_ASSERT_EQUAL(stays, iron_gen_live(in[i]));
+        }
+        IRON_BVEC_ELEMS_LEFT(v.data, sizeof(v.data));
+    }
+    IRON_BVEC_ELEMS_REVERSED(v.data, (size_t)0, size);
+    TEST_ASSERT_TRUE(iron_gen_live(owner));
+    TEST_ASSERT_TRUE(iron_gen_end(owner));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_payload_gen_count));
 }
 
@@ -719,6 +750,7 @@ int main(void) {
     RUN_TEST(test_payload_gen_row_kind);
     RUN_TEST(test_array_reorder_finds_pinned_element);
     RUN_TEST(test_bvec_elem_gen);
+    RUN_TEST(test_bvec_elems_reversed);
     RUN_TEST(test_opt_value_gen);
     return UNITY_END();
 }

@@ -454,13 +454,16 @@ bool iron_bvec_shift_hits(const void *len, const void *data, size_t elem_size, i
     return hit;
 }
 
-/* Whether a reverse or a sort of the elements at `data`, an array of fixed
- * size whose length is kept at `len`, takes the element pinned by `p` out of
- * its slot. A reverse leaves the middle one of an odd number where it is. */
+/* Whether a reverse or a sort of the elements at `data`, of a bounded vector
+ * or an array of fixed size whose length is kept at `len`, takes the element
+ * pinned by `p` out of its slot. A reverse leaves the middle one of an odd
+ * number where it is. */
 static bool elem_reordered(const IronOptPin *p, const void *len, const char *data, size_t elem_size,
                            bool reversed) {
     int64_t i = pinned_elem_index(p, len, data, elem_size);
-    return i >= 0 && (!reversed || i != (int64_t)*(const uint32_t *)len - 1 - i);
+    if (i < 0 || (reversed && i == (int64_t)*(const uint32_t *)len - 1 - i)) return false;
+    s_opt_hit_element = s_opt_hit_moved = true;
+    return true;
 }
 
 bool iron_elems_reordered_hit(const void *len, const void *data, size_t elem_size, bool reversed) {
@@ -3560,9 +3563,10 @@ void iron_place_written_slow(const void *place, size_t size) { payload_replaced(
  * replaced or moved, the generation of the row itself. The generation of
  * an element of a bounded vector stays: the slot may hold an element as
  * before.
- * PL_ELEMS_LEFT: the bytes are slots of a bounded vector that hold no
- * element any more. The generations of those elements end, and those of
- * the elements of the vectors kept in them.
+ * PL_ELEMS_LEFT: the bytes are slots of a bounded vector whose elements
+ * leave them, out of the vector or for other slots. The generations of
+ * those elements end, and those of the elements of the vectors kept in
+ * them.
  * PL_WRITTEN: the bytes were written or moved. The generation of
  * an element of a bounded vector whose length lies in them ends when the
  * vector now there has no element in the slot, and that of the value of an
