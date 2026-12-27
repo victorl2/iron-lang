@@ -548,7 +548,16 @@ is null), the program stops with
 call would go on with no value. A place that is given another value does
 not stop, and the call sees the new value, as it does for a place that is
 not optional. A `readonly` method and a parameter that is not `var` are
-given the value the check found, which is kept for the call (6.8). Comparing a value whose type is not nullable with `null` warns
+given the value the check found, which is kept for the call (6.8).<!-- unreleased --> A
+value that is never copied (a `nocopy` object, 6.7) is read where the
+caller keeps it, also by a parameter of type `T?` that the callee checks:
+given another value, the place shows the new one; left null, the program
+stops where the callee next reads the value, with
+`a value was set to null while a call that reads it is running`. A callee
+that reads it no more goes on. Where the callee gives the value on by
+value, or calls a method of it, the place must keep a value until that
+call returns: leaving it null stops the program at the write, as for a
+`var` parameter.<!-- /unreleased --> Comparing a value whose type is not nullable with `null` warns
 (`W0616`): the answer is known before the program runs.
 
 ```iron

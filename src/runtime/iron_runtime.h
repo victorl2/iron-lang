@@ -330,6 +330,19 @@ bool     iron_bvec_shift_hits(const void *len, const void *data, size_t elem_siz
             iron_opt_pinned_panic();                                                \
     } while (0)
 void     iron_opt_pinned_panic(void);
+/* The value of an optional that a call was given by value and reads where
+ * the caller keeps it (#3068): a `T?` parameter whose value is never
+ * copied (a `nocopy` object, a lock, a channel, a file) is the address of
+ * the caller's place. The callee has tested it for null, and code it ran
+ * since may have left the place null under another name; the read would
+ * give the bytes of no value. So the read asks again, in a function that
+ * may leave a place null. A call that sets the place to null and reads
+ * the parameter no more goes on, and one given another value reads it. */
+void     iron_lent_value_null_panic(void);
+#define IRON_LENT_VALUE_CHECK(place)                                                \
+    do {                                                                            \
+        if (__builtin_expect(!(place)->has_value, 0)) iron_lent_value_null_panic(); \
+    } while (0)
 #define IRON_OPT_PIN_CHECK()                                                        \
     do {                                                                            \
         if (iron_opt_pin_count && iron_opt_pinned_null())                           \

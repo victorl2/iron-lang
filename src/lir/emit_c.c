@@ -4710,6 +4710,12 @@ static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
 }
 
 static bool emit_vid_is_storage_path(IronLIR_Func *fn, IronLIR_ValueId vid) {
+    /* A by-value parameter that is lent names the caller's place, which
+     * the C parameter points to. Taken for a value, a part of it was
+     * copied where it was lent on, and the next callee read the copy
+     * after the caller's value had been released (#3068). */
+    if (vid != IRON_LIR_VALUE_INVALID && vid <= (IronLIR_ValueId)fn->param_count)
+        return fn->param_is_lent && fn->param_is_lent[vid - 1];
     IronLIR_Instr *in = emit_def_instr(fn, vid);
     if (!in) return false;
     if (emit_is_optional_unwrap(fn, in) ||
@@ -7273,6 +7279,17 @@ static void emit_site(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Func *fn, E
 
 void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx) {
+    /* The value of a narrowed optional that lies where the caller keeps it
+     * (#3068): asked here, where the read is, also when the read itself is
+     * written in the expression that uses it. */
+    if (instr->kind == IRON_LIR_CAST && instr->cast.lent_value &&
+        emit_vid_is_storage_path(fn, instr->cast.value)) {
+        emit_site(sb, instr, fn, ctx);
+        emit_indent(sb, ctx->indent);
+        iron_strbuf_appendf(sb, "IRON_LENT_VALUE_CHECK(");
+        emit_receiver_addr(sb, fn, ctx, instr->cast.value, ctx->current_block_id);
+        iron_strbuf_appendf(sb, ");\n");
+    }
     bool list_site = emit_call_is_checked_list_method(fn, ctx, instr);
     ptrdiff_t lent_before = arrlen(ctx->soa_borrows);
     bool pin_check = emit_stores_iface(fn, instr);
@@ -13432,6 +13449,22 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
          * an address in the interface value. It is pinned by its address
          * for the call, and what replaces it stops the program
          * (iron_narrow_pin, the checks of a pinned receiver). */
+        /* A value given by its address in an optional the caller keeps,
+         * read before a later operand ran (#3068): asked again here. */
+        for (int i = 0; instr->call.check_opt_mask && i < instr->call.arg_count && i < 64; i++) {
+            if (!(instr->call.check_opt_mask & ((uint64_t)1 << i))) continue;
+            IronLIR_ValueId element = IRON_LIR_VALUE_INVALID;
+            for (IronLIR_ValueId ov = iron_lir_pinned_place_below(fn, instr->call.args[i], &element);
+                 ov != IRON_LIR_VALUE_INVALID && emit_vid_is_storage_path(fn, ov);
+                 ov = iron_lir_pinned_place_below(fn, ov, &element)) {
+                Iron_Type *ot = emit_get_value_type(fn, ov);
+                if (element != IRON_LIR_VALUE_INVALID || !ot || ot->kind != IRON_TYPE_NULLABLE) continue;
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "IRON_LENT_VALUE_CHECK(");
+                emit_receiver_addr(sb, fn, ctx, ov, ctx->current_block_id);
+                iron_strbuf_appendf(sb, ");\n");
+            }
+        }
         int opt_pins = 0, narrow_pins = 0;
         /* (bit i: argument i is a pointer to an element of a bounded
          * vector, or into one, whose generation is taken again here) */
