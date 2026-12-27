@@ -2687,7 +2687,10 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
     }
     /* (A load of a heap binding's slot is its Iron_FatPtr handle too: the
      * slot is never promoted to SSA, so the load is not the allocation.) */
-    if (emit_val_is_heap_ptr(fn, vid) || emit_val_is_heap_fat_ptr(fn, vid)) {
+    /* (`pointer_slot`: where a `shared` handle lies, not its object) */
+    const Iron_Type *handle_t = pointer_slot ? emit_get_value_type(fn, vid) : NULL;
+    if (!(handle_t && handle_t->kind == IRON_TYPE_RC) &&
+        (emit_val_is_heap_ptr(fn, vid) || emit_val_is_heap_fat_ptr(fn, vid))) {
         if (emit_val_is_heap_fat_ptr(fn, vid)) {
             const char *pointee = emit_fat_ptr_pointee_type_c(fn, vid, ctx);
             iron_strbuf_appendf(sb, "((%s *)(", pointee ? pointee : "void");
@@ -5295,6 +5298,10 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
          * hold, a held place. */
         if (elem_holds_place(bt->array.elem) || lent_part) {
             iron_strbuf_appendf(sb, "IRON_MATCH_REVERSED(_bv->data, (size_t)_bv->len, sizeof(%s));\n", elem_c);
+            emit_indent(sb, ind + 1);
+        }
+        if (ctx->module->ends_run_code && iron_type_has_inline_handle(bt->array.elem)) {
+            iron_strbuf_appendf(sb, "IRON_ENDED_HANDLES_REVERSED(_bv->data, (size_t)_bv->len, sizeof(%s));\n", elem_c);
             emit_indent(sb, ind + 1);
         }
         /* `len` is unsigned: without the cast an empty vector had its last
@@ -12367,10 +12374,32 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 break;
             }
             /* The globals end where they lie (`__iron_module_deinit`,
-             * #2805): `$ending` before the first, `$ended` after each. */
-            if (gname && strcmp(gname, "$ending") == 0) {
+             * #2805): `$ending` before each, `$ended` after it. */
+            if (gname && strcmp(gname, "$ending") == 0 && instr->call.arg_count == 1) {
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "iron_ending_begin();\n");
+                iron_strbuf_appendf(sb, "iron_ending_global(");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", sizeof(%s));\n",
+                                    emit_type_to_c(emit_get_value_type(fn, instr->call.args[0]), ctx));
+                break;
+            }
+            /* The place is about to be assigned: a handle in it that has
+             * ended gets the share its release gives back (#2831). */
+            if (gname && strcmp(gname, "$replaced_ended") == 0 && instr->call.arg_count == 1) {
+                const Iron_Type *et = emit_get_value_type(fn, instr->call.args[0]);
+                /* (the `drop` block of the new value would never run) */
+                if (iron_lir_drop_runs_code(ctx->module, et)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_ENDING_CHECK(");
+                    emit_place_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id, true);
+                    iron_strbuf_appendf(sb, ", sizeof(%s), \"%s\");\n", emit_type_to_c((Iron_Type *)et, ctx),
+                                        emit_type_to_c((Iron_Type *)et, ctx));
+                }
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "IRON_ENDED_HANDLES(");
+                emit_place_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id, true);
+                iron_strbuf_appendf(sb, ", sizeof(%s));\n",
+                                    emit_type_to_c(emit_get_value_type(fn, instr->call.args[0]), ctx));
                 break;
             }
             /* The value `$replaced` moved to the slot was released. */
@@ -12388,7 +12417,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(&at, "(*");
                 emit_receiver_addr(&at, fn, ctx, ev, ctx->current_block_id);
                 iron_strbuf_appendf(&at, ")");
-                emit_value_left(ctx, sb, emit_get_value_type(fn, ev), iron_strbuf_get(&at));
+                emit_value_left(ctx, sb, emit_get_value_type(fn, ev), iron_strbuf_get(&at), true);
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "iron_ended_global(&%s, sizeof(%s));\n", iron_strbuf_get(&at),
                                     emit_type_to_c(emit_get_value_type(fn, ev), ctx));
@@ -15143,7 +15172,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 drop_fn_arg = drop_fn_name_buf;
             }
         } else if (od && od_has_rc_drop_need(ctx, od)) {
-            emit_ensure_rc_drop(ctx, val_type, od);
+            emit_ensure_rc_drop(ctx, val_type, instr->type->rc.inner);
             int n = snprintf(drop_fn_name_buf, sizeof(drop_fn_name_buf),
                              "%s_rc_drop", val_type);
             if (n > 0 && (size_t)n < sizeof(drop_fn_name_buf)) {
@@ -15158,7 +15187,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             Iron_Type *in = instr->type->rc.inner;
             const char *esc = emit_elem_c_escaped(ctx, in);
             char lv[320];
-            int ln = snprintf(lv, sizeof(lv), "(*(%s *)p)", val_type);
+            int ln = snprintf(lv, sizeof(lv), "(*(%s *)self_void)", val_type);
             int n = esc ? snprintf(drop_fn_name_buf, sizeof(drop_fn_name_buf),
                                    "Iron_rc_value_drop_%s", esc) : -1;
             if (n > 0 && (size_t)n < sizeof(drop_fn_name_buf) && ln > 0 &&
@@ -15174,8 +15203,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     if (!key) iron_oom_abort("emit_c RC_ALLOC value drop name");
                     shput(ctx->mono_registry, key, body.len > 0);
                     if (body.len > 0)
-                        iron_strbuf_appendf(&ctx->lifted_funcs, "static void %s(void *p) {\n%s}\n",
-                                            drop_fn_name_buf, iron_strbuf_get(&body));
+                        emit_shared_cell_drop(ctx, drop_fn_name_buf, iron_strbuf_get(&body), in, lv);
                     iron_strbuf_free(&body);
                     have = shgeti(ctx->mono_registry, drop_fn_name_buf);
                 }

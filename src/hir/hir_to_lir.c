@@ -1414,6 +1414,17 @@ typedef struct {
     IronLIR_ValueId  moved;       /* the flag of a binding take() may have moved, read before the store */
 } ReplacedValue;
 
+/* The value at `place` is about to be released and replaced. At the end of
+ * the program it may have ended already: a handle in it still names its
+ * object, and is given a share to release (IRON_ENDED_HANDLES, #2831). */
+static void own_ended_handles(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId place, const Iron_Type *t,
+                              Iron_Span span) {
+    if (place == IRON_LIR_VALUE_INVALID || !ctx->lir_module->ends_run_code ||
+        !iron_type_has_inline_handle(t))
+        return;
+    emit_lifecycle_glue_call(ctx, "$replaced_ended", place, span);
+}
+
 static bool replaced_value_runs_code(HIR_to_LIR_Ctx *ctx, const Iron_Type *t) {
     const Iron_Type *inner = NULL;
     if (resource_destroy_helper(ctx, t, &inner)) {
@@ -14584,6 +14595,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                         } else {
                             IronLIR_Block *join_b = tfi >= 0
                                 ? begin_unless_moved(ctx, ctx->take_flags[tfi].value, span) : NULL;
+                            if (ai < 0 || hmgeti(ctx->var_param_ids, vid) >= 0)
+                                own_ended_handles(ctx, slot, tgt_type, span);
                             emit_owned_drop(ctx, slot, tgt_type, span);
                             end_unless_moved(ctx, join_b, span);
                         }
@@ -14601,6 +14614,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                      * AFTER so a drop body triggered by the release can never
                      * observe the slot mid-update (retain-new/store/release-old
                      * order also makes self-assignment safe). */
+                    if (ai < 0 || hmgeti(ctx->var_param_ids, vid) >= 0)
+                        own_ended_handles(ctx, slot, tgt_type, span);
                     old_val = iron_lir_load(ctx->current_func,
                                             ctx->current_block,
                                             slot, tgt_type, span)->id;
@@ -14647,10 +14662,12 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 IronLIR_Instr *gf = iron_lir_get_field(ctx->current_func,
                     ctx->current_block, fobj, target->field_access.field, fld_t, span);
                 if (fld_rc) {
+                    own_ended_handles(ctx, gf->id, fld_t, span);
                     fld_old = gf->id;
                 } else if (replaced_value_runs_code(ctx, fld_t)) {
                     move_replaced(ctx, &replaced, gf->id, fld_t, span);
                 } else {
+                    own_ended_handles(ctx, gf->id, fld_t, span);
                     emit_drop_glue_call(ctx, gf->id, span);
                 }
             }
@@ -14747,6 +14764,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 IronLIR_Instr *gi = iron_lir_get_index(ctx->current_func,
                     ctx->current_block, get_arr, idx, el_t, span);
                 if (target->index.unchecked) gi->index.bounds_unchecked = true;
+                /* (An element of a list has left it before it ends: only
+                 * one of an array of fixed size is still named.) */
+                if (set_arr_t && set_arr_t->kind == IRON_TYPE_ARRAY && set_arr_t->array.is_bounded)
+                    own_ended_handles(ctx, gi->id, el_t, span);
                 if (el_rc) {
                     el_old = gi->id;
                 } else {
@@ -17783,8 +17804,7 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
     } else {
         for (int i = (int)arrlen(owned) - 1; i >= 0; i--) {
             IronLIR_DropEntry de = owned[i];
-            if (i == (int)arrlen(owned) - 1)
-                emit_lifecycle_glue_call(ctx, "$ending", de.alloca_id, span0);
+            emit_lifecycle_glue_call(ctx, "$ending", de.alloca_id, span0);
             emit_drop_entry(ctx, &de, span0);
             emit_lifecycle_glue_call(ctx, "$ended", de.alloca_id, span0);
         }
@@ -17877,6 +17897,12 @@ static IronLIR_Module *lower_module(IronHIR_Module *hir, Iron_Program *program,
         shput(lir_module->user_glue, (char *)m->type_name, bits);
     }
     lir_module->user_glue_known = program != NULL;
+    bool has_main = false;
+    for (int fi = 0; fi < hir->func_count && !has_main; fi++)
+        has_main = hir->funcs[fi] && hir->funcs[fi]->name && strcmp(hir->funcs[fi]->name, "main") == 0;
+    lir_module->ends_run_code = !program || !has_main;
+    for (ptrdiff_t i = 0; i < shlen(lir_module->user_glue); i++)
+        if (lir_module->user_glue[i].value & 1) lir_module->ends_run_code = true;
 
     /* ── Pass 1: Flatten HIR functions to pre-SSA CFG ── */
     for (int fi = 0; fi < hir->func_count; fi++) {

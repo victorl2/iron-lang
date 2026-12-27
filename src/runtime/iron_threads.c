@@ -1256,8 +1256,17 @@ bool iron_shared_release(iron_atomic_u64 *refs) {
     return true;
 }
 
+/* A `drop` block that runs at the end of the program uses a global lock
+ * that has ended. */
+void iron_lock_gone(const char *what) {
+    fflush(stdout);
+    fprintf(stderr, "iron: panic: %s that was already released\n", what);
+    fflush(stderr);
+    abort();
+}
+
 void *Iron_mutex_lock(Iron_Mutex *m) {
-    if (!m) return NULL;
+    if (!m) iron_lock_gone("lock() on a Mutex");
     /* Only the holder stores its own id, so finding ours means this thread
      * holds the lock: waiting would never end. */
     uint64_t self = iron_thread_os_id();

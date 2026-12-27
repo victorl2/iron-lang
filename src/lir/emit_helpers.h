@@ -607,7 +607,8 @@ bool enum_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy);
  * loop over the list. */
 #define IRON_EMIT_COPY_PIN   "        iron_list_iter_pin(_from);\n"
 #define IRON_EMIT_COPY_UNPIN "        iron_list_iter_unpin(_from);\n"
-void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv);
+void emit_shared_cell_drop(EmitCtx *ctx, const char *name, const char *body, const Iron_Type *t, const char *lv);
+void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool last);
 void emit_elem_lifecycle_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *et,
                               const char *lv, bool drop);
 
@@ -636,7 +637,7 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem);
  *
  * Dedup via ctx->emitted_rc_drops (mirrors Phase 24 emitted_drops). */
 void emit_ensure_rc_drop(EmitCtx *ctx, const char *obj_c_name,
-                         struct Iron_ObjectDecl *od);
+                         const Iron_Type *t);
 
 /* Phase 26 POL-06 (Plan 26-03): returns true when object type od has a
  * drop need (user drop body OR any field with its own drop). Used by

@@ -680,6 +680,8 @@ void iron_runtime_shutdown(void) {
      * the program goes straight to the process exit. */
     if (iron_runtime_tasks_running()) return;
 
+    iron_rc_free_ended();
+
     /* Phase 59 P01c: tear down network runtime hooks BEFORE thread pool
      * teardown so any elastic-I/O pool worker still holding a socket
      * doesn't race with WSACleanup. (On POSIX this is a no-op so the

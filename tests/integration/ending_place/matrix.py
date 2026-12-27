@@ -54,7 +54,8 @@ STOPS = ('value assigned while it was ending',
          'index out of bounds',
          # programs/ only: the place is lent while the block changes it
          'list changed while a pointer to one of its elements is in use',
-         'a part of a value that is in use was released')
+         'a part of a value that is in use was released',
+         'that was already released')
 
 PRELUDE = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var armed = 0
