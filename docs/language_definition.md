@@ -7445,8 +7445,8 @@ a `StringBuilder` in it), which goes along with it. A call that is given such
 an element where it lies (`show(v[0], turn)` with `show(p: *P, f: func() -> Void)`,
 a `var` parameter, a method that changes its receiver) is `E0377` on every
 build when the elements change places before it returns: it would go on with
-another element. A view of a bounded vector is the exception, as in section
-6.4.<!-- /unreleased --> A function
+another element. A view of a bounded vector is held in the same way, and an
+`insert` counts there too.<!-- /unreleased --> A function
 that reads a view it was given, or a view of a list it has through a `var`
 parameter or its receiver, after it changed a global, another `var`
 parameter or its receiver is accepted by itself: the call that makes the
@@ -7505,6 +7505,16 @@ receiver and a `var` parameter): `run(cs[i], cs[j])` runs when `i` and `j`
 differ, and stops at the change when they are equal. To keep such
 a program running, read what is needed before the call, take the view again
 after it, or take it of a `copy()`.
+
+An element that a call is given where it lies through a view (`show(v[0], f)`
+with a pointer or a `var` parameter, a method that changes its receiver, a
+value that is never copied) is pinned from there until the call returns,
+whether or not the view is read again. While it is, the element may not be
+freed or taken out, and it may not change places with another one either:
+`reverse()`, `sort()`, `sort_by()` and an `insert` before it stop the program with the same
+message. Another value given to it where it sits is what the call reads from
+then on, and other elements may be taken out behind it. The same holds for a
+change made by a running task.
 <!-- /unreleased -->
 
 <!-- unreleased -->

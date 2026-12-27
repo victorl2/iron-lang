@@ -19314,6 +19314,50 @@ number, taking a lock and reading the value behind it do not.
 whether the two are one place, and two pairs of views of which one is
 writable, 340 programs, each under valgrind.
 
+### An element that a call has through a view (#3214)
+
+`show(v[0], f)` with `v` a view of a list that `f` replaces, in a function
+that is itself run as a function value. `v` is not read after the call, so
+the pin of #2963 was not taken, and the callee read through an address in a
+buffer that was freed. By the name of the list the call pins the list
+(#543); a view does not know its list.
+
+So the element is pinned, not the view. `view_reads_find_lent` finds the
+operands that are given by address (a pointer made for the call, a `var`
+argument, a receiver that is changed, a value that is never copied for a
+call, `iron_type_lent_part`, one that the callee hands out a view of) and
+that lie in the bytes of an element of a view (`view_elem_place`: fields and
+slots of an array kept in it; not behind a handle, and not in a buffer of the
+element, which has a pin of its own). Each is one more entry of `ViewReads`,
+made where the element is named and read by the call alone, so that an
+argument written after it (`show(v[0], g())`) is covered as the call is. Over
+the instructions of #2963 it is pinned by `$view_pin_elem(slot, place)`.
+
+The pin (`iron_view_pin_elem`, kind 6, and 7 for one byte) has the range of
+the place that was given and answers the questions a view answers: a block
+that is freed, a slot that is left, a bounded vector that is shorter now.
+Two differ. Elements that change places stop the program whatever their type
+is (`IRON_VIEW_REORDER_CHECK`: `reverse()`, `sort()` and `sort_by()` unless the
+elements are in order already, `insert()` of a bounded vector), since the call would go on
+with another one; a view of the list goes on there. And an array that is
+assigned another value where it sits goes on when it still has an element in
+the slot, as it does by its own name.
+
+With a task (#3004) the view is pinned to its last read, which is where the
+element is named, and the call was left with nothing. The element is pinned
+there from where it is named to the return of the call
+(`task_pin_function`), in a function that was given the view as well: the
+pin of its caller is of the view, under which elements may change places.
+
+*Stops, and would have run right:* a callee that has read the element for the
+last time before it runs the function value, as by the name of the list; an
+element that a `sort()` or a `sort_by()` leaves where it is while others move.
+
+`view_value_pins/element.py` (`test_view_value_pins_element`): the kind of
+list by the way the element is given, the change and the element, and the
+same with a task. 2,665 cells; 1,504 stop, and those that go on run under
+valgrind, except the cells with a task.
+
 ### A view of a place that a running task changes (#3004)
 
 `val v = gs.bytes()`, `val r = await hs.pop()`, `v[0]`, with a task in `hs`
@@ -20074,11 +20118,11 @@ read when a call returns whether the operand lies in the bytes of an element
 beside the view (`TURNED_ELEMENT`, `element_held`; `element,` in a stub). An
 argument written after the element counts as the call does. A value the call
 has a copy of (a String or a number by value, the receiver of a `readonly`
-method) and what lies in a buffer of the element are not held. A view of a
-bounded vector is let be until #3160 is answered: the manual says that the
-call sees the value that is there. In a default build nothing stops the
-change when the function that makes the call is itself run as a function value
-(#3214).
+method) and what lies in a buffer of the element are not held. A bounded
+vector is held as the other two, for its `insert()` as well (the decision on
+#3160, taken with #3214). When the function that makes the call is itself run
+as a function value nothing is reported, and the element is pinned while the
+program runs ("An element that a call has through a view").
 
 *Rejected and right to run,* as for an assignment: elements are not told
 apart (the middle of an odd number, an `insert` behind the element), and a

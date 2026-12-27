@@ -273,8 +273,11 @@ static iron_spin_t s_pin_lock = IRON_SPIN_INIT;
 /* kind 0 list, 1 receiver, 2 the row of a receiver, 3 an interface value
  * used as one of its implementors, 4 the start of a view, whose elements end
  * at `end` (NULL for the other kinds), 5 the same for a view of bytes, which
- * may be the text of a String */
-#define PIN_IS_VIEW(kind) ((kind) == 4 || (kind) == 5)
+ * may be the text of a String, 6 and 7 the same two for one element of a view,
+ * which a call has where it is (#3214) */
+#define PIN_IS_VIEW(kind) ((kind) >= 4 && (kind) <= 7)
+#define PIN_IS_BYTES(kind) ((kind) == 5 || (kind) == 7)
+#define PIN_IS_ELEM(kind) ((kind) == 6 || (kind) == 7)
 /* `row`: the index + 1 of the element a call has where it is
  * (iron_list_row_pin, #2884, #3153), 0 for any other pin. Such a pin is an
  * entry of its own, and a pin of the list to who asks for one (kind 0). */
@@ -788,6 +791,11 @@ void iron_view_pin(int64_t *slot, const void *ptr, int64_t len, size_t size) {
     atomic_fetch_add_explicit(&iron_view_pin_count, 1, memory_order_relaxed);
 }
 
+void iron_view_pin_elem(int64_t *slot, const void *place, size_t size) {
+    addr_pin_to(place, (const char *)place + size, size == 1 ? 7 : 6, slot);
+    atomic_fetch_add_explicit(&iron_view_pin_count, 1, memory_order_relaxed);
+}
+
 void iron_view_unpin(int64_t *slot) {
     int64_t id = *slot;
     if (!id) return;
@@ -839,7 +847,7 @@ void iron_view_text_check(const void *place, size_t size) {
     bool pinned = false;
     pin_lock();
     for (size_t i = 0; i < s_npins && !pinned; i++)
-        pinned = s_pins[i].kind == 5 && (uintptr_t)s_pins[i].buf - (uintptr_t)place < size;
+        pinned = PIN_IS_BYTES(s_pins[i].kind) && (uintptr_t)s_pins[i].buf - (uintptr_t)place < size;
     pin_unlock();
     if (pinned) iron_view_pinned_panic();
 }
@@ -853,7 +861,9 @@ void iron_view_rows_check(const void *base, int64_t count, size_t stride, size_t
     bool pinned = false;
     pin_lock();
     for (size_t i = 0; i < s_npins && !pinned; i++) {
-        if (s_pins[i].kind != 5 && !(s_pins[i].kind == 4 && (how & IRON_VIEW_ROWS_ANY))) continue;
+        if (!PIN_IS_BYTES(s_pins[i].kind) &&
+            !(s_pins[i].kind == 4 && (how & IRON_VIEW_ROWS_ANY)))
+            continue;
         uintptr_t off = (uintptr_t)s_pins[i].buf - (uintptr_t)base;
         if (off / stride >= (uintptr_t)count || (int64_t)(off / stride) == middle) continue;
         pinned = off % stride - at < size;
@@ -877,6 +887,22 @@ void iron_view_inside_check(const void *place, size_t size) {
     if (size > 1) iron_view_range_starts((const char *)place + 1, size - 1);
 }
 
+/* IRON_VIEW_REORDER_CHECK: an element that a call was given through a view,
+ * or a part of one, among the `count` that change places. */
+void iron_view_reorder_check(const void *base, int64_t count, size_t size, bool turned) {
+    if (count <= 0 || !size) return;
+    int64_t middle = turned && count % 2 ? count / 2 : -1;
+    bool pinned = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !pinned; i++) {
+        if (!PIN_IS_ELEM(s_pins[i].kind)) continue;
+        uintptr_t row = ((uintptr_t)s_pins[i].buf - (uintptr_t)base) / size;
+        pinned = row < (uintptr_t)count && (int64_t)row != middle;
+    }
+    pin_unlock();
+    if (pinned) iron_view_pinned_panic();
+}
+
 /* IRON_VIEW_SORT_CHECK. */
 void iron_view_sort_check(const void *base, int64_t count, size_t stride,
                           int (*cmp)(const void *, const void *)) {
@@ -884,6 +910,7 @@ void iron_view_sort_check(const void *base, int64_t count, size_t stride,
     for (int64_t i = 1; i < count; i++, row += stride) {
         if (cmp(row, row + stride) <= 0) continue;
         iron_view_rows_check(base, count, stride, 0, stride, 0);
+        iron_view_reorder_check(base, count, stride, false);
         return;
     }
 }
@@ -3575,6 +3602,7 @@ void iron_list_reversing_slow(const void *base, size_t count, size_t size) {
         iron_recv_pinned_reversed(base, count, size))
         iron_recv_pinned_panic();
     IRON_LIST_ROW_CHECK(base, count, true);
+    IRON_VIEW_REORDER_CHECK(base, count, size, true);
     iron_payload_reversed(base, count, size);
     if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))
         iron_match_reversed_slow(base, count, size);

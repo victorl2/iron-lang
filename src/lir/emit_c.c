@@ -5586,8 +5586,9 @@ bool emit_view_rows_check(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const char *ba
 
 /* The bounded vectors in a value of type `t` at `lv`, once it was written:
  * a view that is pinned to one may read elements it no longer has (#3167).
- * One whose elements own memory is asked before the write, by where the
- * view starts (emit_view_rows_check). */
+ * One whose elements own memory is asked before the write as well, by where
+ * the view starts (emit_view_rows_check); here for an element of it that a
+ * call has (#3214), which goes on when the vector still has one there. */
 bool emit_view_left_check(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const Iron_Type *t,
                           const char *lv, int depth) {
     if (!t || !iron_type_stores_bounded(t)) return false;
@@ -5598,7 +5599,6 @@ bool emit_view_left_check(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const Iron_Typ
     case IRON_TYPE_ARRAY: {
         if (t->array.size < 0) return false;
         bool fixed = !t->array.is_bounded || t->array.was_fixed;
-        if (!fixed && bvec_needs_glue(ctx, (Iron_Type *)t, false)) return false;
         bool inner = emit_view_left_check(NULL, 0, ctx, t->array.elem, lv, depth + 1);
         if (fixed && !inner) return false;
         if (!sb) return true;
@@ -5725,7 +5725,8 @@ static bool emit_list_contains_or_sort(Iron_StrBuf *sb, IronLIR_Instr *instr,
             "_keys.items, _keys.count, sizeof(*_keys.items), iron_sort_cmp_%s);\n",
             rows, count, rows, split ? "_tracked" : "items", emit_type_to_c(kt->array.elem, ctx));
     } else if (is_sort) {
-        if (is_str) {
+        /* (Of numbers only a call that has one of them minds, #3214.) */
+        if (is_str || emit_may_run_under_view_pin(ctx)) {
             emit_indent(sb, ind + 1);
             iron_strbuf_appendf(sb, "IRON_VIEW_SORT_CHECK(_ls->items, _ls->count, iron_sort_cmp_%s);\n",
                                 elem_c);
@@ -6052,6 +6053,11 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         iron_strbuf_appendf(sb, "IRON_BVEC_SHIFT_CHECK(_bv, _bi, 0);\n");
         emit_view_rows_check(sb, ind + 1, ctx, "&_bv->data[_bi]", "_bv->len - _bi", bt->array.elem,
                              "_bv->data[_bi]", 0, 0);
+        if (viewed) {
+            emit_indent(sb, ind + 1);
+            iron_strbuf_appendf(sb, "IRON_VIEW_REORDER_CHECK(&_bv->data[_bi], _bv->len - _bi, sizeof(%s), false);\n",
+                                elem_c);
+        }
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_LEFT(&_bv->data[_bi], "
                                 "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c);
@@ -6089,6 +6095,10 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_REVERSED(_bv->data, (size_t)_bv->len, sizeof(%s));\n", elem_c);
         emit_indent(sb, ind + 1);
+        if (viewed) {
+            iron_strbuf_appendf(sb, "IRON_VIEW_REORDER_CHECK(_bv->data, _bv->len, sizeof(%s), true);\n", elem_c);
+            emit_indent(sb, ind + 1);
+        }
         /* The elements change places inside the vector: what is held in
          * one follows it (#2020). Only an element kept inline can be, or
          * hold, a held place. */
@@ -6112,7 +6122,7 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
             iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(_bv, sizeof(*_bv)); IRON_PAYLOAD_REPLACED(_bv);\n");
             emit_indent(sb, ind + 1);
         }
-        if (bt->array.elem->kind == IRON_TYPE_STRING) {
+        if (bt->array.elem->kind == IRON_TYPE_STRING || viewed) {
             iron_strbuf_appendf(sb, "IRON_VIEW_SORT_CHECK(&_bv->data[0], _bv->len, iron_sort_cmp_%s);\n",
                                 elem_c);
             emit_indent(sb, ind + 1);
@@ -12738,6 +12748,17 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, pin ? ", _vv.ptr, _vv.len, sizeof(*_vv.ptr)); }\n" : ");\n");
+                break;
+            }
+            if (gname && strcmp(gname, "$view_pin_elem") == 0) {
+                /* An element that a call has where it is, through a view
+                 * (#3214). */
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "{ __auto_type _ve = ");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                iron_strbuf_appendf(sb, "; iron_view_pin_elem(");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", (const void *)_ve, sizeof(*_ve)); }\n");
                 break;
             }
             if (gname && strcmp(gname, "$round_guard") == 0 &&

@@ -4234,12 +4234,10 @@ static bool plain_elements(const Iron_Type *t) {
 static bool is_reorder(const Iron_Type *t, const char *m) {
     t = reached(t);
     if (!t || t->kind != IRON_TYPE_ARRAY || !m) return false;
-    if (strcmp(m, "reverse") != 0 && strcmp(m, "sort") != 0 && strcmp(m, "sort_by") != 0 &&
-        !(strcmp(m, "insert") == 0 && t->array.is_bounded && t->array.size >= 0))
-        return false;
-    /* (Of a list or an array, whatever its elements are: a call may hold the
-     * address of one it was given through a view, element_held.) */
-    return !t->array.is_bounded || holds_viewed_bytes(t->array.elem, 0);
+    /* (Whatever its elements are: a call may hold the address of one it was
+     * given through a view, element_held.) */
+    return strcmp(m, "reverse") == 0 || strcmp(m, "sort") == 0 || strcmp(m, "sort_by") == 0 ||
+           (strcmp(m, "insert") == 0 && t->array.is_bounded && t->array.size >= 0);
 }
 
 static void element_place(const Place *list, const Iron_Type *list_type, Place *out) {
@@ -11236,14 +11234,13 @@ static bool view_hit_at(const Effect *e, const Place *place, bool table, const H
     if (h->view_of == VIEW_OF_PART && may_be_prefix(&h->place, place)) return true;
     /* An element of what the view is of: another one lies there once they
      * change places, and, in an array that sits where it is, once those of
-     * a list around it do. A bounded vector is let be: the manual says of
-     * one that is reversed while an element is lent that the call goes on
-     * with the value that is there (#3160). */
+     * a list around it do. A bounded vector is held as the other two (#3160). */
     if (h->turned == TURNED_ELEMENT)
-        return !h->kept && h->view_of != VIEW_OF_BOUNDED &&
+        return !h->kept &&
                (((place->depth == h->place.depth + 1 || place_is_cut(place) ||
                   place_is_cut(&h->place)) && may_be_prefix(&h->place, place)) ||
-                (h->view_of == VIEW_OF_FIXED && may_be_prefix(place, &h->place) &&
+                ((h->view_of == VIEW_OF_FIXED || h->view_of == VIEW_OF_BOUNDED) &&
+                 may_be_prefix(place, &h->place) &&
                  (place_is_cut(place) || place->depth >= h->place.stored) && has_element_step(place)));
     /* Elements that change places take along what lies in a buffer of their
      * own: only bytes in the element itself are left to another value. (A
@@ -12039,7 +12036,8 @@ static bool lent_argument(const Structural *c, const Iron_Node *origin) {
  * under it is a change under `h`. */
 static bool element_held(const Hold *h, Hold *element) {
     if (h->turned || h->kept ||
-        (h->view_of != VIEW_OF_LIST && h->view_of != VIEW_OF_FIXED && h->view_of != VIEW_OF_PARAM))
+        (h->view_of != VIEW_OF_LIST && h->view_of != VIEW_OF_FIXED && h->view_of != VIEW_OF_BOUNDED &&
+         h->view_of != VIEW_OF_PARAM))
         return false;
     *element = *h;
     element->turned = TURNED_ELEMENT;

@@ -471,9 +471,13 @@ done
 # view_element_held_near_misses.iron: the same for what #2821 leaves with
 # the checker (a receiver that is read out of a copy), beside the near
 # misses every mode accepts.
+# view_element_lent_near_misses.iron: the same for an element that is given
+# to a call through a view while a function value changes something else, or
+# the element where it sits (#3214).
 for f in "${TESTS}/integration/view_global_rounds.iron" \
          "${TESTS}/integration/view_behind_handle_unknown.iron" \
-         "${TESTS}/integration/view_element_held_near_misses.iron"; do
+         "${TESTS}/integration/view_element_held_near_misses.iron" \
+         "${TESTS}/integration/view_element_lent_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 want="$(grep -n '// E0377' "${f}" | cut -d: -f1 | paste -sd' ' -)"
 [ -n "${want}" ] || fail "no marked line: ${f}"

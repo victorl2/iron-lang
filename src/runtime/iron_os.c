@@ -197,6 +197,7 @@ void iron_sort_by(void *rows, int64_t count, size_t stride, const void *tracked,
     IRON_LIST_ROW_CHECK(tracked, count, false);
     if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))
         iron_view_rows_check(rows, count, stride, 0, stride, 0);
+    IRON_VIEW_REORDER_CHECK(rows, count, stride, false);
 
     if (n > (SIZE_MAX - stride) / (2 * sizeof(size_t))) iron_oom_abort("sort_by");
     size_t *buf = iron_mem_alloc(2 * n * sizeof(size_t) + stride);
