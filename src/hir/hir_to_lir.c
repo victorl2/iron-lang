@@ -1393,7 +1393,9 @@ static void finish_statement_temp(HIR_to_LIR_Ctx *ctx, StatementTemp temp, Iron_
     if (temp.view_handle != 0) {
         IronLIR_Block *blk = ctx->current_block;
         int from = blk->instr_count;
-        emit_rc_release_for_type(ctx, temp.type, temp.slot, span);
+        /* (No type: the arena the view lies in, view_cell_keep_source.) */
+        if (temp.type) emit_rc_release_for_type(ctx, temp.type, temp.slot, span);
+        else intr_call(ctx, "$arena_unkeep", NULL, &temp.slot, 1, NULL, false, span);
         for (int i = from; i < blk->instr_count; i++) blk->instrs[i]->view_handle = -temp.view_handle;
         return;
     }
@@ -11916,8 +11918,81 @@ static bool view_handle_is_held(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *h) {
     return !ctx->hir->name_table[root].is_mutable && !ctx->hir->name_table[root].is_taken;
 }
 
+/* ── The arena a view operand lies in (#3157) ──────────────────────────────
+ * The elements of an array of fixed size and of a bounded vector, and the
+ * bytes of a short String, lie in the bytes of the value they are a field of.
+ * When that value is in an arena, `show(d.three, a)` with a `show` that resets
+ * the arena read the value the arena handed the memory to next: the view
+ * knows no generation, so no check stopped it. A value given where the
+ * parameter is no view is copied for the call, and a receiver or a `var`
+ * argument has its generation pinned.
+ *
+ * So the memory the view lies in is kept, from where the view is made until
+ * the operation on it is done, as the handle of #2982 is and by the same
+ * rules: `$arena_keep(handle)` gives a token and `$arena_unkeep(token)` takes
+ * it. An arena that is reset, restored or ended meanwhile goes on in other
+ * memory (iron_arena_rt.c), and the view reads what it was given.
+ *
+ * Asked of the nearest heap or arena binding or pointer on the way to what
+ * the view is of. Only the generation says at run time whether it points into
+ * an arena; for any other storage the keep is a test of two words. */
+static bool view_source_in_cell(const Iron_Type *t) {
+    return t && (t->kind == IRON_TYPE_STRING ||
+                 (t->kind == IRON_TYPE_ARRAY && (t->array.size >= 0 || t->array.is_bounded)));
+}
+
+static bool type_is_ptr_like(const Iron_Type *t) {
+    return t && (t->kind == IRON_TYPE_PTR ||
+                 (t->kind == IRON_TYPE_NULLABLE && t->nullable.inner &&
+                  t->nullable.inner->kind == IRON_TYPE_PTR));
+}
+
+/* The value the nearest such handle on the way to the place `e` was read as,
+ * INVALID when there is none: the place is in a binding of its own, in a
+ * list or behind a `shared` handle. */
+static IronLIR_ValueId view_source_cell(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    if (!e || !view_source_in_cell(e->type)) return IRON_LIR_VALUE_INVALID;
+    for (int guard = 0; e && guard < 256; guard++) {
+        ptrdiff_t ri = hmgeti(ctx->view_handle_reads, (const IronHIR_Expr *)e);
+        bool rc = e->type && (e->type->kind == IRON_TYPE_RC || type_is_nullable_rc(e->type));
+        if (rc || (e->type && e->type->kind == IRON_TYPE_VIEW)) break;
+        if (ri >= 0)
+            return ctx->view_handle_reads[ri].value.func == ctx->current_func
+                       ? ctx->view_handle_reads[ri].value.value : IRON_LIR_VALUE_INVALID;
+        if (type_is_ptr_like(e->type)) break;
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
+        else if (e->kind == IRON_HIR_EXPR_CAST) e = e->cast.value;
+        else if (e->kind == IRON_HIR_EXPR_INDEX) e = e->index.array;
+        else if (iron_hir_expr_is_borrowed_elem(e)) e = e->method_call.object;
+        else break;
+        /* An element of a growable list or of a map lies in its buffer. */
+        const Iron_Type *t = e ? e->type : NULL;
+        if (t && ((t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && !t->array.is_bounded))) break;
+    }
+    return IRON_LIR_VALUE_INVALID;
+}
+
+static void view_cell_keep_source(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *source, Iron_Span span) {
+    IronLIR_ValueId hv = view_source_cell(ctx, source);
+    if (hv == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+        block_is_terminated(ctx->current_block))
+        return;
+    const IronLIR_Instr *def = hv < (IronLIR_ValueId)arrlen(ctx->current_func->value_table)
+                                   ? ctx->current_func->value_table[hv] : NULL;
+    if (def && def->kind == IRON_LIR_HEAP_ALLOC) return;
+    IronLIR_Block *blk = ctx->current_block;
+    int id = ++ctx->view_handle_keeps, from = blk->instr_count;
+    Iron_Type *token_t = iron_type_make_ptr(ctx->lir_arena,
+                                            iron_type_make_primitive(IRON_TYPE_UINT8), true);
+    IronLIR_ValueId token = intr_call(ctx, "$arena_keep", NULL, &hv, 1, token_t, false, span);
+    for (int i = from; i < blk->instr_count; i++) blk->instrs[i]->view_handle = id;
+    StatementTemp temp = { token, NULL, IRON_LIR_VALUE_INVALID, id };
+    arrput(ctx->statement_temps, temp);
+}
+
 static void view_handle_keep_source(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *source, Iron_Span span) {
     IronHIR_Expr *h = view_source_handle(source);
+    if (!h) view_cell_keep_source(ctx, source, span);
     if (!h || view_handle_is_held(ctx, h)) return;
     if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
     ptrdiff_t ri = hmgeti(ctx->view_handle_reads, (const IronHIR_Expr *)h);
@@ -12104,9 +12179,19 @@ static IronLIR_ValueId lower_expr_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) 
     ctx->view_keep_no_offer--;
     if (view_expr) ctx->source_ctx--;
     if (view_expr) ctx->view_exprs--;
+    IronLIR_GenSource cell_source;
+    bool cell_capture = ctx->view_exprs > 0 && expr && expr->kind == IRON_HIR_EXPR_IDENT &&
+                        captured_heap_handle(ctx, expr->ident.var_id) &&
+                        hmgeti(ctx->var_alloca_map, expr->ident.var_id) >= 0;
     if (ctx->view_exprs > 0 && result != IRON_LIR_VALUE_INVALID && expr && expr->type &&
-        (expr->type->kind == IRON_TYPE_RC || type_is_nullable_rc(expr->type))) {
+        (expr->type->kind == IRON_TYPE_RC || type_is_nullable_rc(expr->type) || cell_capture ||
+         type_is_ptr_like(expr->type) || fat_handle_value_source(ctx, result, &cell_source))) {
         struct ViewHandleValue read = { ctx->current_func, result };
+        /* (A captured heap or arena binding is read through its entry of
+         * the environment, which is the handle: the slot stands for it.) */
+        if (cell_capture && !type_is_ptr_like(expr->type) && expr->type->kind != IRON_TYPE_RC &&
+            !type_is_nullable_rc(expr->type))
+            read.value = hmget(ctx->var_alloca_map, expr->ident.var_id);
         hmput(ctx->view_handle_reads, (const IronHIR_Expr *)expr, read);
     }
     view_keep_note(ctx, expr, result);

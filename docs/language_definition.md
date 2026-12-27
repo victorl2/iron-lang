@@ -7351,7 +7351,15 @@ keeps an operand that is in use by value, in every mode:
   reading the object the view was taken of, and a `drop` block of that
   object runs when the operation is done. This keeps the object and not
   the buffer of its list: a list that is changed where it is (`push`,
-  `clear`) under a view of it is not kept.<!-- /unreleased -->
+  `clear`) under a view of it is not kept.
+- The elements of an array of fixed size and of a bounded vector, and the
+  bytes of a short `String`, lie in the bytes of the value they are a field
+  of. When that value is in an arena, the memory of the arena they lie in is
+  kept until the operation on a view of them is done (`show(d.three, a)`,
+  `use(p.t.bytes(), f)`). An arena that is reset, restored or replaced
+  meanwhile goes on in other memory of the same capacity, so the operation
+  reads what it was given, and the value itself is stale as after any reset.
+  The memory is used again when the operation is done.<!-- /unreleased -->
 - A list and a map are never copied implicitly (`E0328`). They are pinned
   for the operation instead, as a list is by a `for` loop over it: a later
   operand, or a function the callee runs, that would move or free the

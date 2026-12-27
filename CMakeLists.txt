@@ -2542,6 +2542,19 @@ if(NOT WIN32)
                 PASS_REGULAR_EXPRESSION "view_handle_keep_matrix (OK|SKIPPED)")
         endforeach()
     endif()
+    # The memory of an arena a view operand lies in is kept until the
+    # operation on the view is done (#3157): how the value is reached, what
+    # the view is of, what the arena does, the operation.
+    if(NOT WIN32)
+        add_test(
+            NAME test_arena_view_keep_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/arena_view_keep_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 2
+        )
+        set_tests_properties(test_arena_view_keep_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "arena_view_keep_matrix (OK|SKIPPED)")
+    endif()
     # The initializer of a global is held to the view rules (#2639): the
     # marked error on each marked line of tests/integration/view_global and
     # nothing else; shapes*.iron in every mode (E0369, E0370), held*.iron

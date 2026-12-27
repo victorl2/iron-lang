@@ -287,6 +287,10 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
     if (in->call.arg_count == 1 &&
         (strcmp(name, "__hash.pin") == 0 || strcmp(name, "iron_list_iter_unpin") == 0))
         return true;
+    /* The keep of the arena a view lies in, and its end (#3157): a count. */
+    if (in->call.arg_count == 1 &&
+        (strcmp(name, "$arena_keep") == 0 || strcmp(name, "$arena_unkeep") == 0))
+        return true;
     if (in->call.arg_count == 1 &&
         ((strncmp(name, "Iron_List_", 10) == 0 &&
           (has_suffix(name, "_len") || has_suffix(name, "_is_empty"))) ||
@@ -656,6 +660,10 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             /* As for `$round_guard`, for the guard of a loop over an
              * array of fixed size or a bounded vector (#2398). */
             if (strncmp(name, "$loop_guard", 11) == 0 || strcmp(name, "$loop_unguard") == 0)
+                return false;
+            /* The keep of the arena a view operand lies in, and its end
+             * (#3157): a count of the memory, no place of the program. */
+            if (strcmp(name, "$arena_keep") == 0 || strcmp(name, "$arena_unkeep") == 0)
                 return false;
             /* A view that holds nothing, and its end (prune_match_views). */
             if (strcmp(name, "$match_alias") == 0 || strcmp(name, "$match_unalias") == 0)

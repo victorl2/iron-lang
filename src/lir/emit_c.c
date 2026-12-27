@@ -3941,7 +3941,7 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
                      strncmp(name, "$lent_", 6) == 0 || strncmp(name, "$hold_", 6) == 0 ||
                      strncmp(name, "$iter_", 6) == 0 || strncmp(name, "$loop_", 6) == 0 ||
                      strncmp(name, "$match_", 7) == 0 || strncmp(name, "$parts_", 7) == 0 ||
-                     strncmp(name, "$round_", 7) == 0))
+                     strncmp(name, "$round_", 7) == 0 || strncmp(name, "$arena_", 7) == 0))
                     break;
                 bool safe = true;
                 for (int k = 0; safe && k < in->call.arg_count; k++) {
@@ -10800,6 +10800,41 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, ", ");
                 emit_receiver_addr(sb, fn, ctx, ma, ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
+                break;
+            }
+            if (gname && strcmp(gname, "$arena_keep") == 0 && instr->call.arg_count == 1) {
+                /* The memory of the arena a view operand lies in is kept
+                 * for the operation (#3157, view_cell_keep_source). A
+                 * pointer without a generation is looked up by its
+                 * address. */
+                IronLIR_ValueId kv = instr->call.args[0];
+                Iron_Type *kt = emit_get_value_type(fn, kv);
+                if (kt && kt->kind == IRON_TYPE_NULLABLE) kt = kt->nullable.inner;
+                /* The slot of a captured heap or arena binding stands for
+                 * its entry of the environment, the handle. */
+                Iron_CaptureEntry *cap = NULL;
+                ptrdiff_t kci = ctx->capture_alias_map ? hmgeti(ctx->capture_alias_map, kv) : -1;
+                if (kci >= 0 && ctx->current_captures[ctx->capture_alias_map[kci].value].is_heap_handle)
+                    cap = &ctx->current_captures[ctx->capture_alias_map[kci].value];
+                bool fat = cap || emit_val_is_any_fat_ptr(fn, kv) ||
+                           (kt && kt->kind == IRON_TYPE_PTR && !kt->ptr.is_unchecked);
+                emit_indent(sb, ind);
+                if (!(ctx->phi_hoisted && hmgeti(ctx->phi_hoisted, instr->id) >= 0))
+                    iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
+                iron_strbuf_appendf(sb, "%s = (%s)%s(", emit_vname(instr->id),
+                                    emit_type_to_c(instr->type, ctx),
+                                    fat ? "iron_arena_keep" : "iron_arena_keep_slow");
+                if (cap) iron_strbuf_appendf(sb, "%s_e->%s", cap->is_mutable ? "*" : "",
+                                             cap_c_name(cap->name, ctx));
+                else emit_expr_to_buf(sb, kv, fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ");\n");
+                break;
+            }
+            if (gname && strcmp(gname, "$arena_unkeep") == 0 && instr->call.arg_count == 1) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_arena_unkeep(");
+                emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ");\n");
                 break;
             }
             if (gname && strcmp(gname, "$view_keep") == 0) {

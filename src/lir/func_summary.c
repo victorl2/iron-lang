@@ -446,6 +446,11 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                     if (callee && (strcmp(callee, "$view_keep") == 0 ||
                                    strcmp(callee, "$view_unkeep") == 0))
                         continue;
+                    /* The keep of the arena a view operand lies in, and
+                     * its end (#3157). */
+                    if (callee && (strcmp(callee, "$arena_keep") == 0 ||
+                                   strcmp(callee, "$arena_unkeep") == 0))
+                        continue;
                     /* As for `$round_guard`, for the guard of a loop over
                      * an array of fixed size or a bounded vector (#2398). */
                     if (callee && (strncmp(callee, "$loop_guard", 11) == 0 ||

@@ -12652,6 +12652,45 @@ else let its place go. The checker's rejection stays: what it says is that
 the place was given another handle while the view was in use, and the
 program the user meant may be the one that reads the new object.
 
+**The compiled code keeps the arena (#3157).** The elements of an array of
+fixed size and of a bounded vector, and the bytes of a short `String`, lie
+in the cell of the value they are a field of. A view of them is a pointer
+and a length without a generation, so when the value is in an arena and the
+callee resets it, no check stopped the read: `show(d.three, a)` printed the
+bytes of the next value. A value given where the parameter is no view is
+copied, and a receiver or a `var` argument pins its generation
+(`iron_gen_pin`), which stops the program at the reset. A stop would end
+right programs here, those that reset the arena after the last read of the
+view, so the memory is kept instead.
+
+- `view_handle_keep` looks for a `shared` handle first. Where there is none
+  on the way, `view_source_cell` looks for the nearest `heap` or arena
+  binding or `*T` pointer, up to an element of a growable list, whose buffer
+  is in no arena. The keep is `$arena_keep(handle)`, which gives a token,
+  and `$arena_unkeep(token)`; it carries a `view_handle` number, ends where
+  the keep of a handle ends and is pruned by the same pass. A captured
+  binding is typed as its value, so the keep is given its slot, which the
+  emitter reads as the entry of the environment (the handle).
+- What a pointer points into is known at run time only: `iron_arena_keep`
+  tests the arena bit of the generation and returns at once for any other
+  storage. A pointer that is `unchecked` has no generation and is looked up
+  by its address.
+- The memory of an arena is a block (`Iron_ArenaBlock`). A reset or a
+  restore that finds the block in use kept goes on in another one, at the
+  offset it would have had (`arena_blocks_rewind`): `used()` and
+  `capacity()` do not change. After a restore the older block stays in
+  `blocks` as long as it holds cells below the save point. A block nothing
+  keeps waits in `idle` and is used again, so a program that resets under a
+  view in a loop has two blocks. The end of the arena frees what is not
+  kept; the rest goes with its last keep. Where nothing is kept a reset
+  costs one more load, and an allocation nothing but a second look at the
+  base in a synchronized arena.
+
+A lent `nocopy` value, a receiver and a `var` argument in an arena stop at
+the reset as before. `arena_view_keep_matrix.py` holds the keep: how the
+value is reached, what the view is of, what the arena does and the
+operation, under valgrind; `test_arena_rt` holds the blocks.
+
 **Tests.** `tests/compile_fail/borrow/view_read_by_handle_repointed_*.iron`
 (39 programs, in `borrow_view_read_memcheck.sh` with the others: each is
 E0377 and nothing else in the three modes; without the hint each builds,
