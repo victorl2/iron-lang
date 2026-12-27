@@ -16,12 +16,13 @@
 
 Usage: borrow_witness_runs.py <iron> <ironc>
 """
-import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+
+import diag_json
 
 B2 = """//iron:borrow
 pub func {name}(done: Bool) {{
@@ -77,7 +78,7 @@ def run(cmd, cwd, env=None):
     p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=900,
                        env=dict(os.environ, **env) if env else None)
     try:
-        return json.loads(p.stdout), p
+        return diag_json.parse(p.stdout), p
     except ValueError:
         return None, p
 

@@ -24,13 +24,14 @@ Usage: borrow_fix_behaviour.py IRONC TESTS_DIR
 Prints the counts and `borrow_fix_behaviour OK`.
 """
 import collections
-import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+
+import diag_json
 from concurrent.futures import ThreadPoolExecutor
 
 LABELS = ("keeps-behaviour", "changes-effect-order", "vouch")
@@ -48,23 +49,16 @@ VALGRIND = shutil.which("valgrind")
 def check(ironc, path, cwd):
     p = subprocess.run([ironc, "check", "--format=json", path], cwd=cwd,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
-    return json.loads(p.stdout.decode())
+    return diag_json.parse(p.stdout.decode())
+
+
+def borrow_fixes(d):
+    """Those the borrow checker verified."""
+    return diag_json.fixes(d) if d.get("rule") else []
 
 
 def apply(text, edits):
-    data = text.encode()
-    starts = [0]
-    for i, b in enumerate(data):
-        if b == 10:
-            starts.append(i + 1)
-    starts.append(len(data))
-
-    def off(line, col):
-        return starts[line - 1] + col - 1
-    for e in sorted(edits, key=lambda e: (e["line"], e["col"]), reverse=True):
-        a, b = off(e["line"], e["col"]), off(e["end_line"], e["end_col"])
-        data = data[:a] + e["new_text"].encode() + data[b:]
-    return data.decode()
+    return diag_json.apply(text.encode(), edits).decode()
 
 
 def run(ironc, text, work, name, memcheck=False):
@@ -108,7 +102,7 @@ def one(args):
     failures = []
     before = None
     for d in report["diagnostics"]:
-        for fix in d.get("fixes", []):
+        for fix in borrow_fixes(d):
             label = fix.get("behaviour")
             labels[label] += 1
             if label not in LABELS:
