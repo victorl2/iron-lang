@@ -104,10 +104,10 @@ pin of a call (I7). It ends:
   `emit_bvec_method`. The generations of the elements of the vectors kept
   in those slots end too.
 - where the vector is written and the vector now there is too short for
-  the slot: `IRON_BVEC_WRITTEN(&target, sizeof target)` follows every
+  the slot: `IRON_PLACE_WRITTEN(&target, sizeof target)` follows every
   `STORE`, `SET_FIELD`, `SET_INDEX` and `PTR_STORE` of a value whose bytes
-  may include a bounded vector (`iron_lir_store_replaces_bounded`,
-  `iron_type_stores_bounded`: the vector itself, an object, a tuple, an
+  may include a bounded vector (`iron_lir_store_replaces_emptied`,
+  `iron_type_stores_emptied`: the vector itself, an object, a tuple, an
   optional or a fixed array that keeps one, an enum one of whose
   payloads does, an interface value, a type that is not known or not
   looked into: a type parameter, a field of that type), and `remove`, `insert`,
@@ -180,6 +180,46 @@ element, which is not C when the element is an object (`no member named
 
 Tests: `tests/integration/bounded_ptr_matrix.py`
 (`test_bounded_ptr_matrix`).
+
+**The value of a narrowed place (#2995).** A place of type `T?` that a null
+check narrowed, and a place of interface type that an `is` test narrowed,
+outlive the value in them. With the generation of the place, a kept
+pointer (`val p: *Holder = b.opt`, `val q: *El = self.shape.e`, the result
+of a call given one, a pointer kept in an object) read the bytes of no
+value after `b.opt = null`, and the bytes of another implementor, or a
+freed block, after `self.shape = Other()`. `emit_narrowed_value_gen`
+(emit_c.c) gives the pointer a generation of the table:
+
+- an optional: `iron_opt_value_gen(address of its flag, generation of the
+  place)`. Live while the storage is and the place has held a value all
+  along: an entry like the one of an element of a bounded vector, with the
+  flag where that one has the length. It ends after a write that leaves
+  the flag clear (`IRON_PLACE_WRITTEN`, which now follows every store of a
+  value whose bytes may include an optional as well; `take()` is such a
+  store), and with the slot of a bounded vector the place lies in
+  (`IRON_BVEC_ELEMS_LEFT`). Another value assigned leaves it, and the
+  pointer reads that value.
+- an interface value: the payload generation of the place (#2105, below),
+  which ends when the place is assigned, whatever the new value is.
+
+The generation of the place is kept where it is right: a slot that is
+written once; the binding of a match arm and the variable of a `for`
+loop, which keep the value; a place in an element of a growable list,
+whose address is lent to one call; a pointer made for a call whose callee
+keeps none (`addr_of.for_call_arg`). For an optional the last needs a
+callee that also leaves nothing null (`addr_of.value_stays`, from the
+summary bits `ends_payload`, `may_free` and `may_spawn`): a call pins the
+optional of a receiver and of a `var` argument (#2336) and not that of a
+pointer argument, so `peek(self.opt)` whose callee sets the field to null
+and then reads its parameter stops at the read. A pointer into a narrowed
+local `var` made for a call has the generation of that call, as before.
+
+A store to a local slot no address is taken in is followed by no look at
+the table (`alloca.never_addressed`, `emit_mark_addressed_slots`).
+
+The checker does not report the read (#3015 has the same for a bounded
+vector). Tests: `tests/integration/narrowed_ptr_matrix.py`
+(`test_narrowed_ptr_matrix`).
 
 **The payload of an interface value (#2105).** A place of interface type
 outlives the value in it: after `sh = Square(..)` the bytes that were a

@@ -1103,7 +1103,7 @@ bool iron_lir_addr_made_for_call(const IronLIR_Instr *addr, const IronLIR_Instr 
     return true;
 }
 
-bool iron_lir_store_replaces_bounded(IronLIR_Func *fn, IronLIR_Instr *in) {
+bool iron_lir_store_replaces_emptied(IronLIR_Func *fn, IronLIR_Instr *in) {
     IronLIR_ValueId value;
     if (in->kind == IRON_LIR_STORE) value = in->store.value;
     else if (in->kind == IRON_LIR_SET_FIELD) value = in->field.value;
@@ -1112,7 +1112,16 @@ bool iron_lir_store_replaces_bounded(IronLIR_Func *fn, IronLIR_Instr *in) {
     else return false;
     bool known = false;
     Iron_Type *vt = replaced_value_type(fn, value, &known);
-    return !known || !vt || iron_type_stores_bounded(vt);
+    /* A value that becomes an optional in the write (`self.last = i` for a
+     * field of type `Int?`) leaves the place with a value. */
+    IronLIR_Instr *d = value != IRON_LIR_VALUE_INVALID && value < (IronLIR_ValueId)arrlen(fn->value_table)
+                       ? fn->value_table[value] : NULL;
+    if (known && vt && vt->kind == IRON_TYPE_NULLABLE && d && d->kind == IRON_LIR_CAST) {
+        Iron_Type *from = replaced_value_type(fn, d->cast.value, &known);
+        if (known && from && from->kind != IRON_TYPE_NULLABLE && from->kind != IRON_TYPE_NULL) vt = from;
+        known = true;
+    }
+    return !known || !vt || iron_type_stores_emptied(vt);
 }
 
 /* ── Optional places a call is given the value of by address (#2336), and
