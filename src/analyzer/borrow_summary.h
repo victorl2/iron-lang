@@ -404,6 +404,19 @@ bool iron_borrow_view_source_in(const struct Iron_Type *given, const struct Iron
  * value itself? `f(l: [String]) -> View[String]` cannot: a String holds
  * no list of Strings. `f(l: [String]) -> Bytes` can (`l[0].bytes()`). */
 bool iron_borrow_part_yields(const struct Iron_Type *given, const struct Iron_Type *view);
+
+/* Is the list or the array at path[0..depth) of a place whose root has the
+ * type `root` known to be none that a view of elements of type `elem` is a
+ * view of? `element` is the step of an element in `path`. False when the types
+ * do not say (borrow_structural.c, #2906). */
+bool iron_borrow_other_elements(const struct Iron_Type *root, const char *const *path, int depth,
+                                const char *element, const struct Iron_Type *elem);
+/* May what is at path[0..depth) of such a place be that list, or have it
+ * somewhere under it? True when the types do not say. */
+bool iron_borrow_may_hold_elements(const struct Iron_Type *root, const char *const *path, int depth,
+                                   const char *element, const struct Iron_Type *elem);
+/* Two types of elements that no list has both of. */
+bool iron_borrow_elements_differ(const struct Iron_Type *a, const struct Iron_Type *b);
 /* The signature of `method` in the interface `t`; NULL when `t` is no
  * interface or declares no such method. */
 const Iron_Node *iron_borrow_interface_signature(const struct Iron_Type *t, const char *method);

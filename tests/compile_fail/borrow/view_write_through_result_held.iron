@@ -1,0 +1,23 @@
+-- B3 (#2906): the view that is held was taken through a returned view, and the write names
+-- the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i)] }
+}
+object Top {
+    var rows: [Row]
+    init() { self.rows = [Row(1)] }
+}
+func rows_mut(var p: [Top]) -> ViewMut[Row] { return p[0].rows.view_mut() }
+func main() {
+    var l = [Top()]
+    var m = rows_mut(l)
+    val b = m[0].kids[0].label.bytes()
+    l[0].rows[0].kids[0].label = name(7)
+    println("{b[0]}")
+}

@@ -15962,11 +15962,10 @@ three probing passes, had eight causes (a ninth, #2898, is below them):
    rows_of(g)`, `uses(r)`: `clash_under_part` in `clash_hold`), for an
    argument with no one name and a function given beside the view
    (`hold_under_view`), and for the view parameter of a lambda
-   (`view_holds_of`). A change through such a view, and a loop or an
-   element lent through it, keep the place `place_of` gives: a
-   replacement named at a place around the real one ends what is held
-   under it, and a String or a list read out of the element by value is
-   a copy.
+   (`view_holds_of`). A loop or an element lent through it keeps the
+   place `place_of` gives: a String or a list read out of the element by
+   value is a copy. A change through such a view has a place of its own
+   (#2906, below).
 2. **A place under a view parameter, when the view given is of an array
    stored where it sits.** A view that a lambda or a callee takes of a
    part of an element of its view parameter (`val b = q[0].bytes()`) has a
@@ -16166,15 +16165,83 @@ again after it).
 
 Still accepted with the checker on: a view given as an argument, read
 after a callee pointed the shared handle it was taken through elsewhere
-(#2674), and a write
-through a writable view that a function returned, one field into an
-element (`m[0].label = ...` with `m` out of `kids_mut(g)`, #2906: the
-change is named at an element of `g`, one level above where it is).
+(#2674).
 
 A default build accepts every one of these where the view is of a local
 or of a parameter, as it accepts every program that only the hold of a
 view rejects; where it is of a global, of a part of one or of a local a
 closure captured, the report is an error of every build (#2840, below).
+
+### A write through a writable view that a function returned (#2906)
+
+`func kids_mut(var p: [Row]) -> ViewMut[Kid] { return
+p[0].kids.view_mut() }` returns a view of a list in an element of what it
+is given. `kids_mut(g)[0].label = ...` was named `g[..].label`: the
+element of a returned view is named as an element of what the function was
+given, and the real place is `g[..].kids[..].label`. A replacement at a
+place around the real one would end what is held under it, and that is why
+the whole element (`m[0] = Kid(7)`) was reported. One field into the
+element the name is not around the place but beside it, so a view of
+`g[0].kids[0].label` that was read after the write was accepted, on every
+build and with the checker on, and read freed memory.
+
+A `Place` and an `Effect` now say where the path is not known
+(`PartPath`): the steps before `from` are known, then come steps nobody
+knows, or none, then the steps from `past` on. `place_of` sets it for an
+element of a view a call returned; it goes with the place through
+`effects_of`, through the clash of a callee and into the stub of a library
+(`~F~P` after the place in `//iron:clashes`). Four things follow.
+
+- **A change is compared with every place it may be at.** `part_place`
+  gives, for the path a hold is on, each place the change can stand for:
+  the known steps, a stretch of the path of the hold, then the last
+  steps. The change ends the hold when one of them does (`view_hit`,
+  `effect_hits`, `part_hit`).
+- **The type of the elements narrows it.** The returned view has elements
+  of a type, and a stretch that ends at a list of another type is not
+  where the view is (`PartPath.elem`, `iron_borrow_other_elements`): a
+  write of `label` through a `ViewMut[Kid]` is no change of
+  `g[0].toys[0].label` when `toys` is a `[Toy]`. Two lists of one element
+  type in the same value cannot be told apart, so a view of a part of the
+  other one is ended too. What is held itself is asked as well: a loop
+  over `g[0].toys` is not changed by a write through a `ViewMut[Kid]`,
+  since no value of a `[Toy]` holds a `[Kid]`
+  (`iron_borrow_may_hold_elements`; an interface value is asked by its
+  implementors, `iron_type_may_hold_list_of`). A stub does not state the type, and there every
+  list counts.
+- **The view check of one function does the same** (`ThroughSource` in
+  `view_check.c`): with `m = kids_mut(l)` and `b =
+  l[0].kids[0].label.bytes()` in one function, `m[0].label = ...` is
+  `E0370` on every build. It asked whether the written place and the
+  place of `b` were one place, and they never were. Where `b` came out of
+  a call as well (`text_of(l[0].kids)`), it is of anything under that
+  argument, and the write ends it when the list of `m` can lie there.
+  And a view that is taken through a returned view (`k =
+  m[0].kids.view_mut()` with `m = rows_mut(l)`) has the unknown steps in
+  the middle of its own place: `Fact.gap` says where. It was read as a view
+  under `l[..].kids`, so a write through `k`, or one that names `l` while
+  a view of `m[0].kids[0].label` is held, ended nothing in a default build
+  (`gap_hits`).
+- **A `var` view parameter may be given a view of a part of itself**
+  (`func down(var m: ViewMut[Node]) { m = m[0].subs.view_mut() }`). The
+  pair of the parameter with itself (`OutPair`) said only that the
+  function keeps what the variable held, so after `down(v)` the caller
+  took `v` for the view it was. The pair now has the mark of a part, and a
+  callee whose body is not read is taken to do it when the type of the
+  elements allows it.
+
+The message names what is known: "it replaces something under `g`".
+
+`test_view_part_write_matrix` (`tests/integration/view_part_write_matrix.py`)
+holds the shapes: what is written and held (6) by where the list lies (6)
+by how the writable view is reached (7) by who writes (6), each as a break
+and as near misses (another list, another field, a field of the same name
+in a list of another type). The ctest checks 582 programs and runs 150 of
+them without the rule under valgrind: a break reads freed memory, a near
+miss runs clean; 19 programs of one function with two views on the way are held
+to the default build. Fixtures: `compile_fail/borrow/view_write_through_result*`
+(17), `borrow_accept/view_write_near_misses` and seven cases of
+`stub_clashes/cases.py`.
 
 ### A view a callee reaches without being given it (#2840)
 

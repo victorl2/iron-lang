@@ -3962,6 +3962,20 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 6
         PASS_REGULAR_EXPRESSION "view_part_matrix (OK|SKIPPED)")
 
+    # The matrix of #2906: a write through a writable view that a function
+    # returned (`kids_mut(g)[0].label = ...`) under a view, or a loop, over
+    # what an element of it owns, by where the list lies, how the view is
+    # reached and who writes. A break is E0377 (E0370 where one function takes
+    # both views) and reads freed memory without the rule; a near miss is
+    # accepted and runs clean.
+    add_test(NAME test_view_part_write_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/view_part_write_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_view_part_write_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "view_part_write_matrix (OK|SKIPPED)")
+
     # The matrix of #2653: a part of a `for` variable behind a list of the
     # element (`x.items[0]`), matched on or given to a function while a
     # shared handle replaces it, in a loop over a view, a slice, an array and

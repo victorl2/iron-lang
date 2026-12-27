@@ -1091,7 +1091,10 @@ that is given, a slice of it and a view of the whole list stay good. A
 view that a function returned when it was given the list, or a view of it,
 may be a view of a part of any element (`first_tags(rows)`), so it ends
 with a write through a `ViewMut` of that list, a statement or a call, as
-it ends when the write names the list. Take
+it ends when the write names the list. A `ViewMut` that a function returned
+may likewise be of a list anywhere under what the function was given
+(`kids_mut(rows)`): a write through it ends a view of a part of any list
+there that has elements of the type of the view. Take
 the view of the part again after the call, or give the read-only form
 (`m.as_view()`, or a function that declares a `View` parameter, which is
 lent that form) when the function only reads.

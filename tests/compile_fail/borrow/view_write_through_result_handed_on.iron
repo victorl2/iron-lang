@@ -1,0 +1,26 @@
+-- B3 (#2906): the function that writes is a second one, and the view went through a function
+-- that returns the view it is given.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    var nums: [Int]
+    init(i: Int) {
+        self.label = name(i)
+        self.nums = [i, 2, 3]
+    }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i)] }
+}
+var g: [Row] = [Row(1), Row(2)]
+func kids_mut(var p: [Row]) -> ViewMut[Kid] { return p[0].kids.view_mut() }
+func same(m: ViewMut[Kid]) -> ViewMut[Kid] { return m.slice(0, 1) }
+func put(m: ViewMut[Kid]) { m[0].label = name(77) }
+func uses(m: ViewMut[Kid]) {
+    val b = g[0].kids[0].label.bytes()
+    put(m)
+    println("{b[0]}")
+}
+//iron:borrow
+func main() { uses(same(kids_mut(g))) }

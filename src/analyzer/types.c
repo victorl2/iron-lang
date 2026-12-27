@@ -935,6 +935,99 @@ static const Iron_ObjectDecl *object_decl_named(const Iron_Program *p, int n, co
     return NULL;
 }
 
+static bool may_hold_list(const Iron_Type *t, const Iron_Type *elem, Iron_TypeSeen *seen);
+
+static bool impl_may_hold_list(const Iron_InterfaceDecl *iface, const Iron_Type *elem,
+                               Iron_TypeSeen *seen) {
+    const Iron_Program *p = g_impl_program;
+    if (!p || !iface || !iface->name) return true;
+    int n = p->decl_count + p->prelude_decl_count;
+    for (int i = 0; i < n; i++) {
+        const Iron_Node *d = p->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+        if (!object_names_iface(od, iface->name)) continue;
+        if (od->is_patch) od = object_decl_named(p, n, od->target_type_name ? od->target_type_name
+                                                                            : od->name);
+        if (!od) return true;
+        Iron_Type probe;
+        memset(&probe, 0, sizeof(probe));
+        probe.kind = IRON_TYPE_OBJECT;
+        probe.object.decl = (Iron_ObjectDecl *)od;
+        if (may_hold_list(&probe, elem, seen)) return true;
+    }
+    return false;
+}
+
+/* What was met before said no, or is still being asked. */
+static bool may_hold_list(const Iron_Type *t, const Iron_Type *elem, Iron_TypeSeen *seen) {
+    if (!t) return true;
+    bool numbers = iron_type_is_numeric(elem);
+    switch ((int)t->kind) {
+        case IRON_TYPE_BOOL: case IRON_TYPE_VOID: case IRON_TYPE_NULL: case IRON_TYPE_SIMD:
+        case IRON_TYPE_ERROR:
+            return false;
+        case IRON_TYPE_STRING:
+            return elem->kind == IRON_TYPE_UINT8;
+        case IRON_TYPE_NULLABLE:
+            return may_hold_list(t->nullable.inner, elem, seen);
+        case IRON_TYPE_VIEW:
+            return iron_type_equals(t->view.elem, elem) || may_hold_list(t->view.elem, elem, seen);
+        case IRON_TYPE_ARRAY:
+            return iron_type_equals(t->array.elem, elem) || may_hold_list(t->array.elem, elem, seen);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (may_hold_list(t->tuple.elem_types[i], elem, seen)) return true;
+            return false;
+        case IRON_TYPE_ENUM: {
+            const Iron_EnumDecl *ed = t->enu.decl;
+            if (!ed) return true;
+            if (!ed->has_payloads) return false;
+            if (!t->enu.variant_payload_types || iron_type_enum_has_boxed_payload(t)) return true;
+            for (int i = 0; i < ed->variant_count; i++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
+                const Iron_Type **pts = (const Iron_Type **)t->enu.variant_payload_types[i];
+                if (ev && ev->payload_count > 0 && !pts) return true;
+                for (int k = 0; ev && k < ev->payload_count; k++)
+                    if (may_hold_list(pts[k], elem, seen)) return true;
+            }
+            return false;
+        }
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            /* (The numbers of an object that is not copied may be a buffer,
+             * #2344: one of numbers.) */
+            if (!od || t->object.elem || t->object.elem2 || od->generic_param_count > 0 ||
+                (od->is_nocopy && numbers))
+                return true;
+            if (!iron_seen_enter(seen, od)) return false;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                if (!f || f->kind != IRON_NODE_FIELD ||
+                    may_hold_list(f->resolved_type ? f->resolved_type : f->field_type_cached, elem,
+                                  seen))
+                    return true;
+            }
+            return false;
+        }
+        case IRON_TYPE_INTERFACE:
+            if (!t->interface.decl) return true;
+            if (!iron_seen_enter(seen, t->interface.decl)) return false;
+            return impl_may_hold_list(t->interface.decl, elem, seen);
+        default:
+            return !iron_type_is_numeric(t);
+    }
+}
+
+bool iron_type_may_hold_list_of(const Iron_Type *t, const Iron_Type *elem) {
+    if (!t || !elem || elem->kind == IRON_TYPE_GENERIC_PARAM) return true;
+    Iron_TypeSeen seen;
+    iron_seen_init(&seen);
+    bool may = may_hold_list(t, elem, &seen);
+    iron_seen_free(&seen);
+    return may;
+}
+
 /* The first declared implementor of `iface` (an `impl` on the object or
  * on a patch of it, in this program or a module it imports) that is or
  * holds a nocopy part; NULL when none does. */

@@ -443,6 +443,12 @@ bool iron_type_list_in_columns(const Iron_Type *t);
  * analyzer sets it before resolving, and to NULL when the analysis's arena
  * is freed). Setting it forgets every answer given for the program before. */
 void iron_type_set_program(const void *program);   /* an Iron_Program */
+/* May a value of type `t` be a list, an array or a String that a view of
+ * elements of type `elem` is a view of, or have one somewhere in it? An
+ * interface value is asked by its implementors. True when it is not known: a
+ * type parameter, an instance of a generic object, a handle, a map, a
+ * function value, a pointer. */
+bool iron_type_may_hold_list_of(const Iron_Type *t, const Iron_Type *elem);
 /* The implementor that makes interface type `iface` nocopy, or NULL. */
 const struct Iron_ObjectDecl *iron_type_iface_nocopy_impl(const Iron_Type *iface);
 /* The same, counting an implementor that keeps the part in a list, a map
