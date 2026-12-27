@@ -963,6 +963,9 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  @_move(self, i + 1, i, self->count - 1 - i);\n"
         "  @_write(self, i, v);\n}\n"
         "void @_reverse(@ *self) {\n"
+        /* (The columns stay where they are, and the row a call was given
+         * reads another element: the pin is by `items` in both layouts.) */
+        "  if (self->soa) IRON_LIST_ROW_CHECK(self->items, self->count, true);\n"
         "  if (!self->soa) IRON_LIST_REVERSING(self->items, self->count, sizeof($));\n");
     /* Each column is reversed where it is: what is held in one follows
      * its value there (#2020). */
