@@ -11,6 +11,7 @@
  */
 
 #include "iron_runtime.h"
+#include "runtime/iron_sched.h"
 
 #include <stdlib.h>
 #include <limits.h>
@@ -51,6 +52,8 @@ uint64_t Iron_monotonic_now_ms(void) {
 }
 #else
 uint64_t Iron_monotonic_now_ms(void) {
+    uint64_t ns;
+    if (iron_sched_clock(false, &ns)) return ns / 1000000u;
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
@@ -190,8 +193,10 @@ bool iron_runtime_tasks_running(void) {
     if (atomic_load(&s_tasks_other) == 0 && atomic_load(&s_tasks_pool_jobs) != 0) {
         IRON_MUTEX_LOCK(s_exit_lock);
         atomic_store(&s_exit_waiting, true);
-        while (atomic_load(&s_tasks_pool_jobs) != 0 && atomic_load(&s_tasks_other) == 0)
+        while (atomic_load(&s_tasks_pool_jobs) != 0 && atomic_load(&s_tasks_other) == 0) {
+            iron_sched_why("the jobs of a pool that is a global", NULL);
             IRON_COND_WAIT(s_exit_cond, s_exit_lock);
+        }
         atomic_store(&s_exit_waiting, false);
         IRON_MUTEX_UNLOCK(s_exit_lock);
     }
@@ -251,6 +256,7 @@ static void *pool_worker(void *arg) {
 
         /* Wait until there is work or the pool is shutting down */
         while (pool->queue_count == 0 && !pool->shutdown) {
+            iron_sched_why("work", NULL);
             IRON_COND_WAIT(pool->work_ready, pool->lock);
         }
 
@@ -483,6 +489,7 @@ void Iron_pool_group_wait(Iron_Pool *pool, Iron_PoolGroup *group) {
         }
         if (k < 0) {
             /* every remaining item is running on a worker */
+            iron_sched_why("the other turns of a parallel for", NULL);
             IRON_COND_WAIT(pool->work_done, pool->lock);
             continue;
         }
@@ -506,6 +513,7 @@ void Iron_pool_barrier(Iron_Pool *pool) {
     if (!pool) return;
     IRON_MUTEX_LOCK(pool->lock);
     while (pool->pending > 0) {
+        iron_sched_why("the jobs of the pool", pool->name);
         IRON_COND_WAIT(pool->work_done, pool->lock);
     }
     IRON_MUTEX_UNLOCK(pool->lock);
@@ -633,6 +641,7 @@ static void *pool_worker_elastic(void *arg) {
         bool expired = false;
         while (pool->queue_count == 0 && !pool->shutdown) {
             pool->idle_threads++;
+            iron_sched_why("work", NULL);
             int rc = iron_cond_timedwait_ms(&pool->work_ready,
                                             &pool->lock,
                                             pool->idle_timeout_ms);
@@ -1004,6 +1013,7 @@ void Iron_handle_wait(Iron_Handle *handle) {
 
     IRON_MUTEX_LOCK(handle->lock);
     while (!handle->done) {
+        iron_sched_why("a task it awaits", NULL);
         IRON_COND_WAIT(handle->cond, handle->lock);
     }
     IRON_MUTEX_UNLOCK(handle->lock);
@@ -1143,6 +1153,7 @@ void Iron_channel_send(Iron_Channel *ch, void *item) {
     if (!ch) channel_gone("send");
     IRON_MUTEX_LOCK(ch->lock);
     while (ch->count == ch->capacity) {
+        iron_sched_why("room in a full channel (send)", NULL);
         IRON_COND_WAIT(ch->not_full, ch->lock);
     }
     ch->ring[ch->tail] = item;
@@ -1156,6 +1167,7 @@ void *Iron_channel_recv(Iron_Channel *ch) {
     if (!ch) channel_gone("recv");
     IRON_MUTEX_LOCK(ch->lock);
     while (ch->count == 0) {
+        iron_sched_why("an item in an empty channel (recv)", NULL);
         IRON_COND_WAIT(ch->not_empty, ch->lock);
     }
     void *item   = ch->ring[ch->head];
@@ -1314,6 +1326,8 @@ void iron_threads_init(void) {
     int cpu_count = (int)sysconf(_SC_NPROCESSORS_ONLN);
 #endif
     int thread_count = (cpu_count > 1) ? (cpu_count - 1) : 1;
+    /* The same schedule on a machine with another number of processors. */
+    if (iron_sched_on) thread_count = 4;
     /* IRON_WORKERS sizes the pool that runs spawn statements and parallel
      * loops (#547): a program whose tasks block (sockets, databases) wants
      * more workers than cores, a container wants fewer than the host has. */
@@ -1395,25 +1409,30 @@ void Iron_atomicnative_free(int64_t h) {
 }
 
 int64_t Iron_atomicnative_load(int64_t h) {
+    iron_sched_point();
     if (!h) return 0;
     return __atomic_load_n((int64_t *)(intptr_t)h, __ATOMIC_SEQ_CST);
 }
 
 void Iron_atomicnative_store(int64_t h, int64_t v) {
+    iron_sched_point();
     if (h) __atomic_store_n((int64_t *)(intptr_t)h, v, __ATOMIC_SEQ_CST);
 }
 
 int64_t Iron_atomicnative_add(int64_t h, int64_t d) {
+    iron_sched_point();
     if (!h) return 0;
     return __atomic_add_fetch((int64_t *)(intptr_t)h, d, __ATOMIC_SEQ_CST);
 }
 
 int64_t Iron_atomicnative_swap(int64_t h, int64_t v) {
+    iron_sched_point();
     if (!h) return 0;
     return __atomic_exchange_n((int64_t *)(intptr_t)h, v, __ATOMIC_SEQ_CST);
 }
 
 bool Iron_atomicnative_cas(int64_t h, int64_t expected, int64_t desired) {
+    iron_sched_point();
     if (!h) return false;
     return __atomic_compare_exchange_n((int64_t *)(intptr_t)h, &expected, desired, false,
                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
