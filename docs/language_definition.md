@@ -13555,6 +13555,85 @@ program that imports `compress`, on Linux, macOS and Windows. The module
 is not available for the web target: `import compress` is an error there.
 <!-- /unreleased -->
 
+<!-- unreleased -->
+### 9.16 `binary` (import)
+
+`import binary` gives `Binary`, which reads the numbers of a binary record
+and writes them: a file of fixed-size records, a message of an exchange
+feed, a journal. It does no file I/O: the bytes come from wherever the
+program has them.
+
+| Function | |
+|---|---|
+| `Binary.read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]` | the 4 bytes at `offset` as a signed integer (two's complement) |
+| `Binary.read_u32_le(bytes: Bytes, offset: Int) -> Result[UInt32, BinaryError]` | the same as an unsigned integer |
+| `Binary.read_f64_le(bytes: Bytes, offset: Int) -> Result[Float, BinaryError]` | the 8 bytes at `offset` as a float |
+| `Binary.write_f64_le(var out: StringBuilder, value: Float)` | appends the 8 bytes of `value` |
+
+A name says the type (`i` signed, `u` unsigned, `f` float), its width in
+bits and the order of the bytes: `le` is little-endian, the least
+significant byte first.
+
+**Offsets.** An offset is an ordinary `Int`, counted from 0 in the bytes
+the call is given, and need not be a multiple of the width. `bytes` is a
+view (section 2.3.1): a `String`, a `[UInt8]` or a slice of either is lent
+to the call, nothing is copied, and the reader keeps nothing.
+
+**A record that is too short is an error.** Both ends are checked before a
+byte is read, and no missing byte is taken for a zero (for a scan that
+wants the padding there is `load_u64_le_or`):
+
+- `BinaryError.Truncated(offset, required, remaining)`: the number takes
+  `required` bytes and only `remaining` are left at `offset`, 0 at the end
+  of the bytes and past it;
+- `BinaryError.NegativeOffset(offset, required)`: the offset is below 0.
+
+**Bits are kept.** A float is read and written bit for bit: the sign of a
+zero and the payload of a NaN survive, and writing what was read gives
+the same bytes. A write cannot fail. Padding is written by the program,
+with `push_byte` or `push_bytes`.
+
+```iron
+import binary
+
+object Trade {
+    val number: UInt32
+    val price: Float
+}
+
+func read_trade(record: Bytes) -> Result[Trade, BinaryError] {
+    val number = try Binary.read_u32_le(record, 0)
+    -- Bytes 4 to 7 are padding.
+    val price = try Binary.read_f64_le(record, 8)
+    return Result.Ok(Trade(number, price))
+}
+
+func main() {
+    var out = StringBuilder()
+    out.push_bytes("\x2A\0\0\0\0\0\0\0".bytes())
+    Binary.write_f64_le(out, 5437.25)
+    val record = out.finish()
+    for size in [16, 11] {
+        match read_trade(record.bytes().slice(0, size)) {
+            Result.Ok(t) -> println("trade {t.number} at {t.price}")
+            Result.Err(e) -> {
+                match e {
+                    BinaryError.Truncated(at, required, remaining) ->
+                        println("byte {at}: {required} bytes needed, {remaining} left")
+                    BinaryError.NegativeOffset(at, _) -> println("no byte {at}")
+                }
+            }
+        }
+    }
+}
+```
+
+```output
+trade 42 at 5437.25
+byte 8: 8 bytes needed, 3 left
+```
+<!-- /unreleased -->
+
 ---
 
 ## 10. Programs, projects and the command line
