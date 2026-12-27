@@ -1,0 +1,22 @@
+-- #2999: the element of the array is the receiver of a method that changes
+-- it, so its address is made after the index has run.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Cell {
+    var s: String
+    init(i: Int) { self.s = name(i) }
+    func bump() { self.s = name(99) }
+}
+object Holder {
+    var cells: [Cell; 2]
+    init(i: Int) { self.cells = [Cell(i), Cell(i)] }
+}
+func grl(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    var m = ys.view_mut()
+    m[1].cells[grl(ys)].bump()
+    println(ys[1].cells[1].s)
+}
