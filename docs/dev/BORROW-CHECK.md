@@ -17142,7 +17142,8 @@ function value cannot (above), and gets the same pin:
 instruction that may change a place that is not the function's own, when
 `view_pin_params_overlap()` says two of its parameters may be one place. One
 of the two is a parameter the function changes its caller's place through (a
-`var` parameter, a receiver of a method that is not `readonly`, a handle),
+`var` parameter, a receiver of a method that is not `readonly`, a handle,
+a writable view, whose elements it may give other values),
 and by their types the place of one may be, hold or lie in that of the other
 (`view_pin_type_has`: fields, elements, optionals, handles, type arguments;
 an enum with payloads and an interface value may hold anything). A view
@@ -17159,7 +17160,8 @@ A stop is exact, as for any pin: it is made where what the view reads is
 freed, moves or leaves its place, so two places that differ never stop.
 
 `tests/integration/view_param_pins/matrix.py`: 24 changes by seven routes by
-whether the two are one place, 336 programs, each under valgrind.
+whether the two are one place, and two pairs of views of which one is
+writable, 340 programs, each under valgrind.
 
 ### A change under a pointer to an element reached through a view (#2821)
 

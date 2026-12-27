@@ -11363,8 +11363,11 @@ static bool view_pin_params_overlap(IronLIR_Func *fn) {
         /* What the function may change its caller's places through. */
         bool changes = (fn->param_is_var && fn->param_is_var[i]) ||
                        (seen && (seen->kind == IRON_TYPE_RC ||
+                                 (seen->kind == IRON_TYPE_VIEW && seen->view.is_mut) ||
                                  (seen->kind == IRON_TYPE_PTR && !(i == 0 && fn->is_readonly))));
         const Iron_Type *b = view_pin_place_type(given);
+        /* (A writable view gives its elements other values and grows no list.) */
+        if (b && b->kind == IRON_TYPE_VIEW) b = b->view.elem;
         if (!changes || (b && (iron_type_is_numeric(b) || b->kind == IRON_TYPE_BOOL))) continue;
         for (int k = 0; k < fn->param_count; k++) {
             if (k == i) continue;
@@ -11373,7 +11376,9 @@ static bool view_pin_params_overlap(IronLIR_Func *fn) {
                 /* (The bytes of a String, or numbers of a list: any place
                  * that may hold one.) */
                 const Iron_Type *e = a->view.elem;
-                if (!e || iron_type_is_numeric(e) || view_pin_type_has(b, e, open, 0)) return true;
+                if (!e || !b || iron_type_is_numeric(e) || view_pin_type_has(b, e, open, 0) ||
+                    view_pin_type_has(e, b, open, 0))
+                    return true;
                 continue;
             }
             if (a && (iron_type_is_numeric(a) || a->kind == IRON_TYPE_BOOL)) continue;
