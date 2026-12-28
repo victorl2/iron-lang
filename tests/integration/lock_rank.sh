@@ -52,7 +52,7 @@ runs=0
 for spec in "direct|Mutex|2|Mutex|1" "call|Mutex|2|Mutex|1" "equal|Mutex|1|Mutex|1" \
             "read|RWLock read|5|Mutex|1" "write|RWLock write|5|RWLock read|1" \
             "upgrade|RWLock write|1|RWLock read|1" "unnamed|Mutex|2|Mutex|1" \
-            "lowest|Mutex|2|Mutex|1" "task|Mutex|2|Mutex|1"; do
+            "lowest|Mutex|2|Mutex|1" "task|Mutex|2|Mutex|1" "field|Mutex|2|Mutex|1"; do
     IFS='|' read -r name kind rank held_kind held_rank <<< "${spec}"
     take="$(line_of take "${name}")"; held="$(line_of held "${name}")"
     { echo "iron: ${kind} lock of rank ${rank} taken while this thread holds a lock of rank ${held_rank}"
