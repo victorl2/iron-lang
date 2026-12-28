@@ -704,7 +704,7 @@ int iron_build_web_link(const char *c_file_path, IronBuildOpts opts,
      */
     const char *iron_src_dir = lib_dir ? lib_dir : "src";
 
-#define IRON_WEB_SRC_COUNT 22
+#define IRON_WEB_SRC_COUNT 23
     const char *rel_paths[IRON_WEB_SRC_COUNT] = {
         "util/stb_ds_impl.c",
         "util/arena.c",
@@ -730,6 +730,7 @@ int iron_build_web_link(const char *c_file_path, IronBuildOpts opts,
         "stdlib/iron_hint.c",
         "stdlib/iron_time_web.c",
         "stdlib/iron_json.c",
+        "stdlib/iron_testing.c",   /* a package may import testing for its tests */
     };
     char *abs_paths[IRON_WEB_SRC_COUNT] = {0};
     for (int i = 0; i < IRON_WEB_SRC_COUNT; i++) {
