@@ -39,7 +39,7 @@ tests/integration/v4/regressions/http_failure_causes.iron 1
 tests/integration/v4/regressions/net_close_owns_descriptor.iron 3
 tests/integration/v4/regressions/net_failure_causes.iron 2
 tests/integration/v4/regressions/task_group_answers.iron 6
-tests/integration/v4/regressions/task_group_waits.iron 3
+tests/integration/v4/regressions/task_group_waits.iron 2
 tests/integration/v4/regressions/task_handle_end_once.iron 3
 tests/integration/v4/regressions/task_handle_end_waits.iron 2
 tests/integration/v4/regressions/websocket_close_wakes_receive.iron 1

@@ -16,7 +16,7 @@ func sleeping(g: TaskGroup) -> Task[Bool] {
     val t = spawn("sleep", g) {
         Time.sleep(HOUR)
         -- the next one ends at once as well
-        Time.sleep(HOUR)
+        Time.sleep_ns(HOUR * 1000000)
         return Tasks.cancelled()
     }
     return t.take()
