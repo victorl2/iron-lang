@@ -78,6 +78,11 @@ Areas:
               docs/dev/BORROW-CHECK.md). PF_BORROW_COUNT and PF_BORROW_SEED
               replace COUNT and SEED (the long mode); --reduce shrinks a
               disagreement
+    mutpair   programs and one mutation of each whose required outcome is
+              known (#3342): a `free` before the last use, an inverted
+              guard, `<=` for `<`; each mutant must be refused, stop
+              or fail its test, in the default mode and with the borrow
+              checker off and on (pf_mutpair.py)
 
     prog_fuzz.py AREA IRONC OUTDIR SEED [COUNT] [--valgrind | --helgrind [RTDIR] |
                  --drd [RTDIR] | --asan RTDIR | --tsan RTDIR | --opts] [--runs N]
@@ -983,6 +988,13 @@ SUITE_DEFAULT = ('stmt', 'coll', 'obj', 'closure')
 
 
 def main(argv):
+    if argv[0] == '--gen' and argv[1] == 'mutpair':
+        import pf_mutpair
+        p = pf_mutpair.pair(int(argv[2]))
+        print(f'{p.original()}\n-- expected:\n' + '\n'.join(p.out))
+        print(f'-- {p.rule} {p.shape}, needs ' + ', '.join(
+            f'{m}: {" or ".join(sorted(k))}' for m, k in p.need.items()) + f':\n{p.mutant()}')
+        return 0
     if argv[0] == '--gen':
         src, out = make_program(argv[1], int(argv[2]))
         print(src)
@@ -1044,6 +1056,10 @@ def main(argv):
         i += 1
     area, ironc, outdir, seed = args[0], os.path.abspath(args[1]), args[2], int(args[3])
     count = int(args[4]) if len(args) > 4 else 1
+    if area == 'mutpair':
+        import pf_mutpair
+        return 1 if pf_mutpair.run(ironc, os.path.abspath(outdir), range(seed, seed + count),
+                                   jobs) else 0
     if area == 'borrow':
         if reduce:
             return reduce_borrow(ironc, outdir, seed, args[4] if len(args) > 4 else None, rtlib)
