@@ -126,6 +126,31 @@ with tempfile.TemporaryDirectory() as d:
     r = run("start", root / ("x" * 100), env=clean_env(IRON_MYSQLD=str(stub(root, "8.0.1")), IRON_EATMYDATA_LIB=str(lib)))
     expect("too long a directory is refused", r.returncode == 2 and "too long" in r.stderr,
            f"{r.returncode} {r.stderr}")
+    # mysqld removes its pid file and then goes on ending: stop waits for the
+    # process, not for the file, before it removes the directory.
+    ending = root / "ending"
+    ending.mkdir()
+    server = subprocess.Popen([sys.executable, "-c", """
+import os, signal, sys, time
+def end(*_):
+    os.remove(sys.argv[1])
+    time.sleep(1.5)
+    os._exit(0 if os.path.isdir(os.path.dirname(sys.argv[1])) else 3)
+signal.signal(signal.SIGTERM, end)
+with open(sys.argv[1] + ".new", "w") as f:
+    f.write(str(os.getpid()))
+os.rename(sys.argv[1] + ".new", sys.argv[1])
+while True:
+    time.sleep(0.05)
+""", str(ending / "mysqld.pid")])
+    deadline = time.monotonic() + 30
+    while not (ending / "mysqld.pid").exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    r = run("stop", ending)
+    expect("stop of a server that removes its pid file first", r.returncode == 0, r.stderr)
+    expect("the directory is there until the server has ended", server.wait(timeout=30) == 0,
+           "it was removed under the running server")
+    expect("stop removes the directory of that server", not ending.exists())
     r = run("stop", root / "never-started")
     expect("stop without a server", r.returncode == 0, r.stderr)
 
@@ -168,13 +193,28 @@ if cc.returncode != 0:
     sys.exit(1)
 
 
+# Ubuntu's AppArmor profile of /usr/sbin/mysqld lets the server read and
+# write under /tmp but map no code from there, so the loader leaves the
+# counter out and the server runs uncounted (#3210). The profile goes by
+# path: a copy of the binary runs without it. A copy looks for its messages
+# beside itself, so it is told where they are.
+server = {}
+if not os.environ.get("IRON_MYSQLD"):
+    installed = Path(real_mysqld()).resolve()
+    copy = base / "mysqld"
+    shutil.copy2(installed, copy)
+    server = {"IRON_MYSQLD": str(copy),
+              "IRON_MYSQLD_EXTRA_ARGS": f"--basedir={installed.parent.parent} "
+                                        + os.environ.get("IRON_MYSQLD_EXTRA_ARGS", "")}
+
+
 def counted(name):
     p = base / name
     return p.stat().st_size if p.exists() else 0
 
 
 def with_counter(name, **over):
-    env = dict(os.environ, IRON_SYNC_COUNT_FILE=str(base / name), **over)
+    env = dict(os.environ, IRON_SYNC_COUNT_FILE=str(base / name), **server, **over)
     env["LD_PRELOAD"] = str(counter) + (" " + os.environ["LD_PRELOAD"] if os.environ.get("LD_PRELOAD") else "")
     return env
 
@@ -238,12 +278,13 @@ try:
     dirs.append(synced)
     env = with_counter("syncs-c", IRON_MYSQL_ALLOW_SYNCS="1", IRON_EATMYDATA_SEARCH=str(base / "none"))
     env.pop("IRON_EATMYDATA_LIB", None)
-    r = run("start", synced, env=env, timeout=900)
-    expect("start with IRON_MYSQL_ALLOW_SYNCS=1", r.returncode == 0, r.stderr[-3000:])
-    expect("start with IRON_MYSQL_ALLOW_SYNCS=1 warns", "WITH disk syncs" in r.stderr, r.stderr[-3000:])
+    r_start = run("start", synced, env=env, timeout=900)
+    expect("start with IRON_MYSQL_ALLOW_SYNCS=1", r_start.returncode == 0, r_start.stderr[-3000:])
+    expect("start with IRON_MYSQL_ALLOW_SYNCS=1 warns", "WITH disk syncs" in r_start.stderr, r_start.stderr[-3000:])
     r = run("stop", synced, timeout=120)
     expect("stop of the server with syncs", r.returncode == 0, r.stderr)
-    expect("the counter saw the syncs of a server without the library", counted("syncs-c") > 0, "0 syncs")
+    expect("the counter saw the syncs of a server without the library", counted("syncs-c") > 0,
+           f"0 syncs\n{r_start.stderr[-3000:]}")
 finally:
     for dr in dirs:
         if dr.exists():

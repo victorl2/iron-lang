@@ -1,0 +1,172 @@
+// Near misses of compile_fail/borrow/cond_*: a borrow made, or ended, under a
+// condition that nothing can change, and a read only where it did not hold
+// (#3339).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+object Two {
+    var a: *P
+    var b: *P
+    init(a: *P, b: *P) {
+        self.a = a
+        self.b = b
+    }
+}
+// The program of #3309.
+func complement(first: Bool) {
+    val a = heap P(1)
+    val b = heap P(2)
+    var v = V(b)
+    if first {
+        v = V(a)
+    }
+    free a
+    if not first {
+        println("complement {v.p.hp}")
+    }
+    free b
+}
+// The `else` of the same test, and a block that ends instead of a `free`.
+func block_end(first: Bool) {
+    val b = P(3)
+    var v = V(b)
+    if true {
+        val a = P(4)
+        if first {
+            v = V(a)
+            println("inside {v.p.hp}")
+        }
+    }
+    if first {
+        println("ended")
+    } else {
+        println("block_end {v.p.hp}")
+    }
+}
+// A comparison of values that do not change, written twice.
+func comparison(n: Int, limit: Int) {
+    val a = heap P(5)
+    val b = heap P(6)
+    var v = V(b)
+    if n < limit {
+        v = V(a)
+    }
+    free a
+    if not (n < limit) {
+        println("comparison {v.p.hp}")
+    }
+    free b
+}
+// A local `val`, and the read behind an early return.
+func early_return(n: Int) {
+    val big = n > 2
+    val b = P(7)
+    var v = V(b)
+    if true {
+        val a = P(8)
+        if big {
+            v = V(a)
+        }
+    }
+    if big {
+        return
+    }
+    println("early_return {v.p.hp}")
+}
+// Both sides of an `and` hold where the borrow was made.
+func both(x: Bool, y: Bool) {
+    val b = P(9)
+    var v = V(b)
+    if true {
+        val a = P(10)
+        if x and y {
+            v = V(a)
+        }
+    }
+    if not x {
+        println("both {v.p.hp}")
+    }
+    if not (x and y) {
+        println("both {v.p.hp}")
+    }
+}
+// The storage ends under the condition.
+func ended(first: Bool) {
+    val a = Arena(4096)
+    val p = heap(in: a) P(11)
+    val v = V(p)
+    if first {
+        a.reset()
+    }
+    if not first {
+        println("ended {v.p.hp}")
+    }
+}
+// Every turn meets the same test: the turns that read never stored.
+func turns(first: Bool) {
+    val b = P(12)
+    var v = V(b)
+    for i in range(2) {
+        val a = P(i)
+        if first {
+            v = V(a)
+        } else {
+            println("turns {v.p.hp}")
+        }
+    }
+}
+// Every turn asks its own question and answers it before it ends.
+func own_turn() {
+    val b = P(13)
+    for i in range(2) {
+        var v = V(b)
+        val a = heap P(14)
+        if i == 0 {
+            v = V(a)
+        }
+        free a
+        if not (i == 0) {
+            println("own_turn {v.p.hp}")
+        }
+    }
+}
+// One field of two is stored under the condition.
+func field(first: Bool) {
+    val b = P(15)
+    var t = Two(b, b)
+    if true {
+        val a = P(16)
+        if first {
+            t.a = a
+        }
+    }
+    if not first {
+        println("field {t.a.hp}")
+    }
+    println("field {t.b.hp}")
+}
+func main() {
+    complement(false)
+    complement(true)
+    block_end(false)
+    block_end(true)
+    comparison(2, 1)
+    comparison(1, 2)
+    early_return(1)
+    early_return(5)
+    both(false, true)
+    both(true, true)
+    ended(false)
+    ended(true)
+    turns(false)
+    turns(true)
+    own_turn()
+    field(false)
+    field(true)
+}
