@@ -7296,8 +7296,65 @@ static IronLIR_Instr *emit_store_after_release(IronLIR_Func *fn, EmitCtx *ctx, I
     return NULL;
 }
 
-static Iron_Type *init_cleanup_field(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *in);
-static int emit_init_cleanup_index(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *in);
+/* ── The cleanup of an init that panics ──────────────────────────────────
+ * When the rest of an `init` panics, the fields of `self` it has stored are
+ * dropped, the last one first. Each such field has one entry in the frame of
+ * the init, linked into a list of the thread when the field is first stored
+ * (a second store, or one in a loop, finds the entry linked). The frame also
+ * keeps the head of the list as it was on entry and puts it back on return,
+ * so an init run by another init leaves the entries of its caller alone.
+ * An entry is never shared: not between threads, and not between two runs of
+ * one init (#2470).
+ *
+ * Only a field of `self` is linked. A field of another object, or of a part
+ * of `self`, belongs to a value that something else ends. */
+static Iron_Type *init_cleanup_field(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (!fn->is_init || in->kind != IRON_LIR_SET_FIELD || !in->field.field ||
+        fn->param_count < 1 || in->field.object != 1)
+        return NULL;
+    Iron_Type *self_t = fn->params[0].type;
+    if (self_t && self_t->kind == IRON_TYPE_PTR) self_t = self_t->ptr.pointee;
+    if (!self_t || self_t->kind != IRON_TYPE_OBJECT || !self_t->object.decl) return NULL;
+    struct Iron_ObjectDecl *od = self_t->object.decl;
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        if (!f || !f->name || strcmp(f->name, in->field.field) != 0) continue;
+        Iron_Type *t = emit_field_type(f);
+        return t && t->kind == IRON_TYPE_OBJECT && t->object.decl &&
+               od_needs_drop(ctx, t->object.decl) ? t : NULL;
+    }
+    return NULL;
+}
+
+/* The entry of the field this instruction stores, or -1. */
+static int emit_init_cleanup_index(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (!init_cleanup_field(ctx, fn, in)) return -1;
+    for (int i = 0; i < (int)arrlen(ctx->init_cleanup_fields); i++)
+        if (strcmp(ctx->init_cleanup_fields[i], in->field.field) == 0) return i;
+    return -1;
+}
+
+static void collect_init_cleanup_fields(EmitCtx *ctx, IronLIR_Func *fn) {
+    arrfree(ctx->init_cleanup_fields);
+    if (!fn->is_init) return;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *block = fn->blocks[bi];
+        for (int ii = 0; ii < block->instr_count; ii++) {
+            IronLIR_Instr *in = block->instrs[ii];
+            Iron_Type *t = init_cleanup_field(ctx, fn, in);
+            if (!t || emit_init_cleanup_index(ctx, fn, in) >= 0) continue;
+            emit_ensure_drop(ctx, emit_type_to_c(t, ctx), t->object.decl);
+            arrput(ctx->init_cleanup_fields, in->field.field);
+        }
+    }
+}
+
+static void emit_init_cleanup_prologue(EmitCtx *ctx, Iron_StrBuf *sb) {
+    int n = (int)arrlen(ctx->init_cleanup_fields);
+    if (n == 0) return;
+    iron_strbuf_appendf(sb, "    IronInitCleanupEntry _iron_cleanup[%d] = {{0}};\n", n);
+    iron_strbuf_appendf(sb, "    IronInitCleanupEntry *_iron_cleanup_saved = iron_init_cleanup_top;\n");
+}
 
 static void emit_nocopy_change_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                                      IronLIR_ValueId v, bool self_too, int ind) {
@@ -19268,66 +19325,6 @@ static bool fusion_link_is_sound(IronLIR_UseCountEntry *use_counts, IronLIR_Func
     }
     arrfree(slots);
     return ok;
-}
-
-/* ── The cleanup of an init that panics ──────────────────────────────────
- * When the rest of an `init` panics, the fields of `self` it has stored are
- * dropped, the last one first. Each such field has one entry in the frame of
- * the init, linked into a list of the thread when the field is first stored
- * (a second store, or one in a loop, finds the entry linked). The frame also
- * keeps the head of the list as it was on entry and puts it back on return,
- * so an init run by another init leaves the entries of its caller alone.
- * An entry is never shared: not between threads, and not between two runs of
- * one init (#2470).
- *
- * Only a field of `self` is linked. A field of another object, or of a part
- * of `self`, belongs to a value that something else ends. */
-static Iron_Type *init_cleanup_field(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *in) {
-    if (!fn->is_init || in->kind != IRON_LIR_SET_FIELD || !in->field.field ||
-        fn->param_count < 1 || in->field.object != 1)
-        return NULL;
-    Iron_Type *self_t = fn->params[0].type;
-    if (self_t && self_t->kind == IRON_TYPE_PTR) self_t = self_t->ptr.pointee;
-    if (!self_t || self_t->kind != IRON_TYPE_OBJECT || !self_t->object.decl) return NULL;
-    struct Iron_ObjectDecl *od = self_t->object.decl;
-    for (int i = 0; i < od->field_count; i++) {
-        Iron_Field *f = (Iron_Field *)od->fields[i];
-        if (!f || !f->name || strcmp(f->name, in->field.field) != 0) continue;
-        Iron_Type *t = emit_field_type(f);
-        return t && t->kind == IRON_TYPE_OBJECT && t->object.decl &&
-               od_needs_drop(ctx, t->object.decl) ? t : NULL;
-    }
-    return NULL;
-}
-
-/* The entry of the field this instruction stores, or -1. */
-static int emit_init_cleanup_index(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *in) {
-    if (!init_cleanup_field(ctx, fn, in)) return -1;
-    for (int i = 0; i < (int)arrlen(ctx->init_cleanup_fields); i++)
-        if (strcmp(ctx->init_cleanup_fields[i], in->field.field) == 0) return i;
-    return -1;
-}
-
-static void collect_init_cleanup_fields(EmitCtx *ctx, IronLIR_Func *fn) {
-    arrfree(ctx->init_cleanup_fields);
-    if (!fn->is_init) return;
-    for (int bi = 0; bi < fn->block_count; bi++) {
-        IronLIR_Block *block = fn->blocks[bi];
-        for (int ii = 0; ii < block->instr_count; ii++) {
-            IronLIR_Instr *in = block->instrs[ii];
-            Iron_Type *t = init_cleanup_field(ctx, fn, in);
-            if (!t || emit_init_cleanup_index(ctx, fn, in) >= 0) continue;
-            emit_ensure_drop(ctx, emit_type_to_c(t, ctx), t->object.decl);
-            arrput(ctx->init_cleanup_fields, in->field.field);
-        }
-    }
-}
-
-static void emit_init_cleanup_prologue(EmitCtx *ctx, Iron_StrBuf *sb) {
-    int n = (int)arrlen(ctx->init_cleanup_fields);
-    if (n == 0) return;
-    iron_strbuf_appendf(sb, "    IronInitCleanupEntry _iron_cleanup[%d] = {{0}};\n", n);
-    iron_strbuf_appendf(sb, "    IronInitCleanupEntry *_iron_cleanup_saved = iron_init_cleanup_top;\n");
 }
 
 static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb) {
