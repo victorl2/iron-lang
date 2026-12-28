@@ -37,8 +37,7 @@ static void test_lsp_08_unused_var_alloc(void) {
 
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     size_t n = 0;
-    ilsp_quickfix_unused_var_alloc(&d, doc, NULL, &arena, out,
-                                     ILSP_QUICKFIX_MAX_VARIANTS, &n);
+    n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &arena, out, ILSP_QUICKFIX_MAX_VARIANTS);
 
     TEST_ASSERT_EQUAL_size_t_MESSAGE(1, n, "LSP-08 must emit 1 action");
     TEST_ASSERT_EQUAL_STRING(exp_title, out[0].title);
