@@ -462,7 +462,8 @@ static void add_edge(EffCtx *c, int to, Iron_Span at, EdgeKind kind) {
     arrput(c->nodes[c->cur].callees, e);
     EffCaller k = { c->cur, (int)arrlen(c->nodes[c->cur].callees) - 1 };
     arrput(c->nodes[to].callers, k);
-    if (c->may) iron_may_edge(c->may, c->cur, to, at, implicit);
+    /* (What a `comptime` calls runs in the compiler, not in the program.) */
+    if (c->may && kind != EDGE_BUILD) iron_may_edge(c->may, c->cur, to, at, kind == EDGE_IMPLICIT);
 }
 
 /* A call to `decl`: the function itself, or every implementation of an
