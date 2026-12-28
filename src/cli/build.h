@@ -71,6 +71,9 @@ typedef struct {
      * lists them (`--iron-list`) and runs one (`--iron-test <n>`) instead
      * of the program's main. Other builds drop them after checking. */
     bool            test_mode;
+    /* iron test --schedules: the program is compiled so that a schedule
+     * (IRON_SCHEDULE) can switch tasks at each load and store. */
+    bool            schedule_points;
     bool            quiet;         /* no "Built: <path>" line (iron test) */
     /* --borrow-audit: the program carries the stamp table of the borrow
      * audit (cli/borrow_audit.h). Also on for test builds and under

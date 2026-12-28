@@ -1111,6 +1111,16 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.debug_build && !opts.release) {
         argv_buf[ai++] = "-DIRON_DEBUG_ALLOCATOR";
     }
+    if (opts.schedule_points) {
+        /* Without optimization: a value kept in a register between two
+         * statements would hide the switch the source allows there. */
+        static char ignore[4200];
+        snprintf(ignore, sizeof(ignore),
+                 "-fsanitize-coverage-ignorelist=%s/runtime/schedule_ignore.txt", base_dir);
+        argv_buf[ai++] = "-O0";
+        argv_buf[ai++] = "-fsanitize-coverage=func,trace-loads,trace-stores";
+        argv_buf[ai++] = ignore;
+    }
     /* IRON_CFLAGS: extra C compiler flags for the program and the runtime
      * compiled into it, such as "-fsanitize=address,undefined -g" for a
      * sanitizer build of a whole project. Split on spaces, at most 16. */
