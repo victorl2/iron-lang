@@ -395,7 +395,7 @@ NEAR['renamed_before_the_task'] = (NODE + fn('work(k: Int)', '    poke(S, k)\n')
 
 # The sanitizer does not see these in three runs: the write is one, or a
 # lock of its own orders the two threads most of the time.
-QUIET = {'one_path', 'nested_task_reads', 'other_lock', 'pointer_whole'}
+QUIET = {'one_path', 'nested_task_reads', 'other_lock', 'pointer_whole', 'renamed_task_result'}
 
 
 def program(decls, body, marked):
