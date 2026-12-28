@@ -3,6 +3,7 @@
 -- the callbacks are given every frame.
 -- audio: null
 
+import io
 import raylib
 import atomic
 import time
@@ -33,8 +34,13 @@ func play_sound() {
     sound.unload()
 }
 
+func bytes_of(path: String) -> [UInt8] {
+    var data = IO.read_file(path).expect("IO.read_file")
+    return data.bytes().to_list()
+}
+
 func play_music() {
-    val bytes = Files.load_data("tests/assets/bounce.wav")
+    val bytes = bytes_of("tests/assets/bounce.wav")
     val loaded = Music.load_from_memory(".wav", bytes).expect("Music.load_from_memory")
     val music = loaded.set_looping(false)
     val length = music.get_time_length()

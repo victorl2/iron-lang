@@ -1,11 +1,14 @@
 -- What a program can hand the binding (#1923): the five `Collision`
 -- functions, whose arguments arrived one place late where an empty receiver
 -- takes an argument place; a format that does not fit the value, which went
--- to printf as it was; an index outside a list of paths or the gamepads.
+-- to printf as it was. Such a format stops the program (#1888).
+--
+-- cases: accepted format_i format_f format_s two_conversions width_argument write unfinished too_wide
 
 import raylib
+import os
 
-func main() -> Int32 {
+func accepted() {
     val origin = Vector2.of(Float32(0.0), Float32(0.0))
     val near = Vector2.of(Float32(1.5), Float32(0.0))
     val far = Vector2.of(Float32(10.0), Float32(0.0))
@@ -25,19 +28,18 @@ func main() -> Int32 {
     println("format_i: [{Text.format_i("%04d", Int32(42))}] [{Text.format_i("%x", Int32(255))}] [{Text.format_i("%d%%", Int32(50))}] [{Text.format_i("plain", Int32(1))}]")
     println("format_f: [{Text.format_f("%.2f", Float32(2.5))}] [{Text.format_f("%8.3f", Float32(3.14159))}]")
     println("format_s: [{Text.format_s("<%s>", "ok")}] [{Text.format_s("%-4s|", "ab")}]")
-    println("format_i, not an integer format: [{Text.format_i("%s", Int32(42))}] [{Text.format_i("%f", Int32(42))}] [{Text.format_i("%ld", Int32(42))}]")
-    println("format_f, not a float format: [{Text.format_f("%d", Float32(1.0))}] [{Text.format_f("%s", Float32(1.0))}]")
-    println("format_s, not a string format: [{Text.format_s("%d", "x")}] [{Text.format_s("%c", "x")}]")
-    println("two conversions: [{Text.format_i("%d %d", Int32(1))}] [{Text.format_s("%s%s%s%s", "x")}]")
-    println("width from an argument: [{Text.format_i("%*d", Int32(1))}] [{Text.format_f("%.*f", Float32(1.0))}]")
-    println("write through an argument: [{Text.format_i("%n", Int32(1))}] [{Text.format_s("%s%n", "x")}]")
-    println("unfinished: [{Text.format_i("%", Int32(1))}] [{Text.format_i("50%", Int32(1))}] [{Text.format_i("%5.", Int32(1))}]")
-    println("too wide: [{Text.format_i("%1024d", Int32(1))}] [{Text.format_s("%99999999999s", "x")}]")
+}
 
-    val list = Files.list(".")
-    val count = list.count()
-    println("FilePathList.get: {count > Int32(0)} {list.get(Int32(0)).len() > 0} [{list.get(count)}] [{list.get(Int32(-1))}] [{list.get(Int32(2147483647))}]")
-    Files.unload_list(list)
-
+func main() -> Int32 {
+    val c = OS.env_or("IRON_RAYLIB_CASE", "")
+    if c == "accepted" { accepted() }
+    if c == "format_i" { println(Text.format_i("%ld", Int32(42))) }
+    if c == "format_f" { println(Text.format_f("%d", Float32(1.0))) }
+    if c == "format_s" { println(Text.format_s("%c", "x")) }
+    if c == "two_conversions" { println(Text.format_s("%s%s%s%s", "x")) }
+    if c == "width_argument" { println(Text.format_f("%.*f", Float32(1.0))) }
+    if c == "write" { println(Text.format_i("%n", Int32(1))) }
+    if c == "unfinished" { println(Text.format_i("50%", Int32(1))) }
+    if c == "too_wide" { println(Text.format_s("%99999999999s", "x")) }
     return Int32(0)
 }

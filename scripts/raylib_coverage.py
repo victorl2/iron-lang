@@ -49,8 +49,11 @@ ON_PURPOSE = [
      "the standard library has them, with an error that says what failed: `IO.move_file`, `delete_file` and `copy_file`"),
     (r"^(FileTextReplace|FileTextFindIndex)$",
      "a whole file read for one text operation: `IO.read_file`, then `replace` or `index_of`, and `IO.write_file`"),
-    (r"^GetDirectoryFileCount(Ex)?$", "reads the directory as `Files.list` and `list_ex` do: take the `count()` of the list"),
+    (r"^(LoadFileData|SaveFileData|LoadFileText|SaveFileText|FileExists|DirectoryExists|GetFileLength|GetFileModTime|GetFileExtension|GetFileName|GetDirectoryPath|GetPrevDirectoryPath|MakeDirectory|LoadDirectoryFiles|LoadDirectoryFilesEx|GetDirectoryFileCount|GetDirectoryFileCountEx)$",
+     "the standard library has them, with an error that says what failed: `IO.read_file`, `write_file`, `file_exists`, `is_dir`, `file_info`, `extension`, `basename`, `dirname`, `create_dir` and `list_files`"),
     (r"^(LoadTextLines|UnloadTextLines)$", "lines in raylib's own memory: use `text.split`, or `IO.read_lines` for a file"),
+    (r"^(TextIsEqual|TextLength|TextSubtext|TextReplace|TextReplaceAlloc|TextJoin|TextSplit|TextToUpper|TextToLower|TextToInteger|TextToFloat)$",
+     "an operation of an Iron string: `==`, `byte_len`, `byte_slice`, `replace`, `join`, `split`, `upper`, `lower`, `to_int` and `to_float`"),
     (r"^(TextRemoveSpaces|GetTextBetween|TextReplaceBetween|TextReplaceBetweenAlloc)$",
      "one or two calls on an Iron string, which has no fixed buffer to fit: `replace`, `index_of` and `substring`"),
     (r"^(SetShapesTexture|GetShapesTexture|GetShapesTextureRectangle)$",
@@ -60,14 +63,11 @@ ON_PURPOSE = [
 # A function the binding implements itself under another name, and the shim.
 OWN_NAME = {
     "GetFileNameWithoutExt": "Iron_files_stem",
-    "GetDirectoryPath": "Iron_files_directory",
-    "GetPrevDirectoryPath": "Iron_files_parent_directory",
-    "GetWorkingDirectory": "Iron_files_working_directory",
-    "GetApplicationDirectory": "Iron_files_application_directory",
+    "GetWorkingDirectory": "Iron_files__working_directory",
+    "GetApplicationDirectory": "Iron_files__application_directory",
     "DecompressData": "Iron_files__decompress",
     # raylib has a second form without its limit of 1024 bytes. An Iron
     # string never had it.
-    "TextReplaceAlloc": "Iron_text_replace",
     "TextInsertAlloc": "Iron_text_insert",
 }
 

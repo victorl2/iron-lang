@@ -4,6 +4,7 @@
 -- tests/raylib/assets by tests/unit/test_raylib_assets.c.
 -- audio: null
 
+import io
 import raylib
 
 func image_size(loaded: Result[Image, RaylibError]) -> String {
@@ -39,20 +40,25 @@ func glyph_count(loaded: Result[[GlyphInfo], RaylibError]) -> String {
     }
 }
 
+func bytes_of(path: String) -> [UInt8] {
+    var data = IO.read_file(path).expect("IO.read_file")
+    return data.bytes().to_list()
+}
+
 func picture(name: String) {
-    val bytes = Files.load_data("tests/raylib/assets/{name}")
+    val bytes = bytes_of("tests/raylib/assets/{name}")
     val extension = name.substring(name.len() - 4, name.len())
     println("{name}: {image_size(Image.load_from_memory(extension, bytes))} {image_size(Image.load("tests/raylib/assets/{name}"))}")
 }
 
 func font(name: String) {
-    val bytes = Files.load_data("tests/raylib/assets/{name}")
+    val bytes = bytes_of("tests/raylib/assets/{name}")
     val none: [Int32] = []
     println("{name}: {glyph_count(Font.load_data(bytes, Int32(32), none, Int32(0)))}")
 }
 
 func sound(name: String) {
-    val bytes = Files.load_data("tests/raylib/assets/{name}")
+    val bytes = bytes_of("tests/raylib/assets/{name}")
     val extension = name.substring(name.len() - 4, name.len())
     val wave = match Wave.load_from_memory(extension, bytes) {
         Result.Ok(wave) -> {
@@ -66,7 +72,7 @@ func sound(name: String) {
 }
 
 func module(name: String) {
-    val bytes = Files.load_data("tests/raylib/assets/{name}")
+    val bytes = bytes_of("tests/raylib/assets/{name}")
     val parts = name.split(".")
     println("{name}: {music_frames(Music.load_from_memory(".{parts[1]}", bytes))} {music_frames(Music.load("tests/raylib/assets/{name}"))}")
 }

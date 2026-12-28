@@ -294,12 +294,6 @@ _Static_assert(offsetof(struct Iron_AudioStream, sampleRate) == offsetof(AudioSt
 _Static_assert(offsetof(struct Iron_AudioStream, sampleSize) == offsetof(AudioStream, sampleSize), "Iron_AudioStream.sampleSize offset mismatch");
 _Static_assert(offsetof(struct Iron_AudioStream, channels)   == offsetof(AudioStream, channels),   "Iron_AudioStream.channels offset mismatch");
 
-/* FilePathList — size + 2 offsets. */
-_Static_assert(sizeof(struct Iron_FilePathList) == sizeof(FilePathList),
-               "Iron_FilePathList size must equal FilePathList");
-_Static_assert(offsetof(struct Iron_FilePathList, count)    == offsetof(FilePathList, count),    "Iron_FilePathList.count offset mismatch");
-_Static_assert(offsetof(struct Iron_FilePathList, _paths)   == offsetof(FilePathList, paths),    "Iron_FilePathList._paths offset mismatch");
-
 /* ════════════════════════════════════════════════════════════════════
  * Enum ordinal assertions — populated by Plan 60-07.
  * One assertion per enum value: ~240 total across 22 enums.

@@ -436,16 +436,6 @@ Raylib resources have one owner. Calls borrow them, and `unload()` ends
 their lifetime. Draw with a render target’s texture in place, then unload
 the render target after its last use.
 
-<!-- unreleased -->
-A list of paths (`Files.list`, `Files.list_ex`, `Files.load_dropped`) is
-such a resource: `Files.unload_list(list)` or `Files.unload_dropped(list)`
-ends it. It is not copied (`val b = a` is `E0286`), and a `get` or a second
-unload after that stops the program with a message; the borrow checker
-rejects it before the program runs (`E0375`). A path that `get` returned is
-a `String` of its own and stays valid. A dropped list keeps its paths when
-another drop arrives.
-<!-- /unreleased -->
-
 Two `Shader` resources are loaded at startup; each frame renders the scene
 into the `RenderTexture`, then draws that texture full screen with the
 active shader:
@@ -684,6 +674,13 @@ file is missing loads with the default material.
 `Material.load` and `ModelAnimation.load` give an empty list for a file that
 is read and has no material or animation. `Image.load_anim` returns the image
 and its number of frames.
+
+What the standard library does is not in the binding a second time. Files are
+read, written, listed and asked about with `IO` (`import io`), base64
+is `Base64` of `import encoding`, and text is split, joined, compared and
+converted by `String` itself. `Files` has what only raylib has: the files
+dropped on the window (`Files.load_dropped()` returns their paths and ends the
+drop), DEFLATE, checksums, and the working directory of the program.
 <!-- /unreleased -->
 
 ## Without a window
@@ -782,6 +779,8 @@ iron: Gamepad.get_name with gamepad outside 0 to 3
 - **A place in an image or a wave.** `Image.get_color` takes a pixel of the
   image, `Image.crop` and `Image.from_rectangle` a rectangle that has a pixel
   on it, `Wave.crop` a range with a frame that lies in the wave.
+- **A format.** `Text.format_i`, `format_f` and `format_s` take a format with
+  at most one conversion, of the type of the value.
 - **A count of different values.** `Random.load_sequence` gives values that
   are all different, so the count is at most the size of the range.
 

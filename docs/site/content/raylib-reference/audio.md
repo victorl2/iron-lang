@@ -1,4 +1,4 @@
-<!-- doctest-imports: raylib -->
+<!-- doctest-imports: raylib io -->
 <!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Audio reference**
 >
@@ -83,7 +83,8 @@ Load Wave from in-memory byte buffer (first live `[UInt8]` FFI consumer).<!-- un
 
 <!-- unreleased -->
 ```iron
-val bytes = Files.load_data("assets/data.bin")
+var data = IO.read_file("assets/data.bin").expect("IO.read_file")
+val bytes = data.bytes().to_list()
 val w = Wave.load_from_memory(".wav", bytes).expect("Wave.load_from_memory")
 ```
 <!-- /unreleased -->

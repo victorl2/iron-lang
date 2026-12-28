@@ -125,9 +125,11 @@ Category: [State toggles](#state-toggles) · raylib: `SetWindowState / ClearWind
 
 <!-- unreleased -->Set or clear a list of `ConfigFlags` at runtime; the others stay as they are. `is_state` asks for one flag.<!-- /unreleased --><!-- released: Set or clear one or more `ConfigFlags` bits at runtime. -->
 
-```iron
+<!-- released:
+```released iron
 Window.set_state(ConfigFlags.WINDOW_RESIZABLE)
 ```
+-->
 
 <!-- unreleased -->
 ```iron
@@ -340,10 +342,12 @@ Category: [Config](#events) · raylib: `SetConfigFlags / SetTraceLogLevel`
 
 Window hints to apply on next `Window.init()`.<!-- unreleased --> Calls add up.<!-- /unreleased --> Trace log threshold (default `INFO`).
 
-```iron
+<!-- released:
+```released iron
 Window.set_config_flags(ConfigFlags.MSAA_4X_HINT)
 Window.set_trace_log_level(TraceLogLevel.WARNING)
 ```
+-->
 
 <!-- unreleased -->
 ```iron

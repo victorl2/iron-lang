@@ -30,6 +30,7 @@
  *     byte-for-byte layout compatibility at build time via _Static_assert.
  */
 
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1549,135 +1550,16 @@ bool Iron_files_is_dropped(void) {
     return IsFileDropped();
 }
 
-/* The lists of paths a program holds (#1945).
- *
- * raylib frees the paths in UnloadDirectoryFiles and UnloadDroppedFiles and
- * the program still has its FilePathList: the borrow checker rejects a use
- * after that, and a build without it has to stop. So `_paths` is not the
- * array but the number of an entry of this table, which the unload removes.
- * A number is never given twice, so a list that was unloaded is told from
- * one loaded since, whose array may lie at the same address. 0 is no list.
- *
- * Lists may be read and unloaded in any task: the table has a lock, and
- * `get` copies the text before it leaves it. */
-typedef struct {
-    uintptr_t    id;
-    FilePathList files;
-    char       **pending;  /* what raylib held when a dropped list was loaded */
-} HeldPaths;
-
-static iron_mutex_t held_lock;
-static iron_once_t held_once = IRON_ONCE_INIT;
-static HeldPaths *held;
-static size_t held_count, held_capacity;
-static uintptr_t held_last_id;
-
-static void init_held_lock(void) { iron_mutex_init(&held_lock); }
-
-static void lock_held(void) {
-    iron_once(&held_once, init_held_lock);
-    iron_mutex_lock(&held_lock);
-}
-
-/* The entry of `list`, or NULL. Call with the lock. The newest is looked at
- * first: a program holds few lists and uses the one it just loaded. */
-static HeldPaths *find_held(const struct Iron_FilePathList *list) {
-    for (size_t i = held_count; i > 0; i--) {
-        if (held[i - 1].id == (uintptr_t)list->_paths) return &held[i - 1];
+/* The dropped paths raylib returns are its own: the next drop frees them.
+ * The program gets a list of its own, and the drop ends: is_dropped is false
+ * until the next one. */
+Iron_List_Iron_String Iron_files_load_dropped(void) {
+    Iron_List_Iron_String out = Iron_List_Iron_String_create();
+    FilePathList dropped = LoadDroppedFiles();
+    for (unsigned int i = 0; i < dropped.count; i++) {
+        Iron_List_Iron_String_push(&out, iron_string_from_cstr(dropped.paths[i], strlen(dropped.paths[i])));
     }
-    return NULL;
-}
-
-/* Takes over `files`. */
-static struct Iron_FilePathList hold_paths(FilePathList files, char **pending) {
-    lock_held();
-    if (held_count == held_capacity) {
-        size_t capacity = held_capacity ? held_capacity * 2 : 8;
-        HeldPaths *grown = realloc(held, capacity * sizeof(*grown));
-        if (!grown) iron_oom_abort("FilePathList");
-        held = grown;
-        held_capacity = capacity;
-    }
-    uintptr_t id = ++held_last_id;
-    held[held_count++] = (HeldPaths){.id = id, .files = files, .pending = pending};
-    iron_mutex_unlock(&held_lock);
-    return (struct Iron_FilePathList){.count = files.count, ._paths = (void *)id};
-}
-
-/* Removes the entry of `list`; its paths are the caller's to free. */
-static HeldPaths take_held(const struct Iron_FilePathList *list, const char *call) {
-    lock_held();
-    HeldPaths *entry = find_held(list);
-    if (!entry) {
-        iron_mutex_unlock(&held_lock);
-        iron_panic_unloaded_list(call);
-    }
-    HeldPaths taken = *entry;
-    *entry = held[--held_count];
-    iron_mutex_unlock(&held_lock);
-    return taken;
-}
-
-/* The dropped paths raylib returns are its own: the next drop frees them, and
- * two calls return the same array. The program gets a copy, so that a list
- * it holds is freed by its unload and by nothing else. */
-struct Iron_FilePathList Iron_files_load_dropped(void) {
-    FilePathList src = LoadDroppedFiles();
-    FilePathList copy = {0};
-    if (src.count > 0) {
-        copy.paths = RL_CALLOC(src.count, sizeof(char *));
-        if (!copy.paths) iron_oom_abort("Files.load_dropped");
-        for (; copy.count < src.count; copy.count++) {
-            size_t size = strlen(src.paths[copy.count]) + 1;
-            char *path = RL_CALLOC(size, 1);
-            if (!path) iron_oom_abort("Files.load_dropped");
-            memcpy(path, src.paths[copy.count], size);
-            copy.paths[copy.count] = path;
-        }
-    }
-    return hold_paths(copy, src.paths);
-}
-
-/* Ends the drop too (`Files.is_dropped` is false after it), unless raylib
- * holds another one by now: that one is still to be loaded. The address
- * alone does not tell, since the array of a new drop can lie where the old
- * one was. */
-void Iron_files_unload_dropped(const struct Iron_FilePathList *list) {
-    HeldPaths taken = take_held(list, "Files.unload_dropped");
-    FilePathList now = LoadDroppedFiles();
-    bool same = now.count > 0 && now.paths == taken.pending && now.count == taken.files.count;
-    for (unsigned int i = 0; same && i < now.count; i++) {
-        same = strcmp(now.paths[i], taken.files.paths[i]) == 0;
-    }
-    if (same) UnloadDroppedFiles(now);
-    UnloadDirectoryFiles(taken.files);
-}
-
-/* FilePathList accessors (INPUT-13 iteration clause).
- *
- * `count` is a plain field read — exposed as a method for API
- * symmetry with other namespaces.
- *
- * `get(i)` returns a copy of the i-th path, which stays valid after the
- * list is unloaded, and the empty string for an index outside the list. On
- * a list that was unloaded it stops the program. */
-int32_t Iron_filepathlist_count(struct Iron_FilePathList list) {
-    return (int32_t)list.count;
-}
-
-Iron_String Iron_filepathlist_get(struct Iron_FilePathList list, int32_t index) {
-    lock_held();
-    const HeldPaths *entry = find_held(&list);
-    if (!entry) {
-        iron_mutex_unlock(&held_lock);
-        iron_panic_unloaded_list("FilePathList.get");
-    }
-    const char *path = "";
-    if (index >= 0 && (uint32_t)index < entry->files.count && entry->files.paths[index]) {
-        path = entry->files.paths[index];
-    }
-    Iron_String out = iron_string_from_cstr(path, strlen(path));
-    iron_mutex_unlock(&held_lock);
+    if (dropped.count > 0) UnloadDroppedFiles(dropped);
     return out;
 }
 
@@ -5824,55 +5706,15 @@ Iron_Tuple_Int32_Int32 Iron_text_codepoint_previous(Iron_String text, int32_t of
     return out;
 }
 
-/* ══════════════════════════════════════════════════════════════════════
- * ── Plan 67-04 Task 1: TEXT-13 string utilities (20 shims)
- *
- * The string utilities build results in caller-owned storage.
- *
- * Text.append OMITTED: raylib's TextAppend mutates a caller-provided
- * char buffer and advances int *position. Iron Strings are immutable —
- * binding this would require a (String, Int32) tuple wrapping fresh
- * String + new position. Use Text.insert instead for the same semantics
- * with a cleaner API. See 67-RESEARCH.md Open Question 3.
- *
- * Text.copy decision: raylib's TextCopy(char *dst, const char *src)
- * mutates a caller-provided buffer — same immutable-String mismatch as
- * TextAppend. Bound here as a pure functional alternative that returns
- * a fresh Iron String copy of the source, matching what raylib users
- * actually want in most contexts.
- *
- * Iron_text_join + Iron_text_split exercise Iron_List_Iron_String on
- * both sides of the FFI (INPUT for join, RETURN for split). Helpers
- * declared at iron_runtime.h:829 + defined at iron_string.c:434-491.
- * ══════════════════════════════════════════════════════════════════════ */
+/* ── TEXT-13 string utilities ───────────────────────────────────────── */
 
-Iron_String Iron_text_copy(Iron_String source) {
-    /* TextCopy mutates a caller-provided char buffer — bind a pure
-     * functional alternative instead: return a fresh Iron String copy
-     * of the source. Iron Strings are already immutable + copy-on-
-     * reference so this matters only at the FFI boundary. */
-    const char *src = iron_string_cstr(&source);
-    return src ? iron_string_from_cstr(src, strlen(src))
-               : iron_string_from_literal("", 0);
-}
-
-bool Iron_text_is_equal(Iron_String a, Iron_String b) {
-    return (bool)(TextIsEqual(iron_string_cstr(&a), iron_string_cstr(&b)) != 0);
-}
-
-int32_t Iron_text_length(Iron_String text) {
-    return (int32_t)TextLength(iron_string_cstr(&text));
-}
-
-/* raylib 6 uses a 1024-byte buffer for these operations. Keep its formatting
- * ellipsis and 1023-byte substring and case-conversion limits. Insert and
- * replace return an empty string when the nominal result reaches 1023 bytes. */
-enum { text_capacity = 1024, split_capacity = 128 };
+/* raylib writes these results into buffers of 1024 bytes and cuts what does
+ * not fit. Here the result is as long as it needs to be (#1888). */
 
 /* Whether `fmt` can be given to printf with one argument of a known type:
  * it has at most one conversion, that conversion ends in one of
- * `conversions`, and its width and precision are numbers below the buffer
- * size. `%%` is text. `*`, `%n`, a second conversion and a conversion for
+ * `conversions`, and its width and precision are numbers of at most seven
+ * digits. `%%` is text. `*`, `%n`, a second conversion and a conversion for
  * another type would make printf read arguments that were not passed, or
  * write through one (#1923). `lengths` names the length modifiers that
  * leave the argument type as it is ("h" also allows "hh"). */
@@ -5888,7 +5730,7 @@ static bool text_format_takes(const char *fmt, const char *conversions, const ch
             int value = 0;
             for (; *p >= '0' && *p <= '9'; p++) {
                 value = value * 10 + (*p - '0');
-                if (value >= text_capacity) return false;
+                if (value > 9999999) return false;
             }
             if (part == 1 || *p != '.') break;
             p++;
@@ -5903,118 +5745,53 @@ static bool text_format_takes(const char *fmt, const char *conversions, const ch
 }
 
 static Iron_String text_format(const char *fmt, ...) {
-    char buf[text_capacity] = {0};
-    va_list args;
+    va_list args, again;
     va_start(args, fmt);
-    int len = vsnprintf(buf, sizeof(buf), fmt, args);
+    va_copy(again, args);
+    int len = vsnprintf(NULL, 0, fmt, args);
     va_end(args);
-    if (len < 0) return iron_string_from_cstr("", 0);
-    if (len >= text_capacity) memcpy(buf + text_capacity - 4, "...", 4);
-    return iron_string_from_cstr(buf, strlen(buf));
+    char *buf = len < 0 ? NULL : malloc((size_t)len + 1);
+    if (!buf) iron_oom_abort("Text.format");
+    vsnprintf(buf, (size_t)len + 1, fmt, again);
+    va_end(again);
+    Iron_String out = iron_string_from_cstr(buf, (size_t)len);
+    free(buf);
+    return out;
 }
 
-/* The format comes from the program. One that does not fit the value
- * gives the empty string, as the other Text functions do for a request
- * they cannot serve. */
+/* The format is the program's. One that does not fit the value stops it. */
 Iron_String Iron_text_format_i(Iron_String fmt, int32_t value) {
     const char *f = iron_string_cstr(&fmt);
-    if (!text_format_takes(f, "diuxXoc", "h")) return iron_string_from_cstr("", 0);
+    if (!text_format_takes(f, "diuxXoc", "h")) iron_panic_text_format("Text.format_i", "an Int32", f);
     return text_format(f, (int)value);
 }
 
 Iron_String Iron_text_format_f(Iron_String fmt, float value) {
     const char *f = iron_string_cstr(&fmt);
-    if (!text_format_takes(f, "fFeEgGaA", "l")) return iron_string_from_cstr("", 0);
+    if (!text_format_takes(f, "fFeEgGaA", "l")) iron_panic_text_format("Text.format_f", "a Float32", f);
     return text_format(f, (double)value);
 }
 
 Iron_String Iron_text_format_s(Iron_String fmt, Iron_String value) {
     const char *f = iron_string_cstr(&fmt);
-    if (!text_format_takes(f, "s", "")) return iron_string_from_cstr("", 0);
+    if (!text_format_takes(f, "s", "")) iron_panic_text_format("Text.format_s", "a String", f);
     return text_format(f, iron_string_cstr(&value));
-}
-
-Iron_String Iron_text_subtext(Iron_String text, int32_t position, int32_t length) {
-    const char *s = iron_string_cstr(&text);
-    size_t len = strlen(s);
-    if (position < 0 || (size_t)position >= len || length <= 0)
-        return iron_string_from_cstr("", 0);
-    size_t n = len - (size_t)position;
-    if (n > (size_t)length) n = (size_t)length;
-    if (n >= text_capacity) n = text_capacity - 1;
-    return iron_string_from_cstr(s + position, n);
-}
-
-Iron_String Iron_text_replace(Iron_String text, Iron_String replace, Iron_String by) {
-    const char *s = iron_string_cstr(&text);
-    const char *needle = iron_string_cstr(&replace), *replacement = iron_string_cstr(&by);
-    size_t n = strlen(needle), r = strlen(replacement);
-    if (n == 0) return iron_string_from_cstr("", 0);
-    char buf[text_capacity];
-    size_t written = 0;
-    for (;;) {
-        const char *hit = strstr(s, needle);
-        size_t prefix = hit ? (size_t)(hit - s) : strlen(s);
-        if (prefix >= text_capacity - 1 - written) return iron_string_from_cstr("", 0);
-        memcpy(buf + written, s, prefix);
-        written += prefix;
-        if (!hit) break;
-        if (r >= text_capacity - 1 - written) return iron_string_from_cstr("", 0);
-        memcpy(buf + written, replacement, r);
-        written += r;
-        s = hit + n;
-    }
-    return iron_string_from_cstr(buf, written);
 }
 
 Iron_String Iron_text_insert(Iron_String text, Iron_String insert_text, int32_t position) {
     const char *s = iron_string_cstr(&text), *insert = iron_string_cstr(&insert_text);
     size_t len = strlen(s), n = strlen(insert);
     in_range("Text.insert", "position", position, 0, (int64_t)len);
-    if (len >= text_capacity - 1 || n >= text_capacity - 1 - len) return iron_string_from_cstr("", 0);
     /* Not raylib 6's TextInsert: it goes on in the source at position + n,
      * so the text that follows the insertion point loses n bytes (#1996). */
     size_t at = (size_t)position;
-    char buf[text_capacity];
+    Iron_String out;
+    char *buf;
+    iron_string_alloc_bytes(&out, len + n, &buf);
     memcpy(buf, s, at);
     memcpy(buf + at, insert, n);
     memcpy(buf + at + n, s + at, len - at);
-    return iron_string_from_cstr(buf, len + n);
-}
-
-Iron_String Iron_text_join(Iron_List_Iron_String parts, Iron_String delimiter) {
-    /* Grow past raylib's buffer limit. Copy each part while its inline
-     * characters are still in scope. All text arguments follow C NUL rules. */
-    Iron_SBRT out = {0};
-    const char *sep = iron_string_cstr(&delimiter);
-    Iron_View_uint8_t sep_bytes = {(uint8_t *)sep, (int64_t)strlen(sep)};
-    for (int64_t i = 0; i < Iron_List_Iron_String_len(&parts); i++) {
-        Iron_String item = Iron_List_Iron_String_get(&parts, i);
-        const char *s = iron_string_cstr(&item);
-        if (i) iron_sb_push_bytes(&out, sep_bytes);
-        iron_sb_push_bytes(&out, (Iron_View_uint8_t){(uint8_t *)s, (int64_t)strlen(s)});
-    }
-    return iron_sb_finish(&out);
-}
-
-Iron_List_Iron_String Iron_text_split(Iron_String text, Iron_String delimiter) {
-    const char *s = iron_string_cstr(&text);
-    char delim = iron_string_cstr(&delimiter)[0];
-    if (!delim) delim = ',';
-    Iron_List_Iron_String out = Iron_List_Iron_String_create();
-    /* Keep raylib's first 127 fields and empty last field on saturation.
-     * Limit long input to 1023 bytes so the final field always terminates. */
-    size_t start = 0, i = 0;
-    for (; i < text_capacity - 1 && s[i]; i++) {
-        if (s[i] != delim) continue;
-        Iron_List_Iron_String_push(&out, iron_string_from_cstr(s + start, i - start));
-        start = i + 1;
-        if (out.count == split_capacity - 1) {
-            i = start;
-            break;
-        }
-    }
-    Iron_List_Iron_String_push(&out, iron_string_from_cstr(s + start, i - start));
+    iron_string_seal_bytes(&out, len + n);
     return out;
 }
 
@@ -6023,25 +5800,21 @@ int32_t Iron_text__find_index(Iron_String text, Iron_String find) {
     return found_int32(at >= 0, at);
 }
 
-typedef enum { TEXT_UPPERCASE, TEXT_LOWERCASE, TEXT_PASCAL, TEXT_SNAKE, TEXT_CAMEL } TextCase;
+typedef enum { TEXT_PASCAL, TEXT_SNAKE, TEXT_CAMEL } TextCase;
 
 static char ascii_upper(char c) { return (c >= 'a' && c <= 'z') ? (char)(c - 32) : c; }
 static char ascii_lower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
 
 static Iron_String text_case(Iron_String text, TextCase style) {
     const char *s = iron_string_cstr(&text);
-    char buf[text_capacity];
+    char *buf = malloc(2 * strlen(s) + 1);  /* to_snake may put a '_' before each letter */
+    if (!buf) iron_oom_abort("Text");
     size_t n = 0;
-    while (*s && n < sizeof(buf) - 1) {
+    while (*s) {
         char c = *s++;
         switch (style) {
-        case TEXT_UPPERCASE: c = ascii_upper(c); break;
-        case TEXT_LOWERCASE: c = ascii_lower(c); break;
         case TEXT_SNAKE:
-            if (c != ascii_lower(c) && n) {
-                buf[n++] = '_';
-                if (n == sizeof(buf) - 1) return iron_string_from_cstr(buf, n);
-            }
+            if (c != ascii_lower(c) && n) buf[n++] = '_';
             c = ascii_lower(c);
             break;
         case TEXT_PASCAL:
@@ -6059,22 +5832,14 @@ static Iron_String text_case(Iron_String text, TextCase style) {
         }
         buf[n++] = c;
     }
-    return iron_string_from_cstr(buf, n);
+    Iron_String out = iron_string_from_cstr(buf, n);
+    free(buf);
+    return out;
 }
 
-Iron_String Iron_text_to_upper(Iron_String text) { return text_case(text, TEXT_UPPERCASE); }
-Iron_String Iron_text_to_lower(Iron_String text) { return text_case(text, TEXT_LOWERCASE); }
 Iron_String Iron_text_to_pascal(Iron_String text) { return text_case(text, TEXT_PASCAL); }
 Iron_String Iron_text_to_snake(Iron_String text) { return text_case(text, TEXT_SNAKE); }
 Iron_String Iron_text_to_camel(Iron_String text) { return text_case(text, TEXT_CAMEL); }
-
-int32_t Iron_text_to_integer(Iron_String text) {
-    return (int32_t)TextToInteger(iron_string_cstr(&text));
-}
-
-float Iron_text_to_float(Iron_String text) {
-    return TextToFloat(iron_string_cstr(&text));
-}
 
 /* ── Audio (Phase 68) ─────────────────────────────────────────────── */
 /* An audio callback is a closure: raylib's AudioCallback has no parameter for
@@ -8434,42 +8199,7 @@ void Iron_shader_set_value_texture(struct Iron_Shader shader, int32_t loc,
     SetShaderValueTexture(rs, (int)loc, rtex);
 }
 
-/* ══════════════════════════════════════════════════════════════════════
- * ── File I/O & Utils (Phase 72) ──────────────────────────────────────
- * FILE-01 probe — Iron_List_uint8_t RETURN (FIRST live consumer).
- * Pattern: Phase 67-03 Iron_text_load_codepoints — element type uint8_t,
- * raylib entry LoadFileData, Unload entry UnloadFileData.
- * Pitfall 1: dataSize is out-param — pass &size, read after call.
- * Pitfall 11: shim owns raylib buffer end-to-end; no user-facing
- * Files.unload_data stub.
- * ═══════════════════════════════════════════════════════════════════ */
-
-Iron_List_uint8_t Iron_files_load_data(Iron_String path) {
-    const char *cpath = iron_string_cstr(&path);
-    int size = 0;
-    unsigned char *buf = LoadFileData(cpath, &size);
-    Iron_List_uint8_t out = {0};
-    out.items    = NULL;
-    out.count    = 0;
-    out.capacity = 0;
-    if (size > 0) {
-        out.items    = (uint8_t *)calloc((size_t)size, sizeof(uint8_t));
-        out.capacity = (int64_t)size;
-        if (buf && out.items) {
-            memcpy(out.items, buf, (size_t)size);
-            out.count = (int64_t)size;
-        }
-    }
-    UnloadFileData(buf);
-    return out;
-}
-
-/* FILE-01: Save + Export (Iron_List_uint8_t INPUT — Phase 68-01 pattern). */
-bool Iron_files_save_data(Iron_String path, Iron_List_uint8_t data) {
-    const char *cpath = iron_string_cstr(&path);
-    if (!iron_rl_list_fits_int(data.count)) return false;
-    return (bool)(SaveFileData(cpath, (void *)data.items, (int)data.count) != 0);
-}
+/* ── File I/O & Utils (Phase 72) ────────────────────────────────────── */
 
 /* The data exporter also replaces punctuation in its C identifier. */
 bool Iron_files__export_data_as_code(Iron_List_uint8_t data, Iron_String path) {
@@ -8489,42 +8219,31 @@ bool Iron_files__export_data_as_code(Iron_List_uint8_t data, Iron_String path) {
     return code_save(&out, file);
 }
 
-/* FILE-02: Text I/O — heap char* → Iron_String (Phase 67-03 pattern).
- * UnloadFileText is shim-internal; users never see it. */
-Iron_String Iron_files_load_text(Iron_String path) {
-    const char *cpath = iron_string_cstr(&path);
-    char *buf = LoadFileText(cpath);
-    Iron_String out = buf ? iron_string_from_cstr(buf, strlen(buf))
-                          : iron_string_from_literal("", 0);
-    UnloadFileText(buf);
-    return out;
-}
-
-bool Iron_files_save_text(Iron_String path, Iron_String text) {
-    const char *cpath = iron_string_cstr(&path);
-    const char *ctext = iron_string_cstr(&text);
-    /* SaveFileText takes non-const char* but does not mutate; cast is safe. */
-    return (bool)(SaveFileText(cpath, (char *)ctext) != 0);
-}
-
-/* FILE-03: Filesystem queries — 6 Bool predicates (Pitfall: bool coercion
- * `(bool)(X != 0)` — Phase 62/68 precedent). */
-bool Iron_files_exists(Iron_String path) {
-    return (bool)(FileExists(iron_string_cstr(&path)) != 0);
-}
-
-bool Iron_files_directory_exists(Iron_String path) {
-    return (bool)(DirectoryExists(iron_string_cstr(&path)) != 0);
-}
-
 bool Iron_files_is_extension(Iron_String path, Iron_String ext) {
     const char *cpath = iron_string_cstr(&path);
     const char *cext  = iron_string_cstr(&ext);
     return (bool)(IsFileExtension(cpath, cext) != 0);
 }
 
-bool Iron_files_change_directory(Iron_String path) {
-    return (bool)(ChangeDirectory(iron_string_cstr(&path)) != 0);
+/* The answer of a call of the C library that sets errno (#1888). */
+static bool end_file_call(bool ok, const char *path) {
+    if (ok) {
+        succeed();
+    } else {
+        int error = errno;
+        fail_with(FAILED_FILE, path, NULL, NULL, 0);
+        iron_io_error_set(iron_io_error_kind(error), error, 0);  /* __io_error reads it */
+    }
+    return ok;
+}
+
+bool Iron_files__change_directory(Iron_String path) {
+    const char *directory = iron_string_cstr(&path);
+#ifdef _WIN32
+    return end_file_call(_chdir(directory) == 0, directory);
+#else
+    return end_file_call(chdir(directory) == 0, directory);
+#endif
 }
 
 bool Iron_files_is_file(Iron_String path) {
@@ -8535,86 +8254,26 @@ bool Iron_files_is_valid_name(Iron_String path) {
     return (bool)(IsFileNameValid(iron_string_cstr(&path)) != 0);
 }
 
-/* FILE-03: 3 scalar returns — Int32 (length, make_directory) + Int64 (mod_time).
- * Pitfall 5: GetFileModTime returns `long` (platform-dependent width) — cast
- * to int64_t for portability. Pitfall 6: GetFileLength capped at ~2 GB by
- * raylib's int return. raylib returns 0-on-success for MakeDirectory; we
- * preserve the semantics instead of coercing to Bool. */
-int32_t Iron_files_length(Iron_String path) {
-    return (int32_t)GetFileLength(iron_string_cstr(&path));
-}
-
-int64_t Iron_files_mod_time(Iron_String path) {
-    return (int64_t)GetFileModTime(iron_string_cstr(&path));
-}
-
-int32_t Iron_files_make_directory(Iron_String path) {
-    return (int32_t)MakeDirectory(iron_string_cstr(&path));
-}
-
-/* Extension and basename are slices of the input path. */
-Iron_String Iron_files_extension(Iron_String path) {
-    const char *p = iron_string_cstr(&path);
-    const char *ext = GetFileExtension(p);
-    if (ext == NULL) return iron_string_from_literal("", 0);
-    return iron_string_from_cstr(ext, strlen(ext));
-}
-
-Iron_String Iron_files_basename(Iron_String path) {
-    const char *p = iron_string_cstr(&path);
-    const char *b = GetFileName(p);
-    if (b == NULL) return iron_string_from_literal("", 0);
-    return iron_string_from_cstr(b, strlen(b));
-}
-
 Iron_String Iron_files_stem(Iron_String path) {
     char stem[256];
     file_stem(iron_string_cstr(&path), stem);
     return iron_string_from_cstr(stem, strlen(stem));
 }
 
-Iron_String Iron_files_directory(Iron_String path) {
-    const char *s = iron_string_cstr(&path);
-    const char *base = GetFileName(s);
-    bool relative = (!*s || s[1] != ':') && *s != '/' && *s != '\\';
-    size_t n = base == s ? 0 : (size_t)(base - s - 1);
-    if (base == s + 1) n = 1;  /* Keep the root separator. */
-    /* Path slices can exceed raylib's fixed path buffer. */
-    Iron_String out;
-    char *buf;
-    size_t prefix = relative ? 2 : 0;
-    iron_string_alloc_bytes(&out, prefix + n, &buf);
-    if (relative) memcpy(buf, "./", 2);
-    memcpy(buf + prefix, s, n);
-    iron_string_seal_bytes(&out, prefix + n);
+Iron_String Iron_files__working_directory(void) {
+#ifdef _WIN32
+    char *cwd = _getcwd(NULL, 0);
+#else
+    char *cwd = getcwd(NULL, 0);  /* as long as it needs to be: glibc, musl, macOS and the BSDs */
+#endif
+    end_file_call(cwd != NULL, ".");
+    Iron_String out = iron_string_from_cstr(cwd ? cwd : "", cwd ? strlen(cwd) : 0);
+    free(cwd);
     return out;
 }
 
-Iron_String Iron_files_parent_directory(Iron_String path) {
-    const char *s = iron_string_cstr(&path);
-    size_t len = strlen(s);
-    if (len <= 3) return iron_string_from_cstr(s, len);
-    const char *base = GetFileName(s);
-    size_t n = base == s ? 0 : (size_t)(base - s - 1);
-    if (base == s + 1 || (n == 2 && s[1] == ':')) n++;
-    return iron_string_from_cstr(s, n);
-}
-
-Iron_String Iron_files_working_directory(void) {
-    /* Match raylib's getcwd limit and empty result on failure. */
-#ifdef _WIN32
-    char buf[256];
-    const char *cwd = _getcwd(buf, sizeof(buf) - 1);
-#else
-    char buf[4096];
-    const char *cwd = getcwd(buf, sizeof(buf) - 1);
-#endif
-    return iron_string_from_cstr(cwd, cwd ? strlen(cwd) : 0);
-}
-
-Iron_String Iron_files_application_directory(void) {
-    /* Keep the final separator. Use raylib's platform-specific fallback
-     * if the executable path is unavailable or exceeds this buffer. */
+Iron_String Iron_files__application_directory(void) {
+    /* Keep the final separator. */
     char buf[4096] = {0};
     char separator = '/';
     bool ok = false;
@@ -8640,56 +8299,18 @@ Iron_String Iron_files_application_directory(void) {
     size_t size = sizeof(buf);
     ok = sysctl(mib, 4, buf, &size, NULL, 0) == 0;
 #elif defined(__wasm__)
+    succeed();
     return iron_string_from_cstr("/", 1);
-#else
-    return iron_string_from_cstr("", 0);
 #endif
     if (!ok) {
-        char fallback[] = {'.', separator};
-        return iron_string_from_cstr(fallback, 2);
+        fail(FAILED_REJECTED, "the system does not give the path of the program");
+        return iron_string_from_cstr("", 0);
     }
+    succeed();
     char *last = strrchr(buf, separator);
     size_t len = last ? (size_t)(last - buf + 1) : strlen(buf);
     return iron_string_from_cstr(buf, len);
 }
-
-/* ══════════════════════════════════════════════════════════════════════
- * ── FILE-04: Directory listing (Plan 72-02) ──────────────────────────
- * FilePathList struct-by-value RETURN. The paths are held in the table
- * above Iron_files_load_dropped, and `_paths` is the number of the entry.
- * ═══════════════════════════════════════════════════════════════════ */
-
-struct Iron_FilePathList Iron_files_list(Iron_String path) {
-    const char *cpath = iron_string_cstr(&path);
-    return hold_paths(LoadDirectoryFiles(cpath), NULL);
-}
-
-struct Iron_FilePathList Iron_files_list_ex(Iron_String path,
-                                            Iron_String filter,
-                                            bool scan_subdirs) {
-    const char *cpath   = iron_string_cstr(&path);
-    const char *cfilter = iron_string_cstr(&filter);
-    /* Pitfall 7: filter must be dot-prefixed (e.g. ".png"); raylib
-     * GetFileExtension-compares. Empty string => NULL => match all files. */
-    return hold_paths(LoadDirectoryFilesEx(cpath,
-                                           (cfilter && *cfilter) ? cfilter : NULL,
-                                           scan_subdirs),
-                      NULL);
-}
-
-void Iron_files_unload_list(const struct Iron_FilePathList *list) {
-    UnloadDirectoryFiles(take_held(list, "Files.unload_list").files);
-}
-
-/* ══════════════════════════════════════════════════════════════════════
- * ── FILE-05: Data utilities (Plan 72-02) ─────────────────────────────
- * Five [UInt8] RETURN consumers (compress / decompress / decode_base64 /
- * compute_md5 / compute_sha1) + one String RETURN (encode_base64) + one
- * scalar (compute_crc32). Memory ownership: compress / decompress /
- * base64 all RL_MALLOC their output — shim memcpy's then MemFree's.
- * MD5 / SHA1 return pointers into STATIC raylib buffers — shim memcpy
- * WITHOUT MemFree (freeing static storage crashes).
- * ═══════════════════════════════════════════════════════════════════ */
 
 /* Pitfall 3: raylib heap buffer (RL_CALLOC in rcore.c:2473) — memcpy + MemFree. */
 Iron_List_uint8_t Iron_files_compress(Iron_List_uint8_t data) {
@@ -8904,40 +8525,6 @@ Iron_List_uint8_t Iron_files__decompress(Iron_List_uint8_t data) {
     }
     succeed();
     return (Iron_List_uint8_t){.items = s.out, .count = (int64_t)s.out_size, .capacity = (int64_t)s.out_room};
-}
-
-/* raylib returns char*; Iron returns String (human-readable base64).
- * Pitfall 3: raylib heap buffer (RL_MALLOC in rcore.c:2522). */
-Iron_String Iron_files_encode_base64(Iron_List_uint8_t data) {
-    int out_size = 0;
-    char *b64 = iron_rl_list_fits_int(data.count)
-        ? EncodeDataBase64((const unsigned char *)data.items, (int)data.count, &out_size)
-        : NULL;
-    Iron_String out = b64 ? iron_string_from_cstr(b64, strlen(b64))
-                          : iron_string_from_literal("", 0);
-    MemFree(b64);
-    return out;
-}
-
-/* Pitfall 3: raylib heap buffer (RL_MALLOC in rcore.c:2568). */
-Iron_List_uint8_t Iron_files_decode_base64(Iron_String b64) {
-    const char *cb64 = iron_string_cstr(&b64);
-    int out_size = 0;
-    unsigned char *buf = DecodeDataBase64(cb64, &out_size);
-    Iron_List_uint8_t out = {0};
-    out.items    = NULL;
-    out.count    = 0;
-    out.capacity = 0;
-    if (out_size > 0 && buf) {
-        out.items    = (uint8_t *)calloc((size_t)out_size, sizeof(uint8_t));
-        out.capacity = (int64_t)out_size;
-        if (out.items) {
-            memcpy(out.items, buf, (size_t)out_size);
-            out.count = (int64_t)out_size;
-        }
-    }
-    MemFree(buf);
-    return out;
 }
 
 /* Scalar return — no allocation. */

@@ -45,7 +45,7 @@ func main() -> Int32 {
         Draw.end_shader_mode()
         font.draw_ex("Ação {i}", Vector2(Float32(2.0), Float32(2.0)), Float32(24.0), Float32(1.0), WHITE)
         Draw.end_texture_mode()
-        val label = Text.to_upper("row {i}")
+        val label = Text.to_pascal("row {i}")
         if label.len() > 0 and font.is_valid() and sh.is_valid() and wave.is_valid() { checks = checks + 1 }
         model.unload()
         wave.unload()

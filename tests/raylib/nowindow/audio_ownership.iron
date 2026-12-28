@@ -4,6 +4,7 @@
 -- audio: null
 -- cases: source_first alias_first alias_by_unload alias_of_an_alias stream_of_a_sound in_a_task music_after_its_list list_changed alias_twice source_after_unload
 
+import io
 import raylib
 import os
 
@@ -15,13 +16,18 @@ func load() -> Sound {
     return Sound.load("tests/assets/bounce.wav").expect("Sound.load")
 }
 
+func bytes_of(path: String) -> [UInt8] {
+    var data = IO.read_file(path).expect("IO.read_file")
+    return data.bytes().to_list()
+}
+
 func hear(sound: Sound) {
     println("{sound.is_valid()} {sound.play().is_ok()} {Audio.active_slot_count()}")
     sound.stop()
 }
 
 func load_music() -> Music {
-    val bytes = Files.load_data("tests/assets/bounce.wav")
+    val bytes = bytes_of("tests/assets/bounce.wav")
     return Music.load_from_memory(".wav", bytes).expect("Music.load_from_memory")
 }
 
@@ -90,7 +96,7 @@ func main() -> Int32 {
         println("{music.is_valid()}")
     }
     if c == "list_changed" {
-        var bytes = Files.load_data("tests/assets/bounce.wav")
+        var bytes = bytes_of("tests/assets/bounce.wav")
         val music = Music.load_from_memory(".wav", bytes).expect("Music.load_from_memory")
         bytes.clear()
         for i in range(10000) { bytes.push(UInt8(255)) }

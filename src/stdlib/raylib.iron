@@ -86,7 +86,6 @@
 --     Model._* (5 fields) → Phase 70 accessors
 --     ModelAnimation._*   → Phase 70 accessors
 --     Wave._data          → Phase 68 (wave.to_samples)
---     FilePathList._paths → Phase 72 (Files.list_ex iteration)
 --
 --   Kind 2 opaque fields (raylib-internal decoder/mixer state) get NO
 --   Iron accessors — they are passed through the FFI opaquely:
@@ -1043,13 +1042,6 @@ nocopy object Music {
     val _ctxData: Int
 }
 
--- File path list — raylib 6 drops the old `capacity` field. `_paths` is
--- the number the binding gave the list, not an address. (TYPE-30)
-nocopy object FilePathList {
-    val count: UInt32
-    val _paths: Int
-}
-
 -- ══════════════════════════════════════════════════════════════════════
 -- Namespace types (receivers for free functions — no instances)
 -- ══════════════════════════════════════════════════════════════════════
@@ -1062,14 +1054,14 @@ nocopy object FilePathList {
 --     Draw.begin()
 --     Draw.end()
 --     Audio.init()
---     Files.exists("path.txt")
+--     Files.is_dropped()
 --
 -- The methods themselves are added in later phases:
 --   Phase 61 → Window.* (init, close, should_close, ...)
 --   Phase 61 → Draw.* (placeholder — actual 2D draw in Phase 63)
 --   Phase 63 → Draw.begin / Draw.end / Draw.clear / begin_mode_2d / ...
 --   Phase 68 → Audio.init, Audio.close, Audio.set_master_volume, ...
---   Phase 72 → Files.exists, Files.read_text, Files.list_ex, ...
+--   Phase 72 → Files.compress, Files.change_directory, ...
 --
 -- Phase 60 only DECLARES these. The methods are empty-body stubs added
 -- plan-by-plan as each subsequent phase lands.
@@ -1966,30 +1958,19 @@ patch object Text {
     readonly func codepoint_at(text: String, offset: Int32) -> (Int32, Int32) {}
     readonly func codepoint_next(text: String, offset: Int32) -> (Int32, Int32) {}
     readonly func codepoint_previous(text: String, offset: Int32) -> (Int32, Int32) {}
-    readonly func copy(source: String) -> String {}
-    readonly func is_equal(a: String, b: String) -> Bool {}
-    readonly func length(text: String) -> Int32 {}
     readonly func format_i(fmt: String, value: Int32) -> String {}
     readonly func format_f(fmt: String, value: Float32) -> String {}
     readonly func format_s(fmt: String, value: String) -> String {}
-    readonly func subtext(text: String, position: Int32, length: Int32) -> String {}
-    readonly func replace(text: String, replace: String, by: String) -> String {}
     readonly func insert(text: String, insert: String, position: Int32) -> String {}
-    readonly func join(parts: [String], delimiter: String) -> String {}
-    readonly func split(text: String, delimiter: String) -> [String] {}
     static func find_index(text: String, find: String) -> Int32? {
         val at = Text._find_index(text, find)
         if RaylibFailure._code() != 0 { return null }
         return at
     }
     static func _find_index(text: String, find: String) -> Int32 {}
-    readonly func to_upper(text: String) -> String {}
-    readonly func to_lower(text: String) -> String {}
     readonly func to_pascal(text: String) -> String {}
     readonly func to_snake(text: String) -> String {}
     readonly func to_camel(text: String) -> String {}
-    readonly func to_integer(text: String) -> Int32 {}
-    readonly func to_float(text: String) -> Float32 {}
 }
 
 -- ── Plan 67-02 Task 2: Font.* instance methods — custom-font draws (TEXT-08)
@@ -2040,30 +2021,12 @@ patch object Text {
 -- codepoint (the one ending at `offset`); caller decrements by that
 -- many bytes to step backward.
 
--- ── TEXT-13 string utilities (20 methods; Text.append OMITTED) ────────
+-- ── TEXT-13 string utilities ──────────────────────────────────────────
 --
--- 17 Text.* utilities + 3 TextFormat overloads. Iron has no varargs FFI,
--- so TextFormat is exposed as three fixed-arity shims (format_i /
--- format_f / format_s). Each overload covers the most common single-
--- scalar interpolation pattern — for multi-argument formats, compose
--- multiple Text.format_* calls or use Iron's built-in `"{x}"` interp
--- outside the Text.* API.
+-- What String does itself is not bound (#1888): copy, compare, len, join,
+-- split, replace, substring, upper, lower, to_int, to_float. The offsets
+-- here (find_index, insert, the codepoint readers) count bytes.
 --
--- NOTE: Text.append OMITTED — raylib's TextAppend mutates a caller
--- buffer and advances int *position (no clean Iron mapping since Iron
--- Strings are immutable). Use Text.insert for the same semantics with
--- a cleaner API. See 67-RESEARCH.md Open Question 3.
---
--- NOTE: Text.copy is a PURE-FUNCTIONAL alternative to raylib's mutating
--- TextCopy — returns a fresh String copy of the source. Mainly useful
--- for FFI parity; Iron Strings are already immutable + copy-on-reference
--- so this is rarely needed at the Iron level.
---
--- NOTE: Text.join + Text.split use Iron_List_Iron_String on both sides
--- of the FFI (first [String] INPUT + [String] RETURN in the raylib
--- binding). Runtime helpers at iron_string.c:434-491.
-
-
 -- TextFormat -> 3 fixed-arity overloads (scalar-only). Pick the
 -- overload matching the single interpolated value's type:
 --   format_i for %d / %i / %u / %x / %X / %o / %c integer formats
@@ -2639,54 +2602,43 @@ patch object Gestures {
 -- File drop (INPUT-13)
 --
 -- Dropped files land in an internal raylib queue. `is_dropped` is
--- true once after any drop event and stays true until the next
--- load/unload cycle. `load_dropped` returns a FilePathList the user
--- must pass to `unload_dropped` when done. The list has its own copy of
--- the paths: a later drop does not change it.
+-- true after a drop until `load_dropped` returns its paths.
 //iron:caps io
 patch object Files {
     //iron:summary main-thread
     readonly func is_dropped() -> Bool {}
     //iron:summary main-thread
-    readonly func load_dropped() -> FilePathList {}
-    //iron:summary main-thread, consumes(list)
-    readonly func unload_dropped(list: FilePathList) {}
-    readonly func load_data(path: String) -> [UInt8] {}
-    readonly func save_data(path: String, data: [UInt8]) -> Bool {}
+    readonly func load_dropped() -> [String] {}
     static func export_data_as_code(data: [UInt8], path: String) -> Result[Void, RaylibError] {
         if not Files._export_data_as_code(data, path) { return Result.Err(RaylibFailure._error()) }
         return Result.Ok()
     }
     static func _export_data_as_code(data: [UInt8], path: String) -> Bool {}
-    readonly func load_text(path: String) -> String {}
-    readonly func save_text(path: String, text: String) -> Bool {}
-    readonly func exists(path: String) -> Bool {}
-    readonly func directory_exists(path: String) -> Bool {}
     //iron:caps none
     readonly func is_extension(path: String, ext: String) -> Bool {}
-    readonly func length(path: String) -> Int32 {}
-    //iron:caps none
-    readonly func extension(path: String) -> String {}
-    //iron:caps none
-    readonly func basename(path: String) -> String {}               -- GetFileName
     //iron:caps none
     readonly func stem(path: String) -> String {}                   -- GetFileNameWithoutExt
-    //iron:caps none
-    readonly func directory(path: String) -> String {}              -- GetDirectoryPath
-    //iron:caps none
-    readonly func parent_directory(path: String) -> String {}       -- GetPrevDirectoryPath
-    readonly func working_directory() -> String {}
-    readonly func application_directory() -> String {}
-    readonly func change_directory(path: String) -> Bool {}
+    static func working_directory() -> Result[String, RaylibError] {
+        val path = Files._working_directory()
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(path)
+    }
+    static func _working_directory() -> String {}
+    -- Where the program itself is, with the separator at the end.
+    static func application_directory() -> Result[String, RaylibError] {
+        val path = Files._application_directory()
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(path)
+    }
+    static func _application_directory() -> String {}
+    static func change_directory(path: String) -> Result[Void, RaylibError] {
+        if not Files._change_directory(path) { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
+    static func _change_directory(path: String) -> Bool {}
     readonly func is_file(path: String) -> Bool {}                  -- IsPathFile
     //iron:caps none
     readonly func is_valid_name(path: String) -> Bool {}
-    readonly func mod_time(path: String) -> Int64 {}
-    readonly func make_directory(path: String) -> Int32 {}
-    readonly func list(path: String) -> FilePathList {}
-    readonly func list_ex(path: String, filter: String, scan_subdirs: Bool) -> FilePathList {}
-    //iron:summary consumes(list)
-    readonly func unload_list(list: FilePathList) {}
     //iron:caps none
     readonly func compress(data: [UInt8]) -> [UInt8] {}
     static func decompress(data: [UInt8]) -> Result[[UInt8], RaylibError] {
@@ -2697,40 +2649,11 @@ patch object Files {
     //iron:caps none
     static func _decompress(data: [UInt8]) -> [UInt8] {}
     //iron:caps none
-    readonly func encode_base64(data: [UInt8]) -> String {}
-    //iron:caps none
-    readonly func decode_base64(b64: String) -> [UInt8] {}
-    //iron:caps none
     readonly func compute_crc32(data: [UInt8]) -> UInt32 {}
     //iron:caps none
     readonly func compute_md5(data: [UInt8]) -> [UInt8] {}
     //iron:caps none
     readonly func compute_sha1(data: [UInt8]) -> [UInt8] {}
-}
-
--- FilePathList accessors (INPUT-13 iteration clause)
---
--- Iterate a FilePathList in a typed Iron loop (instance-style call
--- form sugars over the underlying static signature — `files.count()`
--- lowers to `Iron_filepathlist_count(files)`):
---
---   val files = Files.load_dropped()
---   var i = 0
---   while i < files.count() {
---       print(files.get(i))
---       i = i + 1
---   }
---   Files.unload_dropped(files)
---
--- `get(i)` bounds-checks against `count` on the C side and returns
--- an empty string for out-of-range indices.
---
--- After `unload_list` or `unload_dropped` the paths are freed: `get` and a
--- second unload stop the program, and the borrow checker rejects them.
-//iron:caps none
-patch object FilePathList {
-    readonly func count() -> Int32 {}
-    readonly func get(index: Int32) -> String {}
 }
 
 
@@ -3941,29 +3864,10 @@ patch object Shader {
 
 
 -- ── Phase 72: File I/O & Utilities ──────────────────────────────
--- 23 shims closing FILE-01 (3 data I/O — UnloadFileData shim-internal)
--- + FILE-02 (2 text I/O — UnloadFileText shim-internal) + FILE-03 (16 fs queries).
--- Pattern note: Iron_List_uint8_t RETURN is NOVEL — Task 1 probes via Files.load_data.
--- Static-form dispatch throughout (Files is freestanding; no receiver methods).
-
--- FILE-01 Task 1 probe: first live Iron_List_uint8_t RETURN consumer.
-
--- FILE-01: remaining data I/O (load_data probe landed in Task 1)
-
--- FILE-02: Text I/O
-
--- FILE-03: Filesystem queries (16)
-
--- FILE-04: Directory listing (3 entries — extends Phase 62 FilePathList type)
--- list / list_ex return FilePathList by value (struct-by-value RETURN, Phase 62 precedent).
--- unload_list is EXPLICIT and consumes the list; no auto-free.
--- Iterate via existing Phase 62 accessors: FilePathList.count(list), FilePathList.get(list, i).
--- Pitfall 7: list_ex filter must be dot-prefixed (e.g. ".png"); empty string matches all.
-
--- FILE-05: Data utilities (7 entries)
+-- Files are read, written, listed and asked about with IO, and base64 is
+-- encoding's (#1888). Bound here is what only raylib has.
 -- Memory ownership:
---   compress / decompress / decode_base64: raylib RL_MALLOC → shim memcpy + MemFree.
---   encode_base64: raylib RL_MALLOC char* → Iron_String (iron_string_from_cstr + MemFree).
+--   compress / decompress: raylib RL_MALLOC → shim memcpy + MemFree.
 --   compute_crc32: scalar return, no allocation.
 --   compute_md5 / compute_sha1: fresh byte list with the digest, in the order its standard gives the bytes.
 -- Hash sizes:

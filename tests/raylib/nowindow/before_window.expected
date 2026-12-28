@@ -101,7 +101,7 @@ exit 0
 == cpu_only
 image 16x16 pixel 0 121 241
 wave true
-text 'ABC' 4
+text 'Abc' 4
 length 5 collide true
 file true
 returned

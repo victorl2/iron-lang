@@ -88,51 +88,10 @@ static void formats(void) {
     format_s("%.1s", "ab", "a");
     format_s("%%s", "ab", "%s");
 
-    /* A conversion for another type reads the value as that type. */
-    format_i("%s", 42, "");
-    format_i("%f", 42, "");
-    format_i("%ld", 42, "");
-    format_i("%lld", 42, "");
-    format_i("%zd", 42, "");
-    format_i("%p", 42, "");
-    format_f("%d", 1.0f, "");
-    format_f("%s", 1.0f, "");
-    format_f("%Lf", 1.0f, "");
-    format_s("%d", "x", "");
-    format_s("%ls", "x", "");
-    format_s("%c", "x", "");
-    /* More conversions than values, a width or precision taken from an
-     * argument, and a write through an argument. */
-    format_i("%d %d", 1, "");
-    format_i("%d %s", 1, "");
-    format_s("%s%s%s%s", "x", "");
-    format_i("%*d", 1, "");
-    format_i("%.*d", 1, "");
-    format_f("%.*f", 1.0f, "");
-    format_s("%*s", "x", "");
-    format_i("%n", 1, "");
-    format_i("%d%n", 1, "");
-    format_s("%s%n", "x", "");
-    format_i("%1$d", 1, "");
-    /* A format that ends inside a conversion, and one printf does not know. */
-    format_i("%", 1, "");
-    format_i("50%", 1, "");
-    format_i("%-", 1, "");
-    format_i("%5", 1, "");
-    format_i("%5.", 1, "");
-    format_i("%h", 1, "");
-    format_i("%y", 1, "");
-    format_i("% ", 1, "");
-    /* A width or precision the buffer cannot hold. */
-    format_i("%1024d", 1, "");
-    format_i("%99999999999999999999d", 1, "");
-    format_f("%.1024f", 1.0f, "");
-    format_s("%2147483648s", "x", "");
-
-    /* The largest width accepted fills the buffer and ends in the ellipsis. */
-    Iron_String f = str("%1023d|"), wide = Iron_text_format_i(f, 1);
-    assert(iron_string_byte_len(&wide) == 1023);
-    assert(strcmp(iron_string_cstr(&wide) + 1020, "...") == 0);
+    /* raylib's buffer has 1024 bytes and cuts what is longer. */
+    Iron_String f = str("%5000d|"), wide = Iron_text_format_i(f, 1);
+    assert(iron_string_byte_len(&wide) == 5001);
+    assert(strcmp(iron_string_cstr(&wide) + 4998, " 1|") == 0);
     iron_string_release(&wide);
     iron_string_release(&f);
 }
@@ -180,6 +139,50 @@ static void expect_stop(int fd, const char *want, int line) {
         expect_stop(fd_, "iron: " want, __LINE__); \
     } while (0)
 
+/* A format that is not of the value stops the program (#1888). */
+static void bad_formats(void) {
+    /* A conversion for another type reads the value as that type. */
+    REFUSES(format_i("%s", 42, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%f", 42, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%ld", 42, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%lld", 42, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%zd", 42, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%p", 42, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_f("%d", 1.0f, ""), "Text.format_f with a format that does not take a");
+    REFUSES(format_f("%s", 1.0f, ""), "Text.format_f with a format that does not take a");
+    REFUSES(format_f("%Lf", 1.0f, ""), "Text.format_f with a format that does not take a");
+    REFUSES(format_s("%d", "x", ""), "Text.format_s with a format that does not take a");
+    REFUSES(format_s("%ls", "x", ""), "Text.format_s with a format that does not take a");
+    REFUSES(format_s("%c", "x", ""), "Text.format_s with a format that does not take a");
+    /* More conversions than values, a width or precision taken from an
+     * argument, and a write through an argument. */
+    REFUSES(format_i("%d %d", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%d %s", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_s("%s%s%s%s", "x", ""), "Text.format_s with a format that does not take a");
+    REFUSES(format_i("%*d", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%.*d", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_f("%.*f", 1.0f, ""), "Text.format_f with a format that does not take a");
+    REFUSES(format_s("%*s", "x", ""), "Text.format_s with a format that does not take a");
+    REFUSES(format_i("%n", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%d%n", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_s("%s%n", "x", ""), "Text.format_s with a format that does not take a");
+    REFUSES(format_i("%1$d", 1, ""), "Text.format_i with a format that does not take a");
+    /* A format that ends inside a conversion, and one printf does not know. */
+    REFUSES(format_i("%", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("50%", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%-", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%5", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%5.", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%h", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%y", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("% ", 1, ""), "Text.format_i with a format that does not take a");
+    /* A width or precision nobody means. */
+    REFUSES(format_i("%10000000d", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%99999999999999999999d", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_f("%.10000000f", 1.0f, ""), "Text.format_f with a format that does not take a");
+    REFUSES(format_s("%2147483648s", "x", ""), "Text.format_s with a format that does not take a");
+}
+
 /* The last lookup found something, or nothing (RaylibFailure, #1888). */
 static bool found_it(void) { return Iron_raylibfailure__code() == 0; }
 
@@ -219,109 +222,36 @@ static void drop(const char *one, const char *two) {
     dropped.paths[1] = strdup(two);
 }
 
-typedef void (*list_use)(const struct Iron_FilePathList *);
-static void use_get(const struct Iron_FilePathList *list) { Iron_filepathlist_get(*list, 0); }
-
-/* `use` ends the program with a panic that names `call`. */
-static void stops_unloaded(list_use use, const struct Iron_FilePathList *list, const char *call) {
-    int fds[2];
-    assert(pipe(fds) == 0);
-    fflush(NULL);
-    pid_t child = fork();
-    assert(child >= 0);
-    if (child == 0) {
-        dup2(fds[1], STDERR_FILENO);
-        close(fds[0]);
-        close(fds[1]);
-        use(list);
-        _exit(0);
-    }
-    close(fds[1]);
-    char text[4096];
-    size_t len = 0;
-    ssize_t n;
-    while (len < sizeof(text) - 1 && (n = read(fds[0], text + len, sizeof(text) - 1 - len)) > 0) len += (size_t)n;
-    text[len] = '\0';
-    close(fds[0]);
-    int status;
-    assert(waitpid(child, &status, 0) == child);
-    char want[128];
-    snprintf(want, sizeof(want), "iron: %s on a list of paths that was unloaded", call);
-    if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGABRT || !strstr(text, want)) {
-        fprintf(stderr, "expected a stop with [%s], got status %d and [%s]\n", want, status, text);
-        abort();
-    }
-}
-
-static void unloaded(const struct Iron_FilePathList *list) {
-    stops_unloaded(use_get, list, "FilePathList.get");
-    stops_unloaded(Iron_files_unload_list, list, "Files.unload_list");
-    stops_unloaded(Iron_files_unload_dropped, list, "Files.unload_dropped");
-}
-
-/* A list of paths until its unload and after it (#1945). */
-static void path_lists(const char *dir) {
-    Iron_String path = str(dir), nowhere = str("/no/such/directory");
-    struct Iron_FilePathList list = Iron_files_list(path);
-    int32_t count = Iron_filepathlist_count(list);
-    assert(count > 0);
-    Iron_String kept = Iron_filepathlist_get(list, 0);
-    assert(iron_string_byte_len(&kept) > strlen(dir));
-    expect(Iron_filepathlist_get(list, count), "");
-    expect(Iron_filepathlist_get(list, -1), "");
-    expect(Iron_filepathlist_get(list, INT32_MAX), "");
-    Iron_files_unload_list(&list);
-    assert(strncmp(iron_string_cstr(&kept), dir, strlen(dir)) == 0);  /* a copy */
-    iron_string_release(&kept);
-    unloaded(&list);
-
-    /* A list loaded since is another list, wherever its paths lie; many at
-     * once, unloaded from both ends. */
-    struct Iron_FilePathList many[20];
-    for (size_t i = 0; i < 20; i++) many[i] = Iron_files_list(path);
-    unloaded(&list);
-    for (size_t i = 0; i < 10; i++) {
-        Iron_files_unload_list(&many[i]);
-        Iron_String s = Iron_filepathlist_get(many[19 - i], count - 1);
-        assert(iron_string_byte_len(&s) > 0);
-        iron_string_release(&s);
-        Iron_files_unload_list(&many[19 - i]);
-        unloaded(&many[i]);
-    }
-
-    /* No paths: still one unload. */
-    struct Iron_FilePathList none = Iron_files_list_ex(nowhere, nowhere, true);
-    assert(Iron_filepathlist_count(none) == 0);
-    expect(Iron_filepathlist_get(none, 0), "");
-    Iron_files_unload_list(&none);
-    unloaded(&none);
-
-    /* A dropped list is the program's: the next drop leaves it alone, and its
-     * unload ends the drop it came from and no other. */
+/* The paths of a drop are the program's, and taking them ends the drop. */
+static void dropped_paths(void) {
     drop("a", "b");
-    struct Iron_FilePathList first = Iron_files_load_dropped();
-    struct Iron_FilePathList again = Iron_files_load_dropped();
+    Iron_List_Iron_String first = Iron_files_load_dropped();
+    assert(dropped.count == 0 && first.count == 2);
+    Iron_List_Iron_String none = Iron_files_load_dropped();
+    assert(none.count == 0);
     drop("c", "d");
-    expect(Iron_filepathlist_get(first, 0), "a");
-    expect(Iron_filepathlist_get(again, 1), "b");
-    Iron_files_unload_dropped(&first);
-    assert(dropped.count == 2);
-    unloaded(&first);
-    expect(Iron_filepathlist_get(again, 0), "a");
-    Iron_files_unload_list(&again);  /* the other unload frees it as well */
-    struct Iron_FilePathList second = Iron_files_load_dropped();
-    struct Iron_FilePathList twin = Iron_files_load_dropped();
-    expect(Iron_filepathlist_get(second, 1), "d");
-    Iron_files_unload_dropped(&second);
-    assert(dropped.count == 0);
-    expect(Iron_filepathlist_get(twin, 0), "c");
-    Iron_files_unload_dropped(&twin);
-    struct Iron_FilePathList empty = Iron_files_load_dropped();
-    assert(Iron_filepathlist_count(empty) == 0);
-    Iron_files_unload_dropped(&empty);
-    unloaded(&empty);
-    iron_string_release(&path);
-    iron_string_release(&nowhere);
+    assert(strcmp(iron_string_cstr(&first.items[0]), "a") == 0);
+    assert(strcmp(iron_string_cstr(&first.items[1]), "b") == 0);
+    Iron_List_Iron_String second = Iron_files_load_dropped();
+    assert(second.count == 2 && strcmp(iron_string_cstr(&second.items[1]), "d") == 0);
+    Iron_List_Iron_String_free(&first);
+    Iron_List_Iron_String_free(&none);
+    Iron_List_Iron_String_free(&second);
+}
+
+/* The bytes of a file, and a file of given bytes. */
+static Iron_List_uint8_t file_bytes(const char *path) {
+    int size = 0;
+    unsigned char *data = LoadFileData(path, &size);
+    assert(data != NULL && size > 0);
+    Iron_List_uint8_t out = {.items = malloc((size_t)size), .count = size, .capacity = size};
+    assert(out.items != NULL);
+    memcpy(out.items, data, (size_t)size);
+    UnloadFileData(data);
+    return out;
+}
+static bool file_of(Iron_String path, Iron_List_uint8_t bytes) {
+    return SaveFileData(iron_string_cstr(&path), bytes.items, (int)bytes.count);
 }
 
 /* Numbers a program can give where a small index is expected. */
@@ -563,10 +493,8 @@ static void sizes_with_lists(void) {
     Iron_String path = str("/nonexistent-directory/iron-1944");
     for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
         huge.count = huge.capacity = counts[i];
-        assert(!Iron_files_save_data(path, huge));
         assert(Iron_files_compress(huge).count == 0);
         assert(Iron_files__decompress(huge).count == 0);
-        expect(Iron_files_encode_base64(huge), "");
         assert(Iron_files_compute_crc32(huge) == 0);
     }
     iron_string_release(&path);
@@ -789,7 +717,7 @@ static void audio(const char *wav_path) {
     }
 
     /* A size with a list of bytes. */
-    Iron_List_uint8_t file = Iron_files_load_data(path);
+    Iron_List_uint8_t file = file_bytes(iron_string_cstr(&path));
     assert(file.count > 64);
     Iron_List_uint8_t whole = bytes_of(file.items, (size_t)file.count);
     struct Iron_Wave loaded = Iron_wave__load_from_memory(wav, whole);
@@ -1171,7 +1099,7 @@ static void image_formats(const char *scratch_dir) {
     Iron_String raw_path = str(path);
     uint8_t zeros[1024] = {0};
     Iron_List_uint8_t bytes = bytes_of(zeros, sizeof(zeros));
-    assert(Iron_files_save_data(raw_path, bytes));
+    assert(file_of(raw_path, bytes));
     free(bytes.items);
     snprintf(path, sizeof(path), "%s/iron-1971.png", scratch_dir);
     Iron_String png_path = str(path);
@@ -1223,7 +1151,7 @@ static void image_formats(const char *scratch_dir) {
         assert(!Iron_image__export(image, png_path));
         assert(Iron_image__export(image, raw_path));
         bytes = bytes_of(zeros, sizeof(zeros));
-        assert(Iron_files_save_data(raw_path, bytes));
+        assert(file_of(raw_path, bytes));
         free(bytes.items);
         Iron_image_unload(image);
         Iron_image_unload(canvas);
@@ -1448,7 +1376,7 @@ static void images(const char *scratch_dir) {
     uint8_t raw[72];
     for (size_t i = 0; i < sizeof(raw); i++) raw[i] = (uint8_t)i;
     Iron_List_uint8_t raw_bytes = bytes_of(raw, sizeof(raw));
-    assert(Iron_files_save_data(raw_path, raw_bytes));
+    assert(file_of(raw_path, raw_bytes));
     free(raw_bytes.items);
     struct Iron_Image loaded = Iron_image__load_raw(raw_path, 4, 4, 7, 8);
     assert(loaded.width == 4 && loaded.height == 4 && ((uint8_t *)loaded._data)[0] == 8);
@@ -1985,7 +1913,7 @@ static void music_owns_file(const char *wav_path, const char *scratch_dir) {
     for (int f = 0; f < 3; f++) {
         for (int by_stream = 0; by_stream < 2; by_stream++) {
             Iron_String path = str(files[f][0]), type = str(files[f][1]);
-            Iron_List_uint8_t file = Iron_files_load_data(path);
+            Iron_List_uint8_t file = file_bytes(iron_string_cstr(&path));
             assert(file.count > 0);
             void *pages = mmap(NULL, (size_t)file.count, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
             assert(pages != MAP_FAILED);
@@ -2272,8 +2200,9 @@ int main(int argc, char **argv) {
     setrlimit(RLIMIT_CORE, &(struct rlimit){0, 0});
     iron_runtime_init(0, NULL);  /* the table of interned strings */
     GROUP("formats", formats());
+    GROUP("bad_formats", bad_formats());
     GROUP("strings", strings());
-    GROUP("path_lists", path_lists(argv[2]));
+    GROUP("dropped_paths", dropped_paths());
     GROUP("materials", materials());
     GROUP("gamepads", gamepads());
     GROUP("gestures", gestures());
