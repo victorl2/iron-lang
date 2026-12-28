@@ -510,7 +510,9 @@ def run_cell(job):
     if not shutil.which('valgrind'):
         return name, None
     binary = os.path.join(work, name + '.bin')
-    r = subprocess.run([ironc, 'build', *OFF, path, '-o', binary], capture_output=True, timeout=600)
+    # (--no-borrow-check leaves out the errors of every build as well)
+    build = ['--no-borrow-check'] if what == WRONG else OFF
+    r = subprocess.run([ironc, 'build', *build, path, '-o', binary], capture_output=True, timeout=600)
     if r.returncode != 0:
         return name, 'build: ' + (r.stdout + r.stderr).decode(errors='replace')[-1200:]
     r = subprocess.run(['valgrind', '-q', '--error-exitcode=77', binary],
