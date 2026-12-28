@@ -72,7 +72,7 @@ typedef struct {
     const char            *file;
     uint32_t               line;
     Iron_BorrowStamp       stamp;
-    /* Set by borrow_reach.c for a report only (borrow_entry.h). */
+    /* Set by borrow_reach.c. Report data only (borrow_entry.h). */
     Iron_BorrowOrigin      origin;
     Iron_BorrowEnforcement enforcement;
     Iron_BorrowGroup       group;

@@ -660,7 +660,6 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
                 fputs("null", out);
             }
             if (f->incomplete) fputs(", \"incomplete\": true", out);
-            fprintf(out, ", \"origin\": \"%s\"", iron_borrow_origin_name(f->origin));
             fprintf(out, ", \"fully_verified\": %s", f->fully_verified ? "true" : "false");
             if (f->vouch_reason) {
                 fputs(", \"vouch\": {\"reason\": ", out);
@@ -681,6 +680,7 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
                 }
                 fputc(']', out);
             }
+            fprintf(out, ", \"origin\": \"%s\"", iron_borrow_origin_name(f->origin));
             fputc('}', out);
         }
         fputs(count ? "\n  ],\n" : "],\n", out);

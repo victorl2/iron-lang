@@ -1131,9 +1131,9 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         memset(x.lambdas, 0, sizeof(*x.lambdas) * (size_t)count);
         arrsetlen(x.builtin_at, (size_t)count);
         memset(x.builtin_at, 0, sizeof(*x.builtin_at) * (size_t)count);
-        for (int u = 0; u < count; u++) all[u].origin = origin_of(&all[u]);
-        for (int u = 0; u < real; u++) funcs[u].origin = all[u].origin;
     }
+    for (int u = 0; u < count; u++) all[u].origin = origin_of(&all[u]);
+    for (int u = 0; u < real; u++) funcs[u].origin = all[u].origin;
 
     Iron_Visitor walk = { &x, reach_visit, NULL };
     for (int u = 0; u < real; u++) {

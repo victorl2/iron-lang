@@ -5613,6 +5613,7 @@ from `main` and says what a run of the program can reach that the checker
 takes on trust or did not verify, with one call path to each, a shortest
 one, and the line of each call:
 
+<!-- doctest-skip: Declares a function a C adapter defines. tests/integration/borrow_entry_test.py checks this program. -->
 ```iron
 extern func c_fill(p: *Int)
 
