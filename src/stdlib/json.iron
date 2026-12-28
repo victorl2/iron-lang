@@ -4836,6 +4836,7 @@ val JSON_ESCAPES: [UInt8; 128] = [
 
 // Functions of the text alone. A position is inside the text or at its end,
 // and none of them reads anything else, whatever the position is.
+//iron:caps none
 object JsonText {}
 
 patch object JsonText {
