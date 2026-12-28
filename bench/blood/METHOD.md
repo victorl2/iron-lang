@@ -74,11 +74,15 @@ A receipt is `publishable` when every gate holds, and `exploratory` otherwise.
 | Gate | Linux x86-64 | macOS arm64 |
 |---|---|---|
 | Same output, order A B B A, 10 rounds or more, one session at a time | yes | yes |
+| Instructions and cycles counted | yes | yes |
 | One-minute load before each workload | 0.5 or less | 0.5 or less |
 | Processors busy with anything else during a workload | 0.5 or less | 0.5 or less |
 | Pinned to one processor | yes | not possible |
 | Cycles on the performance cores, every run | | 95 % or more |
 | Mains power | | yes |
+
+A container usually refuses the counters: on Linux the session has to run
+where `perf stat -e instructions:u true` works.
 
 macOS has no way to pin a process. The kernel does count the cycles of a
 process on each kind of core, so a run that was moved to an efficiency core
