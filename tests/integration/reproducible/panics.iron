@@ -1,0 +1,15 @@
+-- What the caller could have ruled out stops the program (reproducible.sh,
+-- #3271).
+import math
+
+func main(args: [String]) {
+    val workers = Pool("reductions", 2)
+    val two = [1.0, 2.0]
+    var s = RandomStream.v1(1, 2, 3)
+    println("before")
+    val which = args[0]
+    if which == "dot" { println("{Math.dot(two, [1.0])}") }                                -- @case dot | Math.dot: the views have different lengths
+    if which == "parallel" { println("{Math.parallel_dot([1.0], two, workers)}") }         -- @case parallel | Math.parallel_dot: the lists have different lengths
+    if which == "reversed" { println("{s.next_int(6, 1)}") }                               -- @case reversed | RandomStream.next_int: max is below min
+    println("after")
+}

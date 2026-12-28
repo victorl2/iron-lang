@@ -1,0 +1,243 @@
+-- The reductions, the solve and the random streams of `math`, for
+-- reproducible.sh (#3271). Every line but the ones that start with "#"
+-- must be the one reference.py prints from its own implementation, whatever
+-- the number of threads given as the argument. Floats are printed as bits.
+import math
+
+func bits(x: Float) -> String { return "{x.to_bits()}" }
+
+-- Numbers of very different sizes, so that the order of a sum shows.
+func numbers(trial: Int, n: Int) -> [Float] {
+    val sizes = [1.0, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, 10000000.0]
+    var s = RandomStream.v1(2026, trial, 0)
+    var xs: [Float] = []
+    for i in range(n) {
+        val u = s.next_float()
+        xs.push((u - 0.5) * sizes[s.next_int(0, 7)])
+    }
+    return xs
+}
+
+func streams() {
+    val low = -9223372036854775807 - 1
+    val high = 9223372036854775807
+    for seed in [0, 1, -1, high, low] {
+        for trial in [0, 7, -2] {
+            for replication in [0, 1, low] {
+                var s = RandomStream.v1(seed, trial, replication)
+                var line = "words {seed} {trial} {replication}"
+                for i in range(9) { line = line + " {s.next_uint()}" }
+                println(line)
+            }
+        }
+    }
+    var f = RandomStream.v1(42, 1, 2)
+    for i in range(20) { println("float {bits(f.next_float())}") }
+    -- The last ranges refuse almost half of the words.
+    val from = [1, 5, -5, low, 0, low, -3, low]
+    val to = [6, 5, 5, high, high, 0, 4, high - 1]
+    for r in range(from.len()) {
+        var s = RandomStream.v1(42, 2, r)
+        var line = "int {from[r]} {to[r]}"
+        for i in range(24) { line = line + " {s.next_int(from[r], to[r])}" }
+        println("{line} | {s.state()}")
+    }
+}
+
+-- A stream that is saved and restored after every draw is the stream.
+func saved() {
+    var whole = RandomStream.v1(-9, 3, 4)
+    var text = RandomStream.v1(-9, 3, 4).state()
+    var same = true
+    for i in range(50) {
+        match RandomStream.restore(text) {
+            Result.Ok(s) -> {
+                var again = s
+                if again.next_int(0, 6148914691236517205) != whole.next_int(0, 6148914691236517205) { same = false }
+                text = again.state()
+            }
+            Result.Err(e) -> println("not restored: {text}")
+        }
+    }
+    println("saved {same} {text == whole.state()} {text}")
+    for t in ["", " ", "iron-random-1", "iron-random-1 1 2 3", "iron-random-1 1 2 3 4 5",
+              "iron-random-1 1 2 3 4 ", "iron-random-1  1 2 3 4", "iron-random-1 1 2 3 4\n",
+              "iron-random-1 +1 2 3 4", "iron-random-1 01 2 3 4", "iron-random-1 -0 2 3 4",
+              "iron-random-1 x 2 3 4", "iron-random-1 1 2 3 -1", "iron-random-1 1 2 3 4611686018427387905",
+              "iron-random-1 9223372036854775808 2 3 4", "Iron-random-1 1 2 3 4",
+              "iron-random-2 1 2 3 4", "iron-random-10 1 2 3 4", "iron-random-1 1 2 3 4611686018427387904"] {
+        match RandomStream.restore(t) {
+            Result.Ok(s) -> println("restore ok {s.state()}")
+            Result.Err(e) -> {
+                match e {
+                    RandomStateError.UnknownVersion(v) -> println("restore unknown {v}")
+                    RandomStateError.Invalid -> println("restore invalid")
+                }
+            }
+        }
+    }
+}
+
+func reductions(workers: Pool) {
+    for n in [0, 1, 2, 3, 100, 4095, 4096, 4097, 8192, 8193, 12289, 20480, 28000, 40961] {
+        val a = numbers(1, n)
+        val b = numbers(2, n)
+        val dot = Math.dot(a, b)
+        val sum = Math.sum(a)
+        println("dot {n} {bits(dot)} {bits(Math.parallel_dot(a, b, workers))}")
+        println("sum {n} {bits(sum)} {bits(Math.parallel_sum(a, workers))}")
+        if bits(sum) != bits(a.sum()) { println("list sum differs at {n}") }
+    }
+    val part = numbers(1, 50)
+    println("part {bits(Math.dot(part.view().slice(10, 20), part.view().slice(30, 40)))}")
+    val zero = [-0.0]
+    println("zero {bits(Math.sum(zero))} {bits(Math.dot(zero, zero))}")
+}
+
+func solves() {
+    for n in [1, 2, 3, 8, 20] {
+        val rows = n + 5
+        val x = numbers(10 + n, rows * n)
+        var a = fill(n * n, 0.0)
+        for i in range(n) {
+            for j in range(n) {
+                a[i * n + j] = Math.dot(x.view().slice(i * rows, (i + 1) * rows), x.view().slice(j * rows, (j + 1) * rows))
+                -- What lies above the diagonal is not read.
+                if j > i { a[i * n + j] = 0.0 / 0.0 }
+            }
+        }
+        solve("{n}", a, numbers(40 + n, n))
+    }
+    solve("empty", [], [])
+    solve("indefinite", [4.0, 0.0, 0.0, 2.0, 1.0, 0.0, 1.0, 1.0, 9.0], [1.0, 2.0, 3.0])
+    solve("negative", [-1.0], [1.0])
+    solve("infinite", [1.0 / 0.0], [1.0])
+    solve("overflow", [1.0, 0.0, 1.0 / 0.0, 1.0], [1.0, 1.0])
+    solve("wide", [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], [1.0, 1.0])
+    solve("no side", [1.0], [])
+    solve("no matrix", [], [1.0])
+    val broken = [1.0, 9.0, 0.0 / 0.0, 1.0]
+    val ones = [1.0, 1.0]
+    match Math.cholesky_solve(broken, ones) {
+        Result.Ok(x) -> println("a NaN was accepted")
+        Result.Err(e) -> {
+            match e {
+                CholeskyError.Pivot(row, value) -> println("solve nan pivot {row} {value.is_nan()}")
+                CholeskyError.Dimensions(m, n) -> println("solve nan dimensions")
+            }
+        }
+    }
+}
+
+func solve(name: String, a: [Float], b: [Float]) {
+    match Math.cholesky_solve(a, b) {
+        Result.Ok(x) -> {
+            var line = "solve {name}"
+            for v in x { line = line + " " + bits(v) }
+            println(line)
+        }
+        Result.Err(e) -> {
+            match e {
+                CholeskyError.Dimensions(m, n) -> println("solve {name} dimensions {m} {n}")
+                CholeskyError.Pivot(row, value) -> println("solve {name} pivot {row} {bits(value)}")
+            }
+        }
+    }
+}
+
+-- One replication of a study: draws, a ridge fit, rounded scores and the
+-- score at index floor(0.9 n) of the sorted scores.
+func replicate(trial: Int, replication: Int) -> String {
+    val rows = 60
+    val columns = 4
+    var s = RandomStream.v1(77, trial, replication)
+    var x: [Float] = []
+    for i in range(rows * columns) { x.push(s.next_float() - 0.5) }
+    var y: [Float] = []
+    for r in range(rows) { y.push(x[r] - 2.0 * x[rows + r] + 0.1 * Float(s.next_int(-3, 3))) }
+    var a = fill(columns * columns, 0.0)
+    var b = fill(columns, 0.0)
+    for i in range(columns) {
+        val xi = x.view().slice(i * rows, (i + 1) * rows)
+        for j in range(columns) { a[i * columns + j] = Math.dot(xi, x.view().slice(j * rows, (j + 1) * rows)) }
+        a[i * columns + i] += 0.001
+        b[i] = Math.dot(xi, y)
+    }
+    var line = "study {trial} {replication} {s.next_uint()}"
+    match Math.cholesky_solve(a, b) {
+        Result.Ok(w) -> {
+            var scores: [Int] = []
+            for r in range(rows) {
+                var score = 0.0
+                for j in range(columns) { score += w[j] * x[j * rows + r] }
+                scores.push(Int(Math.round(score * 1000.0)))
+            }
+            for v in scores { line = line + " {v}" }
+            line = line + " | {Math.select_kth(scores.view_mut(), 54)}"
+        }
+        Result.Err(e) -> line = "study {trial} {replication} failed"
+    }
+    return line
+}
+
+func study(workers: Pool) {
+    for trial in [0, 1] {
+        var lines = fill(40, "")
+        for r in range(40) parallel(workers) { lines[r] = replicate(trial, r) }
+        for line in lines { println(line) }
+    }
+}
+
+-- One fit on columns long enough for several parts, in each of the two
+-- orders. What differs between the orders is reported, not judged.
+func fit(workers: Pool, ordered: Bool) -> [Float] {
+    val n = 20000
+    val columns = [numbers(60, n), numbers(61, n), numbers(62, n)]
+    val y = numbers(63, n)
+    var a = fill(9, 0.0)
+    var b = fill(3, 0.0)
+    for i in range(3) {
+        for j in range(3) {
+            if ordered { a[3 * i + j] = Math.dot(columns[i], columns[j]) }
+            else { a[3 * i + j] = Math.parallel_dot(columns[i], columns[j], workers) }
+        }
+        if ordered { b[i] = Math.dot(columns[i], y) }
+        else { b[i] = Math.parallel_dot(columns[i], y, workers) }
+    }
+    match Math.cholesky_solve(a, b) {
+        Result.Ok(w) -> return w.copy()
+        Result.Err(e) -> return []
+    }
+}
+
+func fits(workers: Pool) {
+    val serial = fit(workers, true)
+    val parallel_order = fit(workers, false)
+    var differ = 0
+    for i in range(3) {
+        println("fit {i} {bits(serial[i])} {bits(parallel_order[i])}")
+        if bits(serial[i]) != bits(parallel_order[i]) { differ += 1 }
+    }
+    var scores_differ = 0
+    for r in range(1000) {
+        var one = 0.0
+        var two = 0.0
+        for i in range(3) {
+            val x = Float(r * (i + 1)) - 700.0
+            one += serial[i] * x
+            two += parallel_order[i] * x
+        }
+        if Int(Math.round(one * 1000.0)) != Int(Math.round(two * 1000.0)) { scores_differ += 1 }
+    }
+    println("# serial and parallel order: {differ} of 3 coefficients and {scores_differ} of 1000 rounded scores differ")
+}
+
+func main(args: [String]) {
+    val workers = Pool("reductions", args[0].to_int().expect("a number of threads"))
+    streams()
+    saved()
+    reductions(workers)
+    solves()
+    study(workers)
+    fits(workers)
+}

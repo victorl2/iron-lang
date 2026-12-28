@@ -1,0 +1,59 @@
+-- A compatibility fixture (reproducible.sh, #3271): L'Ecuyer's MRG32k3a, the
+-- generator behind draws that programs made before RandomStream existed. Its
+-- numbers must never change with the compiler or the library. It is not a
+-- part of the library, and RandomStream does not replace what it drew.
+
+object Mrg32k3a {
+    var s10: Int
+    var s11: Int
+    var s12: Int
+    var s20: Int
+    var s21: Int
+    var s22: Int
+
+    init(s10: Int, s11: Int, s12: Int, s20: Int, s21: Int, s22: Int) {
+        self.s10 = s10
+        self.s11 = s11
+        self.s12 = s12
+        self.s20 = s20
+        self.s21 = s21
+        self.s22 = s22
+    }
+
+    -- The next integer, 1 to 4294967087. Times 2.328306549295727688e-10 it
+    -- is the uniform number in (0, 1) the generator is known for.
+    func next() -> Int {
+        val m1 = 4294967087
+        val m2 = 4294944443
+        var p1 = (1403580 * self.s11 - 810728 * self.s10) % m1
+        if p1 < 0 { p1 += m1 }
+        self.s10 = self.s11
+        self.s11 = self.s12
+        self.s12 = p1
+        var p2 = (527612 * self.s22 - 1370589 * self.s20) % m2
+        if p2 < 0 { p2 += m2 }
+        self.s20 = self.s21
+        self.s21 = self.s22
+        self.s22 = p2
+        if p1 > p2 { return p1 - p2 }
+        return p1 - p2 + m1
+    }
+}
+
+func show(var g: Mrg32k3a) {
+    for i in range(2000) {
+        val z = g.next()
+        if i < 10 or i % 100 == 99 {
+            println("mrg32k3a {i} {z} {(Float(z) * 0.0000000002328306549295727688).to_bits()}")
+        }
+    }
+}
+
+func main() {
+    var a = Mrg32k3a(12345, 12345, 12345, 12345, 12345, 12345)
+    var b = Mrg32k3a(1, 2, 3, 4, 5, 6)
+    var c = Mrg32k3a(4294967086, 0, 0, 0, 0, 4294944442)
+    show(a)
+    show(b)
+    show(c)
+}
