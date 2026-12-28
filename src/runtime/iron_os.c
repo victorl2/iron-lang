@@ -877,6 +877,27 @@ static Iron_String fh_read_open(int fd, int64_t offset, int64_t max_bytes) {
     return slot[cur];
 }
 
+/* read_into: the rules of read, into the program's own bytes. */
+int64_t Iron_filehandle__read_into(int64_t fd64, int64_t stamp, Iron_View_uint8_t out) {
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_READ, &fd, NULL)) return 0;
+    uint64_t left = 0;
+    bool regular = fh_regular_left(fd, -1, &left);
+    int64_t length = 0;
+    while (length < out.len) {
+        int64_t got = fh_read_some(fd, (char *)out.ptr + length, (size_t)(out.len - length), -1);
+        if (got < 0) {
+            fh_fail(errno, 0);
+            length = 0;
+            break;
+        }
+        length += got;
+        if (got == 0 || !regular) break;
+    }
+    fh_end(fd);
+    return length;
+}
+
 Iron_String Iron_filehandle__read(int64_t fd, int64_t stamp, int64_t max_bytes) {
     if (max_bytes < 0) iron_panic_filehandle_argument("read", "max_bytes", max_bytes);
     return fh_read(fd, stamp, -1, max_bytes);
