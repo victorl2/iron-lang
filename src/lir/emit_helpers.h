@@ -772,9 +772,8 @@ void emit_val(Iron_StrBuf *sb, IronLIR_ValueId id);
  * read of a tag goes through emit_enum_tag, and every construction leaves
  * `.tag` out; code that names the member of such a struct does not compile. */
 bool emit_enum_is_tagless(const Iron_Type *t, int *full, int *field);
-/* The tag of the enum or interface value `lv`, a C lvalue or `(*p)` with a
- * name p: `lv.tag`, `p->tag`, or what a tagless enum has in their place. In
- * the arena. */
+/* The tag of the enum or interface value `lv`, a C lvalue: `lv.tag`, or what
+ * a tagless enum has in its place. In the arena. */
 const char *emit_enum_tag(EmitCtx *ctx, const Iron_Type *t, const char *lv);
 /* What follows a value of enum `t`, written between parentheses after a `(`,
  * to make its tag: `.tag`, or the test and the closing parenthesis. */

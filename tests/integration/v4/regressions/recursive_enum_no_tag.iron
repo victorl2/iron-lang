@@ -38,6 +38,38 @@ object Garden {
     }
 }
 
+object Bed {
+    var tree: Tree
+    var name: String
+    init(tree: Tree, name: String) {
+        self.tree = tree
+        self.name = name
+    }
+}
+
+object Park {
+    var row: [Tree; 3]
+    var beds: [Bed; 2]
+    var more: [Bed]
+    init() {
+        self.row = [Tree.Empty, full(1), full(2)]
+        self.beds = [Bed(full(2), "a bed whose name needs memory"), Bed(Tree.Empty, "b")]
+        self.more = [Bed(Tree.Empty, "c"), Bed(full(1), "a third bed whose name needs memory")]
+    }
+    readonly func size() -> Int {
+        var n = 0
+        for t in self.row { n = n * 10 + count(t) }
+        for b in self.beds { n = n * 10 + count(b.tree) + b.name.len() }
+        for b in self.more {
+            match b.tree {
+                Tree.Empty -> n += 1
+                Tree.Node(l, _) -> n += 100 + count(l)
+            }
+        }
+        return n
+    }
+}
+
 func full(depth: Int) -> Tree {
     if depth == 0 { return Tree.Empty }
     return Tree.Node(full(depth - 1), full(depth - 1))
@@ -123,6 +155,15 @@ func main() {
     val a = find(2)
     val b = find(-1)
     println("{a} {b == null}")
+
+    var park = Park()
+    println("{park.size()}")
+    val other = park.copy()
+    park.row[1] = Tree.Empty
+    park.row[0] = full(3)
+    park.beds[0].tree = Tree.Empty
+    park.more[0].tree = full(2)
+    println("{park.size()} {other.size()} {park.row[0] == other.row[0]} {park.row[1] == Tree.Empty}")
 
     var w = watch(3)
     println("{w}")

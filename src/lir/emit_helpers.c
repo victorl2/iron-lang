@@ -1827,7 +1827,6 @@ const char *emit_enum_tag(EmitCtx *ctx, const Iron_Type *t, const char *lv) {
     bool tagless = emit_enum_is_tagless(t, NULL, NULL);
     Iron_StrBuf sb = iron_strbuf_create(128);
     if (tagless) iron_strbuf_appendf(&sb, "((%s%s", lv, emit_enum_tag_close(ctx, t));
-    else if (strncmp(lv, "(*", 2) == 0) iron_strbuf_appendf(&sb, "%.*s->tag", (int)strlen(lv) - 3, lv + 2);
     else iron_strbuf_appendf(&sb, "%s.tag", lv);
     const char *out = iron_arena_strdup(ctx->arena, iron_strbuf_get(&sb), sb.len);
     iron_strbuf_free(&sb);
