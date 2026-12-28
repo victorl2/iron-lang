@@ -20550,93 +20550,26 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         }
     }
     if (ctx->value_block) {
-        /* use_block_min[vid] = earliest block index where vid is used as operand.
-         * Tracks both value operands (store.value, binop operands, etc.) and
-         * pointer operands (load.ptr, store.ptr) for ALLOCA hoisting. */
+        /* use_block_min[vid] = earliest block, in the order the C is written,
+         * where vid is an operand. Every kind of instruction counts: the block
+         * after a `match` used as a value stands before the arm that gives the
+         * value, and what it builds may be an object, a tuple or a variant as
+         * well as an operator or a call (#2189). */
         struct { IronLIR_ValueId key; int value; } *use_block_min = NULL;
-
-        /* Helper macro: record that value V is used in block BI2 */
-#define TRACK_USE(v, bi2_) do { \
-    if ((v) != IRON_LIR_VALUE_INVALID) { \
-        ptrdiff_t _idx = hmgeti(use_block_min, (v)); \
-        if (_idx < 0 || (bi2_) < use_block_min[_idx].value) \
-            hmput(use_block_min, (v), (bi2_)); \
-    } \
-} while (0)
 
         for (int bi2 = 0; bi2 < fn->block_count; bi2++) {
             IronLIR_Block *blk = fn->blocks[bi2];
             int lexical_bi = emit_structured_lexical_rank(structured_loops, bi2);
             for (int ii = 0; ii < blk->instr_count; ii++) {
-                IronLIR_Instr *in = blk->instrs[ii];
-                /* Track all value operand uses for backward-reference detection. */
-                switch ((int)(in->kind)) {
-                case IRON_LIR_STORE:
-                    TRACK_USE(in->store.value, lexical_bi);
-                    TRACK_USE(in->store.ptr, lexical_bi);
-                    break;
-                case IRON_LIR_LOAD:
-                    TRACK_USE(in->load.ptr, lexical_bi);
-                    break;
-                case IRON_LIR_GET_INDEX:
-                    TRACK_USE(in->index.array, lexical_bi);
-                    TRACK_USE(in->index.index, lexical_bi);
-                    break;
-                case IRON_LIR_SET_INDEX:
-                    TRACK_USE(in->index.array, lexical_bi);
-                    TRACK_USE(in->index.index, lexical_bi);
-                    TRACK_USE(in->index.value, lexical_bi);
-                    break;
-                case IRON_LIR_ADD: case IRON_LIR_SUB: case IRON_LIR_MUL:
-                case IRON_LIR_DIV: case IRON_LIR_MOD:
-                case IRON_LIR_EQ: case IRON_LIR_NEQ: case IRON_LIR_LT:
-                case IRON_LIR_LTE: case IRON_LIR_GT: case IRON_LIR_GTE:
-                case IRON_LIR_AND: case IRON_LIR_OR:
-                case IRON_LIR_SHL: case IRON_LIR_SHR:
-                case IRON_LIR_BAND: case IRON_LIR_BOR: case IRON_LIR_BXOR:
-                    TRACK_USE(in->binop.left, lexical_bi);
-                    TRACK_USE(in->binop.right, lexical_bi);
-                    break;
-                case IRON_LIR_NEG: case IRON_LIR_NOT: case IRON_LIR_BNOT:
-                    TRACK_USE(in->unop.operand, lexical_bi);
-                    break;
-                case IRON_LIR_CALL:
-                    for (int ai = 0; ai < in->call.arg_count; ai++)
-                        TRACK_USE(in->call.args[ai], lexical_bi);
-                    break;
-                case IRON_LIR_BRANCH:
-                    TRACK_USE(in->branch.cond, lexical_bi);
-                    break;
-                case IRON_LIR_RETURN:
-                    if (!in->ret.is_void) TRACK_USE(in->ret.value, lexical_bi);
-                    break;
-                case IRON_LIR_GET_FIELD:
-                    TRACK_USE(in->field.object, lexical_bi);
-                    break;
-                case IRON_LIR_SET_FIELD:
-                    TRACK_USE(in->field.object, lexical_bi);
-                    TRACK_USE(in->field.value, lexical_bi);
-                    break;
-                case IRON_LIR_INTERP_STRING:
-                    for (int pi2 = 0; pi2 < in->interp_string.part_count; pi2++)
-                        TRACK_USE(in->interp_string.parts[pi2], lexical_bi);
-                    break;
-                case IRON_LIR_CAST:
-                    TRACK_USE(in->cast.value, lexical_bi);
-                    break;
-                case IRON_LIR_IS_NULL: case IRON_LIR_IS_NOT_NULL:
-                    TRACK_USE(in->null_check.value, lexical_bi);
-                    break;
-                /* -Wswitch-enum opt-out: use-site hoist tracker only needs to
-                 * inspect opcodes that consume a typed operand; opcodes with
-                 * no value dependency (labels, nop-like markers) are safely
-                 * skipped. */
-                default:
-                    break;
+                IronLIR_Operands operands = iron_lir_operands(blk->instrs[ii]);
+                IronLIR_ValueId vid;
+                while (iron_lir_next_operand(&operands, &vid)) {
+                    ptrdiff_t at = hmgeti(use_block_min, vid);
+                    if (at < 0 || lexical_bi < use_block_min[at].value)
+                        hmput(use_block_min, vid, lexical_bi);
                 }
             }
         }
-#undef TRACK_USE
 
         /* For each non-entry-block value used before its definition block, hoist */
         for (int bi2 = 1; bi2 < fn->block_count; bi2++) {
@@ -20645,7 +20578,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                 IronLIR_Instr *in = blk->instrs[ii];
                 if (in->id == IRON_LIR_VALUE_INVALID) continue;
                 if (ctx->inline_eligible && hmgeti(ctx->inline_eligible, in->id) >= 0) continue;
-                if (iron_lir_is_terminator(in->kind)) continue;
+                if (iron_lir_is_terminator(in->kind) || in->kind == IRON_LIR_FUNC_REF) continue;
                 if (ctx->phi_hoisted && hmgeti(ctx->phi_hoisted, in->id) >= 0) continue;
 
                 ptrdiff_t um = hmgeti(use_block_min, in->id);
