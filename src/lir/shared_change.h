@@ -121,6 +121,16 @@ IronLIR_SharedChangeEntry *iron_lir_part_release_compute(IronLIR_Module *module)
 bool iron_lir_instr_releases_part(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                                   IronLIR_SharedChangeEntry *map);
 
+/* The table of `iron_lir_viewed_change_compute` for a view of bytes (`Bytes`,
+ * #3508): only what may release, replace or move something that owns the
+ * characters of a String or elements of one byte, or for which this cannot
+ * be told. `iron_lir_instr_changes_bytes` asks it of one instruction a view
+ * is held across, where the end of a value the function holds itself counts
+ * as well. */
+IronLIR_SharedChangeEntry *iron_lir_bytes_change_compute(IronLIR_Module *module);
+bool iron_lir_instr_changes_bytes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                  IronLIR_SharedChangeEntry *map);
+
 /* Whether the copy a `val` binding makes of a value of type `t` only
  * retains what the value shares (a String, a function value, a handle, and
  * an object, tuple, optional or enum made of these and of numbers, with no

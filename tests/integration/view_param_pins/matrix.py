@@ -41,7 +41,11 @@ object Crate {
     var fa: [Holder; 2]
     var bv: [Holder; <=4]
     var t: String
+    var bs: [UInt8]
+    var ot: String?
     init() {
+        self.bs = [UInt8(1), UInt8(2)]
+        self.ot = name(11)
         self.hs = [Holder(1), Holder(2)]
         self.ns = [1, 2]
         self.ss = [name(6), name(7)]
@@ -59,6 +63,7 @@ object Desk {
     var c: Crate
     init() { self.c = Crate() }
 }
+func given(f: func() -> Void) { f() }
 func setone(var l: [String]) { l[0] = name(9) }
 func renew(var h: Holder) { h = Holder(8) }
 func run(var a: Crate, var b: Crate) {
@@ -104,11 +109,21 @@ CHANGES = {
     'clear': ('a.hs[0].note.bytes()', 'b.hs.clear()', 'v.to_string()', 'UInt8', True),
     'fixed': ('a.fa[0].note.bytes()', 'b.fa[0] = Holder(9)', 'v.to_string()', 'UInt8', True),
     'bounded': ('a.bv[1].note.bytes()', 'b.bv.pop()', 'v.to_string()', 'UInt8', True),
+    # The views of bytes, which are pinned by what a change may free (#3508).
+    'bytes': ('a.bs.view()', 'for q in range(50) { b.bs.push(3) }', '"{v[1]}"', 'UInt8', True),
+    'byteslist': ('a.bs.view()', 'b.bs = [UInt8(7)]', '"{v[1]}"', 'UInt8', True),
+    'byteswhole': ('a.bs.view()', 'b = Crate()', '"{v[1]}"', 'UInt8', True),
+    'bytestaken': ('a.bs.view()', 'if b.ns.len() > 0 {\n    val w = b.bs.take()\n}', '"{v[1]}"',
+                   'UInt8', True),
+    'textwhole': ('a.t.bytes()', 'b = Crate()', 'v.to_string()', 'UInt8', True),
+    'textgiven': ('a.t.bytes()', 'given(func() { b.t = name(78) })', 'v.to_string()', 'UInt8', True),
     'loop': ('a.hs.view()', 'for q in range(2) { b.more() }', 'v[1].note', 'Holder', True),
     # Nothing the view reads is moved or freed.
     'other': ('a.hs.view()', 'b.t = name(8)', 'v[1].note', 'Holder', False),
     'otherelement': ('a.sub[0].view()', 'b.sub[1] = [9]', '"{v[1]}"', 'Int', False),
     'outer': ('a.sub[0].view()', 'for q in range(30) { b.sub.push([q]) }', '"{v[1]}"', 'Int', False),
+    'numbers': ('a.t.bytes()', 'for q in range(50) { b.ns.push(q) }', 'v.to_string()', 'UInt8', False),
+    'numberslist': ('a.bs.view()', 'b.ns = [7]', '"{v[1]}"', 'UInt8', False),
     'behind': ('a.hs[1].note.bytes()', 'b.hs.remove(0)', 'v.to_string()', 'UInt8', False),
     'nothing': ('a.hs.view()', 'if b.ns.len() > 9 { b.more() }', 'v[1].note', 'Holder', False),
     'before': ('a.hs.view()', None, 'v[1].note', 'Holder', False),
