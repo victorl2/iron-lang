@@ -224,6 +224,7 @@ typedef struct Carrier {
     int              tid;                       /* set before clock_known */
     bool             to_fd;                     /* its last task waits for a descriptor now */
     uint64_t         seen_picks, seen_time;     /* by the monitor */
+    uint64_t         asleep_since;              /* (also) */
     int              index;
     bool             searching;
     bool             idle;                      /* under s_idle_lock */
@@ -1120,23 +1121,39 @@ static void carrier_start(bool searching) {
  * has taken a task at all, some more are, for those that compute. Carriers
  * beyond the number of processors end when they have been idle for a while. */
 #define VT_LOOK_NS  UINT64_C(10000000)
+#define VT_LONG_NS  UINT64_C(100000000)     /* so long nobody waits for a lock of malloc */
 #define VT_AGAIN_NS UINT64_C(1000000)       /* after a look that found blocked ones */
 
-/* A thread that has used no processor time either sleeps in the system or was
- * not given any, on a machine that has more to do than processors. Another
- * carrier would not help the second. */
-static bool carrier_runnable(const Carrier *c) {
-    if (iron_sched_on || !atomic_load(&c->clock_known)) return false;
-    char text[256];
-    snprintf(text, sizeof(text), "/proc/self/task/%d/stat", c->tid);
-    int fd = open(text, O_RDONLY | O_CLOEXEC);
+/* The start of a file of /proc about the thread of `c`. */
+static bool carrier_file(const Carrier *c, const char *name, char *text, size_t size) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/self/task/%d/%s", c->tid, name);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
-    ssize_t n = read(fd, text, sizeof(text) - 1);
+    ssize_t n = read(fd, text, size - 1);
     close(fd);
-    if (n <= 0) return false;
-    text[n] = 0;
+    text[n > 0 ? n : 0] = 0;
+    return n > 0;
+}
+
+/* What a thread does that has used no processor time for a moment. */
+enum {
+    VT_NOT_RUN,         /* it was not given any: another carrier would wait with it */
+    VT_FOR_A_LOCK,      /* it may wait for a lock of malloc or of the kernel, whose
+                         * owner was not given any: another would want it too */
+    VT_IN_A_CALL        /* it is asleep in a system call */
+};
+static int carrier_asleep(const Carrier *c) {
+    if (iron_sched_on || !atomic_load(&c->clock_known)) return VT_IN_A_CALL;
+    char text[256];
+    if (!carrier_file(c, "stat", text, sizeof(text))) return VT_FOR_A_LOCK;
     const char *end = strrchr(text, ')');       /* (after the name) */
-    return end && end[1] == ' ' && end[2] == 'R';
+    char state = end && end[1] == ' ' ? end[2] : '?';
+    if (state == 'R') return VT_NOT_RUN;
+    if (state != 'S' || !carrier_file(c, "syscall", text, sizeof(text))) return VT_FOR_A_LOCK;
+    char *after;
+    long call = strtol(text, &after, 10);
+    return after != text && call != SYS_futex ? VT_IN_A_CALL : VT_FOR_A_LOCK;
 }
 
 /* How many carriers block. *picks: the tasks all of them have taken. *ran:
@@ -1146,7 +1163,7 @@ static int carriers_look(uint64_t *picks, bool *ran) {
     static uint64_t looked;             /* (only the monitor looks) */
     uint64_t now = vt_now(), time = now - looked, had = 0, wished = 0;
     looked = now;
-    int blocked = 0, n = atomic_load(&s_ncarriers);
+    int blocked = 0, locked = 0, n = atomic_load(&s_ncarriers);
     *picks = 0;
     for (int i = 0; i < n; i++) {
         Carrier *c = atomic_load(&s_carriers[i]);
@@ -1157,18 +1174,26 @@ static int carriers_look(uint64_t *picks, bool *ran) {
         /* (a schedule does not depend on how fast the machine is) */
         if (!iron_sched_on && atomic_load(&c->clock_known) && clock_gettime(c->clock, &ts) == 0)
             used = (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
-        if (in_task && p == c->seen_picks && used == c->seen_time && !carrier_runnable(c)) {
+        int asleep = in_task && p == c->seen_picks && used == c->seen_time ? carrier_asleep(c) : VT_NOT_RUN;
+        if (asleep == VT_NOT_RUN) {
+            c->asleep_since = now;
+            if (in_task && used >= c->seen_time) {
+                had += used - c->seen_time;
+                wished += time;
+            }
+        } else if (asleep == VT_IN_A_CALL || now - c->asleep_since >= VT_LONG_NS) {
             blocked++;
-        } else if (in_task && used >= c->seen_time) {
-            had += used - c->seen_time;
-            wished += time;
+        } else if (now - c->asleep_since >= VT_LOOK_NS) {
+            locked++;
         }
         c->seen_picks = p;
         c->seen_time = used;
         *picks += p;
     }
     *ran = iron_sched_on || had >= wished / 2;
-    return blocked;
+    /* Not all of them: carriers that wait for the same lock would bring more
+     * carriers that wait for it, and so on. */
+    return blocked + (locked < s_carriers_base ? locked : s_carriers_base);
 }
 
 static int carriers_count(void) {
@@ -1214,7 +1239,7 @@ static void *monitor_main(void *arg) {
          * not run: one more would wait with them. But ready tasks do not wait
          * for ever there either: with a thread each they had their turn. */
         stuck_for = held && stuck ? stuck_for + 1 : 0;
-        if (held && stuck && pause == VT_LOOK_NS && (ran || stuck_for >= 10)) {
+        if (held && stuck && pause == VT_LOOK_NS && ((ran && count < 2 * s_carriers_base) || stuck_for >= 10)) {
             if (wanted < more) wanted = more;
             if (more < 64) more *= 2;
         } else if (!stuck) {
