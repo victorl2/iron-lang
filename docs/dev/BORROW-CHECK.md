@@ -6057,6 +6057,18 @@ The parts:
   `copy` or `drop` block: `iron_lir_copy_is_retain`) is retained at entry
   (`$copy` of the parameter's slot, or `iron_rc_retain` for a handle) and
   let go before every return. A function whose bit is clear is unchanged.
+- A parameter of such a function is not held when the body reads neither it
+  nor anything it read out of it at or after an instruction that may change
+  a place of somebody else (`param_read_after_change`, #3497): until then
+  the caller's place is as it was. A number read out of it counts as such a
+  read, since a native may work at that address; only the operations on an
+  atomic number are over with their one access. A value of these that is
+  stored, captured, or given to a call beside the address of a place is not
+  followed, and the parameter is held.
+- A call through a handle in a `val` field of a parameter that is held as a
+  copy takes no count of its own (`emit_rc_receiver_needs_pin`): nothing
+  writes the parameter or the field, and the copy counts the handle until
+  the function returns.
 - A parameter that is not held (a list, a map, an object whose copy is a
   clone or runs a block) is no longer private in the callee (`place_is_private`,
   `owned_vars`): an element or field read from it is kept by the #1522
