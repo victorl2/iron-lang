@@ -1,0 +1,18 @@
+-- B3 (#3167): a loop over a view of a bounded vector of numbers, whose round
+-- calls a function that empties the vector.
+object Book {
+    var sizes: [Int; <=4]
+    init() { self.sizes = [1, 2, 3] }
+}
+var book: Book = Book()
+func change() { book.sizes.clear() }
+func sum(v: View[Int]) -> Int {
+    var n = 0
+    for x in v {
+        n += x
+        change()
+    }
+    return n
+}
+//iron:borrow
+func main() { println("{sum(book.sizes.view())}") }

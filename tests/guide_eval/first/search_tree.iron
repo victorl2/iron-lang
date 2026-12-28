@@ -1,0 +1,98 @@
+object Node {
+    val value: Int
+    var left: shared Node?
+    var right: shared Node?
+
+    init(value: Int) {
+        self.value = value
+        self.left = null
+        self.right = null
+    }
+}
+
+func insert_below(node: shared Node, value: Int) -> Bool {
+    if value == node.value { return false }
+    if value < node.value {
+        val left = node.left
+        if left == null {
+            node.left = shared Node(value)
+            return true
+        }
+        return insert_below(left, value)
+    }
+    val right = node.right
+    if right == null {
+        node.right = shared Node(value)
+        return true
+    }
+    return insert_below(right, value)
+}
+
+func contains_below(node: shared Node?, value: Int) -> Bool {
+    if node == null { return false }
+    if value == node.value { return true }
+    if value < node.value { return contains_below(node.left, value) }
+    return contains_below(node.right, value)
+}
+
+func height_below(node: shared Node?) -> Int {
+    if node == null { return 0 }
+    val left = height_below(node.left)
+    val right = height_below(node.right)
+    if left > right { return left + 1 }
+    return right + 1
+}
+
+func collect_below(node: shared Node?, var out: [Int]) {
+    if node == null { return }
+    collect_below(node.left, out)
+    out.push(node.value)
+    collect_below(node.right, out)
+}
+
+object SearchTree {
+    var root: shared Node?
+
+    init() {
+        self.root = null
+    }
+
+    // Says whether the value was new.
+    func insert(value: Int) -> Bool {
+        val root = self.root
+        if root == null {
+            self.root = shared Node(value)
+            return true
+        }
+        return insert_below(root, value)
+    }
+
+    readonly func contains(value: Int) -> Bool {
+        return contains_below(self.root, value)
+    }
+
+    readonly func height() -> Int {
+        return height_below(self.root)
+    }
+
+    readonly func in_order() -> [Int] {
+        var out: [Int] = []
+        collect_below(self.root, out)
+        return out
+    }
+}
+
+func main() {
+    var tree = SearchTree()
+    var added = 0
+    for v in [50, 30, 70, 20, 40, 60, 80, 30] {
+        if tree.insert(v) { added += 1 }
+    }
+    var parts: [String] = []
+    for v in tree.in_order() { parts.push("{v}") }
+    println("{added}")
+    println(" ".join(parts))
+    println("{tree.height()}")
+    println("{tree.contains(60)}")
+    println("{tree.contains(65)}")
+}

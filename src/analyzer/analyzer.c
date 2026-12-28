@@ -16,6 +16,7 @@
 #include "analyzer/borrow.h"
 #include "analyzer/effects.h"
 #include "analyzer/unused_var.h"
+#include "analyzer/unread_result.h"
 #include "analyzer/match_value.h"
 #include "analyzer/escape.h"
 #include "analyzer/concurrency.h"
@@ -393,6 +394,10 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
      * tree the resolver has seen, including ones with prior errors.
      * Cancellation polled at per-function boundary inside the pass. */
     iron_unused_var_check(program, result.global_scope, arena, diags, cancel_flag);
+
+    /* Step 3.7: a Result, or a task that returns one, under a name that is
+     * never read (W0620, #3274). */
+    iron_unread_result_check(program, arena, diags, cancel_flag);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
