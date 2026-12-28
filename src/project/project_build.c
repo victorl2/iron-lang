@@ -915,7 +915,8 @@ static bool option_takes_value(const char *arg) {
     return strcmp(arg, "-o") == 0 || strcmp(arg, "--output") == 0 ||
            strcmp(arg, "--target") == 0 || strcmp(arg, "--target-cpu") == 0 ||
            strcmp(arg, "--simd") == 0 || strcmp(arg, "--borrow-base") == 0 ||
-           strcmp(arg, "--ml-backend") == 0;
+           strcmp(arg, "--ml-backend") == 0 || strcmp(arg, "--schedules") == 0 ||
+           strcmp(arg, "--schedule") == 0;
 }
 
 static bool is_link_flag(const char *arg) {
@@ -2071,7 +2072,7 @@ static int cmd_test(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
         "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--borrow-base=", "--offline", "--ml-backend=", "--ml-backend",
-        "--schedules=", "--schedule=", NULL };
+        "--schedules=", "--schedules", "--schedule=", "--schedule", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
     bool colors = iron_color_init();
     /* `iron test [filter]`, or `iron test -- <filter>` for a filter that
@@ -2086,7 +2087,8 @@ static int cmd_test(int argc, char **argv) {
             }
             break;
         }
-        if (strcmp(argv[i], "--ml-backend") == 0) { i++; continue; }
+        if (strcmp(argv[i], "--ml-backend") == 0 || strcmp(argv[i], "--schedules") == 0 ||
+            strcmp(argv[i], "--schedule") == 0) { i++; continue; }
         if ((argv[i][0] != '-' || argv[i][1] == '\0') && !filter) filter = argv[i];
     }
 
@@ -2188,9 +2190,14 @@ static int cmd_test(int argc, char **argv) {
         } else {
             /* Both test runners get the package policy, including every
              * vendor override. Only the combined input has file markers. */
-            for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++)
-                if (strncmp(argv[i], "--schedules=", 12) == 0 || strncmp(argv[i], "--schedule=", 11) == 0)
+            for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
+                bool value_apart = strcmp(argv[i], "--schedules") == 0 || strcmp(argv[i], "--schedule") == 0;
+                if (value_apart || strncmp(argv[i], "--schedules=", 12) == 0 ||
+                    strncmp(argv[i], "--schedule=", 11) == 0)
                     path_list_add(&borrow_args, argv[i]);
+                if (value_apart) path_list_add(&borrow_args, argv[++i]);
+                else if (option_takes_value(argv[i])) i++;
+            }
             char **args = calloc((size_t)borrow_args.count + 9, sizeof(*args));
             if (!args) {
                 iron_print_error(colors, "out of memory preparing test arguments");

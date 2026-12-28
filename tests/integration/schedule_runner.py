@@ -118,6 +118,10 @@ with tempfile.TemporaryDirectory() as work:
     for bad in ("--schedules=0", "--schedules=x", "--schedules=", "--schedule=-1"):
         rc, out = run(ironc, "test", "t.iron", bad, cwd=root)
         check(f"{bad} is refused", rc == 1 and "error: --schedule" in out, out)
+    rc, out = run(ironc, "test", "--schedules", "3", "t.iron", "locked", cwd=root)
+    check("the value as an argument of its own", rc == 0 and "test locked update ... ok (3 schedules)" in out, out)
+    rc, out = run(ironc, "test", "t.iron", "--schedule", cwd=root)
+    check("an option without its value", rc == 1 and "error: --schedule requires a value" in out, out)
     rc, out = run(ironc, "test", "t.iron", "--schedules=2", "--schedule=1", cwd=root)
     check("one of the two", rc == 1 and "not both" in out, out)
 
@@ -139,6 +143,11 @@ with tempfile.TemporaryDirectory() as work:
         check("one schedule of a package", rc != 0
               and "test locked update ... ok\n" in out
               and f"(schedule {m.group(1)})" in out, out)
+    rc, out = run(iron, "test", "--schedules", "3", "locked", cwd=pkg)
+    check("a package, with the value as an argument of its own",
+          "test locked update ... ok (3 schedules)" in out and "lost update" not in out, out)
+    rc, out = run(iron, "test", "--schedules", cwd=pkg)
+    check("a package, without the value", rc == 1 and "error: --schedules requires a value" in out, out)
 
 if failures:
     sys.exit(f"schedule_runner: {len(failures)} failures")

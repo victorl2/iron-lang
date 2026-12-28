@@ -348,9 +348,19 @@ static int ironc_main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--release") == 0) {
             release = true;
         } else if (strcmp(cmd, "test") == 0 && (strncmp(argv[i], "--schedules=", 12) == 0 ||
-                                                strncmp(argv[i], "--schedule=", 11) == 0)) {
+                                                strncmp(argv[i], "--schedule=", 11) == 0 ||
+                                                strcmp(argv[i], "--schedules") == 0 ||
+                                                strcmp(argv[i], "--schedule") == 0)) {
             bool many = argv[i][10] == 's';
-            const char *text = strchr(argv[i], '=') + 1;
+            const char *text = strchr(argv[i], '=');
+            if (text) {
+                text++;
+            } else if (i + 1 < argc) {
+                text = argv[++i];
+            } else {
+                fprintf(stderr, "error: %s requires a value\n", argv[i]);
+                return 1;
+            }
             char *end = NULL;
             errno = 0;
             unsigned long long n = strtoull(text, &end, 10);
