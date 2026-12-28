@@ -252,6 +252,7 @@ func files(paths: View[String]) {
             println("{path} {level_ + 1} {data.byte_len()} {size}")
         }
     }
+    println("files OK {paths.len()}")
 }
 
 func main(args: [String]) {

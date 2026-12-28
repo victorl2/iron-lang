@@ -107,9 +107,9 @@ Each table lists the operations of one module that can fail or report absence: t
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
-| Compress | 28 | 28 | 0 | 0 | follows the rule from its first version (#2694) |
+| Compress | 30 | 30 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 3 | 3 | 0 | 0 | follows the rule from its first version (#3267) |
-| Total (TLS not added) | 4005 | 409 | 3596 | 138 | |
+| Total (TLS not added) | 4007 | 411 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -872,7 +872,7 @@ The panics are raised in Iron with `assert`, so they print the message without t
 
 ### Compress (`src/stdlib/compress.iron`)
 
-Fallible operations: 28. Follow the rule: 28. Do not: 0.
+Fallible operations: 30. Follow the rule: 30. Do not: 0.
 
 The module (#2694) is `Zstd`, `Gzip`, `Zlib` (#3279) and `Lz4`, with the same members each, a `CompressReader` and a `CompressWriter`. Its error type is the enum `CompressError`: `Truncated`, `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(String)`, `TooLarge(Int)`, `OutOfMemory` and `Io(IOError)`; `Compress.describe(error)` is the error as one line of text. Bad input is never a panic: the runtime (`iron_compress.c`) turns every failure of zstd, lz4 and zlib into one of these, in one place per library. The two panics are mistakes of the program, as a negative count given to a `FileHandle` is. A failure is never an empty result: `""` from `read` is the end of the data and `null` from `read_line` is the end of the lines, and both are `Ok`.
 
@@ -889,8 +889,10 @@ The module (#2694) is `Zstd`, `Gzip`, `Zlib` (#3279) and `Lz4`, with the same me
 | `readonly func finish() -> Result[Void, CompressError]` | As `write`. | fine: Result | unchanged |
 | `static func compress_block(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError]` and `compress_frame`, on `Lz4` (2, #3372) | `Err(TooLarge(out.len()))` when the result does not fit `out`. | fine: Result | unchanged |
 | `static func decompress_block(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError]` and `decompress_frame`, on `Lz4` (2, #3372) | `Err`: `Truncated` (an empty input too), `Corrupt`, `TooLarge(out.len())`; for a frame also `BadChecksum`, `NotThisFormat` and `Unsupported(what)`. | fine: Result | unchanged |
+| `static func compress_into(data: Bytes, level: Int, out: ViewMut[UInt8]) -> Result[Int, CompressError]` on `Zlib` (#3279) | `Err(TooLarge(out.len()))` when the result does not fit `out`. A level outside 1 to 9 panics. | fine: Result; panic on a broken invariant | unchanged |
+| `static func decompress_into(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError]` on `Zlib` (#3279) | `Err`: `Truncated` (an empty input too), `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(what)`, `TooLarge(out.len())`. | fine: Result | unchanged |
 
-`Lz4.block_bound(length)` and `Lz4.frame_bound(length)` are arithmetic and are not counted. `Zstd.reader(file)`, `Gzip.reader(file)`, `Zlib.reader(file)` and `Lz4.reader(file)` cannot fail and are not counted: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
+`Lz4.block_bound(length)`, `Lz4.frame_bound(length)` and `Zlib.bound(length)` are arithmetic and are not counted. `Zstd.reader(file)`, `Gzip.reader(file)`, `Zlib.reader(file)` and `Lz4.reader(file)` cannot fail and are not counted: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
 
 ### Binary (`src/stdlib/binary.iron`)
 

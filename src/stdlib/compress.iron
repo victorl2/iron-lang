@@ -1311,9 +1311,6 @@ func __flate_inflate_reach(e: UInt64, bits: UInt64) -> Int {
     return Int(((e >> 32) & 65535) + ((bits >> ((e >> 8) & 63)) & (e >> 48)))
 }
 
-//iron:inline
-func __flate_store_byte8(to: ViewMut[UInt8], at: Int, v: UInt8) { Simd[UInt8, 8].splat(v).store(to, at) }
-
 -- The 15 bits of a code from last to first.
 //iron:inline
 func __flate_reverse15(code: UInt32) -> UInt32 {
@@ -1346,7 +1343,24 @@ object __FlateInflateCode {
     func make(lens: Bytes, distances: Bool) -> Bool {
         var count: [Int; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         var at: [Int; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-        for l in lens { count[Int(l & 15)] += 1 }
+        -- A counter that goes up twice in a row waits for itself. The long
+        -- alphabet is counted, and below sorted, in four quarters with
+        -- counters of their own, side by side.
+        val long = lens.len() == 288
+        var part: [Int; 64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        if long {
+            val all = lens.slice(0, 288)
+            for i in range(72) {
+                part[Int(all[i] & 15)] += 1
+                part[Int(all[72 + i] & 15) + 16] += 1
+                part[Int(all[144 + i] & 15) + 32] += 1
+                part[Int(all[216 + i] & 15) + 48] += 1
+            }
+            for l in range(16) { count[l] = part[l] + part[16 + l] + part[32 + l] + part[48 + l] }
+        } else {
+            for l in lens { count[Int(l & 15)] += 1 }
+        }
         var used = 0
         var sum = 0
         self.first[0] = 0
@@ -1369,11 +1383,31 @@ object __FlateInflateCode {
         if sorted.len() != 512 or reversed.len() != 512 { return false }
         -- The symbols without a code go to the end, which nobody reads.
         at[0] = 384
-        for i in range(lens.len()) {
-            val l = Int(lens[i] & 15)
-            val to = at[l]
-            sorted[to & 511] = UInt16(i & 511)
-            at[l] = to + ((l + 15) >> 4)
+        if long {
+            for l in range(16) {
+                var to = at[l]
+                for q in range(4) {
+                    val n = part[16 * q + l]
+                    part[16 * q + l] = to
+                    if l > 0 { to += n }
+                }
+            }
+            val all = lens.slice(0, 288)
+            for i in range(72) {
+                for q in range(4) {
+                    val l = Int(all[72 * q + i] & 15)
+                    val to = part[16 * q + l]
+                    sorted[to & 511] = UInt16((72 * q + i) & 511)
+                    part[16 * q + l] = to + ((l + 15) >> 4)
+                }
+            }
+        } else {
+            for i in range(lens.len()) {
+                val l = Int(lens[i] & 15)
+                val to = at[l]
+                sorted[to & 511] = UInt16(i & 511)
+                at[l] = to + ((l + 15) >> 4)
+            }
         }
         for len_ in range(self.longest) {
             val len = 1 + len_
@@ -1526,6 +1560,8 @@ object __FlateInflater {
         -- Length symbols with room for a distance code behind them: the
         -- symbol less 257, the length of the code and the code.
         var matches: [Int; <=32] = []
+        var nearest = 1           -- the shortest code of a distance
+        while nearest < 13 and dist_first[nearest + 1] == 0 { nearest += 1 }
         var least = 1
         while least < 12 and first[least + 1] == 0 { least += 1 }
         t.slice(0, 1 << (least - 1)).fill(0xc0)
@@ -1551,7 +1587,7 @@ object __FlateInflater {
                 }
                 val extra = __FLATE_LEN_EXTRA[s]
                 t[code] = __flate_inflate_entry(len + extra, len, 0, 0, __FLATE_LEN_BASE[s], (1 << extra) - 1) | 0x40
-                if len + extra < 12 and __FLATE_LEN_BASE[s] <= 32 and self.dist_code.longest > 0 {
+                if len + extra + nearest <= 12 and __FLATE_LEN_BASE[s] <= 32 {
                     matches.push(s | len << 8 | code << 16)
                 }
             }
@@ -1583,7 +1619,7 @@ object __FlateInflater {
                 val code_len = (m >> 8) & 15
                 val extra = __FLATE_LEN_EXTRA[s]
                 val head = code_len + extra
-                if head >= len { continue }
+                if head + nearest > len { continue }
                 var q = dist_first[(len - head) & 15]
                 val q_end = dist_first[(len - head + 1) & 15]
                 while q < q_end {
@@ -1645,45 +1681,74 @@ object __FlateInflater {
                 }
             }
         }
-        -- What a symbol does: how many lengths it gives (8 bits), its extra
-        -- bits (4), and from bit 16 on whether it gives the one before, or 0.
+        -- What a symbol does: the bits it takes with its extra bits (0-5), the
+        -- bits of its code (8-13), how many lengths it gives (16-23) and a
+        -- mask for what the extra bits add (24-31), the length (32-39) and
+        -- from bit 40 on whether it gives the one before.
         for i in range(128) {
             val e = small[i]
             val sym = e >> 4
-            var act = 1 | sym << 24
-            if sym == 16 { act = 3 | 2 << 8 | 0xff << 16 }
-            if sym == 17 { act = 3 | 3 << 8 }
-            if sym == 18 { act = 11 | 7 << 8 }
-            small[i] = act | (e & 15) << 12
+            val len = e & 15
+            var act = 1 << 16 | sym << 32
+            var extra = 0
+            if sym == 16 {
+                extra = 2
+                act = 3 << 16 | 3 << 24 | 0xff << 40
+            }
+            if sym == 17 {
+                extra = 3
+                act = 3 << 16 | 7 << 24
+            }
+            if sym == 18 {
+                extra = 7
+                act = 11 << 16 | 127 << 24
+            }
+            small[i] = act | len << 8 | len + extra
         }
         val total = nlit + ndist
         val table = small.view()
-        if table.len() != 128 { return false }
+        val lens = self.lens.view_mut()
+        if table.len() != 128 or lens.len() != 480 { return false }
         var n = 0
+        var before: UInt8 = 0
         while n < total {
-            if self.cnt < 14 { self.refill(input) }
-            val act = table[Int(self.buf & 127)]
-            val len = (act >> 12) & 15
-            val extra = (act >> 8) & 15
-            val again = (act & 255) + Int((self.buf >> UInt64(len)) & ((UInt64(1) << extra) - 1))
-            self.buf >>= UInt64(len + extra)
-            self.cnt -= len + extra
-            var last: UInt8 = 0
-            if n > 0 { last = self.lens[n - 1] } elif (act & 0xff0000) != 0 { return false }
-            val value = (last & UInt8((act >> 16) & 255)) | UInt8((act >> 24) & 15)
-            -- Eight at once, which is enough for most; what is too many is
-            -- written over.
-            val to = self.lens.view_mut().slice(n, n + 144)
-            __flate_store_byte8(to, 0, value)
-            if again > 8 {
-                for k in range(17) { __flate_store_byte8(to, 8 * k + 8, value) }
+            -- Four symbols of at most 14 bits.
+            var word: UInt64 = 0
+            if self.pos >= 0 and self.pos < input.len() { word = input.load_u64_le_or(self.pos, 0) }
+            var buf = self.buf | word << (UInt64(self.cnt) & 63)
+            self.pos += (63 - self.cnt) >> 3
+            var cnt = self.cnt | 56
+            for k in range(4) {
+                if n >= total { break }
+                val act = UInt64(table[Int(buf & 127)])
+                val again = Int((act >> 16) & 255) + Int((buf >> ((act >> 8) & 63)) & ((act >> 24) & 255))
+                if Hint.unlikely(n == 0 and (act >> 40) != 0) {
+                    self.buf = buf >> (act & 63)
+                    self.cnt = cnt - Int(act & 63)
+                    return false
+                }
+                buf >>= act & 63
+                cnt -= Int(act & 63)
+                before = (before & UInt8((act >> 40) & 255)) | UInt8((act >> 32) & 15)
+                -- More at once than most give: what is too many is written
+                -- over.
+                val to = lens.slice(n, n + 160)
+                val block = Simd[UInt8, 32].splat(before)
+                block.store(to, 0)
+                if Hint.unlikely(again > 32) {
+                    for j in range(4) { block.store(to, 32 * j + 32) }
+                }
+                n += again
             }
-            n += again
+            self.buf = buf
+            self.cnt = cnt
         }
         if n > total { return false }
         if self.lens[256] == 0 { return false }
         if not self.dist_code.make(self.lens.view().slice(nlit, total), true) { return false }
-        return self.lit_code.make(self.lens.view().slice(0, nlit), false)
+        -- (what follows the last literal is no code of this alphabet)
+        self.lens.view_mut().slice(nlit, nlit + 32).fill(0)
+        return self.lit_code.make(self.lens.view().slice(0, 288), false)
     }
 
     -- Goes on in the output, up to its end. Returns when the stream ended,
@@ -1930,8 +1995,8 @@ func __flate_inflate_fast(var z: __FlateInflater, input: Bytes, out: ViewMut[UIn
                 buf = word
                 break
             }
-            near[0] = UInt8((e >> 48) & 255)
-            near[1] = UInt8(e >> 56)
+            -- (eight bytes: the copy and the steps after it write over the rest)
+            Simd[UInt64, 1].splat(e >> 48).bitcast[Simd[UInt8, 8]]().store(near, 0)
             Simd[UInt8, 32].load(out.as_view(), from).store(near, to)
             to += Int((e >> 16) & 63)
             cnt -= e
@@ -1947,8 +2012,7 @@ func __flate_inflate_fast(var z: __FlateInflater, input: Bytes, out: ViewMut[UIn
                     dst += to
                     break
                 }
-                near[to] = UInt8((f >> 48) & 255)
-                near[to + 1] = UInt8(f >> 56)
+                Simd[UInt64, 1].splat(f >> 48).bitcast[Simd[UInt8, 8]]().store(near, to)
                 to += lits
                 Simd[UInt8, 32].load(out.as_view(), from).store(near, to)
                 to += Int((f >> 16) & 63)

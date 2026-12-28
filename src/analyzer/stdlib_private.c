@@ -119,7 +119,6 @@ static const char *const k_private_decls[] = {
     "__flate_inflate_entry",
     "__flate_inflate_literal",
     "__flate_inflate_reach",
-    "__flate_store_byte8",
     "__flate_reverse15",
     "__flate_inflate_copy",
     "__flate_inflate_fast",

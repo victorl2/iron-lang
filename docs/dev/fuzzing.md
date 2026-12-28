@@ -56,6 +56,11 @@ build/ironc build tests/integration/compress/lz4_buffers.iron -o lz4_buffers
 ./lz4_buffers fuzz 1000000 7 tests/integration/compress/fixtures
 ```
 
+`Zlib.compress_into` and `decompress_into` have the same kind of fuzzer in
+`tests/integration/compress/zlib_buffers.iron`, which needs no fixtures
+(`./zlib_buffers fuzz 1000000 7`). It compares with `Zlib.decompress`, so
+with zlib.
+
 ## The fuzz workflow
 
 Fuzzing is not part of the CI path: `.github/workflows/fuzz.yml` has no
