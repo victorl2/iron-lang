@@ -10614,6 +10614,7 @@ program before it waits, and names both places:
 iron: Mutex lock of rank 2 taken while this thread holds a lock of rank 1
   site: app.iron:9
   held: Mutex lock of rank 1, taken at app.iron:8
+  help: a thread that holds a ranked lock may take only locks of a lower rank
 ```
 
 ```iron
