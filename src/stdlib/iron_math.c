@@ -1,7 +1,9 @@
+#define IRON_MATH_NO_INLINE   /* the functions themselves are defined here */
 #include "iron_math.h"
 #include "runtime/iron_panic.h"
 #include <math.h>
 #include <time.h>
+#include "runtime/iron_sched.h"
 #include "util/os.h"   /* clock_gettime on Windows */
 
 /* ── Trig and math wrappers ──────────────────────────────────────────────── */
@@ -79,6 +81,7 @@ static void s_math_rng_lazy_init(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     uint64_t seed = ((uint64_t)ts.tv_sec << 32) ^ (uint64_t)ts.tv_nsec;
+    (void)iron_sched_clock(false, &seed);   /* the same draws for the same schedule */
     s_math_rng = Iron_rng_create(seed);
     s_math_rng_init = 1;
 }

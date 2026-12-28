@@ -86,8 +86,8 @@ Each table lists the operations of one module that can fail or report absence: t
 | Module | Fallible operations | Follow the rule | Do not | of which borderline | Status |
 |---|---|---|---|---|---|
 | Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 82 | 77 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
-| IO and FileHandle | 30 | 27 | 3 | 3 | converted |
-| Math | 9 | 8 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
+| IO and FileHandle | 31 | 28 | 3 | 3 | converted |
+| Math | 10 | 9 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
 | Time | 30 | 27 | 3 | 3 | converted; the 3 borderline rows are left as they are on purpose; dates, instants and zones were written under the rule (#1818) |
 | OS (process environment) | 6 | 5 | 1 | 1 | converted; the borderline row is left as it is on purpose |
 | Log | 4 | 0 | 4 | 4 | left as it is (each row ignores a failed write to stderr on purpose) |
@@ -106,10 +106,11 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
+| Testing | 0 | 0 | 0 | 0 | nothing to convert (#3262) |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
-| Binary | 3 | 3 | 0 | 0 | follows the rule from its first version (#3267) |
-| Total (TLS not added) | 3995 | 399 | 3596 | 138 | |
+| Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
+| Total (TLS not added) | 4010 | 414 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -223,7 +224,7 @@ Fallible operations: 6. Follow the rule: 4. Do not: 2 (both borderline).
 
 ### IO and FileHandle (`src/stdlib/io.iron`, `src/stdlib/filehandle.iron`, `src/stdlib/iron_io.c`, `src/runtime/iron_os.c`): converted
 
-Fallible operations: 30. Follow the rule: 27. Do not: 3.
+Fallible operations: 31. Follow the rule: 28. Do not: 3.
 
 The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module is converted (#1868): every row with `Result` returns it now. The operations of an open `FileHandle` and `LineReader` were added under the rule (#2209).
 
@@ -238,7 +239,7 @@ The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module i
 | `static func create_dir(path: String) -> Result[Void, IOError]`, `static func delete_file(path: String) -> Result[Void, IOError]`, `static func list_files(dir_path: String) -> Result[String, IOError]` (3) | `Err(IOError)`. A directory that is already there is `Ok` for `create_dir`; a missing file is `NotFound` for `delete_file`. | fine: Result | unchanged |
 | `static func write_stdout(s: String) -> Result[Void, IOError]`, `static func write_stderr(s: String) -> Result[Void, IOError]` (2) | `Err(IOError)` with `"stdout"` or `"stderr"` as the path. | fine: Result | unchanged |
 | `static func open(path: String, mode: OpenMode) -> Result[shared FileHandle, IOError]` (on `FileHandle`) | `Err(IOError)`; `NotFound` for a file opened with `OpenMode.Read` that does not exist, `IsDirectory` for a directory in every mode. The file of an `Ok` is closed when the last reference to the handle ends. | fine: Result | unchanged |
-| `readonly func read(max_bytes: Int) -> Result[String, IOError]`, `readonly func read_at(offset: Int, max_bytes: Int) -> Result[String, IOError]` (on `FileHandle`) (2) | `Err(IOError)` with the path the file was opened with: `Closed(path)` through a handle that was closed, `Other(path, 9, ...)` through one opened for writing only, `Other(path, errno, message)` for `read_at` on a file that cannot be positioned (a pipe). `Ok("")` at the end of the file is the answer, not a failure. A negative `offset` or `max_bytes` is a panic. | fine: Result (panic on a broken invariant) | unchanged |
+| `readonly func read(max_bytes: Int) -> Result[String, IOError]`, `readonly func read_into(out: ViewMut[UInt8]) -> Result[Int, IOError]`, `readonly func read_at(offset: Int, max_bytes: Int) -> Result[String, IOError]` (on `FileHandle`) (3) | `Err(IOError)` with the path the file was opened with: `Closed(path)` through a handle that was closed, `Other(path, 9, ...)` through one opened for writing only, `Other(path, errno, message)` for `read_at` on a file that cannot be positioned (a pipe). `Ok("")` at the end of the file is the answer, not a failure. A negative `offset` or `max_bytes` is a panic. | fine: Result (panic on a broken invariant) | unchanged |
 | `readonly func write(data: String) -> Result[Void, IOError]`, `readonly func write_at(offset: Int, data: String) -> Result[Void, IOError]`, `readonly func truncate(size: Int) -> Result[Void, IOError]`, `readonly func sync() -> Result[Void, IOError]` (on `FileHandle`) (4) | `Err(IOError)`: `DiskFull(path, written)` with the bytes of that write that reached the file, `Closed(path)` through a handle that was closed, `Other(path, 9, ...)` through one opened for reading only. A negative `offset` or `size`, and `write_at` on a handle opened with `OpenMode.Append`, are panics. | fine: Result (panic on a broken invariant) | unchanged |
 | `readonly func seek(offset: Int) -> Result[Void, IOError]`, `readonly func position() -> Result[Int, IOError]`, `readonly func size() -> Result[Int, IOError]` (on `FileHandle`) (3) | `Err(IOError)`: `Other(path, errno, message)` for a file that has no position (a pipe), `Closed(path)` through a handle that was closed. A negative `offset` is a panic. | fine: Result (panic on a broken invariant) | unchanged |
 | `static func open(path: String) -> Result[LineReader, IOError]`, `func next() -> Result[String?, IOError]` (on `LineReader`) (2) | `Err(IOError)` as `FileHandle.open` with `OpenMode.Read` and as `read`; `TooLarge(path, limit)` for a line longer than a String holds; `Closed(path)` once the file was closed, by the reader or through another reference to the handle given to `LineReader.new(h)` (which cannot fail and is not a row). `Ok(null)` after the last line is the answer, not a failure. | fine: Result, absence as T? | unchanged |
@@ -248,7 +249,7 @@ The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module i
 
 ### Math (`src/stdlib/math.iron`, `src/stdlib/iron_math.c`)
 
-Fallible operations: 9. Follow the rule: 8. Do not: 1.
+Fallible operations: 10. Follow the rule: 9. Do not: 1.
 
 Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The functions are the C library's and pass NaN and infinity through; the two that draw from a range check it, and a range that cannot be drawn from is a panic that reports the Iron file and line of the call and both bounds (`iron: random_int with max below min`, `iron: random_float with max below min`, `iron: random_float with a bound that is not a finite number`). No function of the module returns a `Result` or a `T?`: nothing here fails for a reason the caller could not have ruled out.
 
@@ -257,6 +258,7 @@ Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The fu
 | `readonly func sqrt(x: Float) -> Float`, `readonly func asin(x: Float) -> Float`, `readonly func acos(x: Float) -> Float`, `readonly func log(x: Float) -> Float`, `readonly func log2(x: Float) -> Float`, `readonly func pow(base: Float, exp: Float) -> Float` (6) | NaN outside the domain (`sqrt` and `log` of a negative number, `asin` and `acos` outside -1..1, `pow` of a negative base with a fractional exponent); negative infinity for `log(0.0)`; infinity on overflow. No panic. | fine: NaN and infinity are the IEEE 754 results and are not values a success can have | unchanged |
 | `readonly func random_int(min: Int, max: Int) -> Int` | Converted (#1875). Panic `iron: random_int with max below min` with the Iron line and both bounds (`iron_panic_random_int_range` in `iron_panic.c`); it used to answer `min`. `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
 | `readonly func random_float(min: Float, max: Float) -> Float` | Converted (#1875). Panic `iron: random_float with max below min`, or `iron: random_float with a bound that is not a finite number` for a NaN or infinite bound, with the Iron line and both bounds (`iron_panic_random_float_range` in `iron_panic.c`); it used to give a value between `max` and `min`, NaN or infinity. The result is in `[min, max]`, also when `max - min` is larger than any `Float` (it used to be infinity then). `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
+| `static func select_kth(xs: ViewMut[Int], k: Int) -> Int` | New (#3268). Panic `iron: index out of bounds` with the index and the length when `k` is outside `0 ..< xs.len()`, before anything moves; the line it names is that of the check in `math.iron`. | fine: panic on a broken invariant | unchanged |
 | `readonly func sign(x: Float) -> Int` | 0 for NaN, the same value as for 0.0 (`Iron_math_sign` in `iron_math.c`); the manual says so (section 9.4). Left as it is: every other function of the module passes NaN through, and an `Int` has no value to pass it through as. | borderline: NaN reads as a valid sign | unchanged |
 
 ### Time (`src/stdlib/time.iron`, `src/stdlib/time_zones.iron`, `src/stdlib/iron_time.c`): converted
@@ -322,7 +324,7 @@ Converted (#1878). The 1 is borderline and stays: `spawn` stops the program when
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `func lock[T]() -> MutexGuard[T]` (on `Mutex`) | Panic `iron: panic: Mutex lock already held by this thread` when the calling thread holds the lock (`iron_panic_lock_reentry` in `iron_os.c`); a compile error (`E0387`) where the compiler sees both. A lock held by another thread is waited for without limit. | fine: panic on a broken invariant | unchanged |
+| `func lock[T]() -> MutexGuard[T]` (on `Mutex`) | Panic `iron: panic: Mutex lock already held by this thread` when the calling thread holds the lock (`iron_panic_lock_reentry` in `iron_os.c`); a compile error (`E0387`) where the compiler sees both. A lock with a rank taken while the thread holds one whose rank is not higher: panic `iron: Mutex lock of rank N taken while this thread holds a lock of rank M` with both lines (`iron_panic_lock_order`), not in a `--release` build (#3344). A lock held by another thread is waited for without limit. | fine: panic on a broken invariant | unchanged |
 | `func read[T]() -> RWReadGuard[T]`, `func write[T]() -> RWWriteGuard[T]` (on `RWLock`) (2) | Panic `iron: panic: RWLock <read or write> lock already held by this thread` when the thread holds the lock for writing; any other failure of the system lock is a panic `RWLock <what> failed: <system message> (<code>)` (`iron_panic_lock_reentry`, `iron_panic_lock_failed` and `rwlock_fail` in `iron_os.c`). | fine: panic on a broken invariant | unchanged |
 | `static func new[T](capacity: Int) -> Channel[T]` (written `Channel[T](capacity)`) | Converted (#1878). Panic `iron: Channel with a capacity below 1`, or `iron: Channel with a capacity above 2147483647`, with the Iron line and the capacity given (`Iron_channel_create_i64` in `iron_threads.c`, `iron_panic_channel_capacity` in `iron_panic.c`). A capacity below 1 used to become 1 without a word, and the `Int` was cast to a C `int` first, so 4294967297 made a channel of capacity 1. | fine: panic on a broken invariant | unchanged |
 | `Pool(name: String, workers: Int)` | Prints `panic: Pool worker count out of range` and aborts when `workers` is below 1 or above the C `int` range (`IronWorkerPoolOpen` in `iron_threads.c`). | fine: panic on a broken invariant | unchanged |
@@ -582,8 +584,8 @@ Methods are declared inside `patch object T { ... }` with an empty body and are 
 | `Texture.load(path: String) -> Texture` | Zeroed `Texture` (`id` 0) for every cause of `Image.load`, and also when there is no GL context or the driver refuses the upload. Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Texture, AssetError]` |
 | Audio file loaders (3): `Wave.load(filePath: String) -> Wave`, `Sound.load(filePath: String) -> Sound`, `Music.load(filePath: String) -> Music` | Zeroed handle (`Wave._data` 0, `Sound.stream._buffer` 0, `Music._ctxData` 0). Causes only logged: file not readable, format not supported, decoder failure, and for `Sound`/`Music` the audio buffer could not be created (the case without `Audio.init()` was not run). Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Wave, AssetError]`, `-> Result[Sound, AssetError]`, `-> Result[Music, AssetError]` |
 | `Model.load(file_name: String) -> Model` | A `Model` with `meshCount` 0 but one default material already allocated; raylib logs `MESH: [path] Failed to load model mesh(es) data`. An extension that no loader handles gives the same result with no further message. `is_valid()` is false; the allocated material leaks unless the caller still unloads the invalid model. | violates: data readable without looking at the error | `-> Result[Model, AssetError]` |
-| Font file loaders (2): `Font.load(filePath: String) -> Font`, `Font.load_ex(filePath: String, fontSize: Int32, codepoints: [Int32]) -> Font` | Two different failure values. Unreadable `.ttf`, `.otf` or `.bdf` file: a zeroed `Font` (`is_valid()` false). Readable but undecodable font data, or any failure of an image font: raylib's default font is returned, for which `is_valid()` is true once a window exists. The comment in `raylib.iron` ("returns a Font with baseSize=0 on failure") is wrong for the second case. | violates: failure is a valid success value | `-> Result[Font, AssetError]` |
-| Font from data (2): `Font.from_memory(file_type: String, data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32]) -> Font`, `Font.from_image(image: Image, keyColor: Color, firstChar: Int32) -> Font` | raylib's default font is returned on any failure (unknown `file_type`, undecodable data, image with no glyph grid); `is_valid()` is true for it. `data_size` is held to `data.len()` (#1944). | violates: failure is a valid success value | `-> Result[Font, AssetError]`, without the `data_size` parameter |
+| Font file loaders (2): `Font.load(filePath: String) -> Font`, `Font.load_ex(filePath: String, fontSize: Int32, codepoints: [Int32]) -> Font` | A zeroed `Font` (`is_valid()` false), whether the file cannot be read or not decoded (#1924). | violates: data readable without looking at the error | `-> Result[Font, AssetError]` |
+| Font from data (2): `Font.from_memory(file_type: String, data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32]) -> Font`, `Font.from_image(image: Image, keyColor: Color, firstChar: Int32) -> Font` | A zeroed `Font` (`is_valid()` false) on any failure: unknown `file_type`, undecodable data, image with no glyph grid (#1924). `data_size` is held to `data.len()` (#1944). | violates: data readable without looking at the error | `-> Result[Font, AssetError]`, without the `data_size` parameter |
 | `Font.load_data(file_data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32], type: Int32) -> [GlyphInfo]` | An empty list when raylib cannot process the font data (logged `FONT: Failed to process TTF font data`). `data_size` is not checked against the list. | violates: failure is a valid success value | `-> Result[[GlyphInfo], AssetError]`, without `data_size` |
 | Shader loaders (2): `Shader.load(vs_path: String, fs_path: String) -> Shader`, `Shader.load_from_memory(vs_code: String, fs_code: String) -> Shader` | Three outcomes. Both files missing, one file missing, or the program failing to link: raylib's default shader is substituted (wholly or for the missing stage) and `is_valid()` is true. A stage failing to compile: `id` 0 with locations allocated, `is_valid()` false. No GL context: `id` 0. The compile and link logs go to the trace log only. | violates: failure is a valid success value | `-> Result[Shader, AssetError]` |
 | List loaders (2): `Material.load(file_name: String) -> [Material]`, `ModelAnimation.load(file_name: String) -> [ModelAnimation]` | An empty list: file missing, parse failure, extension not handled, or a file that holds none. An allocation failure in the shim also gives an empty list. | violates: failure is a valid success value | `-> Result[[Material], AssetError]`, `-> Result[[ModelAnimation], AssetError]` |
@@ -890,12 +892,18 @@ The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `C
 
 `Zstd.reader(file)`, `Gzip.reader(file)` and `Lz4.reader(file)` cannot fail and are not counted: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
 
+### Testing (`src/stdlib/testing.iron`, `src/stdlib/iron_testing.c`)
+
+Fallible operations: 0. Follow the rule: 0. Do not: 0.
+
+The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails.
+
 ### Binary (`src/stdlib/binary.iron`)
 
-Fallible operations: 3. Follow the rule: 3. Do not: 0.
+Fallible operations: 16. Follow the rule: 16. Do not: 0.
 
 The module is pure Iron (#3267). Its error type is the enum `BinaryError`: `Truncated(offset, required, remaining)` and `NegativeOffset(offset, required)`. A negative offset is an error and not a panic, unlike an index out of range: an offset computed from a damaged record is data. The writers cannot fail.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `static func read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]`, `static func read_u32_le(bytes: Bytes, offset: Int) -> Result[UInt32, BinaryError]`, `static func read_f64_le(bytes: Bytes, offset: Int) -> Result[Float, BinaryError]` (3) | `Err(Truncated)` when fewer bytes remain at the offset than the number takes, `Err(NegativeOffset)` below 0. | fine: Result | unchanged |
+| `static func read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]`, and the same for `i16`, `u16`, `u32`, `i64`, `u64`, `f32` and `f64`, each in `_le` and `_be` (16) | `Err(Truncated)` when fewer bytes remain at the offset than the number takes, `Err(NegativeOffset)` below 0. | fine: Result | unchanged |

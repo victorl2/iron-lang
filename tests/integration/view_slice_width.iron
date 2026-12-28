@@ -1,0 +1,48 @@
+-- view_slice_width.iron: the ranges that `slice` takes and refuses, for
+-- widths the C compiler knows and for the same widths when it does not
+-- (view_slice_width.sh).
+--
+--   view_slice_width known|given LENGTH START WIDTH
+import os
+
+func cut(data: Bytes, start: Int, width: Int) -> Bytes {
+    match width {
+        0 -> { return data.slice(start, start + 0) }
+        1 -> { return data.slice(start, start + 1) }
+        8 -> { return data.slice(start, start + 8) }
+        64 -> { return data.slice(start, start + 64) }
+        else -> { return data.slice(start, start - 1) }
+    }
+}
+
+func cut_mut(data: ViewMut[UInt8], start: Int, width: Int) -> Int {
+    match width {
+        0 -> { return data.slice(start, start + 0).len() }
+        1 -> { return data.slice(start, start + 1).len() }
+        8 -> { return data.slice(start, start + 8).len() }
+        64 -> { return data.slice(start, start + 64).len() }
+        else -> { return data.slice(start, start - 1).len() }
+    }
+}
+
+func main(args: [String]) {
+    val length = args[1].to_int().expect("LENGTH")
+    val start = args[2].to_int().expect("START")
+    val width = args[3].to_int().expect("WIDTH")
+    var data: [UInt8] = []
+    for i in range(length) { data.push(UInt8(i & 255)) }
+    var first = -1
+    var count = 0
+    if args[0] == "known" {
+        val part = cut(data.view(), start, width)
+        count = part.len()
+        if count > 0 { first = Int(part[0]) }
+        count += cut_mut(data.view_mut(), start, width)
+    } else {
+        val part = data.view().slice(start, start + width)
+        count = part.len()
+        if count > 0 { first = Int(part[0]) }
+        count += data.view_mut().slice(start, start + width).len()
+    }
+    println("{count} {first}")
+}
