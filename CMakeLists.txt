@@ -6824,6 +6824,14 @@ if(Python3_EXECUTABLE)
     set_tests_properties(lent_names_fuzz PROPERTIES
         LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
         PASS_REGULAR_EXPRESSION "lent_names_fuzz OK")
+    # Functions that write the object of a global through handles read from
+    # it, under any name (#3664).
+    add_test(NAME lent_names_fuzz_renamed
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/lent_names_fuzz.py
+            run $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_names_fuzz_renamed 1 3000 -j2 --renamed)
+    set_tests_properties(lent_names_fuzz_renamed PROPERTIES
+        LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "lent_names_fuzz OK")
     add_test(NAME stub_thread_fuzz
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_thread_fuzz.py
             $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_thread_fuzz 1 400)

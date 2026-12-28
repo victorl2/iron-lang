@@ -841,6 +841,8 @@ static void ask_call(Handles *h, const Iron_Node *n, Ask what) {
         bool any = what == ASK_WITHIN || (what == ASK_ITSELF && returns_param_type(c.decl));
         for (ptrdiff_t i = 0; i < arrlen(c.args); i++) {
             uint64_t hands = iron_borrow_summary_param(c.s, c.args[i].slot)->hands;
+            if (what == ASK_STORAGE && !makes && iron_borrow_summary_param(c.s, c.args[i].slot)->to_result)
+                hands |= itself;
             if (hands & itself) {
                 if (what == ASK_STORAGE) ask_storage(h, c.args[i].expr, true);
                 else ask(h, c.args[i].expr, what);
@@ -1099,6 +1101,15 @@ static void hand(Handles *h, uint64_t where) {
     }
 }
 
+/* Can what `e` leads to hold a handle? Where a pointer that is handed on
+ * leads is a fact of its own (`a>result`). */
+static bool hands_on(Handles *h, const Iron_Type *t) {
+    t = bare(t);
+    if (t && t->kind == IRON_TYPE_PTR) return hands_on(h, t->ptr.pointee);
+    if (t && t->kind == IRON_TYPE_VIEW) return hands_on(h, t->view.elem);
+    return carries(h, t);
+}
+
 static void handed(Handles *h) {
     for (ptrdiff_t i = 0; i < arrlen(h->returns); i++) {
         const Iron_Node *e = h->returns[i];
@@ -1108,9 +1119,12 @@ static void handed(Handles *h) {
         if (is_pointer(t) || is_handle(t)) {
             begin(h, object_behind(t));
             ask(h, e, is_pointer(t) ? ASK_STORAGE : ASK_ITSELF);
+            for (ptrdiff_t k = arrlen(h->found) - 1; is_pointer(t) && k >= 0; k--)
+                if (h->found[k].slot >= 0) arrdel(h->found, k);
             hand(h, IRON_BORROW_HANDS_RESULT);
         }
         begin(h, NULL);
+        if (!hands_on(h, t)) continue;
         ask(h, e, ASK_WITHIN);
         hand(h, IRON_BORROW_HANDS_IN_RESULT);
     }
@@ -1128,6 +1142,7 @@ static void handed(Handles *h) {
         for (ptrdiff_t k = 0; k < arrlen(h->values[i].value); k++) {
             Value v = h->values[i].value[k];
             begin(h, NULL);
+            if (v.expr && !hands_on(h, type_of(v.expr))) continue;
             if (v.global) found(h, (Origin){ .slot = -1, .global = v.global });
             else ask(h, v.expr, ASK_WITHIN);
             for (ptrdiff_t f = arrlen(h->found) - 1; f >= 0; f--)

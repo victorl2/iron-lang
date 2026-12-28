@@ -474,8 +474,62 @@ pub func work(q: [Int], var b: Board) {
 '''
 
 
-def library(tool, work):
+# What a library's functions do with handles crosses in their stubs (#3664).
+HANDLES = '''-- iron-stub: auto-generated from src/lib.iron of gen v0.1.0. Do not edit.
+-- iron-stub-borrow: 13
+
+pub object Cell {
+    pub var v: Int
+    //iron:caps none
+    //iron:stamp verified full
+    //iron:changes self{Cell}.v
+    pub init(v: Int) {
+    }
+}
+
+//iron:caps none
+//iron:stamp verified full
+//iron:summary writes-shared(c)
+//iron:changes none
+pub func poke(c: shared Cell) {
+}
+
+//iron:caps none
+//iron:stamp verified full
+//iron:summary none
+//iron:changes none
+pub func peek(c: shared Cell) -> Int {
+}
+
+//iron:caps none
+//iron:stamp verified full
+//iron:summary hands(c>result)
+//iron:changes none
+pub func same(c: shared Cell) -> shared Cell {
+}
+'''
+
+
+def handles_library(tool, work):
     bad = []
+    for name, code, racy in (('stub_poke', 'poke(S)', True), ('stub_same', 'val n = same(S)\n    n.v = 1', True),
+                             ('stub_peek', 'println("{peek(S)}")', False), ('stub_new', 'poke(same(Cell_new()))', False)):
+        path = os.path.join(work, name + '.iron')
+        app = ('val S = shared Cell(0)\nfunc Cell_new() -> shared Cell { return shared Cell(1) }\n' +
+               fn('work(k: Int)', '    ' + code + '\n') + 'func main() {\n' + reads('S.v') + loop('work(k)') + WAIT + '}\n')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(f'-- @file: "gen.iron-stub" @line: 1 @lines: {HANDLES.count(chr(10))}\n{HANDLES}'
+                    f'-- @file: "app.iron" @line: 1\n{app}')
+        for mode in ('on', 'strict'):
+            _, out = ironc([tool, 'check', '--no-borrow-cache', '--borrow-check=' + mode, '--packed-source', path], work)
+            errors = [x for x in out.split('\n') if x.startswith('error')]
+            if racy != bool(errors) or any('E0379' not in e or '`S`' not in e for e in errors):
+                bad.append(f'{name} ({mode}): {errors or out[-300:]}')
+    return bad
+
+
+def library(tool, work):
+    bad = handles_library(tool, work)
     for name, call, racy in (('stub_one_value', 'work(a.xs, a)', True), ('stub_two_values', 'work(a.xs, b)', False)):
         path = os.path.join(work, name + '.iron')
         with open(path, 'w', encoding='utf-8') as f:
