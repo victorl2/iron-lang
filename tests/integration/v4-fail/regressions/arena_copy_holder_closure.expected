@@ -1,0 +1,1 @@
+'p' holds a nocopy Arena; capture by the closure would copy it
