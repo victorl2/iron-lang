@@ -1,0 +1,84 @@
+-- A generic call, or a method of a Result, in an argument of a built-in
+-- method (StringBuilder, String, views, integers). The argument was not
+-- checked again once the generic instance existed, and the C called an
+-- undeclared `__result_expect` (#2240).
+object Money {
+    val cents: Int
+    readonly func text() -> String { return "{self.cents}" }
+}
+enum Bad { Big }
+func make(n: Int) -> Result[Money, Bad] {
+    if n > 100 { return Result.Err(Bad.Big) }
+    return Result.Ok(Money(n))
+}
+func word(n: Int) -> Result[String, Bad] {
+    if n > 100 { return Result.Err(Bad.Big) }
+    return Result.Ok("w{n}")
+}
+func pick[T](a: T, b: T, first: Bool) -> T {
+    if first { return a }
+    return b
+}
+object Cell[T] {
+    val v: T
+    readonly func get() -> T { return self.v }
+}
+func at(i: Int?) -> Int {
+    if i == null { return -1 }
+    return i
+}
+func whole() -> String {
+    var out = StringBuilder.new()
+    out.push_str(make(5).expect("fits").text())
+    out.push_str("{make(6).expect("fits").cents}")
+    out.push_str(make(600).value_or(Money(7)).text())
+    val m = make(8).expect("fits")
+    out.push_str(m.text())
+    val text = make(9).expect("fits").text()
+    out.push_str("a")
+    out.push_str(text)
+    val n = make(10).expect("n").cents
+    out.push_str("b")
+    out.push_int(n)
+    out.push_int(make(11).expect("n").cents)
+    out.push_byte(pick(UInt8(65), UInt8(66), false))
+    out.push_bytes(word(3).expect("w").bytes())
+    out.push_bytes(word(4).expect("w"))
+    out.push_str(Cell(12).get().to_string())
+    out.push_str(Cell("c").get())
+    out.reserve(pick(4, 5, true))
+    return out.finish()
+}
+func strings() {
+    val s = "abcw3defw3"
+    println("{at(s.index_of(word(3).expect("w")))} {s.contains(word(3).expect("w"))} {s.starts_with(pick("abc", "x", true))}")
+    println(s.replace(word(3).expect("w"), pick("-", "+", false)))
+    println("{s.split(word(3).expect("w")).len()}")
+}
+func views() {
+    val xs = [3, 4, 5, 6]
+    val v = xs.view()
+    println("{v.slice(pick(1, 2, true), make(3).expect("m").cents).len()}")
+    println("{at(v.index_of(make(5).expect("m").cents))}")
+    val u = UInt64(3)
+    println("{u.rotate_left(pick(1, 2, true))}")
+}
+func lists() {
+    var xs: [Int] = []
+    xs.push(make(4).expect("m").cents)
+    val t = make(5).expect("m").cents
+    xs.push(1)
+    xs.push(t)
+    xs.insert(pick(0, 1, true), make(6).expect("m").cents)
+    println("{xs.len()} {xs[0]} {xs.contains(make(5).expect("m").cents)}")
+    var m: Map[String, Int] = Map()
+    m.put(word(1).expect("w"), make(2).expect("m").cents)
+    println("{m.get(word(1).expect("w"))}")
+    println("{xs.map(func(x: Int) -> Int { return x + make(1).expect("m").cents }).len()}")
+}
+func main() {
+    println(whole())
+    strings()
+    views()
+    lists()
+}

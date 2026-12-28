@@ -268,6 +268,50 @@ void test_parse_gives_the_bits_of_strtod(void) {
     }
 }
 
+/* String.to_float() and to_float_or() read the usual shape of a number,
+ * digits, a point and digits, in a way of their own: it gives what the
+ * parser gives, for numbers and for texts that are nearly one. */
+static void check_quick_way(const char *text, size_t len) {
+    Iron_String s = iron_string_from_cstr(text, len);
+    double want = Iron_string__parse_float(s);
+    if (Iron_string__parse_status() != 0) want = -12.5;
+    TEST_ASSERT_EQUAL_HEX64_MESSAGE(to_bits(want), to_bits(Iron_string_to_float_or(s, -12.5)), text);
+    iron_string_release(&s);
+}
+
+void test_the_quick_way_gives_the_same(void) {
+    char text[64];
+    /* Every number of digits on both sides of the point. */
+    for (int whole = 0; whole <= 21; whole++)
+        for (int part = 0; part <= 22; part++)
+            for (int round = 0; round < 400; round++) {
+                size_t n = 0;
+                if (rng() % 2) text[n++] = '-';
+                for (int i = 0; i < whole; i++) text[n++] = (char)('0' + (round < 4 ? round * 3 : (int)(rng() % 10)));
+                text[n++] = '.';
+                for (int i = 0; i < part; i++) text[n++] = (char)('0' + (round < 4 ? round * 3 : (int)(rng() % 10)));
+                text[n] = 0;
+                check_quick_way(text, n);
+                /* One byte of it is any other byte. */
+                text[rng() % n] = (char)(rng() & 255);
+                check_quick_way(text, n);
+            }
+    /* Halfway between two Floats, and next to it: 2^52 to 2^54 with a
+     * fraction of one or two digits. */
+    static const char *const ends[] = {".5", ".25", ".75", ".49", ".51", ".0", ".00"};
+    for (int i = 0; i < 100000; i++) {
+        uint64_t v = (UINT64_C(1) << 52) + rng() % (UINT64_C(3) << 52);
+        int n = snprintf(text, sizeof text, "%llu%s", (unsigned long long)v, ends[rng() % 7]);
+        check_quick_way(text, (size_t)n);
+        /* The same digits with the point further left. */
+        n = snprintf(text, sizeof text, "%llu", (unsigned long long)v);
+        int at = 1 + (int)(rng() % 7);
+        memmove(text + at + 1, text + at, (size_t)(n - at) + 1);
+        text[at] = '.';
+        check_quick_way(text, (size_t)n + 1);
+    }
+}
+
 void test_parse_follows_the_rounding_mode(void) {
 #if defined(FE_UPWARD) && defined(FE_DOWNWARD)
     static const char *const texts[] = {"0.1", "1e23", "0.3", "65.613616999999977", "-2.7", "1234567890.123"};
@@ -277,6 +321,7 @@ void test_parse_follows_the_rounding_mode(void) {
             bool ok;
             fesetround(modes[m]);
             double got = parse(texts[i], &ok), want = strtod(texts[i], NULL);
+            check_quick_way(texts[i], strlen(texts[i]));
             fesetround(FE_TONEAREST);
             TEST_ASSERT_TRUE(ok);
             TEST_ASSERT_EQUAL_HEX64_MESSAGE(to_bits(want), to_bits(got), texts[i]);
@@ -290,6 +335,7 @@ int main(void) {
     RUN_TEST(test_special_values_read_back);
     RUN_TEST(test_random_patterns_round_trip);
     RUN_TEST(test_parse_gives_the_bits_of_strtod);
+    RUN_TEST(test_the_quick_way_gives_the_same);
     RUN_TEST(test_parse_follows_the_rounding_mode);
     RUN_TEST(test_to_fixed_vectors);
     RUN_TEST(test_to_fixed_extremes);
