@@ -2550,6 +2550,8 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
          * or of an object declared `nocopy` in it, as for an assignment
          * of the place by its name (`$lent_changed_whole`, #2938). */
         if (emit_impl_lent_single(ctx, im)) {
+            /* (one that left its array by value was asked for by the
+             * assignment, `$lent_changed_ends`, #3234) */
             if (cols)
                 iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
                                         "Iron_List_%s_lent_replaced(%s_ref_%s(p))) iron_lent_changed_panic(); ",

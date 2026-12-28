@@ -423,6 +423,7 @@ static IronLayoutKind split_layout_kind(EmitCtx *ctx, const char *iface_mangled,
     if (impl->decl && (od_needs_drop(ctx, impl->decl) ||
                        od_needs_copy_fixup(ctx, impl->decl)))
         return IRON_LAYOUT_AOS;
+    if (emit_impl_lent_ends(ctx, impl)) return IRON_LAYOUT_AOS;
     if (ctx->iface_elem_assigned && shgeti(ctx->iface_elem_assigned, iface_mangled) >= 0)
         return IRON_LAYOUT_AOS;
     if (split_impl_is_boxed(ctx, iface_mangled, impl))
@@ -488,6 +489,37 @@ static bool split_elements_assigned(EmitCtx *ctx, const char *iface_mangled,
                                     const Iron_IfaceEntry *entry) {
     return split_layout_is_declared(entry) ||
            (ctx->iface_elem_assigned && shgeti(ctx->iface_elem_assigned, iface_mangled) >= 0);
+}
+
+/* `<SplitList>_lent_ends`: what ends with a list of interface values
+ * (emit_lent_ends_fn), the elements in the array of each implementor. One
+ * that can hold such an object is stored whole (split_layout_kind). */
+void emit_split_ensure_lent_ends(EmitCtx *ctx, const Iron_Type *list_type) {
+    const char *sl = emit_type_to_c((Iron_Type *)list_type, ctx);
+    Iron_StrBuf key = iron_strbuf_create(96);
+    iron_strbuf_appendf(&key, "%s_lent_ends", sl);
+    bool done = shgeti(ctx->mono_registry, iron_strbuf_get(&key)) >= 0;
+    if (!done)
+        shput(ctx->mono_registry, iron_arena_strdup(ctx->arena, iron_strbuf_get(&key), key.len), true);
+    iron_strbuf_free(&key);
+    if (done) return;
+    iron_strbuf_appendf(&ctx->prototypes, "static void %s_lent_ends(const void *_p, IronLentEnds *_to);\n", sl);
+    Iron_IfaceEntry *entry = ctx->iface_reg
+        ? iron_iface_lookup(ctx->iface_reg, list_type->array.elem->interface.decl->name) : NULL;
+    Iron_StrBuf body = iron_strbuf_create(256);
+    for (int j = 0; entry && j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl2 = &entry->impls[j];
+        if (!impl2->is_alive || !impl2->decl) continue;
+        const char *fn = emit_lent_ends_fn(ctx, iron_type_make_object(ctx->arena, impl2->decl));
+        if (!fn) continue;
+        const char *ln = lower_impl_name(ctx, impl2->type_name);
+        iron_strbuf_appendf(&body, "    iron_lent_ends_behind(_to, _sl->%s_items, _sl->%s_count, sizeof(*_sl->%s_items), %s);\n",
+                            ln, ln, ln, fn);
+    }
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static void %s_lent_ends(const void *_p, IronLentEnds *_to) {\n"
+        "    const %s *_sl = (const %s *)_p;\n    (void)_sl; (void)_to;\n%s}\n", sl, sl, sl, iron_strbuf_get(&body));
+    iron_strbuf_free(&body);
 }
 
 /* The arrays of the implementors of a list of interface values, and what
@@ -642,6 +674,18 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         emit_ensure_drop(ctx, im, impl2->decl);
         iron_strbuf_appendf(sb, "static void %s_drop(%s *self);\n", im, im);
     }
+    /* An object declared `nocopy` that left its array by value and was
+     * stored in an element ends with it: `set` asks
+     * (`$lent_changed_ends`, #3234). */
+    Iron_StrBuf ends = iron_strbuf_create(64);
+    for (int j = 0; edits && j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl2 = &entry->impls[j];
+        if (!emit_impl_lent_ends(ctx, impl2)) continue;
+        const char *fn = emit_lent_ends_fn(ctx, iron_type_make_object(ctx->arena, impl2->decl));
+        iron_strbuf_appendf(sb, "static void %s(const void *_p, IronLentEnds *_to);\n", fn);
+        iron_strbuf_appendf(&ends, "    case %d: IRON_LENT_ENDS_CHECK(&_sl->%s_items[_oi], %s, false); break;\n",
+                            impl2->tag, lower_impl_name(ctx, impl2->type_name), fn);
+    }
     /* clear() works on every layout: each count goes back to zero. */
     iron_strbuf_appendf(sb,
         "static inline void Iron_SplitList_%s_clear(Iron_SplitList_%s *_sl) {\n"
@@ -744,7 +788,7 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         iface_mangled, iface_mangled, iface_mangled, split_site(site, sizeof(site), iface_mangled, "insert"),
         iface_mangled);
 
-    if (!edits) { order_endif(sb, order_optional); return; }
+    if (!edits) { iron_strbuf_free(&ends); order_endif(sb, order_optional); return; }
 
     /* Takes the element at per-type slot _oi of implementor _ot out of its
      * array: the array's last element fills the slot. */
@@ -816,6 +860,9 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
                             impl2->tag, ln, ln, ln, ln, ln);
     }
     iron_strbuf_appendf(sb, "    default: break;\n    }\n");
+    if (ends.len > 0)
+        iron_strbuf_appendf(sb, "    switch (_ot) {\n%s    default: break;\n    }\n", iron_strbuf_get(&ends));
+    iron_strbuf_free(&ends);
     /* The pointers a method made into the element, called on it while it
      * was lent by position, end where the element is replaced (#2105), and
      * so do those into the last element of the array when it moves into
@@ -1108,7 +1155,8 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
          * free run the type's glue on each stored element, which takes the
          * full struct (the reduced one did not compile there), and a field
          * left out of the storage could never be released. */
-        bool owns = od_needs_drop(ctx, od) || od_needs_copy_fixup(ctx, od);
+        bool owns = od_needs_drop(ctx, od) || od_needs_copy_fixup(ctx, od) ||
+                    emit_impl_lent_ends(ctx, impl2);
         if (used_fields < total_fields && used_fields > 0 &&
             arrlen(iface_collection_vids) > 0 && !elem_assigned && !owns &&
             !split_layout_is_declared(entry) &&

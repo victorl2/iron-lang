@@ -540,6 +540,16 @@ void emit_copy_guard_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, co
  * bytes of a value of type `t`, for the note of where the elements of a loop
  * over an array are (iron_lent_track_span, #3104). Written on first use. */
 const char *emit_lent_objects_fn(EmitCtx *ctx, const Iron_Type *t);
+/* `<T>_lent_ends`, the walk over the objects declared `nocopy` that end with
+ * a value of type `t`: in its bytes, and in everything it owns (#3234).
+ * Written on first use; NULL when no such object can. The declaration goes
+ * to the prototypes; what is written before them declares it itself. */
+const char *emit_lent_ends_fn(EmitCtx *ctx, const Iron_Type *t);
+/* The statements of that walk for the value `lv`, handed to `_to`; nothing
+ * where no such object can end with it. */
+void emit_lent_ends_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, int depth);
+/* Can such an object end with a value of this implementor? */
+bool emit_impl_lent_ends(EmitCtx *ctx, const Iron_IfaceImpl *im);
 /* Is `t` (or what a pointer points at) an object a program or a library
  * declared `nocopy`: not a `Box`, a lock, a channel, a table or a file. */
 bool emit_type_declared_nocopy(const Iron_Type *t);
@@ -575,6 +585,8 @@ bool emit_ensure_iface_lent_cells(EmitCtx *ctx, const Iron_Type *it);
 bool emit_type_lent_ranges(const Iron_Type *t);
 void emit_lent_deep_object(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl *od, const char *lv);
 void emit_split_ensure_lent_ranges(EmitCtx *ctx, const Iron_Type *list_type);
+/* `<SplitList>_lent_ends`, emit_lent_ends_fn for such a list. */
+void emit_split_ensure_lent_ends(EmitCtx *ctx, const Iron_Type *list_type);
 void emit_lent_ranges_note(EmitCtx *ctx, const Iron_Type *t);
 bool emit_lent_type_listed(EmitCtx *ctx, const Iron_Type *t);
 void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool pin,

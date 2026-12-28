@@ -183,6 +183,7 @@ typedef struct {
      * has a flag only where its destruction can run a drop block (the
      * zero value of every other type drops as nothing). */
     bool           starts_unset;
+    bool           no_initializer; /* `var x: T`: zeroes until it is assigned */
     /* The variable a lifted body (lambda, spawned task, turn of a parallel
      * `for`) declares for entry `capture - 1` of its environment; 0 for
      * every other variable. A name does not tell: a local, or a parameter

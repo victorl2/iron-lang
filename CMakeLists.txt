@@ -6328,13 +6328,23 @@ if(Python3_EXECUTABLE)
             PASS_REGULAR_EXPRESSION "for_round_lent_nocopy_matrix (OK|SKIPPED)")
         # The same where the element left its array by value and was stored
         # again before the call (#3104): every 29th of the 288 programs,
-        # each run 15 times (what was done between and what is changed).
+        # each run 18 times (what was done between and what is changed).
         add_test(NAME test_for_round_lent_stored_again_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_stored_again_matrix.py
                 $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_stored_again_matrix -j 4 --stride 29 --valgrind)
         set_tests_properties(test_for_round_lent_stored_again_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_lent_stored_again_matrix (OK|SKIPPED)")
+        # The same where what is replaced under the call only owns the object
+        # (#3234): an interface value, a list, a map, a `Box`, a handle, a
+        # lock, a channel, a function value and what these are nested in.
+        # Every 7th of the 166 programs, each run three times.
+        add_test(NAME test_for_round_lent_replaced_owner_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_replaced_owner_matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_replaced_owner_matrix -j 4 --stride 7 --valgrind)
+        set_tests_properties(test_for_round_lent_replaced_owner_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "for_round_lent_replaced_owner_matrix (OK|SKIPPED)")
     endif()
     # A part of a `for` variable that is never copied and is lent to a
     # callee is a part of the variable, whatever else the round does with
