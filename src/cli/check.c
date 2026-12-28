@@ -10,6 +10,7 @@
 
 #include "analyzer/analyzer.h"
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_entry.h"
 #include "analyzer/borrow_fix.h"
 #include "analyzer/diag_json.h"
 #include "analyzer/borrow_why.h"
@@ -561,6 +562,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     bool report_anyway = elide_report && strcmp(elide_report, "1") == 0;
     iron_stdlib_elide_request((report_anyway || (!report_borrow && !report_caps)) &&
                               !witness && !why);
+    iron_borrow_entry_request(report_borrow != 0, opts ? opts->borrow_entry : NULL);
     Iron_AnalyzeResult result = iron_analyze_buffer_for_target(
         source, strlen(source), source_path,
         analysis_mode,
@@ -568,6 +570,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
         NULL,
         stdlib_prepended_lines + 1,
         target);
+    iron_borrow_entry_request(false, NULL);
 
     /* 4. Print all diagnostics (the excerpts follow the prelude's file
      * markers, as the lexer did) */
@@ -616,6 +619,10 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     /* `--report-borrow`: on standard output, apart from the diagnostics. */
     if (report_borrow && result.borrow)
         iron_borrow_report(result.borrow, stdout, report_borrow == 2);
+    bool no_entry = opts && opts->borrow_entry && result.borrow && !result.borrow->entry;
+    if (no_entry)
+        fprintf(stderr, "error: --borrow-entry: no function `%s` in this program\n",
+                opts->borrow_entry);
     /* `--report-caps`: the capabilities of the package's functions. */
     if (report_caps && result.caps)
         iron_caps_report(result.caps, stdout, report_caps == 2);
@@ -630,7 +637,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
         }
     }
 
-    int exit_code = (diags.error_count > 0 || result.has_errors) ? 1 : 0;
+    int exit_code = (diags.error_count > 0 || result.has_errors || no_entry) ? 1 : 0;
     /* `--extern-header`: only for a program that checks. The types of a
      * program with errors are not all known, and a header written from
      * them would assert a guess. */
