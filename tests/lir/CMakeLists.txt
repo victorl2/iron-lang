@@ -66,6 +66,13 @@ target_link_libraries(test_func_summary iron_compiler unity)
 add_test(NAME test_func_summary COMMAND test_func_summary)
 set_tests_properties(test_func_summary PROPERTIES LABELS "lir;phase29-invariant")
 
+if(Python3_EXECUTABLE)
+    add_test(NAME test_lir_math_inline
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_math_inline.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/src)
+    set_tests_properties(test_lir_math_inline PROPERTIES LABELS "lir")
+endif()
+
 # ── Phase 30 Pointer Check Elision — phase30-invariant ───────────────────────
 # test_gencheck_elision runs its opcode-exists case (IRON_LIR_GENCHECK
 # constructs + round-trips) plus the Plan 30-02 lowering cases (refactor-identity
