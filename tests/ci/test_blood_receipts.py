@@ -14,6 +14,7 @@ import capture  # noqa: E402
 import gates  # noqa: E402
 import stats  # noqa: E402
 import suites  # noqa: E402
+import threads  # noqa: E402
 import validate_receipts  # noqa: E402
 
 RESULTS = os.path.join(BENCH, "results")
@@ -137,6 +138,15 @@ class Method(unittest.TestCase):
         for _, files in suites.HOT_PATHS.values():
             for name in files:
                 self.assertTrue(os.path.exists(os.path.join(BENCH, "..", "..", name)), name)
+
+    def test_the_result_line_of_a_program_with_threads(self):
+        line = "note\nRESULT workload=s2 runtime=iron ops=75024 elapsed_ns=12 p99_ns=0 checksum=7\n"
+        other = line.replace("iron", "go").replace("elapsed_ns=12", "elapsed_ns=99")
+        self.assertEqual(threads.same_work(threads.result(line)), threads.same_work(threads.result(other)))
+        self.assertNotEqual(threads.same_work(threads.result(line)), threads.same_work(threads.result(line.replace("75024", "75023"))))
+        for text in ("", "elapsed_ns=12\n"):
+            with self.assertRaises(ValueError):
+                threads.result(text)
 
     def test_every_workload_has_the_three_sides(self):
         for name, suite in suites.SUITES.items():
