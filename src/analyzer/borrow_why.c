@@ -3,7 +3,7 @@
  * rule's own state (iron_borrow_why, borrow_loans.c). */
 
 #include "analyzer/borrow_why.h"
-#include "analyzer/borrow_fix.h"
+#include "analyzer/diag_json.h"
 #include "analyzer/borrow_summary.h"
 #include "vendor/stb_ds.h"
 
@@ -223,7 +223,7 @@ bool iron_borrow_why_summary(Iron_Program *program, Iron_BorrowResult *result, c
 
 static void span_or_null(FILE *out, Iron_Span s) {
     if (s.line == 0) fputs("null", out);
-    else iron_json_span(out, s);
+    else iron_json_span(out, s, NULL);
 }
 
 static void str_or_null(FILE *out, const char *s) {
@@ -238,14 +238,16 @@ static void diags_at(FILE *out, const Iron_BorrowWhy *w, const Iron_DiagList *di
         const Iron_Diagnostic *d = &diags->items[i];
         if (d->span.line != w->at.line) continue;
         fputs(n++ ? ",\n    " : "\n    ", out);
-        iron_diag_json(out, d, NULL, NULL, -1);
+        fputc('{', out);
+        iron_diag_json_fields(out, d, NULL);
+        fputc('}', out);
     }
     fputs(n ? "\n  ]" : "]", out);
 }
 
 void iron_borrow_why_json(FILE *out, const Iron_BorrowWhy *w, const Iron_DiagList *diags) {
     fputs("{\n  \"version\": 1,\n  \"at\": ", out);
-    iron_json_span(out, w->at);
+    iron_json_span(out, w->at, NULL);
     fputs(",\n  \"function\": ", out);
     str_or_null(out, w->function);
     fprintf(out, ",\n  \"incomplete\": %s,\n  \"loans\": [", w->incomplete ? "true" : "false");
