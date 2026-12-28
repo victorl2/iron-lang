@@ -2712,10 +2712,9 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
     }
     /* (A load of a heap binding's slot is its Iron_FatPtr handle too: the
      * slot is never promoted to SSA, so the load is not the allocation.) */
-    /* (`pointer_slot`: where a `shared` handle lies, not its object) */
-    const Iron_Type *handle_t = pointer_slot ? emit_get_value_type(fn, vid) : NULL;
-    if (!(handle_t && handle_t->kind == IRON_TYPE_RC) &&
-        (emit_val_is_heap_ptr(fn, vid) || emit_val_is_heap_fat_ptr(fn, vid))) {
+    Iron_Type *handle_t = pointer_slot ? emit_get_value_type(fn, vid) : NULL;
+    bool handle_slot = handle_t && (handle_t->kind == IRON_TYPE_RC || handle_t->kind == IRON_TYPE_WEAK_RC);
+    if (!handle_slot && (emit_val_is_heap_ptr(fn, vid) || emit_val_is_heap_fat_ptr(fn, vid))) {
         if (emit_val_is_heap_fat_ptr(fn, vid)) {
             const char *pointee = emit_fat_ptr_pointee_type_c(fn, vid, ctx);
             iron_strbuf_appendf(sb, "((%s *)(", pointee ? pointee : "void");
