@@ -154,9 +154,8 @@ def model(obj, place, share, use):
         out.append('sees 5')
     elif use == 'weak':
         out.append('sees ' + ('false' if ended else 'true'))
-    elif obj == 'coded' and not (use == 'init' and place in ('field', 'behind')):
-        # its `drop` block would never run (an assignment of a field inside an
-        # init releases nothing and does not ask, #1758)
+    elif obj == 'coded':
+        # its `drop` block would never run
         return '\n'.join(out) + '\nstops: value assigned while it was ending'
     else:
         out.append('sees ' + shows(obj, 6 if use == 'again' else 4, False))
