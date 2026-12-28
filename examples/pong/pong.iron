@@ -80,19 +80,19 @@ func main() {
             ball_y = ball_y + ball_vy
 
             -- Top/bottom wall reflection. Bounce audio is fire-and-forget, so
-            -- the result is bound and ignored.
+            -- the result is dropped on purpose.
             if ball_y < 0 {
                 ball_y = 0
                 ball_vy = -ball_vy
                 if bounce.is_valid() {
-                    val _r = bounce.play()
+                    val _ = bounce.play()
                 }
             }
             if ball_y > SCREEN_H - BALL_SIZE {
                 ball_y = SCREEN_H - BALL_SIZE
                 ball_vy = -ball_vy
                 if bounce.is_valid() {
-                    val _r = bounce.play()
+                    val _ = bounce.play()
                 }
             }
 
@@ -102,7 +102,7 @@ func main() {
                     ball_x = PADDLE_W
                     ball_vx = -ball_vx
                     if bounce.is_valid() {
-                        val _r = bounce.play()
+                        val _ = bounce.play()
                     }
                 }
             }
@@ -112,7 +112,7 @@ func main() {
                     ball_x = SCREEN_W - PADDLE_W - BALL_SIZE
                     ball_vx = -ball_vx
                     if bounce.is_valid() {
-                        val _r = bounce.play()
+                        val _ = bounce.play()
                     }
                 }
             }

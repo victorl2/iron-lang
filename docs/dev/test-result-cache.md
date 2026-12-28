@@ -23,8 +23,8 @@ is made from (`src/cli/cc_cache.h`, "Build key"):
   and every header any of them reads, system headers included, by content;
 - the C compiler (path, toolchain version, size, modification time and
   inode of the binary), the host, and every argument of the compile and
-  link command in order: `--release`, `--debug`, `--no-optimize` (through
-  the generated C), sanitizer flags from `IRON_CFLAGS`, defines, include
+  link command in order: `--target-cpu`, `--debug`, `--no-optimize` and
+  `--release` (these two through the generated C), sanitizer flags from `IRON_CFLAGS`, defines, include
   paths, libraries;
 - the environment variables clang and the linker read;
 - every object, archive, library or other file the command names, alone
