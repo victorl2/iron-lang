@@ -1,0 +1,91 @@
+-- section: 6-memory
+-- A closure that assigns a field through a captured `var` binding of a
+-- `shared` handle (#2589, #2920, #3049): the cell of the variable holds the
+-- handle, and the store used the cell as the handle, so the C did not
+-- compile.
+
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int { return self.side * self.side }
+}
+
+object Row impl Shape {
+    val cells: [Int]
+    readonly func area() -> Int { return self.cells.len() }
+}
+
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+
+object Inner {
+    var depth: Int
+    init() { self.depth = 0 }
+}
+
+object Holder {
+    var n: Int
+    var name: String
+    var xs: [Int]
+    var res: Res
+    var shape: Shape
+    var maybe: Int?
+    var inner: Inner
+    var next: shared Inner
+    init(i: Int) {
+        self.n = i
+        self.name = "holder {i}"
+        self.xs = [1, 2]
+        self.res = Res(i)
+        self.shape = Square(i)
+        self.maybe = null
+        self.inner = Inner()
+        self.next = shared Inner()
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.n
+    }
+}
+
+func run(f: func() -> Void) { f() }
+
+func main() {
+    var h = shared Holder(1)
+    val first = h
+    run(func() {
+        h.n = 2
+        h.n += 3
+        h.name = "changed {h.n}"
+        h.xs = []
+        h.xs.push(9)
+        h.shape = Row([1, 2, 3])
+        h.maybe = 4
+        h.inner.depth = 5
+        h.next.depth = 6
+        h.next = shared Inner()
+        h.next.depth += 7
+    })
+    println("{first.n} {first.name} {first.xs.len()} {first.shape.area()} {first.inner.depth} {first.next.depth}")
+    println("{first.maybe == null}")
+    run(func() { h.res = Res(8) })
+    println("{h.peek(func() { h.n = 11 })}")
+
+    -- The handle itself is assigned, and the next store goes to the new one.
+    run(func() {
+        h = shared Holder(20)
+        h.n = 21
+        val deeper = func() {
+            h.n += 1
+            h.shape = Square(5)
+        }
+        deeper()
+    })
+    println("{first.n} {h.n} {h.shape.area()}")
+}
